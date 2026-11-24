@@ -267,7 +267,7 @@ inline __device__ float lerp_0(float x_3, float y_1, float s_0)
     return x_3 + (y_1 - x_3) * s_0;
 }
 
-inline __device__ void per_pixel_losses(float3  render_rgb_0, float3  ref_rgb_0, float render_depth_0, float ref_depth_0, float3  render_normal_0, float3  depth_normal_0, float3  ref_normal_0, float render_Ts_0, float3  rgb_dist_0, float depth_dist_0, float3  normal_dist_0, float median_depth_0, float3  median_normal_0, bool ref_alpha_0, bool has_mask_0, float saturation_threshold_0, FixedArray<float, 21>  weights_0, FixedArray<float, 33>  * _S21)
+inline __device__ void per_pixel_losses(float3  render_rgb_0, float3  ref_rgb_0, float render_depth_0, float ref_depth_0, float3  render_normal_0, float3  depth_normal_0, float3  ref_normal_0, float render_Ts_0, float3  rgb_dist_0, float depth_dist_0, float3  normal_dist_0, float median_depth_0, float3  median_normal_0, bool ref_alpha_0, bool rgb_mask_0, bool has_mask_0, bool alpha_mask_0, float saturation_threshold_0, FixedArray<float, 21>  weights_0, FixedArray<float, 33>  * _S21)
 {
     bool _S22;
     bool _S23;
@@ -276,11 +276,20 @@ inline __device__ void per_pixel_losses(float3  render_rgb_0, float3  ref_rgb_0,
     bool mask_0;
     if(has_mask_0)
     {
-        mask_0 = ref_alpha_0;
+        mask_0 = rgb_mask_0;
     }
     else
     {
         mask_0 = true;
+    }
+    bool keep_0;
+    if(has_mask_0)
+    {
+        keep_0 = ref_alpha_0;
+    }
+    else
+    {
+        keep_0 = true;
     }
     bool normal_mask_0;
     if(saturation_threshold_0 > 0.0f)
@@ -327,8 +336,16 @@ inline __device__ void per_pixel_losses(float3  render_rgb_0, float3  ref_rgb_0,
     float _S34 = dot_0(_S32, _S32) * 0.3333333432674408f;
     losses_0[int(0)] = _S31 * (weights_0[int(0)] * ((_S33.x + _S33.y + _S33.z) * 0.3333333432674408f) + weights_0[int(1)] * _S34 + weights_0[int(2)] * (F32_abs((dY_0))) + weights_0[int(3)] * dY_0 * dY_0 + weights_0[int(4)] * dU_0 * dU_0 + weights_0[int(5)] * dV_0 * dV_0);
     losses_0[int(1)] = _S31 * clamp_0(_S34, 0.0f, 1.0f);
-    bool depth_mask_1 = depth_mask_0 & mask_0;
     bool metric_mask_0;
+    if(mask_0)
+    {
+        metric_mask_0 = keep_0;
+    }
+    else
+    {
+        metric_mask_0 = false;
+    }
+    bool depth_mask_1 = depth_mask_0 & metric_mask_0;
     if(depth_mask_1)
     {
         metric_mask_0 = render_depth_0 > 0.00100000004749745f;
@@ -337,18 +354,25 @@ inline __device__ void per_pixel_losses(float3  render_rgb_0, float3  ref_rgb_0,
     {
         metric_mask_0 = false;
     }
-    float3  _S35;
     float log_ratio_0 = ((F32_log(((F32_max((render_depth_0), (0.00100000004749745f)))))) - (F32_log(((F32_max((ref_depth_0), (0.00100000004749745f)))))) - weights_0[int(8)]) / 0.02999999932944775f;
     losses_0[int(7)] = weights_0[int(7)] * float(metric_mask_0) * 0.01499999966472387f * (F32_log((1.0f + log_ratio_0 * log_ratio_0)));
-    float _S36 = float(depth_mask_1);
-    float _S37 = _S36 * (F32_max((render_depth_0), (0.00009999999747379f)));
-    float _S38 = _S36 * (F32_max((ref_depth_0), (0.00009999999747379f)));
-    losses_0[int(2)] = _S37;
-    losses_0[int(3)] = _S38;
-    losses_0[int(4)] = _S37 * _S37;
-    losses_0[int(5)] = _S38 * _S38;
-    losses_0[int(6)] = _S37 * _S38;
-    bool _S39 = normal_mask_0 & mask_0;
+    float _S35 = float(depth_mask_1);
+    float _S36 = _S35 * (F32_max((render_depth_0), (0.00009999999747379f)));
+    float _S37 = _S35 * (F32_max((ref_depth_0), (0.00009999999747379f)));
+    losses_0[int(2)] = _S36;
+    losses_0[int(3)] = _S37;
+    losses_0[int(4)] = _S36 * _S36;
+    losses_0[int(5)] = _S37 * _S37;
+    losses_0[int(6)] = _S36 * _S37;
+    if(mask_0)
+    {
+    }
+    else
+    {
+        keep_0 = false;
+    }
+    float3  _S38;
+    bool _S39 = normal_mask_0 & keep_0;
     for(;;)
     {
         float norm2_0 = dot_0(render_normal_0, render_normal_0);
@@ -356,10 +380,10 @@ inline __device__ void per_pixel_losses(float3  render_rgb_0, float3  ref_rgb_0,
         _S22 = _S40;
         if(_S40)
         {
-            _S35 = make_float3 (0.0f);
+            _S38 = make_float3 (0.0f);
             break;
         }
-        _S35 = render_normal_0 * make_float3 ((F32_rsqrt((norm2_0))));
+        _S38 = render_normal_0 * make_float3 ((F32_rsqrt((norm2_0))));
         break;
     }
     float3  _S41;
@@ -394,13 +418,13 @@ inline __device__ void per_pixel_losses(float3  render_rgb_0, float3  ref_rgb_0,
     }
     float3  _S46;
     float _S47 = float(_S42 & normal_mask_0);
-    float cos_sim_loss_0 = 0.5f - 0.5f * dot_0(_S35, _S44);
+    float cos_sim_loss_0 = 0.5f - 0.5f * dot_0(_S38, _S44);
     losses_0[int(8)] = weights_0[int(9)] * _S47 * (cos_sim_loss_0 + (F32_sqrt(((F32_max((cos_sim_loss_0), (9.999999960041972e-13f)))))));
     float _S48 = float(_S45 & normal_mask_0);
     float cos_sim_loss_1 = 0.5f - 0.5f * dot_0(_S41, _S44);
     losses_0[int(9)] = weights_0[int(9)] * _S48 * (cos_sim_loss_1 + (F32_sqrt(((F32_max((cos_sim_loss_1), (9.999999960041972e-13f)))))));
     float _S49 = float((_S42 & _S45) & mask_0);
-    float cos_sim_loss_2 = 0.5f - 0.5f * dot_0(_S35, _S41);
+    float cos_sim_loss_2 = 0.5f - 0.5f * dot_0(_S38, _S41);
     losses_0[int(12)] = weights_0[int(12)] * _S49 * (cos_sim_loss_2 + (F32_sqrt(((F32_max((cos_sim_loss_2), (9.999999960041972e-13f)))))));
     for(;;)
     {
@@ -418,14 +442,14 @@ inline __device__ void per_pixel_losses(float3  render_rgb_0, float3  ref_rgb_0,
     bool _S51 = !_S24;
     if(mask_0)
     {
-        metric_mask_0 = render_depth_0 > 1.00000001335143196e-10f;
+        keep_0 = render_depth_0 > 1.00000001335143196e-10f;
     }
     else
     {
-        metric_mask_0 = false;
+        keep_0 = false;
     }
     bool mean_median_mask_0;
-    if(metric_mask_0)
+    if(keep_0)
     {
         mean_median_mask_0 = median_depth_0 > 1.00000001335143196e-10f;
     }
@@ -442,10 +466,10 @@ inline __device__ void per_pixel_losses(float3  render_rgb_0, float3  ref_rgb_0,
     float cos_sim_loss_4 = 0.5f - 0.5f * dot_0(_S46, _S44);
     losses_0[int(19)] = weights_0[int(19)] * _S54 * (cos_sim_loss_4 + (F32_sqrt(((F32_max((cos_sim_loss_4), (9.999999960041972e-13f)))))));
     float _S55 = float((_S51 & _S42) & mask_0);
-    float cos_sim_loss_5 = 0.5f - 0.5f * dot_0(_S46, _S35);
+    float cos_sim_loss_5 = 0.5f - 0.5f * dot_0(_S46, _S38);
     losses_0[int(20)] = weights_0[int(20)] * _S55 * (cos_sim_loss_5 + (F32_sqrt(((F32_max((cos_sim_loss_5), (9.999999960041972e-13f)))))));
     float render_alpha_0 = clamp_0(1.0f - render_Ts_0, 0.0f, 1.0f);
-    float _S56 = float(has_mask_0);
+    float _S56 = float(alpha_mask_0);
     float _S57 = float(ref_alpha_0);
     float _S58 = (F32_max((render_alpha_0), (_S57)));
     losses_0[int(10)] = weights_0[int(10)] * _S56 * - lerp_0((F32_log(((F32_max((1.0f - _S58), (9.99999997475242708e-07f)))))), (F32_log(((F32_max((_S58), (9.99999997475242708e-07f)))))), _S57);
@@ -459,11 +483,11 @@ inline __device__ void per_pixel_losses(float3  render_rgb_0, float3  ref_rgb_0,
     losses_0[int(16)] = weights_0[int(16)] * _S31 * ((normal_dist_0.x + normal_dist_0.y + normal_dist_0.z) * 0.3333333432674408f);
     losses_0[int(21)] = 1.0f;
     losses_0[int(22)] = _S31;
-    losses_0[int(23)] = _S36;
+    losses_0[int(23)] = _S35;
     losses_0[int(24)] = _S47;
     losses_0[int(25)] = _S48;
     losses_0[int(26)] = _S49;
-    if(has_mask_0)
+    if(alpha_mask_0)
     {
         mask_0 = !ref_alpha_0;
     }
@@ -472,7 +496,7 @@ inline __device__ void per_pixel_losses(float3  render_rgb_0, float3  ref_rgb_0,
         mask_0 = false;
     }
     losses_0[int(27)] = float(mask_0);
-    if(has_mask_0)
+    if(alpha_mask_0)
     {
         mask_0 = ref_alpha_0;
     }
@@ -557,7 +581,7 @@ inline __device__ void s_bwd_prop_abs_1(DiffPair_vectorx3Cfloatx2C3x3E_0 * _S88,
     return;
 }
 
-inline __device__ void s_bwd_prop_per_pixel_losses_0(DiffPair_vectorx3Cfloatx2C3x3E_0 * dprender_rgb_0, DiffPair_vectorx3Cfloatx2C3x3E_0 * dpref_rgb_0, DiffPair_float_0 * dprender_depth_0, DiffPair_float_0 * dpref_depth_0, DiffPair_vectorx3Cfloatx2C3x3E_0 * dprender_normal_0, DiffPair_vectorx3Cfloatx2C3x3E_0 * dpdepth_normal_0, DiffPair_vectorx3Cfloatx2C3x3E_0 * dpref_normal_0, DiffPair_float_0 * dprender_Ts_0, DiffPair_vectorx3Cfloatx2C3x3E_0 * dprgb_dist_0, DiffPair_float_0 * dpdepth_dist_0, DiffPair_vectorx3Cfloatx2C3x3E_0 * dpnormal_dist_0, DiffPair_float_0 * dpmedian_depth_0, DiffPair_vectorx3Cfloatx2C3x3E_0 * dpmedian_normal_0, bool ref_alpha_1, bool has_mask_1, float saturation_threshold_1, FixedArray<float, 21>  * weights_1, FixedArray<float, 33>  * _s_dOut_0)
+inline __device__ void s_bwd_prop_per_pixel_losses_0(DiffPair_vectorx3Cfloatx2C3x3E_0 * dprender_rgb_0, DiffPair_vectorx3Cfloatx2C3x3E_0 * dpref_rgb_0, DiffPair_float_0 * dprender_depth_0, DiffPair_float_0 * dpref_depth_0, DiffPair_vectorx3Cfloatx2C3x3E_0 * dprender_normal_0, DiffPair_vectorx3Cfloatx2C3x3E_0 * dpdepth_normal_0, DiffPair_vectorx3Cfloatx2C3x3E_0 * dpref_normal_0, DiffPair_float_0 * dprender_Ts_0, DiffPair_vectorx3Cfloatx2C3x3E_0 * dprgb_dist_0, DiffPair_float_0 * dpdepth_dist_0, DiffPair_vectorx3Cfloatx2C3x3E_0 * dpnormal_dist_0, DiffPair_float_0 * dpmedian_depth_0, DiffPair_vectorx3Cfloatx2C3x3E_0 * dpmedian_normal_0, bool ref_alpha_1, bool rgb_mask_1, bool has_mask_1, bool alpha_mask_1, float saturation_threshold_1, FixedArray<float, 21>  * weights_1, FixedArray<float, 33>  * _s_dOut_0)
 {
     DiffPair_vectorx3Cfloatx2C3x3E_0 _S90 = *dprender_rgb_0;
     DiffPair_vectorx3Cfloatx2C3x3E_0 _S91 = *dpref_rgb_0;
@@ -573,11 +597,20 @@ inline __device__ void s_bwd_prop_per_pixel_losses_0(DiffPair_vectorx3Cfloatx2C3
     bool mask_1;
     if(has_mask_1)
     {
-        mask_1 = ref_alpha_1;
+        mask_1 = rgb_mask_1;
     }
     else
     {
         mask_1 = true;
+    }
+    bool keep_1;
+    if(has_mask_1)
+    {
+        keep_1 = ref_alpha_1;
+    }
+    else
+    {
+        keep_1 = true;
     }
     bool _S101 = saturation_threshold_1 > 0.0f;
     bool _S102;
@@ -665,8 +698,16 @@ inline __device__ void s_bwd_prop_per_pixel_losses_0(DiffPair_vectorx3Cfloatx2C3
     float _S135 = (*weights_1)[int(4)] * dU_1;
     float _S136 = (*weights_1)[int(5)];
     float _S137 = (*weights_1)[int(5)] * dV_1;
-    bool depth_mask_3 = depth_mask_2 & mask_1;
     bool metric_mask_1;
+    if(mask_1)
+    {
+        metric_mask_1 = keep_1;
+    }
+    else
+    {
+        metric_mask_1 = false;
+    }
+    bool depth_mask_3 = depth_mask_2 & metric_mask_1;
     if(depth_mask_3)
     {
         metric_mask_1 = (_S92.primal_0) > 0.00100000004749745f;
@@ -683,7 +724,14 @@ inline __device__ void s_bwd_prop_per_pixel_losses_0(DiffPair_vectorx3Cfloatx2C3
     float _S142 = float(depth_mask_3);
     float _S143 = _S142 * (F32_max((_S92.primal_0), (0.00009999999747379f)));
     float _S144 = _S142 * (F32_max((_S93.primal_0), (0.00009999999747379f)));
-    bool _S145 = normal_mask_1 & mask_1;
+    if(mask_1)
+    {
+    }
+    else
+    {
+        keep_1 = false;
+    }
+    bool _S145 = normal_mask_1 & keep_1;
     float _S146 = s_primal_ctx_dot_0(_S94.primal_0, _S94.primal_0);
     bool _S147 = _S146 == 0.0f;
     float3  _S148;
@@ -781,14 +829,14 @@ inline __device__ void s_bwd_prop_per_pixel_losses_0(DiffPair_vectorx3Cfloatx2C3
     }
     if(mask_1)
     {
-        metric_mask_1 = (_S92.primal_0) > 1.00000001335143196e-10f;
+        keep_1 = (_S92.primal_0) > 1.00000001335143196e-10f;
     }
     else
     {
-        metric_mask_1 = false;
+        keep_1 = false;
     }
     bool mean_median_mask_1;
-    if(metric_mask_1)
+    if(keep_1)
     {
         mean_median_mask_1 = (_S98.primal_0) > 1.00000001335143196e-10f;
     }
@@ -811,7 +859,7 @@ inline __device__ void s_bwd_prop_per_pixel_losses_0(DiffPair_vectorx3Cfloatx2C3
     float _S190 = (F32_max((cos_sim_loss_11), (9.999999960041972e-13f)));
     float _S191 = 1.0f - _S97.primal_0;
     float _S192 = s_primal_ctx_clamp_0(_S191, 0.0f, 1.0f);
-    float _S193 = float(has_mask_1);
+    float _S193 = float(alpha_mask_1);
     float _S194 = (*weights_1)[int(10)] * _S193;
     float _S195 = float(ref_alpha_1);
     float _S196 = (F32_max((_S192), (_S195)));
@@ -1394,21 +1442,21 @@ inline __device__ void s_bwd_prop_per_pixel_losses_0(DiffPair_vectorx3Cfloatx2C3
     return;
 }
 
-inline __device__ void s_bwd_per_pixel_losses_0(DiffPair_vectorx3Cfloatx2C3x3E_0 * _S416, DiffPair_vectorx3Cfloatx2C3x3E_0 * _S417, DiffPair_float_0 * _S418, DiffPair_float_0 * _S419, DiffPair_vectorx3Cfloatx2C3x3E_0 * _S420, DiffPair_vectorx3Cfloatx2C3x3E_0 * _S421, DiffPair_vectorx3Cfloatx2C3x3E_0 * _S422, DiffPair_float_0 * _S423, DiffPair_vectorx3Cfloatx2C3x3E_0 * _S424, DiffPair_float_0 * _S425, DiffPair_vectorx3Cfloatx2C3x3E_0 * _S426, DiffPair_float_0 * _S427, DiffPair_vectorx3Cfloatx2C3x3E_0 * _S428, bool _S429, bool _S430, float _S431, FixedArray<float, 21>  * _S432, FixedArray<float, 33>  * _S433)
+inline __device__ void s_bwd_per_pixel_losses_0(DiffPair_vectorx3Cfloatx2C3x3E_0 * _S416, DiffPair_vectorx3Cfloatx2C3x3E_0 * _S417, DiffPair_float_0 * _S418, DiffPair_float_0 * _S419, DiffPair_vectorx3Cfloatx2C3x3E_0 * _S420, DiffPair_vectorx3Cfloatx2C3x3E_0 * _S421, DiffPair_vectorx3Cfloatx2C3x3E_0 * _S422, DiffPair_float_0 * _S423, DiffPair_vectorx3Cfloatx2C3x3E_0 * _S424, DiffPair_float_0 * _S425, DiffPair_vectorx3Cfloatx2C3x3E_0 * _S426, DiffPair_float_0 * _S427, DiffPair_vectorx3Cfloatx2C3x3E_0 * _S428, bool _S429, bool _S430, bool _S431, bool _S432, float _S433, FixedArray<float, 21>  * _S434, FixedArray<float, 33>  * _S435)
 {
-    s_bwd_prop_per_pixel_losses_0(_S416, _S417, _S418, _S419, _S420, _S421, _S422, _S423, _S424, _S425, _S426, _S427, _S428, _S429, _S430, _S431, _S432, _S433);
+    s_bwd_prop_per_pixel_losses_0(_S416, _S417, _S418, _S419, _S420, _S421, _S422, _S423, _S424, _S425, _S426, _S427, _S428, _S429, _S430, _S431, _S432, _S433, _S434, _S435);
     return;
 }
 
-inline __device__ void per_pixel_losses_bwd(float3  render_rgb_1, float3  ref_rgb_1, float render_depth_1, float ref_depth_1, float3  render_normal_1, float3  depth_normal_1, float3  ref_normal_1, float render_Ts_1, float3  rgb_dist_1, float depth_dist_1, float3  normal_dist_1, float median_depth_1, float3  median_normal_1, bool ref_alpha_2, bool has_mask_2, float saturation_threshold_2, FixedArray<float, 21>  weights_2, FixedArray<float, 33>  v_losses_0, float3  * v_render_rgb_0, float3  * v_ref_rgb_0, float * v_render_depth_0, float * v_ref_depth_0, float3  * v_render_normal_0, float3  * v_depth_normal_0, float3  * v_ref_normal_0, float * v_render_Ts_0, float3  * v_rgb_dist_0, float * v_depth_dist_0, float3  * v_normal_dist_0, float * v_median_depth_0, float3  * v_median_normal_0)
+inline __device__ void per_pixel_losses_bwd(float3  render_rgb_1, float3  ref_rgb_1, float render_depth_1, float ref_depth_1, float3  render_normal_1, float3  depth_normal_1, float3  ref_normal_1, float render_Ts_1, float3  rgb_dist_1, float depth_dist_1, float3  normal_dist_1, float median_depth_1, float3  median_normal_1, bool ref_alpha_2, bool rgb_mask_2, bool has_mask_2, bool alpha_mask_2, float saturation_threshold_2, FixedArray<float, 21>  weights_2, FixedArray<float, 33>  v_losses_0, float3  * v_render_rgb_0, float3  * v_ref_rgb_0, float * v_render_depth_0, float * v_ref_depth_0, float3  * v_render_normal_0, float3  * v_depth_normal_0, float3  * v_ref_normal_0, float * v_render_Ts_0, float3  * v_rgb_dist_0, float * v_depth_dist_0, float3  * v_normal_dist_0, float * v_median_depth_0, float3  * v_median_normal_0)
 {
-    float3  _S434 = make_float3 (0.0f);
+    float3  _S436 = make_float3 (0.0f);
     DiffPair_vectorx3Cfloatx2C3x3E_0 dp_render_rgb_0;
     (&dp_render_rgb_0)->primal_0 = render_rgb_1;
-    (&dp_render_rgb_0)->differential_0 = _S434;
+    (&dp_render_rgb_0)->differential_0 = _S436;
     DiffPair_vectorx3Cfloatx2C3x3E_0 dp_ref_rgb_0;
     (&dp_ref_rgb_0)->primal_0 = ref_rgb_1;
-    (&dp_ref_rgb_0)->differential_0 = _S434;
+    (&dp_ref_rgb_0)->differential_0 = _S436;
     DiffPair_float_0 dp_render_depth_0;
     (&dp_render_depth_0)->primal_0 = render_depth_1;
     (&dp_render_depth_0)->differential_0 = 0.0f;
@@ -1417,34 +1465,34 @@ inline __device__ void per_pixel_losses_bwd(float3  render_rgb_1, float3  ref_rg
     (&dp_ref_depth_0)->differential_0 = 0.0f;
     DiffPair_vectorx3Cfloatx2C3x3E_0 dp_render_normal_0;
     (&dp_render_normal_0)->primal_0 = render_normal_1;
-    (&dp_render_normal_0)->differential_0 = _S434;
+    (&dp_render_normal_0)->differential_0 = _S436;
     DiffPair_vectorx3Cfloatx2C3x3E_0 dp_depth_normal_0;
     (&dp_depth_normal_0)->primal_0 = depth_normal_1;
-    (&dp_depth_normal_0)->differential_0 = _S434;
+    (&dp_depth_normal_0)->differential_0 = _S436;
     DiffPair_vectorx3Cfloatx2C3x3E_0 dp_ref_normal_0;
     (&dp_ref_normal_0)->primal_0 = ref_normal_1;
-    (&dp_ref_normal_0)->differential_0 = _S434;
+    (&dp_ref_normal_0)->differential_0 = _S436;
     DiffPair_float_0 dp_render_Ts_0;
     (&dp_render_Ts_0)->primal_0 = render_Ts_1;
     (&dp_render_Ts_0)->differential_0 = 0.0f;
     DiffPair_vectorx3Cfloatx2C3x3E_0 dp_rgb_dist_0;
     (&dp_rgb_dist_0)->primal_0 = rgb_dist_1;
-    (&dp_rgb_dist_0)->differential_0 = _S434;
+    (&dp_rgb_dist_0)->differential_0 = _S436;
     DiffPair_float_0 dp_depth_dist_0;
     (&dp_depth_dist_0)->primal_0 = depth_dist_1;
     (&dp_depth_dist_0)->differential_0 = 0.0f;
     DiffPair_vectorx3Cfloatx2C3x3E_0 dp_normal_dist_0;
     (&dp_normal_dist_0)->primal_0 = normal_dist_1;
-    (&dp_normal_dist_0)->differential_0 = _S434;
+    (&dp_normal_dist_0)->differential_0 = _S436;
     DiffPair_float_0 dp_median_depth_0;
     (&dp_median_depth_0)->primal_0 = median_depth_1;
     (&dp_median_depth_0)->differential_0 = 0.0f;
     DiffPair_vectorx3Cfloatx2C3x3E_0 dp_median_normal_0;
     (&dp_median_normal_0)->primal_0 = median_normal_1;
-    (&dp_median_normal_0)->differential_0 = _S434;
-    FixedArray<float, 21>  _S435 = weights_2;
-    FixedArray<float, 33>  _S436 = v_losses_0;
-    s_bwd_per_pixel_losses_0(&dp_render_rgb_0, &dp_ref_rgb_0, &dp_render_depth_0, &dp_ref_depth_0, &dp_render_normal_0, &dp_depth_normal_0, &dp_ref_normal_0, &dp_render_Ts_0, &dp_rgb_dist_0, &dp_depth_dist_0, &dp_normal_dist_0, &dp_median_depth_0, &dp_median_normal_0, ref_alpha_2, has_mask_2, saturation_threshold_2, &_S435, &_S436);
+    (&dp_median_normal_0)->differential_0 = _S436;
+    FixedArray<float, 21>  _S437 = weights_2;
+    FixedArray<float, 33>  _S438 = v_losses_0;
+    s_bwd_per_pixel_losses_0(&dp_render_rgb_0, &dp_ref_rgb_0, &dp_render_depth_0, &dp_ref_depth_0, &dp_render_normal_0, &dp_depth_normal_0, &dp_ref_normal_0, &dp_render_Ts_0, &dp_rgb_dist_0, &dp_depth_dist_0, &dp_normal_dist_0, &dp_median_depth_0, &dp_median_normal_0, ref_alpha_2, rgb_mask_2, has_mask_2, alpha_mask_2, saturation_threshold_2, &_S437, &_S438);
     *v_render_rgb_0 = dp_render_rgb_0.differential_0;
     *v_ref_rgb_0 = dp_ref_rgb_0.differential_0;
     *v_render_depth_0 = dp_render_depth_0.differential_0;
@@ -1463,50 +1511,50 @@ inline __device__ void per_pixel_losses_bwd(float3  render_rgb_1, float3  ref_rg
 
 inline __device__ void _d_log10_0(DiffPair_float_0 * dpx_10, float dOut_10)
 {
-    float _S437 = 1.0f / ((*dpx_10).primal_0 * 2.30258512496948242f) * dOut_10;
+    float _S439 = 1.0f / ((*dpx_10).primal_0 * 2.30258512496948242f) * dOut_10;
     dpx_10->primal_0 = (*dpx_10).primal_0;
-    dpx_10->differential_0 = _S437;
+    dpx_10->differential_0 = _S439;
     return;
 }
 
-inline __device__ void per_pixel_losses_reduce(FixedArray<float, 33>  raw_losses_0, FixedArray<float, 21>  weights_3, FixedArray<float, 15>  * _S438)
+inline __device__ void per_pixel_losses_reduce(FixedArray<float, 33>  raw_losses_0, FixedArray<float, 21>  weights_3, FixedArray<float, 15>  * _S440)
 {
     FixedArray<float, 15>  losses_1;
-    float _S439 = (F32_max((raw_losses_0[int(22)]), (1.0f)));
-    losses_1[int(0)] = raw_losses_0[int(0)] / _S439;
-    losses_1[int(1)] = -10.0f * (F32_log10((raw_losses_0[int(1)] / _S439)));
-    bool _S440;
+    float _S441 = (F32_max((raw_losses_0[int(22)]), (1.0f)));
+    losses_1[int(0)] = raw_losses_0[int(0)] / _S441;
+    losses_1[int(1)] = -10.0f * (F32_log10((raw_losses_0[int(1)] / _S441)));
+    bool _S442;
     if((raw_losses_0[int(23)]) > 0.0f)
     {
-        _S440 = (raw_losses_0[int(3)]) != 0.0f;
+        _S442 = (raw_losses_0[int(3)]) != 0.0f;
     }
     else
     {
-        _S440 = false;
+        _S442 = false;
     }
-    float _S441;
-    if(_S440)
+    float _S443;
+    if(_S442)
     {
-        _S441 = weights_3[int(6)] * clamp_0(1.0f - (raw_losses_0[int(6)] - raw_losses_0[int(2)] * raw_losses_0[int(3)] / raw_losses_0[int(23)]) / (F32_sqrt(((F32_max((9.999999960041972e-13f), ((raw_losses_0[int(4)] - raw_losses_0[int(2)] * raw_losses_0[int(2)] / raw_losses_0[int(23)]) * (raw_losses_0[int(5)] - raw_losses_0[int(3)] * raw_losses_0[int(3)] / raw_losses_0[int(23)]) + 1.0f)))))), 0.0f, 2.0f);
+        _S443 = weights_3[int(6)] * clamp_0(1.0f - (raw_losses_0[int(6)] - raw_losses_0[int(2)] * raw_losses_0[int(3)] / raw_losses_0[int(23)]) / (F32_sqrt(((F32_max((9.999999960041972e-13f), ((raw_losses_0[int(4)] - raw_losses_0[int(2)] * raw_losses_0[int(2)] / raw_losses_0[int(23)]) * (raw_losses_0[int(5)] - raw_losses_0[int(3)] * raw_losses_0[int(3)] / raw_losses_0[int(23)]) + 1.0f)))))), 0.0f, 2.0f);
     }
     else
     {
-        _S441 = 0.0f;
+        _S443 = 0.0f;
     }
-    losses_1[int(2)] = _S441;
+    losses_1[int(2)] = _S443;
     losses_1[int(3)] = raw_losses_0[int(7)] / (F32_max((raw_losses_0[int(23)]), (1.0f)));
     losses_1[int(4)] = (raw_losses_0[int(8)] / (F32_max((raw_losses_0[int(24)]), (1.0f))) + raw_losses_0[int(9)] / (F32_max((raw_losses_0[int(25)]), (1.0f)))) / float((I32_max((int((raw_losses_0[int(24)]) > 0.5f) + int((raw_losses_0[int(25)]) > 0.5f)), (int(1)))));
     losses_1[int(5)] = raw_losses_0[int(10)] / (F32_max((raw_losses_0[int(27)]), (1.0f))) + raw_losses_0[int(11)] / (F32_max((raw_losses_0[int(28)]), (1.0f)));
     losses_1[int(6)] = raw_losses_0[int(12)] / (F32_max((raw_losses_0[int(26)]), (1.0f)));
-    losses_1[int(7)] = raw_losses_0[int(13)] / _S439;
-    losses_1[int(8)] = raw_losses_0[int(14)] / _S439;
-    losses_1[int(9)] = raw_losses_0[int(15)] / _S439;
-    losses_1[int(10)] = raw_losses_0[int(16)] / _S439;
+    losses_1[int(7)] = raw_losses_0[int(13)] / _S441;
+    losses_1[int(8)] = raw_losses_0[int(14)] / _S441;
+    losses_1[int(9)] = raw_losses_0[int(15)] / _S441;
+    losses_1[int(10)] = raw_losses_0[int(16)] / _S441;
     losses_1[int(11)] = raw_losses_0[int(17)] / (F32_max((raw_losses_0[int(29)]), (1.0f)));
     losses_1[int(12)] = raw_losses_0[int(18)] / (F32_max((raw_losses_0[int(30)]), (1.0f)));
     losses_1[int(13)] = raw_losses_0[int(19)] / (F32_max((raw_losses_0[int(31)]), (1.0f)));
     losses_1[int(14)] = raw_losses_0[int(20)] / (F32_max((raw_losses_0[int(32)]), (1.0f)));
-    *_S438 = losses_1;
+    *_S440 = losses_1;
     return;
 }
 
@@ -1516,35 +1564,33 @@ struct DiffPair_arrayx3Cfloatx2C33x3E_0
     FixedArray<float, 33>  differential_0;
 };
 
-inline __device__ float s_primal_ctx_sqrt_0(float _S442)
+inline __device__ float s_primal_ctx_sqrt_0(float _S444)
 {
-    return (F32_sqrt((_S442)));
+    return (F32_sqrt((_S444)));
 }
 
-inline __device__ void s_bwd_prop_log10_0(DiffPair_float_0 * _S443, float _S444)
+inline __device__ void s_bwd_prop_log10_0(DiffPair_float_0 * _S445, float _S446)
 {
-    _d_log10_0(_S443, _S444);
+    _d_log10_0(_S445, _S446);
     return;
 }
 
 inline __device__ void s_bwd_prop_per_pixel_losses_reduce_0(DiffPair_arrayx3Cfloatx2C33x3E_0 * dpraw_losses_0, FixedArray<float, 21>  * weights_4, FixedArray<float, 15>  * _s_dOut_1)
 {
-    FixedArray<float, 33>  _S445 = dpraw_losses_0->primal_0;
-    float _S446 = (F32_max((dpraw_losses_0->primal_0[int(22)]), (1.0f)));
-    float _S447 = _S446 * _S446;
-    float _S448 = dpraw_losses_0->primal_0[int(1)] / _S446;
-    bool _S449 = (dpraw_losses_0->primal_0[int(23)]) > 0.0f;
-    bool _S450;
-    if(_S449)
+    FixedArray<float, 33>  _S447 = dpraw_losses_0->primal_0;
+    float _S448 = (F32_max((dpraw_losses_0->primal_0[int(22)]), (1.0f)));
+    float _S449 = _S448 * _S448;
+    float _S450 = dpraw_losses_0->primal_0[int(1)] / _S448;
+    bool _S451 = (dpraw_losses_0->primal_0[int(23)]) > 0.0f;
+    bool _S452;
+    if(_S451)
     {
-        _S450 = (_S445[int(3)]) != 0.0f;
+        _S452 = (_S447[int(3)]) != 0.0f;
     }
     else
     {
-        _S450 = false;
+        _S452 = false;
     }
-    float _S451;
-    float _S452;
     float _S453;
     float _S454;
     float _S455;
@@ -1558,40 +1604,40 @@ inline __device__ void s_bwd_prop_per_pixel_losses_reduce_0(DiffPair_arrayx3Cflo
     float _S463;
     float _S464;
     float _S465;
-    if(_S450)
+    float _S466;
+    float _S467;
+    if(_S452)
     {
-        float _S466 = _S445[int(2)] * _S445[int(3)];
-        float _S467 = _S445[int(23)] * _S445[int(23)];
-        float _S468 = _S445[int(6)] - _S466 / _S445[int(23)];
-        float _S469 = _S445[int(2)] * _S445[int(2)];
-        float _S470 = _S445[int(4)] - _S469 / _S445[int(23)];
-        float _S471 = _S445[int(3)] * _S445[int(3)];
-        float _S472 = _S445[int(5)] - _S471 / _S445[int(23)];
-        float _S473 = _S470 * _S472 + 1.0f;
-        float _S474 = (F32_max((9.999999960041972e-13f), (_S473)));
-        float _S475 = s_primal_ctx_sqrt_0(_S474);
-        float _S476 = _S475 * _S475;
-        float _S477 = 1.0f - _S468 / _S475;
-        _S451 = (*weights_4)[int(6)];
-        _S452 = _S477;
-        _S453 = _S476;
-        _S454 = _S468;
-        _S455 = _S475;
-        _S456 = _S474;
-        _S457 = _S473;
-        _S458 = _S470;
-        _S459 = _S472;
-        _S460 = _S467;
-        _S461 = _S471;
-        _S462 = _S445[int(3)];
-        _S463 = _S469;
-        _S464 = _S445[int(2)];
-        _S465 = _S466;
+        float _S468 = _S447[int(2)] * _S447[int(3)];
+        float _S469 = _S447[int(23)] * _S447[int(23)];
+        float _S470 = _S447[int(6)] - _S468 / _S447[int(23)];
+        float _S471 = _S447[int(2)] * _S447[int(2)];
+        float _S472 = _S447[int(4)] - _S471 / _S447[int(23)];
+        float _S473 = _S447[int(3)] * _S447[int(3)];
+        float _S474 = _S447[int(5)] - _S473 / _S447[int(23)];
+        float _S475 = _S472 * _S474 + 1.0f;
+        float _S476 = (F32_max((9.999999960041972e-13f), (_S475)));
+        float _S477 = s_primal_ctx_sqrt_0(_S476);
+        float _S478 = _S477 * _S477;
+        float _S479 = 1.0f - _S470 / _S477;
+        _S453 = (*weights_4)[int(6)];
+        _S454 = _S479;
+        _S455 = _S478;
+        _S456 = _S470;
+        _S457 = _S477;
+        _S458 = _S476;
+        _S459 = _S475;
+        _S460 = _S472;
+        _S461 = _S474;
+        _S462 = _S469;
+        _S463 = _S473;
+        _S464 = _S447[int(3)];
+        _S465 = _S471;
+        _S466 = _S447[int(2)];
+        _S467 = _S468;
     }
     else
     {
-        _S451 = 0.0f;
-        _S452 = 0.0f;
         _S453 = 0.0f;
         _S454 = 0.0f;
         _S455 = 0.0f;
@@ -1605,600 +1651,602 @@ inline __device__ void s_bwd_prop_per_pixel_losses_reduce_0(DiffPair_arrayx3Cflo
         _S463 = 0.0f;
         _S464 = 0.0f;
         _S465 = 0.0f;
+        _S466 = 0.0f;
+        _S467 = 0.0f;
     }
-    float _S478 = (F32_max((_S445[int(23)]), (1.0f)));
-    float _S479 = _S478 * _S478;
-    float _S480 = (F32_max((_S445[int(24)]), (1.0f)));
+    float _S480 = (F32_max((_S447[int(23)]), (1.0f)));
     float _S481 = _S480 * _S480;
-    float _S482 = (F32_max((_S445[int(25)]), (1.0f)));
+    float _S482 = (F32_max((_S447[int(24)]), (1.0f)));
     float _S483 = _S482 * _S482;
-    float _S484 = float((I32_max((int((_S445[int(24)]) > 0.5f) + int((_S445[int(25)]) > 0.5f)), (int(1)))));
-    float _S485 = (F32_max((_S445[int(27)]), (1.0f)));
-    float _S486 = _S485 * _S485;
-    float _S487 = (F32_max((_S445[int(28)]), (1.0f)));
+    float _S484 = (F32_max((_S447[int(25)]), (1.0f)));
+    float _S485 = _S484 * _S484;
+    float _S486 = float((I32_max((int((_S447[int(24)]) > 0.5f) + int((_S447[int(25)]) > 0.5f)), (int(1)))));
+    float _S487 = (F32_max((_S447[int(27)]), (1.0f)));
     float _S488 = _S487 * _S487;
-    float _S489 = (F32_max((_S445[int(26)]), (1.0f)));
+    float _S489 = (F32_max((_S447[int(28)]), (1.0f)));
     float _S490 = _S489 * _S489;
-    float _S491 = (F32_max((_S445[int(29)]), (1.0f)));
+    float _S491 = (F32_max((_S447[int(26)]), (1.0f)));
     float _S492 = _S491 * _S491;
-    float _S493 = (F32_max((_S445[int(30)]), (1.0f)));
+    float _S493 = (F32_max((_S447[int(29)]), (1.0f)));
     float _S494 = _S493 * _S493;
-    float _S495 = (F32_max((_S445[int(31)]), (1.0f)));
+    float _S495 = (F32_max((_S447[int(30)]), (1.0f)));
     float _S496 = _S495 * _S495;
-    float _S497 = (F32_max((_S445[int(32)]), (1.0f)));
+    float _S497 = (F32_max((_S447[int(31)]), (1.0f)));
     float _S498 = _S497 * _S497;
-    float _S499 = (*_s_dOut_1)[int(0)];
-    float _S500 = (*_s_dOut_1)[int(1)];
-    float _S501 = (*_s_dOut_1)[int(2)];
-    float _S502 = (*_s_dOut_1)[int(14)] / _S498;
-    float _S503 = _S445[int(20)] * - _S502;
-    float _S504 = _S497 * _S502;
-    DiffPair_float_0 _S505;
-    (&_S505)->primal_0 = _S445[int(32)];
-    (&_S505)->differential_0 = 0.0f;
-    DiffPair_float_0 _S506;
-    (&_S506)->primal_0 = 1.0f;
-    (&_S506)->differential_0 = 0.0f;
-    _d_max_0(&_S505, &_S506, _S503);
-    float _S507 = (*_s_dOut_1)[int(13)] / _S496;
-    float _S508 = _S445[int(19)] * - _S507;
-    float _S509 = _S495 * _S507;
-    DiffPair_float_0 _S510;
-    (&_S510)->primal_0 = _S445[int(31)];
-    (&_S510)->differential_0 = 0.0f;
-    DiffPair_float_0 _S511;
-    (&_S511)->primal_0 = 1.0f;
-    (&_S511)->differential_0 = 0.0f;
-    _d_max_0(&_S510, &_S511, _S508);
-    float _S512 = (*_s_dOut_1)[int(12)] / _S494;
-    float _S513 = _S445[int(18)] * - _S512;
-    float _S514 = _S493 * _S512;
-    DiffPair_float_0 _S515;
-    (&_S515)->primal_0 = _S445[int(30)];
-    (&_S515)->differential_0 = 0.0f;
-    DiffPair_float_0 _S516;
-    (&_S516)->primal_0 = 1.0f;
-    (&_S516)->differential_0 = 0.0f;
-    _d_max_0(&_S515, &_S516, _S513);
-    float _S517 = (*_s_dOut_1)[int(11)] / _S492;
-    float _S518 = _S445[int(17)] * - _S517;
-    float _S519 = _S491 * _S517;
-    DiffPair_float_0 _S520;
-    (&_S520)->primal_0 = _S445[int(29)];
-    (&_S520)->differential_0 = 0.0f;
-    DiffPair_float_0 _S521;
-    (&_S521)->primal_0 = 1.0f;
-    (&_S521)->differential_0 = 0.0f;
-    _d_max_0(&_S520, &_S521, _S518);
-    float _S522 = (*_s_dOut_1)[int(10)] / _S447;
-    float _S523 = _S445[int(16)] * - _S522;
-    float _S524 = _S446 * _S522;
-    float _S525 = (*_s_dOut_1)[int(9)] / _S447;
-    float _S526 = _S445[int(15)] * - _S525;
-    float _S527 = _S446 * _S525;
-    float _S528 = (*_s_dOut_1)[int(8)] / _S447;
-    float _S529 = _S445[int(14)] * - _S528;
-    float _S530 = _S446 * _S528;
-    float _S531 = (*_s_dOut_1)[int(7)] / _S447;
-    float _S532 = _S445[int(13)] * - _S531;
-    float _S533 = _S446 * _S531;
-    float _S534 = (*_s_dOut_1)[int(6)] / _S490;
-    float _S535 = _S445[int(12)] * - _S534;
-    float _S536 = _S489 * _S534;
-    DiffPair_float_0 _S537;
-    (&_S537)->primal_0 = _S445[int(26)];
-    (&_S537)->differential_0 = 0.0f;
-    DiffPair_float_0 _S538;
-    (&_S538)->primal_0 = 1.0f;
-    (&_S538)->differential_0 = 0.0f;
-    _d_max_0(&_S537, &_S538, _S535);
-    float _S539 = (*_s_dOut_1)[int(5)] / _S488;
-    float _S540 = _S445[int(11)] * - _S539;
-    float _S541 = _S487 * _S539;
-    DiffPair_float_0 _S542;
-    (&_S542)->primal_0 = _S445[int(28)];
-    (&_S542)->differential_0 = 0.0f;
-    DiffPair_float_0 _S543;
-    (&_S543)->primal_0 = 1.0f;
-    (&_S543)->differential_0 = 0.0f;
-    _d_max_0(&_S542, &_S543, _S540);
-    float _S544 = (*_s_dOut_1)[int(5)] / _S486;
-    float _S545 = _S445[int(10)] * - _S544;
-    float _S546 = _S485 * _S544;
-    DiffPair_float_0 _S547;
-    (&_S547)->primal_0 = _S445[int(27)];
-    (&_S547)->differential_0 = 0.0f;
-    DiffPair_float_0 _S548;
-    (&_S548)->primal_0 = 1.0f;
-    (&_S548)->differential_0 = 0.0f;
-    _d_max_0(&_S547, &_S548, _S545);
-    float _S549 = (*_s_dOut_1)[int(4)] / _S484;
-    float _S550 = _S549 / _S483;
-    float _S551 = _S445[int(9)] * - _S550;
-    float _S552 = _S482 * _S550;
-    DiffPair_float_0 _S553;
-    (&_S553)->primal_0 = _S445[int(25)];
-    (&_S553)->differential_0 = 0.0f;
-    DiffPair_float_0 _S554;
-    (&_S554)->primal_0 = 1.0f;
-    (&_S554)->differential_0 = 0.0f;
-    _d_max_0(&_S553, &_S554, _S551);
-    float _S555 = _S549 / _S481;
-    float _S556 = _S445[int(8)] * - _S555;
-    float _S557 = _S480 * _S555;
-    DiffPair_float_0 _S558;
-    (&_S558)->primal_0 = _S445[int(24)];
-    (&_S558)->differential_0 = 0.0f;
-    DiffPair_float_0 _S559;
-    (&_S559)->primal_0 = 1.0f;
-    (&_S559)->differential_0 = 0.0f;
-    _d_max_0(&_S558, &_S559, _S556);
-    float _S560 = (*_s_dOut_1)[int(3)] / _S479;
-    float _S561 = _S445[int(7)] * - _S560;
-    float _S562 = _S478 * _S560;
-    DiffPair_float_0 _S563;
-    (&_S563)->primal_0 = _S445[int(23)];
-    (&_S563)->differential_0 = 0.0f;
-    DiffPair_float_0 _S564;
-    (&_S564)->primal_0 = 1.0f;
-    (&_S564)->differential_0 = 0.0f;
-    _d_max_0(&_S563, &_S564, _S561);
-    DiffPair_float_0 _S565 = _S563;
-    float _S566 = _S523 + _S526 + _S529 + _S532;
-    FixedArray<float, 33>  _S567;
-    _S567[int(0)] = 0.0f;
-    _S567[int(1)] = 0.0f;
-    _S567[int(2)] = 0.0f;
-    _S567[int(3)] = 0.0f;
-    _S567[int(4)] = 0.0f;
-    _S567[int(5)] = 0.0f;
-    _S567[int(6)] = 0.0f;
-    _S567[int(7)] = 0.0f;
-    _S567[int(8)] = 0.0f;
-    _S567[int(9)] = 0.0f;
-    _S567[int(10)] = 0.0f;
-    _S567[int(11)] = 0.0f;
-    _S567[int(12)] = 0.0f;
-    _S567[int(13)] = 0.0f;
-    _S567[int(14)] = 0.0f;
-    _S567[int(15)] = 0.0f;
-    _S567[int(16)] = 0.0f;
-    _S567[int(17)] = 0.0f;
-    _S567[int(18)] = 0.0f;
-    _S567[int(19)] = 0.0f;
-    _S567[int(20)] = 0.0f;
-    _S567[int(21)] = 0.0f;
-    _S567[int(22)] = 0.0f;
-    _S567[int(23)] = 0.0f;
-    _S567[int(24)] = 0.0f;
-    _S567[int(25)] = 0.0f;
-    _S567[int(26)] = 0.0f;
-    _S567[int(27)] = 0.0f;
-    _S567[int(28)] = 0.0f;
-    _S567[int(29)] = 0.0f;
-    _S567[int(30)] = 0.0f;
-    _S567[int(31)] = 0.0f;
-    _S567[int(32)] = 0.0f;
-    _S567[int(32)] = _S505.differential_0;
-    _S567[int(20)] = _S504;
-    _S567[int(31)] = _S510.differential_0;
-    _S567[int(19)] = _S509;
-    _S567[int(30)] = _S515.differential_0;
-    _S567[int(18)] = _S514;
-    _S567[int(29)] = _S520.differential_0;
-    _S567[int(17)] = _S519;
-    _S567[int(16)] = _S524;
-    _S567[int(15)] = _S527;
-    _S567[int(14)] = _S530;
-    _S567[int(13)] = _S533;
-    _S567[int(26)] = _S537.differential_0;
-    _S567[int(12)] = _S536;
-    _S567[int(28)] = _S542.differential_0;
-    _S567[int(11)] = _S541;
-    _S567[int(27)] = _S547.differential_0;
-    _S567[int(10)] = _S546;
-    _S567[int(25)] = _S553.differential_0;
-    _S567[int(9)] = _S552;
-    _S567[int(24)] = _S558.differential_0;
-    _S567[int(8)] = _S557;
-    _S567[int(7)] = _S562;
-    float _S568 = _S567[int(0)];
-    float _S569 = _S567[int(1)];
-    float _S570 = _S567[int(2)];
-    float _S571 = _S567[int(3)];
-    float _S572 = _S567[int(4)];
-    float _S573 = _S567[int(5)];
-    float _S574 = _S567[int(6)];
-    float _S575 = _S567[int(7)];
-    float _S576 = _S567[int(8)];
-    float _S577 = _S567[int(9)];
-    float _S578 = _S567[int(10)];
-    float _S579 = _S567[int(11)];
-    float _S580 = _S567[int(12)];
-    float _S581 = _S567[int(13)];
-    float _S582 = _S567[int(14)];
-    float _S583 = _S567[int(15)];
-    float _S584 = _S567[int(16)];
-    float _S585 = _S567[int(17)];
-    float _S586 = _S567[int(18)];
-    float _S587 = _S567[int(19)];
-    float _S588 = _S567[int(20)];
-    float _S589 = _S567[int(21)];
-    float _S590 = _S567[int(22)];
-    float _S591 = _S567[int(23)];
-    float _S592 = _S567[int(24)];
-    float _S593 = _S567[int(25)];
-    float _S594 = _S567[int(26)];
-    float _S595 = _S567[int(27)];
-    float _S596 = _S567[int(28)];
-    float _S597 = _S567[int(29)];
-    float _S598 = _S567[int(30)];
-    float _S599 = _S567[int(31)];
-    float _S600 = _S567[int(32)];
-    FixedArray<float, 33>  _S601;
-    if(_S450)
+    float _S499 = (F32_max((_S447[int(32)]), (1.0f)));
+    float _S500 = _S499 * _S499;
+    float _S501 = (*_s_dOut_1)[int(0)];
+    float _S502 = (*_s_dOut_1)[int(1)];
+    float _S503 = (*_s_dOut_1)[int(2)];
+    float _S504 = (*_s_dOut_1)[int(14)] / _S500;
+    float _S505 = _S447[int(20)] * - _S504;
+    float _S506 = _S499 * _S504;
+    DiffPair_float_0 _S507;
+    (&_S507)->primal_0 = _S447[int(32)];
+    (&_S507)->differential_0 = 0.0f;
+    DiffPair_float_0 _S508;
+    (&_S508)->primal_0 = 1.0f;
+    (&_S508)->differential_0 = 0.0f;
+    _d_max_0(&_S507, &_S508, _S505);
+    float _S509 = (*_s_dOut_1)[int(13)] / _S498;
+    float _S510 = _S447[int(19)] * - _S509;
+    float _S511 = _S497 * _S509;
+    DiffPair_float_0 _S512;
+    (&_S512)->primal_0 = _S447[int(31)];
+    (&_S512)->differential_0 = 0.0f;
+    DiffPair_float_0 _S513;
+    (&_S513)->primal_0 = 1.0f;
+    (&_S513)->differential_0 = 0.0f;
+    _d_max_0(&_S512, &_S513, _S510);
+    float _S514 = (*_s_dOut_1)[int(12)] / _S496;
+    float _S515 = _S447[int(18)] * - _S514;
+    float _S516 = _S495 * _S514;
+    DiffPair_float_0 _S517;
+    (&_S517)->primal_0 = _S447[int(30)];
+    (&_S517)->differential_0 = 0.0f;
+    DiffPair_float_0 _S518;
+    (&_S518)->primal_0 = 1.0f;
+    (&_S518)->differential_0 = 0.0f;
+    _d_max_0(&_S517, &_S518, _S515);
+    float _S519 = (*_s_dOut_1)[int(11)] / _S494;
+    float _S520 = _S447[int(17)] * - _S519;
+    float _S521 = _S493 * _S519;
+    DiffPair_float_0 _S522;
+    (&_S522)->primal_0 = _S447[int(29)];
+    (&_S522)->differential_0 = 0.0f;
+    DiffPair_float_0 _S523;
+    (&_S523)->primal_0 = 1.0f;
+    (&_S523)->differential_0 = 0.0f;
+    _d_max_0(&_S522, &_S523, _S520);
+    float _S524 = (*_s_dOut_1)[int(10)] / _S449;
+    float _S525 = _S447[int(16)] * - _S524;
+    float _S526 = _S448 * _S524;
+    float _S527 = (*_s_dOut_1)[int(9)] / _S449;
+    float _S528 = _S447[int(15)] * - _S527;
+    float _S529 = _S448 * _S527;
+    float _S530 = (*_s_dOut_1)[int(8)] / _S449;
+    float _S531 = _S447[int(14)] * - _S530;
+    float _S532 = _S448 * _S530;
+    float _S533 = (*_s_dOut_1)[int(7)] / _S449;
+    float _S534 = _S447[int(13)] * - _S533;
+    float _S535 = _S448 * _S533;
+    float _S536 = (*_s_dOut_1)[int(6)] / _S492;
+    float _S537 = _S447[int(12)] * - _S536;
+    float _S538 = _S491 * _S536;
+    DiffPair_float_0 _S539;
+    (&_S539)->primal_0 = _S447[int(26)];
+    (&_S539)->differential_0 = 0.0f;
+    DiffPair_float_0 _S540;
+    (&_S540)->primal_0 = 1.0f;
+    (&_S540)->differential_0 = 0.0f;
+    _d_max_0(&_S539, &_S540, _S537);
+    float _S541 = (*_s_dOut_1)[int(5)] / _S490;
+    float _S542 = _S447[int(11)] * - _S541;
+    float _S543 = _S489 * _S541;
+    DiffPair_float_0 _S544;
+    (&_S544)->primal_0 = _S447[int(28)];
+    (&_S544)->differential_0 = 0.0f;
+    DiffPair_float_0 _S545;
+    (&_S545)->primal_0 = 1.0f;
+    (&_S545)->differential_0 = 0.0f;
+    _d_max_0(&_S544, &_S545, _S542);
+    float _S546 = (*_s_dOut_1)[int(5)] / _S488;
+    float _S547 = _S447[int(10)] * - _S546;
+    float _S548 = _S487 * _S546;
+    DiffPair_float_0 _S549;
+    (&_S549)->primal_0 = _S447[int(27)];
+    (&_S549)->differential_0 = 0.0f;
+    DiffPair_float_0 _S550;
+    (&_S550)->primal_0 = 1.0f;
+    (&_S550)->differential_0 = 0.0f;
+    _d_max_0(&_S549, &_S550, _S547);
+    float _S551 = (*_s_dOut_1)[int(4)] / _S486;
+    float _S552 = _S551 / _S485;
+    float _S553 = _S447[int(9)] * - _S552;
+    float _S554 = _S484 * _S552;
+    DiffPair_float_0 _S555;
+    (&_S555)->primal_0 = _S447[int(25)];
+    (&_S555)->differential_0 = 0.0f;
+    DiffPair_float_0 _S556;
+    (&_S556)->primal_0 = 1.0f;
+    (&_S556)->differential_0 = 0.0f;
+    _d_max_0(&_S555, &_S556, _S553);
+    float _S557 = _S551 / _S483;
+    float _S558 = _S447[int(8)] * - _S557;
+    float _S559 = _S482 * _S557;
+    DiffPair_float_0 _S560;
+    (&_S560)->primal_0 = _S447[int(24)];
+    (&_S560)->differential_0 = 0.0f;
+    DiffPair_float_0 _S561;
+    (&_S561)->primal_0 = 1.0f;
+    (&_S561)->differential_0 = 0.0f;
+    _d_max_0(&_S560, &_S561, _S558);
+    float _S562 = (*_s_dOut_1)[int(3)] / _S481;
+    float _S563 = _S447[int(7)] * - _S562;
+    float _S564 = _S480 * _S562;
+    DiffPair_float_0 _S565;
+    (&_S565)->primal_0 = _S447[int(23)];
+    (&_S565)->differential_0 = 0.0f;
+    DiffPair_float_0 _S566;
+    (&_S566)->primal_0 = 1.0f;
+    (&_S566)->differential_0 = 0.0f;
+    _d_max_0(&_S565, &_S566, _S563);
+    DiffPair_float_0 _S567 = _S565;
+    float _S568 = _S525 + _S528 + _S531 + _S534;
+    FixedArray<float, 33>  _S569;
+    _S569[int(0)] = 0.0f;
+    _S569[int(1)] = 0.0f;
+    _S569[int(2)] = 0.0f;
+    _S569[int(3)] = 0.0f;
+    _S569[int(4)] = 0.0f;
+    _S569[int(5)] = 0.0f;
+    _S569[int(6)] = 0.0f;
+    _S569[int(7)] = 0.0f;
+    _S569[int(8)] = 0.0f;
+    _S569[int(9)] = 0.0f;
+    _S569[int(10)] = 0.0f;
+    _S569[int(11)] = 0.0f;
+    _S569[int(12)] = 0.0f;
+    _S569[int(13)] = 0.0f;
+    _S569[int(14)] = 0.0f;
+    _S569[int(15)] = 0.0f;
+    _S569[int(16)] = 0.0f;
+    _S569[int(17)] = 0.0f;
+    _S569[int(18)] = 0.0f;
+    _S569[int(19)] = 0.0f;
+    _S569[int(20)] = 0.0f;
+    _S569[int(21)] = 0.0f;
+    _S569[int(22)] = 0.0f;
+    _S569[int(23)] = 0.0f;
+    _S569[int(24)] = 0.0f;
+    _S569[int(25)] = 0.0f;
+    _S569[int(26)] = 0.0f;
+    _S569[int(27)] = 0.0f;
+    _S569[int(28)] = 0.0f;
+    _S569[int(29)] = 0.0f;
+    _S569[int(30)] = 0.0f;
+    _S569[int(31)] = 0.0f;
+    _S569[int(32)] = 0.0f;
+    _S569[int(32)] = _S507.differential_0;
+    _S569[int(20)] = _S506;
+    _S569[int(31)] = _S512.differential_0;
+    _S569[int(19)] = _S511;
+    _S569[int(30)] = _S517.differential_0;
+    _S569[int(18)] = _S516;
+    _S569[int(29)] = _S522.differential_0;
+    _S569[int(17)] = _S521;
+    _S569[int(16)] = _S526;
+    _S569[int(15)] = _S529;
+    _S569[int(14)] = _S532;
+    _S569[int(13)] = _S535;
+    _S569[int(26)] = _S539.differential_0;
+    _S569[int(12)] = _S538;
+    _S569[int(28)] = _S544.differential_0;
+    _S569[int(11)] = _S543;
+    _S569[int(27)] = _S549.differential_0;
+    _S569[int(10)] = _S548;
+    _S569[int(25)] = _S555.differential_0;
+    _S569[int(9)] = _S554;
+    _S569[int(24)] = _S560.differential_0;
+    _S569[int(8)] = _S559;
+    _S569[int(7)] = _S564;
+    float _S570 = _S569[int(0)];
+    float _S571 = _S569[int(1)];
+    float _S572 = _S569[int(2)];
+    float _S573 = _S569[int(3)];
+    float _S574 = _S569[int(4)];
+    float _S575 = _S569[int(5)];
+    float _S576 = _S569[int(6)];
+    float _S577 = _S569[int(7)];
+    float _S578 = _S569[int(8)];
+    float _S579 = _S569[int(9)];
+    float _S580 = _S569[int(10)];
+    float _S581 = _S569[int(11)];
+    float _S582 = _S569[int(12)];
+    float _S583 = _S569[int(13)];
+    float _S584 = _S569[int(14)];
+    float _S585 = _S569[int(15)];
+    float _S586 = _S569[int(16)];
+    float _S587 = _S569[int(17)];
+    float _S588 = _S569[int(18)];
+    float _S589 = _S569[int(19)];
+    float _S590 = _S569[int(20)];
+    float _S591 = _S569[int(21)];
+    float _S592 = _S569[int(22)];
+    float _S593 = _S569[int(23)];
+    float _S594 = _S569[int(24)];
+    float _S595 = _S569[int(25)];
+    float _S596 = _S569[int(26)];
+    float _S597 = _S569[int(27)];
+    float _S598 = _S569[int(28)];
+    float _S599 = _S569[int(29)];
+    float _S600 = _S569[int(30)];
+    float _S601 = _S569[int(31)];
+    float _S602 = _S569[int(32)];
+    FixedArray<float, 33>  _S603;
+    if(_S452)
     {
-        float _S602 = _S451 * _S501;
-        DiffPair_float_0 _S603;
-        (&_S603)->primal_0 = _S452;
-        (&_S603)->differential_0 = 0.0f;
-        DiffPair_float_0 _S604;
-        (&_S604)->primal_0 = 0.0f;
-        (&_S604)->differential_0 = 0.0f;
+        float _S604 = _S453 * _S503;
         DiffPair_float_0 _S605;
-        (&_S605)->primal_0 = 2.0f;
+        (&_S605)->primal_0 = _S454;
         (&_S605)->differential_0 = 0.0f;
-        s_bwd_prop_clamp_0(&_S603, &_S604, &_S605, _S602);
-        float _S606 = - _S603.differential_0 / _S453;
-        float _S607 = _S454 * - _S606;
-        float _S608 = _S455 * _S606;
-        DiffPair_float_0 _S609;
-        (&_S609)->primal_0 = _S456;
-        (&_S609)->differential_0 = 0.0f;
-        s_bwd_prop_sqrt_0(&_S609, _S607);
-        DiffPair_float_0 _S610;
-        (&_S610)->primal_0 = 9.999999960041972e-13f;
-        (&_S610)->differential_0 = 0.0f;
+        DiffPair_float_0 _S606;
+        (&_S606)->primal_0 = 0.0f;
+        (&_S606)->differential_0 = 0.0f;
+        DiffPair_float_0 _S607;
+        (&_S607)->primal_0 = 2.0f;
+        (&_S607)->differential_0 = 0.0f;
+        s_bwd_prop_clamp_0(&_S605, &_S606, &_S607, _S604);
+        float _S608 = - _S605.differential_0 / _S455;
+        float _S609 = _S456 * - _S608;
+        float _S610 = _S457 * _S608;
         DiffPair_float_0 _S611;
-        (&_S611)->primal_0 = _S457;
+        (&_S611)->primal_0 = _S458;
         (&_S611)->differential_0 = 0.0f;
-        _d_max_0(&_S610, &_S611, _S609.differential_0);
-        float _S612 = _S458 * _S611.differential_0;
-        float _S613 = _S459 * _S611.differential_0;
-        float _S614 = - _S612 / _S460;
-        float _S615 = _S462 * (_S445[int(23)] * _S614);
-        float _S616 = - _S613 / _S460;
-        float _S617 = _S464 * (_S445[int(23)] * _S616);
-        float _S618 = - _S608 / _S460;
-        float _S619 = _S445[int(23)] * _S618;
-        float _S620 = _S615 + _S615 + _S464 * _S619;
-        float _S621 = _S617 + _S617 + _S462 * _S619;
-        float _S622 = _S461 * - _S614 + _S463 * - _S616 + _S465 * - _S618 + _S565.differential_0;
-        FixedArray<float, 33>  _S623;
-        _S623[int(0)] = 0.0f;
-        _S623[int(1)] = 0.0f;
-        _S623[int(2)] = 0.0f;
-        _S623[int(3)] = 0.0f;
-        _S623[int(4)] = 0.0f;
-        _S623[int(5)] = 0.0f;
-        _S623[int(6)] = 0.0f;
-        _S623[int(7)] = 0.0f;
-        _S623[int(8)] = 0.0f;
-        _S623[int(9)] = 0.0f;
-        _S623[int(10)] = 0.0f;
-        _S623[int(11)] = 0.0f;
-        _S623[int(12)] = 0.0f;
-        _S623[int(13)] = 0.0f;
-        _S623[int(14)] = 0.0f;
-        _S623[int(15)] = 0.0f;
-        _S623[int(16)] = 0.0f;
-        _S623[int(17)] = 0.0f;
-        _S623[int(18)] = 0.0f;
-        _S623[int(19)] = 0.0f;
-        _S623[int(20)] = 0.0f;
-        _S623[int(21)] = 0.0f;
-        _S623[int(22)] = 0.0f;
-        _S623[int(23)] = 0.0f;
-        _S623[int(24)] = 0.0f;
-        _S623[int(25)] = 0.0f;
-        _S623[int(26)] = 0.0f;
-        _S623[int(27)] = 0.0f;
-        _S623[int(28)] = 0.0f;
-        _S623[int(29)] = 0.0f;
-        _S623[int(30)] = 0.0f;
-        _S623[int(31)] = 0.0f;
-        _S623[int(32)] = 0.0f;
-        _S623[int(5)] = _S612;
-        _S623[int(4)] = _S613;
-        _S623[int(3)] = _S620;
-        _S623[int(2)] = _S621;
-        _S623[int(6)] = _S608;
-        float _S624 = _S569 + _S623[int(1)];
-        float _S625 = _S570 + _S623[int(2)];
-        float _S626 = _S571 + _S623[int(3)];
-        float _S627 = _S572 + _S623[int(4)];
-        float _S628 = _S573 + _S623[int(5)];
-        float _S629 = _S574 + _S623[int(6)];
-        float _S630 = _S575 + _S623[int(7)];
-        float _S631 = _S576 + _S623[int(8)];
-        float _S632 = _S577 + _S623[int(9)];
-        float _S633 = _S578 + _S623[int(10)];
-        float _S634 = _S579 + _S623[int(11)];
-        float _S635 = _S580 + _S623[int(12)];
-        float _S636 = _S581 + _S623[int(13)];
-        float _S637 = _S582 + _S623[int(14)];
-        float _S638 = _S583 + _S623[int(15)];
-        float _S639 = _S584 + _S623[int(16)];
-        float _S640 = _S585 + _S623[int(17)];
-        float _S641 = _S586 + _S623[int(18)];
-        float _S642 = _S587 + _S623[int(19)];
-        float _S643 = _S588 + _S623[int(20)];
-        float _S644 = _S589 + _S623[int(21)];
-        float _S645 = _S590 + _S623[int(22)];
-        float _S646 = _S591 + _S623[int(23)];
-        float _S647 = _S592 + _S623[int(24)];
-        float _S648 = _S593 + _S623[int(25)];
-        float _S649 = _S594 + _S623[int(26)];
-        float _S650 = _S595 + _S623[int(27)];
-        float _S651 = _S596 + _S623[int(28)];
-        float _S652 = _S597 + _S623[int(29)];
-        float _S653 = _S598 + _S623[int(30)];
-        float _S654 = _S599 + _S623[int(31)];
-        float _S655 = _S600 + _S623[int(32)];
-        _S601[int(0)] = _S568 + _S623[int(0)];
-        _S601[int(1)] = _S624;
-        _S601[int(2)] = _S625;
-        _S601[int(3)] = _S626;
-        _S601[int(4)] = _S627;
-        _S601[int(5)] = _S628;
-        _S601[int(6)] = _S629;
-        _S601[int(7)] = _S630;
-        _S601[int(8)] = _S631;
-        _S601[int(9)] = _S632;
-        _S601[int(10)] = _S633;
-        _S601[int(11)] = _S634;
-        _S601[int(12)] = _S635;
-        _S601[int(13)] = _S636;
-        _S601[int(14)] = _S637;
-        _S601[int(15)] = _S638;
-        _S601[int(16)] = _S639;
-        _S601[int(17)] = _S640;
-        _S601[int(18)] = _S641;
-        _S601[int(19)] = _S642;
-        _S601[int(20)] = _S643;
-        _S601[int(21)] = _S644;
-        _S601[int(22)] = _S645;
-        _S601[int(23)] = _S646;
-        _S601[int(24)] = _S647;
-        _S601[int(25)] = _S648;
-        _S601[int(26)] = _S649;
-        _S601[int(27)] = _S650;
-        _S601[int(28)] = _S651;
-        _S601[int(29)] = _S652;
-        _S601[int(30)] = _S653;
-        _S601[int(31)] = _S654;
-        _S601[int(32)] = _S655;
-        _S451 = _S622;
+        s_bwd_prop_sqrt_0(&_S611, _S609);
+        DiffPair_float_0 _S612;
+        (&_S612)->primal_0 = 9.999999960041972e-13f;
+        (&_S612)->differential_0 = 0.0f;
+        DiffPair_float_0 _S613;
+        (&_S613)->primal_0 = _S459;
+        (&_S613)->differential_0 = 0.0f;
+        _d_max_0(&_S612, &_S613, _S611.differential_0);
+        float _S614 = _S460 * _S613.differential_0;
+        float _S615 = _S461 * _S613.differential_0;
+        float _S616 = - _S614 / _S462;
+        float _S617 = _S464 * (_S447[int(23)] * _S616);
+        float _S618 = - _S615 / _S462;
+        float _S619 = _S466 * (_S447[int(23)] * _S618);
+        float _S620 = - _S610 / _S462;
+        float _S621 = _S447[int(23)] * _S620;
+        float _S622 = _S617 + _S617 + _S466 * _S621;
+        float _S623 = _S619 + _S619 + _S464 * _S621;
+        float _S624 = _S463 * - _S616 + _S465 * - _S618 + _S467 * - _S620 + _S567.differential_0;
+        FixedArray<float, 33>  _S625;
+        _S625[int(0)] = 0.0f;
+        _S625[int(1)] = 0.0f;
+        _S625[int(2)] = 0.0f;
+        _S625[int(3)] = 0.0f;
+        _S625[int(4)] = 0.0f;
+        _S625[int(5)] = 0.0f;
+        _S625[int(6)] = 0.0f;
+        _S625[int(7)] = 0.0f;
+        _S625[int(8)] = 0.0f;
+        _S625[int(9)] = 0.0f;
+        _S625[int(10)] = 0.0f;
+        _S625[int(11)] = 0.0f;
+        _S625[int(12)] = 0.0f;
+        _S625[int(13)] = 0.0f;
+        _S625[int(14)] = 0.0f;
+        _S625[int(15)] = 0.0f;
+        _S625[int(16)] = 0.0f;
+        _S625[int(17)] = 0.0f;
+        _S625[int(18)] = 0.0f;
+        _S625[int(19)] = 0.0f;
+        _S625[int(20)] = 0.0f;
+        _S625[int(21)] = 0.0f;
+        _S625[int(22)] = 0.0f;
+        _S625[int(23)] = 0.0f;
+        _S625[int(24)] = 0.0f;
+        _S625[int(25)] = 0.0f;
+        _S625[int(26)] = 0.0f;
+        _S625[int(27)] = 0.0f;
+        _S625[int(28)] = 0.0f;
+        _S625[int(29)] = 0.0f;
+        _S625[int(30)] = 0.0f;
+        _S625[int(31)] = 0.0f;
+        _S625[int(32)] = 0.0f;
+        _S625[int(5)] = _S614;
+        _S625[int(4)] = _S615;
+        _S625[int(3)] = _S622;
+        _S625[int(2)] = _S623;
+        _S625[int(6)] = _S610;
+        float _S626 = _S571 + _S625[int(1)];
+        float _S627 = _S572 + _S625[int(2)];
+        float _S628 = _S573 + _S625[int(3)];
+        float _S629 = _S574 + _S625[int(4)];
+        float _S630 = _S575 + _S625[int(5)];
+        float _S631 = _S576 + _S625[int(6)];
+        float _S632 = _S577 + _S625[int(7)];
+        float _S633 = _S578 + _S625[int(8)];
+        float _S634 = _S579 + _S625[int(9)];
+        float _S635 = _S580 + _S625[int(10)];
+        float _S636 = _S581 + _S625[int(11)];
+        float _S637 = _S582 + _S625[int(12)];
+        float _S638 = _S583 + _S625[int(13)];
+        float _S639 = _S584 + _S625[int(14)];
+        float _S640 = _S585 + _S625[int(15)];
+        float _S641 = _S586 + _S625[int(16)];
+        float _S642 = _S587 + _S625[int(17)];
+        float _S643 = _S588 + _S625[int(18)];
+        float _S644 = _S589 + _S625[int(19)];
+        float _S645 = _S590 + _S625[int(20)];
+        float _S646 = _S591 + _S625[int(21)];
+        float _S647 = _S592 + _S625[int(22)];
+        float _S648 = _S593 + _S625[int(23)];
+        float _S649 = _S594 + _S625[int(24)];
+        float _S650 = _S595 + _S625[int(25)];
+        float _S651 = _S596 + _S625[int(26)];
+        float _S652 = _S597 + _S625[int(27)];
+        float _S653 = _S598 + _S625[int(28)];
+        float _S654 = _S599 + _S625[int(29)];
+        float _S655 = _S600 + _S625[int(30)];
+        float _S656 = _S601 + _S625[int(31)];
+        float _S657 = _S602 + _S625[int(32)];
+        _S603[int(0)] = _S570 + _S625[int(0)];
+        _S603[int(1)] = _S626;
+        _S603[int(2)] = _S627;
+        _S603[int(3)] = _S628;
+        _S603[int(4)] = _S629;
+        _S603[int(5)] = _S630;
+        _S603[int(6)] = _S631;
+        _S603[int(7)] = _S632;
+        _S603[int(8)] = _S633;
+        _S603[int(9)] = _S634;
+        _S603[int(10)] = _S635;
+        _S603[int(11)] = _S636;
+        _S603[int(12)] = _S637;
+        _S603[int(13)] = _S638;
+        _S603[int(14)] = _S639;
+        _S603[int(15)] = _S640;
+        _S603[int(16)] = _S641;
+        _S603[int(17)] = _S642;
+        _S603[int(18)] = _S643;
+        _S603[int(19)] = _S644;
+        _S603[int(20)] = _S645;
+        _S603[int(21)] = _S646;
+        _S603[int(22)] = _S647;
+        _S603[int(23)] = _S648;
+        _S603[int(24)] = _S649;
+        _S603[int(25)] = _S650;
+        _S603[int(26)] = _S651;
+        _S603[int(27)] = _S652;
+        _S603[int(28)] = _S653;
+        _S603[int(29)] = _S654;
+        _S603[int(30)] = _S655;
+        _S603[int(31)] = _S656;
+        _S603[int(32)] = _S657;
+        _S453 = _S624;
     }
     else
     {
-        _S601[int(0)] = _S568;
-        _S601[int(1)] = _S569;
-        _S601[int(2)] = _S570;
-        _S601[int(3)] = _S571;
-        _S601[int(4)] = _S572;
-        _S601[int(5)] = _S573;
-        _S601[int(6)] = _S574;
-        _S601[int(7)] = _S575;
-        _S601[int(8)] = _S576;
-        _S601[int(9)] = _S577;
-        _S601[int(10)] = _S578;
-        _S601[int(11)] = _S579;
-        _S601[int(12)] = _S580;
-        _S601[int(13)] = _S581;
-        _S601[int(14)] = _S582;
-        _S601[int(15)] = _S583;
-        _S601[int(16)] = _S584;
-        _S601[int(17)] = _S585;
-        _S601[int(18)] = _S586;
-        _S601[int(19)] = _S587;
-        _S601[int(20)] = _S588;
-        _S601[int(21)] = _S589;
-        _S601[int(22)] = _S590;
-        _S601[int(23)] = _S591;
-        _S601[int(24)] = _S592;
-        _S601[int(25)] = _S593;
-        _S601[int(26)] = _S594;
-        _S601[int(27)] = _S595;
-        _S601[int(28)] = _S596;
-        _S601[int(29)] = _S597;
-        _S601[int(30)] = _S598;
-        _S601[int(31)] = _S599;
-        _S601[int(32)] = _S600;
-        _S451 = _S565.differential_0;
+        _S603[int(0)] = _S570;
+        _S603[int(1)] = _S571;
+        _S603[int(2)] = _S572;
+        _S603[int(3)] = _S573;
+        _S603[int(4)] = _S574;
+        _S603[int(5)] = _S575;
+        _S603[int(6)] = _S576;
+        _S603[int(7)] = _S577;
+        _S603[int(8)] = _S578;
+        _S603[int(9)] = _S579;
+        _S603[int(10)] = _S580;
+        _S603[int(11)] = _S581;
+        _S603[int(12)] = _S582;
+        _S603[int(13)] = _S583;
+        _S603[int(14)] = _S584;
+        _S603[int(15)] = _S585;
+        _S603[int(16)] = _S586;
+        _S603[int(17)] = _S587;
+        _S603[int(18)] = _S588;
+        _S603[int(19)] = _S589;
+        _S603[int(20)] = _S590;
+        _S603[int(21)] = _S591;
+        _S603[int(22)] = _S592;
+        _S603[int(23)] = _S593;
+        _S603[int(24)] = _S594;
+        _S603[int(25)] = _S595;
+        _S603[int(26)] = _S596;
+        _S603[int(27)] = _S597;
+        _S603[int(28)] = _S598;
+        _S603[int(29)] = _S599;
+        _S603[int(30)] = _S600;
+        _S603[int(31)] = _S601;
+        _S603[int(32)] = _S602;
+        _S453 = _S567.differential_0;
     }
-    if(_S449)
+    if(_S451)
     {
-        FixedArray<float, 33>  _S656;
-        _S656[int(0)] = 0.0f;
-        _S656[int(1)] = 0.0f;
-        _S656[int(2)] = 0.0f;
-        _S656[int(3)] = 0.0f;
-        _S656[int(4)] = 0.0f;
-        _S656[int(5)] = 0.0f;
-        _S656[int(6)] = 0.0f;
-        _S656[int(7)] = 0.0f;
-        _S656[int(8)] = 0.0f;
-        _S656[int(9)] = 0.0f;
-        _S656[int(10)] = 0.0f;
-        _S656[int(11)] = 0.0f;
-        _S656[int(12)] = 0.0f;
-        _S656[int(13)] = 0.0f;
-        _S656[int(14)] = 0.0f;
-        _S656[int(15)] = 0.0f;
-        _S656[int(16)] = 0.0f;
-        _S656[int(17)] = 0.0f;
-        _S656[int(18)] = 0.0f;
-        _S656[int(19)] = 0.0f;
-        _S656[int(20)] = 0.0f;
-        _S656[int(21)] = 0.0f;
-        _S656[int(22)] = 0.0f;
-        _S656[int(23)] = 0.0f;
-        _S656[int(24)] = 0.0f;
-        _S656[int(25)] = 0.0f;
-        _S656[int(26)] = 0.0f;
-        _S656[int(27)] = 0.0f;
-        _S656[int(28)] = 0.0f;
-        _S656[int(29)] = 0.0f;
-        _S656[int(30)] = 0.0f;
-        _S656[int(31)] = 0.0f;
-        _S656[int(32)] = 0.0f;
-        _S656[int(3)] = 0.0f;
-        float _S657 = _S601[int(1)] + _S656[int(1)];
-        float _S658 = _S601[int(2)] + _S656[int(2)];
-        float _S659 = _S601[int(3)] + _S656[int(3)];
-        float _S660 = _S601[int(4)] + _S656[int(4)];
-        float _S661 = _S601[int(5)] + _S656[int(5)];
-        float _S662 = _S601[int(6)] + _S656[int(6)];
-        float _S663 = _S601[int(7)] + _S656[int(7)];
-        float _S664 = _S601[int(8)] + _S656[int(8)];
-        float _S665 = _S601[int(9)] + _S656[int(9)];
-        float _S666 = _S601[int(10)] + _S656[int(10)];
-        float _S667 = _S601[int(11)] + _S656[int(11)];
-        float _S668 = _S601[int(12)] + _S656[int(12)];
-        float _S669 = _S601[int(13)] + _S656[int(13)];
-        float _S670 = _S601[int(14)] + _S656[int(14)];
-        float _S671 = _S601[int(15)] + _S656[int(15)];
-        float _S672 = _S601[int(16)] + _S656[int(16)];
-        float _S673 = _S601[int(17)] + _S656[int(17)];
-        float _S674 = _S601[int(18)] + _S656[int(18)];
-        float _S675 = _S601[int(19)] + _S656[int(19)];
-        float _S676 = _S601[int(20)] + _S656[int(20)];
-        float _S677 = _S601[int(21)] + _S656[int(21)];
-        float _S678 = _S601[int(22)] + _S656[int(22)];
-        float _S679 = _S601[int(23)] + _S656[int(23)];
-        float _S680 = _S601[int(24)] + _S656[int(24)];
-        float _S681 = _S601[int(25)] + _S656[int(25)];
-        float _S682 = _S601[int(26)] + _S656[int(26)];
-        float _S683 = _S601[int(27)] + _S656[int(27)];
-        float _S684 = _S601[int(28)] + _S656[int(28)];
-        float _S685 = _S601[int(29)] + _S656[int(29)];
-        float _S686 = _S601[int(30)] + _S656[int(30)];
-        float _S687 = _S601[int(31)] + _S656[int(31)];
-        float _S688 = _S601[int(32)] + _S656[int(32)];
-        _S601[int(0)] = _S601[int(0)] + _S656[int(0)];
-        _S601[int(1)] = _S657;
-        _S601[int(2)] = _S658;
-        _S601[int(3)] = _S659;
-        _S601[int(4)] = _S660;
-        _S601[int(5)] = _S661;
-        _S601[int(6)] = _S662;
-        _S601[int(7)] = _S663;
-        _S601[int(8)] = _S664;
-        _S601[int(9)] = _S665;
-        _S601[int(10)] = _S666;
-        _S601[int(11)] = _S667;
-        _S601[int(12)] = _S668;
-        _S601[int(13)] = _S669;
-        _S601[int(14)] = _S670;
-        _S601[int(15)] = _S671;
-        _S601[int(16)] = _S672;
-        _S601[int(17)] = _S673;
-        _S601[int(18)] = _S674;
-        _S601[int(19)] = _S675;
-        _S601[int(20)] = _S676;
-        _S601[int(21)] = _S677;
-        _S601[int(22)] = _S678;
-        _S601[int(23)] = _S679;
-        _S601[int(24)] = _S680;
-        _S601[int(25)] = _S681;
-        _S601[int(26)] = _S682;
-        _S601[int(27)] = _S683;
-        _S601[int(28)] = _S684;
-        _S601[int(29)] = _S685;
-        _S601[int(30)] = _S686;
-        _S601[int(31)] = _S687;
-        _S601[int(32)] = _S688;
+        FixedArray<float, 33>  _S658;
+        _S658[int(0)] = 0.0f;
+        _S658[int(1)] = 0.0f;
+        _S658[int(2)] = 0.0f;
+        _S658[int(3)] = 0.0f;
+        _S658[int(4)] = 0.0f;
+        _S658[int(5)] = 0.0f;
+        _S658[int(6)] = 0.0f;
+        _S658[int(7)] = 0.0f;
+        _S658[int(8)] = 0.0f;
+        _S658[int(9)] = 0.0f;
+        _S658[int(10)] = 0.0f;
+        _S658[int(11)] = 0.0f;
+        _S658[int(12)] = 0.0f;
+        _S658[int(13)] = 0.0f;
+        _S658[int(14)] = 0.0f;
+        _S658[int(15)] = 0.0f;
+        _S658[int(16)] = 0.0f;
+        _S658[int(17)] = 0.0f;
+        _S658[int(18)] = 0.0f;
+        _S658[int(19)] = 0.0f;
+        _S658[int(20)] = 0.0f;
+        _S658[int(21)] = 0.0f;
+        _S658[int(22)] = 0.0f;
+        _S658[int(23)] = 0.0f;
+        _S658[int(24)] = 0.0f;
+        _S658[int(25)] = 0.0f;
+        _S658[int(26)] = 0.0f;
+        _S658[int(27)] = 0.0f;
+        _S658[int(28)] = 0.0f;
+        _S658[int(29)] = 0.0f;
+        _S658[int(30)] = 0.0f;
+        _S658[int(31)] = 0.0f;
+        _S658[int(32)] = 0.0f;
+        _S658[int(3)] = 0.0f;
+        float _S659 = _S603[int(1)] + _S658[int(1)];
+        float _S660 = _S603[int(2)] + _S658[int(2)];
+        float _S661 = _S603[int(3)] + _S658[int(3)];
+        float _S662 = _S603[int(4)] + _S658[int(4)];
+        float _S663 = _S603[int(5)] + _S658[int(5)];
+        float _S664 = _S603[int(6)] + _S658[int(6)];
+        float _S665 = _S603[int(7)] + _S658[int(7)];
+        float _S666 = _S603[int(8)] + _S658[int(8)];
+        float _S667 = _S603[int(9)] + _S658[int(9)];
+        float _S668 = _S603[int(10)] + _S658[int(10)];
+        float _S669 = _S603[int(11)] + _S658[int(11)];
+        float _S670 = _S603[int(12)] + _S658[int(12)];
+        float _S671 = _S603[int(13)] + _S658[int(13)];
+        float _S672 = _S603[int(14)] + _S658[int(14)];
+        float _S673 = _S603[int(15)] + _S658[int(15)];
+        float _S674 = _S603[int(16)] + _S658[int(16)];
+        float _S675 = _S603[int(17)] + _S658[int(17)];
+        float _S676 = _S603[int(18)] + _S658[int(18)];
+        float _S677 = _S603[int(19)] + _S658[int(19)];
+        float _S678 = _S603[int(20)] + _S658[int(20)];
+        float _S679 = _S603[int(21)] + _S658[int(21)];
+        float _S680 = _S603[int(22)] + _S658[int(22)];
+        float _S681 = _S603[int(23)] + _S658[int(23)];
+        float _S682 = _S603[int(24)] + _S658[int(24)];
+        float _S683 = _S603[int(25)] + _S658[int(25)];
+        float _S684 = _S603[int(26)] + _S658[int(26)];
+        float _S685 = _S603[int(27)] + _S658[int(27)];
+        float _S686 = _S603[int(28)] + _S658[int(28)];
+        float _S687 = _S603[int(29)] + _S658[int(29)];
+        float _S688 = _S603[int(30)] + _S658[int(30)];
+        float _S689 = _S603[int(31)] + _S658[int(31)];
+        float _S690 = _S603[int(32)] + _S658[int(32)];
+        _S603[int(0)] = _S603[int(0)] + _S658[int(0)];
+        _S603[int(1)] = _S659;
+        _S603[int(2)] = _S660;
+        _S603[int(3)] = _S661;
+        _S603[int(4)] = _S662;
+        _S603[int(5)] = _S663;
+        _S603[int(6)] = _S664;
+        _S603[int(7)] = _S665;
+        _S603[int(8)] = _S666;
+        _S603[int(9)] = _S667;
+        _S603[int(10)] = _S668;
+        _S603[int(11)] = _S669;
+        _S603[int(12)] = _S670;
+        _S603[int(13)] = _S671;
+        _S603[int(14)] = _S672;
+        _S603[int(15)] = _S673;
+        _S603[int(16)] = _S674;
+        _S603[int(17)] = _S675;
+        _S603[int(18)] = _S676;
+        _S603[int(19)] = _S677;
+        _S603[int(20)] = _S678;
+        _S603[int(21)] = _S679;
+        _S603[int(22)] = _S680;
+        _S603[int(23)] = _S681;
+        _S603[int(24)] = _S682;
+        _S603[int(25)] = _S683;
+        _S603[int(26)] = _S684;
+        _S603[int(27)] = _S685;
+        _S603[int(28)] = _S686;
+        _S603[int(29)] = _S687;
+        _S603[int(30)] = _S688;
+        _S603[int(31)] = _S689;
+        _S603[int(32)] = _S690;
     }
-    float _S689 = -10.0f * _S500;
-    DiffPair_float_0 _S690;
-    (&_S690)->primal_0 = _S448;
-    (&_S690)->differential_0 = 0.0f;
-    s_bwd_prop_log10_0(&_S690, _S689);
-    float _S691 = _S690.differential_0 / _S447;
-    float _S692 = _S446 * _S691;
-    float _S693 = _S499 / _S447;
-    float _S694 = _S446 * _S693;
-    float _S695 = _S445[int(1)] * - _S691 + _S445[int(0)] * - _S693 + _S566;
-    DiffPair_float_0 _S696;
-    (&_S696)->primal_0 = _S445[int(22)];
-    (&_S696)->differential_0 = 0.0f;
-    DiffPair_float_0 _S697;
-    (&_S697)->primal_0 = 1.0f;
-    (&_S697)->differential_0 = 0.0f;
-    _d_max_0(&_S696, &_S697, _S695);
-    FixedArray<float, 33>  _S698;
-    _S698[int(0)] = 0.0f;
-    _S698[int(1)] = 0.0f;
-    _S698[int(2)] = 0.0f;
-    _S698[int(3)] = 0.0f;
-    _S698[int(4)] = 0.0f;
-    _S698[int(5)] = 0.0f;
-    _S698[int(6)] = 0.0f;
-    _S698[int(7)] = 0.0f;
-    _S698[int(8)] = 0.0f;
-    _S698[int(9)] = 0.0f;
-    _S698[int(10)] = 0.0f;
-    _S698[int(11)] = 0.0f;
-    _S698[int(12)] = 0.0f;
-    _S698[int(13)] = 0.0f;
-    _S698[int(14)] = 0.0f;
-    _S698[int(15)] = 0.0f;
-    _S698[int(16)] = 0.0f;
-    _S698[int(17)] = 0.0f;
-    _S698[int(18)] = 0.0f;
-    _S698[int(19)] = 0.0f;
-    _S698[int(20)] = 0.0f;
-    _S698[int(21)] = 0.0f;
-    _S698[int(22)] = 0.0f;
-    _S698[int(23)] = 0.0f;
-    _S698[int(24)] = 0.0f;
-    _S698[int(25)] = 0.0f;
-    _S698[int(26)] = 0.0f;
-    _S698[int(27)] = 0.0f;
-    _S698[int(28)] = 0.0f;
-    _S698[int(29)] = 0.0f;
-    _S698[int(30)] = 0.0f;
-    _S698[int(31)] = 0.0f;
-    _S698[int(32)] = 0.0f;
-    _S698[int(23)] = _S451;
-    _S698[int(1)] = _S692;
-    _S698[int(22)] = _S696.differential_0;
-    _S698[int(0)] = _S694;
-    FixedArray<float, 33>  _S699 = {
-        _S601[int(0)] + _S698[int(0)], _S601[int(1)] + _S698[int(1)], _S601[int(2)] + _S698[int(2)], _S601[int(3)] + _S698[int(3)], _S601[int(4)] + _S698[int(4)], _S601[int(5)] + _S698[int(5)], _S601[int(6)] + _S698[int(6)], _S601[int(7)] + _S698[int(7)], _S601[int(8)] + _S698[int(8)], _S601[int(9)] + _S698[int(9)], _S601[int(10)] + _S698[int(10)], _S601[int(11)] + _S698[int(11)], _S601[int(12)] + _S698[int(12)], _S601[int(13)] + _S698[int(13)], _S601[int(14)] + _S698[int(14)], _S601[int(15)] + _S698[int(15)], _S601[int(16)] + _S698[int(16)], _S601[int(17)] + _S698[int(17)], _S601[int(18)] + _S698[int(18)], _S601[int(19)] + _S698[int(19)], _S601[int(20)] + _S698[int(20)], _S601[int(21)] + _S698[int(21)], _S601[int(22)] + _S698[int(22)], _S601[int(23)] + _S698[int(23)], _S601[int(24)] + _S698[int(24)], _S601[int(25)] + _S698[int(25)], _S601[int(26)] + _S698[int(26)], _S601[int(27)] + _S698[int(27)], _S601[int(28)] + _S698[int(28)], _S601[int(29)] + _S698[int(29)], _S601[int(30)] + _S698[int(30)], _S601[int(31)] + _S698[int(31)], _S601[int(32)] + _S698[int(32)]
+    float _S691 = -10.0f * _S502;
+    DiffPair_float_0 _S692;
+    (&_S692)->primal_0 = _S450;
+    (&_S692)->differential_0 = 0.0f;
+    s_bwd_prop_log10_0(&_S692, _S691);
+    float _S693 = _S692.differential_0 / _S449;
+    float _S694 = _S448 * _S693;
+    float _S695 = _S501 / _S449;
+    float _S696 = _S448 * _S695;
+    float _S697 = _S447[int(1)] * - _S693 + _S447[int(0)] * - _S695 + _S568;
+    DiffPair_float_0 _S698;
+    (&_S698)->primal_0 = _S447[int(22)];
+    (&_S698)->differential_0 = 0.0f;
+    DiffPair_float_0 _S699;
+    (&_S699)->primal_0 = 1.0f;
+    (&_S699)->differential_0 = 0.0f;
+    _d_max_0(&_S698, &_S699, _S697);
+    FixedArray<float, 33>  _S700;
+    _S700[int(0)] = 0.0f;
+    _S700[int(1)] = 0.0f;
+    _S700[int(2)] = 0.0f;
+    _S700[int(3)] = 0.0f;
+    _S700[int(4)] = 0.0f;
+    _S700[int(5)] = 0.0f;
+    _S700[int(6)] = 0.0f;
+    _S700[int(7)] = 0.0f;
+    _S700[int(8)] = 0.0f;
+    _S700[int(9)] = 0.0f;
+    _S700[int(10)] = 0.0f;
+    _S700[int(11)] = 0.0f;
+    _S700[int(12)] = 0.0f;
+    _S700[int(13)] = 0.0f;
+    _S700[int(14)] = 0.0f;
+    _S700[int(15)] = 0.0f;
+    _S700[int(16)] = 0.0f;
+    _S700[int(17)] = 0.0f;
+    _S700[int(18)] = 0.0f;
+    _S700[int(19)] = 0.0f;
+    _S700[int(20)] = 0.0f;
+    _S700[int(21)] = 0.0f;
+    _S700[int(22)] = 0.0f;
+    _S700[int(23)] = 0.0f;
+    _S700[int(24)] = 0.0f;
+    _S700[int(25)] = 0.0f;
+    _S700[int(26)] = 0.0f;
+    _S700[int(27)] = 0.0f;
+    _S700[int(28)] = 0.0f;
+    _S700[int(29)] = 0.0f;
+    _S700[int(30)] = 0.0f;
+    _S700[int(31)] = 0.0f;
+    _S700[int(32)] = 0.0f;
+    _S700[int(23)] = _S453;
+    _S700[int(1)] = _S694;
+    _S700[int(22)] = _S698.differential_0;
+    _S700[int(0)] = _S696;
+    FixedArray<float, 33>  _S701 = {
+        _S603[int(0)] + _S700[int(0)], _S603[int(1)] + _S700[int(1)], _S603[int(2)] + _S700[int(2)], _S603[int(3)] + _S700[int(3)], _S603[int(4)] + _S700[int(4)], _S603[int(5)] + _S700[int(5)], _S603[int(6)] + _S700[int(6)], _S603[int(7)] + _S700[int(7)], _S603[int(8)] + _S700[int(8)], _S603[int(9)] + _S700[int(9)], _S603[int(10)] + _S700[int(10)], _S603[int(11)] + _S700[int(11)], _S603[int(12)] + _S700[int(12)], _S603[int(13)] + _S700[int(13)], _S603[int(14)] + _S700[int(14)], _S603[int(15)] + _S700[int(15)], _S603[int(16)] + _S700[int(16)], _S603[int(17)] + _S700[int(17)], _S603[int(18)] + _S700[int(18)], _S603[int(19)] + _S700[int(19)], _S603[int(20)] + _S700[int(20)], _S603[int(21)] + _S700[int(21)], _S603[int(22)] + _S700[int(22)], _S603[int(23)] + _S700[int(23)], _S603[int(24)] + _S700[int(24)], _S603[int(25)] + _S700[int(25)], _S603[int(26)] + _S700[int(26)], _S603[int(27)] + _S700[int(27)], _S603[int(28)] + _S700[int(28)], _S603[int(29)] + _S700[int(29)], _S603[int(30)] + _S700[int(30)], _S603[int(31)] + _S700[int(31)], _S603[int(32)] + _S700[int(32)]
     };
     dpraw_losses_0->primal_0 = dpraw_losses_0->primal_0;
-    dpraw_losses_0->differential_0 = _S699;
+    dpraw_losses_0->differential_0 = _S701;
     return;
 }
 
-inline __device__ void s_bwd_per_pixel_losses_reduce_0(DiffPair_arrayx3Cfloatx2C33x3E_0 * _S700, FixedArray<float, 21>  * _S701, FixedArray<float, 15>  * _S702)
+inline __device__ void s_bwd_per_pixel_losses_reduce_0(DiffPair_arrayx3Cfloatx2C33x3E_0 * _S702, FixedArray<float, 21>  * _S703, FixedArray<float, 15>  * _S704)
 {
-    s_bwd_prop_per_pixel_losses_reduce_0(_S700, _S701, _S702);
+    s_bwd_prop_per_pixel_losses_reduce_0(_S702, _S703, _S704);
     return;
 }
 
-inline __device__ void per_pixel_losses_reduce_bwd(FixedArray<float, 33>  raw_losses_1, FixedArray<float, 21>  weights_5, FixedArray<float, 15>  v_losses_1, FixedArray<float, 33>  * _S703)
+inline __device__ void per_pixel_losses_reduce_bwd(FixedArray<float, 33>  raw_losses_1, FixedArray<float, 21>  weights_5, FixedArray<float, 15>  v_losses_1, FixedArray<float, 33>  * _S705)
 {
-    FixedArray<float, 33>  _S704 = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    FixedArray<float, 33>  _S706 = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
     DiffPair_arrayx3Cfloatx2C33x3E_0 dp_raw_losses_0;
     (&dp_raw_losses_0)->primal_0 = raw_losses_1;
-    (&dp_raw_losses_0)->differential_0 = _S704;
-    FixedArray<float, 21>  _S705 = weights_5;
-    FixedArray<float, 15>  _S706 = v_losses_1;
-    s_bwd_per_pixel_losses_reduce_0(&dp_raw_losses_0, &_S705, &_S706);
-    *_S703 = (&dp_raw_losses_0)->differential_0;
+    (&dp_raw_losses_0)->differential_0 = _S706;
+    FixedArray<float, 21>  _S707 = weights_5;
+    FixedArray<float, 15>  _S708 = v_losses_1;
+    s_bwd_per_pixel_losses_reduce_0(&dp_raw_losses_0, &_S707, &_S708);
+    *_S705 = (&dp_raw_losses_0)->differential_0;
     return;
 }
 

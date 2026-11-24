@@ -95,10 +95,12 @@
   X("fused_ssim.ssim_bt_bwd_wide",                   Loss,        Pixels) \
   X("fused_ssim.ssim_bwd_inplace",                   Loss,        Pixels) \
   X("fused_ssim.ssim_mask_cov",                      Loss,        Pixels) \
+  X("intersect_tile.active_radii_accum",             Render,      Splats) \
   X("intersect_tile.intersect_offset",               Render,      SplatsPixels) \
   X("intersect_tile.intersect_tile_count",           Render,      SplatsPixels) \
   X("intersect_tile.intersect_tile_write",           Render,      SplatsPixels) \
   X("intersect_tile.tile_active_map",                Masks,       Pixels) \
+  X("intersect_tile.tile_quad_rays",                 Render,      Pixels) \
   X("meshing.mesh_activate",                         Other,       Fixed) \
   X("meshing.mesh_bisect",                           Other,       Fixed) \
   X("meshing.mesh_bvh_prep",                         Other,       Fixed) \
@@ -195,6 +197,7 @@
   X("rasterize_bwd_nodepth.rasterize_bwd_3dgut_nodepth", Backward, SplatsPixels) \
   X("rasterize_fwd.rasterize_fwd_2d",                Render,      SplatsPixels) \
   X("rasterize_fwd.rasterize_fwd_3dgut",             Render,      SplatsPixels) \
+  X("rasterize_stochastic.rasterize_stochastic",     Render,      SplatsPixels) \
   X("rasterize_moments.rasterize_moments_3dgut",     Render,      SplatsPixels) \
   X("region.decay_opacity",                          Densify,     Splats) \
   X("region.densify_scale_score",                    Densify,     Splats) \

@@ -280,6 +280,7 @@ private:
     // the trainer screen is on, its region too when `dataset` is open there.
     BatchRun batch_run_on_screen(const std::string& dataset = {}) const;
     void batch_edited();                    // persist, and re-check
+    void save_batch();
     // Pre-flight every row. Cheap enough (a few stats and a small JSON per
     // preset) that nothing waits for a button: check_batch_if_stale() runs it
     // whenever an edit or a couple of seconds have gone by.
@@ -1108,6 +1109,11 @@ private:
     void draw_dense_options();
     void draw_dense_advanced();
     void draw_train_mask_mode(float width);
+    void draw_background_warning();
+    // Whether a few of the dataset's masks hold a segment; keyed by what
+    // decides it, so a frame redraw does not decode them again.
+    std::string _bg_segment_probe_key;
+    bool _bg_segment_probe_found = true;
     void draw_seed_cloud(TrainRunner::Phase ph);
     void edit_dense_cloud(const DatasetFolders& folders);
     void refresh_dense_versions(const std::string& dataset, bool force = false);
@@ -1238,7 +1244,7 @@ private:
     // start_batch() and by the plan preview. Only the running copy carries
     // results, so the preview may be rebuilt whenever the list changes.
     std::vector<BatchTask> _batch_tasks;
-    bool _batch_dirty = false;        // edited -> persist once the widget is idle
+    BatchSaveState _batch_save;
     bool _batch_checked = false;      // a pre-flight has run since the last edit
     // When it ran. The list is re-checked on a timer as well as on an edit:
     // a preset file or a dataset folder can go missing while the screen is up.

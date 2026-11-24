@@ -88,7 +88,7 @@ void engine_copy_render_to_host(
         // A training step's loss may have put v_rgb in the float32 raw render.
         const bool half = engine().fwd.raw_rgb16.data_ptr() != nullptr;
         pre = half ? engine().fwd.raw_rgb16 : engine().fwd.raw_rgb;
-        if (app.params.bg != AppearanceBg::None || half) {
+        if (appearance_has_bg(app.params) || half) {
             AppearanceChainParams p = app.params;
             p.cs_enabled = 0;
             p.ppisp = AppearancePpisp::Off;
@@ -286,6 +286,18 @@ void engine_copy_render_depth_normal_to_host(TorchTensorView out) {
                          (void*)(uintptr_t)std::get<0>(normal),
                          (size_t)(C * H * W) * sizeof(float3),
                          backend::MemcpyKind::DeviceToHost);
+}
+
+void engine_copy_render_normal_to_host(TorchTensorView out) {
+    auto& normal = std::get<2>(engine().fwd.renders);
+    if (normal.data_ptr() == nullptr || std::get<0>(out) == 0) return;
+    backend::memcpy_sync((void*)std::get<0>(out), normal.data_ptr(),
+                         normal.numel() * sizeof(float3),
+                         backend::MemcpyKind::DeviceToHost);
+}
+
+bool engine_primitive_renders_normal(const std::string& primitive) {
+    return RenderOutput::has_normal(engine_primitive_pixel_type(primitive, true));
 }
 
 

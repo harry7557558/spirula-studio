@@ -244,9 +244,20 @@ void forward_3dgs(
     int sh_degree,
     bool packed,
     bool output_median,      // also emit per-pixel median depth
-    int dist_type_int        // distortion channel set (DistortionType); emits D = W*S - C^2
+    int dist_type_int,       // distortion channel set (DistortionType); emits D = W*S - C^2
+    bool output_normal
 ) {
+    // Read-and-clear, like the pending flags below. A stochastic frame renders
+    // no median, distortion or score.
+    const bool stochastic = engine().stochastic.armed && engine().camera.num == 1;
+    engine().stochastic.armed = false;
+    engine().stochastic.last_frames = 0;
+    if (stochastic) {
+        output_median = false;
+        dist_type_int = 0;
+    }
     const DistortionType dist_type = (DistortionType)dist_type_int;
+    output_normal = output_normal || dist_has_normal(dist_type);
     engine().primitive = primitive;
     engine().sh_degree = sh_degree;
     engine().packed = packed;
@@ -255,7 +266,7 @@ void forward_3dgs(
     const bool output_depth = !engine().fwd.skip_depth_pending;
     engine().fwd.skip_depth_pending = false;
     // The scores exist from the first optimizer step on.
-    const bool output_score = engine().fwd.score_pending &&
+    const bool output_score = !stochastic && engine().fwd.score_pending &&
                               engine().optim.accum_buffer.data_ptr() != nullptr;
     engine().fwd.score_pending = false;
     engine().fwd.image_fmt = engine().fwd.image_fmt_pending;
@@ -353,6 +364,9 @@ void forward_3dgs(
     }
 
     const ColorBasis color{sh_degree, engine().sb_lobes};
+    const bool has_tile_mask = engine().fwd.tile_active.data_ptr() != nullptr;
+    DeviceVector<float> proj_radii =
+        has_tile_mask ? DeviceVector<float>() : engine().optim.radii;
 
     // --- Projection ---
     std::optional<StepTimingScope> timing;
@@ -369,7 +383,7 @@ void forward_3dgs(
                 (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                 engine().camera.model_str,
         engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
-                engine().optim.radii,
+                proj_radii,
                 sh_value_packed_opt, sh_value_bounds_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
             cam_ids = a; gauss_ids = b; aabb_vec = c; depths_vec = d;
             engine().fwd.splats_s = e;
@@ -380,7 +394,7 @@ void forward_3dgs(
                 (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                 engine().camera.model_str,
         engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
-                engine().optim.radii,
+                proj_radii,
                 sh_value_packed_opt, sh_value_bounds_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
             cam_ids = a; gauss_ids = b; aabb_vec = c; depths_vec = d;
             engine().fwd.splats_s = e;
@@ -393,7 +407,7 @@ void forward_3dgs(
                 (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                 engine().camera.model_str,
         engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
-                engine().optim.radii,
+                proj_radii,
                 sh_value_packed_opt, sh_value_bounds_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
             cam_ids = a; gauss_ids = b; aabb_vec = c; depths_vec = d;
             engine().fwd.splats_s = e;
@@ -417,7 +431,7 @@ void forward_3dgs(
                 (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                 engine().camera.model_str,
         engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
-                engine().optim.radii,
+                proj_radii,
                 sh_value_packed_opt, sh_value_bounds_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
             aabb_2d = a; depths_2d = b;
             engine().fwd.splats_s = c;
@@ -428,7 +442,7 @@ void forward_3dgs(
                 (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                 engine().camera.model_str,
         engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
-                engine().optim.radii,
+                proj_radii,
                 sh_value_packed_opt, sh_value_bounds_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
             aabb_2d = a; depths_2d = b;
             engine().fwd.splats_s = c;
@@ -441,7 +455,7 @@ void forward_3dgs(
                 (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                 engine().camera.model_str,
         engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
-                engine().optim.radii,
+                proj_radii,
                 sh_value_packed_opt, sh_value_bounds_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
             aabb_2d = a; depths_2d = b;
             engine().fwd.splats_s = c;
@@ -462,20 +476,42 @@ void forward_3dgs(
         image_ids_ptr = &engine().fwd.camera_ids;
 
     // Handing the projected conic to the intersector buys the tighter
-    // ellipse-vs-tile test instead of the conservative AABB one.
+    // ellipse-vs-tile test instead of the conservative AABB one. The eval3d
+    // rasterizers draw the splat itself, and are binned by its own footprint.
     ProjEllipseView ellipse = proj_ellipse_view(
         engine().fwd.splats_s[0].data_ptr(), engine_primitive_eval3d(primitive));
-    if (!engine_primitive_eval3d(primitive))  // eval3d rasterizers draw the full kernel
+    FootprintView footprint;
+    if (engine_primitive_eval3d(primitive))
+        footprint = footprint_view(
+            in_splats, packed ? engine().fwd.gaussian_ids.data_ptr() : nullptr,
+            _dt2d_tv(engine().camera.viewmats), _dt2d_tv(engine().camera.dist_coeffs),
+            engine().camera.model_str, engine().camera.distortion_str, primitive == "2dgs");
+    else
         ellipse.max_sigma = engine().fwd.kernel_cut;
+    ellipse.by_tile_only = stochastic && !_engine_stochastic_depth_sorted();
 
     auto& bin = bin_choice();
     engine().fwd.macro_log2 = engine_bin_macro_log2();
+    if (has_tile_mask) {
+        DeviceVector<int32_t>* gauss_ids_ptr =
+            (packed && engine().fwd.gaussian_ids.data_ptr() != nullptr)
+                ? &engine().fwd.gaussian_ids : nullptr;
+        accumulate_active_radii(
+            engine().cur_num_splats, (uint32_t)engine().camera.num,
+            engine().world.means, engine().world.scales, engine().world.opacities,
+            _dt2d_tv(engine().camera.viewmats), aabb_q,
+            (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
+            image_ids_ptr, gauss_ids_ptr,
+            engine().fwd.tile_active.data_ptr(), engine().fwd.macro_log2,
+            engine().optim.radii
+        );
+    }
     const int macro_before = engine().fwd.macro_log2;
     timing.reset();
     timing.emplace(StepPart::Render, StepScale::SplatsPixels);
 
     auto [isect_ids, flatten_ids, tile_offsets] = do_intersect_tile_generic(
-        aabb_q, depths_nd, ellipse,
+        aabb_q, depths_nd, ellipse, footprint,
         (uint32_t)engine().camera.num,
         _dv_tv(engine().camera.intrins),
         (uint32_t)engine().camera.width,
@@ -533,7 +569,20 @@ void forward_3dgs(
     DeviceTensor3D<int32_t> last_ids;
     DeviceTensor3D<float> render_median;
 
-    if (primitive == "3dgs") {
+    if (stochastic) {
+        const int kind = !engine_primitive_eval3d(primitive) ? 0 : primitive == "2dgs" ? 2 : 1;
+        auto [r, rTs] = rasterize_stochastic_fwd(
+            kind, output_normal, output_depth, engine().cur_num_splats,
+            in_splats, engine().fwd.splats_s, engine().fwd.gaussian_ids, depths_nd,
+            _dt2d_tv(engine().camera.viewmats), _dv_tv(engine().camera.intrins),
+            engine().camera.model_str, engine().camera.distortion_str,
+            _dt2d_tv(engine().camera.dist_coeffs), aabb_q,
+            (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
+            tile_offsets, flatten_ids, engine().fwd.macro_log2,
+            _engine_stochastic_frame(primitive, sh_degree, output_normal, !ellipse.by_tile_only),
+            engine().fwd.kernel_cut);
+        renders = r; render_Ts = rTs;
+    } else if (primitive == "3dgs") {
         auto [r, rTs, lids, dist, med] = rasterize_to_pixels_3dgs_fwd(
             engine().cur_num_splats,
             in_splats, engine().fwd.splats_s, engine().fwd.gaussian_ids,
@@ -551,6 +600,7 @@ void forward_3dgs(
         renders = r; render_Ts = rTs; last_ids = lids; render_median = med; distortions = dist;
     } else if (engine_primitive_eval3d(primitive)) {
         auto fn = primitive == "2dgs" ? rasterize_to_pixels_2dgs_fwd
+                  : output_normal     ? rasterize_to_pixels_3dgut_normal_fwd
                                       : rasterize_to_pixels_3dgut_fwd;
         auto [r, rTs, lids, dist, med] = fn(
             engine().cur_num_splats,
@@ -615,6 +665,11 @@ void engine_debug_forward(
         engine().sh_degree = override_sh_degree;
     engine().background.enabled = false;
 
+    // A stochastic render's debug view averages in a channel of its own.
+    if (engine().stochastic.last_frames > 0) {
+        const auto& st = engine().stochastic;
+        engine_arm_stochastic(st.arm_channel | (1 << 16), st.arm_key);
+    }
     // Restore even when the forward throws: leaving the debug features_dc
     // swapped in would fail every subsequent training step (tensor size
     // mismatch) and kill the session over a bad debug render.

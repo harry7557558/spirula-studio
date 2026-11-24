@@ -127,8 +127,10 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(std::string, data_format, "", "dataset", "basic", "colmap|nerfstudio|metashape|none") \
     X(std::string, image_dir, "images", "dataset", "basic", "<data>/<folder>") \
     X(std::string, mask_dir, "masks", "dataset", "basic", "<data>/<folder>") \
+    X(std::string, mask_mode, "auto", "dataset", "basic", "auto|ignore|segment|segment_and_ignore|off") \
     X(bool, load_masks, true, "dataset", "basic", "")                        \
     X(std::optional<bool>, apply_loss_for_mask, std::nullopt, "dataset", "basic", "") \
+    X(std::optional<bool>, preserve_background, std::nullopt, "dataset", "basic", "") \
     X(bool, flip_mask, false, "dataset", "basic", "")                        \
     X(float, mask_boundary_offset, 0.0f, "dataset", "advanced", "")          \
     X(std::string, depth_dir, "depths", "dataset", "basic", "<data>/<folder>") \
@@ -185,9 +187,10 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(int, sh_degree, 3, "splats", "basic", "")                              \
     X(int, sb_lobes, 0, "splats", "basic", "")                               \
     X(int, sh_degree_warmup_every, 0, "splats", "expert", "")             \
-    X(std::string, background_mode, "color", "splats", "basic", "color|noise|pseudorandom|random|sh") \
+    X(std::string, background_mode, "black", "splats", "basic", "black|color|skybox") \
     X(TrainVec3f, background_color, train_v3f(0.0f, 0.0f, 0.0f), "splats", "basic", "") \
-    X(int, background_sh_degree, 4, "splats", "basic", "")                   \
+    X(std::string, background_transparency_suppression, "none", "splats", "basic", "none|noise|pseudorandom|random") \
+    X(int, background_sh_degree, 4, "splats", "advanced", "")                \
     X(int, background_export_height, 512, "splats", "basic", "")          \
     X(int, background_noise_warmup, 2000, "splats", "expert", "")            \
     X(float, background_noise_pre_warmup, 0.25f, "splats", "expert", "")     \
@@ -272,22 +275,22 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, depth_distortion_reg, 0.0f, "geometry", "basic", "")            \
     X(float, normal_distortion_reg, 0.0f, "geometry", "basic", "")           \
     X(float, rgb_distortion_reg, 0.0f, "geometry", "basic", "")              \
-    X(int, distortion_reg_warmup, 6000, "geometry", "basic", "")             \
-    X(float, normal_reg_weight, 0.04f, "geometry", "basic", "")              \
-    X(int, normal_reg_warmup, 6000, "geometry", "advanced", "")              \
+    X(int, distortion_reg_warmup, 8000, "geometry", "basic", "")             \
+    X(std::string, distortion_reg_warmup_schedule, "quartic", "geometry", "advanced", "linear|cosine|quadratic|quartic|step") \
+    X(float, normal_reg_weight, 0.0f, "geometry", "basic", "")               \
     X(float, alpha_reg_weight, 0.0f, "geometry", "basic", "")                \
     X(int, alpha_reg_warmup, 12000, "geometry", "advanced", "")              \
-    X(int, reg_warmup_length, 0, "geometry", "advanced", "")                 \
+    X(std::string, alpha_reg_warmup_schedule, "linear", "geometry", "advanced", "linear|cosine|quadratic|quartic|step") \
     X(float, depth_supervision_weight, 0.0f, "geometry", "basic", "")        \
     X(float, lidar_depth_weight, 0.1f, "geometry", "basic", "")              \
     X(float, normal_supervision_weight, 0.01f, "geometry", "basic", "")      \
     X(std::optional<bool>, input_depth_is_ray_depth, std::nullopt, "geometry", "basic", "") \
-    X(int, supervision_warmup, 0, "geometry", "expert", "")                  \
     X(float, mean_median_depth_weight, 0.0f, "geometry", "advanced", "")     \
     X(float, median_depth_normal_reg_weight, 0.0f, "geometry", "expert", "") \
     X(float, median_normal_supervision_weight, 0.0f, "geometry", "expert", "") \
     X(float, median_render_normal_reg_weight, 0.0f, "geometry", "expert", "")\
-    X(int, median_warmup, 6000, "geometry", "expert", "")                    \
+    X(int, median_warmup, 8000, "geometry", "expert", "")                    \
+    X(std::string, median_warmup_schedule, "quartic", "geometry", "expert", "linear|cosine|quadratic|quartic|step") \
     X(int, pca_reg_neighbors, 0, "geometry", "advanced", "")                 \
     X(std::string, pca_reg_knn, "morton-best", "geometry", "advanced", "exact|exact-cached|morton|morton-cached|morton-best|morton-best-cached") \
     X(int, pca_reg_window, 0, "geometry", "expert", "")                      \
@@ -313,7 +316,11 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, opacity_decay, 0.0f, "shape", "basic", "")                      \
     X(float, scale_decay, 0.0f, "shape", "basic", "")                        \
     X(float, erank_reg, 0.001f, "shape", "basic", "")                        \
+    X(int, erank_reg_warmup, 0, "shape", "advanced", "")                     \
+    X(std::string, erank_reg_warmup_schedule, "linear", "shape", "advanced", "linear|cosine|quadratic|quartic|step") \
     X(float, erank_reg_s3, 0.0f, "shape", "advanced", "")                    \
+    X(int, erank_reg_s3_warmup, 8000, "shape", "advanced", "")               \
+    X(std::string, erank_reg_s3_warmup_schedule, "quadratic", "shape", "advanced", "linear|cosine|quadratic|quartic|step") \
     X(float, scale_regularization_weight, 0.0f, "shape", "advanced", "")     \
     X(float, max_gauss_ratio, 10.0f, "shape", "advanced", "")                \
     X(float, dc_reg, 0.001f, "shape", "basic", "")                           \
@@ -507,9 +514,9 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
         c.cap_max = 200000;
         c.apply_loss_for_mask = true;
         c.center_method = "focus";
-        c.background_mode = "sh";
+        c.background_mode = "skybox";
         c.depth_distortion_reg = 0.01f;
-        c.rgb_distortion_reg = 0.01f;
+        // c.rgb_distortion_reg = 0.01f;
         c.erank_reg = 0.05f;
         return true;
     }
@@ -522,7 +529,7 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
         // c.apply_ppisp_before_color_space = true;
         // c.ppisp_adagrad_lr = 0.25f;
         c.ppisp_exposure_from_exif = true;
-        c.background_mode = "random";
+        c.background_transparency_suppression = "random";
         c.background_match_luminance = true;
         // c.depth_distortion_reg = 0.01f;
         c.loss_saturation_threshold = 0.98f;
@@ -545,18 +552,20 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
         return true;
     }
     if (name == "meshing") {
-        c.primitive = "mip";
+        // c.primitive = "mip";
+        c.primitive = "3dgut";
         c.sh_degree = 0;
         c.dc_reg = 10.0f;
         // c.sh_reg = 10.0f;
         c.overexposure_reg = 10.0f;
-        c.background_mode = "noise";
+        c.background_transparency_suppression = "noise";
         // c.depth_distortion_reg = 0.01f;
         c.floater_suppression = "strong";
         c.normal_distortion_reg = 0.01f;
+        c.normal_reg_weight = 0.04f;
         c.mean_median_depth_weight = 0.01f;
         c.median_depth_normal_reg_weight = 0.01f;
-        c.normal_supervision_weight = 0.01f;
+        // c.normal_supervision_weight = 0.01f;
         c.median_normal_supervision_weight = 0.01f;
         c.median_render_normal_reg_weight = 0.01f;
         c.erank_reg = 0.01f;
@@ -565,8 +574,19 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
     }
     if (name == "2dgs") {
         c.primitive = "2dgs";
+        c.sh_degree = 0;
+        c.dc_reg = 10.0f;
+        c.overexposure_reg = 10.0f;
+        c.background_transparency_suppression = "noise";
         c.depth_distortion_reg = 0.1f;
+        c.normal_distortion_reg = 0.01f;
         c.normal_reg_weight = 0.04f;
+        c.mean_median_depth_weight = 0.01f;
+        c.median_depth_normal_reg_weight = 0.01f;
+        // c.normal_supervision_weight = 0.01f;
+        c.median_normal_supervision_weight = 0.01f;
+        c.median_render_normal_reg_weight = 0.01f;
+        c.erank_reg = 0.01f;
         return true;
     }
     if (name == "academic-baseline") {
@@ -752,5 +772,56 @@ inline void train_resolve_macros(TrainConfig& c,
     if (c.floater_suppression == "strong") {
         put("pca_reg_neighbors", c.pca_reg_neighbors, 31);
         put("pca_reg_start_iter", c.pca_reg_start_iter, 4500);
+    }
+}
+
+enum class ResolvedMaskMode { Off, Ignore, Segment, SegmentAndIgnore };
+
+// When mask_mode == "auto", preserve load_masks / apply_loss_for_mask behavior.
+inline ResolvedMaskMode resolve_train_mask_mode(const TrainConfig& c) {
+    if (c.mask_mode == "off") return ResolvedMaskMode::Off;
+    if (c.mask_mode == "ignore") return ResolvedMaskMode::Ignore;
+    if (c.mask_mode == "segment") return ResolvedMaskMode::Segment;
+    if (c.mask_mode == "segment_and_ignore") return ResolvedMaskMode::SegmentAndIgnore;
+    if (!c.load_masks) return ResolvedMaskMode::Off;
+    return c.apply_loss_for_mask.value_or(false)
+        ? ResolvedMaskMode::Segment
+        : ResolvedMaskMode::Ignore;
+}
+
+inline bool train_mask_enabled(const TrainConfig& c) {
+    return resolve_train_mask_mode(c) != ResolvedMaskMode::Off;
+}
+
+inline bool train_mask_applies_alpha_loss(const TrainConfig& c) {
+    ResolvedMaskMode m = resolve_train_mask_mode(c);
+    return m == ResolvedMaskMode::Segment || m == ResolvedMaskMode::SegmentAndIgnore;
+}
+
+inline bool train_mask_is_segment_and_ignore(const TrainConfig& c) {
+    return resolve_train_mask_mode(c) == ResolvedMaskMode::SegmentAndIgnore;
+}
+
+// Whether segmented pixels keep their RGB loss, so the background trains there.
+// A skybox under a transparency draw shows only on segments: without this it
+// would never train, so `segment` defaults on for it.
+inline bool train_mask_preserves_background(const TrainConfig& c) {
+    switch (resolve_train_mask_mode(c)) {
+    case ResolvedMaskMode::Segment:
+        return c.preserve_background.value_or(c.background_mode == "skybox" &&
+                                              c.background_transparency_suppression != "none");
+    case ResolvedMaskMode::SegmentAndIgnore: return c.preserve_background.value_or(true);
+    default: return false;
+    }
+}
+
+// background_mode once also held the suppression draws, and `sh` for skybox.
+inline void train_upgrade_background_mode(TrainConfig& c) {
+    std::string& m = c.background_mode;
+    if (m == "sh") m = "skybox";
+    if (m == "noise" || m == "pseudorandom" || m == "random") {
+        if (c.background_transparency_suppression == "none")
+            c.background_transparency_suppression = m;
+        m = "black";
     }
 }
