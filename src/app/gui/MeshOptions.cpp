@@ -153,6 +153,16 @@ void GuiApp::draw_mesh_options() {
         ui::TextDisabled(msg::mesh_ground_masks);
         path("##meshground", job.ground_masks, PickAction::MeshGround, msg::mesh_pick_ground_masks, msg::mesh_ground_masks_help);
     }
+#ifdef SS_BUILD_SAM
+    if (job.use_data && filter.show(Photos, Advanced, "ground-prompt sam", msg::mesh_ground_prompt, &msg::mesh_ground_prompt_help)) {
+        ui::TextDisabled(msg::mesh_ground_prompt);
+        ImGui::SetNextItemWidth(-1);
+        ui::InputTextRaw("##meshgroundprompt", &job.ground_prompt);
+        ui::help_on_hover(msg::mesh_ground_prompt_help);
+        if (!job.ground_prompt.empty() && selected_mask_model().empty())
+            ui::TextColored(kDim, msg::mesh_ground_model_missing);
+    }
+#endif
     if (job.use_data && filter.show(Surface, Advanced, "method opacity tsdf", msg::mesh_method, &msg::mesh_method_help)) {
         int method = job.tsdf ? 1 : 0;
         ImGui::SetNextItemWidth(px(kFieldW));
