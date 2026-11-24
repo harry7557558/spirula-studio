@@ -149,6 +149,10 @@ void GuiApp::draw_mesh_options() {
                 else ui::help_on_hover(fld::data_format_help);
             })) job.data_format = idx ? items[idx] : "";
     }
+    if (job.use_data && filter.show(Photos, Advanced, "ground-masks", msg::mesh_ground_masks, &msg::mesh_ground_masks_help)) {
+        ui::TextDisabled(msg::mesh_ground_masks);
+        path("##meshground", job.ground_masks, PickAction::MeshGround, msg::mesh_pick_ground_masks, msg::mesh_ground_masks_help);
+    }
     if (job.use_data && filter.show(Surface, Advanced, "method opacity tsdf", msg::mesh_method, &msg::mesh_method_help)) {
         int method = job.tsdf ? 1 : 0;
         ImGui::SetNextItemWidth(px(kFieldW));
