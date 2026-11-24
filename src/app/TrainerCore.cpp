@@ -1901,7 +1901,10 @@ void TrainerSession::setup_engine_steps() {
                                  cfg.use_adagrad_bilagrid_optim);
         st.bilagrid_rgb_init = true;
     }
+    // A scan's depth and normals are measured, not a model's biased guess.
+    // A per-photo grid on either one would bend the distances the scan measured.
     if (cfg.use_bilateral_grid_for_geometry && has_depth &&
+        cfg.depth_dir != lidar_layout::kDepths &&
         (cfg.use_adagrad_bilagrid_optim ? cfg.bilagrid_adagrad_depth_lr
                                         : cfg.bilagrid_depth_lr) > 0.0f) {
         engine_init_bilagrid_depth(n_grids,
@@ -1912,7 +1915,6 @@ void TrainerSession::setup_engine_steps() {
                                    cfg.use_adagrad_bilagrid_optim);
         st.bilagrid_depth_init = true;
     }
-    // A scan's normals are measured, not a model's biased guess: no correction.
     if (cfg.use_bilateral_grid_for_geometry && has_normal &&
         cfg.normal_dir != lidar_layout::kNormals &&
         (cfg.use_adagrad_bilagrid_optim ? cfg.bilagrid_adagrad_normal_lr
