@@ -342,6 +342,47 @@ static void validation_and_early_stop_options() {
           "unknown early_stop_metric rejected");
 }
 
+static void loss_grad_subsample_options() {
+    TrainConfig cfg;
+    check(cfg.loss_grad_subsample == "off", "loss_grad_subsample defaults to off");
+
+    spirula::RunState st;
+    check(spirula::build_step_config(cfg, st, 0).loss.grad_subsample == 1,
+          "off maps to grad_subsample=1");
+
+    const struct { const char* val; int factor; } cases[] = {
+        {"off", 1}, {"2x", 2}, {"4x", 4}
+    };
+    const int post_step = std::max(cfg.refine_stop_iter,
+                                   cfg.num_iterations - cfg.refine_stop_num_iter);
+    for (const auto& c : cases) {
+        cfg.loss_grad_subsample = c.val;
+        check(spirula::train_config_error(cfg).empty(),
+              "valid loss_grad_subsample accepted");
+        check(spirula::build_step_config(cfg, st, 0).loss.grad_subsample == 1,
+              "loss_grad_subsample gated off during densification");
+        check(spirula::build_step_config(cfg, st, post_step).loss.grad_subsample == c.factor,
+              "loss_grad_subsample propagates post-densification");
+    }
+    cfg.loss_grad_subsample = "4x";
+    cfg.refine_every = 0;
+    check(spirula::build_step_config(cfg, st, 0).loss.grad_subsample == 4,
+          "loss_grad_subsample active at step 0 when refinement is disabled");
+    cfg.refine_every = 100;
+
+    cfg.loss_grad_subsample = "8x";
+    const std::string err = spirula::train_config_error(cfg);
+    check(err.find("--loss-grad-subsample") != std::string::npos,
+          "invalid loss_grad_subsample rejected with flag name");
+
+    train_config_from_json(json_parse(R"({"loss_grad_subsample": "4x"})"), cfg);
+    check(cfg.loss_grad_subsample == "4x", "loss_grad_subsample loads from JSON");
+    bool saved = false;
+    for (const auto& [key, value] : train_config_json_pairs(cfg))
+        if (std::string(key) == "loss_grad_subsample") saved = value == "\"4x\"";
+    check(saved, "loss_grad_subsample is serialized");
+}
+
 int main() {
     presets();
     background_options();
@@ -352,6 +393,7 @@ int main() {
     sh_relative_step_options();
     step_config_loss_map_gating();
     validation_and_early_stop_options();
+    loss_grad_subsample_options();
     if (failures) return 1;
     std::puts("train_config_test: OK");
     return 0;
