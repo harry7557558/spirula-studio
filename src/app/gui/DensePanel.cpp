@@ -67,7 +67,7 @@ void GuiApp::poll_dense_progress() {
     if ((!running && !_dense_live) || _workspace.empty()) return;
     if (!_show_preview) {
         if (_dense_model_read.valid() && _dense_model_read.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
-            _dense_model_read.get();
+            (void)_dense_model_read.get();
         return;
     }
     const double now = ImGui::GetTime();
