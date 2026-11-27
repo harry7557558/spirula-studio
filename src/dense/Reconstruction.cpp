@@ -629,21 +629,24 @@ struct Reconstruction::Impl {
                 }
             });
         }
-        auto find = [&](uint32_t pixel, Surface& surface) {
-            uint64_t lo = 0, hi = accepted.size();
-            while (lo < hi) {
-                const auto mid = lo + (hi - lo) / 2;
-                if (accepted[mid].pixel < pixel) lo = mid + 1; else hi = mid;
+        // `accepted` is in pixel order and each neighbour's pixel only grows with the scan, so a
+        // cursor per neighbour reads forward once; a binary search re-read a spilled array for every point.
+        uint64_t right = 0, below = 0;
+        auto find = [&](uint64_t& cursor, uint32_t pixel, Surface& surface) {
+            RefinedSurface candidate;
+            for (; cursor < accepted.size(); ++cursor) {
+                candidate = accepted[cursor];
+                if (candidate.pixel >= pixel) break;
             }
-            if (lo == accepted.size() || accepted[lo].pixel != pixel) return false;
-            surface = accepted[lo].surface; return true;
+            if (cursor == accepted.size() || candidate.pixel != pixel) return false;
+            surface = candidate.surface; return true;
         };
         BufferedOutputFile output(result.file,std::ios::binary | std::ios::trunc, disk_io_buffer_bytes(reference_budget));
         for (auto entry : accepted) {
             check(); auto& p = entry.surface; Surface px, py;
             const auto pixel = entry.pixel;
             if (pixel % width + config.stride < (uint32_t)width && pixel / width + config.stride < (uint32_t)height &&
-                find(pixel + config.stride,px) && find(pixel + width * config.stride,py) &&
+                find(right,pixel + config.stride,px) && find(below,pixel + width * config.stride,py) &&
                 depth_consistent(views[v],vector(p.point),vector(px.point),config.geometry.max_relative_depth_error) &&
                 depth_consistent(views[v],vector(p.point),vector(py.point),config.geometry.max_relative_depth_error)) {
                 const auto dx = vector(px.point) - vector(p.point), dy = vector(py.point) - vector(p.point);

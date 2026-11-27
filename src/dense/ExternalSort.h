@@ -21,10 +21,16 @@
 
 namespace spirula::dense {
 
-// Small worker budgets retain the standard stream buffer instead of overspending RAM.
+// A stream's buffer is a thirty-second of its owner's budget, at most 16 MiB. A worker's share
+// of a small budget still buys 64 KiB or more, where the standard 4-8 KiB buffer costs a
+// system call per page; below that the standard buffer stays.
 inline size_t disk_io_buffer_bytes(uint64_t budget) {
     const uint64_t share = budget / 32;
-    return share >= kFileBufferBytes ? kFileBufferBytes : share >= (8u << 20) ? (8u << 20) : 0;
+    if (share >= kFileBufferBytes) return kFileBufferBytes;
+    if (share < (64u << 10)) return 0;
+    size_t bytes = 64u << 10;
+    while (bytes * 2 <= share) bytes *= 2;
+    return bytes;
 }
 
 // A bare "write failed" cannot say whether the volume filled, the directory vanished or the
