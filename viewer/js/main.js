@@ -505,8 +505,10 @@ function showSplatUI(data) {
   // slider range 0..model degree, defaulting to the model's actual degree
   const sh = $('shdeg'); sh.max = data.shDegree; sh.value = data.shDegree;
   opts.shDegree = data.shDegree; $('v-shdeg').textContent = sh.value;
-  $('st-sb').textContent = data.sbLobes || 0;
-  $('sb-row').style.display = data.sbLobes > 0 ? '' : 'none';
+  $('sh-row').style.display = data.shDegree > 0 ? '' : 'none';  // hide if no sh
+  const sb = $('sblobes'); sb.max = data.sbLobes; sb.value = data.sbLobes;
+  opts.sbLobes = data.sbLobes; $('v-sblobes').textContent = data.sbLobes || 0;
+  $('sb-row').style.display = data.sbLobes > 0 ? '' : 'none';   // hide if no sb
 }
 
 function syncPrimitive() {
@@ -980,7 +982,8 @@ function wireControls() {
   bind('linear','change', e => { opts.isLinear = e.target.checked; dirty=true; });
   bind('transfer','change', e => { opts.transfer = +e.target.value; dirty=true; });
   bind('shdeg','input', e => { opts.shDegree = +e.target.value; $('v-shdeg').textContent = e.target.value; dirty=true; });
-  bind('show-lobes','change', e => { opts.showLobes = e.target.checked; dirty=true; });
+  bind('sblobes','input', e => { opts.sbLobes = +e.target.value; $('v-sblobes').textContent = e.target.value; dirty=true; });
+  //bind('show-lobes','change', e => { opts.showLobes = e.target.checked; dirty=true; });
   bind('exposure','input', e => { opts.exposure = Math.pow(10,+e.target.value); $('v-exposure').textContent = opts.exposure.toFixed(2); dirty=true; });
   bind('shade','change', e => { opts.shade = e.target.checked; dirty=true; });
 

@@ -113,14 +113,13 @@
           <option value="4">uncharted2</option>
         </select>
       </div>
-      <div class="row">
+      <div class="row", id="sh-row", style="display:none">
         <div class="label"><span>SH Degree</span><span class="val" id="v-shdeg">0</span></div>
         <input autocomplete="off" type="range" id="shdeg" min="0" max="0" step="1" value="0">
       </div>
       <div class="row" id="sb-row" style="display:none">
-        <div class="label"><span>Highlight lobes (SB)</span>
-          <label class="toggle"><input autocomplete="off" type="checkbox" id="show-lobes" checked><span class="track"></span></label>
-        </div>
+        <div class="label"><span>Highlight lobes (SB)</span><span class="val" id="v-sblobes">0</span></div>
+        <input autocomplete="off" type="range" id="sblobes" min="0" max="0" step="1" value="0">
       </div>
       <div class="row">
         <div class="label"><span>Exposure</span><span class="val" id="v-exposure">1.00</span></div>
