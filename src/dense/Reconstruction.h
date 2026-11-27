@@ -29,6 +29,8 @@ struct ReconstructionStatistics {
     uint64_t two_image_candidates = 0, two_image_admitted = 0, two_image_over_bar = 0, seen_through = 0;
     uint64_t imprecise = 0, far_beyond = 0, far_isolated = 0, free_space_bytes = 0;
     double two_image_bar = -1, depth_precision = -1;
+    // References and pairs a kept result of an interrupted run stood in for.
+    uint64_t restored_references = 0, restored_pairs = 0;
     FarFilter far_filter;
     ReprojectionSummary reprojection;
 };
@@ -54,6 +56,13 @@ public:
     void complete_reference(uint32_t reference, bool background = false);
     // Before the first add_pair.
     void set_filter_plan(const FilterPlan& plan);
+    // Before the first add_pair. Each completed reference is kept in `directory`, and those a
+    // previous run left there are reused. The caller names the directory by everything that
+    // decides a reference's result: views, pair plan, filter plan and reconstruction settings.
+    void keep_references(const std::string& directory);
+    // Whether kept results cover both ends of a pair, so skip_pair can stand in for add_pair.
+    bool pair_restored(uint32_t a, uint32_t b) const;
+    void skip_pair(uint32_t a, uint32_t b);
     // Host bytes the filters hold for the whole run, independent of image_cache_bytes.
     uint64_t filter_bytes() const;
     // The published prefix is immutable; final points use a separate file.

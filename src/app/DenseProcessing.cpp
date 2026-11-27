@@ -765,6 +765,27 @@ void cache_prediction(const fs::path& path, const roma::PairPrediction& p) {
     replace_file(part, path);
 }
 
+// Names the folder of kept references: everything that decides what refining one yields, beyond
+// the views its parent folder already names. Budgets, threads and the device change how fast,
+// not what; fusion, admission and export run after refinement and read no kept file.
+std::string refinement_identity(DenseConfig config, const std::string& inputs, const fs::path& jobs, const FilterPlan& plan) {
+    const DenseConfig defaults;
+    config.image_cache_bytes = defaults.image_cache_bytes; config.cpu_workers = defaults.cpu_workers;
+    config.match.memory_budget_bytes = defaults.match.memory_budget_bytes; config.device = defaults.device;
+    config.resume = defaults.resume; config.rebuild = defaults.rebuild; config.keep_cache = defaults.keep_cache;
+    config.voxel_size = defaults.voxel_size; config.point_limit = defaults.point_limit;
+    config.remove_outliers = defaults.remove_outliers; config.outlier_neighbors = defaults.outlier_neighbors;
+    config.outlier_stddev = defaults.outlier_stddev; config.far_isolated = defaults.far_isolated;
+    config.free_space_test = defaults.free_space_test;
+    JsonWriter w;
+    w.object().field("revision", reconstruction_revision).field_raw("settings", config_json(config));
+    w.field("inputs", inputs).field("jobs", spirula::sha256_file(jobs.string()));
+    w.key("filter_plan").array();
+    for (double value : {plan.depth_precision, plan.two_image_depth_precision}) w.raw(json_number_exact(value));
+    w.end().end();
+    return digest(w.str());
+}
+
 }  // namespace
 
 DenseResult run_dense(const std::string& dataset_path, const spirula::dense::DenseConfig& config,
@@ -1111,6 +1132,11 @@ DenseResult run_dense(const std::string& dataset_path, const spirula::dense::Den
     auto order_jobs = [](const PairIndex& a,const PairIndex& b) { return std::tie(a.a,a.b) < std::tie(b.a,b.b); };
     external_sort<PairIndex>(unordered_jobs,ordered_jobs,resources.image_cache_bytes / 8,order_jobs,[&] { check_cancel(cancel); });
     fs::remove(unordered_jobs);
+    // Before the first pair: references an interrupted run finished are published from here instead.
+    const fs::path kept = cache / ("refined-v1-" + refinement_identity(config, initial_input_content, ordered_jobs, filter_plan));
+    cleanup_stale_refinements(cache_root, kept);
+    if (!config.resume || config.rebuild) remove_owned_directory(kept, cache, kept.filename().string());
+    reconstruction.keep_references(kept.string());
     auto jobs = std::make_unique<DiskTable<PairIndex>>(ordered_jobs,resources.image_cache_bytes / 32);
     const uint64_t job_count = jobs->size();
     if (!job_count) throw std::runtime_error("no dense pairs have a usable baseline and overlapping views");
@@ -1190,7 +1216,7 @@ DenseResult run_dense(const std::string& dataset_path, const spirula::dense::Den
         session.setFeatureCacheBudget(room > reserve ? room - reserve : 0);
 #endif
     };
-    struct Matched { PairJob job; Pixels::Future a, b; roma::PairPrediction prediction; bool store = false; };
+    struct Matched { PairJob job; Pixels::Future a, b; roma::PairPrediction prediction; bool store = false, resumed = false; };
     std::mutex mutex;
     std::condition_variable changed;
     std::deque<Matched> queue;
@@ -1216,9 +1242,12 @@ DenseResult run_dense(const std::string& dataset_path, const spirula::dense::Den
             }
             changed.notify_all();
             try {
-                if (item.store && disk_has_room(item.prediction)) cache_prediction(item.job.file,item.prediction);
-                const auto pa = item.a.get(), pb = item.b.get();
-                reconstruction.add_pair(item.job.a,item.job.b,*pa,*pb,item.prediction);
+                if (item.resumed) reconstruction.skip_pair(item.job.a,item.job.b);
+                else {
+                    if (item.store && disk_has_room(item.prediction)) cache_prediction(item.job.file,item.prediction);
+                    const auto pa = item.a.get(), pb = item.b.get();
+                    reconstruction.add_pair(item.job.a,item.job.b,*pa,*pb,item.prediction);
+                }
                 if (--remaining[item.job.a] == 0) reconstruction.complete_reference(item.job.a,true);
                 if (config.matching_space != "source" && --remaining[item.job.b] == 0) reconstruction.complete_reference(item.job.b,true);
                 ++result.pairs;
@@ -1253,6 +1282,7 @@ DenseResult run_dense(const std::string& dataset_path, const spirula::dense::Den
         for (uint64_t j = k; j < job_count && j - k < lookahead; ++j) {
             bool full = false;
             const auto pair = jobs->get(j);
+            if (reconstruction.pair_restored(pair.a,pair.b)) continue;
             for (uint32_t id : {pair.a,pair.b}) {
                 if (std::find(window.begin(), window.end(), id) != window.end()) continue;
                 const bool new_source = !window_sources.count(pixels.sourceImage(id));
@@ -1265,14 +1295,18 @@ DenseResult run_dense(const std::string& dataset_path, const spirula::dense::Den
         }
         pixels.prefetch(window);
         Matched item;
-        const auto job = job_at(k); item.job = job; item.a = pixels.get(job.a); item.b = pixels.get(job.b);
-        bool cached = cached_prediction(job.file,config,item.prediction);
+        const auto job = job_at(k); item.job = job;
+        // A pair between two kept references needs neither pixels nor a prediction.
+        item.resumed = reconstruction.pair_restored(job.a,job.b);
+        if (!item.resumed) { item.a = pixels.get(job.a); item.b = pixels.get(job.b); }
+        bool cached = item.resumed || cached_prediction(job.file,config,item.prediction);
         if (!cached && config.matching_space == "rectified" && cached_prediction(job.legacy,config,item.prediction))
             cached = item.store = true;
         if (!cached && config.match.bidirectional && cached_prediction(job.reverse,config,item.prediction)) {
             std::swap(item.prediction.forward,item.prediction.backward); cached = item.store = true;
         }
-        if (cached) ++result.cached_pairs;
+        if (item.resumed) ++result.resumed_pairs;
+        else if (cached) ++result.cached_pairs;
         else {
             const auto pa = item.a.get(), pb = item.b.get();
             if (!session.loaded()) {
@@ -1294,11 +1328,11 @@ DenseResult run_dense(const std::string& dataset_path, const spirula::dense::Den
             item.store = true;
             report_device(memory, session);
         }
-        dump_pair_prediction(job.a,job.b,item.prediction);
+        if (!item.resumed) dump_pair_prediction(job.a,job.b,item.prediction);
         std::unique_lock<std::mutex> lock(mutex);
         const uint64_t prediction_bytes = (uint64_t)item.prediction.forward.width * item.prediction.forward.height *
                                           6 * sizeof(float) * (config.match.bidirectional ? 2 : 1);
-        const uint64_t held_bytes = prediction_bytes + pixels.bytes(job.a) + pixels.bytes(job.b);
+        const uint64_t held_bytes = item.resumed ? 1 : prediction_bytes + pixels.bytes(job.a) + pixels.bytes(job.b);
         const uint64_t queue_capacity = std::max<uint64_t>(1,resources.image_cache_bytes / 4 / std::max<uint64_t>(1,held_bytes));
         changed.wait(lock, [&] { return queue.size() < queue_capacity || discard; });
         if (discard) break;
@@ -1342,10 +1376,11 @@ DenseResult run_dense(const std::string& dataset_path, const spirula::dense::Den
     manifest.field_raw("settings", config_json(config));
     manifest.field("source_images", (long long)images.size()).field("views", (long long)views.size());
     manifest.field("source_pairs", (long long)pair_stats.emitted).field("matched_pairs", (long long)result.pairs).field("cached_pairs", (long long)result.cached_pairs);
+    manifest.field("resumed_pairs", (long long)result.resumed_pairs).field("resumed_references", (long long)result.statistics.restored_references);
     manifest.field("reference_images",(long long)reference_count).field("directed_jobs",(long long)job_count);
     manifest.field("selected_reference_views",(long long)pair_stats.references);
     pairing_json(manifest);
-    manifest.field("unique_image_pairs",(long long)unique_pair_count).field("inference_calls",(long long)(result.pairs-result.cached_pairs));
+    manifest.field("unique_image_pairs",(long long)unique_pair_count).field("inference_calls",(long long)(result.pairs-result.cached_pairs-result.resumed_pairs));
     manifest.field("seconds", result.seconds).field("prepare_seconds", prepare_seconds).field("match_seconds", match_seconds);
     manifest.field("finish_seconds", finish_seconds).field("verification_seconds", verification_seconds);
     manifest.field("model_load_seconds", model_load_seconds).field("inference_seconds", inference_seconds);
@@ -1418,8 +1453,10 @@ DenseResult run_dense(const std::string& dataset_path, const spirula::dense::Den
     jobs.reset();
     // The pair cache only resumes an interrupted run, so a finished one drops all of it.
     try {
-        if (config.keep_cache) remove_owned_directory(work, cache, work.filename().string());
-        else remove_owned_directory(cache_root, spirula::long_path(scratch), "cache");
+        if (config.keep_cache) {
+            remove_owned_directory(work, cache, work.filename().string());
+            remove_owned_directory(kept, cache, kept.filename().string());
+        } else remove_owned_directory(cache_root, spirula::long_path(scratch), "cache");
     } catch (const std::exception&) {}
     if (!progress_dir.empty()) {
         const auto shown = reconstruction.checkpoint().file;

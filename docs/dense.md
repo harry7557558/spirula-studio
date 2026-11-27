@@ -710,6 +710,22 @@ holding the writer lock, by deleting every leftover `run-<number>` folder and
 any settings folder left empty. Prediction caches, `pairs-v4`, the fingerprint
 ledger and anything not named that way are never touched.
 
+Refinement resumes as well as matching. Each reference's refined points are
+kept in `dense/.work/cache/<settings>/refined-v1-<identity>/` as soon as it
+completes, so a restarted run publishes them again without redoing the work,
+and a pair between two kept references is skipped outright: it is neither
+decoded nor matched, even if its prediction is no longer cached. The folder is
+named by the reconstruction settings, the input files' contents, the pair plan
+and the filter plan. `image_cache_bytes`, `cpu_workers`, `memory_budget_bytes`,
+`device` and the fusion and export settings are not part of the name, so
+changing them still resumes; changing anything else starts refinement again
+and removes the old folder. References still open when the run stopped are
+rebuilt from their cached predictions. The folder is removed after a
+successful run, also with `--keep-cache true`, and `--rebuild true` or
+`--resume false` empties it first. Like predictions, kept references stop
+being written while the disk has less than 4 GB or 5% free. The manifest's
+`resumed_pairs` and `resumed_references` count what a run took from it.
+
 Complete pair predictions are stored under `dense/.work/cache/pairs-v4/`. A
 prediction is renamed into place once written, and resume reads it only when
 its format revision, dimensions and length match and every value is finite;

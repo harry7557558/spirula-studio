@@ -51,6 +51,27 @@ inline void cleanup_abandoned_runs(const std::filesystem::path& cache) {
     }
 }
 
+// References an interrupted run refined stay in `refined-*` beside its `run-*` folder for the
+// next run to reuse. Settings that changed can never reuse theirs, so every such folder but
+// `keep` goes. Call only under the run lock.
+inline void cleanup_stale_refinements(const std::filesystem::path& cache, const std::filesystem::path& keep) {
+    namespace fs = std::filesystem;
+    if (!fs::is_directory(cache)) return;
+    for (const auto& entry : fs::directory_iterator(cache)) {
+        const auto identity = entry.path();
+        const auto identity_name = identity.filename().string();
+        if (entry.is_symlink() || !entry.is_directory() || identity_name.size() != 64 ||
+            identity_name.find_first_not_of("0123456789abcdef") != std::string::npos) continue;
+        for (const auto& kept : fs::directory_iterator(identity)) {
+            const auto name = kept.path().filename().string();
+            if (!kept.is_symlink() && kept.is_directory() && name.rfind("refined-v", 0) == 0 &&
+                name.find_first_not_of("0123456789abcdefinrv-", 0) == std::string::npos && kept.path() != keep)
+                remove_owned_directory(kept.path(), identity, name);
+        }
+        if (fs::is_empty(identity)) fs::remove(identity);
+    }
+}
+
 // A point cloud's header with a size the file can hold; meshes and truncated binaries fail.
 inline bool plausible_cloud(const std::filesystem::path& path) {
     namespace fs = std::filesystem;

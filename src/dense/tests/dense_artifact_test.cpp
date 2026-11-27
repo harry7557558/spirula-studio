@@ -153,6 +153,20 @@ int main() {
                     fs::exists(cache / "fingerprints.txt") && fs::exists(outside / "keep.txt"),
                     "abandoned run sweep removed predictions or unowned data, or kept abandoned work");
             cleanup_abandoned_runs(fixture.root / "missing-cache");
+            // Kept references outlive an abandoned run; only a change of settings removes them.
+            const auto current = kept / ("refined-v1-" + std::string(64, 'c')), stale = kept / ("refined-v1-" + std::string(64, 'd'));
+            const auto elsewhere = cache / std::string(64, 'e') / ("refined-v1-" + std::string(64, 'c'));
+            const auto named = kept / "refined-notes";
+            for (const auto& directory : {current, stale, elsewhere, named}) fs::create_directories(directory);
+            { std::ofstream(current / "reference-0.bin") << "points"; std::ofstream(stale / "reference-0.bin") << "points"; }
+            fs::create_directory_symlink(outside, kept / ("refined-v1-" + std::string(64, 'f')), link_error);
+            cleanup_abandoned_runs(cache);
+            require(fs::exists(current / "reference-0.bin") && fs::exists(stale), "abandoned run sweep removed kept references");
+            cleanup_stale_refinements(cache, current);
+            require(fs::exists(current / "reference-0.bin") && !fs::exists(stale) && !fs::exists(elsewhere.parent_path()) &&
+                    fs::exists(named) && fs::exists(kept / "pair.roma") && fs::exists(outside / "keep.txt"),
+                    "stale refinement sweep removed current or unowned data, or kept another setting's references");
+            cleanup_stale_refinements(fixture.root / "missing-cache", current);
         }
         {
             // Issue 178: a prediction nests two 64-digit names past MAX_PATH. Test executables carry no

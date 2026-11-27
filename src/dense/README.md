@@ -32,6 +32,7 @@ dense_geometry_test  dense_reconstruction_test  dense_panorama_test
 dense_config_test    dense_pair_selection_test  dense_fusion_test
 dense_artifact_test  dense_spill_test           dense_memory_plan_test
 dense_filter_test    dense_visibility_test      dense_disk_array_test
+dense_worker_pool_test                          dense_resume_test
 ```
 
 `dense_camera_test`, `dense_field_compare_test` and `dense_live_preview_test`
@@ -349,12 +350,27 @@ reused only when it exists; a forward field is never inverted. The cache only
 resumes an interrupted run: a successful one deletes all of `.work/cache`
 unless `keep_cache`.
 
+Refined references are kept too, in `.work/cache/<views>/refined-v1-<identity>/`:
+`reference-N.bin`, `tracks-N.bin`, then `done-N.bin` with their sizes and the
+reference's counters, each renamed into place, and `pairs.log` with every
+finished pair's counters. A restarted run publishes a kept reference in its
+usual turn and skips a pair whose two references are kept (`pair_restored`):
+no decode, no prediction, no rows. A pair with one kept reference only builds
+the other's rows. `<identity>` (`refinement_identity`) digests the settings
+less budgets, threads, device and the fusion and export settings, the inputs'
+content stamp, the sorted job list and the filter plan, so a change to any of
+them starts over and `cleanup_stale_refinements` removes the old folder.
+Observation tiles are not kept: they are appended to while their reference is
+open, so an interrupted one is rebuilt from its pairs. Bump the `v1` in the
+folder name when `RefinedSurface`, `TrackObservation` or the two headers change.
+
 The final PLY moves to `dense/<date>_<preset>.ply` after its `.json` manifest.
 There is no current-version record: `clouds()` lists every plausible PLY under
 `dense/` (dot folders skipped) newest first, and the first is the default.
 Output contents and recorded byte counts never gate a cloud. A writer lock
 serializes runs. At startup, under that lock, `cleanup_abandoned_runs` deletes
-`run-*` work folders left by cancelled (force-killed) or crashed runs. Cleanup only touches validated, application-owned
+`run-*` work folders left by cancelled (force-killed) or crashed runs; the
+`refined-*` folder beside them stays until the run succeeds or its settings change. Cleanup only touches validated, application-owned
 directories. Before publishing, every input is re-hashed. An edit that kept
 sizes and timestamps still fails the run.
 
@@ -377,6 +393,7 @@ file holds the final cloud.
 | `dense_visibility_test` | Occlusion, samples without points, ten times the views not ten times the pairs, wide views needing fewer pairs than narrow ones. |
 | `dense_fusion_test` | Cell and partition boundaries, normals, depth layers, chain bounds, parallel/spilled equality. |
 | `dense_artifact_test` | Locking, cleanup, named publication, newest default, older layouts, implausible and scratch PLYs, seed resolution. |
+| `dense_resume_test` | Interrupted, damaged and fully kept runs publish the uninterrupted run's PLY and counters byte for byte, at one thread and at eight. |
 | `dense_spill_test` | Spill arrays, external merge, sampler equivalence. |
 | `dense_disk_array_test` | Spill arrays against an in-memory model at budgets from one record up, and readers on several threads. |
 | `dense_memory_plan_test` | The host plan adds the matching budgets. The report and the risk rule are `resource_forecast_test`'s. |

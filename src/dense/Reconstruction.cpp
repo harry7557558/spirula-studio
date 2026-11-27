@@ -1,5 +1,6 @@
 #include "dense/Reconstruction.h"
 
+#include "core/AtomicFile.h"
 #include "core/HardwareThreads.h"
 #include "data/SparseEdit.h"
 #include "data/Knn.h"
@@ -14,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <chrono>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -44,6 +46,20 @@ struct RefinedSurface {
 struct SourceRecord {
     int64_t source;
     Record record;
+};
+
+// What a kept reference adds to the run besides its points; written last, so its presence
+// with matching sizes is what makes the reference reusable.
+struct KeptReference {
+    char magic[8];
+    uint64_t surfaces, tracks, geometry, triangulated, insufficient_support, imprecise;
+};
+constexpr char kKeptMagic[8] = {'S','S','D','R','E','F','0','1'};
+
+// One finished pair's share of the run's counters, so a pair that is skipped still counts.
+struct KeptPair {
+    uint32_t a, b;
+    uint64_t tested, masked, low_overlap, cycle, geometry, triangulated;
 };
 
 bool sample(const float* data, int w, int h, int c, double px, double py, float* out,
@@ -102,7 +118,12 @@ struct Reconstruction::Impl {
     std::vector<bool> completed;
     std::vector<double> spacings;
     uint64_t run_records = 1, pending_limit = 1;
-    struct ReferenceResult { fs::path file, tracks; ReconstructionStatistics statistics; double seconds = 0; };
+    struct ReferenceResult { fs::path file, tracks; ReconstructionStatistics statistics; double seconds = 0; bool kept = false; };
+    fs::path kept_dir;
+    std::vector<char> restored;
+    std::vector<KeptReference> kept_references;
+    std::map<std::pair<uint32_t,uint32_t>, KeptPair> kept_pairs;
+    std::ofstream pair_log;
     FilterPlan plan;
     GeometryOptions support_geometry;
     bool two_image_rule = false, keep_tracks = false;
@@ -188,6 +209,7 @@ struct Reconstruction::Impl {
     }
 
     void append(uint32_t view, const Record& r) {
+        if (!restored.empty() && restored[view]) return;
         if (completed.at(view)) throw std::runtime_error("dense reference was completed before its last pair");
         pending[std::make_pair(view, (int)(r.pixel / width) / kRows)].push_back(r);
         pending_bytes += sizeof r;
@@ -204,6 +226,80 @@ struct Reconstruction::Impl {
         }
         pending.clear();
         pending_bytes = 0;
+    }
+
+    fs::path kept_file(uint32_t v, const char* kind) const {
+        return kept_dir / (std::string(kind) + "-" + std::to_string(v) + ".bin");
+    }
+
+    void keep_references(const fs::path& directory) {
+        kept_dir = directory;
+        fs::create_directories(kept_dir);
+        restored.assign(views.size(), 0); kept_references.assign(views.size(), {});
+        for (uint32_t v = 0; v < views.size(); ++v) {
+            std::ifstream input(kept_file(v, "done"), std::ios::binary);
+            KeptReference kept;
+            if (!input.read(reinterpret_cast<char*>(&kept), sizeof kept) || std::memcmp(kept.magic, kKeptMagic, sizeof kKeptMagic)) continue;
+            std::error_code error;
+            if (fs::file_size(kept_file(v, "reference"), error) != kept.surfaces * sizeof(RefinedSurface) || error) continue;
+            if (keep_tracks && (fs::file_size(kept_file(v, "tracks"), error) != kept.tracks * sizeof(TrackObservation) || error)) continue;
+            restored[v] = 1; kept_references[v] = kept;
+        }
+        // A reference is kept only after each of its pairs was logged, so a torn last entry is no loss.
+        const auto log = kept_dir / "pairs.log";
+        {
+            std::ifstream input(log, std::ios::binary);
+            KeptPair pair;
+            while (input.read(reinterpret_cast<char*>(&pair), sizeof pair)) kept_pairs[{pair.a, pair.b}] = pair;
+        }
+        std::error_code error;
+        const auto bytes = fs::exists(log, error) ? fs::file_size(log, error) : 0;
+        if (!error && bytes % sizeof(KeptPair)) fs::resize_file(log, bytes - bytes % sizeof(KeptPair), error);
+        pair_log.open(log, std::ios::binary | std::ios::app);
+        if (!pair_log) throw std::runtime_error("cannot write dense pair log " + quoted_path(log) + ": " + io_error_text());
+    }
+
+    // Kept results only serve a resumed run, so a nearly full disk stops collecting them.
+    bool kept_has_room() const {
+        std::error_code error;
+        const auto space = fs::space(kept_dir, error);
+        return !error && space.available > std::max<uint64_t>(4ull << 30, space.capacity / 20);
+    }
+
+    bool pair_restored(uint32_t a, uint32_t b) const {
+        return !restored.empty() && restored[a] && (config.matching_space == "source" || restored[b]) && kept_pairs.count({a, b});
+    }
+
+    void count(const KeptPair& pair) {
+        stats.tested += pair.tested; stats.masked += pair.masked; stats.low_overlap += pair.low_overlap;
+        stats.cycle += pair.cycle; stats.geometry += pair.geometry; stats.triangulated += pair.triangulated;
+    }
+
+    void skip_pair(uint32_t a, uint32_t b) {
+        if (!pair_restored(a, b)) throw std::runtime_error("dense pair has no kept result to skip to");
+        count(kept_pairs.at({a, b})); ++stats.restored_pairs;
+    }
+
+    void add_pair(uint32_t a, uint32_t b, const ViewPixels& pa, const ViewPixels& pb, const roma::PairPrediction& prediction) {
+        const bool source = config.matching_space == "source";
+        const bool reverse_anchor = prediction.backward.width == 0 && !source, second = prediction.backward.width && !source;
+        // A pair an interrupted run finished keeps its counters; only views without a kept result need its rows again.
+        const auto logged = kept_pairs.find({a, b});
+        const bool known = logged != kept_pairs.end();
+        const KeptPair before{a, b, stats.tested, stats.masked, stats.low_overlap, stats.cycle, stats.geometry, stats.triangulated};
+        const bool has_a = !restored.empty() && restored[a], has_b = !restored.empty() && restored[b];
+        if (!known || !has_a || (reverse_anchor && !has_b)) direction(a, b, pa, pb, prediction.forward, prediction.backward, reverse_anchor);
+        if (second && (!known || !has_b)) direction(b, a, pb, pa, prediction.backward, prediction.forward, false);
+        if (known) {
+            stats.tested = before.tested; stats.masked = before.masked; stats.low_overlap = before.low_overlap;
+            stats.cycle = before.cycle; stats.geometry = before.geometry; stats.triangulated = before.triangulated;
+            count(logged->second);
+        } else if (pair_log.is_open()) {
+            const KeptPair pair{a, b, stats.tested - before.tested, stats.masked - before.masked, stats.low_overlap - before.low_overlap,
+                                stats.cycle - before.cycle, stats.geometry - before.geometry, stats.triangulated - before.triangulated};
+            pair_log.write(reinterpret_cast<const char*>(&pair), sizeof pair); pair_log.flush();
+            if (!pair_log) throw std::runtime_error("cannot write dense pair log: " + io_error_text());
+        }
     }
 
     void open_preview(const char* phase) {
@@ -484,6 +580,9 @@ struct Reconstruction::Impl {
     ReferenceResult refine_reference(uint32_t v) {
         const auto started = std::chrono::steady_clock::now();
         ReferenceResult result{work / ("reference-" + std::to_string(v) + ".bin"), work / ("reference-tracks-" + std::to_string(v) + ".bin")};
+        result.kept = !kept_dir.empty() && kept_has_room();
+        const fs::path final_file = kept_file(v, "reference"), final_tracks = kept_file(v, "tracks");
+        if (result.kept) { result.file = final_file.string() + ".part"; result.tracks = final_tracks.string() + ".part"; }
         const uint64_t requested = std::min<uint64_t>(config.samples_per_reference, (uint64_t)width * height);
         std::set<uint32_t> selected;
         BufferedInputFile disk_selection;
@@ -552,10 +651,23 @@ struct Reconstruction::Impl {
             write_disk_record(output,entry);
         }
         output.flush(); if (!output) throw std::runtime_error("cannot write refined dense reference");
+        output.close();
         if (keep_tracks) {
             BufferedOutputFile track_output(result.tracks,std::ios::binary | std::ios::trunc, disk_io_buffer_bytes(reference_budget));
             for (const auto o : tracks) write_disk_record(track_output,o);
             track_output.flush(); if (!track_output) throw std::runtime_error("cannot write dense point tracks");
+        }
+        if (result.kept) {
+            replace_file(result.file, final_file); result.file = final_file;
+            if (keep_tracks) { replace_file(result.tracks, final_tracks); result.tracks = final_tracks; }
+            KeptReference kept{{}, accepted.size(), tracks.size(), result.statistics.geometry, result.statistics.triangulated,
+                               result.statistics.insufficient_support, result.statistics.imprecise};
+            std::memcpy(kept.magic, kKeptMagic, sizeof kKeptMagic);
+            const auto done = kept_file(v, "done"), part = fs::path(done.string() + ".part");
+            std::ofstream marker(part, std::ios::binary | std::ios::trunc);
+            marker.write(reinterpret_cast<const char*>(&kept), sizeof kept); marker.flush();
+            if (!marker) throw std::runtime_error("cannot keep refined dense reference " + quoted_path(part) + ": " + io_error_text());
+            marker.close(); replace_file(part, done);
         }
         // A completed reference's tiles are never read again, and they hold every observation of its pairs.
         for (int t = 0; t * kRows < height; ++t) {
@@ -595,7 +707,8 @@ struct Reconstruction::Impl {
                 emit(entry,track);
             }
         }
-        fs::remove(result.file); if (keep_tracks) fs::remove(result.tracks); ++published_references;
+        if (!result.kept) { fs::remove(result.file); if (keep_tracks) fs::remove(result.tracks); }
+        ++published_references;
     }
 
     void read_track(std::istream& input, const RefinedSurface& entry, std::vector<TrackObservation>& track) {
@@ -697,7 +810,19 @@ struct Reconstruction::Impl {
     void complete_reference(uint32_t v, bool background = false) {
         if (v >= views.size() || completed[v]) throw std::runtime_error("invalid or repeated dense reference completion");
         flush(); completed[v] = true;
-        if (!background) {
+        if (!restored.empty() && restored[v]) {
+            const auto& kept = kept_references[v];
+            ReferenceResult result{kept_file(v, "reference"), kept_file(v, "tracks")};
+            result.kept = true;
+            result.statistics.geometry = kept.geometry; result.statistics.triangulated = kept.triangulated;
+            result.statistics.insufficient_support = kept.insufficient_support; result.statistics.imprecise = kept.imprecise;
+            ++stats.restored_references;
+            // Through the same queue as the others, so points are published in the order of an uninterrupted run.
+            std::promise<ReferenceResult> ready; ready.set_value(std::move(result));
+            references.push_back(ready.get_future());
+            if (!background) while (!references.empty()) drain_references(true);
+            else drain_references(false);
+        } else if (!background) {
             while (!references.empty()) drain_references(true);
             publish_reference(refine_reference(v));
         } else {
@@ -908,8 +1033,21 @@ void Reconstruction::add_pair(uint32_t a, uint32_t b, const ViewPixels& pa, cons
     if (impl_->config.effective_cycle_check() &&
         (prediction.backward.warp.size() != prediction.forward.warp.size() || prediction.backward.overlap.size() != prediction.forward.overlap.size()))
         throw std::runtime_error("dense cycle checking requires a reverse prediction");
-    impl_->direction(a, b, pa, pb, prediction.forward, prediction.backward, prediction.backward.width == 0 && impl_->config.matching_space != "source");
-    if (prediction.backward.width && impl_->config.matching_space != "source") impl_->direction(b, a, pb, pa, prediction.backward, prediction.forward, false);
+    impl_->add_pair(a, b, pa, pb, prediction);
+}
+
+void Reconstruction::keep_references(const std::string& directory) {
+    if (impl_->finished || impl_->stats.tested || impl_->stats.restored_pairs) throw std::runtime_error("kept dense references must be set before the first pair");
+    impl_->keep_references(directory);
+}
+
+bool Reconstruction::pair_restored(uint32_t a, uint32_t b) const {
+    return a < impl_->views.size() && b < impl_->views.size() && impl_->pair_restored(a, b);
+}
+
+void Reconstruction::skip_pair(uint32_t a, uint32_t b) {
+    if (impl_->finished) throw std::runtime_error("dense reconstruction is already finished");
+    impl_->skip_pair(a, b);
 }
 
 void Reconstruction::set_filter_plan(const FilterPlan& plan) {
