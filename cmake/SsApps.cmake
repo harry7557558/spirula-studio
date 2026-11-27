@@ -635,6 +635,10 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/ProgressClock.cpp)
     ss_configure_app(progress_clock_test)
 
+    add_executable(desktop_entry_test
+        ${SS_SRC}/app/gui/tests/desktop_entry_test.cpp)
+    ss_configure_app(desktop_entry_test)
+
     add_executable(recent_list_test
         ${SS_SRC}/app/gui/tests/recent_list_test.cpp
         ${SS_SRC}/app/gui/RecentList.cpp)
