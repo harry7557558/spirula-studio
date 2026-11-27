@@ -31,7 +31,7 @@ fails with `LNK1104`. The portable tests need no GPU or model:
 dense_geometry_test  dense_reconstruction_test  dense_panorama_test
 dense_config_test    dense_pair_selection_test  dense_fusion_test
 dense_artifact_test  dense_spill_test           dense_memory_plan_test
-dense_filter_test    dense_visibility_test
+dense_filter_test    dense_visibility_test      dense_disk_array_test
 ```
 
 `dense_camera_test`, `dense_field_compare_test` and `dense_live_preview_test`
@@ -79,7 +79,7 @@ message in `i18n/catalog/Dense.h`, a round trip in
 | `src/dense/Visibility.h/.cpp` | Which surface samples each view sees, by projection with a coarse depth test; the input to automatic pairing. |
 | `src/dense/Fusion.h/.cpp` | Disk-partitioned neighbouring-cell fusion with deterministic boundary ownership. |
 | `src/dense/Filters.h/.cpp` | Two-image admission and its free-space grid, the depth-precision bar, far isolated points, the baseline limit, the written-cloud reprojection summary. |
-| `src/dense/DiskArray.h`, `DiskTable.h`, `ExternalSort.h` | Spill-to-disk arrays, a paged read-only table, stable external merge sort. |
+| `src/dense/DiskArray.h`, `DiskTable.h`, `ExternalSort.h` | Spill-to-disk arrays (block cache and append tail inside the array's own budget), a paged read-only table, stable external merge sort. |
 | `src/dense/DenseConfig.h/.cpp`, `ConfigFields.h` | The one settings struct, presets, the source-workflow setup, and the field table. |
 | `src/dense/Artifact.h`, `Clouds.h` | Freshness probes and input verification; finding, publishing, editing and deleting cloud versions under `dense/`. |
 | `src/dense/MemoryPlan.h/.cpp` | The host memory the run's budgets allow: the peak its memory report plans for. |
@@ -370,6 +370,7 @@ file holds the final cloud.
 | `dense_fusion_test` | Cell and partition boundaries, normals, depth layers, chain bounds, parallel/spilled equality. |
 | `dense_artifact_test` | Locking, cleanup, named publication, newest default, older layouts, implausible and scratch PLYs, seed resolution. |
 | `dense_spill_test` | Spill arrays, external merge, sampler equivalence. |
+| `dense_disk_array_test` | Spill arrays against an in-memory model at budgets from one record up, and readers on several threads. |
 | `dense_memory_plan_test` | The host plan adds the matching budgets. The report and the risk rule are `resource_forecast_test`'s. |
 | `dense_filter_test` | Each point filter on inputs whose answer is known, then end to end through `Reconstruction`; each test names the wrong implementation it catches. |
 
