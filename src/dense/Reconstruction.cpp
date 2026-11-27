@@ -19,7 +19,9 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <condition_variable>
 #include <future>
+#include <mutex>
 #include <thread>
 #include <map>
 #include <set>
@@ -141,6 +143,10 @@ struct Reconstruction::Impl {
     std::vector<RowRecords> rows;
     size_t row_batch = 1;
     std::atomic<bool> abandoned{false};
+    // References being refined or queued for it; `reference_workers` bounds these, not the results waiting to be published.
+    std::mutex refining_mutex;
+    std::condition_variable refining_changed;
+    unsigned refining = 0;
     // Last, so it stops before anything its tasks use is destroyed.
     std::unique_ptr<WorkerPool> pool;
 
@@ -831,8 +837,24 @@ struct Reconstruction::Impl {
             while (!references.empty()) drain_references(true);
             publish_reference(refine_reference(v));
         } else {
-            while (references.size() >= reference_workers) drain_references(true);
-            references.push_back(pool->submit([this,v] { return refine_reference(v); }));
+            // Results are published in order, so a slow reference holds back those behind it. They wait
+            // on disk; only past four times the workers does this thread wait for the slow one.
+            while (references.size() >= 4 * (size_t)reference_workers) drain_references(true);
+            {
+                std::unique_lock<std::mutex> lock(refining_mutex);
+                refining_changed.wait(lock, [&] { return refining < reference_workers; });
+                ++refining;
+            }
+            references.push_back(pool->submit([this,v] {
+                struct Finished {
+                    Impl& impl;
+                    ~Finished() {
+                        { std::lock_guard<std::mutex> lock(impl.refining_mutex); --impl.refining; }
+                        impl.refining_changed.notify_all();
+                    }
+                } finished{*this};
+                return refine_reference(v);
+            }));
             drain_references(false);
         }
     }
