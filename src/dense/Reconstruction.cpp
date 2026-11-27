@@ -420,8 +420,27 @@ struct Reconstruction::Impl {
         }
     }
 
+    // A reference's per-pixel working arrays, reused from pixel to pixel instead of allocated for each.
+    struct RefineScratch {
+        DiskArray<Record> candidates;
+        DiskArray<int64_t> sources;
+        DiskArray<SourceRecord> ranked;
+        DiskArray<Observation> observations;
+        DiskArray<std::array<float,3>> colors;
+        DiskArray<uint32_t> retained;
+        std::vector<const View*> others;
+        RefineScratch(const fs::path& work, uint32_t reference, uint64_t budget)
+            : candidates(work / ("candidates-" + std::to_string(reference) + ".bin"), budget / 8),
+              sources(work / ("cluster-sources-" + std::to_string(reference) + ".bin"), budget / 16),
+              ranked(work / ("support-ranked-" + std::to_string(reference) + ".bin"), budget / 8),
+              observations(work / ("point-observations-" + std::to_string(reference) + ".bin"), budget / 8),
+              colors(work / ("point-colors-" + std::to_string(reference) + ".bin"), budget / 32),
+              retained(work / ("point-retained-" + std::to_string(reference) + ".bin"), budget / 32) {}
+    };
+
     bool refine(uint32_t reference, const DiskArray<Record>& input_records, Surface& surface, double& spacing,
-                std::vector<TrackObservation>& track, double& error, ReconstructionStatistics& statistics, uint64_t budget) {
+                std::vector<TrackObservation>& track, double& error, ReconstructionStatistics& statistics, uint64_t budget,
+                RefineScratch& scratch) {
         const View& view = views[reference];
         sfm::Vec3 reference_ray;
         if (input_records.empty() || (view.source_camera &&
@@ -435,7 +454,7 @@ struct Reconstruction::Impl {
             return depth(view, point, &reference_ray) > 0 &&
                 reprojection_error(target, point) <= 2 * config.geometry.max_reprojection_error;
         };
-        DiskArray<Record> candidates(work / ("candidates-" + std::to_string(reference) + ".bin"), budget / 8);
+        auto& candidates = scratch.candidates; candidates.clear();
         if (config.matching_space == "source") {
             for (auto record : input_records) {
                 check();
@@ -450,7 +469,7 @@ struct Reconstruction::Impl {
         const auto& records = config.matching_space == "source" ? candidates : input_records;
         if (records.empty()) return false;
         size_t best = 0, best_count = 0;
-        DiskArray<int64_t> sources(work / ("cluster-sources-" + std::to_string(reference) + ".bin"),budget / 16);
+        auto& sources = scratch.sources;
         for (size_t i = 0; i < records.size(); ++i) {
             check();
             sources.clear(); sources.push_back(view.source_image);
@@ -467,7 +486,7 @@ struct Reconstruction::Impl {
         }
         if (best_count < (size_t)support_geometry.min_source_images) { ++statistics.insufficient_support; return false; }
         const Record seed = records[best];
-        DiskArray<SourceRecord> ranked(work / ("support-ranked-" + std::to_string(reference) + ".bin"),budget / 8);
+        auto& ranked = scratch.ranked; ranked.clear();
         auto anchor = seed; anchor.target = reference;
         anchor.target_pixel[0] = seed.anchor[0]; anchor.target_pixel[1] = seed.anchor[1];
         anchor.precision[0] = anchor.precision[2] = 1; anchor.precision[1] = 0;
@@ -486,8 +505,8 @@ struct Reconstruction::Impl {
         ranked.sort([](const SourceRecord& a,const SourceRecord& b) {
             return a.source != b.source ? a.source < b.source : a.record.overlap > b.record.overlap;
         },budget / 8,[&] { check(); });
-        DiskArray<Observation> observations(work / ("point-observations-" + std::to_string(reference) + ".bin"),budget / 8);
-        DiskArray<std::array<float,3>> colors(work / ("point-colors-" + std::to_string(reference) + ".bin"),budget / 32);
+        auto& observations = scratch.observations; observations.clear();
+        auto& colors = scratch.colors; colors.clear();
         uint32_t reference_index = 0;
         sfm::Vec3 initial{}; double total = 0; int64_t previous = -1;
         for (const auto source_record : ranked) {
@@ -509,7 +528,7 @@ struct Reconstruction::Impl {
             initial = initial + vector(ptr->point) * weight; total += weight;
         }
         PointEstimate result;
-        DiskArray<uint32_t> retained(work / ("point-retained-" + std::to_string(reference) + ".bin"),budget / 32);
+        auto& retained = scratch.retained;
         if (!refine_unique_point(config.matching_space == "source" && total > 0 ? initial * (1 / total) : vector(seed.point),
                                  observations,support_geometry,retained,result,[&] { check(); })) {
             ++statistics.insufficient_support; return false;
@@ -518,7 +537,7 @@ struct Reconstruction::Impl {
         for (const auto index : retained) retained_reference |= index == reference_index;
         if (!retained_reference) { ++statistics.insufficient_support; return false; }
         track.clear();
-        std::vector<const View*> others;
+        auto& others = scratch.others; others.clear();
         for (const auto index : retained) {
             const auto o = observations[index];
             track.push_back({(uint32_t)(o.view - views.data()), {(float)o.pixel.x, (float)o.pixel.y}});
@@ -618,6 +637,7 @@ struct Reconstruction::Impl {
         DiskArray<RefinedSurface> accepted(work / ("accepted-" + std::to_string(v) + ".bin"), reference_budget / 4);
         DiskArray<TrackObservation> tracks(work / ("tracks-" + std::to_string(v) + ".bin"), reference_budget / 16);
         std::vector<TrackObservation> track;
+        RefineScratch scratch(work, v, reference_budget);
         for (int t = 0; t * kRows < height; ++t) {
             visit_tile(v,t,reference_budget,[&](uint32_t pixel,const auto& records) {
                 if (config.matching_space == "source" && requested) {
@@ -628,7 +648,7 @@ struct Reconstruction::Impl {
                     } else if (!selected.count(pixel)) return;
                 }
                 RefinedSurface p; p.pixel = pixel;
-                if (refine(v,records,p.surface,p.spacing,track,p.error,result.statistics,reference_budget)) {
+                if (refine(v,records,p.surface,p.spacing,track,p.error,result.statistics,reference_budget,scratch)) {
                     p.track_count = keep_tracks ? (uint32_t)track.size() : 0;
                     if (keep_tracks) for (const auto& o : track) tracks.push_back(o);
                     accepted.push_back(p);
