@@ -8,6 +8,7 @@
 #include "dense/ExternalSort.h"
 #include "dense/Fusion.h"
 #include "dense/DiskTable.h"
+#include "dense/WorkerPool.h"
 
 #include <algorithm>
 #include <array>
@@ -111,6 +112,16 @@ struct Reconstruction::Impl {
     unsigned reference_workers = 1;
     uint64_t reference_budget = 1, published_references = 0;
     std::deque<std::future<ReferenceResult>> references;
+    // One row of a pair's matches: `forward` belongs to the anchor view, `reverse` to the target.
+    struct RowRecords {
+        std::vector<Record> forward, reverse;
+        uint64_t tested = 0, low_overlap = 0, masked = 0, cycle = 0, geometry = 0, triangulated = 0;
+    };
+    std::vector<RowRecords> rows;
+    size_t row_batch = 1;
+    std::atomic<bool> abandoned{false};
+    // Last, so it stops before anything its tasks use is destroyed.
+    std::unique_ptr<WorkerPool> pool;
 
     Impl(const std::string& dir, const std::vector<View>& v, const DenseConfig& c, const std::atomic<bool>* stop,
          const std::string& live_dir)
@@ -125,14 +136,19 @@ struct Reconstruction::Impl {
         run_records = std::max<uint64_t>(1, config.image_cache_bytes / (8 * (sizeof(Surface) - sizeof(Surface::id))));
         pending_limit = std::max<uint64_t>(sizeof(Record), config.image_cache_bytes / 8);
         const unsigned hardware = std::max(1u, spirula::hardware_threads());
+        const unsigned workers = std::min(c.cpu_workers ? (unsigned)c.cpu_workers : hardware, hardware);
         const uint64_t requested = c.matching_space == "source" && c.samples_per_reference ?
             std::min<uint64_t>(c.samples_per_reference, (uint64_t)width * height) : (uint64_t)width * kRows;
         const uint64_t working_bytes = std::max<uint64_t>(sizeof(Record), requested * 128);
-        reference_workers = (unsigned)std::min<uint64_t>(std::min(c.cpu_workers ? (unsigned)c.cpu_workers : hardware, hardware),
-            std::max<uint64_t>(1, config.image_cache_bytes / 4 / working_bytes));
+        reference_workers = (unsigned)std::min<uint64_t>(workers, std::max<uint64_t>(1, config.image_cache_bytes / 4 / working_bytes));
         reference_workers = (unsigned)std::min<uint64_t>(reference_workers, std::max<size_t>(1, views.size()));
         reference_budget = std::max<uint64_t>(sizeof(Record), config.image_cache_bytes / 4 / reference_workers);
         stats.refinement_workers = reference_workers;
+        // The thread adding pairs works too, so the pool holds the rest. Rows wait in memory
+        // for their turn to be appended: a quarter of the pending-tile share bounds a batch.
+        pool = std::make_unique<WorkerPool>(std::max(1u, workers - 1));
+        const uint64_t row_bytes = 2 * sizeof(Record) * (((uint64_t)width + config.stride - 1) / config.stride);
+        row_batch = (size_t)std::clamp<uint64_t>(pending_limit / 4 / row_bytes, 1, 4ull * workers);
         completed.resize(views.size());
         for (const auto& view : views) view.validate();
         fs::create_directories(work);
@@ -161,8 +177,10 @@ struct Reconstruction::Impl {
         open_preview("filtered");
     }
 
+    ~Impl() { abandoned = true; pool.reset(); }
+
     void check() const {
-        if (cancel && cancel->load()) throw std::runtime_error("dense processing cancelled");
+        if (abandoned || (cancel && cancel->load())) throw std::runtime_error("dense processing cancelled");
     }
 
     fs::path tile(uint32_t view, int row) const {
@@ -223,58 +241,79 @@ struct Reconstruction::Impl {
             prediction.warp.size() != (size_t)width * height * 2 ||
             prediction.overlap.size() != (size_t)width * height || prediction.precision.size() != (size_t)width * height * 3)
             throw std::runtime_error("dense prediction dimensions do not match resolved settings");
+        const size_t total = ((size_t)height + config.stride - 1) / config.stride;
+        // Rows are matched on every thread and appended in row order, so the tiles do not depend on the thread count.
+        for (size_t first = 0; first < total; first += row_batch) {
+            check();
+            const size_t count = std::min(row_batch, total - first);
+            if (rows.size() < count) rows.resize(count);
+            pool->run(count, [&](size_t i) {
+                direction_row(a, b, pa, pb, prediction, reverse, reverse_anchor, (int)(first + i) * config.stride, rows[i]);
+            });
+            for (size_t i = 0; i < count; ++i) {
+                const auto& row = rows[i];
+                stats.tested += row.tested; stats.low_overlap += row.low_overlap; stats.masked += row.masked;
+                stats.cycle += row.cycle; stats.geometry += row.geometry; stats.triangulated += row.triangulated;
+                for (const auto& r : row.forward) append(a, r);
+                for (const auto& r : row.reverse) append(b, r);
+            }
+        }
+    }
+
+    void direction_row(uint32_t a, uint32_t b, const ViewPixels& pa, const ViewPixels& pb, const roma::Prediction& prediction,
+                       const roma::Prediction& reverse, bool reverse_anchor, int y, RowRecords& out) const {
+        out.forward.clear(); out.reverse.clear();
+        out.tested = out.low_overlap = out.masked = out.cycle = out.geometry = out.triangulated = 0;
+        check();
         const View& va = views.at(a), &vb = views.at(b);
         const bool periodic_a = camhost::full_longitude(va.camera), periodic_b = camhost::full_longitude(vb.camera);
-        for (int y = 0; y < height; y += config.stride) {
-            check();
-            for (int x = 0; x < width; x += config.stride) {
-                const size_t i = (size_t)y * width + x;
-                ++stats.tested;
-                const float overlap = prediction.overlap[i];
-                if (!std::isfinite(overlap) || overlap < config.min_overlap || overlap <= 0 || overlap > 1) { ++stats.low_overlap; continue; }
-                const double ax = (x + 0.5) * pa.width / width, ay = (y + 0.5) * pa.height / height;
-                double tx = (prediction.warp[i * 2] + 1.0) * 0.5 * width;
-                const double ty = (prediction.warp[i * 2 + 1] + 1.0) * 0.5 * height;
-                double target[2] = {tx * pb.width / width,ty * pb.height / height};
-                if (!camhost::normalize_pixel(vb.camera,target)) { ++stats.masked; continue; }
-                const double bx = target[0], by = target[1]; tx = bx * width / pb.width;
-                if (!kept(pa,ax,ay,periodic_a) || !kept(pb,bx,by,periodic_b)) { ++stats.masked; continue; }
-                if (config.effective_cycle_check()) {
-                    float warp[2], probability;
-                    if (reverse.width != width || reverse.height != height ||
-                        !sample(reverse.warp.data(),width,height,2,tx,ty,warp,periodic_b,periodic_a) ||
-                        !sample(reverse.overlap.data(),width,height,1,tx,ty,&probability,periodic_b) || probability < config.min_overlap) {
-                        ++stats.cycle; continue;
-                    }
-                    const auto delta = pixel_residual(va,{(warp[0] + 1) * 0.5 * pa.width,(warp[1] + 1) * 0.5 * pa.height},{ax,ay});
-                    if (std::hypot(delta.x * width / pa.width,delta.y * height / pa.height) > config.max_cycle_error) {
-                        ++stats.cycle; continue;
-                    }
+        for (int x = 0; x < width; x += config.stride) {
+            const size_t i = (size_t)y * width + x;
+            ++out.tested;
+            const float overlap = prediction.overlap[i];
+            if (!std::isfinite(overlap) || overlap < config.min_overlap || overlap <= 0 || overlap > 1) { ++out.low_overlap; continue; }
+            const double ax = (x + 0.5) * pa.width / width, ay = (y + 0.5) * pa.height / height;
+            double tx = (prediction.warp[i * 2] + 1.0) * 0.5 * width;
+            const double ty = (prediction.warp[i * 2 + 1] + 1.0) * 0.5 * height;
+            double target[2] = {tx * pb.width / width,ty * pb.height / height};
+            if (!camhost::normalize_pixel(vb.camera,target)) { ++out.masked; continue; }
+            const double bx = target[0], by = target[1]; tx = bx * width / pb.width;
+            if (!kept(pa,ax,ay,periodic_a) || !kept(pb,bx,by,periodic_b)) { ++out.masked; continue; }
+            if (config.effective_cycle_check()) {
+                float warp[2], probability;
+                if (reverse.width != width || reverse.height != height ||
+                    !sample(reverse.warp.data(),width,height,2,tx,ty,warp,periodic_b,periodic_a) ||
+                    !sample(reverse.overlap.data(),width,height,1,tx,ty,&probability,periodic_b) || probability < config.min_overlap) {
+                    ++out.cycle; continue;
                 }
-                const double sx = (double)width / pb.width, sy = (double)height / pb.height;
-                const float* p = &prediction.precision[i * 3];
-                Observation oa{&va, {ax, ay}, overlap}, ob{&vb, {bx, by}, overlap, p[0] * sx * sx, p[1] * sx * sy, p[2] * sy * sy};
-                if (config.matching_space == "source" && (!valid_observation(oa) || !valid_observation(ob))) {
-                    ++stats.geometry; continue;
+                const auto delta = pixel_residual(va,{(warp[0] + 1) * 0.5 * pa.width,(warp[1] + 1) * 0.5 * pa.height},{ax,ay});
+                if (std::hypot(delta.x * width / pa.width,delta.y * height / pa.height) > config.max_cycle_error) {
+                    ++out.cycle; continue;
                 }
-                sfm::Vec3 point;
-                if (config.matching_space != "source" && !triangulate(oa, ob, config.geometry, point)) { ++stats.geometry; continue; }
-                Record r;
-                r.pixel = (uint32_t)i; r.target = b;
-                r.anchor[0] = ax; r.anchor[1] = ay; r.target_pixel[0] = bx; r.target_pixel[1] = by;
-                store(r.point, point); r.overlap = overlap;
-                r.precision[0] = (float)ob.precision_xx; r.precision[1] = (float)ob.precision_xy; r.precision[2] = (float)ob.precision_yy;
-                if (!sample(pa.rgb.data(),pa.width,pa.height,3,ax,ay,r.color,periodic_a) ||
-                    !sample(pb.rgb.data(),pb.width,pb.height,3,bx,by,r.color + 3,periodic_b)) { ++stats.masked; continue; }
-                append(a, r);
-                if (config.matching_space != "source") ++stats.triangulated;
-                if (reverse_anchor) {
-                    r.pixel = (uint32_t)((int)std::floor(ty) * width + (int)std::floor(tx)); r.target = a;
-                    std::swap(r.anchor[0], r.target_pixel[0]); std::swap(r.anchor[1], r.target_pixel[1]);
-                    r.precision[0] = r.precision[2] = 1; r.precision[1] = 0;
-                    for (int k = 0; k < 3; ++k) std::swap(r.color[k], r.color[k + 3]);
-                    append(b, r);
-                }
+            }
+            const double sx = (double)width / pb.width, sy = (double)height / pb.height;
+            const float* p = &prediction.precision[i * 3];
+            Observation oa{&va, {ax, ay}, overlap}, ob{&vb, {bx, by}, overlap, p[0] * sx * sx, p[1] * sx * sy, p[2] * sy * sy};
+            if (config.matching_space == "source" && (!valid_observation(oa) || !valid_observation(ob))) {
+                ++out.geometry; continue;
+            }
+            sfm::Vec3 point;
+            if (config.matching_space != "source" && !triangulate(oa, ob, config.geometry, point)) { ++out.geometry; continue; }
+            Record r;
+            r.pixel = (uint32_t)i; r.target = b;
+            r.anchor[0] = ax; r.anchor[1] = ay; r.target_pixel[0] = bx; r.target_pixel[1] = by;
+            store(r.point, point); r.overlap = overlap;
+            r.precision[0] = (float)ob.precision_xx; r.precision[1] = (float)ob.precision_xy; r.precision[2] = (float)ob.precision_yy;
+            if (!sample(pa.rgb.data(),pa.width,pa.height,3,ax,ay,r.color,periodic_a) ||
+                !sample(pb.rgb.data(),pb.width,pb.height,3,bx,by,r.color + 3,periodic_b)) { ++out.masked; continue; }
+            out.forward.push_back(r);
+            if (config.matching_space != "source") ++out.triangulated;
+            if (reverse_anchor) {
+                r.pixel = (uint32_t)((int)std::floor(ty) * width + (int)std::floor(tx)); r.target = a;
+                std::swap(r.anchor[0], r.target_pixel[0]); std::swap(r.anchor[1], r.target_pixel[1]);
+                r.precision[0] = r.precision[2] = 1; r.precision[1] = 0;
+                for (int k = 0; k < 3; ++k) std::swap(r.color[k], r.color[k + 3]);
+                out.reverse.push_back(r);
             }
         }
     }
@@ -663,7 +702,7 @@ struct Reconstruction::Impl {
             publish_reference(refine_reference(v));
         } else {
             while (references.size() >= reference_workers) drain_references(true);
-            references.push_back(std::async(std::launch::async,[this,v] { return refine_reference(v); }));
+            references.push_back(pool->submit([this,v] { return refine_reference(v); }));
             drain_references(false);
         }
     }

@@ -515,8 +515,9 @@ Optional statistical outlier filtering reuses the existing exact kd-tree.
 Its centered query coordinates are floats; exported positions remain
 doubles. This optional pass must fit the host cache budget and otherwise
 fails with an actionable error. It does not silently disable filtering.
-`cpu_workers` bounds fingerprinting, view planning, reference refinement,
-and the outlier queries; zero chooses the hardware thread count.
+`cpu_workers` bounds fingerprinting, view planning, turning each pair's
+matches into observations, reference refinement, and the outlier queries;
+zero chooses the hardware thread count.
 `image_cache_bytes=0` uses the smallest of one eighth of RAM, a
 third of currently available RAM and a fifth of the available commit (what the
 operating system will still promise; on Windows a small page file puts it well
@@ -530,7 +531,9 @@ the same byte budget rather than a fixed camera-count cap. Mask projections
 reuse the exact source-pixel indices computed during calibration planning.
 During matching, workers prepare views ahead of the GPU, and a
 separate thread caches each prediction and adds its observations while the
-GPU runs the next pair. Independent references refine on CPU workers with
+GPU runs the next pair. That thread splits a pair into rows and shares them
+with idle CPU workers; rows are appended in order, so the result does not
+depend on the thread count. Independent references refine on the same CPU workers with
 memory-derived concurrency and bounded queues. Completed reference results
 enter the checkpoint in submission order. Large observation groups, sample
 selection, and accepted-point arrays spill to disk. Fusion partitions and

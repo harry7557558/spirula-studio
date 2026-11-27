@@ -80,6 +80,7 @@ message in `i18n/catalog/Dense.h`, a round trip in
 | `src/dense/Fusion.h/.cpp` | Disk-partitioned neighbouring-cell fusion with deterministic boundary ownership. |
 | `src/dense/Filters.h/.cpp` | Two-image admission and its free-space grid, the depth-precision bar, far isolated points, the baseline limit, the written-cloud reprojection summary. |
 | `src/dense/DiskArray.h`, `DiskTable.h`, `ExternalSort.h` | Spill-to-disk arrays (block cache and append tail inside the array's own budget), a paged read-only table, stable external merge sort. |
+| `src/dense/WorkerPool.h` | The step's CPU threads: queued reference tasks and row-parallel pair work. |
 | `src/dense/DenseConfig.h/.cpp`, `ConfigFields.h` | The one settings struct, presets, the source-workflow setup, and the field table. |
 | `src/dense/Artifact.h`, `Clouds.h` | Freshness probes and input verification; finding, publishing, editing and deleting cloud versions under `dense/`. |
 | `src/dense/MemoryPlan.h/.cpp` | The host memory the run's budgets allow: the peak its memory report plans for. |
@@ -164,6 +165,12 @@ by matcher pixel. On completion the reference is processed alone, so a
 published point has already seen every planned neighbour. References run on a
 worker pool sized from CPU count and memory, and they publish in submission
 order, so output is deterministic.
+
+**Threads.** One `WorkerPool` holds `cpu_workers - 1` threads (default: every
+hardware thread). `add_pair` splits a pair into rows, matches them on the
+consumer thread and whichever pool threads are idle, and appends them in row
+order, so tiles do not depend on the thread count. Completed references queue
+on the same pool, so the two never add up to more than `cpu_workers`.
 
 ---
 
@@ -298,10 +305,11 @@ During matching, these coexist:
 | Queued predictions awaiting reconstruction | B/4 |
 | Warp plans (rectified only) | B/4 |
 | Pending observation tiles | B/8 |
+| Pair rows awaiting their append | B/32 |
 | Reference workers, together | B/4 |
 | Paged job table | B/32 |
 
-`planned_host_bytes(B, rectified)` is that sum: `1.156·B`, or `1.406·B`
+`planned_host_bytes(B, rectified)` is that sum: `1.188·B`, or `1.438·B`
 rectified. The reporter adds the process size at start, giving the **planned
 host ceiling**. On the device, RoMa preflights `weights + planned scratch`
 against 80% of VRAM and lets its feature cache grow to a limit inside the
