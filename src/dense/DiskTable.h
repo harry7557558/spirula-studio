@@ -17,7 +17,7 @@ template<class T> class DiskTable {
         bool dirty = false;
     };
 public:
-    DiskTable(const std::filesystem::path& path, uint64_t budget, bool writable = false) : writable_(writable) {
+    DiskTable(const std::filesystem::path& path, uint64_t budget, bool writable = false) : path_(path), writable_(writable) {
         const auto bytes = std::filesystem::file_size(path);
         if (bytes % sizeof(T)) throw std::runtime_error("truncated dense table");
         size_ = bytes / sizeof(T);
@@ -26,7 +26,7 @@ public:
         const uint64_t page_bytes = records_per_page_ * sizeof(T) + sizeof(Page) + 7 * sizeof(void*) + sizeof(uint64_t);
         page_limit_ = std::max<uint64_t>(1,budget / page_bytes);
         stream_.open(path,std::ios::binary | std::ios::in | (writable ? std::ios::out : std::ios::openmode{}));
-        if (!stream_) throw std::runtime_error("cannot open dense table");
+        if (!stream_) throw std::runtime_error("cannot open dense table " + quoted_path(path_) + ": " + io_error_text());
     }
     ~DiskTable() { try { flush(); } catch (const std::exception&) {} }
     DiskTable(const DiskTable&) = delete;
@@ -45,14 +45,14 @@ public:
     }
     void flush() {
         for (auto& [index,value] : pages_) write(index,value);
-        if (writable_) { stream_.flush(); if (!stream_) throw std::runtime_error("cannot flush dense table"); }
+        if (writable_) { stream_.flush(); if (!stream_) throw_write_failure(path_, 0, errno); }
     }
 private:
     void write(uint64_t index, Page& value) {
         if (!value.dirty) return;
         stream_.clear(); stream_.seekp((std::streamoff)(index * records_per_page_ * sizeof(T)));
         stream_.write(reinterpret_cast<const char*>(value.records.data()),(std::streamsize)(value.records.size() * sizeof(T)));
-        if (!stream_) throw std::runtime_error("cannot write dense table");
+        if (!stream_) throw_write_failure(path_, value.records.size() * sizeof(T), errno);
         value.dirty = false;
     }
     Page& page(uint64_t index) {
@@ -74,6 +74,7 @@ private:
         ages_.push_front(number); value.age = ages_.begin();
         return pages_.emplace(number,std::move(value)).first->second;
     }
+    std::filesystem::path path_;
     std::fstream stream_;
     bool writable_;
     uint64_t size_, records_per_page_, page_limit_;

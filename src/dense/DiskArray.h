@@ -131,14 +131,14 @@ private:
         // One block per read: a stream's own default buffer would split it into 4 or 8 KiB calls.
         state_->stream.open(file_, std::ios::binary | std::ios::in | std::ios::out | (create ? std::ios::trunc : std::ios::openmode{}),
                             (size_t)(block_records_ * sizeof(T)));
-        if (!state_->stream) throw std::runtime_error("cannot open dense spill file");
+        if (!state_->stream) throw std::runtime_error("cannot open dense spill file " + quoted_path(file_) + ": " + io_error_text());
     }
 
     // Writes changed blocks back; the cache is empty afterwards because the file is about to change.
     void close_stream() {
         for (auto& cached : state_->blocks) { write_block(cached); cached = Block{}; }
         state_->stream.close();
-        if (!state_->stream) throw std::runtime_error("cannot close dense spill file");
+        if (!state_->stream) throw_write_failure(file_, 0, errno);
     }
 
     void write(uint64_t first, const T* records, size_t count) const {
@@ -146,7 +146,7 @@ private:
         stream.clear(); stream.seekp((std::streamoff)(first * sizeof(T)));
         stream.write(reinterpret_cast<const char*>(records), (std::streamsize)(count * sizeof(T)));
         stream.flush();
-        if (!stream) throw std::runtime_error("cannot write dense spill file");
+        if (!stream) throw_write_failure(file_, count * sizeof(T), errno);
     }
 
     void spill() {

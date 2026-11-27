@@ -295,6 +295,11 @@ void GuiApp::draw_dense_advanced() {
         config.image_cache_bytes = (uint64_t)mib << 20; edited = true;
     }
     ui::help_on_hover_disabled(D::image_cache_help);
+    ui::Text(D::temp_dir);
+    ui::help_on_hover_disabled(D::temp_dir_help);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    edited |= ui::InputTextRaw("##dense-temp-dir", &config.temp_dir);
+    ui::help_on_hover_disabled(D::temp_dir_help);
     ui::Text(D::checkpoint);
     ui::help_on_hover_disabled(D::checkpoint_help);
     ImGui::SetNextItemWidth(-FLT_MIN);

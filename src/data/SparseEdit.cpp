@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -23,6 +24,12 @@ namespace fs = std::filesystem;
 namespace spirula {
 
 namespace {
+
+// errno as the failed write left it: whether the volume filled or the folder went away.
+std::string os_reason() {
+    const int code = errno;
+    return code ? std::string(std::strerror(code)) : std::string("stream state failed");
+}
 
 std::string read_file(const fs::path& p) {
     BufferedInputFile f(p, std::ios::binary);
@@ -670,7 +677,7 @@ PointCloudWriter::PointCloudWriter(const std::string& path, PlyCoordinates coord
     fs::create_directories(fs::path(path).parent_path(), ec);
     file_.open(path, std::ios::binary | std::ios::out | std::ios::in | std::ios::trunc);
     auto& f = file_;
-    if (!f) throw std::runtime_error("cannot write " + path_);
+    if (!f) throw std::runtime_error("cannot write " + path_ + ": " + os_reason());
     f << "ply\nformat binary_little_endian 1.0\n";
     f << "element vertex ";
     count_position_ = f.tellp();
@@ -694,7 +701,7 @@ void PointCloudWriter::append(const double xyz[3], const uint8_t rgb[3]) {
     }
     const uint8_t fallback[3] = {200, 200, 200};
     file_.write(reinterpret_cast<const char*>(rgb ? rgb : fallback), 3);
-    if (!file_) throw std::runtime_error("write failed: " + path_);
+    if (!file_) throw std::runtime_error("write failed: " + path_ + ": " + os_reason());
     ++count_;
 }
 
@@ -704,7 +711,7 @@ void PointCloudWriter::finish() {
     file_.seekp(count_position_);
     file_ << std::string(20 - count.size(), '0') << count;
     file_.flush();
-    if (!file_) throw std::runtime_error("write failed: " + path_);
+    if (!file_) throw std::runtime_error("write failed: " + path_ + ": " + os_reason());
     file_.close();
     finished_ = true;
 }

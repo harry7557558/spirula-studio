@@ -4,6 +4,7 @@
 
 #include "core/AtomicFile.h"
 #include "core/OwnedDirectory.h"
+#include "core/Sha256.h"
 
 #include <algorithm>
 #include <cctype>
@@ -27,6 +28,19 @@ inline std::filesystem::path work_root(const std::string& dataset) { return dens
 // Links above the dataset are resolved here; cleanup still refuses any inside it.
 inline std::filesystem::path resolved_dataset(const std::string& dataset) {
     return std::filesystem::weakly_canonical(std::filesystem::absolute(dataset));
+}
+
+// Where a run's large files go: <dataset>/dense/.work, or under `temp_dir` a folder named by the
+// dataset's resolved path, so datasets sharing a scratch volume never share a cache. The run
+// lock stays in the dataset either way, and it is what guards this folder.
+inline std::filesystem::path scratch_root(const std::string& dataset, const std::string& temp_dir) {
+    const auto resolved = resolved_dataset(dataset);
+    if (temp_dir.empty()) return work_root(resolved.string());
+    const std::string text = resolved.generic_string();
+    Sha256 hash;
+    hash.update(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+    return std::filesystem::weakly_canonical(std::filesystem::absolute(temp_dir)) /
+           ("spirula-dense-" + resolved.filename().string() + "-" + hash.hex().substr(0, 16));
 }
 
 // A cancelled run is terminated, so its work directory outlives it. Call only under
@@ -165,6 +179,22 @@ inline Cloud default_cloud(const std::string& dataset) {
     return all.empty() ? Cloud{} : all.front();
 }
 
+// replace_file, for a source that may be on another volume (a run under `temp_dir`): a rename
+// cannot cross volumes, so the file is copied beside its destination and renamed there.
+inline void move_into_place(const std::filesystem::path& from, const std::filesystem::path& to) {
+    namespace fs = std::filesystem;
+    try { replace_file(from, to); return; }
+    catch (const fs::filesystem_error& error) {
+        if (error.code() != std::errc::cross_device_link) throw;
+    }
+    fs::path part = to;
+    part += ".part";
+    fs::copy_file(from, part, fs::copy_options::overwrite_existing);
+    replace_file(part, to);
+    std::error_code ignored;
+    fs::remove(from, ignored);
+}
+
 // Moves a finished run's files to `dense/<local date>_<label>.ply` and `.json`, manifest first.
 inline Cloud publish_cloud(const std::string& dataset, const std::string& label,
                            const std::filesystem::path& ply, const std::filesystem::path& manifest) {
@@ -183,8 +213,8 @@ inline Cloud publish_cloud(const std::string& dataset, const std::string& label,
     for (int n = 2; fs::exists(root / (name + ".ply"), ec) || fs::exists(root / (name + ".json"), ec); ++n)
         name = stem + "-" + std::to_string(n);
     Cloud cloud{root / (name + ".ply"), root / (name + ".json"), name + ".ply", true};
-    replace_file(manifest, cloud.manifest);
-    replace_file(ply, cloud.ply);
+    move_into_place(manifest, cloud.manifest);
+    move_into_place(ply, cloud.ply);
     return cloud;
 }
 

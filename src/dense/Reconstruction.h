@@ -56,10 +56,10 @@ public:
     void complete_reference(uint32_t reference, bool background = false);
     // Before the first add_pair.
     void set_filter_plan(const FilterPlan& plan);
-    // Before the first add_pair. Each completed reference is kept in `directory`, and those a
-    // previous run left there are reused. The caller names the directory by everything that
-    // decides a reference's result: views, pair plan, filter plan and reconstruction settings.
-    void keep_references(const std::string& directory);
+    // Before the first add_pair. Completed references are kept in `directory`, named by all that
+    // decides their result, and those a previous run left there are reused. One is kept only
+    // while the volume has `reserve`, what the run itself still has to write, to spare.
+    void keep_references(const std::string& directory, uint64_t reserve = 0);
     // Whether kept results cover both ends of a pair, so skip_pair can stand in for add_pair.
     bool pair_restored(uint32_t a, uint32_t b) const;
     void skip_pair(uint32_t a, uint32_t b);

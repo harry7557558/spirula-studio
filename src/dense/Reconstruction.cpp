@@ -8,6 +8,7 @@
 #include "dense/DiskArray.h"
 #include "dense/ExternalSort.h"
 #include "dense/Fusion.h"
+#include "dense/DiskPlan.h"
 #include "dense/DiskTable.h"
 #include "dense/WorkerPool.h"
 
@@ -122,6 +123,7 @@ struct Reconstruction::Impl {
     uint64_t run_records = 1, pending_limit = 1;
     struct ReferenceResult { fs::path file, tracks; ReconstructionStatistics statistics; double seconds = 0; bool kept = false; };
     fs::path kept_dir;
+    uint64_t kept_reserve = 0;
     std::vector<char> restored;
     std::vector<KeptReference> kept_references;
     std::map<std::pair<uint32_t,uint32_t>, KeptPair> kept_pairs;
@@ -198,9 +200,9 @@ struct Reconstruction::Impl {
         }
         if ((two_image_rule && (!two_image_output || !error_output)) ||
             (config.reprojection_check && (!observation_output || !range_output)))
-            throw std::runtime_error("cannot write dense point observations");
+            throw std::runtime_error("cannot open dense point observations in " + quoted_path(work) + ": " + io_error_text());
         surface_output.open(work / "surfaces.bin", std::ios::binary | std::ios::trunc, disk_io_buffer_bytes(config.image_cache_bytes));
-        if (!surface_output) throw std::runtime_error("cannot write dense surfaces");
+        if (!surface_output) throw std::runtime_error("cannot open " + quoted_path(work / "surfaces.bin") + ": " + io_error_text());
         open_preview("filtered");
     }
 
@@ -228,7 +230,7 @@ struct Reconstruction::Impl {
             const auto path = tile(key.first, key.second);
             std::ofstream stream(path, std::ios::binary | std::ios::app);
             stream.write(reinterpret_cast<const char*>(records.data()), (std::streamsize)(records.size() * sizeof(Record)));
-            if (!stream) throw std::runtime_error("cannot write dense observation tile " + quoted_path(path) + ": " + io_error_text());
+            if (!stream) throw_write_failure(path, records.size() * sizeof(Record), errno);
         }
         pending.clear();
         pending_bytes = 0;
@@ -238,8 +240,8 @@ struct Reconstruction::Impl {
         return kept_dir / (std::string(kind) + "-" + std::to_string(v) + ".bin");
     }
 
-    void keep_references(const fs::path& directory) {
-        kept_dir = directory;
+    void keep_references(const fs::path& directory, uint64_t reserve) {
+        kept_dir = directory; kept_reserve = reserve;
         fs::create_directories(kept_dir);
         restored.assign(views.size(), 0); kept_references.assign(views.size(), {});
         for (uint32_t v = 0; v < views.size(); ++v) {
@@ -269,7 +271,7 @@ struct Reconstruction::Impl {
     bool kept_has_room() const {
         std::error_code error;
         const auto space = fs::space(kept_dir, error);
-        return !error && space.available > std::max<uint64_t>(4ull << 30, space.capacity / 20);
+        return !error && space.available > kept_reserve + std::max<uint64_t>(4ull << 30, space.capacity / 20);
     }
 
     bool pair_restored(uint32_t a, uint32_t b) const {
@@ -304,7 +306,7 @@ struct Reconstruction::Impl {
             const KeptPair pair{a, b, stats.tested - before.tested, stats.masked - before.masked, stats.low_overlap - before.low_overlap,
                                 stats.cycle - before.cycle, stats.geometry - before.geometry, stats.triangulated - before.triangulated};
             pair_log.write(reinterpret_cast<const char*>(&pair), sizeof pair); pair_log.flush();
-            if (!pair_log) throw std::runtime_error("cannot write dense pair log: " + io_error_text());
+            if (!pair_log) throw_write_failure(kept_dir / "pairs.log", sizeof pair, errno);
         }
     }
 
@@ -584,15 +586,16 @@ struct Reconstruction::Impl {
     void visit_tile(uint32_t reference, int row, uint64_t budget,
                     const std::function<void(uint32_t,const DiskArray<Record>&)>& consume) {
         const auto source = tile(reference, row);
-        if (!fs::exists(source)) return;
         const auto ordered = source.string() + ".ordered";
+        if (!fs::exists(source) && !fs::exists(ordered)) return;
         if (!fs::exists(ordered)) {
             auto compare = [](const Record& a, const Record& b) {
                 return std::tie(a.pixel,a.target,a.anchor[0],a.anchor[1]) < std::tie(b.pixel,b.target,b.anchor[0],b.anchor[1]);
             };
             // A tile is a few runs of a worker's share; four at once merges them in one pass, and
             // keeps a machine's workers within its open-file limit.
-            external_sort<Record>(source, ordered, budget / 2, compare, [&] { check(); }, {}, SortOptions{1, 4});
+            // The sorted copy replaces the tile, so a reference never holds its observations twice.
+            external_sort<Record>(source, ordered, budget / 2, compare, [&] { check(); }, {}, SortOptions{1, 4, true});
         }
         BufferedInputFile input(ordered,std::ios::binary, disk_io_buffer_bytes(budget));
         Record record; DiskArray<Record> records(work / ("support-" + std::to_string(reference) + ".bin"), budget / 4);
@@ -681,12 +684,12 @@ struct Reconstruction::Impl {
             }
             write_disk_record(output,entry);
         }
-        output.flush(); if (!output) throw std::runtime_error("cannot write refined dense reference");
+        flush_disk_output(output);
         output.close();
         if (keep_tracks) {
             BufferedOutputFile track_output(result.tracks,std::ios::binary | std::ios::trunc, disk_io_buffer_bytes(reference_budget));
             for (const auto o : tracks) write_disk_record(track_output,o);
-            track_output.flush(); if (!track_output) throw std::runtime_error("cannot write dense point tracks");
+            flush_disk_output(track_output);
         }
         if (result.kept) {
             replace_file(result.file, final_file); result.file = final_file;
@@ -697,7 +700,7 @@ struct Reconstruction::Impl {
             const auto done = kept_file(v, "done"), part = fs::path(done.string() + ".part");
             std::ofstream marker(part, std::ios::binary | std::ios::trunc);
             marker.write(reinterpret_cast<const char*>(&kept), sizeof kept); marker.flush();
-            if (!marker) throw std::runtime_error("cannot keep refined dense reference " + quoted_path(part) + ": " + io_error_text());
+            if (!marker) throw_write_failure(part, sizeof kept, errno);
             marker.close(); replace_file(part, done);
         }
         // A completed reference's tiles are never read again, and they hold every observation of its pairs.
@@ -790,7 +793,7 @@ struct Reconstruction::Impl {
 
     // The bar is the median error of the run's three-image points, so it waits for every reference.
     void admit_two_image_points() {
-        two_image_output.flush(); if (!two_image_output) throw std::runtime_error("dense two-image point write failed");
+        flush_disk_output(two_image_output);
         two_image_output.close();
         stats.two_image_bar = long_track_median();
         BufferedInputFile input(work / "two-image.bin",std::ios::binary, disk_io_buffer_bytes(config.image_cache_bytes));
@@ -887,11 +890,10 @@ struct Reconstruction::Impl {
         while (!references.empty()) { drain_references(true); if (progress) progress("refine",published_references,views.size()); }
         if (two_image_rule) admit_two_image_points();
         if (config.reprojection_check) {
-            observation_output.flush(); range_output.flush();
-            if (!observation_output || !range_output) throw std::runtime_error("dense point observation write failed");
+            flush_disk_output(observation_output); flush_disk_output(range_output);
             observation_output.close(); range_output.close();
         }
-        surface_output.flush(); if (!surface_output) throw std::runtime_error("dense surface write failed");
+        flush_disk_output(surface_output);
         surface_output.close();
         if (!kept_points) throw std::runtime_error("dense filtering produced no points; check overlap, baseline, masks and distinct-image support");
         if (config.voxel_size > 0) stats.resolved_voxel_size = config.voxel_size;
@@ -906,9 +908,19 @@ struct Reconstruction::Impl {
 
     void fuse(const std::string& ply, const ParsedDataset& dataset, const DenseProgress& progress) {
         const auto fused = work / "fused.bin";
+        // Fusion's sort needs the surfaces once more. Stopping here, with what is short and where,
+        // beats a failed write an hour in; with kept references the next run is back here in minutes.
+        std::error_code space_error;
+        const uint64_t need = fusion_disk_bytes(fs::file_size(work / "surfaces.bin"));
+        const auto room = fs::space(work, space_error);
+        if (!space_error && room.available < need)
+            throw std::runtime_error("dense fusion needs about " + byte_text(need) + " of free space in " + quoted_path(work) +
+                " and its volume has " + byte_text(room.available) + "; free space there and run again" +
+                (kept_dir.empty() ? "" : " (the references already kept are not refined again)") +
+                ", or move the cache folder to a larger volume and set temp_dir to it");
         const auto result = fuse_surfaces(work / "surfaces.bin",fused,work,stats.resolved_voxel_size,
             config.image_cache_bytes,(unsigned)config.cpu_workers,[&] { check(); },
-            [&](uint64_t done,uint64_t total) { if (progress) progress("fuse",done,total); });
+            [&](uint64_t done,uint64_t total) { if (progress) progress("fuse",done,total); },true);
         stats.fused = result.surfaces;
         stats.fusion_workers = result.workers; stats.fusion_partitions = result.partitions;
         stats.fusion_boundary_candidates = result.boundary_candidates;
@@ -1083,9 +1095,9 @@ void Reconstruction::add_pair(uint32_t a, uint32_t b, const ViewPixels& pa, cons
     impl_->add_pair(a, b, pa, pb, prediction);
 }
 
-void Reconstruction::keep_references(const std::string& directory) {
+void Reconstruction::keep_references(const std::string& directory, uint64_t reserve) {
     if (impl_->finished || impl_->stats.tested || impl_->stats.restored_pairs) throw std::runtime_error("kept dense references must be set before the first pair");
-    impl_->keep_references(directory);
+    impl_->keep_references(directory, reserve);
 }
 
 bool Reconstruction::pair_restored(uint32_t a, uint32_t b) const {

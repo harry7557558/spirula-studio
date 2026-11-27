@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -14,6 +15,7 @@
 #include <functional>
 #include <mutex>
 #include <new>
+#include <ostream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -48,6 +50,38 @@ inline std::string quoted_path(const std::filesystem::path& path) {
     return "'" + path.string() + "'";
 }
 
+inline std::string byte_text(uint64_t bytes) {
+    char text[32];
+    if (bytes < (1ull << 20)) std::snprintf(text, sizeof text, "%llu bytes", (unsigned long long)bytes);
+    else if (bytes < (1ull << 30)) std::snprintf(text, sizeof text, "%.1f MiB", (double)bytes / (double)(1ull << 20));
+    else std::snprintf(text, sizeof text, "%.1f GiB", (double)bytes / (double)(1ull << 30));
+    return text;
+}
+
+// A failed write as one sentence: how much, to which file, how large that file had grown, how
+// much room its volume has left, and the system's reason. `code` is errno as the write left it.
+[[noreturn]] inline void throw_write_failure(const std::filesystem::path& path, uint64_t bytes, int code) {
+    std::error_code ignored;
+    std::string text = bytes ? "cannot write " + byte_text(bytes) + " to " : "cannot finish writing ";
+    if (path.empty()) text += "a dense work file";
+    else {
+        text += quoted_path(path);
+        const auto written = std::filesystem::file_size(path, ignored);
+        const auto room = std::filesystem::space(path.parent_path(), ignored);
+        text += " (";
+        if (written != static_cast<std::uintmax_t>(-1)) text += byte_text(written) + " written, ";
+        text += room.available != static_cast<std::uintmax_t>(-1) ? byte_text(room.available) + " free on its volume)" : "free space unknown)";
+    }
+    throw std::runtime_error(text + ": " + (code ? std::string(std::strerror(code)) : std::string("stream state failed")));
+}
+
+// The same for a stream: one of ours knows its file, any other can only give the reason.
+[[noreturn]] inline void throw_write_failure(std::ostream& output, uint64_t bytes) {
+    const int code = errno;
+    const auto* file = dynamic_cast<const BufferedOutputFile*>(&output);
+    throw_write_failure(file ? file->path() : std::filesystem::path(), bytes, code);
+}
+
 template<class Stream>
 void open_disk_file(Stream& stream, const std::filesystem::path& path, std::ios::openmode mode,
                     size_t buffer_bytes, const char* what) {
@@ -67,18 +101,18 @@ template<class T> bool read_disk_record(std::istream& input, T& value) {
 
 template<class T> void write_disk_record(std::ostream& output, const T& value) {
     output.write(reinterpret_cast<const char*>(&value), sizeof(T));
-    if (!output) throw std::runtime_error("dense intermediate write failed");
+    if (!output) throw_write_failure(output, sizeof(T));
 }
 
 template<class T>
 void write_disk_record_to(std::ostream& output, const T& value, const std::filesystem::path& path) {
     output.write(reinterpret_cast<const char*>(&value), sizeof(T));
-    if (!output) throw std::runtime_error("cannot write " + quoted_path(path) + ": " + io_error_text());
+    if (!output) throw_write_failure(path, sizeof(T), errno);
 }
 
 inline void flush_disk_output(std::ostream& output) {
     output.flush();
-    if (!output) throw std::runtime_error("dense intermediate flush failed");
+    if (!output) throw_write_failure(output, 0);
 }
 
 struct SortOptions {
@@ -86,6 +120,8 @@ struct SortOptions {
     unsigned workers = 1;
     // Runs merged at once. Each holds a file open, so sorts that run side by side keep to two.
     unsigned fan_in = 2;
+    // Removes the source once its runs are written, so that it and the result never coexist.
+    bool consume_source = false;
 };
 
 namespace detail {
@@ -256,13 +292,14 @@ template<class T, class Compare> void external_sort(const std::filesystem::path&
             const auto path = run_file(0,run_count++);
             open_disk_file(output, path, std::ios::binary | std::ios::trunc, buffer_bytes, "dense sort run");
             output.write(reinterpret_cast<const char*>(sorted), (std::streamsize)(count * sizeof(T)));
-            if (!output) throw std::runtime_error("cannot write " + quoted_path(path) + ": " + io_error_text());
+            if (!output) throw_write_failure(path, count * sizeof(T), errno);
             flush_disk_output(output);
             output.close();
-            if (!output) throw std::runtime_error("cannot close dense sort run " + quoted_path(path));
+            if (!output) throw_write_failure(path, 0, errno);
             if (count < chunk_records) break;
         }
     }
+    if (options.consume_source) std::filesystem::remove(source);
     // Each stream owns a block of records and a stream buffer of the same size, within half the budget.
     struct Cursor {
         BufferedInputFile file;
@@ -302,7 +339,7 @@ template<class T, class Compare> void external_sort(const std::filesystem::path&
                 auto flush = [&] {
                     if (check) check();
                     output.write(reinterpret_cast<const char*>(merged.data()), (std::streamsize)(pending * sizeof(T)));
-                    if (!output) throw std::runtime_error("cannot write " + quoted_path(path) + ": " + io_error_text());
+                    if (!output) throw_write_failure(path, pending * sizeof(T), errno);
                     advance(pending); pending = 0;
                 };
                 // A tree of losers: one comparison per level to find the next record. An emptied
@@ -332,7 +369,7 @@ template<class T, class Compare> void external_sort(const std::filesystem::path&
                 flush();
                 flush_disk_output(output);
                 output.close();
-                if (!output) throw std::runtime_error("cannot close dense sort merge " + quoted_path(path));
+                if (!output) throw_write_failure(path, 0, errno);
             }
             for (uint64_t i = 0; i < width; ++i) fs::remove(run_file(pass,first + i));
         }

@@ -515,6 +515,7 @@ Optional statistical outlier filtering reuses the existing exact kd-tree.
 Its centered query coordinates are floats; exported positions remain
 doubles. This optional pass must fit the host cache budget and otherwise
 fails with an actionable error. It does not silently disable filtering.
+`temp_dir` is where the large temporary files go (see **Disk** below).
 `cpu_workers` bounds fingerprinting, view planning, turning each pair's
 matches into observations, reference refinement, and the outlier queries;
 zero chooses the hardware thread count.
@@ -701,6 +702,34 @@ decoding and reconstruction. The GUI child runner checks that a cloud
 exists before reporting success. An exclusive writer lock,
 `dense/.work/run.lock`, prevents two dense processes from running on the
 same dataset concurrently.
+
+**Disk.** The pair cache, the kept references and the run folder are the
+large files, and together they can be several times the final cloud. They go
+under `dense/.work/cache`, or, with `--temp-dir DIR` (the **Temporary folder**
+setting), under `DIR/spirula-dense-<dataset name>-<id>/cache`: a folder per
+dataset, so one scratch volume serves many. The lock, the settings and the live
+preview stay in the dataset. Changing the folder does not move what an earlier
+run left; move `cache` yourself to keep it.
+
+Before matching, the run estimates what it will hold at its worst from the
+pair plan: cached predictions still to write, the observation tiles of the
+references open together in job order, the refined surfaces, the kept
+references and fusion's sort. The shares of the grid it assumes were measured
+at stride 1 (70% of tested cells become observations, 40% of a reference's
+cells become points), so it is an estimate, not a bound. When it exceeds the
+free space the run says so once (`Disk: work files may need about ... GB`) and
+goes on; `SS_DENSE_PLAN_ONLY` writes the same numbers. The pair cache and the
+kept references only serve a restart, so they are written only while the
+volume has the run's own need to spare. Before fusion the run checks the one
+need it knows exactly, the surfaces file once more for the sort, and stops
+with the amount and the folder if it is not there. Fusion removes the surfaces
+file once it is sorted into runs, so its peak is about twice that file.
+
+A write that fails names the file, the bytes it was writing, how much of the
+file was written, the room left on the volume and the system's reason
+(`No space left on device`). A run that fails after matching started leaves
+its run folder in place and says where and how large; the next run of the
+dataset removes it and resumes from the pair cache and the kept references.
 
 Each run keeps its temporary observation tiles and sorting files in a
 `dense/.work/cache/<settings>/run-<number>` folder and removes it when it finishes;

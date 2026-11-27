@@ -142,7 +142,7 @@ uint64_t root(DiskTable<Cluster>& states, uint64_t index, const std::function<vo
 
 FusionStatistics fuse_surfaces(const fs::path& source, const fs::path& destination, const fs::path& work,
     double voxel, uint64_t budget, unsigned requested_workers, const std::function<void()>& check,
-    const std::function<void(uint64_t,uint64_t)>& progress) {
+    const std::function<void(uint64_t,uint64_t)>& progress, bool consume_source) {
     if (!(voxel > 0) || !std::isfinite(voxel)) throw std::runtime_error("invalid dense fusion cell size");
     const auto ordered = work / "fusion-ordered.bin";
     const uint64_t partition_records = std::max<uint64_t>(1,budget / (8 * sizeof(Cluster)));
@@ -178,8 +178,10 @@ FusionStatistics fuse_surfaces(const fs::path& source, const fs::path& destinati
     };
     report(Key,1,1);
     // Nothing else of the run is in memory by now, so the sort has the whole budget: runs of a quarter of it.
+    SortOptions surface_sorting = sorting;
+    surface_sorting.consume_source = consume_source;
     external_sort<Surface>(source,ordered,budget,CellOrder{},check,
-        [&](uint64_t done,uint64_t total) { report(SortSurfaces,done,total); },sorting,assign_cell);
+        [&](uint64_t done,uint64_t total) { report(SortSurfaces,done,total); },surface_sorting,assign_cell);
     DiskArray<Partition> partitions(work / "fusion-partitions.bin",budget / 16);
     {
         // A partition ends at the first change of cell at or after its size; only those records are read.

@@ -989,7 +989,7 @@ StepFields dense_fields(const DenseJob& job) {
     const auto object = json_parse(spirula::dense::config_json(job.config));
     for (const auto& [key, value] : object.obj) {
         if (key == "image_colors" || key == "preset" || key == "device" || key == "memory_budget_bytes" || key == "image_cache_bytes" ||
-            key == "cpu_workers" || key == "resume" || key == "rebuild" || key == "keep_cache") continue;
+            key == "cpu_workers" || key == "resume" || key == "rebuild" || key == "keep_cache" || key == "temp_dir") continue;
         // A record from before reference spacing existed means 0, so such a cloud stays fresh.
         if (key == "reference_coverage" && value.num == 0) continue;
         JsonWriter writer; json_write(writer, value);
