@@ -565,7 +565,9 @@ struct Reconstruction::Impl {
             auto compare = [](const Record& a, const Record& b) {
                 return std::tie(a.pixel,a.target,a.anchor[0],a.anchor[1]) < std::tie(b.pixel,b.target,b.anchor[0],b.anchor[1]);
             };
-            external_sort<Record>(source, ordered, budget / 2, compare, [&] { check(); });
+            // A tile is a few runs of a worker's share; four at once merges them in one pass, and
+            // keeps a machine's workers within its open-file limit.
+            external_sort<Record>(source, ordered, budget / 2, compare, [&] { check(); }, {}, SortOptions{1, 4});
         }
         BufferedInputFile input(ordered,std::ios::binary, disk_io_buffer_bytes(budget));
         Record record; DiskArray<Record> records(work / ("support-" + std::to_string(reference) + ".bin"), budget / 4);

@@ -539,7 +539,12 @@ enter the checkpoint in submission order. Large observation groups, sample
 selection, and accepted-point arrays spill to disk. Fusion partitions and
 concurrency follow the host budget and CPU count. Oversized cells spill rather
 than failing at a fixed group limit. Boundary reconciliation uses a bounded
-paged table, and external sorting opens two input runs at a time.
+paged table. External sorts are stable and read and write whole blocks.
+A reference's sorts open two runs at a time, because many run side by side.
+Fusion's sorts run alone, so they sort each run on every CPU worker and merge
+up to 64 runs in one pass; the surface sort takes the whole host budget
+(runs of a quarter of it) and assigns voxel cells as it reads, so the
+surfaces are not copied before they are sorted.
 
 Within a run, RoMa also caches the resized RGB inputs and the two FP32 DINO
 descriptor maps for each working view. Both reference and neighbor views can
