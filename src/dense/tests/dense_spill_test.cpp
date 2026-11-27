@@ -70,7 +70,8 @@ int main() {
             uint64_t state = 88172645463325252ull;
             for (uint32_t i = 0; i < 60000; ++i) {
                 state ^= state << 13; state ^= state >> 7; state ^= state << 17;
-                expected.push_back({(uint32_t)(state % 4099), i, {(double)i, 0, 0}});
+                // Long runs of equal keys among distinct ones: ties are where a stable merge can go wrong.
+                expected.push_back({(uint32_t)(i % 7 ? state % 4099 : state % 3), i, {(double)i, 0, 0}});
             }
             { std::ofstream output(rows,std::ios::binary); output.write(reinterpret_cast<const char*>(expected.data()),(std::streamsize)(expected.size() * sizeof(Row))); }
             auto by_key = [](const Row& a,const Row& b) { return a.key < b.key; };

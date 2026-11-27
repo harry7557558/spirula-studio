@@ -3,6 +3,7 @@
 #include "core/BufferedFile.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdint>
 #include <cstdlib>
@@ -18,6 +19,9 @@
 #include <thread>
 #include <type_traits>
 #include <vector>
+#ifndef _WIN32
+#include <sys/mman.h>
+#endif
 
 namespace spirula::dense {
 
@@ -86,25 +90,40 @@ struct SortOptions {
 
 namespace detail {
 
-// Uninitialized storage for trivially copyable records; a vector would zero gigabytes first.
+// Storage for trivially copyable records, mapped rather than allocated where the platform
+// allows: a run is gigabytes, and an allocator may keep that resident after it is freed.
 template<class T> class RecordBuffer {
     static_assert(std::is_trivially_copyable_v<T>, "disk records must be trivially copyable");
 public:
     RecordBuffer() = default;
     explicit RecordBuffer(size_t count) { reserve(count); }
-    ~RecordBuffer() { std::free(data_); }
+    ~RecordBuffer() { release(); }
     RecordBuffer(const RecordBuffer&) = delete;
     RecordBuffer& operator=(const RecordBuffer&) = delete;
     void reserve(size_t count) {
         if (count <= capacity_) return;
-        std::free(data_); data_ = nullptr; capacity_ = 0;
+        release();
+#ifdef _WIN32
         data_ = static_cast<T*>(std::malloc(count * sizeof(T)));
         if (!data_) throw std::bad_alloc();
+#else
+        void* mapped = mmap(nullptr, count * sizeof(T), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (mapped == MAP_FAILED) throw std::bad_alloc();
+        data_ = static_cast<T*>(mapped);
+#endif
         capacity_ = count;
     }
     T* data() { return data_; }
     size_t capacity() const { return capacity_; }
 private:
+    void release() {
+#ifdef _WIN32
+        std::free(data_);
+#else
+        if (data_) munmap(data_, capacity_ * sizeof(T));
+#endif
+        data_ = nullptr; capacity_ = 0;
+    }
     T* data_ = nullptr;
     size_t capacity_ = 0;
 };
@@ -124,24 +143,66 @@ template<class Body> void sort_threads(size_t count, const Body& body) {
     if (failure) std::rethrow_exception(failure);
 }
 
-// Stable. Parts are sorted side by side, then merged pairwise between `data` and `scratch`,
-// which together are the two record-sized buffers a stable sort needs anyway. Returns the result.
+// How many records of `a` precede output position `k` when sorted `a` and `b` merge stably
+// (`a` first among equals). It lets one merge be cut into pieces that threads fill independently.
+template<class T, class Compare> size_t merge_split(const T* a, size_t na, const T* b, size_t nb, size_t k, Compare& compare) {
+    size_t low = k > nb ? k - nb : 0, high = std::min(k, na);
+    while (low < high) {
+        const size_t i = low + (high - low) / 2, j = k - i;
+        // Too few of `a` while the last record taken from `b` does not sort before a[i].
+        if (j > 0 && !compare(b[j - 1], a[i])) low = i + 1; else high = i;
+    }
+    return low;
+}
+
+// Stable merge sort between `data` and `scratch`, the only two record-sized buffers it uses.
+// Leaves are sorted and every pass is merged on `workers` threads. Returns where the result is.
 template<class T, class Compare, class Prepare>
 T* sort_run(T* data, size_t count, RecordBuffer<T>& scratch, unsigned workers, Compare& compare, const Prepare& prepare) {
-    const size_t parts = std::min<size_t>(std::max(1u, workers), std::max<size_t>(1, count / 4096));
-    std::vector<size_t> bound(parts + 1);
-    for (size_t i = 0; i <= parts; ++i) bound[i] = (size_t)((uint64_t)count * i / parts);
-    sort_threads(parts, [&](size_t i) {
-        if (prepare) for (size_t r = bound[i]; r < bound[i + 1]; ++r) prepare(data[r]);
-        std::stable_sort(data + bound[i], data + bound[i + 1], compare);
+    constexpr size_t kLeaf = 1024;
+    const size_t threads = std::max(1u, workers);
+    // body(first, last) over [0, items), claimed a block at a time.
+    auto spread = [&](size_t items, size_t block, const auto& body) {
+        std::atomic<size_t> next{0};
+        sort_threads(std::min(threads, (items + block - 1) / block), [&](size_t) {
+            for (size_t first; (first = next.fetch_add(block)) < items;) body(first, std::min(items, first + block));
+        });
+    };
+    const size_t leaves = (count + kLeaf - 1) / kLeaf;
+    spread(leaves, std::max<size_t>(1, leaves / (threads * 8)), [&](size_t first, size_t last) {
+        for (size_t leaf = first; leaf < last; ++leaf) {
+            T* begin = data + leaf * kLeaf; T* end = data + std::min(count, (leaf + 1) * kLeaf);
+            if (prepare) for (T* record = begin; record != end; ++record) prepare(*record);
+            std::stable_sort(begin, end, compare);
+        }
     });
-    if (parts == 1) return data;
+    if (leaves <= 1) return data;
     scratch.reserve(count);
     T* from = data; T* to = scratch.data();
-    for (size_t width = 1; width < parts; width *= 2) {
-        sort_threads((parts + 2 * width - 1) / (2 * width), [&](size_t pair) {
-            const size_t first = pair * 2 * width, middle = std::min(first + width, parts), last = std::min(first + 2 * width, parts);
-            std::merge(from + bound[first], from + bound[middle], from + bound[middle], from + bound[last], to + bound[first], compare);
+    for (size_t width = kLeaf; width < count; width *= 2) {
+        const size_t pairs = (count + 2 * width - 1) / (2 * width);
+        // Each pair is cut into pieces of about this many output records, so the last passes, with
+        // fewer pairs than threads, still use every thread.
+        const size_t piece = std::max<size_t>(kLeaf, count / (threads * 4));
+        struct Piece { size_t a, a_end, b, b_end, out; };
+        std::vector<Piece> pieces;
+        for (size_t pair = 0; pair < pairs; ++pair) {
+            const size_t first = pair * 2 * width, middle = std::min(first + width, count), last = std::min(first + 2 * width, count);
+            const size_t na = middle - first, nb = last - middle, cuts = (na + nb + piece - 1) / piece;
+            size_t taken = 0;
+            for (size_t cut = 1; cut <= cuts; ++cut) {
+                const size_t k = cut == cuts ? na + nb : cut * piece;
+                const size_t i = cut == cuts ? na : merge_split(from + first, na, from + middle, nb, k, compare);
+                const size_t before = taken, previous = cut == 1 ? 0 : (cut - 1) * piece;
+                pieces.push_back({first + before, first + i, middle + previous - before, middle + k - i, first + previous});
+                taken = i;
+            }
+        }
+        spread(pieces.size(), 1, [&](size_t first, size_t last) {
+            for (size_t index = first; index < last; ++index) {
+                const Piece& p = pieces[index];
+                std::merge(from + p.a, from + p.a_end, from + p.b, from + p.b_end, to + p.out, compare);
+            }
         });
         std::swap(from, to);
     }
