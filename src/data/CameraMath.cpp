@@ -14,14 +14,20 @@ enum { M_PINHOLE = 0, M_FISHEYE = 1, M_EQUISOLID = 2, M_EQUIRECT = 3 };
 
 constexpr double kPi = 3.14159265358979323846;   // MSVC has no M_PI by default
 
-void distort_jac(double qx, double qy, int tier, const float* d, double J[4]) {
+// `f` receives distort(qx, qy), which the difference quotient needs anyway.
+void distort_jac(double qx, double qy, int tier, const float* d, double J[4], double f[2]) {
     const double e = 1e-5;
-    double f[2], fx[2], fy[2];
+    double fx[2], fy[2];
     distort_lens(qx, qy, tier, d, f);
     distort_lens(qx + e, qy, tier, d, fx);
     distort_lens(qx, qy + e, tier, d, fy);
     J[0] = (fx[0]-f[0])/e; J[1] = (fx[1]-f[1])/e;   // j00 j10
     J[2] = (fy[0]-f[0])/e; J[3] = (fy[1]-f[1])/e;   // j01 j11
+}
+
+void distort_jac(double qx, double qy, int tier, const float* d, double J[4]) {
+    double f[2];
+    distort_jac(qx, qy, tier, d, J, f);
 }
 
 bool norm3(double x, double y, double z, double out[3]) {
@@ -86,10 +92,9 @@ bool undistort_lens(double u, double v, int tier, const float* d, double out[2])
 bool valid_distortion(double u, double v, int tier, const float* d) {
     if (tier == (int)CameraDistortionType::None) return true;
     double J[4], f[2];
-    distort_jac(u, v, tier, d, J);
+    distort_jac(u, v, tier, d, J, f);
     const double det = J[0]*J[3] - J[2]*J[1];
     const double jd = std::fmin(det, std::fmin(J[0], J[3]));
-    distort_lens(u, v, tier, d, f);
     return jd > 0.25 && jd < 4.0 && (u*f[0] + v*f[1]) >= 0.0;
 }
 
@@ -159,7 +164,6 @@ bool project_ray(const double ray[3], int model, int tier, const float* d,
         return true;
     }
     const double rz = ray[2];
-    const double rxy = std::hypot(ray[0], ray[1]);
     if (model == M_PINHOLE) {
         if (rz <= 1e-12) return false;
         const double u = ray[0]/rz, v = ray[1]/rz;
@@ -167,6 +171,7 @@ bool project_ray(const double ray[3], int model, int tier, const float* d,
         distort_lens(u, v, tier, d, out);
         return true;
     }
+    const double rxy = std::hypot(ray[0], ray[1]);
     // Both wide models are angular, so theta comes straight off the ray. This
     // does NOT go through distort_point: that one recovers theta as atan(r),
     // which is the wrong branch past 90 degrees -- the half a split keeps.
@@ -239,6 +244,18 @@ bool ray_pixel(const Camera& cam, const double ray[3], double px[2]) {
 }
 
 bool ray_in_frame(const Camera& cam, const double ray[3], double px[2]) {
+    if (cam.model == M_PINHOLE && cam.source_model < 0) {
+        // ray_pixel's arithmetic with the frame test moved ahead of the lens-validity test: the same
+        // answer, but a ray that misses the frame costs one lens evaluation instead of four.
+        if (ray[2] <= 1e-12) return false;
+        const double u = ray[0]/ray[2], v = ray[1]/ray[2];
+        double uv[2];
+        distort_lens(u, v, cam.tier, cam.dist, uv);
+        px[0] = uv[0] * cam.fx + cam.cx;
+        px[1] = uv[1] * cam.fy + cam.cy;
+        return std::isfinite(px[0]) && std::isfinite(px[1]) && px[0] >= 0.0 && px[0] <= cam.width &&
+               px[1] >= 0.0 && px[1] <= cam.height && valid_distortion(u, v, cam.tier, cam.dist);
+    }
     if (!ray_pixel(cam, ray, px)) return false;
     if (full_longitude(cam)) { px[0] = std::fmod(px[0],cam.width); if (px[0] < 0) px[0] += cam.width; }
     // A pixel of slack at the panorama's poles, where a half-row's rounding

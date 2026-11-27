@@ -1401,6 +1401,26 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
             spacing = nn[nn.size() / 2] / std::cbrt((double)step);
         }
     }
+    // A box around each run of consecutive points. A fused cloud is ordered by voxel, so a run is
+    // a thin column and a camera drops most of them with one test instead of one per point; in
+    // any other order the boxes are large and only cost that test.
+    constexpr int64_t kRun = 64;
+    struct Box { double c[3], h[3]; };
+    std::vector<Box> boxes((size_t)((n_pts + kRun - 1) / kRun));
+#pragma omp parallel for schedule(static)
+    for (int64_t b = 0; b < (int64_t)boxes.size(); b++) {
+        const int64_t first = b * kRun, last = std::min(n_pts, first + kRun);
+        double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+        for (int64_t p = first; p < last; p++)
+            for (int r = 0; r < 3; r++) {
+                lo[r] = std::min(lo[r], xyz[(size_t)p * 3 + r]);
+                hi[r] = std::max(hi[r], xyz[(size_t)p * 3 + r]);
+            }
+        for (int r = 0; r < 3; r++) {
+            boxes[(size_t)b].c[r] = 0.5 * (lo[r] + hi[r]);
+            boxes[(size_t)b].h[r] = 0.5 * (hi[r] - lo[r]);
+        }
+    }
 #pragma omp parallel for schedule(dynamic, 4) reduction(+ : masked, total)
     for (int64_t i = 0; i < n_cam; i++) {
         const FrameView f = frame_view(ds, i);
@@ -1409,7 +1429,32 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
         // Nearest point per cell over its footprint: -1 none, 0 out, 1 in.
         std::vector<float> depth((size_t)gw * gh, 3.0e38f);
         std::vector<int8_t> cell((size_t)gw * gh, -1);
+        const double cone_tan = f.cos_max > 0 ? std::sqrt(1.0 - f.cos_max * f.cos_max) / f.cos_max : 0.0;
         for (int64_t p = 0; p < n_pts; p++) {
+            if (p % kRun == 0 && f.cos_max > 0) {
+                // The cone test below passes only inside the pyramid |x|, |y| <= z tan(half angle)
+                // around the cone. A box wholly outside one of its four planes holds no such point;
+                // the slack covers a pose stored in float, orthonormal to about 1e-7.
+                const Box& box = boxes[(size_t)(p / kRun)];
+                const double c[3] = {box.c[0] - f.t[0], box.c[1] - f.t[1], box.c[2] - f.t[2]};
+                const double slack = 1e-5 * (std::fabs(c[0]) + std::fabs(c[1]) + std::fabs(c[2]) + box.h[0] + box.h[1] + box.h[2]);
+                bool outside = false;
+                for (int side = 0; side < 4 && !outside; side++) {
+                    const double* axis = &f.R[side < 2 ? 0 : 3];
+                    const double sign = side % 2 ? -1.0 : 1.0;
+                    double centre = 0, reach = 0;
+                    for (int r = 0; r < 3; r++) {
+                        const double n = sign * axis[r] - cone_tan * f.R[6 + r];
+                        centre += n * c[r];
+                        reach += std::fabs(n) * box.h[r];
+                    }
+                    outside = centre - reach > slack;
+                }
+                if (outside) {
+                    p += kRun - 1;
+                    continue;
+                }
+            }
             const double* q = &xyz[(size_t)p * 3];
             const double d[3] = {q[0] - f.t[0], q[1] - f.t[1], q[2] - f.t[2]};
             double ray[3];

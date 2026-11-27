@@ -503,6 +503,43 @@ int main(int argc, char** argv) {
         check(k5 > 0.6 && k5 < 0.75, "region masks: a camera over the inside keeps the region and a margin, not "
                                      "the sides (" + std::to_string(k5) + ")");
         check(kept_in(boxed, 35) == 0.0, "region masks: one wholly past the region keeps nothing");
+
+        // A run of points outside a camera's view is skipped as one. Ordered along the corridor the
+        // runs are compact and most are skipped; shuffled, each spans the corridor and none is.
+        // 20,000 points, so the spacing estimate reads all of them in either order.
+        for (const bool lens : {false, true}) {
+            Corridor wide = make_corridor(40, 500, 11);
+            if (lens)
+                for (int cam = 0; cam < 40; cam++) {
+                    wide.ds.camera_distortions[(size_t)cam] = 1;
+                    const float k[4] = {-0.05f, 0.01f, 0.002f, -0.001f};
+                    for (int j = 0; j < 4; j++) wide.ds.dist_coeffs[(size_t)cam * 8 + j] = k[j];
+                }
+            const int64_t count = wide.ds.points.num();
+            std::vector<int64_t> order((size_t)count);
+            for (int64_t i = 0; i < count; i++) order[(size_t)i] = i;
+            auto masks = [&](const char* name) {
+                std::vector<double> xyz; std::vector<uint8_t> in;
+                for (const int64_t i : order) {
+                    for (int r = 0; r < 3; r++) xyz.push_back(wide.ds.points.xyz[(size_t)i * 3 + r]);
+                    in.push_back(wide.ds.points.xyz[(size_t)i * 3] < 20.0);
+                }
+                std::vector<std::string> bytes;
+                for (const auto& file : write_region_masks(wide.ds, xyz.data(), count, in.data(), (dir / name).string(), false, nullptr, &box)) {
+                    std::ifstream input(file, std::ios::binary);
+                    bytes.emplace_back(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+                }
+                return bytes;
+            };
+            std::stable_sort(order.begin(), order.end(), [&](int64_t a, int64_t b) {
+                return wide.ds.points.xyz[(size_t)a * 3] < wide.ds.points.xyz[(size_t)b * 3];
+            });
+            const auto ordered = masks("ordered");
+            std::shuffle(order.begin(), order.end(), std::mt19937(5));
+            const auto shuffled = masks("shuffled");
+            check(ordered.size() == 40 && !ordered[0].empty() && ordered == shuffled,
+                  std::string("region masks: skipping runs of points out of view changes no mask") + (lens ? " (with a lens)" : ""));
+        }
         std::error_code ec;
         fs::remove_all(dir, ec);
     }
