@@ -741,6 +741,54 @@ that file is never overwritten. Masks, depths and normals are not affected:
 they load at their own size whatever the divisor. On 60 MP JPEGs at divisor 8,
 500 steps took 49 s uncached, 10 s on the run that writes the cache, 5 s after.
 
+`max_resolution` on its own, or a divisor that is not a whole number, has no
+such folder, and a file larger than its camera is decoded at full size and
+filtered down on every load. The same setting covers that with a fitted copy:
+the first load of a JPEG or PNG writes the pixels it produced, and every later
+load, in this run or the next, decodes that file instead.
+
+- **When.** The file has at least twice its camera's pixels, and no
+  whole-divisor cache applies. Below that the copy saves little for its size.
+- **Where.** `.spirula-progressive/<image-folder>/<width>x<height>-fit/`
+  beside the image folder, a lossless 8- or 16-bit RGB PNG per image.
+  `-r<quarter turns>` is added for an image loaded turned and `-bg<colour>`
+  for one composited onto a background. Image discovery skips the folder.
+- **Pixels.** The copy holds the image as it loads: turned, alpha composited
+  or dropped, at the camera's size. A run trains on the same bytes without
+  the copy, while writing it and when reading it back.
+- **Disk.** About 2 bytes a pixel for photographs, two thirds of the
+  uncompressed image: 20 MB for a 10 MP camera, 38 GB for 1,900 of them.
+  Writing stops with a warning once the volume would be left with less than
+  the larger of 4 GiB and 5% of its size; loads then decode the originals.
+- **Reuse.** A copy is named after the original's file name, size and
+  modification time, so an edited original gets a new one and the old one
+  stays until the folder is deleted, which is always safe. On a machine
+  whose disk does not persist, keep the folder with the dataset, or the
+  first pass over the images pays for the full decode and the write again.
+- **Not covered.** EXR and TIFF, and a whole divisor used together with a
+  cap: there the `<image_dir>_<d>/` file is filtered to the cap on each load.
+
+Writing a copy costs about one more load, so the first pass over the images is
+slower than without it and each later one faster. On an M3 Pro while other
+jobs used the CPU, one thread, per image:
+
+| File, camera | Pixel ratio | Direct load | Load that writes | Load from the copy |
+|---|---:|---:|---:|---:|
+| 43 MP JPEG, 1600 × 1036 | 26 | 565 ms | 685 ms | 44 ms |
+| 43 MP JPEG, 4096 × 2654 | 4 | 917 ms | 1769 ms | 175 ms |
+| 43 MP JPEG, 5187 × 3361 | 2.5 | 1009 ms | 2295 ms | 376 ms |
+| 1.1 MP JPEG, 648 × 419 | 4 | 19 ms | 36 ms | 9 ms |
+| 1.1 MP JPEG, 899 × 582 | 2.1 | 23 ms | 49 ms | 13 ms |
+
+Whether that changes the step rate depends on whether the run was waiting for
+images (`--log-performance true` reports the share). The same machine, 185
+JPEGs of 43 MP at 0.43 bytes a pixel: at `max_resolution 1600` steps waited
+for data 24-49% of the time and ran at 7-10 a second without copies, 20% and
+10 a second on the run that wrote them, and 0% and 12-20 a second after; at
+`max_resolution 800`, 56-63% and 7 a second before, 0% and 29 a second after.
+With files that decode faster (17 MP at 0.2 bytes a pixel) it waited 0-16%
+and was bound by the GPU, where the copies only save CPU.
+
 A caller with no image decoders leaves `probe_image_size` null and gets the
 reconstruction's resolution unchanged; the WebAssembly viewer does exactly that.
 

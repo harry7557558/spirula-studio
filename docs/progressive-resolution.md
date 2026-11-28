@@ -194,7 +194,10 @@ of the cap. Capped and uncapped runs write identical cache files and reuse
 the same cache. The cap is applied when loading those files into memory;
 progressive stages can then reduce them further. Progressive cache levels use
 the exact requested dimensions, independently of the divisor's rounding mode
-and the cap. A cap alone does not create a fixed-divisor disk cache.
+and the cap. A cap alone does not create a fixed-divisor disk cache. Files
+with at least twice their camera's pixels load their full-size stage through
+the fitted copies described under [Resolution](datasets.md#resolution), which
+sit beside the levels in `<width>x<height>-fit/` folders.
 
 ## Disk cache measurement
 
