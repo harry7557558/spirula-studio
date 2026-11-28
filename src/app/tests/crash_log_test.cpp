@@ -122,12 +122,6 @@ std::vector<std::string> crash(const char* mode, int expected_signal) {
     return names;
 }
 
-bool has(const std::vector<std::string>& names, const char* name) {
-    for (const std::string& n : names)
-        if (n == name) return true;
-    return false;
-}
-
 void show() {
     for (const std::string& line : g_lines) std::printf("  %s\n", line.c_str());
 }
@@ -157,12 +151,20 @@ bool check_segv(const std::vector<std::string>& names) {
     return true;
 }
 
+#ifdef SS_ENTRY_FAULT
+bool has(const std::vector<std::string>& names, const char* name) {
+    for (const std::string& n : names)
+        if (n == name) return true;
+    return false;
+}
+
 bool check_entry(const std::vector<std::string>& names) {
     if (pc_unnamed()) return false;
     expect(g_pc == "crash_test_entry", "entry: a fault on a first instruction names its function");
     expect(!has(names, "crash_test_before"), "entry: no frame is named after the function before it");
     return true;
 }
+#endif
 
 void run(const char* mode, int signal, bool (*check)(const std::vector<std::string>&)) {
     const int before = g_fail;
