@@ -1202,6 +1202,7 @@ DenseResult dense_run(const std::string& dataset_path, const spirula::dense::Den
     fs::remove(unordered_unique); fs::remove(ordered_unique);
     // What the run is expected to hold on disk at its worst, from the plan (dense/DiskPlan.h).
     DiskPlanInput disk;
+    bool first_saved = false;
     {
         const uint64_t grid_w = config.match.high_width ? config.match.high_width : config.match.low_width;
         const uint64_t grid_h = config.match.high_height ? config.match.high_height : config.match.low_height;
@@ -1224,8 +1225,10 @@ DenseResult dense_run(const std::string& dataset_path, const spirula::dense::Den
             if (--left[job.a] == 0) open -= held[job.a];
             if (both && --left[job.b] == 0) open -= held[job.b];
             std::error_code missing;
-            if (!reuse || !(fs::is_regular_file(job.file, missing) || (!job.legacy.empty() && fs::is_regular_file(job.legacy, missing)) ||
-                            (config.match.bidirectional && fs::is_regular_file(job.reverse, missing)))) ++disk.new_pairs;
+            const bool saved = reuse && (fs::is_regular_file(job.file, missing) || (!job.legacy.empty() && fs::is_regular_file(job.legacy, missing)) ||
+                                         (config.match.bidirectional && fs::is_regular_file(job.reverse, missing)));
+            if (!saved) ++disk.new_pairs;
+            if (i == 0) first_saved = saved;
         }
         // References being refined still hold their tiles.
         disk.open_directions += std::min<uint64_t>(workers, reference_count) * (directions / std::max<uint64_t>(1, reference_count));
@@ -1256,7 +1259,8 @@ DenseResult dense_run(const std::string& dataset_path, const spirula::dense::Den
         write_text(fs::u8path(plan), w.str());
         throw std::runtime_error("stopped after pair planning (SS_DENSE_PLAN_ONLY)");
     }
-    if (progress) progress("match", 0, job_count);   // model loading is matching's, not preparation's
+    // Model loading is matching's, not preparation's. Saved pairs are read back, not matched, and the stage says so.
+    if (progress) progress(first_saved ? "replay" : "match", 0, job_count);
     cleanup.keep_on_failure = true; failed_work = work;
 
     // Decoding runs ahead on worker threads and reconstruction trails on its own,
@@ -1279,7 +1283,7 @@ DenseResult dense_run(const std::string& dataset_path, const spirula::dense::Den
         session.setFeatureCacheBudget(room > reserve ? room - reserve : 0);
 #endif
     };
-    struct Matched { PairJob job; Pixels::Future a, b; roma::PairPrediction prediction; bool store = false, resumed = false; };
+    struct Matched { PairJob job; Pixels::Future a, b; roma::PairPrediction prediction; bool store = false, resumed = false, inferred = false; };
     std::mutex mutex;
     std::condition_variable changed;
     std::deque<Matched> queue;
@@ -1294,6 +1298,7 @@ DenseResult dense_run(const std::string& dataset_path, const spirula::dense::Den
         return !error && space.available > bytes + disk_plan.required() + std::max<uint64_t>(4ull << 30, space.capacity / 20);
     };
     std::thread consumer([&] {
+        bool matching = false;   // set by the first pair that needed the model
         for (;;) {
             Matched item;
             {
@@ -1314,7 +1319,8 @@ DenseResult dense_run(const std::string& dataset_path, const spirula::dense::Den
                 if (--remaining[item.job.a] == 0) reconstruction.complete_reference(item.job.a,true);
                 if (config.matching_space != "source" && --remaining[item.job.b] == 0) reconstruction.complete_reference(item.job.b,true);
                 ++result.pairs;
-                if (progress) progress("match",result.pairs,job_count);
+                matching = matching || item.inferred;
+                if (progress) progress(matching ? "match" : "replay",result.pairs,job_count);
                 live.write(reconstruction, false);
             } catch (...) {
                 std::lock_guard<std::mutex> lock(mutex);
@@ -1388,7 +1394,7 @@ DenseResult dense_run(const std::string& dataset_path, const spirula::dense::Den
             item.prediction = session.matchCached(job.a,pa->rgb.data(),pa->width,pa->height,
                                                   job.b,pb->rgb.data(),pb->width,pb->height,options);
             inference_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - match_start).count();
-            item.store = true;
+            item.store = item.inferred = true;
             report_device(memory, session);
         }
         if (!item.resumed) dump_pair_prediction(job.a,job.b,item.prediction);

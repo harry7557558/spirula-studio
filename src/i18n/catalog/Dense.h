@@ -16,6 +16,10 @@ SS_MSG(match,
     EN("Matching image pairs"), JA("画像ペアを照合中"), ZH_HANS("匹配图像对"), ZH_HANT("匹配影像對"), KO("이미지 쌍 매칭 중"),
     DE("Bildpaare abgleichen"), FR("Appariement des images"), ES("Emparejando imágenes"), PT("Correspondendo imagens"),
     IT("Corrispondenza delle immagini"), NL("Afbeeldingen koppelen"), RU("Сопоставление изображений"), TR("Görüntü çiftleri eşleştiriliyor"));
+SS_MSG(replay,
+    EN("Reading saved matches"), JA("保存済みの照合を読み込み中"), ZH_HANS("读取已保存的匹配"), ZH_HANT("讀取已儲存的匹配"), KO("저장된 매칭 읽는 중"),
+    DE("Gespeicherte Abgleiche lesen"), FR("Lecture des appariements enregistrés"), ES("Leyendo emparejamientos guardados"), PT("Lendo correspondências salvas"),
+    IT("Lettura delle corrispondenze salvate"), NL("Opgeslagen koppelingen lezen"), RU("Чтение сохранённых сопоставлений"), TR("Kayıtlı eşleştirmeler okunuyor"));
 SS_MSG(refine,
     EN("Refining points"), JA("点群を調整中"), ZH_HANS("优化点云"), ZH_HANT("最佳化點雲"), KO("포인트 정제 중"),
     DE("Punkte verfeinern"), FR("Affinage des points"), ES("Refinando puntos"), PT("Refinando pontos"),

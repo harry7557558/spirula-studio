@@ -128,6 +128,7 @@ int spirula_dense_main(int argc, char** argv) {
             const auto* message = &D::prepare;
             if (name == "load") message = &D::load_model;
             else if (name == "match") message = &D::match;
+            else if (name == "replay") message = &D::replay;
             else if (name == "refine") message = &D::refine;
             else if (name == "fuse") message = &D::fuse;
             else if (name == "outliers") message = &D::outliers;
