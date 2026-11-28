@@ -484,6 +484,16 @@ int main(int argc, char** argv) {
             d_moments, d_rgbimg);
         backend::device_synchronize();
         if (check_error()) return 1;
+        // Meshing samples both renders as one field: a point's occupancy must
+        // not depend on whether its loop over the cameras also wanted colour.
+        std::vector<float> with_color;
+        readback(with_color, (const float*)d_moments, (int64_t)npix * 3);
+        if (std::memcmp(with_color.data(), lacc.data() + lacc.size() - with_color.size(),
+                        with_color.size() * sizeof(float)) != 0) {
+            std::fprintf(stderr, "meshing_parity: the moments change when the colour "
+                                 "image is rendered with them\n");
+            return 1;
+        }
         readback(lacc, (const float*)d_rgbimg, (int64_t)npix * 3);
     }
 

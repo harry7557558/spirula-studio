@@ -80,10 +80,21 @@ last repair then worked on a double-walled, pitted surface, and the repair cut
 The surface then sits where the cameras' profiles agree on average, not at the
 deepest of them, so it is also smoother before any mesh processing.
 
-A fused point costs 16 bytes on the device (it was 8), and the largest batch is
-the merge's thickness probes, eight per vertex. They go 16.7M to a loop over
-the cameras (`kProbesPerLoop`); bicycle's 43M probes at once were 1.4 GB of its
-1.9 GB peak.
+A fused point costs 16 bytes on the device (it was 8), 32 with its position and
+its result, and the largest batch is the merge's thickness probes, eight per
+vertex. A loop over the cameras takes as many as fit in half of the device's
+free memory (`camera_loop_points`), and the rest go in further loops, each
+rendering every camera again. It takes 16.7M at least (`kProbesPerLoop`), which
+is what a loop took before it was sized by the device and what it takes where
+the device does not report its memory; bicycle's 43M probes at once were
+1.4 GB of its 1.9 GB peak. A GPU that is not a discrete one holds its buffers
+in the host's memory, so there the free memory is the host's where that is
+smaller, and a quarter of all of it where the host does not report what is
+free (macOS).
+
+A probe's value does not depend on the loop it lands in, so the mesh is the
+same bytes however they are split. `SS_MESH_LOOP_MB` sets the memory a loop
+may take, down to 0.5M points, to see that on a device with room.
 
 `--method tsdf` uses the same pass with a signed distance in place of the
 vote ([tsdf.md](tsdf.md)).

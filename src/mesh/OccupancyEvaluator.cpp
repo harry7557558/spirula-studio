@@ -32,6 +32,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -196,9 +198,25 @@ std::vector<float> select_cameras_kmeans(
 
 }  // namespace
 
-// Probes per loop over the cameras; more go in further loops, each rendering
-// the cameras again. 43M at once were bicycle's VRAM peak: 1.4 GB of 1.9.
-constexpr int kProbesPerLoop = 1 << 24;
+int64_t camera_loop_points(size_t bytes, size_t fixed, int64_t least) {
+    const char* forced = spirula::env("MESH_LOOP_MB");
+    if (forced && std::atof(forced) > 0)
+        return std::max<int64_t>((int64_t)(std::atof(forced) * 1048576.0 / (double)bytes),
+                                 kPointsPerLaunch);
+    const backend::MemoryUsage m = backend::memory_usage();
+    if (!m.has_total || !m.has_used) return least;
+    uint64_t free = m.total_bytes > m.used_bytes ? m.total_bytes - m.used_bytes : 0;
+    if (m.has_commit) free = std::min(free, m.commit_free_bytes);
+    // Any other kind of device holds its buffers in the host's memory: what is
+    // free of that, or a quarter of it all where the host does not say (macOS).
+    const char* type = backend::device_info(backend::device_current()).type;
+    if (!type || std::strcmp(type, "discrete") != 0) {
+        const uint64_t host = spirula::availableRamBytes();
+        free = std::min<uint64_t>(free, host > 0 ? host : spirula::totalRamBytes() / 4);
+    }
+    const uint64_t room = free > fixed ? (free - fixed) / 2 : 0;
+    return std::max(least, (int64_t)(room / bytes));
+}
 
 // The density term joins the cameras' field only for Gaussians with volume: a
 // disc's density is solid at its centre sample alone, an island on the mesh
@@ -236,6 +254,7 @@ struct OccupancyEvaluator::Impl {
     std::vector<float> cam_dist;      // [C*8] distortion coefficients
     std::vector<int> cam_widths;      // [C] per-camera image width
     std::vector<int> cam_heights;     // [C] per-camera image height
+    size_t image_bytes = 0;           // one render target of the largest camera, on the device
     bool use_render = false;          // cams.valid() && cameras present
     bool fuse_tsdf = false;           // the render path's field is a signed distance
     RenderContext* rctx = nullptr;    // built when use_render
@@ -480,6 +499,9 @@ OccupancyEvaluator::OccupancyEvaluator(
             impl_->cam_dist.assign(cams.dist_coeffs, cams.dist_coeffs + ndist);
         impl_->cam_widths.assign(cams.widths, cams.widths + num_cameras);
         impl_->cam_heights.assign(cams.heights, cams.heights + num_cameras);
+        const size_t wmax = (size_t)*std::max_element(cams.widths, cams.widths + num_cameras);
+        const size_t hmax = (size_t)*std::max_element(cams.heights, cams.heights + num_cameras);
+        impl_->image_bytes = wmax * hmax * sizeof(float3);
         impl_->use_render = true;
         OccFusion fusion;
         fusion.tsdf = cfg.method == MeshMethod::Tsdf && cfg.tsdf_voxel <= 0.0f;
@@ -678,15 +700,20 @@ void OccupancyEvaluator::merge_fields(const float* verts, int nv, float* dens_ou
     DBuf<float> d_v((size_t)std::max(nv, 1) * 3), d_d((size_t)std::max(nv, 1));
     DBuf<float> d_c(rgb_out ? (size_t)nv * 3 : 0);
     if (nv > 0) upload(d_v.get(), verts, (size_t)nv * 3);
-    const int chunk = std::min(std::max(np, 1), kProbesPerLoop);
+    // beside the probes: the moments, and with colour its image and sums
+    const size_t fixed = impl_->image_bytes +
+                         (rgb_out ? impl_->image_bytes + (size_t)nv * 16 : 0);
+    const int chunk = (int)std::min<int64_t>(
+        std::max(np, 1), camera_loop_points(kOccPointBytes, fixed, kProbesPerLoop));
     DBuf<float> d_p((size_t)chunk * 3), d_o((size_t)chunk);
-    for (int first = 0; first == 0 || first < np; first += chunk) {
-        const int m = std::max(0, std::min(chunk, np - first));
+    for (int64_t first = 0; first == 0 || first < np; first += chunk) {
+        const int m = (int)std::max<int64_t>(0, std::min<int64_t>(chunk, np - first));
         if (m > 0) upload(d_p.get(), probes + 3 * (size_t)first, (size_t)m * 3);
-        // the vertices ride with the first loop
+        // The vertices ride with the first loop. The others render as it does,
+        // so a probe's value does not depend on the loop it lands in.
         render_evaluate_merge(impl_->rctx, impl_->render_cam_indices.data(),
                               (int)impl_->render_cam_indices.size(), d_v, first == 0 ? nv : 0,
-                              d_d, first == 0 && rgb_out ? d_c.get() : nullptr, d_p, m, d_o);
+                              d_d, rgb_out ? d_c.get() : nullptr, d_p, m, d_o);
         if (m > 0) {
             impl_->combine_static_occupancy(d_p, m, d_o);
             download(occ_out + first, d_o.get(), (size_t)m);
