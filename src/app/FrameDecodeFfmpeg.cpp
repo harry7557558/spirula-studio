@@ -8,6 +8,7 @@
 #include "app/gui/Subprocess.h"
 #include "i18n/catalog/Log.h"
 #include "nn/core/Log.h"
+#include "nn/core/Parallel.h"
 
 #include <algorithm>
 #include <atomic>
@@ -341,6 +342,10 @@ bool decode_lockstep_ffmpeg(const FrameExtractJob& o, const FrameExtractSinks& s
     std::vector<nn::Image> cur(lut ? 0 : n), best(n);
     std::vector<Rgb48Frame> wide_cur(lut ? n : 0), wide_best(lut ? n : 0);
     std::vector<std::vector<float>> score_scratch(n);
+    // The reader scores each candidate before it reads the next, so the score
+    // takes the cores: all of them for one track, a share when tracks read at once.
+    const unsigned score_threads =
+        std::max(1u, nn::parallel_threads() / (unsigned)std::max<size_t>(n, 1));
     auto grade = [&](size_t k) {
         size_rgb8(wide_best[k], best[k]);
         apply_cube_lut_rgb48be(*lut, wide_best[k].data.data(), best[k].data.data(),
@@ -371,9 +376,10 @@ bool decode_lockstep_ffmpeg(const FrameExtractJob& o, const FrameExtractSinks& s
                     const double t0 = nn::now_ms();
                     score[k] = ff[k]->sample_bytes() == 2
                                    ? sharpness_score_rgb48be(im.data.data(), im.width,
-                                                            im.height, score_scratch[k])
+                                                            im.height, score_scratch[k],
+                                                            score_threads)
                                    : sharpness_score(im.data.data(), im.width, im.height,
-                                                     score_scratch[k]);
+                                                     score_scratch[k], score_threads);
                     score_ms[k] = nn::now_ms() - t0;
                 }
                 return true;
