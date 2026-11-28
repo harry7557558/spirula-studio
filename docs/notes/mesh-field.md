@@ -96,6 +96,10 @@ A probe's value does not depend on the loop it lands in, so the mesh is the
 same bytes however they are split. `SS_MESH_LOOP_MB` sets the memory a loop
 may take, down to 0.5M points, to see that on a device with room.
 
+Colour is sized the same way at 40 bytes a point (`colorize`): the vertices,
+and for a texture every covered texel of the atlas, which went 16M to a loop
+whatever the device held and go 16M at least now.
+
 Bisecting a cut edge needs the field at one point per step, and which point
 depends on the step before. One loop over the cameras samples every point the
 steps can reach, 7 an edge for the default three (`bisection_points`), where

@@ -721,22 +721,28 @@ void OccupancyEvaluator::bisect_edges(
 
 void OccupancyEvaluator::colorize(const float* verts, int n, float* rgb_out) {
     if (n <= 0) return;
-    DBuf<float> d_v((size_t)n*3);
-    DBuf<float> d_c((size_t)n*3);
-    upload(d_v.get(), verts, (size_t)n*3);
     GpuScene s = impl_->make_scene();
     const bool render = impl_->render_path();
-    if (render)
-        render_evaluate_color(impl_->rctx, impl_->render_cam_indices.data(),
-            (int)impl_->render_cam_indices.size(), d_v, n, d_c);
     const int dynamic = impl_->num_cameras > 0 ? 1 : 0;
-    for_ranges(n, kPointsPerLaunch, "color", [&](int i, int m) {
-        const float* v = d_v + 3 * (size_t)i;
-        float* c = d_c + 3 * (size_t)i;
-        if (render) launch_colorize_fallback(s, v, m, c);
-        else        launch_colorize(s, v, m, c, dynamic);
-    });
-    download(rgb_out, d_c.get(), (size_t)n*3);
+    // what the device has no room for goes in further loops over the cameras
+    const int chunk = (int)std::min<int64_t>(
+        n, camera_loop_points(kColorPointBytes, 2 * impl_->image_bytes, kColorsPerLoop));
+    DBuf<float> d_v((size_t)chunk*3);
+    DBuf<float> d_c((size_t)chunk*3);
+    for (int64_t first = 0; first < n; first += chunk) {
+        const int count = (int)std::min<int64_t>(chunk, n - first);
+        upload(d_v.get(), verts + 3 * (size_t)first, (size_t)count*3);
+        if (render)
+            render_evaluate_color(impl_->rctx, impl_->render_cam_indices.data(),
+                (int)impl_->render_cam_indices.size(), d_v, count, d_c);
+        for_ranges(count, kPointsPerLaunch, "color", [&](int i, int m) {
+            const float* v = d_v + 3 * (size_t)i;
+            float* c = d_c + 3 * (size_t)i;
+            if (render) launch_colorize_fallback(s, v, m, c);
+            else        launch_colorize(s, v, m, c, dynamic);
+        });
+        download(rgb_out + 3 * (size_t)first, d_c.get(), (size_t)count*3);
+    }
 }
 
 void OccupancyEvaluator::view_texel_density(const float* verts, int n, float* dens_out) {

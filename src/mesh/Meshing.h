@@ -213,11 +213,11 @@ private:
     int64_t max_points_ = 0;
 };
 
-// What a loop over the cameras holds on the device per point of occupancy:
-// xyz, the cameras' sums and the result. And the probes a loop took whatever
-// the device held, which it still takes at least.
-constexpr size_t kOccPointBytes = 12 + 16 + 4;
-constexpr int kProbesPerLoop = 1 << 24;
+// What a loop over the cameras holds on the device per point of occupancy and
+// of colour: xyz, the cameras' sums and the result. And the points a loop
+// took whatever the device held, which it still takes at least.
+constexpr size_t kOccPointBytes = 12 + 16 + 4, kColorPointBytes = 12 + 16 + 12;
+constexpr int kProbesPerLoop = 1 << 24, kColorsPerLoop = 16 << 20;
 // Points one loop over the cameras may hold on the device at `bytes` each,
 // beside `fixed` bytes of images and sums: what fits in half of the memory
 // free there, and `least` at least. SS_MESH_LOOP_MB sets the memory instead.
