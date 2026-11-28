@@ -56,6 +56,14 @@ plain C++17 with no CUDA dependency (see `csrc/CameraModel.h`).
   - GPU-friendly: attributes live in `TEXTURE_2D_ARRAY`s laid out so arbitrarily
     large models render **even under a small `MAX_TEXTURE_SIZE`** (tiles into
     array layers).
+
+  - Supports a spherical background image (proposed mod): 
+    a spherical image provides the 'color of last resort' for splat or
+    mesh renders. It can be loaded from a file, filled with a fixed color or 
+    generated from spherical harmonics. User background control can select
+    the source or fill color. Model loader can recognize and load fill
+    colors and background images in certain contexts.
+
 - **Meshes** (`.ply`, `.obj`, `.gltf`, `.glb`, `.stl`) as produced by the meshing code:
   vertex colors or a base-color texture atlas, shading toggles (shaded /
   unshaded, flat / interpolated normals, color on/off) with a view-following

@@ -418,9 +418,13 @@ export class Renderer {
       this._drawSplats(viewR, camPos, U, intr, cameraModel, w, h, opts);
       gl.disable(gl.BLEND);
 
-      // tonemap HDR -> canvas
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      // render screen image
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); // render to screen
       gl.viewport(0, 0, w, h);
+      // initialize framebuffer to background
+      gl.clearColor( bg[0], bg[1], bg[2], 1.0 );
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      // tonemap HDR, blend with background
       gl.useProgram(this.pTone);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.hdrTex);
@@ -431,6 +435,11 @@ export class Renderer {
       gl.uniform3fv(this.uTone.uBackground, bg);
       gl.uniform1f(this.uTone.uExposure, opts.exposure ?? 1.0);
       gl.bindVertexArray(this.emptyVao);
+
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFunc(gl.ONE, gl.SRC_ALPHA);
+
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null);
     } else if (this.model && this.model.type === 'mesh') {

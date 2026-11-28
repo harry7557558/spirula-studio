@@ -963,6 +963,29 @@ function pinchState(pointers) {
   // rotation rolls in the same direction
   return { dist: Math.hypot(a.x-b.x, a.y-b.y), cx:(a.x+b.x)/2, cy:(a.y+b.y)/2, ang: Math.atan2(a.x-b.x, a.y-b.y) };
 }
+
+async function loadEquiBitmap(file){
+  let bitmap;
+  try { 
+    bitmap = await createImageBitmap(file);
+  } catch (err) {
+    throw new Error('Invalid or unreadable image file.');
+  }  
+  if(bitmap.width != 2 * bitmap.height){
+    bitmap.close();   // free memory
+    throw new Error('Not an equirectangular image.');
+  } 
+  return bitmap;
+}
+
+// put a File object into the background image picker,
+// without triggering an event
+function setBGFileSilently(realFile) {
+  const dataTransfer = new DataTransfer();
+  dataTransfer.items.add(realFile);
+  $('fileInput').files = dataTransfer.files;
+}
+
 // ---------------------------------------------------------------------------
 // UI control wiring
 // ---------------------------------------------------------------------------
@@ -1018,7 +1041,35 @@ function wireControls() {
   bind('flat-shade','change', e => { opts.flatShade = e.target.checked; dirty=true; });
   bind('mesh-color','change', e => { opts.meshColor = e.target.checked; dirty=true; });
   bind('grid','change', e => { opts.showGrid = e.target.checked; dirty=true; });
-  bind('bg-color','input', e => { opts.background = hexToRgb(e.target.value); dirty=true; });
+  // background fill color or image
+  bind('bg-color','input', e => { 
+    opts.background = hexToRgb(e.target.value); 
+    // ToDo: fill cubemap texture
+    $('bg_image').value = '';   // 'no file selected'
+    dirty=true; 
+  });
+  bind('bg_image', 'change', async e => {
+    const file = e.target.files[0];
+    if (!file){ 
+      return;
+    }
+    let bitmap = null;
+    try{
+      bitmap = await loadEquiBitmap(file);
+    } 
+    catch(err){
+      $('bg_image').value = ''; 
+      if(bitmap) bitmap.close();
+      showToast('BG image load error: ' + err.message);
+    }
+    if(bitmap){
+    // ToDo: convert bitmap to cube texture 
+      bitmap.close();
+      $('bg-color').value = '#0a0b0e'; // default color
+      opts.background = hexToRgb($('bg-color').value); 
+    }
+    dirty=true;
+  });
 
   // dataset controls
   bind('ds-component','change', async e => {

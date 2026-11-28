@@ -739,16 +739,17 @@ void main() {
 // ---------------------------------------------------------------------------
 // TONEMAP / color-space fragment shader. Resolves the HDR splat buffer to the
 // canvas: decodes per uIsLinear, applies the gamut matrix and the tone curve
-// (uTransfer, the same order as colorspace::Transfer), composites on the bg.
+// (uTransfer, the same order as colorspace::Transfer), composites on the bg,
+// sampled from uBGmap
 // ---------------------------------------------------------------------------
 export const TONEMAP_FS = /* glsl */`#version 300 es
 precision highp float;
 in vec2 vUv;
-uniform sampler2D uHdr;
+uniform sampler2D uHdr;     // raw rendered splat
 uniform mat3 uGamut;        // source gamut -> Rec.709
 uniform int  uTransfer;     // 0 srgb, 1 srgb-clamped, 2 aces, 3 filmic, 4 uncharted2
 uniform int  uIsLinear;     // 1 => the stored values are linear light
-uniform vec3 uBackground;
+uniform vec3 uBackground;   // fixed bg color
 uniform float uExposure;
 out vec4 outColor;
 
@@ -777,8 +778,9 @@ void main() {
   vec3 rgb = hdr.rgb * uExposure;
   if (uIsLinear == 0) rgb = eotf3(rgb);
   rgb = encode3(uGamut * rgb);
-  vec3 outc = rgb + clamp(hdr.a, 0.0, 1.0) * uBackground;
-  outColor = vec4(clamp(outc,0.0,1.0), 1.0);
+  // framebuffer already contains the background
+  vec3 outc = rgb; /// + clamp(hdr.a, 0.0, 1.0) * uBackground;
+  outColor = vec4(clamp(outc,0.0,1.0), hdr.a); /// 1.0);
 }
 `;
 
