@@ -16,6 +16,7 @@ GifWriter        animated GIF: a palette per frame, ordered dither, LZW
 ShotFrames       a moment of the project -> what FrameRenderer draws
 RenderOutput     frame count, size, encoder choice and the sink of an export
 RenderSession    the mode: viewport interaction, preview, playback, export
+RenderCli        `spirula render`: the same export with no window
 RenderPanel.cpp, RenderTimeline.cpp    its panel and its timeline
 ```
 
@@ -428,6 +429,41 @@ format is `"format": "spirula-render"`, `"version": 1`; unknown keys are
 ignored and missing ones take their defaults, so it can grow without a
 version bump. Sources are listed by path: opening a project opens the ones
 it names that are not open, and those open besides join it.
+
+## From the command line
+
+`spirula render <project.json>` renders a saved project the way the mode's
+export does, through the same `frame_spec` (`ShotFrames.cpp`), renderers,
+encoder choice and sinks (`RenderOutput.cpp`): a CLI render and a GUI
+export of one project write the same frames. The options override what the
+file says:
+
+```
+spirula render shot.json -o out.mp4 [--overwrite]
+  --model PATH            the first model, instead of the one the file names
+  --kind video|frames|photo, --size WxH, --fps N, --quality 0|1|2
+  --codec h264|h265|av1|av1-webm|gif   (or av1_webm, as in the file;
+                          a codec alone makes it a video)
+  --time S                a photo's moment; the first key otherwise
+  --ffmpeg EXE            which ffmpeg; `ffmpeg` on the PATH otherwise
+```
+
+Models are opened as a fresh GUI session opens them: in the file's own
+coordinates, with no placement from the editor, and a path that is not
+there is looked for beside the project. Where no flag says otherwise, the
+`-o` extension picks a photo or a video, the image format (`.jpg`, `.png`)
+and the container (`.mp4`, `.webm`, `.gif`). An output that is already
+there is replaced only with `--overwrite`. A frame that does not render
+fails the whole render rather than leaving a broken frame in it; Ctrl+C
+stops it, encoder probes included, and removes a half-written video. Exit
+codes: 0 written, 1 failed, 2 a usage or project error, 130 stopped.
+
+OpenGL composites the frames and draws points and meshes, so the command
+needs a GL context. `HeadlessGl` makes one from a hidden GLFW window, which
+needs a display: on a server, run it under `xvfb-run`. Everything draws into
+FBOs and `glx::set_proc_loader` takes any loader, so a display-less EGL
+context on Linux would be one more `HeadlessGl::create` path; Windows and
+macOS have no desktop-GL EGL and keep the window.
 
 ## Testing
 
