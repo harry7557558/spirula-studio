@@ -1439,13 +1439,20 @@ void DataManagerImpl::decode_rgb_of(int64_t i, int dst_h, int dst_w, PixelDType 
     }
     if (!cached.empty()) {
         std::error_code ec;
-        if (dscache::usable(cached, src, d)) {
+        bool fits = dscache::usable(cached, src, d);
+        bool absent = false;
+        if (!fits) {
+            absent = !std::filesystem::exists(cached, ec);
+            // Absent at the first look, here now: another load stored it, whole.
+            if (!absent) fits = dscache::usable(cached, src, d);
+        }
+        if (fits) {
             try {
                 decode_rgb_into(cached, dst_h, dst_w, dt, dst, turns_of(i), decode_threads,
                                 composite_of(i));
                 return;
             } catch (const std::exception&) {}   // a damaged cache: the original
-        } else if (!std::filesystem::exists(cached, ec) &&
+        } else if (absent &&
                    decode_rgb_via_new_cache(src, cached, d, _cfg.downscale_rounding_mode,
                                             dst_h, dst_w, dt, dst, turns_of(i),
                                             composite_of(i))) {

@@ -18,7 +18,14 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -186,6 +193,42 @@ void test_existing(const fs::path& root) {
     check(read_bytes(cached) == cut, "truncated file left alone");
 }
 
+#ifndef _WIN32
+// A load that finds no cache, and then the one another load stored meanwhile,
+// reads that file. A FIFO at the cache path holds the first look: its writer
+// opens once the load is reading, and the load reads on when it closes. POSIX only.
+void test_stored_meanwhile(const fs::path& root) {
+    const fs::path images = root / "meanwhile" / "images";
+    const fs::path src = images / "x.png";
+    const fs::path cached = root / "meanwhile" / "images_2" / "x.png";
+    const fs::path stored = root / "meanwhile" / "stored.png";
+    write_bytes(src, png::encode(pattern<uint8_t>(3, 255).data(), W, H, 3, 8));
+    const std::vector<uint8_t> flat((size_t)(W / D) * (H / D) * 3, 200);
+    write_bytes(stored, png::encode(flat.data(), W / D, H / D, 3, 8));
+    fs::create_directories(cached.parent_path());
+    if (::mkfifo(cached.c_str(), 0600) != 0) {
+        std::printf("skip stored meanwhile: no FIFO in the temp directory\n");
+        return;
+    }
+    bool held = false;
+    std::thread other([&] {
+        const int fd = ::open(cached.c_str(), O_WRONLY);
+        std::error_code ec;
+        fs::rename(stored, cached, ec);
+        held = fd >= 0 && !ec;
+        if (fd >= 0) ::close(fd);
+    });
+    const std::vector<uint8_t> got = fetch(src.string(), images, true);
+    // Lets `other` through had the load never looked, so that fails, not hangs.
+    const int fd = ::open(cached.c_str(), O_RDONLY | O_NONBLOCK);
+    other.join();
+    if (fd >= 0) ::close(fd);
+    bool all200 = !got.empty();
+    for (uint8_t v : got) all200 = all200 && v == 200;
+    check(held && all200, "a cache stored by another load mid-check is used");
+}
+#endif
+
 std::vector<uint8_t> jpeg_of(const std::vector<uint8_t>& px) {
     return dscache::encode(dscache::Format::Jpeg, px.data(), W, H, 3, 8);
 }
@@ -295,6 +338,10 @@ int main() {
               "masked run writes the shared downscale cache");
         check(fetch(src.string(), images, true) == direct, "mask-independent RGB survives cache reuse");
         test_existing(root);
+#ifndef _WIN32
+        // CPU mode loads an image once, so the load held is the one checked.
+        if (mode == CacheMode::CPU) test_stored_meanwhile(root);
+#endif
         test_capped(root, "cap_png8", png::encode(pattern<uint8_t>(3, 255).data(), W, H, 3, 8), false);
         test_capped(root, "cap_png16", png::encode(pattern<uint16_t>(3, 65535).data(), W, H, 3, 16), true);
         test_capped(root, "cap_jpeg", jpeg_of(pattern<uint8_t>(3, 255)), false);
