@@ -96,6 +96,14 @@ A probe's value does not depend on the loop it lands in, so the mesh is the
 same bytes however they are split. `SS_MESH_LOOP_MB` sets the memory a loop
 may take, down to 0.5M points, to see that on a device with room.
 
+Bisecting a cut edge needs the field at one point per step, and which point
+depends on the step before. One loop over the cameras samples every point the
+steps can reach, 7 an edge for the default three (`bisection_points`), where
+a loop per step rendered every camera three times. The walk then reads one of
+them per step, and the density term (section 3) joins only that one. Seven
+points an edge are 224 bytes on the device; where they do not fit, a loop
+serves two steps or one, and it serves three at most.
+
 `--method tsdf` uses the same pass with a signed distance in place of the
 vote ([tsdf.md](tsdf.md)).
 

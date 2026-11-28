@@ -16,6 +16,7 @@
 #include "mesh/Meshing.h"
 #include "mesh/Delaunay3D.h"
 #include "mesh/MeshLog.h"
+#include "mesh/MeshStages.h"
 #include "mesh/MeshingDevice.h"
 #include "mesh/MeshingRaster.h"
 
@@ -29,6 +30,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -216,6 +218,24 @@ int64_t camera_loop_points(size_t bytes, size_t fixed, int64_t least) {
     }
     const uint64_t room = free > fixed ? (free - fixed) / 2 : 0;
     return std::max(least, (int64_t)(room / bytes));
+}
+
+// Points a host buffer stages between the device and a per-edge walk: 12 MiB of xyz.
+constexpr size_t kStagePoints = (size_t)1 << 20;
+
+void bisection_points(const float* lo, const float* hi, int step, float* out) {
+    float L[1 << (kBisectionStepsPerLoop - 1)][3], H[1 << (kBisectionStepsPerLoop - 1)][3];
+    for (int a = 0; a < 3; ++a) { L[0][a] = lo[a]; H[0][a] = hi[a]; }
+    int count = 1;
+    for (int t = 0; t < step; ++t, count *= 2)
+        for (int j = count - 1; j >= 0; --j)
+            for (int a = 0; a < 3; ++a) {
+                const float m = 0.5f * (L[j][a] + H[j][a]);
+                L[2*j+1][a] = m; H[2*j+1][a] = H[j][a];
+                L[2*j][a] = L[j][a]; H[2*j][a] = m;
+            }
+    for (int j = 0; j < count; ++j)
+        for (int a = 0; a < 3; ++a) out[3*j+a] = 0.5f * (L[j][a] + H[j][a]);
 }
 
 // The density term joins the cameras' field only for Gaussians with volume: a
@@ -585,14 +605,15 @@ void OccupancyEvaluator::bisect_edges(
 ) {
     if (n_edges <= 0) return;
 
-    // Render path: host-driven bisection (each iteration renders all cameras and
-    // samples the midpoint batch), so the occupancy field is consistent with
-    // evaluate(). Finishes with a linear interpolation between the final bracket.
+    // Render path: bisection on the host, so the field is the one evaluate()
+    // reads. A loop over the cameras samples every point its steps can reach;
+    // the density term then joins only the point each edge turns to.
     if (impl_->render_path()) {
         const float iso = impl_->cfg.iso;
         const int* idx = impl_->render_cam_indices.data();
         const int ncam = (int)impl_->render_cam_indices.size();
-        std::vector<float> lo((size_t)n_edges*3), hi((size_t)n_edges*3);
+        const size_t n = (size_t)n_edges;
+        std::vector<float> lo(n*3), hi(n*3);
         for (int e = 0; e < n_edges; ++e) {
             int a = edge_a[e], b = edge_b[e];
             for (int t = 0; t < 3; ++t) {
@@ -602,24 +623,68 @@ void OccupancyEvaluator::bisect_edges(
         }
         std::vector<float> occ_lo(occ_a, occ_a + n_edges);
         std::vector<float> occ_hi(occ_b, occ_b + n_edges);
-        std::vector<float> mid((size_t)n_edges*3), occ_mid(n_edges);
-        DBuf<float> d_mid((size_t)n_edges*3);
-        DBuf<float> d_occ((size_t)n_edges);
-        for (int it = 0; it < impl_->cfg.bisection_iters; ++it) {
-            for (size_t k = 0; k < (size_t)n_edges*3; ++k) mid[k] = 0.5f*(lo[k]+hi[k]);
-            upload(d_mid.get(), mid.data(), (size_t)n_edges*3);
-            render_evaluate_occupancy(impl_->rctx, idx, ncam, d_mid, n_edges, d_occ);
-            impl_->combine_static_occupancy(d_mid, n_edges, d_occ);
-            download(occ_mid.data(), d_occ.get(), (size_t)n_edges);
-            for (int e = 0; e < n_edges; ++e) {
-                bool mid_neg = (occ_mid[e] - iso) < 0.0f;
-                bool lo_neg  = (occ_lo[e]  - iso) < 0.0f;
-                if (mid_neg == lo_neg) {
-                    for (int t = 0; t < 3; ++t) lo[3*e+t] = mid[3*e+t];
-                    occ_lo[e] = occ_mid[e];
+        std::vector<float> mid(n*3), occ_mid(n);
+        std::vector<uint8_t> turns(n);   // within a loop, as bisection_points orders them
+        std::vector<float> stage(kStagePoints * 3);
+        // a step a loop, as before, is the least a loop serves
+        const int64_t room = std::min<int64_t>(
+            camera_loop_points(kOccPointBytes, impl_->image_bytes, n_edges), INT_MAX);
+        for (int left = impl_->cfg.bisection_iters; left > 0;) {
+            int steps = 1;
+            while (steps < std::min(left, kBisectionStepsPerLoop) &&
+                   (((int64_t)2 << steps) - 1) * n_edges <= room)
+                ++steps;
+            left -= steps;
+            const size_t total = (((size_t)1 << steps) - 1) * n;   // step k's points start at (2^k - 1) n
+            DBuf<float> d_pts(total * 3), d_occ(total);
+            for (size_t i = 0; i < n*3; ++i) mid[i] = 0.5f*(lo[i]+hi[i]);
+            upload(d_pts.get(), mid.data(), n*3);
+            for (int k = 1; k < steps; ++k) {
+                const size_t per = (size_t)1 << k, first = (per - 1) * n;
+                for (size_t e0 = 0; e0 < n; e0 += kStagePoints / per) {
+                    const size_t m = std::min(kStagePoints / per, n - e0);
+                    #pragma omp parallel for schedule(static)
+                    for (int64_t e = 0; e < (int64_t)m; ++e)
+                        bisection_points(&lo[3*(e0+e)], &hi[3*(e0+e)], k, &stage[3*per*e]);
+                    upload(d_pts + 3 * (first + per * e0), stage.data(), 3 * per * m);
+                }
+            }
+            render_evaluate_occupancy(impl_->rctx, idx, ncam, d_pts, (int)total, d_occ);
+            std::fill(turns.begin(), turns.end(), (uint8_t)0);
+            for (int k = 0; k < steps; ++k) {
+                if (k == 0) {
+                    impl_->combine_static_occupancy(d_pts, n_edges, d_occ);
+                    download(occ_mid.data(), d_occ.get(), n);
                 } else {
-                    for (int t = 0; t < 3; ++t) hi[3*e+t] = mid[3*e+t];
-                    occ_hi[e] = occ_mid[e];
+                    // the cameras' view of the point each edge turned to
+                    const size_t per = (size_t)1 << k, first = (per - 1) * n;
+                    for (size_t e0 = 0; e0 < n; e0 += kStagePoints / per) {
+                        const size_t m = std::min(kStagePoints / per, n - e0);
+                        download(stage.data(), d_occ + (first + per * e0), per * m);
+                        for (size_t e = 0; e < m; ++e)
+                            occ_mid[e0+e] = stage[per*e + turns[e0+e]];
+                    }
+                    for (size_t i = 0; i < n*3; ++i) mid[i] = 0.5f*(lo[i]+hi[i]);
+                    if (!impl_->fuse_tsdf) {
+                        // step 0's slots are read: its points and views make room
+                        upload(d_pts.get(), mid.data(), n*3);
+                        upload(d_occ.get(), occ_mid.data(), n);
+                        impl_->combine_static_occupancy(d_pts, n_edges, d_occ);
+                        download(occ_mid.data(), d_occ.get(), n);
+                    }
+                }
+                for (int e = 0; e < n_edges; ++e) {
+                    bool mid_neg = (occ_mid[e] - iso) < 0.0f;
+                    bool lo_neg  = (occ_lo[e]  - iso) < 0.0f;
+                    if (mid_neg == lo_neg) {
+                        for (int t = 0; t < 3; ++t) lo[3*e+t] = mid[3*e+t];
+                        occ_lo[e] = occ_mid[e];
+                        turns[e] = (uint8_t)(2 * turns[e] + 1);
+                    } else {
+                        for (int t = 0; t < 3; ++t) hi[3*e+t] = mid[3*e+t];
+                        occ_hi[e] = occ_mid[e];
+                        turns[e] = (uint8_t)(2 * turns[e]);
+                    }
                 }
             }
         }
