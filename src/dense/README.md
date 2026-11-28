@@ -174,14 +174,22 @@ hardware thread). `add_pair` splits a pair into rows, matches them on the
 consumer thread and whichever pool threads are idle, and appends them in row
 order, so tiles do not depend on the thread count. Completed references queue
 on the same pool, so the two never add up to more than `cpu_workers`.
-`reference_workers` bounds the references being refined; results publish in
+`reference_workers` and memory bound the references being refined. Each is
+granted `reference_budget` for its arrays plus twice the bytes of its largest
+tile, and references start while their grants fit a quarter of the host
+budget. One whose largest tile cannot fit is granted half its budget again
+and sorts through files, as every reference once did. Results publish in
 submission order, so those that finish behind a slow one wait as files, up to
 four times the workers, rather than holding a worker idle.
 
-**Reading a reference.** A reference's tiles are sorted four runs at a time
-and streamed once. Its accepted points are in pixel order, so the normals pass
-reads them with one scan and one forward cursor per grid neighbour. Per-pixel
-working arrays (`RefineScratch`) are allocated once per reference.
+**Reading a reference.** A tile is read once into two buffers the reference
+maps for its largest tile, sorted there and removed; the sort is the one the
+external sort gives a run, so the order is the same. A tile larger than the
+grant is sorted through files four runs at a time. In `source` matching the
+sorted tile is written once for the refinement pass that follows the
+selection. Accepted points are in pixel order, so the normals pass reads them
+with one scan and one forward cursor per grid neighbour. Per-pixel working
+arrays (`RefineScratch`) are allocated once per reference.
 
 ---
 

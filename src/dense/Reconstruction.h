@@ -31,6 +31,8 @@ struct ReconstructionStatistics {
     double two_image_bar = -1, depth_precision = -1;
     // References and pairs a kept result of an interrupted run stood in for.
     uint64_t restored_references = 0, restored_pairs = 0;
+    // Tiles of observations sorted in memory, and through files.
+    uint64_t memory_tiles = 0, disk_tiles = 0;
     FarFilter far_filter;
     ReprojectionSummary reprojection;
 };

@@ -1,6 +1,6 @@
 // A run that is interrupted and restarted must publish the cloud of one that was not: kept
-// references stand in for their pairs, damaged ones are refined again, and neither that nor
-// the thread count changes a byte of the PLY or a counter.
+// references stand in for their pairs, damaged ones are refined again, and neither that, the
+// thread count nor where tiles are sorted changes a byte of the PLY or a counter.
 #include "dense/Reconstruction.h"
 #include "core/CameraModel.h"
 
@@ -129,6 +129,15 @@ int main() {
 
             config.cpu_workers = 8;
             same(reference, scene.run(base, config, {}), "the thread count changed the cloud");
+
+            // A reference sorts its tiles in memory when its share of the budget holds the largest,
+            // and through files when it does not; 1.5 MiB makes every tile several runs.
+            require(reference.stats.memory_tiles && !reference.stats.disk_tiles, "tiles that fit were not sorted in memory");
+            config.image_cache_bytes = 3ull << 19;
+            const auto tight = scene.run(base, config, {});
+            same(reference, tight, "sorting tiles through files changed the cloud");
+            require(tight.stats.disk_tiles && !tight.stats.memory_tiles, "tiles larger than the share were not sorted through files");
+            config.image_cache_bytes = 0;
 
             const auto whole = base / "kept-whole";
             same(reference, scene.run(base, config, whole), "keeping references changed the cloud");
