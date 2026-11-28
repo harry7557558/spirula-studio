@@ -80,12 +80,16 @@ struct Partition { uint64_t begin = 0, end = 0; };
 struct CellRange { Cell cell{}; uint64_t begin = 0, end = 0; };
 struct Edge { uint64_t a = 0, b = 0; };
 
-template<class Process> unsigned parallel_partitions(DiskArray<Partition>& partitions, unsigned requested,
-    uint64_t budget, const std::function<void()>& check, Process process) {
+// The threads a partitioned step may use: those asked for, while `budget` leaves each a few records.
+unsigned partition_workers(unsigned requested, uint64_t budget) {
     const unsigned hardware = std::max(1u,spirula::hardware_threads());
     const uint64_t minimum = 8 * (sizeof(Cluster) + sizeof(CellRange) + sizeof(Edge));
-    const unsigned workers = (unsigned)std::min<uint64_t>(partitions.size(),std::min<uint64_t>(
-        requested ? std::min(requested,hardware) : hardware,std::max<uint64_t>(1,budget / minimum)));
+    return (unsigned)std::min<uint64_t>(requested ? std::min(requested,hardware) : hardware,std::max<uint64_t>(1,budget / minimum));
+}
+
+template<class Process> unsigned parallel_partitions(DiskArray<Partition>& partitions, unsigned requested,
+    uint64_t budget, const std::function<void()>& check, Process process) {
+    const unsigned workers = (unsigned)std::min<uint64_t>(partitions.size(),partition_workers(requested,budget));
     if (!workers) return 1;
     std::mutex mutex;
     uint64_t next = 0;
@@ -145,7 +149,14 @@ FusionStatistics fuse_surfaces(const fs::path& source, const fs::path& destinati
     const std::function<void(uint64_t,uint64_t)>& progress, bool consume_source) {
     if (!(voxel > 0) || !std::isfinite(voxel)) throw std::runtime_error("invalid dense fusion cell size");
     const auto ordered = work / "fusion-ordered.bin";
-    const uint64_t partition_records = std::max<uint64_t>(1,budget / (8 * sizeof(Cluster)));
+    const uint64_t budget_records = std::max<uint64_t>(1,budget / (8 * sizeof(Cluster)));
+    // A partition is a quarter of a worker's share of the records, so no worker idles while one
+    // partition runs long; the budget caps it only when the cloud is large against it. Its size
+    // never reaches the output (src/dense/README.md, "Spacing, normals, fusion").
+    const uint64_t shares = 4 * (uint64_t)partition_workers(requested_workers,budget / 2);
+    auto partition_records = [&](uint64_t records) {
+        return std::clamp<uint64_t>((records + shares - 1) / shares,1,budget_records);
+    };
     const unsigned hardware = std::max(1u,spirula::hardware_threads());
     const SortOptions sorting{requested_workers ? std::min(requested_workers,hardware) : hardware, 64};
     // Steps in order with rough shares of the time, reported as permille of the whole.
@@ -187,9 +198,10 @@ FusionStatistics fuse_surfaces(const fs::path& source, const fs::path& destinati
         // A partition ends at the first change of cell at or after its size; only those records are read.
         std::ifstream input(ordered,std::ios::binary);
         if (!input && count) throw std::runtime_error("cannot open dense fusion surfaces");
+        const uint64_t surfaces_each = partition_records(count);
         for (uint64_t begin = 0; begin < count;) {
             if (check) check();
-            uint64_t index = begin + partition_records;
+            uint64_t index = begin + surfaces_each;
             if (index < count) {
                 Surface p;
                 input.clear(); input.seekg((std::streamoff)((index - 1) * sizeof(Surface)));
@@ -225,6 +237,7 @@ FusionStatistics fuse_surfaces(const fs::path& source, const fs::path& destinati
                 if (!joined) group.push_back(value);
                 if ((i + 1 - part.begin) % 4096 == 0) report(Local,local_done += 4096,count);
             }
+            report(Local,local_done += (part.end - part.begin) % 4096,count);
             publish();
             flush_disk_output(output);
         });
@@ -252,26 +265,42 @@ FusionStatistics fuse_surfaces(const fs::path& source, const fs::path& destinati
         flush_disk_output(output); flush_disk_output(index);
     }
     partitions.clear(); fs::remove(ordered);
-    for (uint64_t i = 0; i < cell_count; i += partition_records)
-        partitions.push_back({i,i + std::min(partition_records,cell_count - i)});
+    const uint64_t cells_each = partition_records(cell_count);
+    for (uint64_t i = 0; i < cell_count; i += cells_each)
+        partitions.push_back({i,i + std::min(cells_each,cell_count - i)});
     statistics.partitions = std::max(statistics.partitions,partitions.size());
     statistics.workers = std::max(statistics.workers,parallel_partitions(partitions,requested_workers,budget / 2,check,
         [&](uint64_t index,Partition part,uint64_t worker_budget,const auto& stopped) {
             DiskTable<CellRange> cell_index(cells,worker_budget / 4);
             DiskTable<Cluster> points(clusters,worker_budget / 2);
             BufferedOutputFile output(part_file(work,"edges",index),std::ios::binary | std::ios::trunc, disk_io_buffer_bytes(worker_budget));
+            // Along the sorted index `core.cell + offset` only grows, so each offset keeps a cursor:
+            // every cell before `at` is below its next key, and `range` is the record at `at`.
+            struct Cursor { uint64_t at = 0; CellRange range; };
+            std::array<Cursor,27> cursors; cursors.fill({part.begin,cell_index.get(part.begin)});
+            // Moves a cursor to the first cell not below `key`: doubling steps, then a bisection of the last.
+            auto seek = [&](Cursor& cursor,const Cell& key) {
+                if (cursor.at == cell_count || !(cursor.range.cell < key)) return;
+                uint64_t lo = cursor.at + 1, hi = cell_count;
+                for (uint64_t step = 1; lo < hi; step *= 2) {
+                    const auto probe = std::min(hi - 1,lo + step - 1); const auto value = cell_index.get(probe);
+                    if (value.cell < key) lo = probe + 1; else { hi = probe; cursor.range = value; break; }
+                }
+                while (lo < hi) {
+                    const auto mid = lo + (hi - lo) / 2; const auto value = cell_index.get(mid);
+                    if (value.cell < key) lo = mid + 1; else { hi = mid; cursor.range = value; }
+                }
+                cursor.at = lo;
+            };
             for (auto i = part.begin; i < part.end; ++i) {
                 stopped(); const auto core = cell_index.get(i);
                 for (int x = -1; x <= 1; ++x) for (int y = -1; y <= 1; ++y) for (int z = -1; z <= 1; ++z) {
                     Cell key{core.cell[0] + x,core.cell[1] + y,core.cell[2] + z};
                     if (key < core.cell) continue;
-                    uint64_t lo = i, hi = cell_count;
-                    while (lo < hi) {
-                        const auto mid = lo + (hi - lo) / 2;
-                        if (cell_index.get(mid).cell < key) lo = mid + 1; else hi = mid;
-                    }
-                    if (lo == cell_count) continue;
-                    const auto halo = cell_index.get(lo); if (halo.cell != key) continue;
+                    auto& cursor = cursors[(size_t)(9 * (x + 1) + 3 * (y + 1) + z + 1)];
+                    seek(cursor,key);
+                    if (cursor.at == cell_count || cursor.range.cell != key) continue;
+                    const auto halo = cursor.range;
                     for (auto a = core.begin; a < core.end; ++a) {
                         const auto pa = points.get(a);
                         for (auto b = std::max(halo.begin,a + 1); b < halo.end; ++b) {
@@ -282,6 +311,7 @@ FusionStatistics fuse_surfaces(const fs::path& source, const fs::path& destinati
                 }
                 if ((i + 1 - part.begin) % 256 == 0) report(Neighbours,neighbour_done += 256,cell_count);
             }
+            report(Neighbours,neighbour_done += (part.end - part.begin) % 256,cell_count);
             flush_disk_output(output);
         }));
     const auto edges = work / "fusion-edges.bin", sorted_edges = work / "fusion-edges-ordered.bin";
@@ -320,7 +350,7 @@ FusionStatistics fuse_surfaces(const fs::path& source, const fs::path& destinati
             if (check) check();
             const auto value = states.get(i);
             if (value.parent == i) { write_disk_record(output,value.surface); ++statistics.surfaces; }
-            if ((i + 1) % partition_records == 0)
+            if ((i + 1) % budget_records == 0)
                 report(Merge,statistics.boundary_candidates + (i + 1) * statistics.boundary_candidates / std::max<uint64_t>(1,cluster_count),
                        2 * statistics.boundary_candidates);
         }

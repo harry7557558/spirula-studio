@@ -58,11 +58,15 @@ private:
     Page& page(uint64_t index) {
         if (index >= size_) throw std::out_of_range("dense table index");
         const auto number = index / records_per_page_;
+        // The page asked for last is already the youngest, so it needs no search and no reordering.
+        if (recent_ && recent_number_ == number) return *recent_;
         auto found = pages_.find(number);
         if (found != pages_.end()) {
-            ages_.splice(ages_.begin(),ages_,found->second.age); return found->second;
+            ages_.splice(ages_.begin(),ages_,found->second.age);
+            recent_number_ = number; recent_ = &found->second; return found->second;
         }
         if (pages_.size() >= page_limit_) {
+            recent_ = nullptr;
             const auto oldest = ages_.back(); auto entry = pages_.find(oldest);
             write(oldest,entry->second); pages_.erase(entry); ages_.pop_back();
         }
@@ -72,7 +76,8 @@ private:
         stream_.read(reinterpret_cast<char*>(value.records.data()),(std::streamsize)(value.records.size() * sizeof(T)));
         if (!stream_) throw std::runtime_error("cannot read dense table");
         ages_.push_front(number); value.age = ages_.begin();
-        return pages_.emplace(number,std::move(value)).first->second;
+        recent_number_ = number; recent_ = &pages_.emplace(number,std::move(value)).first->second;
+        return *recent_;
     }
     std::filesystem::path path_;
     std::fstream stream_;
@@ -80,6 +85,8 @@ private:
     uint64_t size_, records_per_page_, page_limit_;
     std::map<uint64_t,Page> pages_;
     std::list<uint64_t> ages_;
+    uint64_t recent_number_ = 0;
+    Page* recent_ = nullptr;
 };
 
 }  // namespace spirula::dense

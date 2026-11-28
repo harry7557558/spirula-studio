@@ -1,6 +1,6 @@
 // A run that is interrupted and restarted must publish the cloud of one that was not: kept
 // references stand in for their pairs, damaged ones are refined again, and neither that, the
-// thread count nor where tiles are sorted changes a byte of the PLY or a counter.
+// thread count, the memory budget nor where tiles are sorted changes a byte of the PLY or a counter.
 #include "dense/Reconstruction.h"
 #include "core/CameraModel.h"
 
@@ -127,6 +127,14 @@ int main() {
             require(reference.stats.exported > 500 && reference.stats.masked && reference.stats.low_overlap,
                     "the scene does not exercise the pipeline");
 
+            // Fusion cuts the cloud by the thread count, or by the budget when that is small: 1 MiB
+            // cuts these 15,000 surfaces into 19 partitions. 0 is the default of each.
+            for (const uint64_t budget : {uint64_t(0), uint64_t(1) << 20})
+                for (const int workers : {1, 4, 0}) {
+                    auto varied = config; varied.image_cache_bytes = budget; varied.cpu_workers = workers;
+                    same(reference, scene.run(base, varied, {}), "the memory budget or the thread count changed the cloud");
+                }
+
             config.cpu_workers = 8;
             same(reference, scene.run(base, config, {}), "the thread count changed the cloud");
 
@@ -172,7 +180,7 @@ int main() {
             same(reference, scene.run(base, config, torn), "a torn pair log changed the cloud");
         }
         fs::remove_all(root);
-        std::printf("PASS interrupted, damaged and fully kept runs publish the uninterrupted cloud at any thread count\n");
+        std::printf("PASS interrupted, damaged and fully kept runs publish the uninterrupted cloud at any thread count and budget\n");
         return 0;
     } catch (const std::exception& error) {
         std::error_code ignored; fs::remove_all(root, ignored);
