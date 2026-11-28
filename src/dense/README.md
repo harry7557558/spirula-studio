@@ -309,6 +309,25 @@ diameter, which prevents chains. Partitions carry one-cell halos. Each
 boundary pair belongs to the lower cell key, so nothing merges twice or
 duplicates across a boundary.
 
+After the sort, the two heavy steps (compacting each cell, then finding
+candidate pairs between neighbouring cells) run one thread per CPU worker
+over partitions of the sorted cloud. A partition is a quarter of a worker's
+share, `ceil(records / (4 · workers))`, so an expensive partition does not
+leave threads idle, and at most `budget / (8 · sizeof(Cluster))` records,
+which is what bounds it when the cloud is large against the budget. The
+workers divide half the budget (`budget / 2 / workers` each, for tables and
+stream buffers), so more workers means smaller tables each, never more
+memory. A worker's cell-index table holds at least `4 / workers` of a
+partition's records and its cluster table `2 / workers`: exactly that for a
+cloud that is large against the budget, and more where the first term
+decides, so the added workers page no more than workers already did.
+
+Partition size cannot reach the cloud: a partition of surfaces ends on a
+cell boundary and a cluster never leaves its cell, each partition writes its
+own file and the files are joined in partition order, and candidate pairs
+are unique and sorted before the merge. Gathering the clusters, joining the
+candidate files and the merge itself are serial.
+
 ---
 
 ## Memory model
@@ -431,9 +450,9 @@ file holds the final cloud.
 | `dense_config_test` | Defaults, presets, source-workflow setup, validation. |
 | `dense_pair_selection_test` | Ranking, bounded degree, sequences, explicit/exhaustive modes, cancellation. |
 | `dense_visibility_test` | Occlusion, samples without points, ten times the views not ten times the pairs, wide views needing fewer pairs than narrow ones. |
-| `dense_fusion_test` | Cell and partition boundaries, normals, depth layers, chain bounds, parallel/spilled equality. |
+| `dense_fusion_test` | Cell and partition boundaries, normals, depth layers, chain bounds; the same records byte for byte at small, spilling and roomy budgets with 1, 2, 4 and all threads; threads that follow the worker count when the budget would hold the cloud in one partition. |
 | `dense_artifact_test` | Locking, cleanup, named publication, newest default, older layouts, implausible and scratch PLYs, seed resolution. |
-| `dense_resume_test` | Interrupted, damaged and fully kept runs publish the uninterrupted run's PLY and counters byte for byte, at one thread and at eight. |
+| `dense_resume_test` | Interrupted, damaged and fully kept runs publish the uninterrupted run's PLY and counters byte for byte, at one thread and at eight; so does a run at the default budget and at 1 MiB with 1, 4 and all threads. |
 | `dense_spill_test` | Spill arrays, external merge (the bytes of `std::stable_sort` at any budget, thread count and fan-in), sampler equivalence. |
 | `dense_disk_array_test` | Spill arrays against an in-memory model at budgets from one record up, and readers on several threads. |
 | `dense_memory_plan_test` | The host plan adds the matching budgets. The report and the risk rule are `resource_forecast_test`'s. |

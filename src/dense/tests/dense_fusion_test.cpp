@@ -46,28 +46,33 @@ int main() {
         input.push_back(point(0.99,20.5,0.5)); auto rotated = point(1.01,20.5,0.5);
         rotated.normal[0] = 1; rotated.normal[2] = 0; input.push_back(rotated);
         input.push_back(point(0,30.5,0.5,1)); input.push_back(point(0.8,30.5,0.5,1)); input.push_back(point(1.2,30.5,0.5,1));
+        for (size_t i = 0; i < input.size(); ++i) input[i].id = i + 1;
         {
             std::ofstream output(source,std::ios::binary);
             for (const auto& p : input) write_disk_record(output,p);
         }
         std::vector<Surface> baseline;
+        const unsigned hardware = std::max(1u,spirula::hardware_threads());
+        // The small budgets cut the cloud into partitions themselves. The roomy one would hold it in one, so the threads cut it.
+        const uint64_t roomy = uint64_t(64) << 20;
         for (auto [name,budget,workers] : {std::tuple{"serial",uint64_t(64 * 1024),1u},
-            std::tuple{"parallel",uint64_t(64 * 1024),2u},std::tuple{"spilled",uint64_t(4096),2u}}) {
+            std::tuple{"parallel",uint64_t(64 * 1024),2u},std::tuple{"spilled",uint64_t(4096),2u},
+            std::tuple{"spilled-all",uint64_t(4096),0u},std::tuple{"roomy-serial",roomy,1u},
+            std::tuple{"roomy-parallel",roomy,4u},std::tuple{"roomy-all",roomy,0u}}) {
             const auto work = fixture.root / name; fs::create_directories(work);
             const auto output = work / "fused.bin";
             const auto stats = fuse_surfaces(source,output,work,1,budget,workers);
             auto result = read(output);
             require(stats.surfaces == 337 && result.size() == 337,"neighbor fusion duplicated or lost a surface");
-            if (std::string(name) == "parallel" && spirula::hardware_threads() > 1)
+            if (std::string(name) == "parallel" && hardware > 1)
                 require(stats.workers == 2,"independent fusion partitions were not processed in parallel");
+            if (budget == roomy && workers)
+                require(stats.workers == std::min(workers,hardware),"fusion's threads followed the memory budget, not the worker count");
             if (baseline.empty()) baseline = result;
             else {
-                for (size_t i = 0; i < result.size(); ++i) {
-                    const auto& a = baseline[i]; const auto& b = result[i];
-                    require(std::memcmp(a.point,b.point,sizeof a.point) == 0 && std::memcmp(a.color,b.color,sizeof a.color) == 0 &&
-                        std::memcmp(a.normal,b.normal,sizeof a.normal) == 0 && a.radius == b.radius && a.support == b.support,
+                for (size_t i = 0; i < result.size(); ++i)
+                    require(std::memcmp(&baseline[i],&result[i],sizeof(Surface)) == 0,
                         "fusion output changed with worker count or memory budget");
-                }
             }
             uint64_t merged = 0, preserved = 0;
             for (const auto& p : result) {
