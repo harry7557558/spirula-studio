@@ -430,6 +430,160 @@ ignored and missing ones take their defaults, so it can grow without a
 version bump. Sources are listed by path: opening a project opens the ones
 it names that are not open, and those open besides join it.
 
+### Key by key
+
+`project_to_json` / `project_from_json` (`RenderProject.cpp`) are the
+definition; this is what they read. Only `format` and `keyframes` are
+needed. A name it does not know takes the default, and a number out of range
+is clamped.
+
+**Coordinates.** Positions are in the primary model's (`sources[0]`) own
+file coordinates, before any placement in the editor. A rotation is
+camera-to-world as a quaternion `[w, x, y, z]` with OpenGL camera axes:
+x right, y up, looking down -z.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `format` | (required) | `"spirula-render"` |
+| `version` | `1` | |
+| `up` | `[0, 0, 1]` | Which way is up for `look_at` keys and the 3D transitions |
+| `background` | `[0, 0, 0]` | RGB, 0..1 |
+| `end` | `0` | A loop's end, in seconds; 0 is one average key spacing after the last key |
+| `placement` | identity | Row-major 3x4 `[sR\|t]`: the editor placement the keys were laid out against |
+| `keyframes` | `[]` | The camera's path (below) |
+| `sources` | `[]` | The models; `[0]` is the primary one (below) |
+| `shots` | `[]` | Which model is shown when; empty shows `sources[0]` throughout (below) |
+| `output`, `motion` | | Below |
+| `fade_in`, `fade_out` | none | `{"colour": "none"\|"black"\|"white", "seconds": 1}` |
+
+**`keyframes[]`**, sorted by `time` on load. A video lasts until the last
+key, or until `end` when it loops, and needs at least two keys.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `time` | `0` | Seconds |
+| `position` | `[0, 0, 0]` | |
+| `rotation` | `[1, 0, 0, 0]` | Normalized on load |
+| `look_at` | | A point to aim at; replaces `rotation` (which is then worked out from `position`, `up` and `roll`) |
+| `roll` | `0` | Degrees about the view axis, with `look_at` |
+| `lens` | | This key's own lens. The first key always has one; between keys with one, the lens glides |
+| `hold` | `false` | The camera comes to rest here instead of passing through |
+| `looks` | | `[{"source": i, "style": {...}}]`: a model's style from this key on, mixed between keys |
+
+**`lens`**
+
+| Key | Default | Meaning |
+|---|---|---|
+| `projection` | `perspective` | `perspective`, `fisheye`, `equisolid`, `equirectangular`, `orthographic` |
+| `focal` | `0.866` | fx / image width. Perspective: FOV = 2 atan(0.5 / focal), so 0.866 is 60 degrees across, and 35 mm-equivalent = 36 x focal |
+| `ortho_distance` | `1` | Orthographic: the distance its view width is taken at, world units |
+| `distortion` | `0` | 0 none, 1 OpenCV, 2 thin prism |
+| `coefficients` | 8 zeros | That model's coefficients, in its order |
+
+**`sources[]`**: `{"path": ..., "style": {...}}`. A splat `.ply`, a point
+cloud or a mesh, kind by file. The CLI tries a relative path from the
+current folder, then beside the project. At most 8 models.
+
+| `style` key | Default | For |
+|---|---|---|
+| `points` | `circle` | Points: `square`, `circle`, `gaussian`, `sphere` |
+| `point_px` | `3` | Points: pixels at 1080 lines |
+| `sphere_radius` | `0.004` | `sphere` points: share of the scene's size |
+| `cameras` | `false` | A reconstruction's own cameras |
+| `shade`, `flat`, `colour` | `true`, `false`, `true` | Meshes |
+| `sh_degree` | `-1` | Splats: -1 is all the file has |
+| `primitive` | automatic | Splats: a `--primitive` name, e.g. `3dgut` |
+
+**`shots[]`**, sorted by `start`: from `start` on, `source` (an index into
+`sources`, or -1 for the background alone) is shown, coming in by
+`transition` over `duration` seconds.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `start` | `0` | Seconds |
+| `source` | `0` | |
+| `transition` | `cut` | `cut`, `crossfade`, `dip`, `wipe`, `iris`, `zoom`, and in 3D `sweep`, `grow`, `dust`, `spiral`, `scatter`, `rain`, `dissolve`, `ripple` |
+| `duration` | `1` | Seconds |
+| `params` | per transition | Two settings, below |
+| `colour` | per transition | RGB 0..1: a dip's colour, a sweep's glow |
+| `camera` | per transition | Move relative to the screen rather than the world's `up` |
+| `exit` | | `{transition, duration, offset, params, colour, camera}`: leave its own way, `offset` seconds after the next shot starts (after the video's end, for the last shot) |
+
+A `dip` may only end the last shot.
+
+| Transition | `params[0]` | `params[1]` |
+|---|---|---|
+| `wipe` | direction, degrees (0) | softness (0.03) |
+| `iris` | | softness (0.03) |
+| `zoom` | strength (0.5) | |
+| `sweep` | 1 down, 0 up (0) | glow (0.6) |
+| `dust` | 0 fall, 1 rise, 2 blow away (0) | turbulence (0.5) |
+| `spiral` | turns (1.25) | spread (1) |
+| `scatter` | distance (1) | randomness (0.5) |
+| `rain` | height (1.2) | stagger (0.7) |
+| `dissolve` | sparkle (0.6) | |
+| `ripple` | height (0.25) | width (0.3) |
+
+**`output`**
+
+| Key | Default | Meaning |
+|---|---|---|
+| `kind` | `video` | `video`, `frames` (a folder of images), `photo` |
+| `width`, `height` | `1920`, `1080` | 16..16384; rounded to even for MP4 |
+| `fps` | `30` | 1..240 |
+| `codec` | `h264` | `h264`, `h265`, `av1` (MP4), `av1_webm`, `gif` |
+| `quality` | `1` | 0 best, 1 standard, 2 smallest |
+| `image_format` | `png` | Frames and photos: `png`, `png_alpha`, `jpeg` |
+| `jpeg_quality` | `95` | 10..100 |
+| `path` | | Where to write; the extension is made to fit `kind` and `codec`. From the CLI a relative path is from the current folder |
+
+**`motion`**
+
+| Key | Default | Meaning |
+|---|---|---|
+| `curve` | `spline` | `spline` (smooth through every key), `catmull_rom`, `linear` |
+| `ease` | `true` | Start from rest and come to rest |
+| `constant_speed` | `false` | The same speed all the way along |
+| `loop` | `false` | Return to the first key; the video ends where it began |
+| `tension` | `0` | `catmull_rom` only: 0 loose .. 1 a stop at every key |
+
+### An example
+
+A six-second orbit of a splat model, aimed at one point, at 720p:
+
+```json
+{
+  "format": "spirula-render",
+  "version": 1,
+  "up": [0, -1, 0],
+  "sources": [{"path": "splat_30000.ply"}],
+  "output": {"kind": "video", "width": 1280, "height": 720, "fps": 30,
+             "codec": "h264", "path": "orbit.mp4"},
+  "fade_in": {"colour": "black", "seconds": 0.5},
+  "keyframes": [
+    {"time": 0, "position": [3.7, -0.6, 0.2], "look_at": [-0.3, 0.4, 0.2],
+     "lens": {"projection": "perspective", "focal": 0.8}},
+    {"time": 3, "position": [-0.3, -0.6, 4.2], "look_at": [-0.3, 0.4, 0.2]},
+    {"time": 6, "position": [-4.3, -0.6, 0.2], "look_at": [-0.3, 0.4, 0.2], "hold": true}
+  ]
+}
+```
+
+To cut to a mesh and back, add it as a second source and say when each is
+shown; the camera path stays the same:
+
+```json
+  "sources": [{"path": "splat_30000.ply"}, {"path": "mesh.obj"}],
+  "shots": [
+    {"start": 0, "source": 0},
+    {"start": 2.5, "source": 1, "transition": "crossfade", "duration": 1},
+    {"start": 4.5, "source": 0, "transition": "dust", "duration": 1.5, "params": [0, 0.5]}
+  ]
+```
+
+The easiest way to find positions is to set a few keys in the GUI and save:
+the saved file lists every key in this form.
+
 ## From the command line
 
 `spirula render <project.json>` renders a saved project the way the mode's
