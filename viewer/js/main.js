@@ -502,6 +502,7 @@ function showSplatUI(data) {
   $('ds-component-row').style.display = 'none';
   $('st-count').textContent = data.count.toLocaleString();
   $('st-sh').textContent = data.shDegree;
+  $('st-sb').textContent = data.sbLobes;
   // slider range 0..model degree, defaulting to the model's actual degree
   const sh = $('shdeg'); sh.max = data.shDegree; sh.value = data.shDegree;
   opts.shDegree = data.shDegree; $('v-shdeg').textContent = sh.value;
