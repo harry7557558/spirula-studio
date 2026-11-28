@@ -295,6 +295,11 @@ void GuiApp::draw_dense_advanced() {
         config.image_cache_bytes = (uint64_t)mib << 20; edited = true;
     }
     ui::help_on_hover_disabled(D::image_cache_help);
+    ImGui::SetNextItemWidth(number);
+    if (ui::InputInt(D::cpu_workers, &config.cpu_workers)) {
+        config.cpu_workers = std::clamp(config.cpu_workers, 0, 1024); edited = true;
+    }
+    ui::help_on_hover_disabled(D::cpu_workers_help);
     ui::Text(D::temp_dir);
     ui::help_on_hover_disabled(D::temp_dir_help);
     ImGui::SetNextItemWidth(-FLT_MIN);
