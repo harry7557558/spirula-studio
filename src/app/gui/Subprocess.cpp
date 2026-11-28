@@ -788,6 +788,17 @@ bool owned_pipe(int fds[2]) {
     return false;
 }
 
+// macOS sends a broken pipe's SIGPIPE to the process, where the writer's own
+// signal mask cannot hold it, so the descriptor itself has to opt out.
+bool without_sigpipe(int fd) {
+#ifdef F_SETNOSIGPIPE
+    return fcntl(fd, F_SETNOSIGPIPE, 1) == 0;
+#else
+    (void)fd;
+    return true;
+#endif
+}
+
 struct OwnedChild {
     pid_t guardian = -1;
     int owner = -1, status = -1;
@@ -1239,7 +1250,10 @@ bool ProcessDuplex::start(const std::vector<std::string>& argv,
     ExecArgs exec(argv);
     int in[2], out[2], err[2];
     if (!owned_pipe(in)) return false;
-    if (!owned_pipe(out)) { close(in[0]); close(in[1]); return false; }
+    if (!without_sigpipe(in[1]) || !owned_pipe(out)) {
+        close(in[0]); close(in[1]);
+        return false;
+    }
     if (!owned_pipe(err)) {
         close(in[0]); close(in[1]); close(out[0]); close(out[1]);
         return false;
