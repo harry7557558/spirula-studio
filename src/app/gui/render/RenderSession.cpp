@@ -2,6 +2,8 @@
 // the export; the panel is RenderPanel.cpp, the timeline RenderTimeline.cpp.
 
 #include "app/gui/render/RenderSession.h"
+#include "app/gui/render/RenderOutput.h"
+#include "app/gui/render/ShotFrames.h"
 
 #include "app/AppPaths.h"
 #include "app/gui/Layout.h"
@@ -61,11 +63,6 @@ void rotate_quat(const Sim3& s, const double q[4], double out[4]) {
             M[r*3+c] = v;
         }
     quat_from_matrix3(M, out);
-}
-
-double smooth(double u) {
-    u = std::clamp(u, 0.0, 1.0);
-    return u * u * (3.0 - 2.0 * u);
 }
 
 std::string seconds_text(double s) {
@@ -1892,344 +1889,10 @@ void RenderSession::draw_viewport_overlay(const ViewportOverlay& v) {
 // Frames
 // ===========================================================================
 
-// The frame a 3D transition moves `source` in: the world's up, or the
-// camera's -- down the picture for what falls, round its middle for what
-// turns or ripples, about the view's own axis at the scene's depth.
-bool RenderSession::fx_frame(Transition kind, bool camera, int source, const FrameSpec& f,
-                             LayerFx& x) {
-    SceneCore core;
-    if (source < 0 || !_frames.scene_core(source, core)) return false;
-    for (int k = 0; k < 3; k++) x.centre[k] = core.centre[k];
-    x.radius = core.radius;
-    const bool seen = camera && transition_has_camera(kind);
-    FxView view;
-    if (seen) {
-        const CameraState& cam = f.cam;
-        double R[9];
-        quat_to_matrix3(cam.rot, R);
-        const double right[3] = {R[0], R[3], R[6]}, cup[3] = {R[1], R[4], R[7]},
-                     back[3] = {R[2], R[5], R[8]};
-        double depth = 0.0;
-        for (int k = 0; k < 3; k++) depth -= (core.centre[k] - cam.pos[k]) * back[k];
-        depth = std::max(depth, 0.5 * core.radius);
-        if (kind == Transition::Spiral || kind == Transition::Ripple) {
-            for (int k = 0; k < 3; k++) {
-                x.centre[k] = cam.pos[k] - back[k] * depth;
-                x.up[k] = kind == Transition::Spiral ? -back[k] : back[k];
-                x.e1[k] = right[k];
-                x.e2[k] = cup[k];
-            }
-        } else {
-            for (int k = 0; k < 3; k++) {
-                x.up[k] = cup[k];
-                x.e1[k] = right[k];
-                x.e2[k] = back[k];
-            }
-        }
-        // What the picture takes in: only that is ordered, and the moves are
-        // as wide as the picture at the scene's depth, so a long lens or a
-        // camera up close still sees the change from its start.
-        const double hx = 0.5 * std::min(lens_fov(cam.lens), 360.0) * kPi / 180.0;
-        const double aspect = (double)std::max(f.height, 1) / std::max(f.width, 1);
-        const bool pinhole = cam.lens.projection == Projection::Perspective;
-        const bool ortho = cam.lens.projection == Projection::Orthographic;
-        const double hy = pinhole || ortho ? std::atan(std::tan(hx) * aspect) : hx * aspect;
-        for (int k = 0; k < 3; k++) {
-            view.pos[k] = cam.pos[k];
-            view.fwd[k] = -back[k];
-            view.right[k] = right[k];
-            view.up[k] = cup[k];
-        }
-        if (ortho) {
-            view.orthographic = true;
-            view.tx = 0.5 * cam.lens.ortho_distance / cam.lens.focal * 1.1;
-            view.ty = view.tx * aspect;
-        } else if (pinhole) {
-            view.tx = std::tan(hx) * 1.1;
-            view.ty = std::tan(hy) * 1.1;
-        } else {
-            view.cone = std::min(std::max(hx, hy) * 1.1, kPi);
-        }
-        const double a = std::clamp(std::min(hx, hy), 5.0 * kPi / 180.0, kPi / 3.0);
-        const double radius = ortho ? std::min(view.tx, view.ty) / 1.1 : depth * std::tan(a);
-        x.radius = std::clamp(radius, 0.05 * core.radius, core.radius);
-    } else {
-        double n = 0.0;
-        for (int k = 0; k < 3; k++) n += _project.up[k] * _project.up[k];
-        n = std::sqrt(std::max(n, 1e-24));
-        for (int k = 0; k < 3; k++) x.up[k] = _project.up[k] / n;
-        // Any two across up, the same two every frame.
-        double a[3] = {1, 0, 0};
-        if (std::fabs(x.up[0]) > 0.9) { a[0] = 0; a[1] = 1; }
-        double e1[3] = {a[1]*x.up[2] - a[2]*x.up[1], a[2]*x.up[0] - a[0]*x.up[2],
-                        a[0]*x.up[1] - a[1]*x.up[0]};
-        const double n1 = std::sqrt(e1[0]*e1[0] + e1[1]*e1[1] + e1[2]*e1[2]);
-        for (int k = 0; k < 3; k++) x.e1[k] = e1[k] / std::max(n1, 1e-12);
-        x.e2[0] = x.up[1]*x.e1[2] - x.up[2]*x.e1[1];
-        x.e2[1] = x.up[2]*x.e1[0] - x.up[0]*x.e1[2];
-        x.e2[2] = x.up[0]*x.e1[1] - x.up[1]*x.e1[0];
-    }
-    return _frames.scene_quantiles(source, x.centre, x.up, x.e1, x.e2, x.q, seen ? &view : nullptr);
-}
-
-namespace {
-
-// A sweep's level when `k` of the elements are behind it, world frame: in
-// step with the elements rather than the distance, so a far sky costs no
-// more of it than the rest; led in and out past the first and the last.
-double sweep_level(const LayerFx& x, double k) {
-    const double base = x.centre[0]*x.up[0] + x.centre[1]*x.up[1] + x.centre[2]*x.up[2];
-    const double span = std::max((double)(fx_quantile(x.q.qh, 0.98f) - fx_quantile(x.q.qh, 0.02f)),
-                                 1e-9 * x.radius);
-    constexpr double m = 0.06;
-    const double kk = -m + k * (1.0 + 2.0 * m);
-    if (kk < 0.0) return base + x.q.qh[0] + kk / m * 0.08 * span;
-    if (kk > 1.0) return base + x.q.qh[kFxQuantiles - 1] + (kk - 1.0) / m * 0.08 * span;
-    return base + fx_quantile(x.q.qh, (float)kk);
-}
-
-void set_sweep(LayerSpec& l, const LayerFx& x, double k, bool keep_below, float glow,
-               const float colour[3]) {
-    l.clip = keep_below ? 1 : 2;
-    for (int d = 0; d < 3; d++) l.clip_n[d] = x.up[d];
-    l.level = sweep_level(x, k);
-    const double span = fx_quantile(x.q.qh, 0.98f) - fx_quantile(x.q.qh, 0.02f);
-    l.glow = (float)(0.07 * std::max(span, 1e-9 * x.radius) * std::clamp(glow, 0.0f, 1.0f));
-    for (int d = 0; d < 3; d++) l.glow_col[d] = colour[d];
-}
-
-}  // namespace
-
-// One layer's own way in or out, `u` through it, composited on its own
-// (mode 3) with the whole change to itself. At the video's start or end
-// (`edge`) a dip is from or into its colour.
-void RenderSession::side_effect(FrameSpec& f, LayerSpec& l, Transition kind, double u, bool in,
-                                const float param[2], const float colour[3], bool camera,
-                                bool edge) {
-    if (l.source < 0) return;
-    const double v = in ? u : 1.0 - u;   // how much of it there is
-    // Arriving from nothing, on its way at once rather than easing in.
-    const double shown = in ? 1.0 - (1.0 - u) * (1.0 - u) : smooth(v);
-    switch (kind) {
-        case Transition::Cut:
-            if (!in && u >= 1.0) l.source = -1;
-            break;
-        case Transition::Crossfade:
-            l.opacity = (float)shown;
-            break;
-        case Transition::Dip: {
-            for (int k = 0; k < 3; k++) f.tint[0][k] = colour[k];
-            // From its colour at the start, into it at the end; elsewhere
-            // through it, the model there from the middle on.
-            const double amount = edge ? (in ? 1.0 - smooth(u) : smooth(u))
-                                : u < 0.5 ? smooth(u * 2.0) : 1.0 - smooth(u * 2.0 - 1.0);
-            f.tint[0][3] = (float)std::max((double)f.tint[0][3], amount);
-            if (!edge && (in ? u < 0.5 : u >= 0.5)) l.opacity = 0.0f;
-            break;
-        }
-        case Transition::Wipe: {
-            const double ang = param[0] * kPi / 180.0;
-            l.mask = 1;
-            l.mask_t = (float)u;
-            l.mask_out = !in;
-            l.mask_dir[0] = (float)std::cos(ang);
-            l.mask_dir[1] = (float)-std::sin(ang);
-            l.mask_soft = std::max(param[1], 0.002f);
-            break;
-        }
-        case Transition::Iris:
-            l.mask = 2;
-            l.mask_t = (float)(in ? shown : smooth(u));
-            l.mask_out = !in;
-            l.mask_soft = std::max(param[1], 0.002f);
-            break;
-        case Transition::Zoom: {
-            // Arriving from far and smeared, or rushing past the camera; in
-            // sight for all but the far end of it.
-            const double z = std::clamp(param[0], 0.05f, 2.0f), r = 1.0 - v;
-            l.zoom = (float)(in ? 1.0 / (1.0 + 2.0 * z * r * r) : 1.0 + 2.0 * z * r * r);
-            l.zoom_blur = (float)(z * r);
-            l.opacity = (float)smooth(std::clamp(v / 0.45, 0.0, 1.0));
-            break;
-        }
-        case Transition::Grow:
-            l.grow = (float)(0.02 + 0.98 * smooth(v));
-            l.fade_in = (float)std::min(1.0, v * 2.5);
-            break;
-        default: {
-            LayerFx x;
-            if (!fx_frame(kind, camera, l.source, f, x)) {
-                l.opacity = (float)shown;
-                break;
-            }
-            if (kind == Transition::Sweep) {
-                // The level passes it: what is left of it on the far side.
-                const bool down = param[0] >= 0.5f;
-                set_sweep(l, x, smooth(down ? 1.0 - u : u), in != down, param[1], colour);
-                break;
-            }
-            x.kind = (int)kind;
-            x.incoming = in;
-            x.t = fx_solo_time((int)kind, in, (float)u, param);
-            x.p[0] = param[0];
-            x.p[1] = param[1];
-            l.fx = x;
-            break;
-        }
-    }
-}
-
 FrameSpec RenderSession::frame_spec(double t, int W, int H, bool photo) {
-    FrameSpec f;
-    f.cam = trajectory().at(t);
-    f.width = W;
-    f.height = H;
-    for (int k = 0; k < 3; k++) f.up[k] = _project.up[k];
-    for (int k = 0; k < 3; k++) f.background[k] = _project.background[k];
-    f.transparent = _project.output.kind != OutputKind::Video &&
-                    _project.output.format == ImageFormat::PngAlpha;
-
-    // Which shot, and how far into its transition.
-    std::vector<Shot> shots = _project.shots;
-    if (shots.empty()) shots.push_back(Shot{});
-    const int n = (int)shots.size();
-    // Shots name the project's models; the layers are the open ones. With no
-    // shots it is the model on screen throughout.
-    auto layer_of = [&](int i) {
-        if (i < 0 || i >= n) return -1;
-        return _project.shots.empty() ? (_sources.empty() ? -1 : 0) : rt(shots[(size_t)i].source);
-    };
-    const ShotMix m = shot_mix(shots, t, _project.duration());
-    const Shot& sh = shots[(size_t)std::max(m.in, 0)];
-    const int B = layer_of(m.in), A = layer_of(m.out);
-    f.b.source = B;
-    f.mix = 1.0f;
-    if (m.own) {
-        // Leaving its own way: each layer on its own, over its own time.
-        f.mode = 3;
-        f.a.source = A;
-        if (m.in >= 0)
-            side_effect(f, f.b, sh.transition, m.u_in, true, sh.param, sh.colour, sh.camera,
-                        m.in == 0);
-        if (m.out >= 0) {
-            const ShotExit& e = shots[(size_t)m.out].exit;
-            side_effect(f, f.a, e.transition, m.u_out, false, e.param, e.colour, e.camera,
-                        m.out == n - 1);
-        }
-    } else if (m.u_in < 1.0 && (A < 0 || B < 0)) {
-        // Nothing on one side, from the start or into a gap: the one there
-        // has the whole change to itself, arriving or leaving.
-        f.mode = 3;
-        f.a.source = A;
-        if (B >= 0)
-            side_effect(f, f.b, sh.transition, m.u_in, true, sh.param, sh.colour, sh.camera,
-                        m.in == 0);
-        else
-            side_effect(f, f.a, sh.transition, m.u_in, false, sh.param, sh.colour, sh.camera,
-                        false);
-    } else if (m.u_in < 1.0) {
-        const double u = m.u_in;
-        const float su = (float)smooth(u);
-        switch (sh.transition) {
-            case Transition::Crossfade:
-                f.a.source = A;
-                f.mix = su;
-                break;
-            case Transition::Dip:
-                for (int k = 0; k < 3; k++) f.tint[0][k] = sh.colour[k];
-                if (u < 0.5) { f.b.source = A; f.tint[0][3] = (float)smooth(u * 2.0); }
-                else f.tint[0][3] = (float)(1.0 - smooth(u * 2.0 - 1.0));
-                break;
-            case Transition::Wipe: {
-                // The edge travels this way across the picture, y down.
-                const double ang = sh.param[0] * kPi / 180.0;
-                f.a.source = A;
-                f.mask = 1;
-                f.mix = (float)u;
-                f.wipe_dir[0] = (float)std::cos(ang);
-                f.wipe_dir[1] = (float)-std::sin(ang);
-                f.soft = std::max(sh.param[1], 0.002f);
-                break;
-            }
-            case Transition::Iris:
-                f.a.source = A;
-                f.mask = 2;
-                f.mix = su;
-                f.soft = std::max(sh.param[1], 0.002f);
-                break;
-            case Transition::Zoom:
-                f.a.source = A;
-                f.mode = 2;
-                f.mix = (float)u;
-                f.zoom = std::clamp(sh.param[0], 0.05f, 2.0f);
-                break;
-            case Transition::Grow:
-                f.a.source = A;
-                f.mix = (float)smooth(std::min(1.0, u * 1.5));
-                f.b.grow = (float)(0.02 + 0.98 * smooth(u));
-                f.b.fade_in = (float)std::min(1.0, u * 2.5);
-                break;
-            default: {
-                // In 3D, both in the incoming model's frame -- the outgoing
-                // one's when nothing comes in. Until it is read, a crossfade.
-                LayerFx x;
-                if (!fx_frame(sh.transition, sh.camera, B >= 0 ? B : A, f, x)) {
-                    f.a.source = A;
-                    f.mix = su;
-                    break;
-                }
-                f.mode = 1;
-                f.a.source = A;
-                f.mix = su;
-                if (sh.transition == Transition::Sweep) {
-                    // A level; the new model on one side of it, the old on
-                    // the other, the band at the cut lit.
-                    const bool down = sh.param[0] >= 0.5f;
-                    const double k = smooth(down ? 1.0 - u : u);
-                    set_sweep(f.a, x, k, down, sh.param[1], sh.colour);
-                    set_sweep(f.b, x, k, !down, sh.param[1], sh.colour);
-                    break;
-                }
-                for (int layer = 0; layer < 2; layer++) {
-                    LayerFx& lx = layer ? f.b.fx : f.a.fx;
-                    lx = x;
-                    lx.kind = (int)sh.transition;
-                    lx.incoming = layer == 1;
-                    lx.t = (float)u;
-                    lx.p[0] = sh.param[0];
-                    lx.p[1] = sh.param[1];
-                }
-                break;
-            }
-        }
-    }
-
-    // Each model as the keys around this moment have it.
-    for (LayerSpec* l : {&f.a, &f.b}) {
-        if (l->source < 0) continue;
-        _project.look_at(project_source_of(l->source), t, trajectory().key_times(), l->style[0],
-                         l->style[1], l->style_mix);
-        l->variants = l->style_mix > 0.0f ? 2 : 1;
-    }
-
-    // The fades, over everything; a photo has none.
-    if (!photo) {
-        const double T = _project.duration();
-        auto fade = [&](const Fade& fd, double into) {
-            if (fd.colour == FadeColour::None || fd.seconds <= 1e-6) return;
-            const double amount = 1.0 - smooth(into / fd.seconds);
-            if (amount <= 0.0) return;
-            const float c = fd.colour == FadeColour::White ? 1.0f : 0.0f;
-            if (amount > f.tint[1][3]) {
-                f.tint[1][0] = f.tint[1][1] = f.tint[1][2] = c;
-                f.tint[1][3] = (float)amount;
-            }
-        };
-        fade(_project.fade_in, t - (_project.keys.empty() ? 0.0 : _project.keys.front().time));
-        fade(_project.fade_out, T - t);
-    }
-    return f;
+    return render::frame_spec(_project, trajectory(), _frames, _rt, t, W, H, photo);
 }
+
 
 void RenderSession::preview_size(float box_w, float box_h, int& W, int& H) const {
     const double aspect = (double)_project.output.width / std::max(_project.output.height, 1);
@@ -2353,90 +2016,30 @@ void RenderSession::probe_encoder() {
     _ffmpeg_probe = 1;
     const std::string ffmpeg = _ffmpeg;
     _probe = std::thread([this, ffmpeg] {
-        std::atomic<bool> cancel{false};
-        std::vector<std::string> lines;
-        if (command_exists(ffmpeg))
-            run_process({ffmpeg, "-hide_banner", "-encoders"}, "",
-                        [&](const std::string& line) { lines.push_back(line); }, cancel);
-        _ffmpeg_encoders = parse_ffmpeg_encoders(lines);
+        const std::atomic<bool> cancel{false};
+        _ffmpeg_encoders = probe_ffmpeg_encoders(ffmpeg, cancel);
         _ffmpeg_probe = 2;
-#ifdef SS_TOOL_ENCODE
-        int codecs = 0;
-        const int code = run_process({app::exe_path(), "encode", "--probe"}, "",
-                                     [&](const std::string& line) {
-            // "h264 4096 4096": a codec and the largest frame it takes.
-            char name[16] = {};
-            int w = 0, h = 0;
-            if (std::sscanf(line.c_str(), "%15s %d %d", name, &w, &h) < 1) return;
-            const int c = std::string(name) == "h264" ? 0 : std::string(name) == "h265" ? 1
-                        : std::string(name) == "av1" ? 2 : -1;
-            if (c < 0) return;
-            codecs |= 1 << c;
-            _encoder_max[c][0] = w > 0 ? w : 4096;
-            _encoder_max[c][1] = h > 0 ? h : 4096;
-        }, cancel);
+        const int codecs = probe_builtin_encoder(_encoder_max, cancel);
         _encoder_codecs = codecs;
-        _encoder_probe = code == 0 && codecs ? 2 : 3;
-#else
-        _encoder_probe = 3;
-#endif
+        _encoder_probe = codecs ? 2 : 3;
     });
 }
 
 bool RenderSession::builtin_encodes(Codec codec, int width, int height) const {
-    // WebM is ffmpeg's; the GPU encoder writes MP4 only.
-    if (codec == Codec::Gif || codec == Codec::Av1Webm || _encoder_probe.load() != 2)
-        return false;
-    const int c = (int)codec;
-    return (_encoder_codecs.load() & (1 << c)) && width <= _encoder_max[c][0] &&
-           height <= _encoder_max[c][1];
+    return _encoder_probe.load() == 2 &&
+           render::builtin_encodes(_encoder_codecs.load(), _encoder_max, codec, width, height);
 }
 
 Encoder RenderSession::pick_encoder() {
-    Encoder e;
     const Output& o = _project.output;
-    int W = std::max(16, o.width), H = std::max(16, o.height);
-    W += W & 1;
-    H += H & 1;
+    int W = 0, H = 0;
+    output_size(o, W, H);
     const bool gpu = !_fallback_tried && builtin_encodes(o.codec, W, H);
-    Encoder ff;
-    if (command_exists(_ffmpeg)) {
-        const std::vector<std::string>& want = ffmpeg_encoders_for(o.codec);
-        // Until ffmpeg has said what it has, the usual first choice.
-        if (_ffmpeg_probe.load() != 2) {
-            if (!want.empty()) ff = {Encoder::Ffmpeg, _ffmpeg, want[0]};
-        } else {
-            for (const std::string& name : want)
-                if (std::find(_ffmpeg_encoders.begin(), _ffmpeg_encoders.end(), name) !=
-                    _ffmpeg_encoders.end()) {
-                    ff = {Encoder::Ffmpeg, _ffmpeg, name};
-                    break;
-                }
-        }
-    }
-    // The GPU for H.264 and H.265. Its AV1 predicts only from key frames
-    // (src/video/README.md), so an AV1 encoder in ffmpeg makes the smaller file.
-    const bool gpu_first = o.codec != Codec::Av1 || ff.kind == Encoder::None;
-    if (gpu && gpu_first) {
-        e.kind = Encoder::BuiltIn;
-        e.exe = app::exe_path();
-        return e;
-    }
-    if (ff.kind != Encoder::None) return ff;
-    if (gpu) {
-        e.kind = Encoder::BuiltIn;
-        e.exe = app::exe_path();
-    }
-    return e;
+    return render::pick_encoder(o, gpu, _ffmpeg,
+                                _ffmpeg_probe.load() == 2 ? &_ffmpeg_encoders : nullptr);
 }
 
-int RenderSession::frame_count() const {
-    if (_project.output.kind == OutputKind::Photo || _project.keys.empty()) return 1;
-    const double span = std::max(0.0, _project.duration() - _project.keys.front().time);
-    const long n = std::lround(span * std::max(_project.output.fps, 1.0));
-    // A loop's last frame would be its first again.
-    return (int)std::max(1L, _project.looped() ? n : n + 1);
-}
+int RenderSession::frame_count() const { return render::frame_count(_project); }
 
 void RenderSession::start_export(bool no_builtin, bool confirmed) {
     if (_job.state != Job::Idle || _project.keys.empty()) return;
@@ -2456,21 +2059,9 @@ void RenderSession::start_export(bool no_builtin, bool confirmed) {
     }
     // Something already there: asked first, and started again on a yes.
     if (!confirmed) {
-        std::error_code ec;
-        const fs::path out = fs::u8path(o.path);
-        _overwrite_frames = 0;
-        if (o.kind == OutputKind::Frames) {
-            if (fs::is_directory(out, ec))
-                for (const auto& e : fs::directory_iterator(out, ec)) {
-                    const std::string name = e.path().filename().string();
-                    const std::string ext = e.path().extension().string();
-                    if (name.rfind("frame_", 0) == 0 && (ext == ".png" || ext == ".jpg"))
-                        _overwrite_frames++;
-                }
-            _ask_overwrite = _overwrite_frames > 0;
-        } else {
-            _ask_overwrite = fs::exists(out, ec);
-        }
+        const int there = existing_output(o);
+        _overwrite_frames = o.kind == OutputKind::Frames ? there : 0;
+        _ask_overwrite = there > 0;
         if (_ask_overwrite) return;
     }
     _playing = false;
@@ -2479,38 +2070,20 @@ void RenderSession::start_export(bool no_builtin, bool confirmed) {
     // A preview frame still in flight is not one of the export's.
     _frames.abandon();
     _fallback_tried = no_builtin;
-    int W = std::max(16, o.width), H = std::max(16, o.height);
-    const bool mp4 = o.kind == OutputKind::Video && o.codec != Codec::Gif;
-    if (mp4) { W += W & 1; H += H & 1; }
     _job.photo = photo;
     _job.frames = frame_count();
     _job.path = o.path;
-    if (mp4) {
-        std::error_code ec;
-        const fs::path parent = fs::u8path(o.path).parent_path();
-        if (!parent.empty()) fs::create_directories(parent, ec);
-        const Encoder e = pick_encoder();
+    Encoder e;
+    if (output_is_mp4(o)) {
+        e = pick_encoder();
         if (e.kind == Encoder::None) {
             _status = msg::no_encoder.get();
             _status_err = true;
             return;
         }
         _job.builtin = e.kind == Encoder::BuiltIn;
-        const bool sphere = !_project.keys.empty() &&
-                            _project.lens_at(0).projection == Projection::Equirect;
-        _job.sink = open_pipe_sink(encoder_argv(e, W, H, o.fps, o.codec, o.quality, sphere,
-                                                o.path), W, H);
-    } else if (o.kind == OutputKind::Video) {
-        _job.sink = open_gif_sink(o.path, W, H, o.fps, _job.frames, o.quality);
-    } else {
-        std::string path = o.path;
-        if (o.kind == OutputKind::Frames) {
-            // A folder: the frames are numbered inside it.
-            path = (fs::u8path(o.path) /
-                    (o.format == ImageFormat::Jpeg ? "frame_%05d.jpg" : "frame_%05d.png")).string();
-        }
-        _job.sink = open_image_sink(path, W, H, o.format, o.jpeg_quality);
     }
+    _job.sink = open_output_sink(_project, e, _job.frames);
     _job.state = Job::Preparing;
     _job.started = now_s();
     if (!no_builtin) _job_clock.start(progress_now());
@@ -2537,8 +2110,8 @@ void RenderSession::cancel_export() {
 void RenderSession::poll_export() {
     Job& j = _job;
     const Output& o = _project.output;
-    int W = std::max(16, o.width), H = std::max(16, o.height);
-    if (o.kind == OutputKind::Video && o.codec != Codec::Gif) { W += W & 1; H += H & 1; }
+    int W = 0, H = 0;
+    output_size(o, W, H);
     if (j.state == Job::Preparing) {
         // Effects that rewrite splats need them read first.
         bool ready = true;

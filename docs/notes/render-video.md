@@ -13,6 +13,8 @@ FlightFit        a move flown by hand -> keys
 FrameRenderer    one frame: every model drawn by its own renderer, composited
 FrameSink        where frames go: image files, a GIF, or an encoder process
 GifWriter        animated GIF: a palette per frame, ordered dither, LZW
+ShotFrames       a moment of the project -> what FrameRenderer draws
+RenderOutput     frame count, size, encoder choice and the sink of an export
 RenderSession    the mode: viewport interaction, preview, playback, export
 RenderPanel.cpp, RenderTimeline.cpp    its panel and its timeline
 ```
