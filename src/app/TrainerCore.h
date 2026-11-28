@@ -234,6 +234,9 @@ public:
     // For run.json: the front end's <dataset>/logs/train_*.log, and its version.
     std::string run_log;
     std::string app_version;
+    // Where region masks are kept between runs with the same cameras, seed points and
+    // region (cached_region_masks); "" computes them every run.
+    std::string roi_mask_cache;
 
     // Filled by load_dataset().
     ParsedDataset ds;

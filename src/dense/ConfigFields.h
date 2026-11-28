@@ -33,6 +33,7 @@
     X(remove_outliers, remove_outliers) X(outlier_neighbors, outlier_neighbors) \
     X(outlier_stddev, outlier_stddev) X(image_cache_bytes, image_cache_bytes) \
     X(cpu_workers, cpu_workers) X(resume, resume) X(rebuild, rebuild) X(keep_cache, keep_cache) \
+    X(temp_dir, temp_dir) \
     X(device, device) X(image_gamut, image_gamut) X(image_exposure, image_exposure) \
     X(image_is_linear, image_is_linear)
 

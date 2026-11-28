@@ -157,6 +157,15 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
                                             double* masked_share = nullptr,
                                             const Region* region = nullptr, const Sim3& to_region = {});
 
+// write_region_masks, or the masks an earlier call kept under `cache_root` for the same cameras,
+// points, labels, region and existing masks, copied to `dir`; `*reused` says which. The last few
+// sets are kept. "" computes every time, and a cache that cannot be used only costs the reuse.
+std::vector<std::string> cached_region_masks(const ParsedDataset& ds, const double* xyz, int64_t n,
+                                             const uint8_t* point_inside, const std::string& dir,
+                                             bool flip_existing, const std::string& cache_root,
+                                             double* masked_share = nullptr, const Region* region = nullptr,
+                                             const Sim3& to_region = {}, bool* reused = nullptr);
+
 // A distinct colour per part for displays, 0..1 RGB, stable across runs.
 void part_color(int part, float rgb[3]);
 

@@ -18,13 +18,16 @@ using Cell = std::array<int64_t,3>;
 
 Cell cell(const Surface& p) { return {p.cell[0],p.cell[1],p.cell[2]}; }
 
-bool less(const Surface& a, const Surface& b) {
-    if (cell(a) != cell(b)) return cell(a) < cell(b);
-    return std::tie(a.point[0],a.point[1],a.point[2],a.normal[0],a.normal[1],a.normal[2],a.radius,
-                    a.color[0],a.color[1],a.color[2],a.support,a.id) <
-           std::tie(b.point[0],b.point[1],b.point[2],b.normal[0],b.normal[1],b.normal[2],b.radius,
-                    b.color[0],b.color[1],b.color[2],b.support,b.id);
-}
+// A type rather than a function, so the sort inlines it instead of calling through a pointer.
+struct CellOrder {
+    bool operator()(const Surface& a, const Surface& b) const {
+        if (cell(a) != cell(b)) return cell(a) < cell(b);
+        return std::tie(a.point[0],a.point[1],a.point[2],a.normal[0],a.normal[1],a.normal[2],a.radius,
+                        a.color[0],a.color[1],a.color[2],a.support,a.id) <
+               std::tie(b.point[0],b.point[1],b.point[2],b.normal[0],b.normal[1],b.normal[2],b.radius,
+                        b.color[0],b.color[1],b.color[2],b.support,b.id);
+    }
+};
 
 bool compatible(const Surface& a, const Surface& b, double voxel) {
     double distance = 0, na = 0, nb = 0, dot = 0, da = 0, db = 0;
@@ -139,11 +142,12 @@ uint64_t root(DiskTable<Cluster>& states, uint64_t index, const std::function<vo
 
 FusionStatistics fuse_surfaces(const fs::path& source, const fs::path& destination, const fs::path& work,
     double voxel, uint64_t budget, unsigned requested_workers, const std::function<void()>& check,
-    const std::function<void(uint64_t,uint64_t)>& progress) {
+    const std::function<void(uint64_t,uint64_t)>& progress, bool consume_source) {
     if (!(voxel > 0) || !std::isfinite(voxel)) throw std::runtime_error("invalid dense fusion cell size");
-    const auto keyed = work / "fusion-keyed.bin", ordered = work / "fusion-ordered.bin";
+    const auto ordered = work / "fusion-ordered.bin";
     const uint64_t partition_records = std::max<uint64_t>(1,budget / (8 * sizeof(Cluster)));
-    uint64_t count = 0;
+    const unsigned hardware = std::max(1u,spirula::hardware_threads());
+    const SortOptions sorting{requested_workers ? std::min(requested_workers,hardware) : hardware, 64};
     // Steps in order with rough shares of the time, reported as permille of the whole.
     enum Step { Key, SortSurfaces, Split, Local, Gather, Neighbours, SortEdges, Merge, kSteps };
     static constexpr uint32_t kWeight[kSteps] = {5, 15, 5, 20, 5, 30, 10, 10};
@@ -160,43 +164,46 @@ FusionStatistics fuse_surfaces(const fs::path& source, const fs::path& destinati
         progress(permille, 1000);
     };
     std::error_code size_error;
-    const uint64_t source_records = fs::file_size(source,size_error) / sizeof(Surface);
-    const uint64_t tick = std::max<uint64_t>(1, source_records / 200);
-    {
-        BufferedInputFile input(source,std::ios::binary, disk_io_buffer_bytes(budget));
-        BufferedOutputFile output(keyed,std::ios::binary | std::ios::trunc, disk_io_buffer_bytes(budget));
-        if (!input || !output) throw std::runtime_error("cannot open dense fusion surfaces");
-        Surface p;
-        while (read_disk_record(input,p)) {
-            if (check) check();
-            if (!p.support || !std::isfinite(p.radius) || p.radius < 0) throw std::runtime_error("invalid dense surface support or radius");
-            for (int c = 0; c < 3; ++c) {
-                const double k = std::floor(p.point[c] / voxel);
-                if (!std::isfinite(k) || k <= (double)INT64_MIN || k >= (double)INT64_MAX ||
-                    !std::isfinite(p.normal[c]) || !std::isfinite(p.color[c]))
-                    throw std::runtime_error("dense fusion cannot represent this surface");
-                p.cell[c] = (int64_t)k;
-            }
-            write_disk_record(output,p); ++count;
-            if (count % tick == 0) report(Key,count,source_records);
+    const uint64_t count = fs::file_size(source,size_error) / sizeof(Surface);
+    // Cells are assigned as the sort reads each run, on its threads, so the surfaces are not copied to be keyed first.
+    auto assign_cell = [voxel](Surface& p) {
+        if (!p.support || !std::isfinite(p.radius) || p.radius < 0) throw std::runtime_error("invalid dense surface support or radius");
+        for (int c = 0; c < 3; ++c) {
+            const double k = std::floor(p.point[c] / voxel);
+            if (!std::isfinite(k) || k <= (double)INT64_MIN || k >= (double)INT64_MAX ||
+                !std::isfinite(p.normal[c]) || !std::isfinite(p.color[c]))
+                throw std::runtime_error("dense fusion cannot represent this surface");
+            p.cell[c] = (int64_t)k;
         }
-        flush_disk_output(output);
-    }
-    external_sort<Surface>(keyed,ordered,budget / 2,less,check,
-        [&](uint64_t done,uint64_t total) { report(SortSurfaces,done,total); });
-    fs::remove(keyed);
+    };
+    report(Key,1,1);
+    // Nothing else of the run is in memory by now, so the sort has the whole budget: runs of a quarter of it.
+    SortOptions surface_sorting = sorting;
+    surface_sorting.consume_source = consume_source;
+    external_sort<Surface>(source,ordered,budget,CellOrder{},check,
+        [&](uint64_t done,uint64_t total) { report(SortSurfaces,done,total); },surface_sorting,assign_cell);
     DiskArray<Partition> partitions(work / "fusion-partitions.bin",budget / 16);
     {
-        BufferedInputFile input(ordered,std::ios::binary, disk_io_buffer_bytes(budget)); Surface p; Cell previous{}; uint64_t index = 0, begin = 0;
-        while (read_disk_record(input,p)) {
+        // A partition ends at the first change of cell at or after its size; only those records are read.
+        std::ifstream input(ordered,std::ios::binary);
+        if (!input && count) throw std::runtime_error("cannot open dense fusion surfaces");
+        for (uint64_t begin = 0; begin < count;) {
             if (check) check();
-            if (index > begin && cell(p) != previous && index - begin >= partition_records) {
-                partitions.push_back({begin,index}); begin = index;
+            uint64_t index = begin + partition_records;
+            if (index < count) {
+                Surface p;
+                input.clear(); input.seekg((std::streamoff)((index - 1) * sizeof(Surface)));
+                if (!read_disk_record(input,p)) throw std::runtime_error("truncated fusion partition");
+                const Cell previous = cell(p);
+                for (; index < count; ++index) {
+                    if (!read_disk_record(input,p)) throw std::runtime_error("truncated fusion partition");
+                    if (cell(p) != previous) break;
+                }
             }
-            previous = cell(p); ++index;
-            if (index % tick == 0) report(Split,index,count);
+            index = std::min(index,count);
+            partitions.push_back({begin,index}); begin = index;
+            report(Split,begin,count);
         }
-        if (index > begin) partitions.push_back({begin,index});
     }
     FusionStatistics statistics; statistics.partitions = partitions.size();
     std::atomic<uint64_t> local_done{0}, neighbour_done{0};
@@ -292,7 +299,7 @@ FusionStatistics fuse_surfaces(const fs::path& source, const fs::path& destinati
     partitions.clear();
     external_sort<Edge>(edges,sorted_edges,budget / 2,[](const auto& a,const auto& b) {
         return std::tie(a.a,a.b) < std::tie(b.a,b.b);
-    },check,[&](uint64_t done,uint64_t total) { report(SortEdges,done,total); }); fs::remove(edges);
+    },check,[&](uint64_t done,uint64_t total) { report(SortEdges,done,total); },sorting); fs::remove(edges);
     {
         DiskTable<Cluster> states(clusters,budget / 2,true);
         BufferedInputFile input(sorted_edges,std::ios::binary, disk_io_buffer_bytes(budget)); Edge edge;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <type_traits>
@@ -14,6 +15,8 @@ namespace detail {
 struct FileBufferStorage {
     std::unique_ptr<char[]> bytes;
     size_t capacity = 0;
+    // The file last opened, so that a failed write can name it.
+    std::filesystem::path path;
 };
 }
 
@@ -56,6 +59,7 @@ public:
             this->rdbuf()->pubsetbuf(this->bytes.get(), (std::streamsize)this->capacity);
 #endif
         Stream::open(path, mode);
+        this->detail::FileBufferStorage::path = std::filesystem::path(path);
 #ifdef _MSVC_STL_VERSION
         if (!already_open && this->is_open() && this->bytes &&
             !this->rdbuf()->pubsetbuf(this->bytes.get(), (std::streamsize)this->capacity))
@@ -67,7 +71,10 @@ public:
         Stream::swap(other);
         this->bytes.swap(other.bytes);
         std::swap(this->capacity, other.capacity);
+        this->detail::FileBufferStorage::path.swap(other.detail::FileBufferStorage::path);
     }
+
+    const std::filesystem::path& path() const { return this->detail::FileBufferStorage::path; }
 };
 
 using BufferedInputFile = BufferedFileStream<std::ifstream>;

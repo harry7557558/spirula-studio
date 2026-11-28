@@ -316,6 +316,15 @@ matches the full model.
    so the seam stays supervised, ANDs any existing mask, and writes the
    result under `<run>/roi_masks/` (`write_region_masks`). On Dataset A a
    third of the pixels drop out.
+   The masks cost a projection per seed point in view per image, so the
+   trainer keeps the last eight sets in the per-user cache
+   (`<cache>/roi-masks/<key>/`, `cached_region_masks`) and copies a set into
+   the run folder when its key matches. The key is a SHA-256 of what
+   `write_region_masks` reads: each frame's pose and camera, every seed point
+   and its label, the region's occupancy grid and frame, the mask polarity
+   and the bytes of any existing mask, with a revision number to raise when
+   the masks themselves change. A set is a folder renamed into place with a
+   manifest of its files' sizes; one that fails that check is written again.
    `region_parity` holds the device test to the host mirror. The region is
    in the dataset's frame and the splats in the training frame
    (`relative_scale * (p - center)`), so `setup_region` moves the compiled

@@ -67,7 +67,7 @@ void GuiApp::poll_dense_progress() {
     if ((!running && !_dense_live) || _workspace.empty()) return;
     if (!_show_preview) {
         if (_dense_model_read.valid() && _dense_model_read.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
-            _dense_model_read.get();
+            (void)_dense_model_read.get();
         return;
     }
     const double now = ImGui::GetTime();
@@ -295,6 +295,16 @@ void GuiApp::draw_dense_advanced() {
         config.image_cache_bytes = (uint64_t)mib << 20; edited = true;
     }
     ui::help_on_hover_disabled(D::image_cache_help);
+    ImGui::SetNextItemWidth(number);
+    if (ui::InputInt(D::cpu_workers, &config.cpu_workers)) {
+        config.cpu_workers = std::clamp(config.cpu_workers, 0, 1024); edited = true;
+    }
+    ui::help_on_hover_disabled(D::cpu_workers_help);
+    ui::Text(D::temp_dir);
+    ui::help_on_hover_disabled(D::temp_dir_help);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    edited |= ui::InputTextRaw("##dense-temp-dir", &config.temp_dir);
+    ui::help_on_hover_disabled(D::temp_dir_help);
     ui::Text(D::checkpoint);
     ui::help_on_hover_disabled(D::checkpoint_help);
     ImGui::SetNextItemWidth(-FLT_MIN);

@@ -78,7 +78,7 @@ public:
         : prefix_(prefix), width_(width), height_(height), count_(count), seed_(seed), budget_(budget) {
         const auto layout = sampling_layout(width,height,count); columns_ = layout.first; rows_ = layout.second;
         output_.open(path("input"),std::ios::binary | std::ios::trunc, disk_io_buffer_bytes(budget_));
-        if (!output_) throw std::runtime_error("cannot write dense sample weights");
+        if (!output_) throw std::runtime_error("cannot open dense sample weights " + quoted_path(path("input")) + ": " + io_error_text());
     }
 
     void add(uint32_t pixel, float confidence) {
@@ -89,7 +89,7 @@ public:
     }
 
     std::filesystem::path selected(const std::function<void()>& check = {}) {
-        output_.flush(); if (!output_) throw std::runtime_error("cannot flush dense sample weights"); output_.close();
+        flush_disk_output(output_); output_.close();
         external_sort<Item>(path("input"),path("cells"),budget_,[](const Item& a,const Item& b) {
             if (a.cell != b.cell) return a.cell < b.cell;
             return std::tie(a.confidence,a.pixel) > std::tie(b.confidence,b.pixel);

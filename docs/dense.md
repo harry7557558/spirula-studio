@@ -515,8 +515,10 @@ Optional statistical outlier filtering reuses the existing exact kd-tree.
 Its centered query coordinates are floats; exported positions remain
 doubles. This optional pass must fit the host cache budget and otherwise
 fails with an actionable error. It does not silently disable filtering.
-`cpu_workers` bounds fingerprinting, view planning, reference refinement,
-and the outlier queries; zero chooses the hardware thread count.
+`temp_dir` is where the large temporary files go (see **Disk** below).
+`cpu_workers` bounds fingerprinting, view planning, turning each pair's
+matches into observations, reference refinement, and the outlier queries;
+zero chooses the hardware thread count.
 `image_cache_bytes=0` uses the smallest of one eighth of RAM, a
 third of currently available RAM and a fifth of the available commit (what the
 operating system will still promise; on Windows a small page file puts it well
@@ -530,13 +532,20 @@ the same byte budget rather than a fixed camera-count cap. Mask projections
 reuse the exact source-pixel indices computed during calibration planning.
 During matching, workers prepare views ahead of the GPU, and a
 separate thread caches each prediction and adds its observations while the
-GPU runs the next pair. Independent references refine on CPU workers with
+GPU runs the next pair. That thread splits a pair into rows and shares them
+with idle CPU workers; rows are appended in order, so the result does not
+depend on the thread count. Independent references refine on the same CPU workers with
 memory-derived concurrency and bounded queues. Completed reference results
 enter the checkpoint in submission order. Large observation groups, sample
 selection, and accepted-point arrays spill to disk. Fusion partitions and
 concurrency follow the host budget and CPU count. Oversized cells spill rather
 than failing at a fixed group limit. Boundary reconciliation uses a bounded
-paged table, and external sorting opens two input runs at a time.
+paged table. External sorts are stable and read and write whole blocks.
+A reference's sorts open two runs at a time, because many run side by side.
+Fusion's sorts run alone, so they sort each run on every CPU worker and merge
+up to 64 runs in one pass; the surface sort takes the whole host budget
+(runs of a quarter of it) and assigns voxel cells as it reads, so the
+surfaces are not copied before they are sorted.
 
 Within a run, RoMa also caches the resized RGB inputs and the two FP32 DINO
 descriptor maps for each working view. Both reference and neighbor views can
@@ -694,6 +703,34 @@ exists before reporting success. An exclusive writer lock,
 `dense/.work/run.lock`, prevents two dense processes from running on the
 same dataset concurrently.
 
+**Disk.** The pair cache, the kept references and the run folder are the
+large files, and together they can be several times the final cloud. They go
+under `dense/.work/cache`, or, with `--temp-dir DIR` (the **Temporary folder**
+setting), under `DIR/spirula-dense-<dataset name>-<id>/cache`: a folder per
+dataset, so one scratch volume serves many. The lock, the settings and the live
+preview stay in the dataset. Changing the folder does not move what an earlier
+run left; move `cache` yourself to keep it.
+
+Before matching, the run estimates what it will hold at its worst from the
+pair plan: cached predictions still to write, the observation tiles of the
+references open together in job order, the refined surfaces, the kept
+references and fusion's sort. The shares of the grid it assumes were measured
+at stride 1 (70% of tested cells become observations, 40% of a reference's
+cells become points), so it is an estimate, not a bound. When it exceeds the
+free space the run says so once (`Disk: work files may need about ... GB`) and
+goes on; `SS_DENSE_PLAN_ONLY` writes the same numbers. The pair cache and the
+kept references only serve a restart, so they are written only while the
+volume has the run's own need to spare. Before fusion the run checks the one
+need it knows exactly, the surfaces file once more for the sort, and stops
+with the amount and the folder if it is not there. Fusion removes the surfaces
+file once it is sorted into runs, so its peak is about twice that file.
+
+A write that fails names the file, the bytes it was writing, how much of the
+file was written, the room left on the volume and the system's reason
+(`No space left on device`). A run that fails after matching started leaves
+its run folder in place and says where and how large; the next run of the
+dataset removes it and resumes from the pair cache and the kept references.
+
 Each run keeps its temporary observation tiles and sorting files in a
 `dense/.work/cache/<settings>/run-<number>` folder and removes it when it finishes;
 a reference's tiles go as soon as it is refined, so the folder holds the
@@ -706,6 +743,22 @@ cannot run, and a crash has the same effect. Each run therefore starts, while
 holding the writer lock, by deleting every leftover `run-<number>` folder and
 any settings folder left empty. Prediction caches, `pairs-v4`, the fingerprint
 ledger and anything not named that way are never touched.
+
+Refinement resumes as well as matching. Each reference's refined points are
+kept in `dense/.work/cache/<settings>/refined-v1-<identity>/` as soon as it
+completes, so a restarted run publishes them again without redoing the work,
+and a pair between two kept references is skipped outright: it is neither
+decoded nor matched, even if its prediction is no longer cached. The folder is
+named by the reconstruction settings, the input files' contents, the pair plan
+and the filter plan. `image_cache_bytes`, `cpu_workers`, `memory_budget_bytes`,
+`device` and the fusion and export settings are not part of the name, so
+changing them still resumes; changing anything else starts refinement again
+and removes the old folder. References still open when the run stopped are
+rebuilt from their cached predictions. The folder is removed after a
+successful run, also with `--keep-cache true`, and `--rebuild true` or
+`--resume false` empties it first. Like predictions, kept references stop
+being written while the disk has less than 4 GB or 5% free. The manifest's
+`resumed_pairs` and `resumed_references` count what a run took from it.
 
 Complete pair predictions are stored under `dense/.work/cache/pairs-v4/`. A
 prediction is renamed into place once written, and resume reads it only when
