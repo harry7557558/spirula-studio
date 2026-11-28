@@ -1211,6 +1211,15 @@ available. No candidate JPEG directory or per-track remux is needed.
 Its software motion pass reads each frame's Y plane and uses the same
 thumbnail reduction as the native path.
 
+Only the frames a sharpness window covers cross the pipe: FFmpeg's `select`
+filter drops the rest before the colour conversion. A fixed rate is arithmetic
+on the frame number. An adaptive plan is a list of windows, too long for a
+command line, so it goes in a filter script file in the temporary folder
+(`-/filter:v`, or `-filter_script:v` before FFmpeg 7.0), removed when the
+decode ends. An FFmpeg that fails before its first picture is started again
+without the script and every frame is read, which the log says: the frames
+kept are the same either way.
+
 Only GUI builds without `SS_BUILD_SAM` retain disk candidates at
 `fps x max(window, range)` (`gui/FrameSelect.h`). That route plans one input
 at a time and records its resampled frame rate and clip offset. Retained
