@@ -441,6 +441,9 @@ void launch_occ_combine(int n, float* occ, const float* occ_static) {
 // Rasterize-and-sample driver kernels
 // ===========================================================================
 
+// The samplers go through the submit budget: a loop over the cameras holds as
+// many points as the device has room for, and one camera's launch over all of
+// them must not outlast a watchdog (docs/notes/gpu-submit-budget.md).
 void launch_sample_occ(
     const float* xyz, int n,
     const float* viewmat, const float* intrin, const float* dist,
@@ -463,9 +466,9 @@ void launch_sample_occ(
     p.band_px = f.band_px;
     p.deep_weight = f.deep_weight;
     p.clean = f.clean;
-    vkk::dispatch_flat("meshing_raster.mesh_sample_occ",
-                       camera_spec(camera_model, distortion), n, 256, &p,
-                       sizeof(p), &p.wgs_per_row);
+    vkk::dispatch_flat_budgeted("meshing_raster.mesh_sample_occ",
+                                camera_spec(camera_model, distortion), n,
+                                256, &p, sizeof(p), &p.wgs_per_row);
 }
 
 void launch_finalize_occ(int n, const float4* acc, const OccFusion& f, float* occ) {
@@ -501,9 +504,9 @@ void launch_sample_color(
     p.n = (uint32_t)n;
     p.W = (uint32_t)W;
     p.H = (uint32_t)H;
-    vkk::dispatch_flat("meshing_raster.mesh_sample_color",
-                       camera_spec(camera_model, distortion), n, 256, &p,
-                       sizeof(p), &p.wgs_per_row);
+    vkk::dispatch_flat_budgeted("meshing_raster.mesh_sample_color",
+                                camera_spec(camera_model, distortion), n,
+                                256, &p, sizeof(p), &p.wgs_per_row);
 }
 
 void launch_finalize_color(int n, const float3* num, const float* den,
@@ -536,9 +539,9 @@ void launch_sample_view_density(
     p.n = (uint32_t)n;
     p.W = (uint32_t)W;
     p.H = (uint32_t)H;
-    vkk::dispatch_flat("meshing_raster.mesh_sample_view_density",
-                       camera_spec(camera_model, distortion), n, 256, &p,
-                       sizeof(p), &p.wgs_per_row);
+    vkk::dispatch_flat_budgeted("meshing_raster.mesh_sample_view_density",
+                                camera_spec(camera_model, distortion), n,
+                                256, &p, sizeof(p), &p.wgs_per_row);
 }
 
 void launch_tri_prep(

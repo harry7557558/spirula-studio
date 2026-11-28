@@ -255,6 +255,19 @@ void fill_holes(Mesh& mesh, float ratio, int max_edges, bool verbose,
                 const std::vector<char>* was_boundary = nullptr);
 
 // ---------------------------------------------------------------------------
+// Bisection on the cameras' field (OccupancyEvaluator.cpp)
+// ---------------------------------------------------------------------------
+
+// Bisection steps one loop over the cameras serves. Step k samples the 2^k
+// points an edge's first k turns can lead to, so three cost 7 points an edge
+// and save two renders of every camera; a fourth would add 8 to save one.
+constexpr int kBisectionStepsPerLoop = 3;
+// The 2^step points `step` turns into the bracket (lo, hi) can reach, ordered
+// by the turns as bits, first turn highest: set where the bracket's lower end
+// moved up. out[(1 << step) * 3].
+void bisection_points(const float* lo, const float* hi, int step, float* out);
+
+// ---------------------------------------------------------------------------
 // Local repair (MeshQuality.cpp) and the last cut (MeshRepair.cpp)
 // ---------------------------------------------------------------------------
 
