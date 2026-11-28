@@ -36,9 +36,11 @@ struct PreviewInput {
     app::Pano360Options pano_orient;   // ... and how the run turns it
     std::string mask_dir;              // masks that came with the photos
     bool mask_flipped = false;         // ... painting what to remove (PrepJob::flip_found_masks)
-    float kept_fps = 0.0f;             // the rate a video is extracted at; 0 every frame
+    float kept_fps = 0.0f;             // the rate a video is extracted at; 0 every frame, < 0 none
     bool clip_locked = false;          // the run has read the clip
     std::string lut;                   // the LUT its frames go through, for Details
+    bool tracking = false;             // the run follows the camera through it
+    int file_lenses = -1;              // lenses the file calibrates; -1 not read yet
 };
 
 class SourcePreview {

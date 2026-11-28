@@ -3,6 +3,8 @@
 #include "data/ImageDiscovery.h"
 #include "app/gui/DatasetPrep.h"
 
+#include "app/TrackLive.h"
+
 #include "app/CubeLut.h"
 #include "app/LidarDataset.h"
 #include "app/gui/DatasetRecord.h"
@@ -523,8 +525,10 @@ class ScanProgress {
 public:
     using Clock = std::chrono::steady_clock;
 
-    ScanProgress(RunProgress* prog, int64_t frames)
-        : _prog(prog), _total(frames), _last(Clock::now()) {}
+    // `what` is the pass's line: "{0} of {1} frames of {2}".
+    ScanProgress(RunProgress* prog, int64_t frames,
+                 const spirula::i18n::Msg& what = lmsg::scanning_motion)
+        : _prog(prog), _what(&what), _total(frames), _last(Clock::now()) {}
 
     // The step has to be RUNNING or the panel draws no bar at all: nothing has
     // entered Frames yet when a group is being measured. The same line goes to
@@ -552,17 +556,24 @@ public:
 
     void finish(int64_t frames) { _base += frames; }
 
+    // Another video of the same bar is being read now.
+    void rename(std::string name) {
+        if (name == _name) return;
+        _name = std::move(name);
+        _last = Clock::time_point();
+    }
+
 private:
     float share(int64_t at) const {
         return _total > 0 ? (float)std::min(1.0, (double)at / (double)_total)
                           : -1.0f;
     }
     std::string line(int64_t at) const {
-        return fmt(lmsg::scanning_motion,
-                   {(long long)at, (long long)_total, _name});
+        return fmt(*_what, {(long long)at, (long long)_total, _name});
     }
 
     RunProgress* _prog;
+    const spirula::i18n::Msg* _what;
     int64_t _total = 0, _base = 0;
     std::string _name;
     Clock::time_point _last;
@@ -598,12 +609,14 @@ public:
         : _prog(prog), _stage(stage), _noun(&noun), _tally(&tally),
           _base(tally.done), _start(Clock::now()), _last(_start) {}
 
-    void update(int64_t in_segment, bool force = false) {
+    // `at`, when given, is where the bar stands in this segment, which a
+    // planned video's count of frames written is not (WritePace).
+    void update(int64_t in_segment, bool force = false, int64_t at = -1) {
         const auto now = Clock::now();
         _tally->done = std::max(_tally->done, _base + in_segment);
         const int64_t done = _tally->done;
         const int64_t total = _tally->total;
-        _prog->count(_stage, done, total);
+        _prog->count(_stage, std::min(total, at >= 0 ? _base + at : done), total);
         const double since =
             std::chrono::duration<double>(now - _last).count();
         if (!force && (done == _reported || since < 2.0)) return;
@@ -646,6 +659,52 @@ private:
     Clock::time_point _start, _last;
 };
 
+// How far a planned video's writing is, as a share of its time. It reads every
+// frame and writes those the plan keeps, bunched where the camera moved, so
+// it costs reads plus writes, at a ratio fitted as it goes.
+class WritePace {
+public:
+    using Clock = std::chrono::steady_clock;
+
+    WritePace(double reads, double writes) : _reads(reads), _writes(writes), _last(Clock::now()) {}
+
+    double share(int64_t read, int64_t written) {
+        // A count that starts over is the next pass over the clip.
+        if (read < _read) _read_base += (double)_read;
+        if (written < _written) _written_base += (double)_written;
+        const double dr = std::max<int64_t>(0, read - _read), dw = std::max<int64_t>(0, written - _written);
+        _read = read;
+        _written = written;
+        const auto now = Clock::now();
+        if (dr + dw > 0) {
+            const double dt = std::chrono::duration<double>(now - _last).count();
+            _last = now;
+            // Fit dt = a * dr + b * dw over recent stretches.
+            for (double* s : {&_rr, &_rw, &_ww, &_rt, &_wt}) *s *= kFade;
+            _rr += dr * dr, _rw += dr * dw, _ww += dw * dw, _rt += dr * dt, _wt += dw * dt;
+            const double det = _rr * _ww - _rw * _rw;
+            // Reads and writes moving in step say nothing of their ratio.
+            if (det > 0.05 * _rr * _ww) {
+                const double a = (_rt * _ww - _wt * _rw) / det, b = (_wt * _rr - _rt * _rw) / det;
+                if (a > 0 && b > 0) _ratio = std::min(1e4, b / a);
+            }
+        }
+        const double cost = _reads + _ratio * _writes;
+        const double at = cost > 0 ? ((_read_base + (double)read) + _ratio * (_written_base + (double)written)) / cost : 0;
+        _shown = std::max(_shown, std::min(1.0, at));
+        return _shown;
+    }
+
+private:
+    static constexpr double kFade = 0.97;   // per report: about the last hundred
+    double _reads, _writes;
+    double _ratio = 10.0;                   // a write costs this many reads, until fitted
+    double _rr = 0, _rw = 0, _ww = 0, _rt = 0, _wt = 0;
+    int64_t _read = 0, _written = 0;
+    double _read_base = 0, _written_base = 0, _shown = 0;
+    Clock::time_point _last;
+};
+
 // One frame is written every this many source frames, from the kept frame rate
 // this input asked for and what the container says it holds.
 int frame_skip(float fps, double src_fps) {
@@ -658,6 +717,20 @@ int64_t clip_length(const PrepInput& in, double src_fps, int64_t src_frames) {
     if (!in.clipped()) return src_frames;
     return app::clip_frames(in.clip_start, in.clip_end, src_fps).length(src_frames);
 }
+
+#ifdef SS_BUILD_SAM
+// How many images one kept instant of a video becomes: a view each of a 360
+// plan, a lens each of a rig, one of a single camera.
+int images_per_instant(const PrepJob& job, const PrepInput& in, int tracks) {
+    if (in.pano360.valid()) {
+        const size_t views = app::pano360_views(in.pano360, job.pano).size();
+        if (views > 0) return (int)views;
+    }
+    if (in.active_lens >= 0) return 1;
+    if (in.packed_lenses > 0) return in.packed_lenses;
+    return std::max(tracks, 1);
+}
+#endif
 
 // What a video is expected to yield, for the step's bar. The extraction loop
 // stops on the real end of stream either way.
@@ -1673,6 +1746,16 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
         // covers the whole step from the first frame rather than restarting on
         // each input (StageTally).
         std::vector<int64_t> planned(job.inputs.size(), 0);
+        // `planned` is this block's: the hook goes when the block does.
+        struct Unhook {
+            std::function<void(size_t, int64_t)>& f;
+            ~Unhook() { f = nullptr; }
+        } unhook{_replan};
+        _replan = [&](size_t row, int64_t images) {
+            if (row >= planned.size() || images <= 0) return;
+            _frames_tally.replan(planned[row], images);
+            planned[row] = images;
+        };
         for (size_t i = 0; i < job.inputs.size(); i++) {
             const PrepInput& in = job.inputs[i];
             Prepared& p = per[i];
@@ -1732,10 +1815,42 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
                 job.inputs[i + 1].is_video && spirula::hardware_threads() >= 2 &&
                 separate_frame_dirs(per[i].images, per[i + 1].images)) {
                 std::mutex progress_mu;
-                int64_t written[2] = {};
+                int64_t written[2] = {}, standing[2] = {};
                 StageTally wave_tally = _frames_tally;
                 RateLimitedProgress progress(_prog, Stage::Frames, lmsg::noun_frames_written,
                                              wave_tally);
+                // Tracked, both clips are read through before a frame of
+                // either is written: that pass is the bar until both are done.
+                int64_t scanned[2] = {}, clip_frames = 0;
+                bool read[2] = {true, true};
+                for (size_t k = 0; k < 2 && job.track_camera; ++k) {
+                    const PrepInput& vin = job.inputs[i + k];
+                    FrameSourceInfo source;
+                    std::string ignored;
+                    if (every_frame(job, vin) || !_plans[i + k].empty() ||
+                        !probe_frame_source(job, vin, source, _cancel, ignored))
+                        continue;
+                    read[k] = false;
+                    clip_frames += clip_length(vin, source.fps > 1.0 ? source.fps : 30.0, source.frames);
+                }
+                bool reading = !read[0] || !read[1];
+                // Both read under one decoder lock: the second waits for the
+                // first to start, so they go in the order they are listed.
+                std::condition_variable first_cv;
+                bool first_started = read[0] || read[1];
+                ScanProgress wave_scan(_prog, clip_frames, lmsg::tracking_camera);
+                if (reading) wave_scan.begin(leaf_name(job.inputs[read[0] ? i + 1 : i].path));
+                const std::string writing = job.force_external_decode
+                                                ? lmsg::stage_extract_ffmpeg.get()
+                                                : lmsg::stage_extract_gpu.get();
+                // Under progress_mu: clip `k` has been read through.
+                auto clip_read = [&](size_t k) {
+                    read[k] = true;
+                    if (!reading || !read[0] || !read[1]) return;
+                    reading = false;
+                    enter(Stage::Frames, writing);
+                    progress.update(written[0] + written[1], false, standing[0] + standing[1]);
+                };
                 struct VideoResult {
                     PrepResult output;
                     std::string error;
@@ -1753,14 +1868,49 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
                             child._split_later = _split_later;
                             child._frame_threads = (int)spirula::hardware_threads() / 2;
                             child._frames_tally.plan(planned[row]);
-                            child._frame_progress = [&, k](int64_t count) {
+                            // The wave's bar and the step's own, which waits.
+                            child._replan = [&, k](size_t r, int64_t images) {
+                                std::lock_guard<std::mutex> lock(progress_mu);
+                                if (r >= planned.size() || images <= 0) return;
+                                wave_tally.replan(planned[r], images);
+                                _frames_tally.replan(planned[r], images);
+                                planned[r] = images;
+                                clip_read(k);
+                            };
+                            child._scan_hook = [&, k](int64_t done) {
+                                std::lock_guard<std::mutex> lock(progress_mu);
+                                scanned[k] = done;
+                                if (k == 0 && !first_started) {
+                                    first_started = true;
+                                    first_cv.notify_all();
+                                }
+                                if (!reading) return;
+                                wave_scan.rename(leaf_name(job.inputs[row].path));
+                                wave_scan.update(scanned[0] + scanned[1], 0);
+                            };
+                            child._frame_progress = [&, k](int64_t count, int64_t bar) {
                                 std::lock_guard<std::mutex> lock(progress_mu);
                                 written[k] = count;
-                                progress.update(written[0] + written[1]);
+                                standing[k] = bar;
+                                if (!reading)
+                                    progress.update(written[0] + written[1], false, standing[0] + standing[1]);
                             };
+                            if (k == 1) {
+                                std::unique_lock<std::mutex> lock(progress_mu);
+                                first_cv.wait(lock, [&] { return first_started; });
+                            }
                             VideoResult result;
                             result.ok = child.extract_video(job, job.inputs[row],
                                 per[row].images, result.output, result.error);
+                            {
+                                // One that kept its frames never read its clip.
+                                std::lock_guard<std::mutex> lock(progress_mu);
+                                clip_read(k);
+                                if (k == 0) {
+                                    first_started = true;
+                                    first_cv.notify_all();
+                                }
+                            }
                             result.streamed = child._streamed[row];
                             return result;
                         });
@@ -2087,6 +2237,11 @@ static bool lockstep_extraction(const PrepJob& job, const PrepInput& in, bool st
     return streaming && job.sync_tracks;
 }
 
+std::string track_file(const std::string& workspace, const std::string& subdir) {
+    return (fs::path(workspace) / "tracks" / ((subdir.empty() ? "images" : subdir) + ".track"))
+        .string();
+}
+
 PrepCapture video_capture(const PrepJob& job, const PrepInput& in, bool source_indices) {
     const double fps = source_indices ? 0.0 : (double)input_fps(job, in) * candidate_group(job, in);
     PrepCapture c{in.subdir, in.path, fps, lockstep_extraction(job, in, source_indices)};
@@ -2159,10 +2314,17 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
                                           : app::FrameDecoder::Auto;
     fx.ffmpeg_exe = job.ffmpeg_exe;
     fx.skip = frame_skip(input_fps(job, in), src_fps);
-    fx.keep = window > 1 ? std::min(window, fx.skip) : 0;
     fx.max_frames = job.max_frames;
     fx.sync_tracks = job.sync_tracks;
-    fx.adaptive = job.adaptive_fps && !every;
+    fx.slam = job.track_camera && !every;
+    // Tracked, the rate spaces nothing: it is what an untracked stretch falls
+    // back to, and the sharpness window is its own.
+    fx.keep = window > 1 ? (fx.slam ? window : std::min(window, fx.skip)) : 0;
+    fx.slam_overlap = job.track_overlap;
+    fx.slam_fallback = fx.skip;
+    fx.track_lenses = in.packed_lenses;
+    fx.track_file = track_file(job.workspace, in.subdir);
+    fx.adaptive = job.adaptive_fps && !every && !fx.slam;
     fx.adaptive_range = job.adaptive_range;
     const app::PickRule rule = pick_rule(job);
     fx.blur_reject = every ? 0.0f : rule.max_blur;
@@ -2191,7 +2353,7 @@ bool DatasetPrep::plan_group(const PrepJob& job, size_t at, std::string& error) 
     (void)job; (void)at; (void)error;
     return true;
 #else
-    if (!job.adaptive_fps || _plans.size() != job.inputs.size()) return true;
+    if (!job.adaptive_fps || job.track_camera || _plans.size() != job.inputs.size()) return true;
     if (_planned[at] || every_frame(job, job.inputs[at])) return true;
     const size_t g = fps_group(job.inputs, at);
     std::vector<size_t> rows;
@@ -2264,6 +2426,13 @@ bool DatasetPrep::plan_group(const PrepJob& job, size_t at, std::string& error) 
         }
         _plans[rows[k]] = plans[k];
         _planned[rows[k]] = true;
+        if (_replan) {
+            FrameSourceInfo source;
+            std::string ignored;
+            const PrepInput& in = job.inputs[rows[k]];
+            if (probe_frame_source(job, in, source, _cancel, ignored))
+                _replan(rows[k], (int64_t)plans[k].size() * images_per_instant(job, in, source.tracks));
+        }
         _prog->scan_kept(rows[k], spacing_bars(plans[k], measured[k].frames),
                          (int64_t)plans[k].size());
         sinks.planned = nullptr;
@@ -2302,26 +2471,54 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
     sinks.cancel = &_cancel;
     RateLimitedProgress progress(_prog, Stage::Frames, lmsg::noun_frames_written,
                                  _frames_tally);
+    // A plan bunches its frames where the camera moved: the bar goes by time
+    // (WritePace), not by frames written, or a minute standing still stalls it.
+    int64_t plan_images = 0;
+    std::unique_ptr<WritePace> pace;
+    const int64_t clip = clip_length(in, source.fps > 1.0 ? source.fps : 30.0, source.frames);
+    const int passes = fx.views.empty() && !fx.sync_tracks && kept_track(in) < 0 &&
+                               in.packed_lenses < 2 ? std::max(1, source.tracks) : 1;
     sinks.progress = [&](int64_t written, int64_t decoded) {
-        (void)decoded;
-        if (_frame_progress) _frame_progress(written);
-        else progress.update(written);
+        int64_t at = -1;
+        if (plan_images > 0 && clip > 0) {
+            if (!pace) pace = std::make_unique<WritePace>((double)clip * passes, (double)plan_images);
+            at = (int64_t)std::llround((double)plan_images * pace->share(decoded, written));
+        }
+        if (_frame_progress) _frame_progress(written, at >= 0 ? at : written);
+        else progress.update(written, false, at);
     };
-    // Only where this run is going to measure for itself: a plan handed in was
-    // made by plan_group, which reported its own pass.
+    // Only where this run reads the clip before writing from it (to measure
+    // motion, or to follow the camera): a plan handed in reported its own pass.
     ScanProgress scan(_prog, clip_length(in, source.fps > 1.0 ? source.fps : 30.0,
-                                         source.frames));
-    if (fx.adaptive && fx.plan.empty()) {
+                                         source.frames),
+                      fx.slam ? lmsg::tracking_camera : lmsg::scanning_motion);
+    const bool reads_first = (fx.adaptive || fx.slam) && fx.plan.empty();
+    if (reads_first && _scan_hook) {
+        sinks.scanning = [&](int64_t done, int64_t) { _scan_hook(done); };
+    } else if (reads_first) {
         scan.begin(leaf_name(in.path));
         sinks.scanning = [&](int64_t done, int64_t total) {
             scan.update(done, total);
         };
     }
+    std::shared_ptr<app::TrackLiveSet::Pass> pass;
+    if (fx.slam && fx.plan.empty() && _films.tracks) {
+        pass = _films.tracks->begin(leaf_name(in.path), (int)row);
+        sinks.tracking = &pass->live;
+    }
     sinks.measured = [this, row](int64_t at, int64_t of, float c) {
         _prog->scan_step(row, at, of, c);
     };
-    sinks.planned = [this, row](const std::vector<int64_t>& plan, int64_t frames) {
+    const int per_instant = images_per_instant(job, in, kept_track(in) >= 0 ? 1 : source.tracks);
+    const std::string writing = job.force_external_decode ? lmsg::stage_extract_ffmpeg.get()
+                                                          : lmsg::stage_extract_gpu.get();
+    sinks.planned = [this, row, per_instant, reads_first, writing, &plan_images](
+                        const std::vector<int64_t>& plan, int64_t frames) {
+        plan_images = (int64_t)plan.size() * per_instant;
         _prog->scan_kept(row, spacing_bars(plan, frames), (int64_t)plan.size());
+        if (_replan) _replan(row, (int64_t)plan.size() * per_instant);
+        // The pass over the clip filled the bar once; the frames fill it again.
+        if (reads_first && !_scan_hook) enter(Stage::Frames, writing);
     };
     // One track of ordinary video is the case a frame left out has a file of
     // its own to be looked at: a rig or a sphere is several pictures a frame.

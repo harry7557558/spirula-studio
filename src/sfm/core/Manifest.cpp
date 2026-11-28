@@ -234,7 +234,9 @@ Manifest manifest_read(const std::string& path) {
             ManifestCapture mc;
             if (const JsonValue* v = c.find("prefix")) mc.prefix = str_of(*v, path, "prefix");
             if (const JsonValue* v = c.find("telemetry")) mc.telemetry = str_of(*v, path, "telemetry");
-            if (mc.telemetry.empty()) bad(path, "captures: each entry names its telemetry file");
+            if (const JsonValue* v = c.find("track")) mc.track = str_of(*v, path, "track");
+            if (mc.telemetry.empty() && mc.track.empty())
+                bad(path, "captures: each entry names its telemetry file or its track");
             if (const JsonValue* v = c.find("fps")) {
                 if (v->type != JsonValue::Type::Number || v->num < 0) bad(path, "fps: expected a number");
                 mc.fps = v->num;
@@ -386,7 +388,8 @@ std::string manifest_write(const Manifest& m, bool json) {
             JsonValue e;
             e.type = JsonValue::Type::Object;
             e.obj.emplace_back("prefix", text(c.prefix));
-            e.obj.emplace_back("telemetry", text(c.telemetry));
+            if (!c.telemetry.empty()) e.obj.emplace_back("telemetry", text(c.telemetry));
+            if (!c.track.empty()) e.obj.emplace_back("track", text(c.track));
             if (c.fps > 0) e.obj.emplace_back("fps", number(c.fps));
             if (c.time_offset != 0) e.obj.emplace_back("time_offset", number(c.time_offset));
             if (!c.imu) e.obj.emplace_back("imu", boolean(false));
@@ -466,7 +469,8 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
     }
     for (const ManifestCapture& c : m.captures)
         cfg.telemetry_inputs.push_back(
-            {c.prefix, resolve(c.telemetry, base), c.fps, c.time_offset, c.imu, c.gps});
+            {c.prefix, c.telemetry.empty() ? std::string() : resolve(c.telemetry, base), c.fps,
+             c.time_offset, c.imu, c.gps, c.track.empty() ? std::string() : resolve(c.track, base)});
     for (const ManifestExif& x : m.exif) {
         if (!x.gps) cfg.exif_gps_off.push_back(x.prefix);
         if (!x.attitude) cfg.exif_attitude_off.push_back(x.prefix);

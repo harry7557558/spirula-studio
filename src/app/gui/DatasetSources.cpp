@@ -438,6 +438,9 @@ std::string clip_clock(double s) {
 
 // The rate box's text, with the unit; "0 fps" is every frame. A row following
 // the one above shows the caret the lens column uses for the same idea.
+// The rate column beside each video, wide enough for "12.5 fps" and "N/A fps".
+constexpr float kFpsFieldW = 84.0f;
+
 std::string fps_label(float fps) {
     char b[32];
     std::snprintf(b, sizeof b, "%g fps", (double)std::max(fps, 0.0f));
@@ -520,9 +523,18 @@ void GuiApp::draw_dataset_source() {
             // settings below, so a list of clips reads as the one decision it
             // usually is.
             ImGui::SameLine();
-            if (s.is_video) {
+            if (s.is_video && _sfm_job.prep.track_camera) {
+                // Tracked, no rate is read. The one typed stays, for when it is off.
+                std::string na = dmsg::fps_na.get();
+                ImGui::BeginDisabled(true);
+                ImGui::SetNextItemWidth(px(kFpsFieldW));
+                ui::InputTextRaw("##fps", &na);
+                ImGui::EndDisabled();
+                ui::help_on_hover_disabled(dmsg::fps_na_help);
+                ImGui::SameLine();
+            } else if (s.is_video) {
                 ImGui::BeginDisabled(dataset_locked(Stage::Frames));
-                ImGui::SetNextItemWidth(px(84.0f));
+                ImGui::SetNextItemWidth(px(kFpsFieldW));
                 // The first video's box IS the dataset's rate -- that is what a
                 // preset carries and what every item of a batch starts from --
                 // so its own `fps` stays 0 and the rest follow it.

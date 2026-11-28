@@ -69,6 +69,7 @@ struct Telemetry {
     double video_fps = 0;        // first video track; 0 unknown
     double video_unix_start = 0; // 0 unknown
     double frame_readout = 0;    // rolling-shutter readout, seconds; 0 unknown
+    double lens_focal = 0;       // px on a video track, where the carrier states it; 0 unknown
 
     // Sensor frames are the camera's own and differ per maker; `notes` says
     // what is known. GoPro axes are already permuted by ORIN into the frame
@@ -87,6 +88,10 @@ struct Telemetry {
     std::vector<TelemetryGps> gps;
     size_t gps_zero = 0;   // samples at 0, 0 -- a receiver with no fix -- dropped on read
     std::vector<TelemetryExposure> exposure;  // not sensor data: empty() ignores it
+    // When each video frame was taken, where the carrier stamps frames on the
+    // sensors' clock: an Insta360's runs 0.14 ms a second off its frame count.
+    // Empty: frame i is at i / video_fps (telemetry_frame_time).
+    std::vector<double> frame_times;
     std::vector<std::string> notes;
 
     bool empty() const {
@@ -94,6 +99,14 @@ struct Telemetry {
                orientation.empty() && gps.empty();
     }
 };
+
+// Frame `index` in the samples' seconds: the carrier's stamp where it wrote
+// one, the frame rate otherwise and past the last stamp.
+inline double telemetry_frame_time(const std::vector<double>& stamps, double fps, int64_t index) {
+    if (stamps.empty() || index < 0) return (double)index / fps;
+    if ((size_t)index < stamps.size()) return stamps[(size_t)index];
+    return stamps.back() + (double)(index - (int64_t)stamps.size() + 1) / fps;
+}
 
 // False with `error` set when the file cannot be opened or is not a container
 // this reads. A container carrying no telemetry is not an error: `carrier`
@@ -122,19 +135,37 @@ struct VideoLogProfile {
 };
 VideoLogProfile video_log_profile(const std::string& path);
 
-// A lens's factory calibration (Avata 360 StreamMeta.5): theta_d = theta (1 +
-// k1 theta^2 + ... + k5 theta^10), p1 p2 as THIN_PRISM_FISHEYE's, pixel i
-// centred at i. Measured: docs/notes/imu-gps-for-sfm.md §2.3.
+// A factory calibration's projection: DJI's theta polynomial with k1..k5, or
+// an Insta360 offset string's unified sphere with a 13-term distortion block.
+// sfm/core/LensCalibration.h evaluates both; imu-gps-for-sfm.md §2.1, §2.3.
+enum class LensForm { ThetaPoly, Mei };
+
 struct LensCalibration {
     int track = -1;        // the video track, i.e. the camN folder
-    std::string lens;      // "master" | "slave"
+    std::string lens;      // "master" | "slave", or the offset string's generation
     int width = 0, height = 0;
+    LensForm form = LensForm::ThetaPoly;
     double fx = 0, fy = 0, cx = 0, cy = 0;
     double k[5] = {0, 0, 0, 0, 0};
     double p1 = 0, p2 = 0;
+    double xi = 0;
+    double mei[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    bool mirror = false;   // the picture is flipped left to right about cx
+    // Half the field the maker reads the picture to, radians; 0 unknown.
+    double fov_limit = 0;
+    // The lens on its body, when the file states it: x_rig = R x_cam + t, R
+    // row-major, t in metres. The rig frame is the first lens's.
+    bool has_pose = false;
+    double rig_from_cam[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    double rig_from_cam_t[3] = {0, 0, 0};
 };
 std::vector<LensCalibration> djmd_lenses(const uint8_t* sample, size_t n);
-// From the first djmd sample that holds a calibration; empty when none does.
+// One Insta360 offset string's lenses, in its own calibration frame (both
+// lenses side by side, `width` the whole of it) and lens order; empty for a
+// string that is not one or a generation that states no lens model.
+std::vector<LensCalibration> insta360_lenses(const std::string& offset);
+// From the first djmd sample that holds a calibration, or an Insta360
+// trailer's newest offset string scaled to the tracks; empty when neither.
 std::vector<LensCalibration> video_lenses(const std::string& path);
 std::vector<LensCalibration> video_lenses(const uint8_t* data, size_t size);
 

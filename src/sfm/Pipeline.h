@@ -25,6 +25,7 @@
 #include "sfm/map/Mapper.h"
 #include "sfm/map/SensorPriors.h"
 #include "sfm/map/MetricGauge.h"
+#include "sfm/map/TrackPriors.h"
 
 #include <atomic>
 #include <cstdint>
@@ -90,6 +91,19 @@ std::unique_ptr<TelemetryPriors> makeSensorPriors(const SfmConfig& cfg,
                                                   const SensorCaptures& sensors,
                                                   const MatchesDatabase& db,
                                                   const std::vector<uint32_t>& cam_ids);
+
+// Every camera track the config names (sfm/slam/Trajectory.h); a file that
+// cannot be read is warned about and left out.
+std::vector<TrackFile> loadTracks(const SfmConfig& cfg);
+
+void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tracks,
+                      const std::string& image_dir);
+
+// The tracks over `db`'s images, answering for `base` as well (the IMU and
+// GPS source, or EXIF GPS, or null); null when they cover no image.
+std::unique_ptr<TrackPriors> makeTrackPriors(const std::vector<TrackFile>& tracks,
+                                             const MatchesDatabase& db, PriorSource* base,
+                                             bool verbose);
 
 // What --metric-gps auto reads off a capture to pick a mode.
 struct MetricGpsEvidence {
@@ -162,10 +176,22 @@ struct VerifyCalibration {
     // Where the images are, for their EXIF GPS when no telemetry covers them.
     std::string image_dir;
     std::unique_ptr<ExifGpsPriors> exif_priors;
-    // The source mapping and GPS pairing use: the telemetry's, else the EXIF's.
+    // The run's camera tracks; null or empty skips them.
+    const std::vector<TrackFile>* tracks = nullptr;
+    std::unique_ptr<TrackPriors> track_priors;
+    // The source GPS pairing uses: the telemetry's, else the EXIF's.
     PriorSource* positionPriors() const {
         if (priors) return priors.get();
         return exif_priors.get();
+    }
+    // The source mapping uses: the tracks over that one, where there are any.
+    PriorSource* mappingPriors() const {
+        if (track_priors) return track_priors.get();
+        return positionPriors();
+    }
+    void makeTracks(const MatchesDatabase& db, bool verbose) {
+        if (tracks && !tracks->empty())
+            track_priors = makeTrackPriors(*tracks, db, positionPriors(), verbose);
     }
 };
 
@@ -199,9 +225,11 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
                     MatchStats& stats, VerifyCalibration* calib = nullptr,
                     const MatchResume* res = nullptr);
 
+// `track`, when given, starts one model per tracked chunk from its poses
+// (Mapper::seedFromPoses) before the mapper looks for more.
 std::vector<Reconstruction> runMapper(Mapper& mapper, const MatchesDatabase& db,
                                       const std::vector<FeatureSet>& feats, SfmConfig& cfg,
-                                      AssembleStats& ast);
+                                      AssembleStats& ast, const TrackPriors* track = nullptr);
 
 // The run's rigs over `db`'s image names (sfm/core/Rig.h), reported when
 // verbose. Throws std::runtime_error on a definition that does not resolve.

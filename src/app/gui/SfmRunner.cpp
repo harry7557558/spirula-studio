@@ -495,6 +495,12 @@ sfm::Manifest SfmRunner::build_manifest(const SfmJob& job, const PrepResult& pre
         c.telemetry = spirula::relative_to_dir(pc.path, ws);
         c.fps = pc.fps;
         c.time_offset = pc.time_offset;
+        // The track tracked extraction left; only frames named by source index fit it.
+        if (job.prep.track_camera && pc.source_indices()) {
+            const std::string track = track_file(ws, pc.subdir);
+            std::error_code ec;
+            if (fs::exists(track, ec)) c.track = spirula::relative_to_dir(track, ws);
+        }
         for (const PrepInput& in : job.prep.inputs)
             if (in.is_video && in.path == pc.path && in.subdir == pc.subdir) {
                 c.imu = in.use_imu;

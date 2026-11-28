@@ -1066,6 +1066,29 @@ Apple Log and Samsung Log require a supplied `.cube`; neither has a built-in
 LUT. Insta360 X6 I-Log can use `insta360-ilog`, selected explicitly rather
 than inferred from BT.709/BT.2020 tags. See docs/notes/log-luts.md.
 
+### Tracking the camera
+
+`--slam` (the GUI: "Track the camera (SLAM)") goes further than spacing by
+motion: it follows the camera through the whole video first and keeps frames
+by **overlap**, one number between 0 and 1 (`--slam-overlap`, 0.8): the share
+of its view each kept frame has in common with the next. A frame is kept once
+the camera has moved `1 - overlap` of the distance to what is near it, or --
+for a lens that does not see the whole sphere -- turned that share of its
+field of view. No
+rate is read; standing still keeps nothing, and a stretch that could not be
+followed falls back to two frames a second.
+
+The pass costs about four times the motion pass and leaves a camera track
+beside the frames (`tracks/<folder>.track`, `--track-file`), which the
+reconstruction starts from: `src/sfm/README.md`, "Camera tracks", and
+`docs/notes/slam-pass.md` for how it works and what it measured. A file's own
+lens calibration and IMU are used where it carries them (Insta360 `.insv`
+and its `.lrv`/`.prx` proxies, DJI `.OSV`, GoPro `.360`, which is followed as
+the sphere it packs); any other video is tracked through a lens the pass works
+out for itself. Where the accelerometer gives no scale, the file's GPS may
+(`docs/notes/slam-pass.md`, "Which cameras"). On the dataset screen the pass
+is drawn as it runs, in the "Camera track" view.
+
 ### Adaptive spacing
 
 `--adaptive` (the GUI: "Adapt the rate to the motion") spaces the kept frames

@@ -257,6 +257,9 @@ struct PrepCapture {
     bool source_indices() const { return fps == 0.0 && time_offset == 0.0; }
 };
 
+// Where a tracked video's camera track is written, under the workspace.
+std::string track_file(const std::string& workspace, const std::string& subdir);
+
 // What the blur rule left out of images/, one path a line after a "# rule"
 // line: "- path" as the frames were made (it has no camera), a bare path when
 // moved aside since. A run that keeps the frames takes both out again.
@@ -308,6 +311,11 @@ struct PrepJob {
     // rate above becomes the average and stays within `adaptive_range` of it.
     bool  adaptive_fps = false;
     float adaptive_range = 4.0f;
+    // Follow the camera through each video first (app/FrameTrack.h): frames
+    // are kept by view overlap, the rates above unread, and the track is left
+    // in <workspace>/tracks/ for the reconstruction to start from.
+    bool  track_camera = false;
+    float track_overlap = 0.8f;
     int   sharp_window = 3;          // keep the sharpest of N (1 = off)
     // Which chosen frames are left out after all (pick_rule below): blurred
     // across more than `blur_px` pixels, or under `similar_bits` different
@@ -465,8 +473,9 @@ inline std::string blur_rule_text(const PrepJob& job) {
 }
 
 // No selection happens at all: no sharpness window, no motion plan.
+// Tracked, the rate is not read: frames are kept by overlap whatever it says.
 inline bool every_frame(const PrepJob& job, const PrepInput& in) {
-    return in.is_video && !(input_fps(job, in) > 0.0f);
+    return in.is_video && !job.track_camera && !(input_fps(job, in) > 0.0f);
 }
 
 // Nothing left for adaptive spacing to decide, which the panel warns about.
@@ -794,6 +803,11 @@ struct StageTally {
     int64_t started = 0;   // `done` when the input now running began
 
     void plan(int64_t estimate) { total += estimate; }
+    // An input's share is known better than it was: a plan's frames counted.
+    void replan(int64_t was, int64_t now) {
+        total += now - was;
+        clamp();
+    }
     void settle(int64_t produced, int64_t estimated) {
         done = std::max(done, started + produced);
         total += produced - estimated;
@@ -924,7 +938,15 @@ private:
     std::vector<bool> _planned;
     StageTally _frames_tally, _masks_tally;
     int _frame_threads = 0;
-    std::function<void(int64_t)> _frame_progress;
+    // (frames written, where the bar stands): the second is ahead of the
+    // first while a planned video reads through a stretch it keeps nothing of.
+    std::function<void(int64_t, int64_t)> _frame_progress;
+    // An input's plan came out at this many images: the step's total, which
+    // was guessed from the frame rate, takes it. Set while frames are made.
+    std::function<void(size_t row, int64_t images)> _replan;
+    // Two videos read side by side share one bar: where each one's pass over
+    // its clip (following the camera, measuring motion) reports instead.
+    std::function<void(int64_t done)> _scan_hook;
     std::vector<std::string> _left_out;   // kSkippedListFile, as this run sorts
     std::vector<std::string> _unbuilt;    // ... and its "- " lines
     std::vector<bool> _streamed;          // ruled on by streaming extraction as it went

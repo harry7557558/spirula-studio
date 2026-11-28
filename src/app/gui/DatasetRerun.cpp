@@ -346,6 +346,7 @@ std::string plan_key_label(const std::string& key) {
         {"decoder", &dmsg::use_ffmpeg}, {"adaptive_fps", &dmsg::adaptive_fps},
         {"own_motion_budget", &dmsg::adaptive_fps},
         {"adaptive_range", &dmsg::adaptive_range},
+        {"track_camera", &dmsg::track_camera}, {"track_overlap", &dmsg::track_overlap},
         {"sharp_window", &dmsg::sharpness_window}, {"sync_tracks", &dmsg::sync_lenses},
         {"skip_blurry", &dmsg::skip_blurry}, {"blur_px", &dmsg::blur_px},
         {"blur_neighbour", &dmsg::blur_neighbour},

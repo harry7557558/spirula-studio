@@ -243,6 +243,11 @@ map/         Mapper, Bundle, CorrespondenceGraph, Merge, Profile,
                Partition (view-graph normalized cut)
                Atoms (atoms reconstructed concurrently, one context per worker)
                Bottomup (the merge tree, and the schedule around it)
+               TrackPriors (a camera track as a PriorSource), PoseChain
+                 (a seeded path relaxed onto the loops it closes)
+slam/        the camera tracker extraction runs before choosing frames:
+               Klt, LocalBundle, Tracker, InertialAlign, LensSearch,
+               Trajectory (its output, and the file) -- docs/notes/slam-pass.md
 shaders/     common/ (Real, df, dmath, linalg, camera, loss), ba/, sift/, match/
 tests/       one executable per file
 ```
@@ -1026,6 +1031,92 @@ adjacent pairs' own two-view geometry, or the video's IMU. `SS_SFM_SEQ_DUMP=1`
 prints one line per registration attempt (near and whole-pool inliers, and
 the rival's) to read such a spot from the log.
 
+## Camera tracks
+
+A track is what following the camera through a video left behind
+(`spirula sam extract --slam`, "Track the camera (SLAM)" in Spirula Studio;
+`docs/notes/slam-pass.md`): a pose for every frame it could follow, in
+**chunks**, each a stretch tracked without a break in a frame of its own --
+metres with +Z up where the video carries an accelerometer. It reaches a run
+as `--track FILE` (covering every image) or per video in the manifest:
+
+```yaml
+captures:
+  - prefix: clip1
+    telemetry: /captures/clip1.insv   # optional beside a track
+    track: tracks/clip1.track
+```
+
+Frame stems carry the source frame index, as for telemetry, which is how an
+image finds its pose. With a track (`map/TrackPriors.h`, a `PriorSource` over
+the one the telemetry or EXIF GPS already gave):
+
+- **Pairs** (`--track-pairs`, on): each frame against the next six of its
+  video (across a break in the track too), and against frames of other
+  passes the track puts within sight of it, drift allowed for. The
+  appearance shortlist still runs; it is what joins other videos and
+  photographs.
+- **Verification** (`--track-verify`, on): every pair inside a chunk has a
+  relative rotation, so the fixed-rotation estimate of `--sensor-verify`
+  covers all of them rather than those a few seconds apart; and a pair whose
+  matches put the second camera more than 25 degrees off the direction the
+  track has it in, where the track is sure of the direction, is dropped. On a
+  seven-minute night walk this removed 8,391 of 19,997 checked pairs, with
+  genuine pairs agreeing to 0.1-3 degrees. Matches that did not move between
+  two cameras the track has well apart are removed too -- a look-alike seen
+  from the same spot a floor away, or the operator -- and the pair with them
+  when too few others are left.
+- **Mapping** (`--track-seed`, on): each chunk of eight frames or more is
+  placed at its tracked poses (`Mapper::seedFromPoses`), triangulated and
+  refined from four times the reprojection tolerance down, and its loops
+  closed (`map/PoseChain.h`); the models then go through the ordinary
+  assembly, which merges chunks and registers what no track covers.
+  Consecutive frames stay tied by the step the track saw through every later
+  solve, frames 8, 64 and 512 apart by the turn and the displacement between
+  them, and every frame's up to gravity's; an image so tied is not dropped
+  for seeing too few points. The long ties are what keep a floor from
+  turning against the next at a stairwell.
+
+`seedFromPoses` takes any poses, in path order: an earlier model's would do
+as well as a track's.
+
+Only a **firm** chunk is built on (`TrackPriors::firm`): followed through the
+file's own lens calibration and put in metres by its accelerometer (or, where
+that gives no scale, its GPS). Any
+other is **advisory** -- a lens the tracker had to find or assume, or a path
+no accelerometer could scale: it proposes pairs, a searched lens starts the
+folder's camera where no setting covers it, and that is all. Nothing is
+verified against it, seeded from it or tied to it. A camera-only path's unit
+wanders two- or threefold in minutes, and a hand-held phone clip that pans
+tracks in a dozen or more chunks: seeded, each became a model of its own
+that would not merge (18 models where the mapper alone builds one), and
+even its vetoes alone cost that clip 36 frames the mapper otherwise places.
+
+What the seeded models leave uncovered -- other folders, photographs,
+advisory videos -- is grown into from them as the mapper grows any model,
+largest first, before anything else is seeded.
+
+Firm chunks of one place -- two walks through the same building -- are
+**joined** before the assembly: a vote in metres over the points both
+triangulated lays one beside the other (`map/LevelVote.h`; a heading and a
+shift, judged against the best placement a floor or a corridor away), and the
+joined poses are seeded as one path whose loops close across the walks. The
+ordinary merge wants shared images to agree to a pixel under one similarity,
+which two models of a whole building never do.
+
+That vote is in metres, so a seeded model has to stay at its track's size.
+While poses are seeded each rig member starts where those poses have its
+lens and is refined in every solve, the baseline in the tight ones only: a
+baseline held half-converged is a ruler and rescaled one model 13 %, and one
+refined in a loose solve was lost. The
+sensor source's kept-frame accelerometer factors are dropped where a firm
+chunk covers them, and the ties are stated at the scale at which they pull
+the model neither way (`docs/notes/slam-pass.md`, "Staying in metres").
+
+A model firm chunks cover is written in **their** metres
+(`PriorSource::measuredFrame`); the sensor gauge still levels and places it,
+and only a GPS scale outranks the track's (`gauge.txt` then says `scale track`).
+
 ### Retriangulation
 
 Global refinement rounds after the first start by completing tracks and
@@ -1264,6 +1355,7 @@ PASS/FAIL and returns 0/1 — the same convention as `src/backend/tests/`.
 | `sfm_block_scale_test` | the block scale statistic on synthetic tracks: a hover, a loop, a stalled receiver, a rig, two fronts, the seam-jump mask over a model-space discontinuity, the noise gate | no |
 | `sfm_gps_scale_test` | the block scale check during growth (`--gps-scale-band`) on a corridor with a hover and a loop, true scale and with its GPS tail stretched | yes |
 | `sfm_prior_test` | pose priors in bundle adjustment: Jacobians against central differences, device against host, a gauge recovered from priors alone (`--no-gpu` keeps to the host) | yes |
+| `sfm_slam_test` | the camera tracker's parts on synthetic data: feature tracking, the window bundle and its focal, the lens search, the track file and frame plan, the Insta360 lens string; a drifted loop closed with look-alike ties refused; two models of one building laid on each other with the floor above as the rival; a track as a prior source, firm and advisory; the accelerometer alignment of a track that leans, one whose unit grows twentyfold and one that took a lift; GPS scaling a track the accelerometer cannot, and refusing a receiver that never moves | no |
 | `sfm_sensor_prior_test` | the fixed-rotation two-view and PnP estimators on scenes with equipment and outliers; the telemetry source's calibration, rotations and factors on the synthetic walk | no |
 
 `sfm_ransac_test --bench` measures 3,000 shuffled correspondences per pair for

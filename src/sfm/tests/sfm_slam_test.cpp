@@ -1,0 +1,857 @@
+// The camera tracker's parts (src/sfm/slam/) and what the mapper does with a
+// track (map/PoseChain.h, map/TrackPriors.h), each on synthetic data: feature
+// tracking on a shifted texture, the window bundle and its focal, the lens
+// search, the track file and frame plan, the Insta360 lens string, and a
+// drifted loop closed with a look-alike tie refused. No GPU, no video.
+//
+//   sfm_slam_test [--verbose]
+//
+// Prints FAIL lines and returns the count.
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "sfm/core/LensCalibration.h"
+#include "sfm/core/Pose.h"
+#include "sfm/core/SensorTimeline.h"
+#include "sfm/map/LevelVote.h"
+#include "sfm/map/PoseChain.h"
+#include "sfm/map/TrackPriors.h"
+#include "sfm/slam/InertialAlign.h"
+#include "sfm/slam/Klt.h"
+#include "sfm/slam/LensSearch.h"
+#include "sfm/slam/LocalBundle.h"
+#include "sfm/slam/Trajectory.h"
+#include "sfm/tests/SyntheticTelemetry.h"
+#include "sfm/tests/TestMain.h"
+
+using namespace sfm;
+using namespace sfm::slam;
+
+static int fails = 0;
+static bool verbose = false;
+static void check(bool ok, const std::string& what) {
+    if (!ok) {
+        std::printf("  FAIL: %s\n", what.c_str());
+        fails++;
+    } else if (verbose) {
+        std::printf("  ok: %s\n", what.c_str());
+    }
+}
+
+static double angleBetween(const Vec3& a, const Vec3& b) {
+    return std::atan2(a.cross(b).norm(), a.dot(b));
+}
+
+// ---------------------------------------------------------------------------
+// Lucas-Kanade on a smooth random texture moved by a known amount
+// ---------------------------------------------------------------------------
+
+static std::vector<uint8_t> texture(int w, int h, double dx, double dy) {
+    // A sum of sinusoids over a decade and a half of scales, coarse ones the
+    // stronger, as a photograph's are: every pyramid level has something to hold.
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<double> u(0, 1);
+    struct Wave { double kx, ky, ph, a; };
+    std::vector<Wave> waves;
+    for (int i = 0; i < 60; i++) {
+        const double k = 0.02 * std::pow(30.0, u(rng)), dir = 6.28 * u(rng);
+        waves.push_back({k * std::cos(dir), k * std::sin(dir), u(rng) * 6.28, 2.5 / std::sqrt(k)});
+    }
+    std::vector<uint8_t> im((size_t)w * h);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            double v = 128;
+            for (const Wave& k : waves) v += k.a * std::sin(k.kx * (x - dx) + k.ky * (y - dy) + k.ph);
+            im[(size_t)y * w + x] = (uint8_t)std::min(255.0, std::max(0.0, v));
+        }
+    return im;
+}
+
+static void testKlt() {
+    std::printf("klt\n");
+    const int w = 320, h = 240;
+    const double dx = 7.3, dy = -4.6;
+    Pyramid a, b;
+    a.build(texture(w, h, 0, 0).data(), w, h, 4);
+    b.build(texture(w, h, dx, dy).data(), w, h, 4);
+    std::vector<Pt> corners;
+    detectCorners(a, nullptr, {}, 20, 200, corners);
+    check(corners.size() >= 60, "corners found on a textured frame (" + std::to_string(corners.size()) + ")");
+    std::vector<Pt> to = corners;
+    std::vector<uint8_t> ok;
+    trackPoints(a, b, corners, to, ok, KltOptions());
+    // Judged where the corner stays in the frame after the shift.
+    int good = 0, tracked = 0, inside = 0;
+    for (size_t i = 0; i < corners.size(); i++) {
+        const float x = corners[i].x + (float)dx, y = corners[i].y + (float)dy;
+        if (x < 8 || y < 8 || x > w - 9 || y > h - 9) continue;
+        inside++;
+        if (!ok[i]) continue;
+        tracked++;
+        good += std::hypot(to[i].x - x, to[i].y - y) < 0.15 ? 1 : 0;
+    }
+    if (verbose) std::printf("    %d of %d tracked, %d on the shift\n", tracked, inside, good);
+    check(tracked * 10 >= inside * 8, "four in five corners tracked across a 9 px shift");
+    check(good * 100 >= tracked * 95, "tracked corners land within 0.15 px of the shift");
+    // A taken cell yields no second corner.
+    std::vector<Pt> more;
+    detectCorners(a, nullptr, corners, 20, 200, more);
+    bool clash = false;
+    for (const Pt& p : more)
+        for (const Pt& q : corners)
+            clash = clash || ((int)(p.x / 20) == (int)(q.x / 20) && (int)(p.y / 20) == (int)(q.y / 20));
+    check(!clash, "no corner detected in a cell that holds one");
+}
+
+// ---------------------------------------------------------------------------
+// A walk past a cloud of points, seen through a lens
+// ---------------------------------------------------------------------------
+
+struct Scene {
+    std::vector<Vec3> points;
+    std::vector<BundleFrame> frames;
+};
+
+// `reach` scales how far the camera goes: 1 is two metres past points 6 m off.
+static Scene makeScene(int nframes, bool turn_only, unsigned seed, double reach = 1.0) {
+    Scene s;
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<double> u(-1, 1);
+    for (int i = 0; i < 400; i++) s.points.push_back({8 * u(rng), 4 * u(rng), 6 + 5 * u(rng)});
+    for (int k = 0; k < nframes; k++) {
+        const double t = (double)k / (nframes - 1);
+        BundleFrame f;
+        // Looking down +z, panning a little as it goes.
+        f.R = so3Exp(Vec3{0.05 * std::sin(6 * t), (turn_only ? 0.5 * reach : 0.15) * (t - 0.5), 0.03 * t});
+        f.c = turn_only ? Vec3{0, 0, 0}
+                        : Vec3{(2.0 * t - 1.0) * reach, 0.2 * std::sin(5 * t), 0.6 * t * reach};
+        s.frames.push_back(f);
+    }
+    return s;
+}
+
+static void testBundle() {
+    std::printf("local bundle\n");
+    const Scene truth = makeScene(8, false, 3);
+    const Camera cam = Camera::defaultFor(0, 640, 480, 420, CamModel::SimplePinhole);
+    std::vector<BundleObs> obs;
+    std::mt19937 rng(5);
+    std::normal_distribution<double> noise(0, 0.2);
+    for (size_t f = 0; f < truth.frames.size(); f++)
+        for (size_t p = 0; p < truth.points.size(); p++) {
+            const Vec3 d = mul(truth.frames[f].R, truth.points[p] - truth.frames[f].c);
+            if (d.z < 0.5) continue;
+            Vec2 px = cam.project(d);
+            if (px.x < 5 || px.y < 5 || px.x > 634 || px.y > 474) continue;
+            px.x += noise(rng);
+            px.y += noise(rng);
+            BundleObs o;
+            o.frame = (int)f;
+            o.point = (int)p;
+            o.b = cam.bearing(px);
+            o.sigma = (float)(1.0 / cam.focal());
+            o.px = (float)px.x;
+            o.py = (float)px.y;
+            obs.push_back(o);
+        }
+    auto perturbed = [&](Scene& s, double amount, unsigned seed) {
+        std::mt19937 r(seed);
+        std::normal_distribution<double> n(0, amount);
+        s = truth;
+        for (size_t f = 2; f < s.frames.size(); f++) {
+            s.frames[f].R = mul(so3Exp(Vec3{n(r), n(r), n(r)} * 0.3), s.frames[f].R);
+            s.frames[f].c = s.frames[f].c + Vec3{n(r), n(r), n(r)};
+        }
+        for (Vec3& X : s.points) X = X + Vec3{n(r), n(r), n(r)} * 3.0;
+        s.frames[0].fixed = s.frames[1].fixed = true;
+    };
+    Scene s;
+    perturbed(s, 0.03, 9);
+    LocalBundleOptions bo;
+    bo.max_iterations = 15;
+    LocalBundleResult res = solveLocalBundle(s.frames, s.points, obs, {}, bo);
+    double worst_c = 0, med = 0;
+    for (size_t f = 0; f < s.frames.size(); f++)
+        worst_c = std::max(worst_c, (s.frames[f].c - truth.frames[f].c).norm());
+    std::vector<float> e = res.error;
+    std::nth_element(e.begin(), e.begin() + (std::ptrdiff_t)(e.size() / 2), e.end());
+    med = e[e.size() / 2];
+    check(res.ok && res.cost_after < 0.05 * res.cost_before, "the solve cuts the cost twentyfold");
+    check(worst_c < 0.02, "every centre within 2 cm of the truth (" + std::to_string(worst_c) + ")");
+    check(med < 0.5, "median error under half a sigma of a 0.2 px noise (" + std::to_string(med) + ")");
+
+    // A rotation prior that disagrees with a frame pulls it only as far as its sigma allows.
+    perturbed(s, 0.03, 9);
+    BundleRotationPrior pr;
+    pr.i = 2;
+    pr.j = 3;
+    pr.R_ji = mul(truth.frames[3].R, transpose(truth.frames[2].R));
+    pr.sigma = 1e-4;
+    res = solveLocalBundle(s.frames, s.points, obs, {pr}, bo);
+    const Mat3 rel = mul(s.frames[3].R, transpose(s.frames[2].R));
+    check(so3Log(mul(rel, transpose(pr.R_ji))).norm() < 5e-4, "a tight rotation prior is met");
+
+    // Bearings made with a focal 15 % long: the solve finds the factor back.
+    perturbed(s, 0.01, 4);
+    Camera wrong = cam;
+    wrong.fx = wrong.fy = cam.focal() * 1.15;
+    std::vector<BundleObs> wobs = obs;
+    for (BundleObs& o : wobs) {
+        o.b = wrong.bearing({(double)o.px, (double)o.py});
+        o.sigma = (float)(1.0 / wrong.focal());
+    }
+    bo.refine_focal = true;
+    bo.camera = &wrong;
+    bo.max_iterations = 25;
+    res = solveLocalBundle(s.frames, s.points, wobs, {}, bo);
+    check(std::fabs(res.focal_scale * 1.15 - 1.0) < 0.02,
+          "a focal 15 % long is scaled back to within 2 % (" + std::to_string(res.focal_scale) + ")");
+
+    // One pose against the fixed points.
+    BundleFrame one = truth.frames[5];
+    one.R = mul(so3Exp(Vec3{0.01, -0.02, 0.01}), one.R);
+    one.c = one.c + Vec3{0.05, -0.03, 0.04};
+    std::vector<BundleObs> mine;
+    for (const BundleObs& o : obs)
+        if (o.frame == 5) mine.push_back(o);
+    refineFramePose(one, truth.points, mine, mat3Identity(), 0.0);
+    check((one.c - truth.frames[5].c).norm() < 0.01, "a single pose refines onto its points");
+}
+
+// ---------------------------------------------------------------------------
+// Lens search: tracks through a lens the search is not told
+// ---------------------------------------------------------------------------
+
+static bool findLens(const Camera& lens, bool turn_only, LensResult& out) {
+    const Scene s = makeScene(400, turn_only, 21, 4.0);
+    LensSearch search(lens.width, lens.height, 1.5);
+    std::mt19937 rng(8);
+    std::normal_distribution<double> noise(0, 0.15);
+    for (const BundleFrame& f : s.frames) {
+        std::vector<std::pair<int64_t, Pt>> tracks;
+        for (size_t p = 0; p < s.points.size(); p++) {
+            const Vec3 d = mul(f.R, s.points[p] - f.c);
+            if (d.z < 0.2 * d.norm()) continue;
+            const Vec2 px = lens.project(d);
+            if (px.x < 4 || px.y < 4 || px.x > lens.width - 5 || px.y > lens.height - 5) continue;
+            tracks.push_back({(int64_t)p, Pt{(float)(px.x + noise(rng)), (float)(px.y + noise(rng))}});
+        }
+        if (search.push(tracks)) break;
+    }
+    out = search.result();
+    return out.found;
+}
+
+// The angle a lens puts at a tenth and at 45 % of the frame's width from its centre.
+static double lensAngle(const Camera& c, double frac) {
+    return angleBetween(c.bearing({c.cx, c.cy}), c.bearing({c.cx + frac * c.width, c.cy}));
+}
+
+static void testLensSearch() {
+    std::printf("lens search\n");
+    struct Case { const char* name; Camera cam; bool turn; };
+    std::vector<Case> cases;
+    cases.push_back({"a phone's main lens, walking", Camera::defaultFor(0, 640, 360, 470, CamModel::SimplePinhole), false});
+    cases.push_back({"an ultra-wide, walking", Camera::defaultFor(0, 640, 360, 240, CamModel::SimplePinhole), false});
+    cases.push_back({"an ultra-wide, turning on the spot", Camera::defaultFor(0, 640, 360, 240, CamModel::SimplePinhole), true});
+    Camera fish = Camera::defaultFor(0, 640, 480, 250, CamModel::OpenCVFisheye);
+    cases.push_back({"an equidistant fisheye, walking", fish, false});
+    for (const Case& c : cases) {
+        LensResult r;
+        const bool found = findLens(c.cam, c.turn, r);
+        check(found, std::string(c.name) + ": a lens is named");
+        if (!found) continue;
+        // Judged where it matters: the angle the lens gives a pixel near the edge.
+        const double want = lensAngle(c.cam, 0.45), got = lensAngle(r.camera, 0.45);
+        if (verbose)
+            std::printf("    %s: edge angle %.2f deg against %.2f, focal %.1f, error %.2f px, %s\n",
+                        c.name, got * 180 / M_PI, want * 180 / M_PI, r.camera.focal(), r.error_px,
+                        r.rotation ? "rotation" : "reconstruction");
+        check(std::fabs(got / want - 1.0) < 0.08, std::string(c.name) + ": edge angle within 8 %");
+        check(r.rotation == c.turn, std::string(c.name) + ": judged the way it moved");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Track file, pose lookup, frame plan
+// ---------------------------------------------------------------------------
+
+static Trajectory straightTrack(int n, double step, double depth, int stride) {
+    Trajectory tr;
+    tr.fps = 30;
+    tr.lens_from_file = true;
+    tr.lenses.push_back({});
+    TrackedChunk ch;
+    ch.metric = ch.upright = true;
+    ch.scale_sigma = 0.01;
+    for (int i = 0; i < n; i++) {
+        TrackedFrame f;
+        f.index = (int64_t)i * stride;
+        f.t = f.index / 30.0;
+        f.chunk = 0;
+        f.status = FrameStatus::Tracked;
+        f.R = so3Exp(Vec3{0, 0.002 * i, 0});
+        f.c = {step * i, 0, 0};
+        f.depth = (float)depth;
+        f.near_depth = (float)depth;
+        f.path = step * i;
+        f.tracked = 100;
+        tr.frames.push_back(f);
+    }
+    ch.first = 0;
+    ch.last = tr.frames.size() - 1;
+    tr.chunks.push_back(ch);
+    return tr;
+}
+
+static void testTrajectory() {
+    std::printf("track file and plan\n");
+    Trajectory tr = straightTrack(300, 0.05, 3.0, 2);
+    tr.imu_calibrated = true;
+    tr.imu_time_offset = -0.012;
+    tr.rig_from_imu = so3Exp(Vec3{0.1, -0.2, 0.3});
+    const std::string path =
+        (std::filesystem::temp_directory_path() / "sfm_slam_test.track").string();
+    check(writeTrajectory(path, tr), "the track is written");
+    Trajectory back;
+    std::string err;
+    check(readTrajectory(path, back, err), "and read back");
+    std::filesystem::remove(path);
+    bool same = back.frames.size() == tr.frames.size() && back.chunks.size() == 1 &&
+                back.chunks[0].metric && back.imu_calibrated && back.lenses.size() == 1;
+    for (size_t i = 0; same && i < tr.frames.size(); i++)
+        same = back.frames[i].index == tr.frames[i].index &&
+               (back.frames[i].c - tr.frames[i].c).norm() < 1e-6 &&
+               std::fabs(back.frames[i].near_depth - tr.frames[i].near_depth) < 1e-5 &&
+               so3Log(mul(back.frames[i].R, transpose(tr.frames[i].R))).norm() < 1e-6;
+    check(same, "every frame survives the round trip");
+
+    // A frame the tracker skipped sits between its neighbours.
+    TrackedFrame f;
+    check(poseAt(tr, 101, f) && std::fabs(f.c.x - 0.05 * 50.5) < 1e-9, "an odd frame is interpolated");
+    check(!poseAt(tr, 5000, f), "a frame past the track has no pose");
+    check(!poseAt(tr, 600, f) && poseAt(tr, 598, f), "nor one two frames past its last, which has");
+
+    // Things 3.1 m away at overlap 0.8 is a frame every 0.62 m: 13 steps of 5 cm.
+    for (TrackedFrame& fr : tr.frames) fr.near_depth = 3.1f;
+    const std::vector<int64_t> plan = planByOverlap(tr, 0.8, 0.0, 2, 15);
+    bool even = plan.size() > 10;
+    for (size_t i = 2; even && i < plan.size(); i++) even = plan[i] - plan[i - 1] == 26;
+    check(even, "a steady walk is spaced evenly, 0.65 m apart (" + std::to_string(plan.size()) + " frames)");
+    // Standing still keeps nothing more.
+    Trajectory still = straightTrack(300, 0.0, 3.0, 1);
+    tr.full_sphere = still.full_sphere = true;
+    check(planByOverlap(still, 0.8, 0.0, 2, 15).size() == 1, "a camera that stands still keeps one frame");
+    // Turning counts for a lens that does not see everything.
+    still.full_sphere = false;
+    check(planByOverlap(still, 0.8, 1.2, 2, 15).size() > 1, "a rectilinear lens keeps frames as it turns");
+}
+
+// ---------------------------------------------------------------------------
+// Insta360 offset string
+// ---------------------------------------------------------------------------
+
+static void testLensString() {
+    std::printf("lens string\n");
+    // Two lenses, generation 3 (tail 3 << 16 | 4 << 8), in a 2000 x 1000 frame.
+    const std::string v3 =
+        "2_2.0_1600_1601_500_502_0.5_-0.2_90.5_0_0_0_0.2_2.0_-3.0_0.0003_-0.003_2000_1000_113_"
+        "2.0_1590_1591_1498_497_-0.6_-0.3_90.1_-0.0015_0.0_-0.032_0.19_2.0_-3.1_-0.002_-0.002_2000_1000_113_"
+        "197632";
+    const std::vector<LensCalibration> l = insta360_lenses(v3);
+    check(l.size() == 2, "two lenses parsed");
+    if (l.size() != 2) return;
+    check(l[0].form == LensForm::Mei && l[0].xi == 2.0 && l[0].fx == 1600 && l[0].width == 2000,
+          "the unified-sphere fields land where the string has them");
+    check(l[0].mei[0] == 0.2 && l[0].mei[6] == 0.0003 && l[0].mei[5] == -0.003,
+          "Brown's k and p map onto the 13-term block");
+    // Back to back: a half turn, 32 mm apart along the axis.
+    const double* R = l[1].rig_from_cam;
+    const double turn = std::acos(std::max(-1.0, std::min(1.0, (R[0] + R[4] + R[8] - 1) / 2)));
+    check(std::fabs(turn - M_PI) < 0.03, "the second lens faces the other way");
+    check(std::fabs(l[1].rig_from_cam_t[2] + 0.032) < 0.002 && std::fabs(l[1].rig_from_cam_t[0]) < 0.004,
+          "its centre is 32 mm behind the first, along the axis");
+    check(insta360_lenses("2_1_2_3").empty() && insta360_lenses("").empty() &&
+              insta360_lenses("2_nan_3_4_5_197632").empty(),
+          "a string that is not one is refused");
+
+    // One lens of it, scaled to a track, fitted by the fisheye model.
+    LensCalibration one = l[0];
+    one.width = 1000;
+    one.height = 1000;
+    LensFit fit;
+    check(lensParams(one, CamModel::ThinPrismFisheye, fit), "the fisheye model fits the lens");
+    Camera cam;
+    cam.model = CamModel::ThinPrismFisheye;
+    cam.width = cam.height = 1000;
+    unpackColmap(cam, fit.params.data());
+    double worst = 0;
+    for (int i = 0; i < 200; i++) {
+        const double th = fit.theta_max * 0.9 * (i % 20 + 1) / 20.0, ph = 0.31 * i;
+        const Vec3 ray{std::sin(th) * std::cos(ph), std::sin(th) * std::sin(ph), std::cos(th)};
+        Vec2 want;
+        if (!lensProject(one, ray, want)) continue;
+        const Vec2 got = cam.project(ray);
+        worst = std::max(worst, std::hypot(got.x - want.x, got.y - want.y));
+    }
+    check(worst < 1.5, "and agrees with it to 1.5 px inside the fitted field (" + std::to_string(worst) + ")");
+}
+
+// ---------------------------------------------------------------------------
+// A drifted loop, and the look-alike place beside it
+// ---------------------------------------------------------------------------
+
+static void testPoseChain() {
+    std::printf("pose chain\n");
+    // Twice round a 10 m circle, the second lap a metre up the stairs it is not.
+    const int n = 400;
+    std::vector<ChainNode> truth((size_t)n), drifted;
+    for (int k = 0; k < n; k++) {
+        const double a = 4 * M_PI * k / n;
+        truth[(size_t)k].Q = so3Exp(Vec3{0, 0, a});
+        truth[(size_t)k].p = {10 * std::cos(a), 10 * std::sin(a), 0};
+    }
+    // Drift: each step a little long and turned a little, so the lap does not close.
+    drifted = truth;
+    for (int k = 1; k < n; k++) {
+        const Mat3 dQ = mul(transpose(truth[(size_t)k - 1].Q), truth[(size_t)k].Q);
+        const Vec3 step = mul(transpose(truth[(size_t)k - 1].Q), truth[(size_t)k].p - truth[(size_t)k - 1].p);
+        drifted[(size_t)k].Q = mul(mul(drifted[(size_t)k - 1].Q, so3Exp(Vec3{0, 2e-4, 3e-4})), dQ);
+        drifted[(size_t)k].p = drifted[(size_t)k - 1].p + mul(drifted[(size_t)k - 1].Q, step * 1.004 + Vec3{0, 0, 0.004});
+    }
+    const double gap = (drifted[(size_t)n - 1].p - truth[(size_t)n - 1].p).norm();
+    check(gap > 0.5, "the drifted lap ends well off the truth (" + std::to_string(gap) + " m)");
+    // Ties: the second lap's nodes to the first lap's, as the truth relates them.
+    std::vector<ChainTie> ties;
+    for (int k = n / 2 + 5; k < n; k += 3) {
+        const int a = k - n / 2;
+        ChainTie t;
+        t.a = (uint32_t)a;
+        t.b = (uint32_t)k;
+        t.Q_ab = mul(transpose(truth[(size_t)a].Q), truth[(size_t)k].Q);
+        t.step = mul(transpose(truth[(size_t)a].Q), truth[(size_t)k].p - truth[(size_t)a].p);
+        t.sigma_pos = 0.03;
+        ties.push_back(t);
+    }
+    std::vector<ChainNode> relaxed = drifted;
+    ChainStats st = relaxChain(relaxed, ties);
+    check(st.after < 0.05 && st.held * 10 >= st.ties * 9,
+          "the ties are met: " + std::to_string(st.before) + " -> " + std::to_string(st.after) + " m");
+    double worst = 0;
+    for (int k = n / 2; k < n; k++)
+        worst = std::max(worst, (relaxed[(size_t)k].p - relaxed[(size_t)(k - n / 2)].p).norm());
+    check(worst < 0.1, "the second lap lies on the first (" + std::to_string(worst) + " m)");
+
+    // A few ties to a place 3 m off among them lose to the rest.
+    std::vector<ChainTie> mixed = ties;
+    for (size_t i = 0; i < mixed.size(); i += 9) mixed[i].step = mixed[i].step + Vec3{0, 0, 3.0};
+    relaxed = drifted;
+    st = relaxChain(relaxed, mixed);
+    worst = 0;
+    for (int k = n / 2; k < n; k++)
+        worst = std::max(worst, (relaxed[(size_t)k].p - relaxed[(size_t)(k - n / 2)].p).norm());
+    check(worst < 0.3, "a ninth of the ties pointing a floor up do not lift the lap (" +
+                           std::to_string(worst) + " m)");
+
+    // How much drift a tie may claim: more along a long path, little across a
+    // loop already closed.
+    std::vector<double> sig;
+    for (int k = 0; k + 1 < n; k++) sig.push_back(0.03 * (drifted[(size_t)k + 1].p - drifted[(size_t)k].p).norm());
+    const std::vector<double> open =
+        chainDrift(drifted, sig, {}, 0.05, 0.004, {10, 10}, {40, 390});
+    check(open[1] > 3 * open[0], "a long way round allows more drift than a short one");
+    const std::vector<double> closed =
+        chainDrift(drifted, sig, {{12, 388}}, 0.05, 0.004, {10}, {390});
+    check(closed[0] < 0.3 * open[1], "a closed loop between two places takes most of it back");
+    // Height's systematic share follows what was climbed: on a level lap, none.
+    const std::vector<double> level(sig.size(), 0.0);
+    std::vector<double> stairs(sig.size(), 0.0);
+    for (int k = 100; k < 140; k++) stairs[(size_t)k] = 0.2;
+    const double flat = chainDrift(drifted, sig, {}, 0.05, 0.02, {10}, {390}, &level)[0];
+    const double climbed = chainDrift(drifted, sig, {}, 0.05, 0.02, {10}, {390}, &stairs)[0];
+    check(flat < open[1] && climbed > flat, "height drifts less than the plan, and more past stairs");
+}
+
+// ---------------------------------------------------------------------------
+// The track as a prior source
+// ---------------------------------------------------------------------------
+
+static void testLevelVote() {
+    std::printf("level vote\n");
+    std::mt19937 rng(31);
+    std::uniform_real_distribution<double> u(0.0, 1.0);
+    std::normal_distribution<double> nz(0.0, 1.0);
+    const double yaw = 1.0;
+    const Vec3 shift{12, -7, 3};
+    // The second model's own frame, bent 1.5 m over its length as a drifted walk is.
+    auto inSrc = [&](const Vec3& p) {
+        const Vec3 q = p - shift;
+        const double c = std::cos(-yaw), sn = std::sin(-yaw);
+        return Vec3{c * q.x - sn * q.y, sn * q.x + c * q.y, q.z} +
+               Vec3{0, 1.5 * std::sin(p.x / 60.0), 0} + Vec3{nz(rng), nz(rng), nz(rng)} * 0.2;
+    };
+    auto onFloor = [&](double w, double d, int floors) {
+        return Vec3{w * u(rng), d * u(rng), 4.0 * (int)(floors * u(rng))};
+    };
+    typedef std::vector<std::pair<Vec3, Vec3>> Corr;
+    auto junk = [&](Corr& corr, size_t n) {
+        for (size_t k = 0; k < n; k++) corr.push_back({onFloor(60, 40, 3), onFloor(60, 40, 3)});
+    };
+    // A building's three floors, and the look-alike: the same plan a floor up.
+    auto building = [&](size_t right, size_t above) {
+        Corr corr;
+        for (size_t k = 0; k < right; k++) {
+            const Vec3 p = onFloor(60, 40, 3);
+            corr.push_back({p, inSrc(p)});
+        }
+        for (size_t k = 0; k < above; k++) {
+            const Vec3 p = onFloor(60, 40, 3);
+            corr.push_back({p + Vec3{0, 0, 4}, inSrc(p)});
+        }
+        junk(corr, 300);
+        std::shuffle(corr.begin(), corr.end(), rng);
+        return corr;
+    };
+    const LevelAlign a = levelVote(building(3000, 600), 2.0);
+    const double turn = std::atan2(a.T.R[3], a.T.R[0]);
+    if (verbose)
+        std::printf("  building: %zu of %zu agree, rival %zu (%.1f m up), turn %.3f, shift %.2f %.2f %.2f\n",
+                    a.agree, a.points, a.rival, a.rival_off.z, turn, a.T.t.x, a.T.t.y, a.T.t.z);
+    check(a.ok && a.agree > 2700 && std::fabs(turn - yaw) < 0.02 && (a.T.t - shift).norm() < 1.0,
+          "two bent models of one building are laid on each other");
+    check(a.rival > 400 && a.rival < 800 && std::fabs(std::fabs(a.rival_off.z) - 4.0) < 1.0 && a.taken(),
+          "the rival is the floor above, and a fifth of the vote does not stop the join");
+    check(!levelVote(building(1000, 800), 2.0).taken(), "a floor above with nearly as many stops it");
+
+    // Points close together agree with a placement and with its turn by 21 degrees.
+    Corr near_by;
+    for (size_t k = 0; k < 1000; k++) {
+        const Vec3 p{30 + 4 * nz(rng), 20 + 4 * nz(rng), 1.5 * u(rng)};
+        near_by.push_back({p, inSrc(p)});
+    }
+    junk(near_by, 150);
+    const LevelAlign c = levelVote(near_by, 2.0);
+    if (verbose) std::printf("  one room: %zu of %zu agree, rival %zu\n", c.agree, c.points, c.rival);
+    check(c.agree > 800 && c.rival < 200 && c.taken(), "one room's points are not their own rival");
+
+    // Seventy among five hundred that agree on nothing.
+    Corr few;
+    for (size_t k = 0; k < 70; k++) {
+        const Vec3 p = onFloor(60, 40, 1);
+        few.push_back({p, inSrc(p)});
+    }
+    junk(few, 470);
+    const LevelAlign f = levelVote(few, 2.0);
+    if (verbose) std::printf("  a few: %zu of %zu agree, rival %zu\n", f.agree, f.points, f.rival);
+    check(!f.taken(), "a small vote that is a small share joins nothing");
+}
+
+static void testTrackPriors() {
+    std::printf("track priors\n");
+    // Out along x and back again a little to the side, a frame every 0.5 m.
+    Trajectory tr = straightTrack(120, 0.5, 4.0, 10);
+    for (int i = 60; i < 120; i++) {
+        tr.frames[(size_t)i].c = {0.5 * (119 - i), 0.3, 0};
+        tr.frames[(size_t)i].path = 0.5 * i;
+    }
+    std::vector<std::string> names;
+    for (const TrackedFrame& f : tr.frames) {
+        char buf[32];
+        std::snprintf(buf, sizeof buf, "%05lld", (long long)f.index);
+        names.push_back(buf);
+    }
+    names.push_back("photo_a");
+    TrackPriors priors({TrackFile{"", tr}}, names, nullptr);
+    check(priors.trackedImages() == 120 && !priors.tracked(120), "every frame is placed, the photograph is not");
+
+    const std::vector<std::pair<uint32_t, uint32_t>> pairs = priors.pairs();
+    auto has = [&](uint32_t a, uint32_t b) {
+        return std::find(pairs.begin(), pairs.end(), std::make_pair(a, b)) != pairs.end();
+    };
+    check(has(10, 11) && has(10, 16) && !has(10, 30), "neighbours along the path are paired, six deep");
+    check(has(20, 99), "a frame is paired with the one that came back past it");
+    check(!has(5, 60), "and not with one 27 m away");
+
+    RelativePlace place;
+    check(priors.relativePlace(10, 14, place) && std::fabs(place.t.norm() - 2.0) < 1e-6 &&
+              place.sigma < 0.5,
+          "two frames 2 m apart are placed 2 m apart, surely");
+    Mat3 R;
+    double sigma = 0;
+    check(priors.relativeRotation(10, 14, R, sigma) &&
+              so3Log(mul(R, transpose(so3Exp(Vec3{0, 0.008, 0})))).norm() < 1e-9,
+          "and turned as the track turned");
+    check(!priors.relativePlace(10, 120, place), "the photograph has no place");
+
+    // Factors: one step per consecutive pair, in the model's own gauge.
+    std::vector<PosedImage> posed;
+    const Mat3 G = so3Exp(Vec3{0.3, -0.2, 0.5});   // the model's world, turned and doubled
+    for (uint32_t i = 0; i < 120; i++) {
+        PosedImage p;
+        p.image = i;
+        p.pose.R = mul(priors.placed(i).pose.R, transpose(G));
+        const Vec3 c = mul(G, priors.placed(i).c) * 2.0;
+        p.pose.t = mul(p.pose.R, c) * -1.0;
+        posed.push_back(p);
+    }
+    const PosePriors pf = priors.factors(posed);
+    check(priors.lastSteps() == 119, "a step per consecutive pair");
+    // 120 frames: strides of 8 from every fourth frame, of 64 from every 32nd.
+    size_t far_apart = 0, turns_far = 0;
+    for (const PriorCentre& c : pf.centres) far_apart += c.img[1] - c.img[0] > 1 ? 1 : 0;
+    for (const PriorRotation& r : pf.rotations) turns_far += r.j - r.i > 1 ? 1 : 0;
+    check(far_apart == 28 + 2 && turns_far == far_apart,
+          "and frames 8 and 64 apart are tied as well, turn and displacement");
+    double worst = 0, worst_turn = 0;
+    for (const PriorCentre& c : pf.centres)
+        worst = std::max(worst, (mul(c.A[0], cameraCenter(posed[c.img[0]].pose)) +
+                                 mul(c.A[1], cameraCenter(posed[c.img[1]].pose)) - c.b).norm());
+    // Height walks with the root of the path: tighter than the level's share
+    // of it once the two frames are far enough apart, never looser.
+    bool never_looser = true, tighter_far = false;
+    for (const PriorCentre& c : pf.centres) {
+        never_looser = never_looser && c.sigma.z <= c.sigma.x;
+        tighter_far = tighter_far || (c.img[1] - c.img[0] >= 64 && c.sigma.z < c.sigma.x);
+    }
+    check(never_looser && tighter_far, "the far ties are tighter in height than on the level");
+    for (const PriorRotation& r : pf.rotations)
+        worst_turn = std::max(worst_turn, so3Log(mul(transpose(r.R_ji), mul(posed[r.j].pose.R,
+                                                     transpose(posed[r.i].pose.R)))).norm());
+    check(worst < 1e-6 && worst_turn < 1e-9, "each is stated in the model's rotation and scale");
+    // Gravity: every frame's up against the one the model's frames agree on.
+    double worst_up = 0;
+    for (const PriorUp& u : pf.ups)
+        worst_up = std::max(worst_up, (mul(posed[u.i].pose.R, pf.up_w) - u.u).norm());
+    check(pf.ups.size() == 120 && worst_up < 1e-9, "every frame's up is held to the model's");
+    Vec3 own_up;
+    check(pf.level.ok && pf.level.measured && priors.declaredUp(5, own_up) &&
+              (mul(posed[5].pose.R, pf.level.up_w) - own_up).norm() < 1e-9,
+          "and a registration tilted against it would be refused, however many are");
+
+    // A model whose steps wander off their ties' directions (8 degrees or so)
+    // is as long by its steps and shorter by the ties: they must pull neither way.
+    std::vector<PosedImage> rough = posed;
+    std::mt19937 rng(17);
+    std::normal_distribution<double> nz(0.0, 0.1);
+    for (PosedImage& p : rough) {
+        const Vec3 c = cameraCenter(p.pose) + Vec3{nz(rng), nz(rng), nz(rng)};
+        p.pose.t = mul(p.pose.R, c) * -1.0;
+    }
+    const PosePriors rf = priors.factors(rough);
+    auto pull = [&](double k) {
+        double cost = 0;
+        for (const PriorCentre& c : rf.centres) {
+            const Vec3 r = (mul(c.A[0], cameraCenter(rough[c.img[0]].pose)) +
+                            mul(c.A[1], cameraCenter(rough[c.img[1]].pose))) * k - c.b;
+            const double e = std::sqrt(r.x * r.x / (c.sigma.x * c.sigma.x) + r.y * r.y / (c.sigma.y * c.sigma.y) +
+                                       r.z * r.z / (c.sigma.z * c.sigma.z));
+            cost += e <= 1.345 ? e * e : 2 * 1.345 * e - 1.345 * 1.345;
+        }
+        return cost;
+    };
+    if (verbose) std::printf("  tie cost at 0.99, 1, 1.01 of the model: %.1f %.1f %.1f\n", pull(0.99), pull(1.0), pull(1.01));
+    check(pull(1.0) < pull(0.99) && pull(1.0) < pull(1.01), "the ties pull a rough model's size neither way");
+
+    // The same accelerometer read between kept frames says nothing a firm chunk needs.
+    struct Coarse : PriorSource {
+        bool has(uint32_t) const override { return true; }
+        bool relativeRotation(uint32_t, uint32_t, Mat3&, double&) const override { return false; }
+        std::vector<uint32_t> neighbours(uint32_t) const override { return {}; }
+        PosePriors factors(const std::vector<PosedImage>&) override {
+            PosePriors out;
+            PriorCentre triple, fix;
+            triple.n = 3;
+            triple.img[0] = 3, triple.img[1] = 4, triple.img[2] = 5;
+            fix.n = 1;
+            fix.img[0] = 7;
+            out.centres = {triple, fix};
+            return out;
+        }
+    } coarse;
+    auto count = [](const PosePriors& f, int n) {
+        size_t k = 0;
+        for (const PriorCentre& c : f.centres) k += c.n == n ? 1 : 0;
+        return k;
+    };
+    TrackPriors over(std::vector<TrackFile>{TrackFile{"", tr}}, names, &coarse);
+    const PosePriors of = over.factors(posed);
+    check(count(of, 3) == 0 && count(of, 1) == 1, "a firm chunk drops the kept-frame triples and keeps the fix");
+
+    // Through a lens the file did not calibrate the same track only advises.
+    Trajectory loose = tr;
+    loose.lens_from_file = false;
+    TrackPriors advice({TrackFile{"", loose}}, names, nullptr);
+    check(!advice.firm(0) && !advice.holds(0), "a track through a guessed lens holds no image");
+    check(advice.factors(posed).centres.empty(), "and ties no step");
+    Mat3 R_adv;
+    double s_adv = 0;
+    RelativePlace place_adv;
+    check(!advice.relativeRotation(0, 1, R_adv, s_adv) && !advice.relativePlace(0, 1, place_adv),
+          "nor vetoes a pair");
+    check(advice.pairs().size() >= priors.pairs().size(), "but proposes pairs all the same");
+    TrackPriors under(std::vector<TrackFile>{TrackFile{"", loose}}, names, &coarse);
+    check(count(under.factors(posed), 3) == 1, "and leaves the triples to the mapper");
+}
+
+// ---------------------------------------------------------------------------
+// A track in metres with +Z up: the scale and the tilt both wandering
+// ---------------------------------------------------------------------------
+
+// The walk as a camera-only tracker would leave it: in a frame `G` of its own,
+// its unit `growth` times larger by the end, its up leaning four degrees if
+// asked, and blind to a lift ride the scenario takes.
+static Trajectory cameraOnlyTrack(const synth_telemetry::Scenario& sc, const Mat3& G, double fps,
+                                  bool lean, double growth) {
+    Trajectory tr;
+    tr.fps = fps;
+    tr.chunks.push_back({});
+    Vec3 at{0, 0, 0}, last{0, 0, 0};
+    for (int i = 0; i * (1.0 / fps) < sc.duration; i++) {
+        const double t = i / fps, u = t / sc.duration;
+        Mat3 R_wc;
+        Vec3 p;
+        synth_telemetry::poseAt(sc, t, R_wc, p);
+        const Mat3 W = mul(angleAxisToRotation(Vec3{lean ? 0.07 * u : 0.0, 0, 0}), G);
+        // What the camera sees: the cabin, not the shaft.
+        p.z -= synth_telemetry::liftHeight(sc, t);
+        if (i > 0) at = at + mul(W, p - last) * (0.3 * std::pow(growth, u));
+        last = p;
+        TrackedFrame f;
+        f.index = i;
+        f.t = t;
+        f.chunk = 0;
+        f.status = FrameStatus::Tracked;
+        f.R = mul(transpose(R_wc), transpose(W));
+        f.c = at;
+        f.depth = 1.0f;
+        tr.frames.push_back(f);
+    }
+    tr.chunks[0].first = 0;
+    tr.chunks[0].last = tr.frames.size() - 1;
+    return tr;
+}
+
+// The worst two-second step against the truth's, as a share of it.
+static double worstStepScale(const synth_telemetry::Scenario& sc, const Trajectory& tr, double skip_at = -1) {
+    double worst = 0;
+    for (size_t i = 0; i + 48 < tr.frames.size(); i += 48) {
+        if (skip_at >= 0 && std::fabs(tr.frames[i].t - skip_at) < 9.0) continue;
+        Mat3 R;
+        Vec3 p, q;
+        synth_telemetry::poseAt(sc, tr.frames[i].t, R, p);
+        synth_telemetry::poseAt(sc, tr.frames[i + 48].t, R, q);
+        const double step = (tr.frames[i + 48].c - tr.frames[i].c).norm();
+        worst = std::max(worst, std::fabs(step / (q - p).norm() - 1.0));
+    }
+    return worst;
+}
+
+static void testGpsScale() {
+    std::printf("GPS scale\n");
+    const Mat3 R_ci = angleAxisToRotation(Vec3{0.3, -1.2, 0.7});
+    const Mat3 G = angleAxisToRotation(Vec3{1.1, 0.4, -0.9});
+    // An accelerometer whose fit is refused, as a motorcycle's vibration has
+    // it: nothing to scale by but the fixes, 1 Hz and a metre off.
+    InertialAlignOptions refuse;
+    refuse.max_sigma = 1e-6;
+    for (const bool stale : {false, true}) {
+        synth_telemetry::Scenario sc;
+        sc.duration = 150;
+        sc.stale_gps = stale;
+        const Telemetry tel = synth_telemetry::synthesize(sc, R_ci);
+        SensorTimeline tl;
+        std::string err;
+        check(tl.init(tel, telemetry_check(tel), err), "the synthetic IMU is read: " + err);
+        Trajectory tr = cameraOnlyTrack(sc, G, 24, true, 1.5);
+        std::vector<Vec3> points;
+        Mat3 X = R_ci;
+        const InertialAlignResult ar =
+            inertialAlign(tr, 0, tr.frames.size() - 1, 0, points, tl, X, 1.0, 0.0, refuse);
+        if (verbose)
+            std::printf("    %s: metric %d by GPS %d, scale +- %.1f %%, %.1f m off over %.0f m, steps within %.1f %%\n",
+                        stale ? "stuck fixes" : "1 Hz fixes", (int)ar.metric, (int)ar.gps,
+                        100 * ar.scale_sigma, ar.gps_rms, ar.gps_span, 100 * worstStepScale(sc, tr));
+        if (stale) {
+            check(!ar.metric, "a receiver that never moves scales nothing");
+            continue;
+        }
+        check(ar.metric && ar.gps, "a track the accelerometer cannot scale is scaled by the fixes");
+        check(worstStepScale(sc, tr) < 0.05, "every two-second step within 5 % of the truth");
+    }
+}
+
+static void testInertialAlign() {
+    std::printf("inertial alignment\n");
+    const Mat3 R_ci = angleAxisToRotation(Vec3{0.3, -1.2, 0.7});
+    const Mat3 G = angleAxisToRotation(Vec3{1.1, 0.4, -0.9});
+    const double fps = 24;
+    // The walk as a camera-only tracker would leave it: in a frame of its own,
+    // its unit `growth` times larger by the end, its up leaning four degrees,
+    // and blind to a `lift` ride of that many metres part way through.
+    struct Case { double duration; bool lean; double growth; double lift; const char* what; };
+    for (const Case& cs : {Case{150, false, 1.5, 0, "a track that stays level"},
+                           Case{150, true, 1.5, 0, "a track that leans"},
+                           Case{600, true, 20.0, 0, "a track whose unit grows twentyfold"},
+                           Case{150, true, 1.5, 11.4, "a track that took a lift three floors up"}}) {
+        synth_telemetry::Scenario sc;
+        sc.duration = cs.duration;
+        sc.gps = false;
+        sc.lift_at = 70;
+        sc.lift_time = 12;
+        sc.lift_height = cs.lift;
+        const Telemetry tel = synth_telemetry::synthesize(sc, R_ci);
+        SensorTimeline tl;
+        std::string err;
+        check(tl.init(tel, telemetry_check(tel), err), "the synthetic IMU is read: " + err);
+        Trajectory tr = cameraOnlyTrack(sc, G, fps, cs.lean, cs.growth);
+        std::vector<Vec3> points;
+        Mat3 X = R_ci;
+        const InertialAlignResult ar =
+            inertialAlign(tr, 0, tr.frames.size() - 1, 0, points, tl, X, 1.0, 0.0);
+        const std::string what = cs.what;
+        check(ar.metric, what + ": scaled by the accelerometer");
+        // Steps of two seconds against the truth's (the ride itself is the
+        // accelerometer's, not a walked step), and the height against it.
+        const double worst_scale = worstStepScale(sc, tr, cs.lift != 0 ? 76.0 : -1.0);
+        double worst_up = 0, z0 = 0;
+        for (size_t i = 0; i < tr.frames.size(); i++) {
+            Mat3 R;
+            Vec3 p;
+            synth_telemetry::poseAt(sc, tr.frames[i].t, R, p);
+            if (i == 0) z0 = tr.frames[i].c.z - p.z;
+            worst_up = std::max(worst_up, std::fabs(tr.frames[i].c.z - p.z - z0));
+        }
+        if (verbose)
+            std::printf("    %s: steps within %.1f %%, height within %.2f m, tilt found %.2f deg, "
+                        "%d lift(s) of %.2f m\n",
+                        what.c_str(), 100 * worst_scale, worst_up, ar.tilt_max_deg, ar.lifts,
+                        ar.lift_height);
+        check(ar.lifts == (cs.lift != 0 ? 1 : 0), what + ": lift rides counted");
+        // Knots that follow a fast drift are held less: 3 % where it is slow, 8 %.
+        check(worst_scale < (cs.growth > 2 ? 0.08 : 0.03), what + ": every two-second step in scale");
+        check(worst_up < 0.4 * cs.duration / 150, what + ": height within 0.4 m per 140 m walked");
+    }
+}
+
+static int cmdTest(int argc, char** argv) {
+    for (int i = 1; i < argc; i++)
+        if (std::string(argv[i]) == "--verbose") verbose = true;
+    testKlt();
+    testBundle();
+    testLensSearch();
+    testTrajectory();
+    testLensString();
+    testPoseChain();
+    testLevelVote();
+    testTrackPriors();
+    testInertialAlign();
+    testGpsScale();
+    std::printf("%s (%d failure%s)\n", fails ? "FAIL" : "PASS", fails, fails == 1 ? "" : "s");
+    return fails;
+}
+
+int main(int argc, char** argv) { return sfmTestMain(argc, argv, cmdTest); }

@@ -35,8 +35,14 @@ struct SensorCapture {
     double fps = 0;            // frame index in the stem -> seconds
     double time_offset = 0;    // seconds added to every frame time
     double readout = 0;        // rolling-shutter readout, seconds
+    std::vector<double> frame_times;   // the carrier's stamp per frame, or empty
     const SensorTimeline* timeline = nullptr;
     TelemetryCarrier carrier = TelemetryCarrier::None;
+
+    // The middle of frame `idx`'s readout on the timeline's clock.
+    double frameTime(int idx) const {
+        return telemetry_frame_time(frame_times, fps, idx) + 0.5 * readout + time_offset;
+    }
 };
 
 // The point every telemetry GPS position is stated east-north-up about: the
@@ -221,7 +227,7 @@ private:
             const SensorCapture& cap = _caps[(size_t)best];
             SensorFrame f;
             f.image_id = kv.first;
-            f.t = idx / cap.fps + 0.5 * cap.readout + cap.time_offset;
+            f.t = cap.frameTime(idx);
             f.R = im.pose.R;
             f.c = cameraCenter(im.pose);
             f.capture = best;

@@ -185,6 +185,13 @@ PreviewInput GuiApp::source_preview_input() const {
     in.mask_dir = s.mask_dir;
     in.mask_flipped = _use_found_masks && _flip_found_masks;
     in.kept_fps = input_fps(_sources, _sfm_job.prep.video_fps, (size_t)i);
+    // Tracked, the frames are chosen by overlap: no rate predicts their number.
+    if (_sfm_job.prep.track_camera) in.kept_fps = -1.0f;
+    in.tracking = _sfm_job.prep.track_camera;
+    if (s.is_video) {
+        const TelemetryInfo t = _telemetry.get(s.path, true);
+        if (t.done) in.file_lenses = t.lenses;
+    }
     in.clip_locked = dataset_busy();
     if (s.is_video)
         if (const std::string lut = input_lut(_sources, (size_t)i); !lut.empty())
@@ -645,6 +652,8 @@ int GuiApp::preview_for_stage() {
         // has nothing to show and the curves have everything.
         case Stage::Frames:
             if (_sfm.reviewing()) return 7;
+            // The camera being followed is the only thing happening then.
+            if (_track_views.running()) return 8;
             return dataset_steps()->scanning() ? 6 : 0;
         case Stage::Masks:     return 1;
         case Stage::Features:  return 2;
@@ -759,6 +768,7 @@ void GuiApp::reset_dataset_preview(bool sweep) {
     _dense_polled_at = -1.0;
     _dense_refresh_seconds = 0.5;
     _dense_live = false;
+    _track_views.clear();
     _preview_tab = -1;
     _preview_last_stage = -1;
 }
@@ -766,7 +776,8 @@ void GuiApp::reset_dataset_preview(bool sweep) {
 bool GuiApp::preview_has_content() const {
     return _film_frames.has_frames() || _film_masks.has_frames() ||
            _film_features.has_frames() || !_matrix.empty() || _model_attached ||
-           _film_geometry.has_frames() || (_picks.any() && _picks_workspace == _workspace);
+           _film_geometry.has_frames() || (_picks.any() && _picks_workspace == _workspace) ||
+           _track_views.any();
 }
 
 // The frames / match map / model area; it follows the running step until the
@@ -774,13 +785,14 @@ bool GuiApp::preview_has_content() const {
 // column of its own hands its height down instead.
 void GuiApp::draw_dataset_preview(float height) {
     // Null where the view is not a reel: the match map, the model, the motion.
-    FilmReel* reels[8] = {&_film_frames, &_film_masks, &_film_features,
-                          nullptr, nullptr, &_film_geometry, nullptr, nullptr};
-    const bool avail[8] = {_film_frames.has_frames(), _film_masks.has_frames(),
+    FilmReel* reels[9] = {&_film_frames, &_film_masks, &_film_features,
+                          nullptr, nullptr, &_film_geometry, nullptr, nullptr, nullptr};
+    const bool avail[9] = {_film_frames.has_frames(), _film_masks.has_frames(),
                            _film_features.has_frames(), !_matrix.empty(),
                            _model_attached, _film_geometry.has_frames(),
                            !dataset_steps()->scan().empty(),
-                           _picks.any() && _picks_workspace == _workspace};
+                           _picks.any() && _picks_workspace == _workspace,
+                           _track_views.any()};
     bool any_avail = false;
     for (bool v : avail) any_avail = any_avail || v;
     if (!any_avail && _dense_preview_error.empty() && !_dense_live) return;
@@ -810,14 +822,14 @@ void GuiApp::draw_dataset_preview(float height) {
     _was_reviewing = _sfm.reviewing();
     const int implied = preview_for_stage();
     if (dataset_busy() && implied >= 0) _preview_last_stage = implied;
-    const Msg* names[8] = {&dmsg::view_frames, &dmsg::view_masks,
+    const Msg* names[9] = {&dmsg::view_frames, &dmsg::view_masks,
                            &dmsg::view_features, &dmsg::view_matrix,
                            &dmsg::view_model, &dmsg::view_geometry,
-                           &dmsg::view_motion, &dmsg::view_sharpness};
+                           &dmsg::view_motion, &dmsg::view_sharpness, &dmsg::view_track};
     // In the order a run reaches them: the frames are sorted before anything
     // is made from them.
-    const int order[8] = {0, 7, 6, 1, 2, 3, 4, 5};
-    const int tab = draw_view_tabs(names, avail, order, 8, implied, _preview_tab);
+    const int order[9] = {0, 7, 6, 8, 1, 2, 3, 4, 5};
+    const int tab = draw_view_tabs(names, avail, order, 9, implied, _preview_tab);
     if (tab == 3) ui::help_on_hover(dmsg::matrix_help_edit, {dmsg::matrix_help.get()});
     if (tab == 6) ui::help_on_hover(dmsg::frame_spacing_help);
     if (tab == 7) ui::help_on_hover(dmsg::sharpness_view_help);
@@ -852,6 +864,12 @@ void GuiApp::draw_dataset_preview(float height) {
     }
     if (tab == 7) {
         draw_sharpness_view(h - px(8.0f));
+        return;
+    }
+    if (tab == 8) {
+        ImGui::BeginChild("##trackviews", ImVec2(0, h));
+        _track_views.draw(h - px(8.0f));
+        ImGui::EndChild();
         return;
     }
     if (tab == 3) {

@@ -832,6 +832,7 @@ VideoBrowser::Result VideoBrowser::draw(float height, double& clip_start, double
     ui::TextDisabled(pmsg::clip_length, {clock_text(kept), clock_text(f.seconds)});
     if (locked) ui::help_on_hover(pmsg::clip_locked);
 
+    if (kept_fps < 0.0f) return r;
     const long long frames = kept_fps > 0.0f ? (long long)std::llround(kept * kept_fps)
                                              : (long long)std::llround(kept * f.fps);
     const bool single_active = active_lens && *active_lens >= 0;

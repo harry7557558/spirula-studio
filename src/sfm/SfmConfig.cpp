@@ -463,6 +463,16 @@ std::string SfmConfig::finalize(uint32_t cmd) {
             if (t.prefix.empty() && t.path == telemetry) listed = true;
         if (!listed) telemetry_inputs.push_back({"", telemetry, 0, 0});
     }
+    if (!track.empty()) {
+        TelemetryInput* whole = nullptr;
+        for (TelemetryInput& t : telemetry_inputs)
+            if (t.prefix.empty()) whole = &t;
+        if (!whole) {
+            telemetry_inputs.push_back({});
+            whole = &telemetry_inputs.back();
+        }
+        whole->track = track;
+    }
 
     lightglue.device = device;
     loma.device = loma_match.device = device;
@@ -695,6 +705,14 @@ bool signatureOmitsUnset(const char* name) {
     return std::strcmp(name, "image-exposure") == 0;
 }
 
+// The camera-track rows say nothing about a run that has no track.
+bool signatureOmitsTrack(const SfmConfig& cfg, const char* name) {
+    if (std::strncmp(name, "track", 5) != 0) return false;
+    for (const TelemetryInput& t : cfg.telemetry_inputs)
+        if (!t.track.empty()) return std::strcmp(name, "track") == 0;
+    return true;
+}
+
 }  // namespace
 
 std::string stageSignature(const SfmConfig& cfg, uint32_t cmd,
@@ -715,6 +733,7 @@ std::string stageSignature(const SfmConfig& cfg, uint32_t cmd,
     };
 #define SFM_SIG_FIELD(member, name, cmds, tier, group, lo, hi, choices, help)   \
     if (((uint32_t)(cmds) & cmd) && (tier) != Tier::Alias && signatureRelevant(name) && \
+        !signatureOmitsTrack(cfg, name) &&                                              \
         !(signatureOmitsUnset(name) && valueString(cfg.member) == "none"))              \
         out += std::string(name) + "=" + fieldValue(name, valueString(cfg.member)) + "\n";
     SFM_CONFIG_FIELDS(SFM_SIG_FIELD, SFM_SIG_FIELD)
@@ -750,6 +769,12 @@ std::string stageSignature(const SfmConfig& cfg, uint32_t cmd,
                 out += "telemetry " + t.prefix + (t.imu ? "" : " no-imu") + (t.gps ? "" : " no-gps") +
                        "\n";
         for (const std::string& p : cfg.exif_gps_off) out += "exif-gps-off " + p + "\n";
+        // A track proposes pairs and vetoes them; which file is part of the state.
+        for (const TelemetryInput& t : cfg.telemetry_inputs)
+            if (!t.track.empty())
+                out += "track " + t.prefix + " " +
+                       (workspace.empty() ? t.track : spirula::relative_to_dir(t.track, workspace)) +
+                       "\n";
     }
     // A sequence adds its temporal window to the pair list.
     if (cmd & (CMD_MATCH | CMD_MAP))
