@@ -841,6 +841,15 @@ bool wait_completion(int fd) {
     return remaining == 0;
 }
 
+// True once `worker` leads its own group or is exiting. macOS answers ESRCH
+// for an exiting or unreaped child, which still holds its PID and any group
+// it made; a worker cannot exec before setting its group itself.
+bool group_settled(pid_t worker) {
+    if (setpgid(worker, worker) == 0) return true;
+    const pid_t group = getpgid(worker);
+    return group == worker || (group < 0 && errno == ESRCH);
+}
+
 // A guardian outside the work group owns its lifetime. EOF is also delivered
 // on SIGKILL of the caller, unlike a signal handler or atexit cleanup.
 pid_t fork_owned(OwnedChild& child, ExecArgs& exec) {
@@ -908,7 +917,7 @@ pid_t fork_owned(OwnedChild& child, ExecArgs& exec) {
         close(completion[1]);
         close_guardian_fds(keep, max_fd);
         // Establish the group before reporting readiness to cancellation.
-        if (worker > 0 && setpgid(worker, worker) != 0 && getpgid(worker) != worker) {
+        if (worker > 0 && !group_settled(worker)) {
             ::kill(worker, SIGKILL);
             int ignored;
             while (waitpid(worker, &ignored, 0) < 0 && errno == EINTR) {}
