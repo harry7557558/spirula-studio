@@ -274,18 +274,33 @@ FusionStatistics fuse_surfaces(const fs::path& source, const fs::path& destinati
             DiskTable<CellRange> cell_index(cells,worker_budget / 4);
             DiskTable<Cluster> points(clusters,worker_budget / 2);
             BufferedOutputFile output(part_file(work,"edges",index),std::ios::binary | std::ios::trunc, disk_io_buffer_bytes(worker_budget));
+            // Along the sorted index `core.cell + offset` only grows, so each offset keeps a cursor:
+            // every cell before `at` is below its next key, and `range` is the record at `at`.
+            struct Cursor { uint64_t at = 0; CellRange range; };
+            std::array<Cursor,27> cursors; cursors.fill({part.begin,cell_index.get(part.begin)});
+            // Moves a cursor to the first cell not below `key`: doubling steps, then a bisection of the last.
+            auto seek = [&](Cursor& cursor,const Cell& key) {
+                if (cursor.at == cell_count || !(cursor.range.cell < key)) return;
+                uint64_t lo = cursor.at + 1, hi = cell_count;
+                for (uint64_t step = 1; lo < hi; step *= 2) {
+                    const auto probe = std::min(hi - 1,lo + step - 1); const auto value = cell_index.get(probe);
+                    if (value.cell < key) lo = probe + 1; else { hi = probe; cursor.range = value; break; }
+                }
+                while (lo < hi) {
+                    const auto mid = lo + (hi - lo) / 2; const auto value = cell_index.get(mid);
+                    if (value.cell < key) lo = mid + 1; else { hi = mid; cursor.range = value; }
+                }
+                cursor.at = lo;
+            };
             for (auto i = part.begin; i < part.end; ++i) {
                 stopped(); const auto core = cell_index.get(i);
                 for (int x = -1; x <= 1; ++x) for (int y = -1; y <= 1; ++y) for (int z = -1; z <= 1; ++z) {
                     Cell key{core.cell[0] + x,core.cell[1] + y,core.cell[2] + z};
                     if (key < core.cell) continue;
-                    uint64_t lo = i, hi = cell_count;
-                    while (lo < hi) {
-                        const auto mid = lo + (hi - lo) / 2;
-                        if (cell_index.get(mid).cell < key) lo = mid + 1; else hi = mid;
-                    }
-                    if (lo == cell_count) continue;
-                    const auto halo = cell_index.get(lo); if (halo.cell != key) continue;
+                    auto& cursor = cursors[(size_t)(9 * (x + 1) + 3 * (y + 1) + z + 1)];
+                    seek(cursor,key);
+                    if (cursor.at == cell_count || cursor.range.cell != key) continue;
+                    const auto halo = cursor.range;
                     for (auto a = core.begin; a < core.end; ++a) {
                         const auto pa = points.get(a);
                         for (auto b = std::max(halo.begin,a + 1); b < halo.end; ++b) {

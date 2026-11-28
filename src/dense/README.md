@@ -322,6 +322,19 @@ partition's records and its cluster table `2 / workers`: exactly that for a
 cloud that is large against the budget, and more where the first term
 decides, so the added workers page no more than workers already did.
 
+A cell looks only upward for its neighbours: the 14 of its 27 keys that are
+not below its own, because the lower cell of a pair owns it. The cell index
+is sorted and a partition walks it in order, so for each of those offsets
+the key only grows, and the offset keeps a cursor on the first cell that is
+not below its last key. The next key is searched from the cursor, by
+doubling steps and then a bisection of the last step: a read or two when the
+neighbour is a few cells on, and at most about twice a bisection of the
+whole index, which is what a partition's first cell or a new row can cost.
+The cursors find the cells a bisection per key finds, in the same order, so
+the candidate files hold the same bytes. On 13.2M garden surfaces a
+bisection per key cost 50 CPU-seconds of fusion's 62, nearly all of it page
+lookups in the cell-index table; the cursors cost 6.
+
 Partition size cannot reach the cloud: a partition of surfaces ends on a
 cell boundary and a cluster never leaves its cell, each partition writes its
 own file and the files are joined in partition order, and candidate pairs
@@ -450,7 +463,7 @@ file holds the final cloud.
 | `dense_config_test` | Defaults, presets, source-workflow setup, validation. |
 | `dense_pair_selection_test` | Ranking, bounded degree, sequences, explicit/exhaustive modes, cancellation. |
 | `dense_visibility_test` | Occlusion, samples without points, ten times the views not ten times the pairs, wide views needing fewer pairs than narrow ones. |
-| `dense_fusion_test` | Cell and partition boundaries, normals, depth layers, chain bounds; the same records byte for byte at small, spilling and roomy budgets with 1, 2, 4 and all threads; threads that follow the worker count when the budget would hold the cloud in one partition. |
+| `dense_fusion_test` | Cell and partition boundaries, normals, depth layers, chain bounds; the same records byte for byte at small, spilling and roomy budgets with 1, 2, 4 and all threads; threads that follow the worker count when the budget would hold the cloud in one partition; the candidate pairs of scattered cells against a count of every pair, with partitions that start inside rows. |
 | `dense_artifact_test` | Locking, cleanup, named publication, newest default, older layouts, implausible and scratch PLYs, seed resolution. |
 | `dense_resume_test` | Interrupted, damaged and fully kept runs publish the uninterrupted run's PLY and counters byte for byte, at one thread and at eight; so does a run at the default budget and at 1 MiB with 1, 4 and all threads. |
 | `dense_spill_test` | Spill arrays, external merge (the bytes of `std::stable_sort` at any budget, thread count and fan-in), sampler equivalence. |

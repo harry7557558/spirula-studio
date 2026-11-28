@@ -87,6 +87,61 @@ int main() {
             for (const auto& file : fs::directory_iterator(work))
                 require(file.path() == output,"successful fusion retained a sorting, partition or table file");
         }
+        // Candidate pairs against a count of every pair. One surface to a cell makes every cluster a
+        // surface; one normal and radii above the voxel make a pair a candidate within one voxel.
+        std::vector<Surface> scattered;
+        uint64_t state = 0x9e3779b97f4a7c15ull;
+        auto unit = [&] {
+            state = state * 6364136223846793005ull + 1442695040888963407ull;
+            return (double)(state >> 11) / (double)(1ull << 53);
+        };
+        for (int x = -7; x < 7; ++x) for (int y = -7; y < 7; ++y) for (int z = -3; z < 3; ++z) {
+            if (unit() < 0.4) continue;
+            const double px = x + unit(), py = y + unit(), pz = z + unit();
+            scattered.push_back(point(px,py,pz,2));
+        }
+        // Cells with no neighbour, before and after every other in the index.
+        for (const double lone : {-60.5,-40.5,40.5,60.5}) scattered.push_back(point(lone,lone,lone,2));
+        uint64_t pairs = 0;
+        for (size_t a = 0; a < scattered.size(); ++a) {
+            scattered[a].id = a + 1;
+            for (size_t b = 0; b < a; ++b) {
+                double distance = 0;
+                for (int c = 0; c < 3; ++c) distance += std::pow(scattered[a].point[c] - scattered[b].point[c],2);
+                if (distance <= 1) ++pairs;
+            }
+        }
+        require(scattered.size() > 500 && pairs > 500,"the scattered cloud has too few neighbouring cells");
+        // Three surfaces to a cell: the third joins the first and brings it within the second's
+        // radius, which leaves one candidate pair inside the cell.
+        const int layered = 40;
+        for (int i = 0; i < layered; ++i) for (const auto [x,z] : {std::pair{0.2,0.5},std::pair{0.3,0.56},std::pair{0.4,0.54}}) {
+            scattered.push_back(point(100 + 3 * i + x,0.5,z,0.05)); scattered.back().id = scattered.size();
+        }
+        pairs += layered;
+        const auto scattered_source = fixture.root / "scattered.bin";
+        {
+            std::ofstream output(scattered_source,std::ios::binary);
+            for (const auto& p : scattered) write_disk_record(output,p);
+        }
+        baseline.clear();
+        // 4096 bytes cut the cell index every three cells, so partitions start inside rows.
+        for (auto [name,budget,workers] : {std::tuple{"pairs-spilled",uint64_t(4096),1u},
+            std::tuple{"pairs-parallel",uint64_t(64 * 1024),2u},std::tuple{"pairs-serial",roomy,1u},
+            std::tuple{"pairs-all",roomy,0u}}) {
+            const auto work = fixture.root / name; fs::create_directories(work);
+            const auto stats = fuse_surfaces(scattered_source,work / "fused.bin",work,1,budget,workers);
+            require(stats.boundary_candidates == pairs,"fusion missed or repeated a pair of neighbouring cells");
+            const auto result = read(work / "fused.bin");
+            require(stats.surfaces == result.size() && result.size() < scattered.size(),"scattered surfaces did not fuse");
+            uint64_t layers = 0;
+            for (const auto& p : result) if (p.point[0] > 100) ++layers;
+            require(layers == (uint64_t)layered,"a candidate pair inside one cell was missed");
+            if (baseline.empty()) baseline = result;
+            require(result.size() == baseline.size() &&
+                std::memcmp(baseline.data(),result.data(),result.size() * sizeof(Surface)) == 0,
+                "fusion of scattered cells changed with worker count or memory budget");
+        }
         bool cancelled = false;
         const auto cancelled_work = fixture.root / "cancelled"; fs::create_directories(cancelled_work);
         std::atomic<unsigned> checks{0};
