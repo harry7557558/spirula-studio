@@ -66,8 +66,8 @@ bool run_dense_step(const DenseJob& job, const std::string& dataset, const std::
         std::vector<std::string> fields;
         // Each phase counts its own items, so each gets a bar of its own.
         auto stage_label = [&](const std::string& label) {
-            const bool known = label == D::prepare.get() || label == D::match.get() || label == D::refine.get() ||
-                               label == D::fuse.get() || label == D::load_model.get() || label == D::outliers.get() ||
+            const bool known = label == D::prepare.get() || label == D::match.get() || label == D::replay.get() ||
+                               label == D::refine.get() || label == D::fuse.get() || label == D::load_model.get() || label == D::outliers.get() ||
                                label == D::export_cloud.get();
             if (known && label != phase) {
                 if (!phase.empty()) progress.restart(Stage::Dense);
