@@ -1165,10 +1165,11 @@ struct DispatchTiming {
     std::unordered_set<std::string> names;   // node-based: c_str() stays put
 };
 
-DispatchTiming& dispatch_timing() {
-    static DispatchTiming t;
-    return t;
-}
+// Namespace scope, not a local static: built before the Context, so it is
+// still alive when ~Context runs runtime_shutdown.
+DispatchTiming g_dispatch_timing;
+
+DispatchTiming& dispatch_timing() { return g_dispatch_timing; }
 
 }  // namespace
 
