@@ -586,11 +586,12 @@ the saved file lists every key in this form.
 
 ## From the command line
 
-`spirula render <project.json>` renders a saved project the way the mode's
-export does, through the same `frame_spec` (`ShotFrames.cpp`), renderers,
-encoder choice and sinks (`RenderOutput.cpp`): a CLI render and a GUI
-export of one project write the same frames. The options override what the
-file says:
+`spirula render <project.json>` is mainly for projects generated outside
+Spirula, by a script or another tool, in the format above; one saved by the
+mode works too. It renders the way the mode's export does, through the same
+`frame_spec` (`ShotFrames.cpp`), renderers, encoder choice and sinks
+(`RenderOutput.cpp`): a CLI render and a GUI export of one project write the
+same frames. The options override what the file says:
 
 ```
 spirula render shot.json -o out.mp4 [--overwrite]

@@ -1,6 +1,6 @@
-// `spirula render <project.json>`: a camera project saved by Render mode,
-// rendered with no window through the same frames, renderers and sinks as
-// the mode's own export (docs/notes/render-video.md, "From the command line").
+// `spirula render <project.json>`: a camera project, mostly one generated
+// outside Spirula, rendered with no window through the same frames, renderers
+// and sinks as Render mode's export (docs/notes/render-video.md).
 
 #include "app/Tools.h"
 #include "app/gui/SplatViewer.h"
