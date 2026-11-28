@@ -776,7 +776,9 @@ promoted only from a verified compatible namespace; they are never reused as
 source-image predictions.
 
 Observations are buffered within the host budget and appended to reference-view
-tiles. Reference sorting uses stable external merging; RGB prefetch follows
+tiles. A reference sorts each tile in memory when its share of the budget holds
+it, and by stable external merging when it does not; fewer references are
+refined at once on a small budget so that tiles fit. RGB prefetch follows
 decoder concurrency and estimated image bytes. Source mode retains one decoded
 RGB/mask allocation per cached image instead of copying it into a second view.
 Fusion cells, boundary candidates and reconciliation state also have disk-backed

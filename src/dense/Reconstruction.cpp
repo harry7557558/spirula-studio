@@ -136,6 +136,9 @@ struct Reconstruction::Impl {
     BufferedOutputFile two_image_output, observation_output, range_output, error_output;
     unsigned reference_workers = 1;
     uint64_t reference_budget = 1, published_references = 0;
+    // Records appended to each tile (view * tile_rows + row): what sorting a reference's largest tile takes.
+    int tile_rows = 1;
+    std::vector<uint64_t> tile_records;
     std::deque<std::future<ReferenceResult>> references;
     // One row of a pair's matches: `forward` belongs to the anchor view, `reverse` to the target.
     struct RowRecords {
@@ -145,10 +148,12 @@ struct Reconstruction::Impl {
     std::vector<RowRecords> rows;
     size_t row_batch = 1;
     std::atomic<bool> abandoned{false};
-    // References being refined or queued for it; `reference_workers` bounds these, not the results waiting to be published.
+    // References being refined or queued for it, and the memory granted to them. `reference_workers`
+    // and `reference_share` bound these, not the results waiting to be published.
     std::mutex refining_mutex;
     std::condition_variable refining_changed;
     unsigned refining = 0;
+    uint64_t reference_share = 1, refining_bytes = 0;
     // Last, so it stops before anything its tasks use is destroyed.
     std::unique_ptr<WorkerPool> pool;
 
@@ -172,6 +177,9 @@ struct Reconstruction::Impl {
         reference_workers = (unsigned)std::min<uint64_t>(workers, std::max<uint64_t>(1, config.image_cache_bytes / 4 / working_bytes));
         reference_workers = (unsigned)std::min<uint64_t>(reference_workers, std::max<size_t>(1, views.size()));
         reference_budget = std::max<uint64_t>(sizeof(Record), config.image_cache_bytes / 4 / reference_workers);
+        reference_share = std::max<uint64_t>(reference_budget, config.image_cache_bytes / 4);
+        tile_rows = (height + kRows - 1) / kRows;
+        tile_records.assign(views.size() * (size_t)tile_rows, 0);
         stats.refinement_workers = reference_workers;
         // The thread adding pairs works too, so the pool holds the rest. Rows wait in memory
         // for their turn to be appended: a quarter of the pending-tile share bounds a batch.
@@ -231,6 +239,7 @@ struct Reconstruction::Impl {
             std::ofstream stream(path, std::ios::binary | std::ios::app);
             stream.write(reinterpret_cast<const char*>(records.data()), (std::streamsize)(records.size() * sizeof(Record)));
             if (!stream) throw_write_failure(path, records.size() * sizeof(Record), errno);
+            tile_records[(size_t)key.first * tile_rows + key.second] += records.size();
         }
         pending.clear();
         pending_bytes = 0;
@@ -583,31 +592,75 @@ struct Reconstruction::Impl {
         return true;
     }
 
-    void visit_tile(uint32_t reference, int row, uint64_t budget,
-                    const std::function<void(uint32_t,const DiskArray<Record>&)>& consume) {
+    // A reference's two sort buffers, mapped once for its largest tile and reused by every tile.
+    struct TileBuffers {
+        detail::RecordBuffer<Record> run, scratch;
+        explicit TileBuffers(size_t records) : run(records), scratch(records) {}
+    };
+
+    // Twice the bytes of the reference's largest tile: a sort's run and its scratch.
+    uint64_t sort_need(uint32_t reference) const {
+        const auto first = tile_records.begin() + (size_t)reference * tile_rows;
+        return 2 * sizeof(Record) * *std::max_element(first, first + tile_rows);
+    }
+
+    // With `memory`, a tile is read once and sorted there; `keep` writes the sorted copy for a
+    // second visit. Without it, or for a tile that outgrew the buffers, the sort goes through files.
+    void visit_tile(uint32_t reference, int row, uint64_t budget, uint64_t sort_budget, TileBuffers* memory, bool keep,
+                    ReconstructionStatistics& statistics, const std::function<void(uint32_t,const DiskArray<Record>&)>& consume) {
         const auto source = tile(reference, row);
         const auto ordered = source.string() + ".ordered";
+        auto compare = [](const Record& a, const Record& b) {
+            return std::tie(a.pixel,a.target,a.anchor[0],a.anchor[1]) < std::tie(b.pixel,b.target,b.anchor[0],b.anchor[1]);
+        };
+        DiskArray<Record> records(work / ("support-" + std::to_string(reference) + ".bin"), budget / 4);
+        auto publish = [&] { if (!records.empty()) { check(); consume(records.front().pixel,records); records.clear(); } };
+        auto add = [&](const Record& record) {
+            if (!records.empty() && records.front().pixel != record.pixel) publish();
+            records.push_back(record);
+        };
+        std::error_code absent;
+        const uint64_t bytes = memory ? fs::file_size(source, absent) : 0;
+        if (memory && !absent && bytes && bytes / sizeof(Record) <= memory->run.capacity()) {
+            if (bytes % sizeof(Record)) throw std::runtime_error("truncated dense intermediate");
+            const size_t count = (size_t)(bytes / sizeof(Record));
+            {
+                BufferedInputFile input;
+                open_disk_file(input, source, std::ios::binary, disk_io_buffer_bytes(budget), "dense tile");
+                input.read(reinterpret_cast<char*>(memory->run.data()), (std::streamsize)bytes);
+                if ((uint64_t)input.gcount() != bytes) throw std::runtime_error("truncated dense intermediate");
+            }
+            fs::remove(source);
+            const std::function<void(Record&)> unchanged;
+            const Record* sorted = detail::sort_run(memory->run.data(), count, memory->scratch, 1, compare, unchanged);
+            ++statistics.memory_tiles;
+            if (keep) {
+                BufferedOutputFile output;
+                open_disk_file(output, ordered, std::ios::binary | std::ios::trunc, disk_io_buffer_bytes(budget), "dense tile");
+                output.write(reinterpret_cast<const char*>(sorted), (std::streamsize)bytes);
+                if (!output) throw_write_failure(ordered, bytes, errno);
+                flush_disk_output(output);
+            }
+            for (size_t i = 0; i < count; ++i) add(sorted[i]);
+            publish();
+            return;
+        }
         if (!fs::exists(source) && !fs::exists(ordered)) return;
         if (!fs::exists(ordered)) {
-            auto compare = [](const Record& a, const Record& b) {
-                return std::tie(a.pixel,a.target,a.anchor[0],a.anchor[1]) < std::tie(b.pixel,b.target,b.anchor[0],b.anchor[1]);
-            };
             // A tile is a few runs of a worker's share; four at once merges them in one pass, and
             // keeps a machine's workers within its open-file limit.
             // The sorted copy replaces the tile, so a reference never holds its observations twice.
-            external_sort<Record>(source, ordered, budget / 2, compare, [&] { check(); }, {}, SortOptions{1, 4, true});
+            external_sort<Record>(source, ordered, sort_budget, compare, [&] { check(); }, {}, SortOptions{1, 4, true});
+            ++statistics.disk_tiles;
         }
         BufferedInputFile input(ordered,std::ios::binary, disk_io_buffer_bytes(budget));
-        Record record; DiskArray<Record> records(work / ("support-" + std::to_string(reference) + ".bin"), budget / 4);
-        auto publish = [&] { if (!records.empty()) { check(); consume(records.front().pixel,records); records.clear(); } };
-        while (read_disk_record(input,record)) {
-            if (!records.empty() && records.front().pixel != record.pixel) publish();
-            records.push_back(record);
-        }
+        Record record;
+        while (read_disk_record(input,record)) add(record);
         publish();
     }
 
-    ReferenceResult refine_reference(uint32_t v) {
+    // `sort_share` is the memory this reference was granted for sorting a tile, beyond `reference_budget`.
+    ReferenceResult refine_reference(uint32_t v, uint64_t sort_share) {
         const auto started = std::chrono::steady_clock::now();
         ReferenceResult result{work / ("reference-" + std::to_string(v) + ".bin"), work / ("reference-tracks-" + std::to_string(v) + ".bin")};
         result.kept = !kept_dir.empty() && kept_has_room();
@@ -617,10 +670,15 @@ struct Reconstruction::Impl {
         std::set<uint32_t> selected;
         BufferedInputFile disk_selection;
         uint32_t selection_pixel = 0; bool selection_available = false;
-        if (config.matching_space == "source" && requested) {
+        // The selection below reads every tile before refinement does, so its sorted tiles are kept.
+        const bool selecting = config.matching_space == "source" && requested;
+        const uint64_t need = sort_need(v), sort_budget = std::max(reference_budget / 2, sort_share);
+        std::unique_ptr<TileBuffers> memory;
+        if (need && need <= sort_budget) memory = std::make_unique<TileBuffers>((size_t)(need / (2 * sizeof(Record))));
+        if (selecting) {
             auto visit = [&](const std::function<void(uint32_t,float)>& add) {
                 for (int t = 0; t * kRows < height; ++t)
-                    visit_tile(v,t,reference_budget,[&](uint32_t pixel,const auto& records) {
+                    visit_tile(v,t,reference_budget,sort_budget,memory.get(),true,result.statistics,[&](uint32_t pixel,const auto& records) {
                         float score = 0; for (const auto& r : records) score = std::max(score,r.overlap);
                         add(pixel,score);
                     });
@@ -642,8 +700,8 @@ struct Reconstruction::Impl {
         std::vector<TrackObservation> track;
         RefineScratch scratch(work, v, reference_budget);
         for (int t = 0; t * kRows < height; ++t) {
-            visit_tile(v,t,reference_budget,[&](uint32_t pixel,const auto& records) {
-                if (config.matching_space == "source" && requested) {
+            visit_tile(v,t,reference_budget,sort_budget,memory.get(),false,result.statistics,[&](uint32_t pixel,const auto& records) {
+                if (selecting) {
                     if (disk_selection.is_open()) {
                         while (selection_available && selection_pixel < pixel)
                             selection_available = read_disk_record(disk_selection,selection_pixel);
@@ -719,6 +777,8 @@ struct Reconstruction::Impl {
         stats.insufficient_support += result.statistics.insufficient_support;
         stats.reference_work_seconds += result.seconds;
         stats.imprecise += result.statistics.imprecise;
+        stats.memory_tiles += result.statistics.memory_tiles;
+        stats.disk_tiles += result.statistics.disk_tiles;
         {
             BufferedInputFile input(result.file,std::ios::binary, disk_io_buffer_bytes(config.image_cache_bytes)), track_input;
             if (keep_tracks) track_input.open(result.tracks,std::ios::binary, disk_io_buffer_bytes(config.image_cache_bytes));
@@ -858,25 +918,32 @@ struct Reconstruction::Impl {
             else drain_references(false);
         } else if (!background) {
             while (!references.empty()) drain_references(true);
-            publish_reference(refine_reference(v));
+            publish_reference(refine_reference(v, reference_share - reference_budget));
         } else {
             // Results are published in order, so a slow reference holds back those behind it. They wait
             // on disk; only past four times the workers does this thread wait for the slow one.
             while (references.size() >= 4 * (size_t)reference_workers) drain_references(true);
+            // Each reference is granted its arrays and room to sort its largest tile in memory, so as
+            // many run at once as the share holds. One whose tile cannot fit sorts through files, on
+            // half its budget as before, and so does not hold the others back.
+            const uint64_t need = sort_need(v);
+            const uint64_t granted = reference_budget + (reference_budget + need <= reference_share ? need : reference_budget / 2);
             {
                 std::unique_lock<std::mutex> lock(refining_mutex);
-                refining_changed.wait(lock, [&] { return refining < reference_workers; });
-                ++refining;
+                refining_changed.wait(lock, [&] {
+                    return refining < reference_workers && (!refining || refining_bytes + granted <= reference_share);
+                });
+                ++refining; refining_bytes += granted;
             }
-            references.push_back(pool->submit([this,v] {
+            references.push_back(pool->submit([this,v,granted] {
                 struct Finished {
-                    Impl& impl;
+                    Impl& impl; uint64_t granted;
                     ~Finished() {
-                        { std::lock_guard<std::mutex> lock(impl.refining_mutex); --impl.refining; }
+                        { std::lock_guard<std::mutex> lock(impl.refining_mutex); --impl.refining; impl.refining_bytes -= granted; }
                         impl.refining_changed.notify_all();
                     }
-                } finished{*this};
-                return refine_reference(v);
+                } finished{*this, granted};
+                return refine_reference(v, granted - reference_budget);
             }));
             drain_references(false);
         }

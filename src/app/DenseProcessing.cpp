@@ -1458,6 +1458,8 @@ DenseResult dense_run(const std::string& dataset_path, const spirula::dense::Den
     manifest.field("peak", (long long)disk_plan.peak()).field("free_at_start", (long long)disk_free).end();
     manifest.field("live_checkpoint_error", reconstruction.checkpoint().error);
     manifest.field("refinement_workers", (long long)result.statistics.refinement_workers);
+    manifest.field("tiles_sorted_in_memory", (long long)result.statistics.memory_tiles);
+    manifest.field("tiles_sorted_on_disk", (long long)result.statistics.disk_tiles);
     manifest.field("reference_work_seconds", result.statistics.reference_work_seconds);
     manifest.field("fusion_workers", (long long)result.statistics.fusion_workers);
     manifest.field("fusion_partitions", (long long)result.statistics.fusion_partitions);
