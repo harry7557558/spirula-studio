@@ -333,7 +333,9 @@ whole index, which is what a partition's first cell or a new row can cost.
 The cursors find the cells a bisection per key finds, in the same order, so
 the candidate files hold the same bytes. On 13.2M garden surfaces a
 bisection per key cost 50 CPU-seconds of fusion's 62, nearly all of it page
-lookups in the cell-index table; the cursors cost 6.
+lookups in the cell-index table; the cursors cost 6. A paged table also
+returns the page it was asked for last without searching for it, which is
+most of what the cursors and the cluster reads ask for: 5.
 
 Partition size cannot reach the cloud: a partition of surfaces ends on a
 cell boundary and a cluster never leaves its cell, each partition writes its

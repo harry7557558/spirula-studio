@@ -164,6 +164,22 @@ int main() {
             DiskTable<uint64_t> values(table,128);
             for (uint64_t i = 0; i < 251; ++i) require(values.get(i) == i * i,"table eviction did not persist an update");
         }
+        {
+            // A few pages in memory: runs along one page and jumps between pages, against a copy in memory.
+            std::vector<uint64_t> mirror(251);
+            for (uint64_t i = 0; i < 251; ++i) mirror[i] = i * i;
+            {
+                DiskTable<uint64_t> values(table,1024,true);
+                uint64_t at = 0;
+                for (uint64_t step = 0; step < 4000; ++step) {
+                    at = unit() < 0.7 ? (at + 1) % 251 : (uint64_t)(unit() * 251);
+                    if (unit() < 0.3) { mirror[at] += step; values.set(at,mirror[at]); }
+                    require(values.get(at) == mirror[at],"a paged table returned a stale record");
+                }
+            }
+            DiskTable<uint64_t> values(table,128);
+            for (uint64_t i = 0; i < 251; ++i) require(values.get(i) == mirror[i],"a paged table lost an update to the page it used last");
+        }
         std::printf("PASS neighbor-cell fusion, deterministic owners, parallel/spilled partitions, normal/depth boundaries, chain bounds, cancellation and paged tables\n");
         return 0;
     } catch (const std::exception& error) { std::fprintf(stderr,"FAIL: %s\n",error.what()); return 1; }
