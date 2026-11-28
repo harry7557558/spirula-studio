@@ -487,6 +487,11 @@ add_executable(frame_pick_test
     ${SS_SRC}/app/FrameSharpness.cpp)
 ss_configure_app(frame_pick_test)
 
+# The ffmpeg `select` an adaptive plan becomes, against the clock: no device.
+add_executable(frame_clock_test ${SS_SRC}/app/tests/frame_clock_test.cpp)
+ss_configure_app(frame_clock_test)
+add_test(NAME frame_clock_test COMMAND frame_clock_test)
+
 add_executable(model_download_test
     ${SS_SRC}/app/tests/model_download_test.cpp
     ${SS_SRC}/app/gui/ModelCache.cpp
