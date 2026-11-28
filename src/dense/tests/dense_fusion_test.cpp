@@ -115,7 +115,7 @@ int main() {
         // Three surfaces to a cell: the third joins the first and brings it within the second's
         // radius, which leaves one candidate pair inside the cell.
         const int layered = 40;
-        for (int i = 0; i < layered; ++i) for (const auto [x,z] : {std::pair{0.2,0.5},std::pair{0.3,0.56},std::pair{0.4,0.54}}) {
+        for (int i = 0; i < layered; ++i) for (const auto& [x,z] : {std::pair{0.2,0.5},std::pair{0.3,0.56},std::pair{0.4,0.54}}) {
             scattered.push_back(point(100 + 3 * i + x,0.5,z,0.05)); scattered.back().id = scattered.size();
         }
         pairs += layered;
