@@ -316,7 +316,10 @@ as unsupported points and duplicates disappear. Checkpoint files remain under
 `dense/.work/progress`, and a successful run deletes the ones it no longer
 shows; they are previews rather than resumable reconstruction state.
 Verified pair predictions remain the resume mechanism. The progress bar counts
-matched pairs against the planned total.
+matched pairs against the planned total. A restarted run reads saved predictions
+back instead of matching again, and shows **Reading saved matches** until a pair
+needs the model. The count still covers every planned pair: each one's
+observations are rebuilt from its prediction, which is disk work, not GPU work.
 
 Automatic pairing requires `neighbors + 1 >= min_source_images`. For example,
 one neighbor cannot meet three-image support, even when a source has several
