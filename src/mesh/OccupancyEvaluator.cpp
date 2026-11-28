@@ -16,6 +16,7 @@
 #include "mesh/Meshing.h"
 #include "mesh/Delaunay3D.h"
 #include "mesh/MeshLog.h"
+#include "mesh/MeshStages.h"
 #include "mesh/MeshingDevice.h"
 #include "mesh/MeshingRaster.h"
 
@@ -29,9 +30,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -196,9 +200,43 @@ std::vector<float> select_cameras_kmeans(
 
 }  // namespace
 
-// Probes per loop over the cameras; more go in further loops, each rendering
-// the cameras again. 43M at once were bicycle's VRAM peak: 1.4 GB of 1.9.
-constexpr int kProbesPerLoop = 1 << 24;
+int64_t camera_loop_points(size_t bytes, size_t fixed, int64_t least) {
+    const char* forced = spirula::env("MESH_LOOP_MB");
+    if (forced && std::atof(forced) > 0)
+        return std::max<int64_t>((int64_t)(std::atof(forced) * 1048576.0 / (double)bytes),
+                                 kPointsPerLaunch);
+    const backend::MemoryUsage m = backend::memory_usage();
+    if (!m.has_total || !m.has_used) return least;
+    uint64_t free = m.total_bytes > m.used_bytes ? m.total_bytes - m.used_bytes : 0;
+    if (m.has_commit) free = std::min(free, m.commit_free_bytes);
+    // Any other kind of device holds its buffers in the host's memory: what is
+    // free of that, or a quarter of it all where the host does not say (macOS).
+    const char* type = backend::device_info(backend::device_current()).type;
+    if (!type || std::strcmp(type, "discrete") != 0) {
+        const uint64_t host = spirula::availableRamBytes();
+        free = std::min<uint64_t>(free, host > 0 ? host : spirula::totalRamBytes() / 4);
+    }
+    const uint64_t room = free > fixed ? (free - fixed) / 2 : 0;
+    return std::max(least, (int64_t)(room / bytes));
+}
+
+// Points a host buffer stages between the device and a per-edge walk: 12 MiB of xyz.
+constexpr size_t kStagePoints = (size_t)1 << 20;
+
+void bisection_points(const float* lo, const float* hi, int step, float* out) {
+    float L[1 << (kBisectionStepsPerLoop - 1)][3], H[1 << (kBisectionStepsPerLoop - 1)][3];
+    for (int a = 0; a < 3; ++a) { L[0][a] = lo[a]; H[0][a] = hi[a]; }
+    int count = 1;
+    for (int t = 0; t < step; ++t, count *= 2)
+        for (int j = count - 1; j >= 0; --j)
+            for (int a = 0; a < 3; ++a) {
+                const float m = 0.5f * (L[j][a] + H[j][a]);
+                L[2*j+1][a] = m; H[2*j+1][a] = H[j][a];
+                L[2*j][a] = L[j][a]; H[2*j][a] = m;
+            }
+    for (int j = 0; j < count; ++j)
+        for (int a = 0; a < 3; ++a) out[3*j+a] = 0.5f * (L[j][a] + H[j][a]);
+}
 
 // The density term joins the cameras' field only for Gaussians with volume: a
 // disc's density is solid at its centre sample alone, an island on the mesh
@@ -236,6 +274,7 @@ struct OccupancyEvaluator::Impl {
     std::vector<float> cam_dist;      // [C*8] distortion coefficients
     std::vector<int> cam_widths;      // [C] per-camera image width
     std::vector<int> cam_heights;     // [C] per-camera image height
+    size_t image_bytes = 0;           // one render target of the largest camera, on the device
     bool use_render = false;          // cams.valid() && cameras present
     bool fuse_tsdf = false;           // the render path's field is a signed distance
     RenderContext* rctx = nullptr;    // built when use_render
@@ -480,6 +519,9 @@ OccupancyEvaluator::OccupancyEvaluator(
             impl_->cam_dist.assign(cams.dist_coeffs, cams.dist_coeffs + ndist);
         impl_->cam_widths.assign(cams.widths, cams.widths + num_cameras);
         impl_->cam_heights.assign(cams.heights, cams.heights + num_cameras);
+        const size_t wmax = (size_t)*std::max_element(cams.widths, cams.widths + num_cameras);
+        const size_t hmax = (size_t)*std::max_element(cams.heights, cams.heights + num_cameras);
+        impl_->image_bytes = wmax * hmax * sizeof(float3);
         impl_->use_render = true;
         OccFusion fusion;
         fusion.tsdf = cfg.method == MeshMethod::Tsdf && cfg.tsdf_voxel <= 0.0f;
@@ -563,14 +605,15 @@ void OccupancyEvaluator::bisect_edges(
 ) {
     if (n_edges <= 0) return;
 
-    // Render path: host-driven bisection (each iteration renders all cameras and
-    // samples the midpoint batch), so the occupancy field is consistent with
-    // evaluate(). Finishes with a linear interpolation between the final bracket.
+    // Render path: bisection on the host, so the field is the one evaluate()
+    // reads. A loop over the cameras samples every point its steps can reach;
+    // the density term then joins only the point each edge turns to.
     if (impl_->render_path()) {
         const float iso = impl_->cfg.iso;
         const int* idx = impl_->render_cam_indices.data();
         const int ncam = (int)impl_->render_cam_indices.size();
-        std::vector<float> lo((size_t)n_edges*3), hi((size_t)n_edges*3);
+        const size_t n = (size_t)n_edges;
+        std::vector<float> lo(n*3), hi(n*3);
         for (int e = 0; e < n_edges; ++e) {
             int a = edge_a[e], b = edge_b[e];
             for (int t = 0; t < 3; ++t) {
@@ -580,24 +623,68 @@ void OccupancyEvaluator::bisect_edges(
         }
         std::vector<float> occ_lo(occ_a, occ_a + n_edges);
         std::vector<float> occ_hi(occ_b, occ_b + n_edges);
-        std::vector<float> mid((size_t)n_edges*3), occ_mid(n_edges);
-        DBuf<float> d_mid((size_t)n_edges*3);
-        DBuf<float> d_occ((size_t)n_edges);
-        for (int it = 0; it < impl_->cfg.bisection_iters; ++it) {
-            for (size_t k = 0; k < (size_t)n_edges*3; ++k) mid[k] = 0.5f*(lo[k]+hi[k]);
-            upload(d_mid.get(), mid.data(), (size_t)n_edges*3);
-            render_evaluate_occupancy(impl_->rctx, idx, ncam, d_mid, n_edges, d_occ);
-            impl_->combine_static_occupancy(d_mid, n_edges, d_occ);
-            download(occ_mid.data(), d_occ.get(), (size_t)n_edges);
-            for (int e = 0; e < n_edges; ++e) {
-                bool mid_neg = (occ_mid[e] - iso) < 0.0f;
-                bool lo_neg  = (occ_lo[e]  - iso) < 0.0f;
-                if (mid_neg == lo_neg) {
-                    for (int t = 0; t < 3; ++t) lo[3*e+t] = mid[3*e+t];
-                    occ_lo[e] = occ_mid[e];
+        std::vector<float> mid(n*3), occ_mid(n);
+        std::vector<uint8_t> turns(n);   // within a loop, as bisection_points orders them
+        std::vector<float> stage(kStagePoints * 3);
+        // a step a loop, as before, is the least a loop serves
+        const int64_t room = std::min<int64_t>(
+            camera_loop_points(kOccPointBytes, impl_->image_bytes, n_edges), INT_MAX);
+        for (int left = impl_->cfg.bisection_iters; left > 0;) {
+            int steps = 1;
+            while (steps < std::min(left, kBisectionStepsPerLoop) &&
+                   (((int64_t)2 << steps) - 1) * n_edges <= room)
+                ++steps;
+            left -= steps;
+            const size_t total = (((size_t)1 << steps) - 1) * n;   // step k's points start at (2^k - 1) n
+            DBuf<float> d_pts(total * 3), d_occ(total);
+            for (size_t i = 0; i < n*3; ++i) mid[i] = 0.5f*(lo[i]+hi[i]);
+            upload(d_pts.get(), mid.data(), n*3);
+            for (int k = 1; k < steps; ++k) {
+                const size_t per = (size_t)1 << k, first = (per - 1) * n;
+                for (size_t e0 = 0; e0 < n; e0 += kStagePoints / per) {
+                    const size_t m = std::min(kStagePoints / per, n - e0);
+                    #pragma omp parallel for schedule(static)
+                    for (int64_t e = 0; e < (int64_t)m; ++e)
+                        bisection_points(&lo[3*(e0+e)], &hi[3*(e0+e)], k, &stage[3*per*e]);
+                    upload(d_pts + 3 * (first + per * e0), stage.data(), 3 * per * m);
+                }
+            }
+            render_evaluate_occupancy(impl_->rctx, idx, ncam, d_pts, (int)total, d_occ);
+            std::fill(turns.begin(), turns.end(), (uint8_t)0);
+            for (int k = 0; k < steps; ++k) {
+                if (k == 0) {
+                    impl_->combine_static_occupancy(d_pts, n_edges, d_occ);
+                    download(occ_mid.data(), d_occ.get(), n);
                 } else {
-                    for (int t = 0; t < 3; ++t) hi[3*e+t] = mid[3*e+t];
-                    occ_hi[e] = occ_mid[e];
+                    // the cameras' view of the point each edge turned to
+                    const size_t per = (size_t)1 << k, first = (per - 1) * n;
+                    for (size_t e0 = 0; e0 < n; e0 += kStagePoints / per) {
+                        const size_t m = std::min(kStagePoints / per, n - e0);
+                        download(stage.data(), d_occ + (first + per * e0), per * m);
+                        for (size_t e = 0; e < m; ++e)
+                            occ_mid[e0+e] = stage[per*e + turns[e0+e]];
+                    }
+                    for (size_t i = 0; i < n*3; ++i) mid[i] = 0.5f*(lo[i]+hi[i]);
+                    if (!impl_->fuse_tsdf) {
+                        // step 0's slots are read: its points and views make room
+                        upload(d_pts.get(), mid.data(), n*3);
+                        upload(d_occ.get(), occ_mid.data(), n);
+                        impl_->combine_static_occupancy(d_pts, n_edges, d_occ);
+                        download(occ_mid.data(), d_occ.get(), n);
+                    }
+                }
+                for (int e = 0; e < n_edges; ++e) {
+                    bool mid_neg = (occ_mid[e] - iso) < 0.0f;
+                    bool lo_neg  = (occ_lo[e]  - iso) < 0.0f;
+                    if (mid_neg == lo_neg) {
+                        for (int t = 0; t < 3; ++t) lo[3*e+t] = mid[3*e+t];
+                        occ_lo[e] = occ_mid[e];
+                        turns[e] = (uint8_t)(2 * turns[e] + 1);
+                    } else {
+                        for (int t = 0; t < 3; ++t) hi[3*e+t] = mid[3*e+t];
+                        occ_hi[e] = occ_mid[e];
+                        turns[e] = (uint8_t)(2 * turns[e]);
+                    }
                 }
             }
         }
@@ -634,22 +721,28 @@ void OccupancyEvaluator::bisect_edges(
 
 void OccupancyEvaluator::colorize(const float* verts, int n, float* rgb_out) {
     if (n <= 0) return;
-    DBuf<float> d_v((size_t)n*3);
-    DBuf<float> d_c((size_t)n*3);
-    upload(d_v.get(), verts, (size_t)n*3);
     GpuScene s = impl_->make_scene();
     const bool render = impl_->render_path();
-    if (render)
-        render_evaluate_color(impl_->rctx, impl_->render_cam_indices.data(),
-            (int)impl_->render_cam_indices.size(), d_v, n, d_c);
     const int dynamic = impl_->num_cameras > 0 ? 1 : 0;
-    for_ranges(n, kPointsPerLaunch, "color", [&](int i, int m) {
-        const float* v = d_v + 3 * (size_t)i;
-        float* c = d_c + 3 * (size_t)i;
-        if (render) launch_colorize_fallback(s, v, m, c);
-        else        launch_colorize(s, v, m, c, dynamic);
-    });
-    download(rgb_out, d_c.get(), (size_t)n*3);
+    // what the device has no room for goes in further loops over the cameras
+    const int chunk = (int)std::min<int64_t>(
+        n, camera_loop_points(kColorPointBytes, 2 * impl_->image_bytes, kColorsPerLoop));
+    DBuf<float> d_v((size_t)chunk*3);
+    DBuf<float> d_c((size_t)chunk*3);
+    for (int64_t first = 0; first < n; first += chunk) {
+        const int count = (int)std::min<int64_t>(chunk, n - first);
+        upload(d_v.get(), verts + 3 * (size_t)first, (size_t)count*3);
+        if (render)
+            render_evaluate_color(impl_->rctx, impl_->render_cam_indices.data(),
+                (int)impl_->render_cam_indices.size(), d_v, count, d_c);
+        for_ranges(count, kPointsPerLaunch, "color", [&](int i, int m) {
+            const float* v = d_v + 3 * (size_t)i;
+            float* c = d_c + 3 * (size_t)i;
+            if (render) launch_colorize_fallback(s, v, m, c);
+            else        launch_colorize(s, v, m, c, dynamic);
+        });
+        download(rgb_out + 3 * (size_t)first, d_c.get(), (size_t)count*3);
+    }
 }
 
 void OccupancyEvaluator::view_texel_density(const float* verts, int n, float* dens_out) {
@@ -678,15 +771,20 @@ void OccupancyEvaluator::merge_fields(const float* verts, int nv, float* dens_ou
     DBuf<float> d_v((size_t)std::max(nv, 1) * 3), d_d((size_t)std::max(nv, 1));
     DBuf<float> d_c(rgb_out ? (size_t)nv * 3 : 0);
     if (nv > 0) upload(d_v.get(), verts, (size_t)nv * 3);
-    const int chunk = std::min(std::max(np, 1), kProbesPerLoop);
+    // beside the probes: the moments, and with colour its image and sums
+    const size_t fixed = impl_->image_bytes +
+                         (rgb_out ? impl_->image_bytes + (size_t)nv * 16 : 0);
+    const int chunk = (int)std::min<int64_t>(
+        std::max(np, 1), camera_loop_points(kOccPointBytes, fixed, kProbesPerLoop));
     DBuf<float> d_p((size_t)chunk * 3), d_o((size_t)chunk);
-    for (int first = 0; first == 0 || first < np; first += chunk) {
-        const int m = std::max(0, std::min(chunk, np - first));
+    for (int64_t first = 0; first == 0 || first < np; first += chunk) {
+        const int m = (int)std::max<int64_t>(0, std::min<int64_t>(chunk, np - first));
         if (m > 0) upload(d_p.get(), probes + 3 * (size_t)first, (size_t)m * 3);
-        // the vertices ride with the first loop
+        // The vertices ride with the first loop. The others render as it does,
+        // so a probe's value does not depend on the loop it lands in.
         render_evaluate_merge(impl_->rctx, impl_->render_cam_indices.data(),
                               (int)impl_->render_cam_indices.size(), d_v, first == 0 ? nv : 0,
-                              d_d, first == 0 && rgb_out ? d_c.get() : nullptr, d_p, m, d_o);
+                              d_d, rgb_out ? d_c.get() : nullptr, d_p, m, d_o);
         if (m > 0) {
             impl_->combine_static_occupancy(d_p, m, d_o);
             download(occ_out + first, d_o.get(), (size_t)m);

@@ -354,11 +354,18 @@ bool finish_mesh(Mesh& mesh, OccupancyEvaluator& ev, MeshProgress& prog,
 
     // ---- 7d. color: per-vertex, or a baked texture atlas ----
     auto t8 = Clock::now();
+    std::vector<float> nu;   // the vertices' view texel density, for the atlas
     if (want_vertex && !mesh.V.empty()) {
         prog.enter(MeshPhase::Color);
         const int nv = (int)mesh.V.size();
         std::vector<float> rgb(3 * nv);
-        ev.colorize(&mesh.V[0][0], nv, rgb.data());
+        // with an atlas to come, its texel density rides with the colour
+        if (want_texture && ev.has_render_cameras()) {
+            nu.resize(nv);
+            ev.merge_fields(&mesh.V[0][0], nv, nu.data(), rgb.data(), nullptr, 0, nullptr);
+        } else {
+            ev.colorize(&mesh.V[0][0], nv, rgb.data());
+        }
         mesh.C.resize(nv);
         for (int i = 0; i < nv; ++i)
             for (int a = 0; a < 3; ++a)
@@ -401,8 +408,10 @@ bool finish_mesh(Mesh& mesh, OccupancyEvaluator& ev, MeshProgress& prog,
         // atlas on huge distant background faces.
         if (ev.has_render_cameras()) {
             const size_t nvv = mesh.V.size(), nff = mesh.F.size();
-            std::vector<float> nu(nvv, 0.0f);
-            ev.view_texel_density(&mesh.V[0][0], (int)nvv, nu.data());
+            if (nu.size() != nvv) {
+                nu.assign(nvv, 0.0f);
+                ev.view_texel_density(&mesh.V[0][0], (int)nvv, nu.data());
+            }
             // cap at the 99th percentile: a camera nearly touching a surface
             // must not hog the whole atlas
             std::vector<float> pos;

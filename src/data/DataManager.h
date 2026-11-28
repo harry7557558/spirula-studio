@@ -103,6 +103,12 @@ struct DataManagerConfig {
     // absolute image folder, `downscale_rounding_mode` how the cache sizes them.
     int         downscale_cache_divisor = 0;
     bool        cache_progressive_images = false;
+    // A JPEG or PNG with no divisor cache and at least twice its camera's
+    // pixels keeps what it loads as on disk; later loads decode that instead.
+    bool        cache_fitted_images = false;
+    // Stop writing those once their volume is nearly full (dscache::has_room).
+    // Off only where a test has to write whatever room the machine has.
+    bool        fitted_disk_reserve = true;
     std::string image_dir;
     std::string downscale_rounding_mode = "floor";
 

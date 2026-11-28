@@ -756,6 +756,33 @@ SS_MSG(decode_fallback_ffmpeg,
        "ffmpeg"),
     TR("Yerleşik çözücü bu dosyayla baş edemedi ({0}); ffmpeg'e geçiliyor"));
 
+// {0} ffmpeg's own message, English.
+SS_MSG(video_select_refused,
+    EN("ffmpeg would not take the list of frames to read ({0}); reading every "
+       "frame instead, which is slower"),
+    JA("ffmpeg が読み込むフレームの一覧を受け付けませんでした（{0}）。代わりに"
+       "すべてのフレームを読み込むため、遅くなります"),
+    ZH_HANS("ffmpeg 没有接受要读取的帧列表（{0}），改为读取每一帧，速度较慢"),
+    ZH_HANT("ffmpeg 沒有接受要讀取的影格清單（{0}），改為讀取每一個影格，速度較慢"),
+    KO("ffmpeg이 읽을 프레임 목록을 받아들이지 않았습니다({0}). 대신 모든 "
+       "프레임을 읽으므로 더 느립니다"),
+    DE("ffmpeg hat die Liste der zu lesenden Einzelbilder nicht angenommen "
+       "({0}); stattdessen wird jedes Einzelbild gelesen, was langsamer ist"),
+    FR("ffmpeg n'a pas accepté la liste des images à lire ({0}) ; toutes les "
+       "images sont lues à la place, ce qui est plus lent"),
+    ES("ffmpeg no aceptó la lista de fotogramas que leer ({0}); se leen todos "
+       "los fotogramas, lo que es más lento"),
+    PT("O ffmpeg não aceitou a lista de quadros a ler ({0}); todos os quadros "
+       "são lidos, o que é mais lento"),
+    IT("ffmpeg non ha accettato l'elenco dei fotogrammi da leggere ({0}); "
+       "vengono letti tutti i fotogrammi, il che è più lento"),
+    NL("ffmpeg nam de lijst met te lezen beelden niet aan ({0}); in plaats "
+       "daarvan wordt elk beeld gelezen, wat langzamer is"),
+    RU("ffmpeg не принял список кадров для чтения ({0}); вместо этого читается "
+       "каждый кадр, что медленнее"),
+    TR("ffmpeg okunacak karelerin listesini kabul etmedi ({0}); bunun yerine "
+       "her kare okunuyor, bu daha yavaş"));
+
 SS_MSG(kept_frames,
     EN("Kept {0} frames -> {1}"),
     JA("フレームを {0} 枚残しました -> {1}"),

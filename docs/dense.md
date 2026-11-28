@@ -520,8 +520,8 @@ doubles. This optional pass must fit the host cache budget and otherwise
 fails with an actionable error. It does not silently disable filtering.
 `temp_dir` is where the large temporary files go (see **Disk** below).
 `cpu_workers` bounds fingerprinting, view planning, turning each pair's
-matches into observations, reference refinement, and the outlier queries;
-zero chooses the hardware thread count.
+matches into observations, reference refinement, fusion, and the outlier
+queries; zero chooses the hardware thread count.
 `image_cache_bytes=0` uses the smallest of one eighth of RAM, a
 third of currently available RAM and a fifth of the available commit (what the
 operating system will still promise; on Windows a small page file puts it well
@@ -540,10 +540,15 @@ with idle CPU workers; rows are appended in order, so the result does not
 depend on the thread count. Independent references refine on the same CPU workers with
 memory-derived concurrency and bounded queues. Completed reference results
 enter the checkpoint in submission order. Large observation groups, sample
-selection, and accepted-point arrays spill to disk. Fusion partitions and
-concurrency follow the host budget and CPU count. Oversized cells spill rather
-than failing at a fixed group limit. Boundary reconciliation uses a bounded
-paged table. External sorts are stable and read and write whole blocks.
+selection, and accepted-point arrays spill to disk. Fusion's two heavy steps,
+compacting each cell and comparing neighbouring cells, run on every CPU
+worker: the sorted cloud is cut into four partitions per worker, or smaller
+ones when the budget is small against the cloud, and the workers divide half
+the host budget between them, so more workers means smaller tables each and
+never more memory. How the cloud is cut does not change it. Oversized cells
+spill rather than failing at a fixed group limit. Boundary reconciliation
+uses a bounded paged table. External sorts are stable and read and write
+whole blocks.
 A reference's sorts open two runs at a time, because many run side by side.
 Fusion's sorts run alone, so they sort each run on every CPU worker and merge
 up to 64 runs in one pass; the surface sort takes the whole host budget

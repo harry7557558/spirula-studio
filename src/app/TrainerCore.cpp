@@ -1213,6 +1213,7 @@ void TrainerSession::set_mask_classes(DataManagerConfig& dm) const {
 
 void TrainerSession::set_downscale_cache(DataManagerConfig& dm) const {
     dm.cache_progressive_images = cfg.cache_downscaled_images && cfg.progressive_resolution;
+    dm.cache_fitted_images = cfg.cache_downscaled_images;
     dm.image_dir = (fs::path(cfg.data) / cfg.image_dir).lexically_normal().string();
     const float d = cfg.train_resolution_divisor;
     if (!cfg.cache_downscaled_images || !(d >= 2.0f) || d != std::floor(d)) return;
