@@ -167,6 +167,14 @@ void face_layout(const PostSplitCameras& post, int model, int index,
     ch = std::max(1, (int)std::lround(y1 - y0));
 }
 
+// The source texel core/Interpolation.cuh's nearest_sample_u8 reads, so a
+// mask marks exactly the pixels the loss masks.
+int nearest_tap(int64_t d, int64_t n_dst, int64_t n_src) {
+    if (n_dst == n_src) return (int)d;
+    const float u = ((float)d + 0.5f) * (float)n_src / (float)n_dst - 0.5f;
+    return (int)std::clamp<int64_t>((int64_t)std::floor(u + 0.5f), 0, n_src - 1);
+}
+
 // Nearest-resample one view into its rect of the packed texture. `src` is
 // [sh, sw, srcC] and `cvt` turns one source element into a byte; a source of
 // one channel is broadcast, which is what a mask wants.
@@ -175,11 +183,11 @@ void blit(std::vector<uint8_t>& dst, int atlas_w, const AtlasRect& r,
           const T* src, int sh, int sw, int srcC, int dstC, Cvt cvt) {
     if (!src || sh <= 0 || sw <= 0) return;
     for (int y = 0; y < r.h; y++) {
-        const int sy = (sh == r.h) ? y : (int)((int64_t)y * sh / r.h);
+        const int sy = nearest_tap(y, r.h, sh);
         const T* srow = src + (size_t)sy * sw * srcC;
         uint8_t* d = dst.data() + ((size_t)(r.y + y) * atlas_w + r.x) * dstC;
         for (int x = 0; x < r.w; x++) {
-            const int sx = (sw == r.w) ? x : (int)((int64_t)x * sw / r.w);
+            const int sx = nearest_tap(x, r.w, sw);
             for (int c = 0; c < dstC; c++)
                 d[(size_t)x * dstC + c] = cvt(srow[(size_t)sx * srcC +
                                                    (srcC == 1 ? 0 : c)]);
@@ -482,8 +490,8 @@ void ImageCompare::run_job(const Job& j, Shot& out) {
             for (int64_t y = 0; y < H; y++)
                 for (int64_t x = 0; x < W; x++) {
                     if (q.mh > 0) {
-                        const int64_t my = q.mh == H ? y : y * q.mh / H;
-                        const int64_t mx = q.mw == W ? x : x * q.mw / W;
+                        const int64_t my = nearest_tap(y, H, q.mh);
+                        const int64_t mx = nearest_tap(x, W, q.mw);
                         if (!(alpha[q.mask + (size_t)((b * q.mh + my) * q.mw + mx)] & 1))
                             continue;
                     }
