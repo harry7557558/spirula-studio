@@ -76,6 +76,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <set>
 #include <thread>
 #include <tuple>
@@ -441,8 +442,7 @@ public:
                 app::BorderDetectOptions o;
                 o.shrink = cs.shrink;
                 border = app::detect_fisheye_border(group, o);
-                // First, so the shapes drawn on top are applied to it in order.
-                if (border.found) fm.shapes.insert(fm.shapes.begin(), border.shape);
+                if (border.found) fm.border = border.shape;
             }
             if (report) report(camera, border);
             if (!fm.empty()) _fm[camera] = std::move(fm);
@@ -767,12 +767,33 @@ bool is_packed_lens_path(const std::string& path) {
     return e == ".insp" || e == ".lrv" || e == ".prx";
 }
 
-std::string lens_setup(const PrepInput& in, int width, int height) {
+LensCamera lens_camera(const std::string& path) {
+    LensCamera out;
+#ifdef SS_TOOL_SFM
+    const sfm::VideoCamera cam = sfm::video_camera(path);
+    if (cam.camera.empty() && cam.serial.empty()) return out;
+    out.name = cam.camera + " " + cam.serial;
+    const std::vector<sfm::LensCalibration> lenses = sfm::video_lenses(path);
+    if (!lenses.empty() && lenses[0].width > 0) out.focal = lenses[0].fx / lenses[0].width;
+#else
+    (void)path;
+#endif
+    return out;
+}
+
+std::string lens_setup(const PrepInput& in, int width, int height, const LensCamera& cam) {
     if (!is_dual_lens(in)) return {};
-    // A folder holds .insp photos, the only packed kind that comes as one.
-    const std::string kind = in.is_video ? lower_ext(in.path) : "/";
-    return kind + " " + std::to_string(std::max(width, 0)) + "x" +
-           std::to_string(std::max(height, 0));
+    const std::string size =
+        std::to_string(std::max(width, 0)) + "x" + std::to_string(std::max(height, 0));
+    if (cam.name.empty()) {
+        // A folder holds .insp photos, the only packed kind that comes as one.
+        return (in.is_video ? lower_ext(in.path) : "/") + " " + size;
+    }
+    if (!(cam.focal > 0)) return cam.name + " " + size;
+    // Crop modes differ by 1% of focal or more (an X5's 5312 of 5376 px).
+    char focal[32];
+    std::snprintf(focal, sizeof focal, " f%.3f", cam.focal);
+    return cam.name + focal;
 }
 
 int probe_packed_lenses(const std::string& dir) {
@@ -4233,8 +4254,9 @@ void DatasetPrep::fit_shared_borders(PrepJob& job, const std::vector<std::string
         std::string camera;
         std::vector<std::string> files;
     };
-    // Frames of another size are another lens mode, so they fit apart.
-    std::map<std::tuple<int, int, int>, std::vector<Member>> groups;   // share, w, h
+    // Frames of another aspect are another lens, so they fit apart. One lens
+    // mode at two sizes is one circle: the fit scales them onto one grid.
+    std::map<std::tuple<int, int, int>, std::vector<Member>> groups;   // share, aspect
     for (size_t i = 0; i < job.inputs.size() && i < images.size(); i++) {
         const PrepInput& in = job.inputs[i];
         std::map<std::string, std::vector<std::string>> by_camera;
@@ -4248,8 +4270,11 @@ void DatasetPrep::fit_shared_borders(PrepJob& job, const std::vector<std::string
             listed = true;
             const auto it = by_camera.find(camera);
             int w = 0, h = 0;
-            if (it == by_camera.end() || !app::image_size(it->second.front(), w, h)) continue;
-            groups[{f.share, w, h}].push_back({i, camera, it->second});
+            if (it == by_camera.end() || !app::image_size(it->second.front(), w, h) ||
+                w <= 0 || h <= 0)
+                continue;
+            const int g = std::gcd(w, h);
+            groups[{f.share, w / g, h / g}].push_back({i, camera, it->second});
         }
     }
     bool entered = false;
@@ -4278,7 +4303,7 @@ void DatasetPrep::fit_shared_borders(PrepJob& job, const std::vector<std::string
             app::CameraStencil cs = st.for_camera(m.camera);
             circles.push_back(app::shrink_border(d.shape, cs.shrink));
             cs.detect_border = false;
-            cs.mask.shapes.insert(cs.mask.shapes.begin(), circles.back());
+            cs.mask.border = circles.back();
             st.cameras[m.camera] = cs;
         }
         const int w = std::get<1>(key), h = std::get<2>(key);

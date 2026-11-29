@@ -590,10 +590,19 @@ bool is_packed_lens_path(const std::string& path);
 inline bool is_dual_lens(const PrepInput& in) {
     return in.active_lens < 0 && (is_dual_fisheye_path(in.path) || in.packed_lenses >= 2);
 }
-// The camera behind a dual-fisheye input, as far as its file tells: its type
-// and frame size (0 when not measured). Only inputs of one setup share a lens
-// circle by default (settle_follow). "" for any other input.
-std::string lens_setup(const PrepInput& in, int width = 0, int height = 0);
+// What a file says about its camera: the model and serial, and the factory
+// calibration's focal over the frame width, which a lens mode that crops the
+// sensor changes and one that only scales it does not. Empty, 0 when unsaid.
+struct LensCamera {
+    std::string name;
+    double focal = 0;
+};
+LensCamera lens_camera(const std::string& path);
+// The camera and lens mode behind a dual-fisheye input: `cam`, or where its
+// file names none, the type and frame size (0 when not measured). Only inputs
+// of one setup share a lens circle by default (settle_follow). "" for any other.
+std::string lens_setup(const PrepInput& in, int width = 0, int height = 0,
+                       const LensCamera& cam = {});
 // The video track the lens kept is decoded from; -1 for every track, which is
 // also a packed frame's case: its lens is cut out of the picture afterwards.
 inline int kept_track(const PrepInput& in) {

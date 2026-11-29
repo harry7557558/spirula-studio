@@ -1305,6 +1305,8 @@ private:
     // input_pixel_size()'s cache, keyed by input path. A zero pair is a
     // remembered "could not tell", so nothing is probed twice.
     std::map<std::string, std::pair<int, int>> _input_size;
+    // Each probed video's camera; one not here is still being read.
+    std::map<std::string, LensCamera> _input_lens;
 
     // The dataset run's checkpoint and the mask editor's (clicks, so the fast
     // one). Not persisted, like every masking setting: a fresh session never

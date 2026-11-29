@@ -1,6 +1,7 @@
 // stencil_rows_test -- app/gui/StencilRows.h: which row a row follows, an edit
 // carried down the rows that matched, an input's lenses split and joined, the
-// panel's edits passed on, shared lens circles, new inputs, and saved sets.
+// panel's edits passed on, shared lens circles, rows waiting on a probe, new
+// inputs, and saved sets.
 
 #include "app/gui/StencilRows.h"
 #include "core/SourcePath.h"
@@ -170,6 +171,55 @@ void test_setups() {
     check(gui::border_sharers(sized, turns, 0) == Rows{0, 6} &&
               gui::border_sharers(sized, turns, 2) == Rows{2, 4},
           "frames of one size share, past those of another");
+}
+
+// Rows met while an input's camera is still being read wait for it.
+void test_pending() {
+    const auto rows = gui::stencil_rows({{"cam0", "cam1"}, {"cam0", "cam1"}, {"cam0", "cam1"}});
+    std::vector<gui::PrepInput> in = {fisheye(), fisheye(), fisheye()};
+    gui::StencilOwners owners = gui::stencil_owners(in, {kInsv, kNone, kInsv});
+    owners[1].pending = true;
+    gui::settle_follow(owners, rows);
+    check(in[0].stencil_follow.size() == 2 && in[1].stencil_follow.empty() &&
+              in[2].stencil_follow.empty(),
+          "rows from a pending input on are not settled yet");
+    check(gui::row_follows(owners, rows, 2), "and still read as following the areas above");
+    owners = gui::stencil_owners(in, {kInsv, kInsv, kInsv});
+    gui::settle_follow(owners, rows);
+    check(gui::border_sharers(owners, rows, 0) == Rows{0, 2, 4},
+          "once read, each lens joins the same lens above");
+
+    std::vector<gui::PrepInput> two = {fisheye(), fisheye()};
+    const auto pair = gui::stencil_rows({{"cam0", "cam1"}, {"cam0", "cam1"}});
+    owners = gui::stencil_owners(two, {kInsv, kNone});
+    owners[1].pending = true;
+    gui::set_row_border(owners, pair, 3, false, 0.01f);
+    owners = gui::stencil_owners(two, {kInsv, kInsv});
+    gui::settle_follow(owners, pair);
+    check(!at(two, pair, 3).detect_border && gui::border_sharers(owners, pair, 3).empty() &&
+              gui::border_sharers(owners, pair, 2) == Rows{0, 2},
+          "a choice made while pending stands");
+}
+
+// Issue #432: a saved set starting with a keep shape (an edited border
+// ellipse) reaches every following row and leaves the fit and its shares on;
+// the fitted circle clips it when the masks are drawn (frame_mask_test).
+void test_keep_first() {
+    const auto rows = gui::stencil_rows({{"cam0", "cam1"}, {"cam0", "cam1"}, {"cam0", "cam1"}});
+    std::vector<gui::PrepInput> in = {fisheye(), fisheye(), fisheye()};
+    gui::settle_follow(in, rows, {kInsv, kInsv, kInsv});
+    app::MaskSet ring;
+    app::MaskShape circle = box(0.5f, /*remove=*/false);
+    circle.kind = app::MaskShape::Kind::Ellipse;
+    ring.shapes = {circle};
+    gui::set_row_areas(in, rows, 0, ring);
+    bool all = true;
+    for (size_t r = 0; r < rows.size(); r++)
+        all = all && at(in, rows, r).detect_border && at(in, rows, r).mask.shapes.size() == 1;
+    check(all, "a set that keeps first reaches every following row, the fit left on");
+    check(gui::border_sharers(in, rows, 0) == Rows{0, 2, 4} &&
+              gui::border_sharers(in, rows, 1) == Rows{1, 3, 5},
+          "and the shared circles with it");
 }
 
 void test_shared_edit() {
@@ -386,6 +436,8 @@ int main() {
     test_own_borders();
     test_shares();
     test_setups();
+    test_pending();
+    test_keep_first();
     test_shared_edit();
     test_lenses();
     test_panel_edit();

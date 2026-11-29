@@ -95,6 +95,16 @@ StencilFollow* entry(const StencilOwners& in, const StencilRow& r) {
     return it == in[r.input].follow->end() ? nullptr : &it->second;
 }
 
+// The row's entry, made as shown when the user acts on a row settle_follow
+// has not met yet, one below a lens still being read.
+StencilFollow& own_entry(const StencilOwners& in, const std::vector<StencilRow>& rows,
+                         size_t r) {
+    if (StencilFollow* f = entry(in, rows[r])) return *f;
+    StencilFollow f;
+    f.areas = row_follows(in, rows, r);
+    return (*in[rows[r].input].follow)[rows[r].camera] = f;
+}
+
 int share_of(const StencilOwners& in, const StencilRow& r) {
     const StencilFollow* f = entry(in, r);
     return f ? f->share : 0;
@@ -212,15 +222,19 @@ void settle_follow(const StencilOwners& in, const std::vector<StencilRow>& rows)
     const std::vector<app::CameraStencil> vals = row_stencils(in, rows);
     std::vector<app::CameraStencil> want = vals;
     std::vector<bool> joined(in.size(), false);
+    // The circle a new row shares depends on every lens above it.
+    bool pending = false;
     for (size_t j = 0; j < rows.size(); j++) {
         const size_t i = rows[j].input;
         const std::string& camera = rows[j].camera;
         const int a = rows[j].above;
+        pending = pending || in[i].pending;
         if (StencilFollow* f = entry(in, rows[j])) {
             f->areas = f->areas && a >= 0 &&
                        same_part(vals[j], vals[(size_t)a], StencilPart::Areas);
             continue;
         }
+        if (pending) continue;
         StencilFollow f;
         f.areas = a >= 0 && starts_following(vals[j], vals[(size_t)a]);
         // Rows above were settled first, so each has its entry.
@@ -242,13 +256,13 @@ void settle_follow(const StencilOwners& in, const std::vector<StencilRow>& rows)
     store(in, rows, want, joined);
     std::map<int, int> count;
     for (size_t j = 0; j < rows.size(); j++) {
-        StencilFollow& f = *entry(in, rows[j]);
-        if (!vals[j].detect_border) f.share = 0;
-        if (f.share) count[f.share]++;
+        StencilFollow* f = entry(in, rows[j]);
+        if (f && !vals[j].detect_border) f->share = 0;
+        if (f && f->share) count[f->share]++;
     }
     for (const StencilRow& r : rows) {
-        StencilFollow& f = *entry(in, r);
-        if (f.share && count[f.share] < 2) f.share = 0;
+        StencilFollow* f = entry(in, r);
+        if (f && f->share && count[f->share] < 2) f->share = 0;
     }
     for (size_t i = 0; i < in.size(); i++)
         for (auto it = (*in[i].follow).begin(); it != (*in[i].follow).end();) {
@@ -269,7 +283,7 @@ bool row_follows(const StencilOwners& in, const std::vector<StencilRow>& rows, s
 void set_row_border(const StencilOwners& in, const std::vector<StencilRow>& rows, size_t r,
                     bool on, float shrink) {
     settle_follow(in, rows);
-    entry(in, rows[r])->share = 0;
+    own_entry(in, rows, r).share = 0;
     write_rows(in, rows, {r}, [&](app::CameraStencil& cs) {
         cs.detect_border = on;
         // Kept while off, so turning it back on finds it.
@@ -292,9 +306,9 @@ void share_border(const StencilOwners& in, const std::vector<StencilRow>& rows, 
     settle_follow(in, rows);
     const app::CameraStencil target = row_stencil(in, rows[with]);
     if (with == r || !target.detect_border) return;
-    StencilFollow& t = *entry(in, rows[with]);
+    StencilFollow& t = own_entry(in, rows, with);
     if (!t.share) t.share = next_share(in);
-    entry(in, rows[r])->share = t.share;
+    own_entry(in, rows, r).share = t.share;
     write_rows(in, rows, {r}, [&](app::CameraStencil& cs) {
         cs.detect_border = true;
         cs.shrink = target.shrink;

@@ -968,6 +968,11 @@ DjiLayout dji_layout(const std::string& proto) {
     return l;
 }
 
+std::string dji_camera_name(const DjiClip& c) {
+    if (c.product.empty()) return "DJI";
+    return c.product.rfind("DJI", 0) == 0 ? c.product : "DJI " + c.product;
+}
+
 // A PbField points into the buffer it was parsed from, so a sub-message's
 // field list has to outlive any pointer taken into it.
 void dji_clip(const std::vector<PbField>& clip, DjiLayout& layout, DjiClip& c) {
@@ -1165,7 +1170,7 @@ bool read_dji(const Source& src, const Track& tk, Telemetry& out, std::string& e
     dji_time_batches(raw_batches, out.accel, clip.imu_rate);
     dji_time_batches(attitude_batches, out.orientation, clip.imu_rate);
     out.carrier = TelemetryCarrier::DjiDvtm;
-    out.camera = clip.product.empty() ? "DJI" : (clip.product.rfind("DJI", 0) == 0 ? clip.product : "DJI " + clip.product);
+    out.camera = dji_camera_name(clip);
     out.serial = clip.serial;
     out.firmware = clip.firmware;
     if (clip.readout > 0) out.frame_readout = clip.readout;
@@ -2097,6 +2102,49 @@ std::vector<LensCalibration> video_lenses(const uint8_t* data, size_t size) {
     src.p = data;
     src.n = size;
     return lenses_of(src);
+}
+
+VideoCamera video_camera(const std::string& path) {
+    VideoCamera out;
+    FileSource src;
+    if (!src.open(path)) return out;
+    uint64_t extra = 0;
+    if (insta_detect(src) && insta_extra_size(src, extra)) {
+        const InstaMeta m = insta_read_meta(src, insta_records(src, extra));
+        out.camera = m.camera;
+        out.serial = m.serial;
+        return out;
+    }
+    Movie mv;
+    bool is_mp4 = false;
+    std::string error;
+    if (!read_movie(src, mv, is_mp4, error)) return out;
+    std::vector<uint8_t> buf;
+    for (const Track& tk : mv.tracks) {
+        if (tk.sample_type != fourcc("djmd")) continue;
+        for (size_t i = 0; i < tk.samples.size() && i < 8; i++) {
+            const Sample& sm = tk.samples[i];
+            if (sm.size < 2 || sm.size > (16u << 20) || !src.readVec(sm.offset, sm.size, buf))
+                continue;
+            const auto top = pb_fields(buf.data(), buf.size());
+            const PbField* c = pb_find(top, 1);
+            if (!c) continue;
+            DjiClip clip;
+            DjiLayout layout;
+            dji_clip(pb_sub(c), layout, clip);
+            if (clip.proto.empty()) continue;
+            out.camera = dji_camera_name(clip);
+            out.serial = clip.serial;
+            return out;
+        }
+    }
+    if (mv.kfix_size > 0 && mv.kfix_size <= (1u << 20) &&
+        src.readVec(mv.kfix_off, (size_t)mv.kfix_size, buf)) {
+        const std::vector<kandao::Field> fix = kandao::fields(buf.data(), buf.size());
+        if (const kandao::Field* f = kandao::find(fix, "PRODUCT")) out.camera = f->str();
+        if (const kandao::Field* f = kandao::find(fix, "SN")) out.serial = f->str();
+    }
+    return out;
 }
 
 bool telemetry_read(const uint8_t* data, size_t size, Telemetry& out, std::string& error) {

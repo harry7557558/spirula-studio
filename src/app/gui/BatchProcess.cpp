@@ -771,8 +771,12 @@ bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
         for (const PrepInput& in : sources) {
             keys.push_back(stencil_cameras(settings.sfm.prep, in));
             int w = 0, h = 0;
-            if (is_dual_lens(in)) source_pixel_size(in, ffmpeg_exe, w, h);
-            setups.push_back(lens_setup(in, w, h));
+            LensCamera cam;
+            if (is_dual_lens(in)) {
+                source_pixel_size(in, ffmpeg_exe, w, h);
+                if (in.is_video) cam = lens_camera(in.path);
+            }
+            setups.push_back(lens_setup(in, w, h, cam));
         }
         settle_follow(sources, stencil_rows(keys), setups);
     }

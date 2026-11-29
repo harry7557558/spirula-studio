@@ -20,7 +20,8 @@ namespace gui {
 struct StencilOwner {
     app::FrameStencil* stencil = nullptr;
     std::map<std::string, StencilFollow>* follow = nullptr;
-    std::string setup;   // lens_setup
+    std::string setup;      // lens_setup
+    bool pending = false;   // its setup is still being read
 };
 using StencilOwners = std::vector<StencilOwner>;
 // `setups`: each input's lens_setup; none when left out.
@@ -50,8 +51,8 @@ std::vector<app::CameraStencil> row_stencils(const StencilOwners& in,
 // A border that is off matches any other that is off, whatever its shrink.
 bool same_part(const app::CameraStencil& a, const app::CameraStencil& b, StencilPart p);
 // New rows follow matching areas above (if the fit is alike), and a dual lens
-// that cuts shares the same lens's circle above, of its setup. What stops
-// matching or cutting becomes the row's own. Call before use.
+// that cuts shares the same lens's circle above, of its setup; from a pending
+// owner on they wait. What stops matching or cutting is the row's own.
 void settle_follow(const StencilOwners& in, const std::vector<StencilRow>& rows);
 bool row_follows(const StencilOwners& in, const std::vector<StencilRow>& rows, size_t r);
 

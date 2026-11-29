@@ -121,6 +121,7 @@ void GuiApp::pump_source_probes() {
         }
         if (info.width > 0 && info.height > 0)
             _input_size[path] = {info.width, info.height};
+        _input_lens[path] = info.lens;
         s.pano360_unsupported = info.pano360_unsupported;
         if (!s.pano360.valid() && info.pano360.valid()) {
             s.pano360 = info.pano360;
