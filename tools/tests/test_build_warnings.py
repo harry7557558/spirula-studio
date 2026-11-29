@@ -39,6 +39,39 @@ class WarningLineTest(unittest.TestCase):
             self.assertFalse(bw.is_warning(line), line)
 
 
+class NoteTest(unittest.TestCase):
+    PSABI = ("/usr/include/c++/13/bits/stl_heap.h:224:5: note: parameter passing for argument "
+             "of type 'std::pair<float, float>' when C++17 is enabled changed to match C++14 in GCC 10.1")
+
+    def test_lone_notes_count(self):
+        log = [
+            '[1/3] Building CXX object CMakeFiles/a.dir/src/a.cpp.o',
+            'In file included from /src/core/Tensor.h:12,',
+            self.PSABI,
+            '  224 |     __adjust_heap(_RandomAccessIterator __first, _Distance __holeIndex,',
+            '[2/3] Building C object CMakeFiles/a.dir/src/external/miniz.c.o',
+            "/src/external/miniz.c:3216:9: note: '#pragma message: Using fopen'",
+            '[3/3] Linking CXX executable spirula',
+        ]
+        self.assertEqual(list(bw.warning_lines(log)), [log[2], log[5]])
+
+    def test_notes_after_a_warning_or_error_do_not(self):
+        warning = "/src/x.cpp:329:46: warning: captured structured bindings [-Wc++20-extensions]"
+        log = [
+            '[1/3] Building CXX object x.cpp.o',
+            warning,
+            "/src/x.cpp:309:16: note: 'W' declared here",
+            '[2/3] Building CXX object y.cpp.o',
+            '/src/y.cpp:1:2: error: no member named z',
+            '/src/y.h:3:4: note: candidate here',
+            "C:\\src\\w.cpp(12): error C2065: 'u': undeclared identifier",
+            'C:\\src\\w.cpp(10): note: see declaration of u',
+            '[3/3] Building CXX object z.cpp.o',
+            self.PSABI,
+        ]
+        self.assertEqual(list(bw.warning_lines(log)), [warning, self.PSABI])
+
+
 class RunTest(unittest.TestCase):
     def main(self, script):
         out = io.StringIO()

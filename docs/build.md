@@ -66,7 +66,9 @@ build too). If your compiler raises a warning ours do not and stops the build,
 `--allow-warnings` builds anyway and only prints it (plain CMake:
 `-DSS_WARNINGS_AS_ERRORS=OFF`); please report the warning. CI passes
 `--warnings-at-end` instead: the build compiles everything, prints the
-distinct warnings, then fails. That flag runs the build through
+distinct warnings, then fails. It also fails on a note that follows no
+warning or error, such as GCC's `-Wpsabi` or `#pragma message`, which
+`-Werror` lets through. That flag runs the build through
 `tools/check_build_warnings.py`, so it needs Python. Switching between these
 modes recompiles everything once.
 

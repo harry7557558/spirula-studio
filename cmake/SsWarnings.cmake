@@ -25,6 +25,11 @@ if(MSVC)
         /wd4127 /wd4201 /wd4310 /wd4324 /wd4702)
 else()
     set(ss_warn_cxx -Wall -Wextra -Wno-missing-field-initializers)
+    # aarch64 GCC notes every std::pair passed by value (ABI changed in GCC
+    # 10.1); that only matters when linking objects built by an older GCC.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+        list(APPEND ss_warn_cxx -Wno-psabi)
+    endif()
 endif()
 set(ss_warn_cuda "")
 if(SS_WARNINGS_AS_ERRORS)

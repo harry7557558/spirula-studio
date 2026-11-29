@@ -306,7 +306,8 @@ double time_ms(F&& f) {
 int bench() {
     std::mt19937 rng(99u);
     std::printf("%-11s %-24s %9s %9s\n", "resolution", "skybox", "fwd ms", "bwd ms");
-    for (auto [W, H] : {std::pair<int, int>{1280, 720}, {1920, 1080}, {3840, 2160}}) {
+    for (const auto& size : {std::pair<int, int>{1280, 720}, {1920, 1080}, {3840, 2160}}) {
+        const int W = size.first, H = size.second;  // C++17 lambdas can't capture structured bindings
         const Camera cam = make_cameras("PINHOLE", 1, W, H, 0.5f, rng);
         const int64_t pix = (int64_t)H * W;
         float* d_vm = upload(cam.viewmats);
