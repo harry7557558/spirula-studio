@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "core/Env.h"
+#include "sfm/core/LensCalibration.h"
 #include "sfm/core/Telemetry.h"
 #include "sfm/tests/TestMain.h"
 
@@ -1175,10 +1176,33 @@ static int cmdTelemetryTest(int argc, char** argv) {
                 continue;
             }
             std::printf("%s", telemetry_report(tm, telemetry_check(tm)).c_str());
-            for (const LensCalibration& l : video_lenses(std::string(argv[i])))
+            for (const LensCalibration& l : video_lenses(std::string(argv[i]))) {
                 std::printf("lens track %d (%s): %dx%d fx %.4f fy %.4f cx %.4f cy %.4f k %.7g %.7g %.7g %.7g %.7g "
                             "p %.7g %.7g\n", l.track, l.lens.c_str(), l.width, l.height, l.fx, l.fy, l.cx, l.cy,
                             l.k[0], l.k[1], l.k[2], l.k[3], l.k[4], l.p1, l.p2);
+                if (l.form == LensForm::Mei) {
+                    std::printf("  mei xi %.7g d", l.xi);
+                    for (double d : l.mei) std::printf(" %.6g", d);
+                    std::printf("%s, read to %.1f deg\n", l.mirror ? ", mirrored" : "",
+                                l.fov_limit * 180 / M_PI);
+                }
+                if (l.has_pose) {
+                    const double* R = l.rig_from_cam;
+                    const double ang = std::acos(std::max(-1.0, std::min(1.0, (R[0] + R[4] + R[8] - 1) / 2)));
+                    std::printf("  on the rig: turned %.3f deg, t %.2f %.2f %.2f mm, R %.5f %.5f %.5f / "
+                                "%.5f %.5f %.5f / %.5f %.5f %.5f\n", ang * 180 / M_PI,
+                                1e3 * l.rig_from_cam_t[0], 1e3 * l.rig_from_cam_t[1],
+                                1e3 * l.rig_from_cam_t[2], R[0], R[1], R[2], R[3], R[4], R[5], R[6], R[7],
+                                R[8]);
+                }
+                LensFit fit;
+                if (lensParams(l, CamModel::ThinPrismFisheye, fit)) {
+                    std::printf("  thin-prism-fisheye to %.1f deg, worst %.3f px:", fit.theta_max * 180 / M_PI,
+                                fit.max_px);
+                    for (double v : fit.params) std::printf(" %.7g", v);
+                    std::printf("\n");
+                }
+            }
             const VideoLogProfile lp = video_log_profile(std::string(argv[i]));
             std::printf("log profile: %s (%s)\n", lp.log.empty() ? "none" : lp.log.c_str(),
                         lp.camera.c_str());

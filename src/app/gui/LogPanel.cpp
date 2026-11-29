@@ -129,6 +129,8 @@ void GuiApp::write_run_settings(std::ofstream& f) {
     line("video_fps", cfg_str(j.prep.video_fps));
     line("adaptive_fps", cfg_str(j.prep.adaptive_fps));
     if (j.prep.adaptive_fps) line("adaptive_range", cfg_str(j.prep.adaptive_range));
+    line("track_camera", cfg_str(j.prep.track_camera));
+    if (j.prep.track_camera) line("track_overlap", cfg_str(j.prep.track_overlap));
     for (const PrepInput& s : _sources)
         if (s.is_video && s.fps != 0.0f)
             line("video_fps:" + (s.subdir.empty() ? s.path : s.subdir),

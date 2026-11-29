@@ -227,12 +227,27 @@ void GuiApp::draw_dataset_basics() {
         // The rate itself is a column of the input list, beside the video it
         // describes; what is left here is what it means for all of them.
         ImGui::BeginDisabled(dataset_locked(Stage::Frames));
+        // Tracking spaces the frames itself, so the motion pass has nothing left to do.
+        ImGui::BeginDisabled(_sfm_job.prep.track_camera);
         ui::Checkbox(dmsg::adaptive_fps, &_sfm_job.prep.adaptive_fps);
-        ui::help_on_hover(dmsg::adaptive_fps_help);
-        if (_sfm_job.prep.adaptive_fps &&
+        ImGui::EndDisabled();
+        if (_sfm_job.prep.track_camera) ui::help_on_hover_disabled(dmsg::adaptive_off_tracked);
+        else ui::help_on_hover(dmsg::adaptive_fps_help);
+        ui::Checkbox(dmsg::track_camera, &_sfm_job.prep.track_camera);
+        ui::help_on_hover(dmsg::track_camera_help);
+        if (_sfm_job.prep.track_camera) {
+            ImGui::Indent();
+            ImGui::SetNextItemWidth(px(kFieldW));
+            ui::SliderFloat(dmsg::track_overlap, &_sfm_job.prep.track_overlap, 0.5f, 0.95f,
+                            "%.2f");
+            ui::help_on_hover(dmsg::track_overlap_help);
+            if (_sfm_job.prep.skip_blurry) ui::TextDisabledWrapped(dmsg::track_blur_note);
+            ImGui::Unindent();
+        }
+        if (_sfm_job.prep.adaptive_fps && !_sfm_job.prep.track_camera &&
             all_videos_every_frame(_sources, _sfm_job.prep.video_fps))
             ui::TextColoredWrapped(kWarn, dmsg::adaptive_fps_every_frame);
-        if (_sfm_job.prep.adaptive_fps) {
+        if (_sfm_job.prep.adaptive_fps && !_sfm_job.prep.track_camera) {
             ImGui::Indent();
             ImGui::SetNextItemWidth(px(kFieldW));
             ui::SliderFloat(dmsg::adaptive_range, &_sfm_job.prep.adaptive_range,

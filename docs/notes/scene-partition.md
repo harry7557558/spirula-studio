@@ -1,7 +1,7 @@
 # Scene partitioning: train a reconstruction in parts and merge the models
 
-`spirula partition` and the GUI's Partition panel (dataset screen, beside
-"Open in Trainer" and "Edit Reconstruction") split one reconstruction into
+`spirula partition` and the GUI's Partition panel (a link in the header of the
+dataset and training screens, and of the viewer over a reconstruction) split one reconstruction into
 parts that each fit a single training run, and merge the trained parts back
 into one model. The code is portable host code in `data/ScenePartition.h`,
 `data/LabelField.h`, `data/Region.h`, `data/RegionProgram.h`,
@@ -301,7 +301,7 @@ matches the full model.
    points spread over the splat's Gaussian (`--roi-splat-samples`) -- normal
    oriented by the nearest training camera -- and a splat with none inside
    draws for relocation and growth with `--roi-outside-weight` (1e-4)
-   instead of 1, in both the revised and the MCMC path.
+   instead of 1.
    `--roi-outside-opacity-decay` would also scale their opacity at every
    refine step; it is off (1), because the pixels those
    splats explained still had to be explained, and the parts grew splats in

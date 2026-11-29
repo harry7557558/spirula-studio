@@ -26,6 +26,8 @@
 
 namespace app {
 
+class TrackLive;
+
 // Auto uses native decoding when startup succeeds, otherwise software ffmpeg.
 enum class FrameDecoder { Auto, Builtin, Ffmpeg };
 
@@ -65,6 +67,21 @@ struct FrameExtractJob : FrameLook {
     // within `adaptive_range` of it. Costs one extra pass over the first track.
     bool  adaptive = false;
     float adaptive_range = 4.0f;
+    // Follow the camera through the whole video first (app/FrameTrack.h) and
+    // keep frames by how far the view moved, neighbours sharing `slam_overlap`
+    // of it; `skip` and `adaptive` are then not read. Needs the SfM library.
+    bool  slam = false;
+    float slam_overlap = 0.8f;
+    // Where the camera could not be followed: a frame every this many source
+    // frames. 0 = two a second.
+    int   slam_fallback = 0;
+    // Lenses packed into each frame of a one-track file (an .lrv, a QooCam
+    // .mp4), which that pass follows as separate lenses. The frames are still
+    // written whole; whoever cuts them apart names the halves cam0/, cam1/.
+    int   track_lenses = 0;
+    // Where that pass's camera track is written for the reconstruction to
+    // start from; empty = <image_dir>/../tracks/<image_dir's name>.track.
+    std::string track_file;
     // Which chosen frames are left out after all (app/FramePick.h, PickRule):
     // blurred across more than `blur_reject` pixels, or too like the last one
     // kept. 0 = off.
@@ -92,6 +109,11 @@ struct FrameExtractStats {
     double decode = 0, sharpness = 0, convert = 0, mask = 0, submit = 0;
     double drain = 0, total = 0, encode_cpu = 0;
     double plan = 0;                 // the adaptive pass, decode included
+    double track = 0;                // the camera-tracking pass, decode included
+    int64_t tracked = 0;             // frames it posed
+    int    track_chunks = 0;
+    int64_t track_metric = 0;        // ... of them in metres, through a lens the file calibrated
+    int64_t planned = 0;             // instants the plan kept; 0 where no plan was made
     int64_t decoded = 0, measured = 0, written = 0, analyzed = 0;
     int64_t blurry = 0, similar = 0; // chosen frames PickRule left out
     int    tracks = 1;
@@ -102,7 +124,8 @@ struct FrameExtractStats {
 struct FrameExtractSinks {
     // One line of human-readable progress. May be called from a worker thread.
     std::function<void(const std::string&)> log;
-    // (frames written so far, frames decoded so far). Called per written frame.
+    // (frames written so far, frames decoded so far). Called per written frame,
+    // and every 32 decoded between them.
     std::function<void(int64_t, int64_t)> progress;
     // The adaptive pass, which writes nothing and runs before anything else
     // does: (frames looked at, frames in the track). Called as it goes.
@@ -122,6 +145,9 @@ struct FrameExtractSinks {
     // the pixels: the decoder does not wait.
     std::function<void(const uint8_t* rgb, int w, int h,
                        const std::string& path)> preview;
+    // The camera-tracking pass as it goes (app/TrackLive.h), for a panel that
+    // draws it; null where nobody is looking.
+    TrackLive* tracking = nullptr;
     // Polled between frames; set it to stop early. Frames already written stay.
     const std::atomic<bool>* cancel = nullptr;
 };
@@ -138,9 +164,17 @@ bool scan_motion(const FrameExtractJob& job, const FrameExtractSinks& sinks,
                  MotionPlanInput& out, FrameExtractStats& stats,
                  std::string& error);
 
+// The camera followed through the whole video (app/FrameTrack.h): one decode
+// of its lenses, nothing written. Only in builds with the SfM library.
+struct TrackScan;
+bool scan_track(const FrameExtractJob& job, const FrameExtractSinks& sinks,
+                TrackScan& out, std::string& error);
+// Where extract_frames() writes a job's camera track.
+std::string track_file_for(const FrameExtractJob& job);
+
 // What a plan came out as: the log line, and `sinks.planned`.
 void report_plan(const FrameExtractSinks& sinks, const std::vector<int64_t>& plan,
-                 int64_t frames, double fps);
+                 int64_t frames, double fps, bool tracked = false);
 
 // The timing table `spirula-sam extract` prints, so the CLI and the GUI log
 // agree on what the numbers mean.

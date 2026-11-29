@@ -566,6 +566,126 @@ SS_MSG(scanning_motion,
     RU("Изучается движение: {0} из {1} кадров файла {2}"),
     TR("Hareket inceleniyor: {2} dosyasının {1} karesinden {0} tanesi"));
 
+SS_MSG(track_summary,
+    EN("Camera tracking: {0} of {1} frames posed in {2} chunk(s), {3} s."),
+    JA("カメラ追跡: {1} フレーム中 {0} フレームの姿勢を {2} 区間で求めました（{3} 秒）。"),
+    ZH_HANS("相机跟踪：{1} 帧中有 {0} 帧得到位姿，分为 {2} 段，用时 {3} 秒。"),
+    ZH_HANT("相機追蹤：{1} 影格中有 {0} 影格得到位姿，分為 {2} 段，用時 {3} 秒。"),
+    KO("카메라 추적: {1}개 프레임 중 {0}개의 자세를 {2}개 구간으로 구했습니다({3}초)."),
+    DE("Kameraverfolgung: {0} von {1} Bildern in {2} Abschnitt(en) verortet, {3} s."),
+    FR("Suivi de caméra : {0} images sur {1} positionnées en {2} segment(s), {3} s."),
+    ES("Seguimiento de cámara: {0} de {1} fotogramas con pose en {2} tramo(s), {3} s."),
+    PT("Rastreio da câmera: {0} de {1} quadros com pose em {2} trecho(s), {3} s."),
+    IT("Tracciamento camera: {0} fotogrammi su {1} con posa in {2} tratto/i, {3} s."),
+    NL("Camera volgen: {0} van {1} beelden geplaatst in {2} stuk(ken), {3} s."),
+    RU("Отслеживание камеры: позы для {0} из {1} кадров, участков: {2}, {3} с."),
+    TR("Kamera izleme: {1} kareden {0} tanesi {2} parçada konumlandı, {3} sn."));
+
+SS_MSG(track_poses,
+    EN("Camera track: {0} of {1} posed frames are in metres through the file's lens calibration; their poses start the reconstruction."),
+    JA("カメラ軌跡: 姿勢のある {1} フレーム中 {0} フレームは、ファイルのレンズ校正によりメートル単位です。その姿勢から再構成を始めます。"),
+    ZH_HANS("相机轨迹：{1} 个有位姿的帧中有 {0} 帧通过文件的镜头标定得到米制尺度；重建从这些位姿开始。"),
+    ZH_HANT("相機軌跡：{1} 個有位姿的影格中有 {0} 個透過檔案的鏡頭校正得到公尺尺度；重建從這些位姿開始。"),
+    KO("카메라 궤적: 자세가 있는 {1}개 프레임 중 {0}개가 파일의 렌즈 보정으로 미터 단위입니다. 이 자세에서 재구성을 시작합니다."),
+    DE("Kamerabahn: {0} von {1} verorteten Bildern liegen über die Linsenkalibrierung der Datei in Metern vor; ihre Posen starten die Rekonstruktion."),
+    FR("Trajectoire de caméra : {0} des {1} images positionnées sont en mètres grâce à l’étalonnage d’objectif du fichier ; leurs poses lancent la reconstruction."),
+    ES("Trayectoria de cámara: {0} de {1} fotogramas con pose están en metros gracias a la calibración de lente del archivo; sus poses inician la reconstrucción."),
+    PT("Trajetória da câmera: {0} de {1} quadros com pose estão em metros pela calibração de lente do arquivo; suas poses iniciam a reconstrução."),
+    IT("Traiettoria camera: {0} dei {1} fotogrammi con posa sono in metri grazie alla calibrazione dell’obiettivo nel file; le loro pose avviano la ricostruzione."),
+    NL("Camerabaan: {0} van {1} geplaatste beelden staan in meters via de lenskalibratie van het bestand; hun poses starten de reconstructie."),
+    RU("Траектория камеры: {0} из {1} кадров с позой заданы в метрах по калибровке объектива из файла; с их поз начинается реконструкция."),
+    TR("Kamera izi: konumu olan {1} kareden {0} tanesi dosyanın mercek kalibrasyonu sayesinde metre cinsinden; yeniden yapılandırma bu konumlardan başlar."));
+
+SS_MSG(track_pairs_no_lens,
+    EN("Camera track: the file states no lens calibration, so the track only suggests which frames to match."),
+    JA("カメラ軌跡: ファイルにレンズ校正がないため、軌跡は照合するフレームの候補を示すだけです。"),
+    ZH_HANS("相机轨迹：文件没有镜头标定，因此轨迹只用于建议要匹配的帧。"),
+    ZH_HANT("相機軌跡：檔案沒有鏡頭校正，因此軌跡只用於建議要比對的影格。"),
+    KO("카메라 궤적: 파일에 렌즈 보정이 없어 궤적은 매칭할 프레임만 제안합니다."),
+    DE("Kamerabahn: Die Datei enthält keine Linsenkalibrierung, die Bahn schlägt daher nur vor, welche Bilder abzugleichen sind."),
+    FR("Trajectoire de caméra : le fichier ne donne pas d’étalonnage d’objectif ; elle ne sert donc qu’à proposer les images à apparier."),
+    ES("Trayectoria de cámara: el archivo no indica calibración de lente, así que solo sugiere qué fotogramas emparejar."),
+    PT("Trajetória da câmera: o arquivo não traz calibração de lente, então ela só sugere quais quadros corresponder."),
+    IT("Traiettoria camera: il file non indica la calibrazione dell’obiettivo, quindi suggerisce soltanto quali fotogrammi abbinare."),
+    NL("Camerabaan: het bestand bevat geen lenskalibratie, dus de baan stelt alleen voor welke beelden te matchen."),
+    RU("Траектория камеры: в файле нет калибровки объектива, поэтому траектория лишь подсказывает, какие кадры сопоставлять."),
+    TR("Kamera izi: dosyada mercek kalibrasyonu yok, bu yüzden iz yalnızca hangi karelerin eşleştirileceğini önerir."));
+
+SS_MSG(track_pairs_no_scale,
+    EN("Camera track: neither the accelerometer nor GPS gave a scale in metres, so the track only suggests which frames to match."),
+    JA("カメラ軌跡: 加速度計からも GPS からもメートル単位のスケールが得られなかったため、軌跡は照合するフレームの候補を示すだけです。"),
+    ZH_HANS("相机轨迹：加速度计和 GPS 都没有给出米制尺度，因此轨迹只用于建议要匹配的帧。"),
+    ZH_HANT("相機軌跡：加速度計和 GPS 都沒有給出公尺尺度，因此軌跡只用於建議要比對的影格。"),
+    KO("카메라 궤적: 가속도계와 GPS 모두 미터 단위 스케일을 주지 못해 궤적은 매칭할 프레임만 제안합니다."),
+    DE("Kamerabahn: Weder Beschleunigungssensor noch GPS lieferten einen Maßstab in Metern, die Bahn schlägt daher nur vor, welche Bilder abzugleichen sind."),
+    FR("Trajectoire de caméra : ni l’accéléromètre ni le GPS n’ont donné d’échelle en mètres ; elle ne sert donc qu’à proposer les images à apparier."),
+    ES("Trayectoria de cámara: ni el acelerómetro ni el GPS dieron una escala en metros, así que solo sugiere qué fotogramas emparejar."),
+    PT("Trajetória da câmera: nem o acelerômetro nem o GPS deram uma escala em metros, então ela só sugere quais quadros corresponder."),
+    IT("Traiettoria camera: né l’accelerometro né il GPS hanno dato una scala in metri, quindi suggerisce soltanto quali fotogrammi abbinare."),
+    NL("Camerabaan: versnellingsmeter noch GPS gaf een schaal in meters, dus de baan stelt alleen voor welke beelden te matchen."),
+    RU("Траектория камеры: ни акселерометр, ни GPS не дали масштаб в метрах, поэтому траектория лишь подсказывает, какие кадры сопоставлять."),
+    TR("Kamera izi: ne ivmeölçer ne de GPS metre cinsinden ölçek verdi, bu yüzden iz yalnızca hangi karelerin eşleştirileceğini önerir."));
+
+SS_MSG(track_pairs_turned,
+    EN("Camera track: the frames are rotated before they are written, so the track only suggests which frames to match."),
+    JA("カメラ軌跡: フレームは回転して書き出されるため、軌跡は照合するフレームの候補を示すだけです。"),
+    ZH_HANS("相机轨迹：帧在写出前被旋转，因此轨迹只用于建议要匹配的帧。"),
+    ZH_HANT("相機軌跡：影格在寫出前被旋轉，因此軌跡只用於建議要比對的影格。"),
+    KO("카메라 궤적: 프레임이 회전된 뒤 기록되므로 궤적은 매칭할 프레임만 제안합니다."),
+    DE("Kamerabahn: Die Bilder werden vor dem Schreiben gedreht, die Bahn schlägt daher nur vor, welche Bilder abzugleichen sind."),
+    FR("Trajectoire de caméra : les images sont tournées avant d’être écrites ; elle ne sert donc qu’à proposer les images à apparier."),
+    ES("Trayectoria de cámara: los fotogramas se giran antes de escribirse, así que solo sugiere qué fotogramas emparejar."),
+    PT("Trajetória da câmera: os quadros são girados antes de serem gravados, então ela só sugere quais quadros corresponder."),
+    IT("Traiettoria camera: i fotogrammi vengono ruotati prima di essere scritti, quindi suggerisce soltanto quali fotogrammi abbinare."),
+    NL("Camerabaan: de beelden worden gedraaid voordat ze worden geschreven, dus de baan stelt alleen voor welke beelden te matchen."),
+    RU("Траектория камеры: кадры поворачиваются перед записью, поэтому траектория лишь подсказывает, какие кадры сопоставлять."),
+    TR("Kamera izi: kareler yazılmadan önce döndürülüyor, bu yüzden iz yalnızca hangi karelerin eşleştirileceğini önerir."));
+
+SS_MSG(tracking_camera,
+    EN("Following the camera: {0} of {1} frames of {2}"),
+    JA("カメラを追跡中: {2} の {1} フレーム中 {0} フレーム"),
+    ZH_HANS("正在跟踪相机：{2} 的 {1} 帧中的第 {0} 帧"),
+    ZH_HANT("正在追蹤相機：{2} 的 {1} 個影格中的第 {0} 個"),
+    KO("카메라 추적 중: {2}의 {1}개 프레임 중 {0}개"),
+    DE("Kamera wird verfolgt: {0} von {1} Bildern von {2}"),
+    FR("Suivi de la caméra : {0} images sur {1} de {2}"),
+    ES("Siguiendo la cámara: {0} de {1} fotogramas de {2}"),
+    PT("Seguindo a câmera: {0} de {1} quadros de {2}"),
+    IT("Tracciamento della camera: {0} fotogrammi su {1} di {2}"),
+    NL("Camera volgen: {0} van {1} beelden van {2}"),
+    RU("Отслеживание камеры: {0} из {1} кадров файла {2}"),
+    TR("Kamera izleniyor: {2} dosyasının {1} karesinden {0} tanesi"));
+
+SS_MSG(track_unwritable,
+    EN("The camera track could not be written to {0}; reconstruction will start without it."),
+    JA("カメラ軌跡を {0} に書き込めませんでした。復元は軌跡なしで開始します。"),
+    ZH_HANS("无法将相机轨迹写入 {0}；重建将在没有轨迹的情况下开始。"),
+    ZH_HANT("無法將相機軌跡寫入 {0}；重建將在沒有軌跡的情況下開始。"),
+    KO("카메라 궤적을 {0}에 쓸 수 없습니다. 궤적 없이 복원을 시작합니다."),
+    DE("Die Kamerabahn konnte nicht nach {0} geschrieben werden; die Rekonstruktion startet ohne sie."),
+    FR("La trajectoire de caméra n’a pas pu être écrite dans {0} ; la reconstruction démarrera sans elle."),
+    ES("No se pudo escribir la trayectoria de cámara en {0}; la reconstrucción empezará sin ella."),
+    PT("Não foi possível gravar a trajetória da câmera em {0}; a reconstrução começará sem ela."),
+    IT("Impossibile scrivere la traiettoria della camera in {0}; la ricostruzione partirà senza."),
+    NL("Het camerapad kon niet naar {0} worden geschreven; de reconstructie start zonder."),
+    RU("Не удалось записать траекторию камеры в {0}; реконструкция начнётся без неё."),
+    TR("Kamera izi {0} konumuna yazılamadı; yeniden yapılandırma onsuz başlayacak."));
+
+SS_MSG(track_plan,
+    EN("Frame plan from the camera track: {0} frames, between {1} and {2} per second."),
+    JA("カメラ軌跡によるフレーム計画: {0} フレーム（毎秒 {1}〜{2} フレーム）。"),
+    ZH_HANS("按相机轨迹的取帧计划：{0} 帧，每秒 {1} 到 {2} 帧。"),
+    ZH_HANT("按相機軌跡的取影格計畫：{0} 影格，每秒 {1} 到 {2} 影格。"),
+    KO("카메라 궤적에 따른 프레임 계획: {0}개 프레임, 초당 {1}~{2}장."),
+    DE("Bildplan aus der Kamerabahn: {0} Einzelbilder, zwischen {1} und {2} pro Sekunde."),
+    FR("Plan d’images d’après la trajectoire : {0} images, entre {1} et {2} par seconde."),
+    ES("Plan de fotogramas según la trayectoria: {0} fotogramas, entre {1} y {2} por segundo."),
+    PT("Plano de quadros pela trajetória da câmera: {0} quadros, entre {1} e {2} por segundo."),
+    IT("Piano dei fotogrammi dalla traiettoria: {0} fotogrammi, tra {1} e {2} al secondo."),
+    NL("Beeldplan uit de camerabaan: {0} beelden, tussen {1} en {2} per seconde."),
+    RU("План кадров по траектории камеры: {0} кадров, от {1} до {2} в секунду."),
+    TR("Kamera izine göre kare planı: {0} kare, saniyede {1} ile {2} arasında."));
+
 SS_MSG(motion_plan,
     EN("Motion analysis: {0} frames planned, between {1} and {2} per second."),
     JA("動き解析: {0} フレームを予定しました（毎秒 {1}〜{2} フレーム）。"),
@@ -2498,46 +2618,19 @@ SS_MSG(ppisp_before_color_space_order,
     TR("{0}, {1} gerektirir: fotoğraf başına renk düzeltmesi her zaman sRGB'de "
        "uygulanır"));
 SS_MSG(learned_score_needs,
-    EN("--densify-learned-score requires: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    JA("--densify-learned-score には次が必要: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    ZH_HANS("--densify-learned-score 需要: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    ZH_HANT("--densify-learned-score 需要: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    KO("--densify-learned-score 에 필요: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    DE("--densify-learned-score benötigt: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    FR("--densify-learned-score requiert: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    ES("--densify-learned-score requiere: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    PT("--densify-learned-score exige: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    IT("--densify-learned-score richiede: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    NL("--densify-learned-score vereist: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    RU("--densify-learned-score требует: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    TR("--densify-learned-score gerektirir: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."));
-SS_MSG(dead_criterion_needs_revised,
-    EN("--dead-criterion {0} needs --use-revised-densification: the MCMC "
-       "relocation tests opacity only"),
-    JA("--dead-criterion {0} には --use-revised-densification が必要です。MCMC "
-       "の再配置は不透明度しか見ません"),
-    ZH_HANS("--dead-criterion {0} 需要开启 --use-revised-densification：MCMC "
-            "重定位只检查不透明度"),
-    ZH_HANT("--dead-criterion {0} 需要開啟 --use-revised-densification：MCMC "
-            "重定位只檢查不透明度"),
-    KO("--dead-criterion {0}에는 --use-revised-densification이 필요합니다. "
-       "MCMC 재배치는 불투명도만 봅니다"),
-    DE("--dead-criterion {0} setzt --use-revised-densification voraus: Die "
-       "MCMC-Umverteilung prüft nur die Deckkraft"),
-    FR("--dead-criterion {0} requiert --use-revised-densification : la "
-       "relocalisation MCMC ne teste que l'opacité"),
-    ES("--dead-criterion {0} requiere --use-revised-densification: la "
-       "reubicación MCMC solo comprueba la opacidad"),
-    PT("--dead-criterion {0} exige --use-revised-densification: a realocação "
-       "MCMC só testa a opacidade"),
-    IT("--dead-criterion {0} richiede --use-revised-densification: il "
-       "riposizionamento MCMC controlla solo l'opacità"),
-    NL("--dead-criterion {0} vereist --use-revised-densification: de "
-       "MCMC-herplaatsing test alleen de dekking"),
-    RU("--dead-criterion {0} требует --use-revised-densification: перемещение "
-       "MCMC проверяет только непрозрачность"),
-    TR("--dead-criterion {0}, --use-revised-densification gerektirir: MCMC "
-       "yeniden yerleştirmesi yalnızca saydamsızlığı sınar"));
+    EN("--densify-learned-score requires:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    JA("--densify-learned-score には次が必要:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    ZH_HANS("--densify-learned-score 需要:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    ZH_HANT("--densify-learned-score 需要:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    KO("--densify-learned-score 에 필요:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    DE("--densify-learned-score benötigt:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    FR("--densify-learned-score requiert:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    ES("--densify-learned-score requiere:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    PT("--densify-learned-score exige:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    IT("--densify-learned-score richiede:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    NL("--densify-learned-score vereist:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    RU("--densify-learned-score требует:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    TR("--densify-learned-score gerektirir:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."));
 SS_MSG(bad_quantization_level,
     EN("quantization_level must be 0 or 1"),
     JA("quantization_level は 0 か 1 にしてください"),
@@ -3449,6 +3542,67 @@ SS_MSG(err_no_video_decoder,
        "('{1}'). Установите ffmpeg или укажите путь через --ffmpeg."),
     TR("Kareler burada süreç içinde çözülemiyor ({0}) ve ffmpeg bulunamadı ('{1}'). "
        "ffmpeg'i kurun ya da yolunu --ffmpeg ile verin."));
+
+SS_MSG(err_video_gpu_lost,
+    EN("The GPU stopped while extracting frames. Turn on \"Extract frames with "
+       "ffmpeg\" in Advanced (--decoder ffmpeg), or update the graphics driver."),
+    JA("切り出し中に GPU が停止しました。詳細設定の「フレームの切り出しに ffmpeg "
+       "を使う」（--decoder ffmpeg）か、ドライバの更新を試してください。"),
+    ZH_HANS("从视频抽取帧时 GPU 停止了响应。请在高级设置中打开“用 ffmpeg 抽取帧”"
+            "（--decoder ffmpeg），或更新显卡驱动。"),
+    ZH_HANT("從影片抽取影格時 GPU 停止了回應。請在進階設定中開啟「用 ffmpeg 抽取影"
+            "格」（--decoder ffmpeg），或更新顯示卡驅動程式。"),
+    KO("동영상에서 프레임을 추출하는 중에 GPU가 멈췄습니다. 고급에서 ‘ffmpeg으로 "
+       "프레임 추출’을 켜거나(--decoder ffmpeg) 그래픽 드라이버를 업데이트하세요."),
+    DE("Die GPU blieb beim Extrahieren stehen. Unter Erweitert „Bilder mit "
+       "ffmpeg extrahieren“ (--decoder ffmpeg) einschalten oder den Treiber "
+       "aktualisieren."),
+    FR("Le GPU s'est arrêté pendant l'extraction. Activez « Extraire les images "
+       "avec ffmpeg » dans Avancé (--decoder ffmpeg), ou mettez à jour le pilote."),
+    ES("La GPU se detuvo al extraer los fotogramas del vídeo. Activa «Extraer los "
+       "fotogramas con ffmpeg» en Avanzado (--decoder ffmpeg) o actualiza el "
+       "controlador gráfico."),
+    PT("A GPU parou ao extrair os quadros do vídeo. Ative “Extrair os quadros com "
+       "ffmpeg” em Avançado (--decoder ffmpeg) ou atualize o driver gráfico."),
+    IT("La GPU si è fermata durante l'estrazione dei fotogrammi dal video. Attiva "
+       "«Estrarre i fotogrammi con ffmpeg» in Avanzate (--decoder ffmpeg), oppure "
+       "aggiorna il driver grafico."),
+    NL("De GPU is gestopt tijdens het uithalen. Zet ‘Beelden met ffmpeg uithalen’ "
+       "aan bij Geavanceerd (--decoder ffmpeg), of werk het stuurprogramma bij."),
+    RU("GPU остановился при извлечении кадров из видео. Включите «Извлекать кадры "
+       "через ffmpeg» в расширенных настройках (--decoder ffmpeg) или обновите "
+       "графический драйвер."),
+    TR("Videodan kareler çıkarılırken GPU durdu. Gelişmiş’te “Kareleri ffmpeg ile "
+       "çıkar” seçeneğini açın (--decoder ffmpeg) veya grafik sürücüsünü "
+       "güncelleyin."));
+
+SS_MSG(vk_layer_turned_off,
+    EN("Turned off the Vulkan layer of {0}, which is known to crash this app. Set "
+       "SS_VK_KEEP_LAYERS=1 to keep it."),
+    JA("{0} の Vulkan レイヤーを無効にしました。このアプリをクラッシュさせることが"
+       "分かっています。残すには SS_VK_KEEP_LAYERS=1 を設定してください。"),
+    ZH_HANS("已关闭 {0} 的 Vulkan 层，已知它会使本应用崩溃。如需保留，请设置 "
+            "SS_VK_KEEP_LAYERS=1。"),
+    ZH_HANT("已關閉 {0} 的 Vulkan 層，已知它會使本應用程式當機。如需保留，請設定 "
+            "SS_VK_KEEP_LAYERS=1。"),
+    KO("{0}의 Vulkan 레이어를 껐습니다. 이 앱을 충돌시키는 것으로 알려져 있습니다. "
+       "유지하려면 SS_VK_KEEP_LAYERS=1 을 설정하세요."),
+    DE("Die Vulkan-Ebene von {0} wurde abgeschaltet; sie bringt diese App "
+       "bekanntermaßen zum Absturz. Mit SS_VK_KEEP_LAYERS=1 bleibt sie an."),
+    FR("La couche Vulkan de {0} a été désactivée : elle fait planter cette "
+       "application. Définissez SS_VK_KEEP_LAYERS=1 pour la garder."),
+    ES("Se desactivó la capa Vulkan de {0}, que hace fallar esta aplicación. "
+       "Define SS_VK_KEEP_LAYERS=1 para mantenerla."),
+    PT("A camada Vulkan de {0} foi desativada: ela faz este app travar. Defina "
+       "SS_VK_KEEP_LAYERS=1 para mantê-la."),
+    IT("Il layer Vulkan di {0} è stato disattivato: fa andare in crash questa "
+       "app. Imposta SS_VK_KEEP_LAYERS=1 per tenerlo."),
+    NL("De Vulkan-laag van {0} is uitgezet: die laat deze app vastlopen. Zet "
+       "SS_VK_KEEP_LAYERS=1 om hem te houden."),
+    RU("Слой Vulkan программы {0} отключён: известно, что он роняет это "
+       "приложение. Чтобы оставить его, задайте SS_VK_KEEP_LAYERS=1."),
+    TR("{0} uygulamasının Vulkan katmanı kapatıldı: bu uygulamayı çökerttiği "
+       "biliniyor. Açık kalması için SS_VK_KEEP_LAYERS=1 ayarlayın."));
 
 SS_MSG(err_ffmpeg_extract_failed,
     EN("ffmpeg could not extract the frames (see the log)."),

@@ -29,6 +29,7 @@ static void saved_config() {
         "deblur_training_images": false,
         "optimizer_offload": "",
         "train_frame": "points",
+        "use_revised_densification": false,
         "cache_images": "cpu",
         "num_iterations": 1234
     })"), cfg);
@@ -39,7 +40,8 @@ static void saved_config() {
         const std::string name = key;
         check(name != "use_bvh" && name != "use_camera_optimizer" &&
               name != "deblur_training_images" && name != "optimizer_offload" &&
-              name != "train_frame", "retired fields are absent from saved configs");
+              name != "train_frame" && name != "use_revised_densification",
+              "retired fields are absent from saved configs");
     }
 
     train_config_from_json(json_parse(R"({"cache_images": "gpu"})"), cfg);
@@ -185,7 +187,16 @@ static void background_options() {
           "preserve_background: a skybox without a transparency draw stays off");
     cfg.mask_mode = "segment_and_ignore";
     check(train_mask_preserves_background(cfg),
-          "preserve_background: segment_and_ignore defaults on");
+          "preserve_background: segment_and_ignore defaults on for a skybox");
+    for (const char* fixed : {"black", "color"}) {
+        cfg.background_mode = fixed;
+        check(!train_mask_preserves_background(cfg),
+              "preserve_background: segment_and_ignore defaults off on a fixed background");
+    }
+    cfg.preserve_background = true;
+    check(train_mask_preserves_background(cfg),
+          "preserve_background: explicit true trains a fixed background's segments");
+    cfg.background_mode = "skybox";
     cfg.preserve_background = false;
     check(!train_mask_preserves_background(cfg), "preserve_background: explicit false wins");
     cfg.mask_mode = "segment";
@@ -225,6 +236,38 @@ static void loss_grad_subsample_options() {
     check(saved, "loss_grad_subsample is serialized");
 }
 
+static void step_config_loss_map_gating() {
+    TrainConfig cfg;
+    spirula::RunState st;
+    // Default stop is max(14000, 30000 - 2500) = 27500.
+    const EngineStepConfig early = spirula::build_step_config(cfg, st, 0);
+    const EngineStepConfig last = spirula::build_step_config(cfg, st, 27499);
+    const EngineStepConfig post = spirula::build_step_config(cfg, st, 27500);
+    check(early.loss.loss_map_mode != 0 && early.loss.compute_loss_map,
+          "loss map active at step 0");
+    check(last.loss.compute_loss_map, "loss map active on final densify step");
+    check(post.loss.loss_map_mode != 0 && !post.loss.compute_loss_map,
+          "loss map disabled post-densify while preserving configured mode");
+
+    cfg.densify_learned_score = true;
+    check(spirula::build_step_config(cfg, st, 27499).loss.learned_score,
+          "learned score active before densify stop");
+    check(!spirula::build_step_config(cfg, st, 27500).loss.learned_score,
+          "learned score disabled after densify stop");
+    cfg.densify_learned_score = false;
+
+    cfg.densify_score_blend_world_grad = 0.5f;
+    check(spirula::build_step_config(cfg, st, 27499).optim.write_densify_world_grad_score,
+          "world-grad score active before densify stop");
+    check(!spirula::build_step_config(cfg, st, 27500).optim.write_densify_world_grad_score,
+          "world-grad score disabled after densify stop");
+
+    cfg.refine_every = 0;
+    check(!spirula::build_step_config(cfg, st, 0).loss.compute_loss_map &&
+              !spirula::build_step_config(cfg, st, 0).optim.write_densify_world_grad_score,
+          "disabled refinement skips loss map and world-grad score");
+}
+
 int main() {
     presets();
     background_options();
@@ -233,6 +276,7 @@ int main() {
     background_export_height();
     mask_mode_resolution();
     loss_grad_subsample_options();
+    step_config_loss_map_gating();
     if (failures) return 1;
     std::puts("train_config_test: OK");
     return 0;

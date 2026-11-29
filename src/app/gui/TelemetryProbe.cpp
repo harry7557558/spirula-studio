@@ -33,6 +33,7 @@ TelemetryInfo probe(const std::string& path, bool is_video) {
     if (is_video) {
         sfm::Telemetry t;
         std::string err;
+        out.lenses = (int)sfm::video_lenses(path).size();
         if (!sfm::telemetry_read(path, t, err)) return out;
         out.gyro = !t.gyro.empty();
         out.accel = !t.accel.empty();

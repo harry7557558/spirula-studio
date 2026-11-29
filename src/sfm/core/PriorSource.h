@@ -19,10 +19,27 @@ namespace sfm {
 
 // One registered image as a source sees it: its id, its camera group and its
 // pose (world -> camera) in the model's own gauge.
+// Metres per model unit, and the model direction that is up.
+struct MeasuredFrame {
+    double scale = 0;
+    Vec3 up{0, 0, 1};
+    double spread = 0;   // relative, between the stretches that measured it
+    int frames = 0;
+};
+
 struct PosedImage {
     uint32_t image = 0;
     uint32_t camera = 0;
     Pose pose;
+};
+
+// Where image j's camera sits as image i's camera sees it, when a source
+// knows both in one frame: `t` in i's camera frame, `sigma` its 1-sigma per
+// axis in the same unit. A camera track states it (map/TrackPriors.h).
+struct RelativePlace {
+    Vec3 t{0, 0, 0};
+    double sigma = 0;
+    double depth = 0;   // how far what the two cameras look at is; 0 unknown
 };
 
 class PriorSource {
@@ -35,6 +52,25 @@ public:
     virtual bool relativeRotation(uint32_t i, uint32_t j, Mat3& R_ji, double& sigma) const = 0;
     // Images the source relates to `img` directly, nearest first.
     virtual std::vector<uint32_t> neighbours(uint32_t img) const = 0;
+    virtual bool relativePlace(uint32_t i, uint32_t j, RelativePlace& out) const {
+        (void)i;
+        (void)j;
+        (void)out;
+        return false;
+    }
+    // An image whose pose the source's factors hold by themselves, so a model
+    // need not see a point through it to keep it.
+    virtual bool holds(uint32_t img) const {
+        (void)img;
+        return false;
+    }
+    // The metres and the up a source measured itself for these posed images,
+    // rather than fits from them: a camera track's. False where it has none.
+    virtual bool measuredFrame(const std::vector<PosedImage>& imgs, MeasuredFrame& out) const {
+        (void)imgs;
+        (void)out;
+        return false;
+    }
     // Everything the source can state about these images, in their own
     // gauge: the source fits whatever it needs for that (an up axis, a scale,
     // a metric frame) from the poses it is handed. Image ids as given.
@@ -95,6 +131,18 @@ public:
             if (it != to_local_.end()) out.push_back(it->second);
         }
         return out;
+    }
+    bool relativePlace(uint32_t i, uint32_t j, RelativePlace& out) const override {
+        if (i >= to_global_.size() || j >= to_global_.size()) return false;
+        return inner_.relativePlace(to_global_[i], to_global_[j], out);
+    }
+    bool holds(uint32_t img) const override {
+        return img < to_global_.size() && inner_.holds(to_global_[img]);
+    }
+    bool measuredFrame(const std::vector<PosedImage>& imgs, MeasuredFrame& out) const override {
+        std::vector<PosedImage> g = imgs;
+        for (PosedImage& p : g) p.image = p.image < to_global_.size() ? to_global_[p.image] : ~0u;
+        return inner_.measuredFrame(g, out);
     }
     PosePriors factors(const std::vector<PosedImage>& imgs) override {
         std::vector<PosedImage> g = imgs;

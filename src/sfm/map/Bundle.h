@@ -104,6 +104,8 @@ struct BundleOptions {
     const RigTable* rigs = nullptr;
     bool use_rigs = true;
     bool refine_rigs = true;
+    // Of each member's own freedoms (RigDof), those this solve may move.
+    uint32_t rig_dof = 0x3F;
     // Frames holding a member together with another member of its rig before
     // its extrinsic is refined rather than held; below that, the two would
     // trade off against each other.
@@ -307,7 +309,7 @@ inline BundleLayout buildBundle(Reconstruction& rec, const BundleOptions& bopt) 
         const RigCalib& c = rec.rigs[L.memberOf[m].first];
         const uint32_t member = L.memberOf[m].second;
         bundle_detail::packPose(c.cam_from_rig[member], &P.exts[6 * m]);
-        const uint32_t mask = rigs->rigs[L.memberOf[m].first].members[member].dof;
+        const uint32_t mask = rigs->rigs[L.memberOf[m].first].members[member].dof & bopt.rig_dof;
         const bool held = !bopt.refine_rigs || (int)member == c.ref ||
                           (member < c.fixed.size() && c.fixed[member]) || mask == 0 ||
                           (int)memberCo[m] < bopt.rig_min_frames ||

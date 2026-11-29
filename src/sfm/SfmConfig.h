@@ -23,6 +23,8 @@
 // may, or the CLI and the GUI would have to agree on the fan-out separately.
 #pragma once
 
+#include "data/ImageColors.h"
+
 #include <cmath>
 #include <cstdio>
 #include <set>
@@ -74,6 +76,9 @@ struct TelemetryInput {
     // Off drops that half of the file's readings before anything sees them;
     // the lens calibration it carries is still read.
     bool imu = true, gps = true;
+    // The camera track extraction left for these frames (sfm/slam/Trajectory.h);
+    // `path` may then be empty: a video with a track and no telemetry.
+    std::string track;
 };
 
 // The aggregate. Sub-option structs are held unchanged so that library callers
@@ -120,6 +125,8 @@ struct SfmConfig {
 
     // The input files' colour space. Pixels convert to sRGB on decode, which
     // is what the detectors and the AI models were trained on.
+    spirula::ImageColors image_colors;
+    std::optional<spirula::ImageColor> point_color;
     std::string image_gamut = "Rec.709";
     bool image_is_linear = false;
     // "auto" or stops, for what the detectors see; finalize() parses it.
@@ -184,6 +191,13 @@ struct SfmConfig {
     // The same sensors inside the reconstruction (sfm/map/SensorPriors.h):
     // verification with the gyro's rotation fixed, registrations and solves
     // held to the sensors, pairs within `sensor_pair_radius` metres of GPS.
+
+    // The camera track extraction left beside the frames (map/TrackPriors.h):
+    // `track` names one file covering every image; the manifest lists several.
+    std::string track;
+    bool track_pairs = true;    // match the pairs the path makes neighbours
+    bool track_verify = true;   // drop a pair matched to a place the path was not at
+    bool track_seed = true;     // start each chunk's model from the tracked poses
     bool sensor_verify = true;
     bool sensor_map = true;
     bool sensor_pairs = false;   // on request only: extra matching, see src/sfm/README.md
@@ -463,6 +477,12 @@ struct SfmConfig {
       "mapper", 0, 0, "", telemetry)                                                               \
     F(sensor_gauge, "sensor-gauge", CMD_AUTO | CMD_MAP | CMD_MERGE, Tier::Advanced, "mapper", 0,   \
       0, "auto|up|none", sensor_gauge)                                                             \
+    F(track, "track", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced, "mapper", 0, 0, "", track)  \
+    F(track_pairs, "track-pairs", CMD_AUTO | CMD_MATCH, Tier::Expert, "mapper", 0, 0, "",          \
+      track_pairs)                                                                                 \
+    F(track_verify, "track-verify", CMD_AUTO | CMD_MATCH, Tier::Expert, "mapper", 0, 0, "",        \
+      track_verify)                                                                                \
+    F(track_seed, "track-seed", CMD_AUTO | CMD_MAP, Tier::Expert, "mapper", 0, 0, "", track_seed)  \
     G(sensor_verify, "sensor-verify", CMD_AUTO | CMD_MATCH, Tier::Expert, "mapper", 0, 0, "",    \
       sensor_verify)                                                                               \
     G(sensor_map, "sensor-map", CMD_AUTO | CMD_MAP, Tier::Expert, "mapper", 0, 0, "",            \
