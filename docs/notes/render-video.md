@@ -437,7 +437,8 @@ needed. A name it does not know takes the default, and a number out of range
 is clamped.
 
 **Coordinates.** Positions are in the primary model's (`sources[0]`) own
-file coordinates, before any placement in the editor. A rotation is
+file coordinates or, when `placement` is given, in the frame that placement
+moved the model into; opening the project moves them back. A rotation is
 camera-to-world as a quaternion `[w, x, y, z]` with OpenGL camera axes:
 x right, y up, looking down -z.
 
@@ -603,10 +604,11 @@ spirula render shot.json -o out.mp4 [--overwrite]
 ```
 
 Models are opened as a fresh GUI session opens them: in the file's own
-coordinates, with no placement from the editor, and a path that is not
-there is looked for beside the project. Where no flag says otherwise, the
-`-o` extension picks a photo or a video, the image format (`.jpg`, `.png`)
-and the container (`.mp4`, `.webm`, `.gif`). An output that is already
+coordinates, with no placement from the editor (keys laid out against a
+`placement` are moved back by it), and a path that is not there is looked
+for beside the project. Where no flag says otherwise, the `-o` extension
+picks a photo or a video, the image format (`.jpg`, `.png`) and the
+container (`.mp4`, `.webm`, `.gif`). An output that is already
 there is replaced only with `--overwrite`. A frame that does not render
 fails the whole render rather than leaving a broken frame in it; Ctrl+C
 stops it, encoder probes included, and removes a half-written video. Exit

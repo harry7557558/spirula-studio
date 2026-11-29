@@ -127,8 +127,7 @@ std::unique_ptr<FrameSink> open_output_sink(const RenderProject& p, const Encode
         const fs::path parent = fs::u8path(o.path).parent_path();
         if (!parent.empty()) fs::create_directories(parent, ec);
         const bool sphere = !p.keys.empty() && p.lens_at(0).projection == Projection::Equirect;
-        return open_pipe_sink(encoder_argv(e, W, H, o.fps, o.codec, o.quality, sphere, o.path),
-                              W, H);
+        return open_pipe_sink(encoder_argv(e, W, H, o.fps, o.codec, o.quality, sphere, o.path));
     }
     if (o.kind == OutputKind::Video) return open_gif_sink(o.path, W, H, o.fps, frames, o.quality);
     std::string path = o.path;

@@ -46,6 +46,11 @@ double now_s() {
 
 void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
+int stopped() {
+    std::fprintf(stderr, "%s\n", msg::render_cancelled.get());
+    return 130;
+}
+
 struct Options {
     std::string project, output, model, ffmpeg = "ffmpeg";
     int kind = -1, width = 0, height = 0, codec = -1, quality = -1;
@@ -223,6 +228,11 @@ int run(const Options& opt) {
                      format(msg::cli_project_unreadable, {opt.project, e.what()}).c_str());
         return 2;
     }
+    // Laid out against a moved model; the models open unmoved, as in the mode.
+    if (!p.placement.is_identity(1e-9)) {
+        transform_project(p, p.placement.inverse());
+        p.placement = spirula::Sim3();
+    }
     Output& o = p.output;
     if (opt.kind >= 0) o.kind = (OutputKind)opt.kind;
     if (opt.codec >= 0) {
@@ -310,7 +320,7 @@ int run(const Options& opt) {
     for (size_t i = 0; i < models.viewers.size(); i++) {
         SplatViewer& v = *models.viewers[i];
         while (v.state() == SplatViewer::State::Loading) {
-            if (g_stop) return 130;
+            if (g_stop) return stopped();
             sleep_ms(20);
         }
         for (const std::string& line : v.drain_log()) std::printf("%s\n", line.c_str());
@@ -339,14 +349,14 @@ int run(const Options& opt) {
         for (bool ready = false; !ready;) {
             ready = true;
             for (int i = 0; i < fr.source_count(); i++) ready = fr.effects_ready(i) && ready;
-            if (g_stop) return 130;
+            if (g_stop) return stopped();
             if (!ready) sleep_ms(20);
         }
 
         Encoder e;
         if (mp4) {
             if (probe.joinable()) probe.join();
-            if (g_stop) return 130;
+            if (g_stop) return stopped();
             int W = 0, H = 0;
             output_size(o, W, H);
             const bool gpu = builtin_encodes(gpu_codecs, gpu_max, o.codec, W, H);
@@ -366,10 +376,7 @@ int run(const Options& opt) {
             if (e.kind != Encoder::None) rc = render_all(p, fr, rt, e, photo_time, err);
         }
     }
-    if (rc == kStopped) {
-        std::fprintf(stderr, "%s\n", msg::render_cancelled.get());
-        return 130;
-    }
+    if (rc == kStopped) return stopped();
     if (rc != kWritten) {
         std::fprintf(stderr, "%s\n", format(msg::render_failed, {err}).c_str());
         return 1;
