@@ -723,14 +723,15 @@ inline bool train_mask_is_segment_and_ignore(const TrainConfig& c) {
 }
 
 // Whether segmented pixels keep their RGB loss, so the background trains there.
-// A skybox under a transparency draw shows only on segments: without this it
-// would never train, so `segment` defaults on for it.
+// Unset, on only for a skybox: a fixed colour can't learn, so splats would fill
+// in. `segment` also needs a draw, under which the skybox shows nowhere else.
 inline bool train_mask_preserves_background(const TrainConfig& c) {
+    const bool skybox = c.background_mode == "skybox";
     switch (resolve_train_mask_mode(c)) {
     case ResolvedMaskMode::Segment:
-        return c.preserve_background.value_or(c.background_mode == "skybox" &&
+        return c.preserve_background.value_or(skybox &&
                                               c.background_transparency_suppression != "none");
-    case ResolvedMaskMode::SegmentAndIgnore: return c.preserve_background.value_or(true);
+    case ResolvedMaskMode::SegmentAndIgnore: return c.preserve_background.value_or(skybox);
     default: return false;
     }
 }

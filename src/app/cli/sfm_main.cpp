@@ -949,11 +949,16 @@ static int cmdMap(int argc, char** argv) {
         cfg.sensor_map && !priors ? makeExifGpsPriors(cfg, cfg.image_dir, db, cs, opt.verbose)
                                   : nullptr;
     PriorSource* mapped = priors ? static_cast<PriorSource*>(priors.get()) : exif_priors.get();
+    // A camera track answers for that source too, and seeds the models.
+    const std::vector<TrackFile> tracks = loadTracks(cfg);
+    std::unique_ptr<TrackPriors> track_priors =
+        cfg.sensor_map ? makeTrackPriors(tracks, db, mapped, opt.verbose) : nullptr;
+    if (track_priors) mapped = track_priors.get();
     Mapper mapper(db, feats, opt, cs.ids, &rigs, &seqs, mapped);
     std::vector<Reconstruction> models;
     AssembleStats ast;
     if (cfg.resume.empty()) {
-        models = runMapper(mapper, db, feats, cfg, ast);
+        models = runMapper(mapper, db, feats, cfg, ast, cfg.track_seed ? track_priors.get() : nullptr);
     } else {
         // Adopt what a previous run wrote and work on it instead. The models
         // must come from this database (image ids are positions in it); adopt()

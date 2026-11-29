@@ -308,6 +308,8 @@ void SourcePreview::show(const PreviewInput& in) {
     _in.kept_fps = in.kept_fps;
     _in.clip_locked = in.clip_locked;
     _in.lut = in.lut;
+    _in.tracking = in.tracking;
+    _in.file_lenses = in.file_lenses;
     if (key == _key) return;
     const PreviewInput::Kind was = _in.kind;
     clear();
@@ -747,6 +749,19 @@ void SourcePreview::draw_details() {
             }
             if (d->imu_rate_hz > 0.0)
                 row(pmsg::d_imu_rate, format(pmsg::hz_value, {fixed(d->imu_rate_hz, 0)}));
+        }
+        // What following the camera will make of it: the file's lens, and a
+        // scale from its accelerometer or GPS, are what let its poses be used.
+        const bool lens = _in.pano.valid() || _in.file_lenses > 0;
+        if (_in.file_lenses >= 0 || _in.pano.valid())
+            row(pmsg::d_lens_cal, _in.pano.valid() ? pmsg::lens_packing.get()
+                                  : lens          ? pmsg::lens_in_file.get()
+                                                  : pmsg::lens_not_in_file.get());
+        if (_in.tracking) {
+            const std::shared_ptr<const SensorData> d = _sensors.data();
+            const bool scale = d && d->done && (d->imu_usable || d->gps_usable);
+            row(pmsg::d_track_use, lens && scale ? pmsg::track_use_poses.get()
+                                                 : pmsg::track_use_spacing.get());
         }
     } else if (L) {
         if (_in.kind == PreviewInput::Kind::Photos) {

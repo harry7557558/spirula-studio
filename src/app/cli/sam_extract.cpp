@@ -20,6 +20,8 @@
 #include "birefnet/BiRefNet.h"
 #include "sam/Masking.h"
 #ifdef SS_TOOL_SFM
+#include "app/FrameTrack.h"
+#include "core/Env.h"
 #include "sfm/core/Telemetry.h"
 #endif
 
@@ -41,6 +43,61 @@ void set_env(const char* key, const char* value) {
     setenv(key, value, 1);
 #endif
 }
+
+#ifdef SS_TOOL_SFM
+// SS_SLAM_SCAN=DIR: follow the camera, write DIR/track.ply, DIR/track.txt (one
+// line a frame) and DIR/scan.track, and stop. For looking at the tracker alone.
+int scan_only(const app::FrameExtractJob& job, const app::FrameExtractSinks& sinks,
+              const std::string& dir) {
+    app::TrackScan scan;
+    std::string error;
+    if (!app::scan_track(job, sinks, scan, error)) {
+        std::fprintf(stderr, "track: %s\n", error.c_str());
+        return 1;
+    }
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const sfm::slam::Trajectory& tr = scan.trajectory;
+    sfm::slam::writeTrajectoryPly((fs::path(dir) / "track.ply").string(), tr, scan.points);
+    sfm::slam::writeTrajectory((fs::path(dir) / "scan.track").string(), tr);
+    if (FILE* f = std::fopen((fs::path(dir) / "track.txt").string().c_str(), "w")) {
+        for (const sfm::slam::TrackedFrame& fr : tr.frames)
+            std::fprintf(f, "%lld %.4f %d %d %d %.6f %.6f %.6f %.4f %d %.4f %.5f %.5f %.5f %.5f "
+                            "%.5f %.5f %.5f %.5f %.5f %.4f\n",
+                         (long long)fr.index, fr.t, fr.chunk, (int)fr.status, fr.keyframe ? 1 : 0,
+                         fr.c.x, fr.c.y, fr.c.z, fr.depth, fr.tracked, fr.path, fr.R[0], fr.R[1],
+                         fr.R[2], fr.R[3], fr.R[4], fr.R[5], fr.R[6], fr.R[7], fr.R[8], fr.near_depth);
+        std::fclose(f);
+    }
+    const sfm::slam::TrackerStats& st = scan.stats;
+    std::fprintf(stderr,
+                 "track: %lld frames (every %d of %.2f fps), %d lens(es)%s%s, %.1f s\n"
+                 "track: %lld posed, %lld bridged, %lld keyframes, %zu chunk(s)\n"
+                 "track: per frame %.2f ms tracking, %.2f ms pose, %.2f ms keyframes (%.2f ms "
+                 "bundle)\n",
+                 (long long)st.frames, scan.stride, scan.fps, scan.lenses,
+                 scan.calibrated ? ", factory lens" : ", guessed lens",
+                 tr.imu_calibrated ? ", gyro" : scan.imu ? ", gyro not calibrated" : "",
+                 scan.seconds, (long long)st.tracked, (long long)st.bridged,
+                 (long long)st.keyframes, tr.chunks.size(), st.ms_track / std::max<int64_t>(1, st.frames),
+                 st.ms_pose / std::max<int64_t>(1, st.frames),
+                 st.ms_keyframe / std::max<int64_t>(1, st.frames),
+                 st.ms_bundle / std::max<int64_t>(1, st.frames));
+    for (size_t c = 0; c < tr.chunks.size(); c++) {
+        const sfm::slam::TrackedChunk& ch = tr.chunks[c];
+        std::fprintf(stderr, "track: chunk %zu frames %lld..%lld, %d keyframes, path %.2f%s", c,
+                     (long long)tr.frames[ch.first].index, (long long)tr.frames[ch.last].index,
+                     ch.keyframes, tr.frames[ch.last].path, ch.metric ? " m" : "");
+        if (ch.upright)
+            std::fprintf(stderr, ", up to %.2f deg", ch.up_spread_deg);
+        if (ch.metric)
+            std::fprintf(stderr, ", scale %.4f..%.4f (%.1f%%), g %.2f", ch.scale_lo, ch.scale_hi,
+                         100 * ch.scale_sigma, ch.gravity);
+        std::fprintf(stderr, "\n");
+    }
+    return 0;
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // Options
@@ -90,6 +147,10 @@ void usage() {
     help_row("    --sync", H::xh_sync);
     help_row("    --adaptive", H::xh_adaptive);
     help_row("    --adaptive-range <f>", H::xh_adaptive_range);
+    help_row("    --lenses <n>", H::xh_lenses);
+    help_row("    --slam", H::xh_slam);
+    help_row("    --slam-overlap <f>", H::xh_slam_overlap);
+    help_row("    --track-file <file>", H::xh_track_file);
     help_row("    --blur-reject <f>", H::xh_blur_reject);
     help_row("    --similar <n>", H::xh_similar);
     help_row("    --skipped-dir <dir>", H::xh_skipped_dir);
@@ -158,6 +219,10 @@ struct Options {
     bool   sync = false;
     bool   adaptive = false;
     float  adaptive_range = 4.0f;
+    bool   slam = false;
+    float  slam_overlap = 0.8f;
+    int    lenses = 0;
+    std::string track_file;
     float  blur_reject = 0.0f;
     int    similar = 0;
     std::string skipped_dir;
@@ -220,6 +285,11 @@ bool parse_args(int argc, char** argv, Options& o) {
         else if (a == "--adaptive") o.adaptive = true;
         else if (a == "--adaptive-range")
             o.adaptive_range = std::strtof(next("--adaptive-range"), nullptr);
+        else if (a == "--slam") o.slam = true;
+        else if (a == "--lenses") o.lenses = std::atoi(next("--lenses"));
+        else if (a == "--slam-overlap")
+            o.slam_overlap = std::strtof(next("--slam-overlap"), nullptr);
+        else if (a == "--track-file") o.track_file = next("--track-file");
         else if (a == "--blur-reject")
             o.blur_reject = std::strtof(next("--blur-reject"), nullptr);
         else if (a == "--similar")
@@ -351,6 +421,10 @@ int sam_cli_extract(int argc, char** argv) {
     job.sync_tracks = o.sync;
     job.adaptive = o.adaptive;
     job.adaptive_range = o.adaptive_range;
+    job.slam = o.slam;
+    job.slam_overlap = o.slam_overlap;
+    job.track_lenses = o.lenses >= 2 ? o.lenses : 0;
+    job.track_file = o.track_file;
     job.blur_reject = o.blur_reject;
     job.similar_bits = o.similar;
     job.skipped_dir = o.skipped_dir;
@@ -437,6 +511,9 @@ int sam_cli_extract(int argc, char** argv) {
     app::FrameExtractStats stats;
     std::string error;
     int rc = 0;
+#ifdef SS_TOOL_SFM
+    if (const char* dump = spirula::env("SLAM_SCAN")) return scan_only(job, sinks, dump);
+#endif
     if (!app::extract_frames(job, sinks, stats, error)) {
         std::fprintf(stderr, "%s\n",
                      spirula::i18n::format(spirula::i18n::msg::cli::error_line,

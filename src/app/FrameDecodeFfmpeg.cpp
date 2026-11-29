@@ -188,81 +188,66 @@ void luma_box(const uint8_t* y, int sw, int sh, int ow, int oh, uint8_t* out) {
 
 }  // namespace
 
-bool measure_motion_ffmpeg(const FrameExtractJob& o, const FrameExtractSinks& sinks,
-                           const VideoFacts& facts, int track, int tracks,
-                           MotionPlanInput& out, FrameExtractStats& t,
-                           std::string& error) {
-    const double t_start = nn::now_ms();
-    if (track >= (int)facts.tracks.size()) {
-        error = "no video track " + std::to_string(track);
+bool decode_grey_ffmpeg(const FrameExtractJob& o, const FrameExtractSinks& sinks,
+                        const VideoFacts& facts, const std::vector<int>& tracks,
+                        const GreyPlan& plan, const GreySink& on_frame, int64_t& last,
+                        std::string& error) {
+    last = -1;
+    const size_t n = tracks.size();
+    GreySource src;
+    src.fps = span_fps(facts);
+    src.frames = facts.frames;
+    for (int k : tracks) {
+        if (k < 0 || k >= (int)facts.tracks.size()) {
+            error = "no video track " + std::to_string(k);
+            return false;
+        }
+        src.sizes.push_back(facts.tracks[(size_t)k]);
+    }
+    src.span = clip_frames(o, src.fps);
+    const GreyFormat fmt = plan(src);
+    if (fmt.sizes.size() != n) {
+        error = "grey scan: no size for a track";
         return false;
     }
-    const int w = facts.tracks[track].first, h = facts.tracks[track].second;
-
-    // As the built-in pass measures: unturned source frames, the same view.
-    MotionOptions mo;
-    if (o.eac.valid()) mo.view = MotionView::Packed360;
-    else if (tracks >= 2 && w == h)
-        mo.view = MotionView::Fisheye;
-    mo.eac = o.eac;
-    mo.out_fov = mo.view == MotionView::Fisheye ? mo.circle_fov
-                                                : motion_out_fov(o.views);
-    motion_frame_size(mo.view, w, h, mo.width, mo.height);
-
-    MotionTracker tracker(mo);
-    const double fps = span_fps(facts);
-    const int stride = std::max(
-        1, std::min((int)std::lround(fps / 15.0), std::max(1, o.skip / 3)));
-    const FrameSpan span = clip_frames(o, fps);
-    const int64_t span_n = span.length(facts.frames);
-
-    // Retain every source frame so motion plans keep their source indices.
-    FfmpegFrames ff;
-    if (!ff.open(decode_args(o, facts, track, false, "extractplanes=y,format=gray",
-                             span),
-                 FfmpegFrameFormat::Gray8, error))
-        return false;
-
-    std::vector<uint8_t> luma, gray((size_t)mo.width * mo.height);
+    const int stride = std::max(1, fmt.stride);
+    // Unturned source frames, as the built-in decoder hands them over.
+    std::vector<std::unique_ptr<FfmpegFrames>> ff;
+    for (size_t k = 0; k < n; k++) {
+        ff.push_back(std::make_unique<FfmpegFrames>());
+        if (!ff[k]->open(decode_args(o, facts, tracks[k], false, "extractplanes=y,format=gray",
+                                     src.span),
+                         FfmpegFrameFormat::Gray8, error))
+            return false;
+    }
+    std::vector<uint8_t> luma;
     int lw = 0, lh = 0;
-    int64_t index = span.first - 1;
-    size_t reported = 0;
-    while (ff.next(luma, lw, lh, error)) {
+    for (int64_t index = src.span.first;; index++) {
         if (sinks.cancel && sinks.cancel->load()) {
             error = "cancelled";
             return false;
         }
-        ++index;
-        if (span.past(index)) {
-            ff.close();
-            break;
+        const bool take = index % stride == 0 && !src.span.past(index);
+        // Grey only: the pipe is the luma plane, so a picture asked for in
+        // colour is left out, as the format allows.
+        GreyInstant at;
+        at.index = index;
+        at.grey.resize(n);
+        for (size_t k = 0; k < n; k++) {
+            if (!ff[k]->next(luma, lw, lh, error)) return error.empty();
+            if (!take) continue;
+            at.grey[k].resize((size_t)fmt.sizes[k].first * fmt.sizes[k].second);
+            luma_box(luma.data(), lw, lh, fmt.sizes[k].first, fmt.sizes[k].second,
+                     at.grey[k].data());
         }
-        if (index % stride != 0) continue;
-        luma_box(luma.data(), lw, lh, mo.width, mo.height, gray.data());
-        tracker.track(gray.data(), index);
-        ++t.analyzed;
-        if (sinks.measured)
-            for (; reported < tracker.costs().size(); reported++)
-                sinks.measured(tracker.ends()[reported], facts.frames,
-                               tracker.costs()[reported]);
-        if (sinks.scanning) sinks.scanning(index + 1 - span.first, span_n);
+        if (src.span.past(index)) return true;
+        if (take) {
+            if (sinks.scanning)
+                sinks.scanning(index + 1 - src.span.first, src.span.length(src.frames));
+            if (!on_frame(at)) return true;
+        }
+        last = index;
     }
-    if (!error.empty()) return false;
-    tracker.finish();
-    out.cost = tracker.costs();
-    out.step = tracker.steps();
-    out.ends = tracker.ends();
-    // A clip's end stops the decode short of the whole video's count.
-    out.frames = span.end >= 0 ? std::max<int64_t>(span.end, facts.frames) : index + 1;
-    if (span.first > 0 || span.end >= 0) out.span = span.length(out.frames);
-    out.skip = o.skip;
-    out.window = std::max(o.keep, 1);
-    out.max_frames = o.max_frames;
-    out.fps = fps;
-    out.view = mo.view;
-    out.out_fov = mo.out_fov;
-    t.plan = nn::now_ms() - t_start;
-    return true;
 }
 
 bool decode_lockstep_ffmpeg(const FrameExtractJob& o, const FrameExtractSinks& sinks,
@@ -418,6 +403,8 @@ bool decode_lockstep_ffmpeg(const FrameExtractJob& o, const FrameExtractSinks& s
             log_line(sinks, spirula::i18n::format(lmsg::video_select_refused, {refused}));
             refused.clear();
         }
+        if (sinks.progress && (t.decoded + next - i) / 32 != t.decoded / 32)
+            sinks.progress(t.written, t.decoded + next - i);
         t.decoded += next - i;
         i = next;
         if (!cand) continue;

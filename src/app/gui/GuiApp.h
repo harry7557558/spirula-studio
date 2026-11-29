@@ -43,6 +43,7 @@
 #include "app/gui/SourcePreview.h"
 #include "app/gui/StencilRows.h"
 #include "app/gui/TelemetryProbe.h"
+#include "app/gui/TrackView.h"
 #include "app/gui/TrainPreset.h"
 #include "app/gui/TrainRunner.h"
 #include "app/gui/ViewportPanel.h"
@@ -997,6 +998,7 @@ private:
     // Every frame a run chose and what the rule made of it (the Sharpness view).
     PickSheet _picks;
     PickSheetView _picks_view;
+    TrackViews _track_views;   // each video's camera-tracking pass, as it runs
     bool _picks_pictures = false;
     std::string _picks_workspace;    // the output folder _picks was measured for
     float _picks_size = 48.0f;       // a thumbnail's width, unscaled
@@ -1081,7 +1083,7 @@ private:
     SfmOptionFilter _detector_filter, _matcher_filter, _mapper_filter;
     // What each input's IMU / GPS holds, read on its own thread and keyed by
     // path, so re-choosing a file already read costs nothing.
-    TelemetryProbe _telemetry;
+    mutable TelemetryProbe _telemetry;   // a cache: asking queues the read
     // The input the right-hand column previews: a row of _sources, or of
     // _lidar when `_source_sel_scan`. Kept by path, so a row removed or moved
     // above it does not move the selection onto another file.
@@ -1303,6 +1305,8 @@ private:
     // input_pixel_size()'s cache, keyed by input path. A zero pair is a
     // remembered "could not tell", so nothing is probed twice.
     std::map<std::string, std::pair<int, int>> _input_size;
+    // Each probed video's camera; one not here is still being read.
+    std::map<std::string, LensCamera> _input_lens;
 
     // The dataset run's checkpoint and the mask editor's (clicks, so the fast
     // one). Not persisted, like every masking setting: a fresh session never

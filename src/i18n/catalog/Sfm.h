@@ -1013,6 +1013,21 @@ SS_MSG(match_resuming,
     RU("Пар, уже проверенных прошлым запуском: {0}/{1} — продолжаем с этого места."),
     TR("Önceki çalıştırmanın doğruladığı çift: {0}/{1} -- oradan devam ediliyor."));
 
+SS_MSG(match_checkpoint_disabled,
+    EN("Matching will not checkpoint to {0}: {1}"),
+    JA("照合の途中結果を {0} に保存しません: {1}"),
+    ZH_HANS("不在 {0} 保存匹配进度：{1}"),
+    ZH_HANT("不在 {0} 儲存匹配進度：{1}"),
+    KO("정합 진행 상황을 {0}에 저장하지 않습니다: {1}"),
+    DE("Kein Zwischenstand der Paarbildung in {0}: {1}"),
+    FR("La progression de l'appariement ne sera pas sauvegardée dans {0} : {1}"),
+    ES("No se guardará el progreso del emparejamiento en {0}: {1}"),
+    PT("O progresso do pareamento não será salvo em {0}: {1}"),
+    IT("L'avanzamento dell'abbinamento non verrà salvato in {0}: {1}"),
+    NL("De voortgang van het koppelen wordt niet opgeslagen in {0}: {1}"),
+    RU("Ход сопоставления не будет сохранён в {0}: {1}"),
+    TR("Eşleme ilerlemesi {0} konumuna kaydedilmeyecek: {1}"));
+
 SS_MSG(match_reusing_matches,
     EN("Matching is already done: pairs kept: {0}, from {1}"),
     JA("照合は完了済みです。残っているペア: {0}（{1} から）"),
@@ -2887,6 +2902,30 @@ SS_MSG(metric_mapped,
     TR("Model {0}: yeniden yapılandırmanın çözüldüğü GPS faktörlerinin metrik çerçevesi "
        "korundu -- ölçek {1}, yarıçap {2} m"));
 
+SS_MSG(metric_tracked,
+    EN("Model {0}: metres from the camera track over {1} frames -- scale {2} (the sensor "
+       "frame's own: {3})"),
+    JA("モデル {0}: {1} フレームのカメラ軌跡からメートル単位を決定 -- 縮尺 {2}（センサー座標系の値: {3}）"),
+    ZH_HANS("模型 {0}: 由 {1} 帧的相机轨迹确定米制 -- 缩放 {2}（传感器坐标系自身的值: {3}）"),
+    ZH_HANT("模型 {0}: 由 {1} 幀的相機軌跡決定公尺制 -- 縮放 {2}（感測器座標系自身的值: {3}）"),
+    KO("모델 {0}: {1} 프레임의 카메라 궤적에서 미터 단위 결정 -- 배율 {2} (센서 좌표계 자체 값: {3})"),
+    DE("Modell {0}: Meter aus der Kamerabahn über {1} Bilder -- Maßstab {2} (der des "
+       "Sensorrahmens selbst: {3})"),
+    FR("Modèle {0} : mètres tirés de la trajectoire caméra sur {1} images -- échelle {2} "
+       "(celle du repère capteur : {3})"),
+    ES("Modelo {0}: metros a partir de la trayectoria de cámara sobre {1} fotogramas -- escala "
+       "{2} (la del marco de sensores: {3})"),
+    PT("Modelo {0}: metros a partir da trajetória da câmara em {1} fotogramas -- escala {2} (a "
+       "do referencial dos sensores: {3})"),
+    IT("Modello {0}: metri dalla traiettoria della camera su {1} fotogrammi -- scala {2} "
+       "(quella del sistema dei sensori: {3})"),
+    NL("Model {0}: meters uit het camerapad over {1} frames -- schaal {2} (die van het "
+       "sensorstelsel zelf: {3})"),
+    RU("Модель {0}: метры по траектории камеры за {1} кадров -- масштаб {2} (собственный "
+       "масштаб системы датчиков: {3})"),
+    TR("Model {0}: {1} karelik kamera izinden metre -- ölçek {2} (sensör çerçevesinin kendi "
+       "değeri: {3})"));
+
 SS_MSG(metric_fail_pairs,
     EN("cameras with a metric position: {0}, need 3"),
     JA("メートル位置を持つカメラ: {0}、3 台必要です"),
@@ -3216,6 +3255,81 @@ SS_MSG(sensor_file,
        "GPS {5} различных позиций на {6} м"),
     TR("{0} telemetrisi ({1}): jiroskop {2} Hz, ivmeölçer {3} Hz, duruş {4} Hz, "
        "GPS {5} farklı konum, {6} m yol"));
+
+SS_MSG(track_file_bad,
+    EN("Camera track: cannot read {0} -- {1}"),
+    JA("カメラ軌跡: {0} を読み取れません -- {1}"),
+    ZH_HANS("相机轨迹: 无法读取 {0} -- {1}"),
+    ZH_HANT("相機軌跡: 無法讀取 {0} -- {1}"),
+    KO("카메라 궤적: {0} 을 읽을 수 없습니다 -- {1}"),
+    DE("Kamerabahn: {0} lässt sich nicht lesen -- {1}"),
+    FR("Trajectoire de caméra : {0} est illisible -- {1}"),
+    ES("Trayectoria de cámara: no se puede leer {0} -- {1}"),
+    PT("Trajetória da câmera: não é possível ler {0} -- {1}"),
+    IT("Traiettoria della camera: impossibile leggere {0} -- {1}"),
+    NL("Camerapad: {0} kan niet gelezen worden -- {1}"),
+    RU("Траектория камеры: не удаётся прочитать {0} -- {1}"),
+    TR("Kamera izi: {0} okunamıyor -- {1}"));
+
+SS_MSG(track_loaded,
+    EN("Camera track: {0} of {1} images posed, in {2} chunk(s)."),
+    JA("カメラ軌跡: {1} 枚中 {0} 枚に姿勢あり（{2} 区間）。"),
+    ZH_HANS("相机轨迹: {1} 张图像中有 {0} 张带位姿，分为 {2} 段。"),
+    ZH_HANT("相機軌跡: {1} 張影像中有 {0} 張帶位姿，分為 {2} 段。"),
+    KO("카메라 궤적: 이미지 {1}장 중 {0}장에 자세가 있습니다({2}개 구간)."),
+    DE("Kamerabahn: {0} von {1} Bildern verortet, in {2} Abschnitt(en)."),
+    FR("Trajectoire de caméra : {0} images sur {1} positionnées, en {2} segment(s)."),
+    ES("Trayectoria de cámara: {0} de {1} imágenes con pose, en {2} tramo(s)."),
+    PT("Trajetória da câmera: {0} de {1} imagens com pose, em {2} trecho(s)."),
+    IT("Traiettoria della camera: {0} immagini su {1} con posa, in {2} tratto/i."),
+    NL("Camerapad: {0} van {1} beelden geplaatst, in {2} stuk(ken)."),
+    RU("Траектория камеры: позы у {0} из {1} снимков, участков: {2}."),
+    TR("Kamera izi: {1} görüntüden {0} tanesi konumlu, {2} parçada."));
+
+SS_MSG(track_pairs_added,
+    EN("Camera track added {0} pairs ({1} along the path and where it returned)."),
+    JA("カメラ軌跡により {0} ペアを追加しました（経路沿いと再訪箇所で {1} ペア）。"),
+    ZH_HANS("相机轨迹补充了 {0} 个像对（沿路径及回访处共 {1} 个）。"),
+    ZH_HANT("相機軌跡補充了 {0} 個影像對（沿路徑及回訪處共 {1} 個）。"),
+    KO("카메라 궤적으로 {0} 쌍을 추가했습니다(경로와 재방문 지점에서 {1} 쌍)."),
+    DE("Kamerabahn ergänzte {0} Paare ({1} entlang des Wegs und an Rückkehrstellen)."),
+    FR("La trajectoire a ajouté {0} paires ({1} le long du parcours et aux retours)."),
+    ES("La trayectoria añadió {0} pares ({1} a lo largo del recorrido y en los regresos)."),
+    PT("A trajetória acrescentou {0} pares ({1} ao longo do percurso e nos retornos)."),
+    IT("La traiettoria ha aggiunto {0} coppie ({1} lungo il percorso e nei ritorni)."),
+    NL("Camerapad voegde {0} paren toe ({1} langs het pad en waar het terugkwam)."),
+    RU("Траектория добавила пар: {0} ({1} вдоль пути и в местах возврата)."),
+    TR("Kamera izi {0} çift ekledi (yol boyunca ve dönülen yerlerde {1})."));
+
+SS_MSG(track_verify_summary,
+    EN("Checked {0} pairs against the camera track's positions; dropped {1} matched to another place."),
+    JA("カメラ軌跡の位置と {0} ペアを照合し、別の場所に一致した {1} ペアを除外しました。"),
+    ZH_HANS("按相机轨迹的位置核对了 {0} 个像对；丢弃了 {1} 个匹配到别处的像对。"),
+    ZH_HANT("按相機軌跡的位置核對了 {0} 個影像對；丟棄了 {1} 個匹配到別處的影像對。"),
+    KO("카메라 궤적의 위치로 {0} 쌍을 확인했고, 다른 장소에 매칭된 {1} 쌍을 제외했습니다."),
+    DE("{0} Paare gegen die Positionen der Kamerabahn geprüft; {1} an anderem Ort zugeordnete verworfen."),
+    FR("{0} paires vérifiées avec les positions de la trajectoire ; {1} appariées à un autre lieu écartées."),
+    ES("{0} pares comprobados con las posiciones de la trayectoria; {1} emparejados con otro lugar descartados."),
+    PT("{0} pares conferidos com as posições da trajetória; {1} casados com outro lugar descartados."),
+    IT("{0} coppie controllate con le posizioni della traiettoria; {1} abbinate a un altro luogo scartate."),
+    NL("{0} paren getoetst aan de posities van het camerapad; {1} met een andere plek gematcht verworpen."),
+    RU("Пар сверено с положениями траектории: {0}; отброшено сопоставленных с другим местом: {1}."),
+    TR("{0} çift kamera izinin konumlarıyla sınandı; başka bir yerle eşleşen {1} çift atıldı."));
+
+SS_MSG(track_seeded,
+    EN("Camera track chunk {0}: {1} of {2} images placed from tracked poses, {3} points, {4}."),
+    JA("カメラ軌跡の区間 {0}: {2} 枚中 {1} 枚を追跡姿勢から配置、{3} 点、{4}。"),
+    ZH_HANS("相机轨迹第 {0} 段: {2} 张图像中有 {1} 张按跟踪位姿放置，{3} 个点，{4}。"),
+    ZH_HANT("相機軌跡第 {0} 段: {2} 張影像中有 {1} 張按追蹤位姿放置，{3} 個點，{4}。"),
+    KO("카메라 궤적 구간 {0}: 이미지 {2}장 중 {1}장을 추적 자세로 배치, 점 {3}개, {4}."),
+    DE("Kamerabahn-Abschnitt {0}: {1} von {2} Bildern aus verfolgten Posen gesetzt, {3} Punkte, {4}."),
+    FR("Segment de trajectoire {0} : {1} images sur {2} placées d’après les poses suivies, {3} points, {4}."),
+    ES("Tramo de trayectoria {0}: {1} de {2} imágenes colocadas con las poses seguidas, {3} puntos, {4}."),
+    PT("Trecho da trajetória {0}: {1} de {2} imagens posicionadas pelas poses rastreadas, {3} pontos, {4}."),
+    IT("Tratto di traiettoria {0}: {1} immagini su {2} collocate dalle pose tracciate, {3} punti, {4}."),
+    NL("Camerapad-stuk {0}: {1} van {2} beelden geplaatst uit gevolgde poses, {3} punten, {4}."),
+    RU("Участок траектории {0}: размещено по отслеженным позам {1} из {2} снимков, точек: {3}, {4}."),
+    TR("Kamera izi parçası {0}: {2} görüntüden {1} tanesi izlenen pozlarla yerleştirildi, {3} nokta, {4}."));
 
 SS_MSG(sensor_file_bad,
     EN("Telemetry: cannot read {0} -- {1}"),

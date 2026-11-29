@@ -50,6 +50,8 @@ namespace {
     X("video_fps",                  sfm.prep.video_fps)                       \
     X("adaptive_fps",               sfm.prep.adaptive_fps)                    \
     X("adaptive_range",             sfm.prep.adaptive_range)                  \
+    X("track_camera",               sfm.prep.track_camera)                    \
+    X("track_overlap",              sfm.prep.track_overlap)                   \
     X("sharp_window",               sfm.prep.sharp_window)                    \
     X("skip_blurry",                sfm.prep.skip_blurry)                     \
     X("blur_px",                 sfm.prep.blur_px)                      \
@@ -268,6 +270,7 @@ void sanitize_dataset_settings(DatasetSettings& s) {
     clamp_to(p.pano.size, 0, 16384);
     p.video_fps = std::clamp(p.video_fps, 0.0f, 240.0f);
     p.adaptive_range = std::clamp(p.adaptive_range, 1.0f, 64.0f);
+    p.track_overlap = std::clamp(p.track_overlap, 0.5f, 0.95f);
     clamp_to(p.sharp_window, 1, 1000);
     p.blur_px = std::clamp(p.blur_px, 1.0f, 40.0f);
     clamp_to(p.similar_bits, 0, 32);

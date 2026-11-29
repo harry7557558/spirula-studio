@@ -2,9 +2,10 @@
 
 // A video's factory lens calibration (Telemetry.h LensCalibration) as #119's
 // per-camera COLMAP params: one CameraOverride per lens folder, only where no
-// setting a person gave already covers it. docs/notes/imu-gps-for-sfm.md §2.3.
+// setting a person gave already covers it. docs/notes/imu-gps-for-sfm.md §2.1, §2.3.
 
 #include "sfm/SfmConfig.h"
+#include "sfm/core/Camera.h"
 #include "sfm/core/CameraSetup.h"
 #include "sfm/core/Image.h"
 #include "sfm/core/Telemetry.h"
@@ -17,11 +18,42 @@
 
 namespace sfm {
 
+// Where the maker's own model puts a camera-frame ray, in pixels of the frame
+// the calibration is stated in. False where the model has no image of it.
+inline bool lensProject(const LensCalibration& l, const Vec3& ray, Vec2& px) {
+    const double d = ray.norm();
+    if (!(d > 0)) return false;
+    double x, y;
+    if (l.form == LensForm::Mei) {
+        const double w = l.xi * d + ray.z;
+        if (!(w > 1e-9 * d)) return false;
+        const double mx = ray.x / w, my = ray.y / w, r2 = mx * mx + my * my;
+        const double* c = l.mei;
+        const double R = 1 + r2 * (c[0] + r2 * (c[1] + r2 * (c[2] + r2 * (c[3] + r2 * c[4]))));
+        const double ta = c[5] + c[7] * r2, tb = c[6] + c[8] * r2;
+        x = mx * R + (r2 + 2 * mx * mx) * ta + 2 * mx * my * tb + r2 * (c[9] + c[11] * r2);
+        y = my * R + (r2 + 2 * my * my) * tb + 2 * mx * my * ta + r2 * (c[10] + c[12] * r2);
+    } else {
+        const double rho = std::hypot(ray.x, ray.y), th = std::atan2(rho, ray.z), t2 = th * th;
+        const double thd =
+            th * (1 + t2 * (l.k[0] + t2 * (l.k[1] + t2 * (l.k[2] + t2 * (l.k[3] + t2 * l.k[4])))));
+        const double s = rho > 1e-12 ? thd / rho : 0.0;
+        const double xp = s * ray.x, yp = s * ray.y, r2 = thd * thd;
+        x = xp + 2 * l.p1 * xp * yp + l.p2 * (r2 + 2 * xp * xp);
+        y = yp + l.p1 * (r2 + 2 * yp * yp) + 2 * l.p2 * xp * yp;
+    }
+    if (l.mirror) x = -x;
+    px = {l.fx * x + l.cx, l.fy * y + l.cy};
+    return true;
+}
+
 struct LensFit {
     std::vector<double> params;   // COLMAP order of the model asked for
     double max_px = 0;            // the radial refit's worst error, pixels
     double theta_max = 0;         // refitted over [0, theta_max], radians
 };
+
+inline bool lensParamsFitted(const LensCalibration& l, CamModel model, LensFit& out);
 
 // The fisheye models stop at k4 and the lens has a k5: the radial curve is
 // refitted, focal free, to the inscribed circle; 1.2-2.0 px worst, +0.1 px on
@@ -30,6 +62,7 @@ inline bool lensParams(const LensCalibration& l, CamModel model, LensFit& out) {
     out = LensFit();
     if (model != CamModel::ThinPrismFisheye && model != CamModel::OpenCVFisheye) return false;
     if (!(l.fx > 0) || l.width <= 0 || l.height <= 0) return false;
+    if (l.form == LensForm::Mei) return lensParamsFitted(l, model, out);
     auto thetaD = [&](double th) {
         const double t2 = th * th;
         return th * (1 + t2 * (l.k[0] + t2 * (l.k[1] + t2 * (l.k[2] + t2 * (l.k[3] + t2 * l.k[4])))));
@@ -85,6 +118,127 @@ inline bool lensParams(const LensCalibration& l, CamModel model, LensFit& out) {
     else
         out.params = {fx, fy, l.cx, l.cy, k1, k2, k3, k4};
     return true;
+}
+
+// The Mei form has no radial curve to refit term by term: the fisheye model's
+// parameters are fitted, all free, to where the lens puts a fan of rays, out
+// to the smaller of the stated field and the frame's inscribed circle.
+inline bool lensParamsFitted(const LensCalibration& l, CamModel model, LensFit& out) {
+    out = LensFit();
+    const double edge = 0.5 * std::min(l.width, l.height);
+    double theta_max = l.fov_limit > 0 ? l.fov_limit : 110 * M_PI / 180;
+    std::vector<Vec3> rays;
+    std::vector<Vec2> pix;
+    constexpr int kRings = 60, kSpokes = 48;
+    auto fan = [&](double tmax) {
+        rays.clear();
+        pix.clear();
+        double reach = 0;
+        for (int i = 1; i <= kRings; i++) {
+            const double th = tmax * i / kRings;
+            for (int j = 0; j < kSpokes; j++) {
+                const double ph = 2 * M_PI * j / kSpokes;
+                const Vec3 ray{std::sin(th) * std::cos(ph), std::sin(th) * std::sin(ph), std::cos(th)};
+                Vec2 p;
+                if (!lensProject(l, ray, p)) continue;
+                reach = std::max(reach, std::hypot(p.x - l.cx, p.y - l.cy));
+                rays.push_back(ray);
+                pix.push_back(p);
+            }
+        }
+        return reach;
+    };
+    for (int it = 0; it < 30 && fan(theta_max) > edge; it++) theta_max *= 0.98;
+    if (rays.size() < 100) return false;
+    out.theta_max = theta_max;
+
+    Camera cam = Camera::defaultFor(0, l.width, l.height, 0, model);
+    const double paraxial = l.form == LensForm::Mei ? 1.0 / (1.0 + l.xi) : 1.0;
+    cam.fx = l.fx * paraxial * (l.mirror ? -1.0 : 1.0);
+    cam.fy = l.fy * paraxial;
+    cam.cx = l.cx;
+    cam.cy = l.cy;
+    const int np = camInfo(model).colmap_params;
+    double x[12];
+    packColmap(cam, x);
+    auto cost = [&](const double* q, std::vector<double>* r) {
+        Camera c = cam;
+        unpackColmap(c, q);
+        double sum = 0;
+        if (r) r->resize(2 * rays.size());
+        for (size_t i = 0; i < rays.size(); i++) {
+            const Vec2 p = c.project(rays[i]);
+            const double ex = p.x - pix[i].x, ey = p.y - pix[i].y;
+            if (r) (*r)[2 * i] = ex, (*r)[2 * i + 1] = ey;
+            sum += ex * ex + ey * ey;
+        }
+        return sum;
+    };
+    // Levenberg-Marquardt with a forward-difference Jacobian; twelve unknowns.
+    std::vector<double> r, rp, J;
+    double lambda = 1e-3, f = cost(x, &r);
+    for (int it = 0; it < 100; it++) {
+        J.assign(r.size() * (size_t)np, 0.0);
+        for (int k = 0; k < np; k++) {
+            double q[12];
+            std::copy(x, x + np, q);
+            const double h = 1e-6 * std::max(1.0, std::fabs(x[k]));
+            q[k] += h;
+            cost(q, &rp);
+            for (size_t i = 0; i < r.size(); i++) J[i * (size_t)np + (size_t)k] = (rp[i] - r[i]) / h;
+        }
+        double A[12][12] = {}, g[12] = {};
+        for (size_t i = 0; i < r.size(); i++) {
+            const double* row = &J[i * (size_t)np];
+            for (int a = 0; a < np; a++) {
+                g[a] += row[a] * r[i];
+                for (int b = a; b < np; b++) A[a][b] += row[a] * row[b];
+            }
+        }
+        bool stepped = false;
+        for (int tries = 0; tries < 12 && !stepped; tries++) {
+            double M[12][13];
+            for (int a = 0; a < np; a++) {
+                for (int b = 0; b < np; b++) M[a][b] = a <= b ? A[a][b] : A[b][a];
+                M[a][a] *= 1 + lambda;
+                M[a][np] = -g[a];
+            }
+            bool ok = true;
+            for (int c = 0; c < np && ok; c++) {
+                int piv = c;
+                for (int q = c + 1; q < np; q++)
+                    if (std::fabs(M[q][c]) > std::fabs(M[piv][c])) piv = q;
+                for (int j = 0; j <= np; j++) std::swap(M[c][j], M[piv][j]);
+                ok = M[c][c] != 0;
+                for (int q = 0; q < np && ok; q++) {
+                    if (q == c) continue;
+                    const double w = M[q][c] / M[c][c];
+                    for (int j = c; j <= np; j++) M[q][j] -= w * M[c][j];
+                }
+            }
+            double q[12];
+            for (int a = 0; a < np && ok; a++) q[a] = x[a] + M[a][np] / M[a][a];
+            const double fn = ok ? cost(q, nullptr) : f;
+            if (ok && fn < f) {
+                std::copy(q, q + np, x);
+                stepped = true;
+                lambda = std::max(1e-9, lambda * 0.3);
+                const bool done = f - fn < 1e-12 * std::max(1.0, f);
+                f = cost(x, &r);
+                if (done) it = 100;
+            } else {
+                lambda *= 10;
+            }
+        }
+        if (!stepped) break;
+    }
+    unpackColmap(cam, x);
+    for (size_t i = 0; i < rays.size(); i++) {
+        const Vec2 p = cam.project(rays[i]);
+        out.max_px = std::max(out.max_px, std::hypot(p.x - pix[i].x, p.y - pix[i].y));
+    }
+    out.params.assign(x, x + np);
+    return std::isfinite(out.max_px);
 }
 
 enum class LensUse { Used, Override, DatasetWide, Model, Size, NoImages };

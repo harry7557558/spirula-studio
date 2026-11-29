@@ -37,8 +37,12 @@ panel's red overlay all call it.
 A stroke's half-width is stored per axis so a brush that is round in pixels
 stays round on a non-square frame: `rx = R / width`, `ry = R / height`.
 
-The automatic fisheye circle is separate from this list. `SegmentPanel::resolved`
-adds it at draw and run time. Its shrink slider ranges from -10% to 30% of the
+The automatic fisheye circle is separate from this list: `FrameMask::border`,
+which `SegmentPanel::resolved` and the run set. It clips what the list leaves,
+so outside it is removed whatever the shapes keep, and a keep shape drawn first
+(an edited border ellipse) narrows the kept region. Put first in the list, as
+it once was, the circle added up with such a shape and hid it wherever it was
+the larger (issue #432). Its shrink slider ranges from -10% to 30% of the
 detected radius; Ctrl+click allows numeric entry within that range. Preview and
 batch processing both apply `app::shrink_border`.
 
@@ -182,10 +186,8 @@ per camera. On disk a per-camera set is one SVG per camera, all with the same
 has no file. `app::mask_set_of` decides which an input is: one list when it has
 no separate areas or when every camera draws the same, per camera otherwise.
 `app::apply_mask_set` puts a set back, each named camera its own list and every
-other camera the set's shared one. The fitted border is never in a set, but a
-list that starts with a keep shape (an edited border ellipse, say) is the kept
-region already, and the fit would only widen it, since keep shapes add up; so
-loading one turns that camera's fit off. Every other border setting stays.
+other camera the set's shared one. The fitted border is never in a set, and
+loading one leaves every border setting as it was.
 
 `app::load_mask_svg_set` reads a file as its set: a file naming no camera on
 its own, a file naming one together with every file beside it that has its
@@ -279,8 +281,7 @@ above back into "(same as above)".
 
 Changing a row's areas changes them on every row following it, through any
 number of rows (`set_row_areas`). Drawn areas never turn the border fit on or
-off, even a list starting with a keep shape, which the panel's Load does
-(above).
+off, even a list starting with a keep shape, which the fitted circle clips.
 
 ### The border: a fit of its own, or one circle shared
 
@@ -302,11 +303,18 @@ other rows that cut; a scan's photographs fit their own.
 
 A lens of a dual-fisheye file seen for the first time shares with the same
 lens of the nearest input above of its setup whose lens cuts, and takes its
-shrink. The setup (`lens_setup`, passed to `stencil_owners`) is the file type
-and frame size: an `.osv` and an `.insv` are two cameras whose circles differ,
-and an 8K and a 5.7K clip of one camera are two lens modes the run fits apart
-anyway. Rows of other setups, phone clips and rows turned off are passed over,
-so clips of two cameras taking turns form one share per camera. `cam0` and
+shrink. The setup (`lens_setup`, passed to `stencil_owners`) is the camera the
+file names, model and serial, and its lens mode: the factory calibration's
+focal over the frame width (`lens_camera`, read by the source probe). So a 1920
+and a 2880 clip of one Insta360 X5 are one setup, while an Antigravity A1 and an
+X4 that both record 3840 px frames are two. A mode that crops the sensor (an X5
+keeps 5312 of 5376 px) moves that focal by 1% or more and is another setup. A
+file naming no camera falls back to its type and frame size, and one with no
+calibration to its camera and frame size. Rows of other setups, phone clips and
+rows turned off are passed over, so clips of two cameras taking turns form one
+share per camera. Until the probe has read an input's camera, its rows and
+every new row below them wait (`StencilOwner::pending`), since which circle a
+row joins depends on every lens above it. `cam0` and
 `cam1` never share by default: the two circles of one file differ. Every other
 kind of input fits its own until told otherwise, since a mixed list of
 perspective, fisheye and 360 captures has nothing to share. The screen settles
@@ -316,8 +324,10 @@ frame size its probe found, and a batch row does so when it builds its job.
 The run (`DatasetPrep::fit_shared_borders`, once the frames exist) fits each
 share once with `detect_fisheye_border` over `samples` frames of every row,
 draws the circle into each row's stencil with that row's shrink, and logs one
-line naming the rows. Frames of another size are another lens mode and fit
-apart. When the joint fit finds nothing, each row still tries its own. The
+line naming the rows. Frames of another aspect fit apart. Frames of another
+size are scaled onto the first's grid (`BorderAccumulator::add`), since one
+lens mode recorded at two sizes is one circle. When the joint fit finds
+nothing, each row still tries its own. The
 plan records who shares with whom (`stencil_share`), so a changed share
 remakes the masks.
 

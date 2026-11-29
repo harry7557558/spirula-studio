@@ -187,7 +187,16 @@ static void background_options() {
           "preserve_background: a skybox without a transparency draw stays off");
     cfg.mask_mode = "segment_and_ignore";
     check(train_mask_preserves_background(cfg),
-          "preserve_background: segment_and_ignore defaults on");
+          "preserve_background: segment_and_ignore defaults on for a skybox");
+    for (const char* fixed : {"black", "color"}) {
+        cfg.background_mode = fixed;
+        check(!train_mask_preserves_background(cfg),
+              "preserve_background: segment_and_ignore defaults off on a fixed background");
+    }
+    cfg.preserve_background = true;
+    check(train_mask_preserves_background(cfg),
+          "preserve_background: explicit true trains a fixed background's segments");
+    cfg.background_mode = "skybox";
     cfg.preserve_background = false;
     check(!train_mask_preserves_background(cfg), "preserve_background: explicit false wins");
     cfg.mask_mode = "segment";

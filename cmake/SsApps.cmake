@@ -182,6 +182,9 @@ if(SS_BUILD_SAM)
          ${SS_SRC}/app/FrameDecodeFfmpeg.cpp
          ${SS_SRC}/app/FfmpegVideo.cpp)
     list(APPEND SS_TOOL_DEFS SS_TOOL_SAM=1 SS_HAVE_BLUR_GPU=1)
+    if(SS_BUILD_SFM)
+        list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/FrameTrack.cpp)
+    endif()
     list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/LicenseCli.cpp)
     list(APPEND SS_TOOL_LIBS ss_mask_worker ss_sam ss_blur)
     # ss_mask_worker archives DepthPng.cpp, which the e57 tool also needs.

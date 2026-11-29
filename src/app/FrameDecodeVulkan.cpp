@@ -20,153 +20,111 @@
 namespace app {
 
 // ---------------------------------------------------------------------------
-// Adaptive selection
+// Grey scans
 // ---------------------------------------------------------------------------
 
-// Pass one of an adaptive run: ONE track, reduced on the GPU so a frame costs
-// a few tens of kilobytes over the bus. Decoding twice is cheaper than holding
-// a video's worth of pictures until the plan is known.
-bool measure_motion_vulkan(const FrameExtractJob& o, const FrameExtractSinks& sinks,
-                           int track, int tracks, MotionPlanInput& out,
-                           FrameExtractStats& t, std::string& error,
-                           bool& startup_failed) {
+// Tracks decoded in step and reduced on the GPU, so a frame costs a few tens
+// of kilobytes over the bus. A pass of its own is cheaper than holding a
+// video's worth of pictures until a plan is known.
+bool decode_grey_vulkan(const FrameExtractJob& o, const FrameExtractSinks& sinks,
+                        const std::vector<int>& tracks, const GreyPlan& plan,
+                        const GreySink& on_frame, int64_t& last, std::string& error,
+                        bool& startup_failed) {
     startup_failed = false;
-    if (sinks.cancel && sinks.cancel->load()) {
+    last = -1;
+    auto cancelled = [&]() {
+        if (!sinks.cancel || !sinks.cancel->load()) return false;
         error = "cancelled";
-        return false;
-    }
-    const double t_start = nn::now_ms();
-    video::VideoPipeline pipe;
-    if (!pipe.open(o.input, track, 1, error)) {
-        if (sinks.cancel && sinks.cancel->load()) error = "cancelled";
-        else startup_failed = true;
-        return false;
-    }
-    const video::TrackInfo& info = pipe.track();
-
-    MotionOptions mo;
-    // A capture that sees the whole sphere: the 360 packing, or the two square
-    // tracks every dual-fisheye camera writes.
-    if (o.eac.valid()) mo.view = MotionView::Packed360;
-    else if (tracks >= 2 && info.width == info.height)
-        mo.view = MotionView::Fisheye;
-    mo.eac = o.eac;
-    mo.out_fov = mo.view == MotionView::Fisheye ? mo.circle_fov
-                                           : motion_out_fov(o.views);
-    motion_frame_size(mo.view, info.width, info.height, mo.width, mo.height);
-
-    MotionTracker tracker(mo);
-    const double fps = info.fps > 1.0 ? info.fps : 30.0;
-    // 15 samples a second is enough to follow a walk, but never coarser than a
-    // third of the spacing being planned: a gap can only land on a sample.
-    const int stride = std::max(
-        1, std::min((int)std::lround(fps / 15.0), std::max(1, o.skip / 3)));
-    const FrameSpan span = clip_frames(o, fps);
-    const int64_t span_n = span.length(info.frame_count);
-    if (span.first > 0) {
-        // A container with no index stays at frame 0, which only costs time.
-        int64_t landed = 0;
-        std::string seek_error;
-        pipe.seek(span.first, landed, seek_error);
-    }
-
-    // Tracking is CPU and decoding is GPU, so they run at the same time: the
-    // decoder fills a short queue and one consumer thread owns the tracker.
-    struct Sample {
-        std::vector<uint8_t> gray;
-        int64_t index = 0;
+        return true;
     };
-    std::deque<Sample> queue;
-    std::mutex mu;
-    std::condition_variable room, work;
-    bool feeding = true;
-    size_t reported = 0;
-    std::thread consumer([&] {
-        for (;;) {
-            Sample s;
-            {
-                std::unique_lock<std::mutex> lk(mu);
-                work.wait(lk, [&] { return !queue.empty() || !feeding; });
-                if (queue.empty()) return;
-                s = std::move(queue.front());
-                queue.pop_front();
-            }
-            room.notify_one();
-            tracker.track(s.gray.data(), s.index);
-            // Read on the thread that appended them, so the vectors need no
-            // lock of their own; finish() may still revise what is already out.
-            if (sinks.measured)
-                for (; reported < tracker.costs().size(); reported++)
-                    sinks.measured(tracker.ends()[reported], info.frame_count,
-                                   tracker.costs()[reported]);
-        }
-    });
-    auto stop = [&]() {
-        {
-            std::lock_guard<std::mutex> lk(mu);
-            feeding = false;
-        }
-        work.notify_all();
-        consumer.join();
-    };
-
-    std::vector<uint8_t> gray;
-    int64_t last = -1;
-    for (;;) {
-        if (sinks.cancel && sinks.cancel->load()) {
-            error = "cancelled";
-            stop();
+    if (cancelled()) return false;
+    const size_t n = tracks.size();
+    std::vector<std::unique_ptr<video::VideoPipeline>> pipe;
+    for (size_t k = 0; k < n; k++) {
+        pipe.push_back(std::make_unique<video::VideoPipeline>());
+        if (!pipe[k]->open(o.input, tracks[k], 1, error)) {
+            if (!cancelled()) startup_failed = true;
             return false;
         }
-        video::FrameHandle h;
-        if (!pipe.next(h, error)) {
-            if (!error.empty()) {
-                stop();
-                return false;
-            }
-            break;
-        }
-        if (span.past(h.index)) {
-            pipe.release(h);
-            break;
-        }
-        if (h.index < span.first) {
-            pipe.release(h);
-            continue;
-        }
-        if (h.index % stride == 0) {
-            if (!pipe.toGray(h, mo.width, mo.height, gray, error)) {
-                pipe.release(h);
-                stop();
-                return false;
-            }
-            std::unique_lock<std::mutex> lk(mu);
-            room.wait(lk, [&] { return queue.size() < 3; });
-            queue.push_back({gray, h.index});
-            lk.unlock();
-            work.notify_one();
-            ++t.analyzed;
-            if (sinks.scanning)
-                sinks.scanning(h.index + 1 - span.first, span_n);
-        }
-        last = h.index;
-        pipe.release(h);
     }
-    stop();
-    tracker.finish();
-    out.cost = tracker.costs();
-    out.step = tracker.steps();
-    out.ends = tracker.ends();
-    out.frames = info.frame_count > 0 ? info.frame_count : last + 1;
-    if (span.first > 0 || span.end >= 0) out.span = span.length(out.frames);
-    out.skip = o.skip;
-    out.window = std::max(o.keep, 1);
-    out.max_frames = o.max_frames;
-    out.fps = fps;
-    out.view = mo.view;
-    out.out_fov = mo.out_fov;
-    t.plan = nn::now_ms() - t_start;
-    return true;
+    GreySource src;
+    const video::TrackInfo& info = pipe[0]->track();
+    src.fps = info.fps > 1.0 ? info.fps : 30.0;
+    src.frames = info.frame_count;
+    for (size_t k = 0; k < n; k++)
+        src.sizes.push_back({pipe[k]->track().width, pipe[k]->track().height});
+    src.span = clip_frames(o, src.fps);
+    const GreyFormat fmt = plan(src);
+    if (fmt.sizes.size() != n) {
+        error = "grey scan: no size for a track";
+        return false;
+    }
+    const int stride = std::max(1, fmt.stride);
+    if (src.span.first > 0)
+        for (size_t k = 0; k < n; k++) {
+            // A container with no index stays at frame 0, which only costs time.
+            int64_t landed = 0;
+            std::string seek_error;
+            pipe[k]->seek(src.span.first, landed, seek_error);
+        }
+
+    std::vector<video::FrameHandle> h(n);
+    int64_t delivered = 0;
+    auto release = [&]() {
+        for (size_t k = 0; k < n; k++)
+            if (h[k].valid()) pipe[k]->release(h[k]);
+    };
+    for (;;) {
+        if (cancelled()) return false;
+        // Track 0 leads; the others are brought to its frame.
+        if (!pipe[0]->next(h[0], error)) return error.empty();
+        const int64_t index = h[0].index;
+        bool ended = false;
+        for (size_t k = 1; k < n && !ended; k++)
+            do {
+                if (h[k].valid()) pipe[k]->release(h[k]);
+                if (!pipe[k]->next(h[k], error)) ended = true;
+            } while (!ended && h[k].index < index);
+        if (ended) {
+            release();
+            return error.empty();
+        }
+        if (src.span.past(index)) {
+            release();
+            return true;
+        }
+        if (index >= src.span.first && index % stride == 0) {
+            GreyInstant at;
+            at.index = index;
+            at.grey.resize(n);
+            for (size_t k = 0; k < n; k++)
+                if (!pipe[k]->toGray(h[k], fmt.sizes[k].first, fmt.sizes[k].second, at.grey[k],
+                                     error)) {
+                    release();
+                    return false;
+                }
+            if (fmt.rgb_every > 0 && fmt.rgb_side > 0 && delivered++ % fmt.rgb_every == 0) {
+                at.rgb.resize(n);
+                for (size_t k = 0; k < n; k++) {
+                    video::ConvertOpts co;
+                    co.scale = std::min(1.0f, (float)fmt.rgb_side /
+                                                  (float)std::max(src.sizes[k].first, src.sizes[k].second));
+                    if (!pipe[k]->toImage(h[k], co, at.rgb[k], error)) {
+                        release();
+                        return false;
+                    }
+                }
+            }
+            if (sinks.scanning)
+                sinks.scanning(index + 1 - src.span.first, src.span.length(src.frames));
+            if (!on_frame(at)) {
+                release();
+                return true;
+            }
+        }
+        last = index;
+        release();
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -407,7 +365,8 @@ bool decode_lockstep_vulkan(const FrameExtractJob& o, const FrameExtractSinks& s
             drain();
             return error.empty();   // end of stream
         }
-        ++t.decoded;
+        // Also between writes: a plan that keeps nothing for a while still reads.
+        if (++t.decoded % 32 == 0 && sinks.progress) sinks.progress(t.written, t.decoded);
 
         b.index = b.h[0].index;
         if (clock.span.past(b.index)) {

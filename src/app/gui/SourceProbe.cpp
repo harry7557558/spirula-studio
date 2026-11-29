@@ -49,6 +49,9 @@ SourceProbeInfo probe(const std::string& path, const std::string& ffmpeg_exe,
     }
     if (!cancel.load() && out.video_tracks == 1)
         out.unstitched = app::kandao_unstitched(path, out.width, out.height);
+    if (!cancel.load() &&
+        (is_dual_fisheye_path(path) || is_packed_lens_path(path) || out.unstitched))
+        out.lens = lens_camera(path);
     if (!cancel.load()) out.lut = app::detect_log_lut(path);
     out.done = true;
     return out;

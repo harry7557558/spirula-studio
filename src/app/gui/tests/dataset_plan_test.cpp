@@ -1278,6 +1278,18 @@ int main() {
                "a dual file's type and frame size name its setup");
         in.path = "/captures/VID_1.osv";
         expect(lens_setup(in, 2880, 2880) != ".insv 2880x2880", "another type is another setup");
+        in.path = "/captures/VID_1.insv";
+        const LensCamera x5{"Insta360 X5 SN1", 0.80484}, a1{"Antigravity A1 SN2", 0.80484};
+        expect(lens_setup(in, 1920, 1920, x5) == lens_setup(in, 2880, 2880, x5),
+               "one camera's lens mode at two sizes is one setup");
+        expect(lens_setup(in, 3840, 3840, x5) != lens_setup(in, 3840, 3840, a1),
+               "two cameras of one frame size are two setups");
+        expect(lens_setup(in, 2880, 2880, x5) !=
+                   lens_setup(in, 2880, 2880, LensCamera{x5.name, 0.8148}),
+               "a mode that crops the sensor is another setup");
+        expect(lens_setup(in, 1920, 1920, LensCamera{x5.name, 0}) !=
+                   lens_setup(in, 2880, 2880, LensCamera{x5.name, 0}),
+               "with no calibration, the frame size tells the modes apart");
         PrepInput phone = insv();
         phone.path = "/captures/phone.mp4";
         expect(lens_setup(phone).empty(), "a phone clip has none");

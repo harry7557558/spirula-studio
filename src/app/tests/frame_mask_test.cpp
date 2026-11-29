@@ -392,13 +392,17 @@ void test_stroke_fill() {
           "stroke spelling round trip: " + app::format_mask_shapes({s}));
 }
 
-std::vector<uint8_t> raster(const std::vector<app::MaskShape>& shapes, int W, int H) {
-    app::FrameMask m;
-    m.shapes = shapes;
+std::vector<uint8_t> raster_mask(const app::FrameMask& m, int W, int H) {
     std::vector<uint8_t> px;
     std::string err;
     app::rasterize_frame_mask(m, W, H, px, err);
     return px;
+}
+
+std::vector<uint8_t> raster(const std::vector<app::MaskShape>& shapes, int W, int H) {
+    app::FrameMask m;
+    m.shapes = shapes;
+    return raster_mask(m, W, H);
 }
 
 // Every kind written and read back rasterizes to the same pixels; a keep
@@ -550,6 +554,74 @@ void test_border_adjustment() {
     check(app::parse_mask_shapes(app::format_mask_shapes(stencil.mask.shapes), restored, error) &&
               raster(restored, W, H) == raster(stencil.mask.shapes, W, H),
           "border: manually adjusted ellipse survives serialization");
+}
+
+// Issue #432: the fitted circle clips what the shapes keep. A keep ellipse
+// inside it is the region (keep shapes would add up with the circle); a
+// list that removes first is the circle less its removals, as before.
+void test_border_clip() {
+    constexpr int W = 200, H = 200;
+    app::MaskShape lens;
+    lens.kind = app::MaskShape::Kind::Ellipse;
+    lens.remove = false;
+    lens.cx = lens.cy = 0.5f;
+    lens.rx = lens.ry = 0.48f;
+    app::MaskShape inner = lens;
+    inner.rx = inner.ry = 0.3f;
+    app::MaskShape bar;
+    bar.kind = app::MaskShape::Kind::Rect;
+    bar.remove = true;
+    bar.cx = 0.0f; bar.cy = 0.9f; bar.rx = 1.0f; bar.ry = 1.0f;
+
+    app::FrameMask clipped;
+    clipped.shapes = {inner};
+    clipped.border = lens;
+    check(raster_mask(clipped, W, H) == raster({inner}, W, H),
+          "border clip: a keep ellipse inside the circle is the kept region");
+    app::FrameMask removed;
+    removed.shapes = {bar};
+    removed.border = lens;
+    check(raster_mask(removed, W, H) == raster({lens, bar}, W, H),
+          "border clip: removals cut from the circle as when it led the list");
+    app::FrameMask alone;
+    alone.border = lens;
+    check(!alone.empty() && raster_mask(alone, W, H) == raster({lens}, W, H),
+          "border clip: the circle alone keeps its inside");
+    app::MaskShape wide = lens;
+    wide.rx = wide.ry = 0.7f;
+    app::FrameMask outside;
+    outside.shapes = {wide};
+    outside.border = lens;
+    check(raster_mask(outside, W, H) == raster({lens}, W, H),
+          "border clip: nothing outside the circle is kept, whatever the shapes keep");
+}
+
+// One lens recorded at two sizes (a 1920 and a 2880 clip of one camera) is
+// fitted as one circle; a frame of another aspect is another lens.
+void test_border_sizes() {
+    // Centre (0.475, 0.525), radius 0.425 of the width.
+    auto disc = [](int w, int h) {
+        std::vector<uint8_t> px((size_t)w * h, 0);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                const float nx = (x + 0.5f) / w - 0.475f, ny = (y + 0.5f) / h - 0.525f;
+                if (std::hypot(nx, ny * h / w) < 0.425f) px[(size_t)y * w + x] = 180;
+            }
+        return px;
+    };
+    const auto lo = disc(320, 400), hi = disc(480, 600), square = disc(400, 400);
+    app::BorderAccumulator mixed;
+    mixed.add(lo.data(), 320, 400, 1);
+    mixed.add(hi.data(), 480, 600, 1);
+    mixed.add(square.data(), 400, 400, 1);
+    check(mixed.frames() == 2, "border sizes: a frame of another aspect is left out");
+    app::BorderDetectOptions o;
+    o.shrink = 0.0f;
+    const auto b = mixed.finish(o);
+    const float px = 1.5f / 320.0f;
+    check(b.found && std::fabs(b.shape.cx - 0.475f) < px && std::fabs(b.shape.cy - 0.525f) < px &&
+              std::fabs(b.shape.rx - 0.425f) < px,
+          "border sizes: one circle at two sizes fits within 1.5 px");
 }
 
 // A circle as four cubics (the 0.5523 handle length), set against the
@@ -753,8 +825,9 @@ void test_camera_sets() {
     edited.cameras["cam0"] = {lens, box};
     edited.cameras["cam1"] = {box};
     app::apply_mask_set(ring, edited);
-    check(!ring.cameras["cam0"].detect_border && ring.cameras["cam1"].detect_border,
-          "camera sets: a list that keeps first turns its camera's fit off, the other keeps it");
+    check(ring.cameras["cam0"].detect_border && ring.cameras["cam1"].detect_border &&
+              ring.cameras["cam0"].mask.shapes.size() == 2,
+          "camera sets: a list that keeps first leaves its camera's fit on");
     const app::MaskSet round = app::mask_set_of(st);
     check(round.per_camera() && round.cameras.size() == 2 &&
               round.cameras.at("cam0").size() == 1,
@@ -778,6 +851,8 @@ int main() {
     test_svg_round_trip();
     test_svg_hand_made();
     test_border_adjustment();
+    test_border_clip();
+    test_border_sizes();
     test_bezier();
     test_per_camera_stencil();
     test_camera_sets();
