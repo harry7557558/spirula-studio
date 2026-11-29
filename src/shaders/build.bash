@@ -39,6 +39,7 @@ shaders=(
     "shaders/harmonics.slang:${out_dir}/harmonics.cu"
     "shaders/region.slang:${out_dir}/region.cu"
     "shaders/pca_reg.slang:${out_dir}/pca_reg.cu"
+    "shaders/spherical_voronoi.slang:${out_dir}/spherical_voronoi.cu"
 )
 
 # Files to rename from .cu -> .cuh after postprocessing
@@ -56,6 +57,7 @@ mv_targets=(
     "${out_dir}/harmonics.cu"
     "${out_dir}/region.cu"
     "${out_dir}/pca_reg.cu"
+    "${out_dir}/spherical_voronoi.cu"
 )
 
 declare -a pids=()

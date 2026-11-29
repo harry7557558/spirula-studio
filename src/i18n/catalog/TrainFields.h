@@ -747,19 +747,19 @@ SS_MSG(preserve_background,
     RU("Обучать фон за сегментами"),
     TR("Bölütlerin arkasındaki arka planı eğit"));
 SS_MSG(preserve_background_help,
-    EN("Segments keep their color loss, so a skybox learns there. Unset: on, except `segment` without a skybox under transparency suppression."),
-    JA("セグメントにも色の損失を残し、そこでスカイボックスを学習します。未設定ならオン。ただし透明度抑制下のスカイボックスがない `segment` ではオフ。"),
-    ZH_HANS("分割区域保留颜色损失，让天空盒在此学习。未设置时开启；但 `segment` 没有透明抑制下的天空盒时关闭。"),
-    ZH_HANT("分割區域保留顏色損失，讓天空盒在此學習。未設定時開啟；但 `segment` 沒有透明抑制下的天空盒時關閉。"),
-    KO("분할 영역에 색 손실을 남겨 스카이박스가 그곳에서 학습합니다. 미설정이면 켜짐. 단, 투명도 억제 중 스카이박스가 없는 `segment`는 꺼짐."),
-    DE("Segmente behalten ihren Farbverlust, damit dort eine Skybox lernt. Ohne Wert an, außer bei `segment` ohne Skybox unter Transparenzunterdrückung."),
-    FR("Les segments gardent leur perte de couleur : un skybox y apprend. Par défaut actif, sauf `segment` sans skybox sous suppression de transparence."),
-    ES("Los segmentos conservan la pérdida de color y un skybox aprende ahí. Sin ajuste, activo salvo `segment` sin skybox con supresión de transparencia."),
-    PT("Os segmentos mantêm a perda de cor e um skybox aprende ali. Sem definição, ativo, exceto `segment` sem skybox com supressão de transparência."),
-    IT("I segmenti mantengono la perdita di colore e lì uno skybox impara. Senza valore attivo, tranne `segment` senza skybox con soppressione trasparenza."),
-    NL("Segmenten houden hun kleurverlies, zodat een skybox daar leert. Oningesteld aan, behalve `segment` zonder skybox onder transparantieonderdrukking."),
-    RU("Сегменты сохраняют потерю цвета, и там обучается скайбокс. Не задано: вкл., кроме `segment` без скайбокса при подавлении прозрачности."),
-    TR("Bölütler renk kaybını korur; gökyüzü kutusu orada öğrenir. Ayarlanmazsa açık; saydamlık bastırmalı gökyüzü kutusu olmayan `segment` hariç."));
+    EN("Segments keep their color loss, so a skybox learns there. Unset: on with a skybox; `segment` also needs transparency suppression."),
+    JA("セグメントにも色の損失を残し、そこでスカイボックスを学習します。未設定ならスカイボックスのときオン。`segment` は透明度抑制も必要。"),
+    ZH_HANS("分割区域保留颜色损失，让天空盒在此学习。未设置时仅在使用天空盒时开启；`segment` 还需透明抑制。"),
+    ZH_HANT("分割區域保留顏色損失，讓天空盒在此學習。未設定時僅在使用天空盒時開啟；`segment` 還需透明抑制。"),
+    KO("분할 영역에 색 손실을 남겨 스카이박스가 그곳에서 학습합니다. 미설정이면 스카이박스일 때만 켜짐. `segment`는 투명도 억제도 필요."),
+    DE("Segmente behalten ihren Farbverlust, damit dort eine Skybox lernt. Ohne Wert nur mit Skybox an; `segment` braucht zudem Transparenzunterdrückung."),
+    FR("Les segments gardent leur perte de couleur : un skybox y apprend. Par défaut actif avec un skybox ; `segment` exige aussi la suppression de transparence."),
+    ES("Los segmentos conservan la pérdida de color y un skybox aprende ahí. Sin ajuste, activo con skybox; `segment` además requiere supresión de transparencia."),
+    PT("Os segmentos mantêm a perda de cor e um skybox aprende ali. Sem definição, ativo com skybox; `segment` também exige supressão de transparência."),
+    IT("I segmenti mantengono la perdita di colore e lì uno skybox impara. Senza valore attivo con skybox; `segment` richiede anche la soppressione trasparenza."),
+    NL("Segmenten houden hun kleurverlies, zodat een skybox daar leert. Oningesteld aan met een skybox; `segment` vereist ook transparantieonderdrukking."),
+    RU("Сегменты сохраняют потерю цвета, и там обучается скайбокс. Не задано: вкл. со скайбоксом; для `segment` нужно и подавление прозрачности."),
+    TR("Bölütler renk kaybını korur; gökyüzü kutusu orada öğrenir. Ayarlanmazsa gökyüzü kutusuyla açık; `segment` saydamlık bastırma da ister."));
 
 SS_MSG(flip_mask,
     EN("Flip masks"), JA("マスクを反転"),
@@ -2074,19 +2074,19 @@ SS_MSG(background_mode,
     KO("배경"), DE("Hintergrund"), FR("Arrière-plan"), ES("Fondo"),
     PT("Fundo"), IT("Sfondo"), NL("Achtergrond"), RU("Фон"), TR("Arka plan"));
 SS_MSG(background_mode_help,
-    EN("What fills pixels no splat covers.\n- `black` adds no cost.\n- `color` uses the color set below.\n- `skybox` learns an SH sky for distant background."),
-    JA("スプラットが覆わない画素を何で埋めるかです。\n- `black` は処理を追加しません。\n- `color` は下で選ぶ色を使います。\n- `skybox` は遠景用に SH の空を学習します。"),
-    ZH_HANS("用什么填充没有泼溅覆盖的像素。\n- `black` 不增加开销。\n- `color` 使用下方设置的颜色。\n- `skybox` 为远景学习一个 SH 天空。"),
-    ZH_HANT("用什麼填充沒有潑濺覆蓋的像素。\n- `black` 不增加開銷。\n- `color` 使用下方設定的顏色。\n- `skybox` 為遠景學習一個 SH 天空。"),
-    KO("스플랫이 덮지 않은 픽셀을 무엇으로 채울지입니다.\n- `black`은 비용이 없습니다.\n- `color`는 아래에서 고른 색을 씁니다.\n- `skybox`는 먼 배경용 SH 하늘을 학습합니다."),
-    DE("Was Pixel füllt, die kein Splat bedeckt.\n- `black` kostet nichts.\n- `color` nutzt die darunter gewählte Farbe.\n- `skybox` lernt einen SH-Himmel für fernen Hintergrund."),
-    FR("Ce qui remplit les pixels qu'aucun splat ne couvre.\n- `black` ne coûte rien.\n- `color` utilise la couleur choisie dessous.\n- `skybox` apprend un ciel SH pour l'arrière-plan lointain."),
-    ES("Qué rellena los píxeles que ningún splat cubre.\n- `black` no cuesta nada.\n- `color` usa el color elegido debajo.\n- `skybox` aprende un cielo SH para el fondo lejano."),
-    PT("O que preenche os pixels que nenhum splat cobre.\n- `black` não custa nada.\n- `color` usa a cor escolhida abaixo.\n- `skybox` aprende um céu SH para o fundo distante."),
-    IT("Che cosa riempie i pixel che nessuno splat copre.\n- `black` non costa nulla.\n- `color` usa il colore scelto sotto.\n- `skybox` impara un cielo SH per lo sfondo lontano."),
-    NL("Wat pixels vult die geen splat bedekt.\n- `black` kost niets.\n- `color` gebruikt de kleur hieronder.\n- `skybox` leert een SH-lucht voor verre achtergrond."),
-    RU("Чем заполняются пиксели, не покрытые сплатами.\n- `black` ничего не стоит.\n- `color` использует цвет, выбранный ниже.\n- `skybox` обучает SH-небо для дальнего фона."),
-    TR("Hiçbir splat'ın kaplamadığı pikselleri neyin dolduracağı.\n- `black` ek maliyet getirmez.\n- `color` aşağıda seçilen rengi kullanır.\n- `skybox` uzak arka plan için bir SH gökyüzü öğrenir."));
+    EN("What fills pixels no splat covers.\n- `black` adds no cost.\n- `color` uses the color set below.\n- `skybox` learns a sky for distant background."),
+    JA("スプラットが覆わない画素を何で埋めるかです。\n- `black` は処理を追加しません。\n- `color` は下で選ぶ色を使います。\n- `skybox` は遠景用に空を学習します。"),
+    ZH_HANS("用什么填充没有泼溅覆盖的像素。\n- `black` 不增加开销。\n- `color` 使用下方设置的颜色。\n- `skybox` 为远景学习一个天空。"),
+    ZH_HANT("用什麼填充沒有潑濺覆蓋的像素。\n- `black` 不增加開銷。\n- `color` 使用下方設定的顏色。\n- `skybox` 為遠景學習一個天空。"),
+    KO("스플랫이 덮지 않은 픽셀을 무엇으로 채울지입니다.\n- `black`은 비용이 없습니다.\n- `color`는 아래에서 고른 색을 씁니다.\n- `skybox`는 먼 배경용 하늘을 학습합니다."),
+    DE("Was Pixel füllt, die kein Splat bedeckt.\n- `black` kostet nichts.\n- `color` nutzt die darunter gewählte Farbe.\n- `skybox` lernt einen Himmel für fernen Hintergrund."),
+    FR("Ce qui remplit les pixels qu'aucun splat ne couvre.\n- `black` ne coûte rien.\n- `color` utilise la couleur choisie dessous.\n- `skybox` apprend un ciel pour l'arrière-plan lointain."),
+    ES("Qué rellena los píxeles que ningún splat cubre.\n- `black` no cuesta nada.\n- `color` usa el color elegido debajo.\n- `skybox` aprende un cielo para el fondo lejano."),
+    PT("O que preenche os pixels que nenhum splat cobre.\n- `black` não custa nada.\n- `color` usa a cor escolhida abaixo.\n- `skybox` aprende um céu para o fundo distante."),
+    IT("Che cosa riempie i pixel che nessuno splat copre.\n- `black` non costa nulla.\n- `color` usa il colore scelto sotto.\n- `skybox` impara un cielo per lo sfondo lontano."),
+    NL("Wat pixels vult die geen splat bedekt.\n- `black` kost niets.\n- `color` gebruikt de kleur hieronder.\n- `skybox` leert een lucht voor verre achtergrond."),
+    RU("Чем заполняются пиксели, не покрытые сплатами.\n- `black` ничего не стоит.\n- `color` использует цвет, выбранный ниже.\n- `skybox` обучает небо для дальнего фона."),
+    TR("Hiçbir splat'ın kaplamadığı pikselleri neyin dolduracağı.\n- `black` ek maliyet getirmez.\n- `color` aşağıda seçilen rengi kullanır.\n- `skybox` uzak arka plan için bir gökyüzü öğrenir."));
 
 SS_MSG(background_color,
     EN("Background color"), JA("背景色"), ZH_HANS("背景颜色"),
@@ -2166,19 +2166,19 @@ SS_MSG(background_export_height,
     PT("Altura de exportação do fundo"), IT("Altezza di esportazione dello sfondo"),
     NL("Hoogte van de achtergrondexport"), RU("Высота экспорта фона"), TR("Arka plan dışa aktarma yüksekliği"));
 SS_MSG(background_export_height_help,
-    EN("Height in pixels of background.webp saved with SH checkpoints (1–8192). Width is twice the height."),
-    JA("SHチェックポイントと保存する background.webp の高さ（ピクセル、1–8192）。幅は高さの2倍です。"),
-    ZH_HANS("随 SH 检查点保存的 background.webp 的像素高度（1–8192）。宽度为高度的两倍。"),
-    ZH_HANT("隨 SH 檢查點儲存的 background.webp 的像素高度（1–8192）。寬度為高度的兩倍。"),
-    KO("SH 체크포인트와 함께 저장되는 background.webp의 픽셀 높이(1–8192). 너비는 높이의 두 배입니다."),
-    DE("Höhe der mit SH-Checkpoints gespeicherten background.webp in Pixeln (1–8192). Die Breite ist doppelt so groß."),
-    FR("Hauteur en pixels de background.webp enregistré avec les checkpoints SH (1–8192). La largeur est le double."),
-    ES("Altura en píxeles de background.webp guardado con los checkpoints SH (1–8192). El ancho es el doble."),
-    PT("Altura em pixels de background.webp salvo com os checkpoints SH (1–8192). A largura é o dobro."),
-    IT("Altezza in pixel di background.webp salvato con i checkpoint SH (1–8192). La larghezza è il doppio."),
-    NL("Hoogte in pixels van background.webp bij SH-checkpoints (1–8192). De breedte is tweemaal de hoogte."),
-    RU("Высота background.webp, сохраняемого с контрольными точками SH, в пикселях (1–8192). Ширина вдвое больше высоты."),
-    TR("SH kontrol noktalarıyla kaydedilen background.webp dosyasının piksel yüksekliği (1–8192). Genişlik yüksekliğin iki katıdır."));
+    EN("Height in pixels of background.webp saved with skybox checkpoints (1–8192). Width is twice the height."),
+    JA("スカイボックス付きチェックポイントと保存する background.webp の高さ（ピクセル、1–8192）。幅は高さの2倍です。"),
+    ZH_HANS("随带天空盒的检查点保存的 background.webp 的像素高度（1–8192）。宽度为高度的两倍。"),
+    ZH_HANT("隨帶天空盒的檢查點儲存的 background.webp 的像素高度（1–8192）。寬度為高度的兩倍。"),
+    KO("스카이박스 체크포인트와 함께 저장되는 background.webp의 픽셀 높이(1–8192). 너비는 높이의 두 배입니다."),
+    DE("Höhe der mit Skybox-Checkpoints gespeicherten background.webp in Pixeln (1–8192). Die Breite ist doppelt so groß."),
+    FR("Hauteur en pixels de background.webp enregistré avec les checkpoints à skybox (1–8192). La largeur est le double."),
+    ES("Altura en píxeles de background.webp guardado con los checkpoints con skybox (1–8192). El ancho es el doble."),
+    PT("Altura em pixels de background.webp salvo com os checkpoints com skybox (1–8192). A largura é o dobro."),
+    IT("Altezza in pixel di background.webp salvato con i checkpoint con skybox (1–8192). La larghezza è il doppio."),
+    NL("Hoogte in pixels van background.webp bij skybox-checkpoints (1–8192). De breedte is tweemaal de hoogte."),
+    RU("Высота background.webp, сохраняемого с контрольными точками скайбокса, в пикселях (1–8192). Ширина вдвое больше высоты."),
+    TR("Gökyüzü kutulu kontrol noktalarıyla kaydedilen background.webp dosyasının piksel yüksekliği (1–8192). Genişlik yüksekliğin iki katıdır."));
 
 SS_MSG(background_sh_degree,
     EN("Skybox detail"), JA("スカイボックスの細かさ"), ZH_HANS("天空盒细节"),
@@ -2188,33 +2188,79 @@ SS_MSG(background_sh_degree,
     NL("Detail van de skybox"), RU("Детальность скайбокса"),
     TR("Gökyüzü kutusu ayrıntısı"));
 SS_MSG(background_sh_degree_help,
-    EN("How detailed the learned skybox may be. Higher captures finer sky and "
-       "distant scenery. Only used with the `skybox` background."),
-    JA("学習するスカイボックスをどこまで細かくするかです。高いほど空や遠景を細"
-       "かく捉えます。背景が `skybox` のときだけ使われます。"),
-    ZH_HANS("学习到的天空盒可以有多细。数值越高，天空和远景越细腻。仅在背景为"
-            " `skybox` 时使用。"),
-    ZH_HANT("學習到的天空盒可以有多細。數值越高，天空和遠景越細緻。僅在背景為"
-            " `skybox` 時使用。"),
-    KO("학습한 스카이박스가 얼마나 세밀할 수 있는지입니다. 값이 클수록 하늘과"
-       " 먼 풍경을 더 곱게 담습니다. 배경이 `skybox`일 때만 쓰입니다."),
-    DE("Wie fein die gelernte Skybox sein darf. Höher erfasst Himmel und ferne "
-       "Kulisse feiner. Wird nur mit dem Hintergrund `skybox` verwendet."),
-    FR("Niveau de détail du skybox appris. Plus haut capte un ciel et des lointains "
-       "plus fins. Utilisé uniquement avec l'arrière-plan `skybox`."),
-    ES("Cuánto detalle puede tener el skybox aprendido. Más alto capta un cielo "
-       "y un paisaje lejano más finos. Solo se usa con el fondo `skybox`."),
-    PT("Quanto detalhe o skybox aprendido pode ter. Mais alto capta um céu e "
-       "um cenário distante mais finos. Só é usado com o fundo `skybox`."),
-    IT("Quanto può essere dettagliato lo skybox appreso. Più alto cattura cielo "
-       "e paesaggio lontano più fini. Usato solo con lo sfondo `skybox`."),
-    NL("Hoe gedetailleerd de geleerde skybox mag zijn. Hoger legt fijnere lucht "
-       "en verre omgeving vast. Wordt alleen bij achtergrond `skybox` gebruikt."),
-    RU("Насколько подробным может быть обученный скайбокс. Больше — тоньше передаётся "
-       "небо и дальний план. Используется только с фоном `skybox`."),
-    TR("Öğrenilen gökyüzü kutusunun ne kadar ayrıntılı olabileceği. Yüksek değerler "
-       "gökyüzünü ve uzak manzarayı daha ince yakalar. Yalnızca `skybox` arka planıyla "
-       "kullanılır."));
+    EN("How detailed the learned skybox may be. Higher captures finer sky and distant scenery. Only used with the `sh` skybox format."),
+    JA("学習するスカイボックスをどこまで細かくするかです。高いほど空や遠景を細かく捉えます。スカイボックスの形式が `sh` のときだけ使われます。"),
+    ZH_HANS("学习到的天空盒可以有多细。数值越高，天空和远景越细腻。仅在天空盒格式为 `sh` 时使用。"),
+    ZH_HANT("學習到的天空盒可以有多細。數值越高，天空和遠景越細緻。僅在天空盒格式為 `sh` 時使用。"),
+    KO("학습한 스카이박스가 얼마나 세밀할 수 있는지입니다. 값이 클수록 하늘과 먼 풍경을 더 곱게 담습니다. 스카이박스 형식이 `sh`일 때만 쓰입니다."),
+    DE("Wie fein die gelernte Skybox sein darf. Höher erfasst Himmel und ferne Kulisse feiner. Nur mit dem Skybox-Format `sh`."),
+    FR("Niveau de détail du skybox appris. Plus haut capte un ciel et des lointains plus fins. Utilisé uniquement avec le format de skybox `sh`."),
+    ES("Cuánto detalle puede tener el skybox aprendido. Más alto capta un cielo y un paisaje lejano más finos. Solo se usa con el formato de skybox `sh`."),
+    PT("Quanto detalhe o skybox aprendido pode ter. Mais alto capta um céu e um cenário distante mais finos. Só é usado com o formato de skybox `sh`."),
+    IT("Quanto può essere dettagliato lo skybox appreso. Più alto cattura cielo e paesaggio lontano più fini. Usato solo con il formato di skybox `sh`."),
+    NL("Hoe gedetailleerd de geleerde skybox mag zijn. Hoger legt fijnere lucht en verre omgeving vast. Alleen bij skyboxindeling `sh`."),
+    RU("Насколько подробным может быть обученный скайбокс. Больше — тоньше передаётся небо и дальний план. Используется только с форматом скайбокса `sh`."),
+    TR("Öğrenilen gökyüzü kutusunun ne kadar ayrıntılı olabileceği. Yüksek değerler gökyüzünü ve uzak manzarayı daha ince yakalar. Yalnızca `sh` gökyüzü kutusu biçimiyle kullanılır."));
+
+SS_MSG(background_skybox_format,
+    EN("Skybox format"),
+    JA("スカイボックスの形式"),
+    ZH_HANS("天空盒格式"),
+    ZH_HANT("天空盒格式"),
+    KO("스카이박스 형식"),
+    DE("Skybox-Format"),
+    FR("Format du skybox"),
+    ES("Formato del skybox"),
+    PT("Formato do skybox"),
+    IT("Formato dello skybox"),
+    NL("Indeling van de skybox"),
+    RU("Формат скайбокса"),
+    TR("Gökyüzü kutusu biçimi"));
+
+SS_MSG(background_skybox_format_help,
+    EN("How the skybox represents the sky. Only used with the `skybox` background.\n- `sh`: smooth spherical harmonics, slower to train\n- `sv`: blended cells as in the paper; a sharper cell can swallow its neighbors\n- `sv_1`: `sv` with each cell strongest at its own site, keeping finer detail"),
+    JA("スカイボックスが空をどう表すかです。背景が `skybox` のときだけ使われます。\n- `sh`：滑らかな球面調和関数。学習は遅め\n- `sv`：論文どおりの混ざり合うセル。鋭いセルが隣を飲み込むことがあります\n- `sv_1`：各セルが自分の位置で最も強い `sv`。細部を保ちます"),
+    ZH_HANS("天空盒如何表示天空。仅在背景为 `skybox` 时使用。\n- `sh`：平滑的球谐函数，训练较慢\n- `sv`：论文中的融合单元；较锐的单元可能吞并相邻单元\n- `sv_1`：每个单元在自身位置最强的 `sv`，保留更多细节"),
+    ZH_HANT("天空盒如何表示天空。僅在背景為 `skybox` 時使用。\n- `sh`：平滑的球諧函數，訓練較慢\n- `sv`：論文中的融合單元；較銳的單元可能吞併相鄰單元\n- `sv_1`：每個單元在自身位置最強的 `sv`，保留更多細節"),
+    KO("스카이박스가 하늘을 표현하는 방식입니다. 배경이 `skybox`일 때만 쓰입니다.\n- `sh`: 매끄러운 구면 조화 함수, 학습이 느림\n- `sv`: 논문의 섞이는 셀, 더 선명한 셀이 이웃을 삼킬 수 있음\n- `sv_1`: 각 셀이 자기 위치에서 가장 강한 `sv`, 세부를 유지함"),
+    DE("Wie die Skybox den Himmel darstellt. Nur mit dem Hintergrund `skybox`.\n- `sh`: glatte Kugelflächenfunktionen, langsamer im Training\n- `sv`: Zellen wie im Paper; eine schärfere Zelle kann Nachbarn verdrängen\n- `sv_1`: `sv`, jede Zelle am eigenen Ort am stärksten; feinere Details"),
+    FR("Comment le skybox représente le ciel. Uniquement avec l'arrière-plan `skybox`.\n- `sh` : harmoniques sphériques lisses, entraînement plus lent\n- `sv` : cellules de l'article ; une cellule plus nette peut absorber ses voisines\n- `sv_1` : `sv`, chaque cellule domine à son site ; détails plus fins"),
+    ES("Cómo representa el skybox el cielo. Solo se usa con el fondo `skybox`.\n- `sh`: armónicos esféricos suaves, entrena más lento\n- `sv`: celdas del artículo; una celda más nítida puede absorber a sus vecinas\n- `sv_1`: `sv` con cada celda más fuerte en su sitio; detalle más fino"),
+    PT("Como o skybox representa o céu. Só é usado com o fundo `skybox`.\n- `sh`: harmônicos esféricos suaves, treina mais devagar\n- `sv`: células do artigo; uma célula mais nítida pode engolir as vizinhas\n- `sv_1`: `sv` com cada célula mais forte no próprio sítio; detalhe mais fino"),
+    IT("Come lo skybox rappresenta il cielo. Usato solo con lo sfondo `skybox`.\n- `sh`: armoniche sferiche morbide, addestramento più lento\n- `sv`: celle dell'articolo; una cella più netta può inglobare le vicine\n- `sv_1`: `sv` con ogni cella più forte nel proprio sito; dettagli più fini"),
+    NL("Hoe de skybox de lucht weergeeft. Alleen bij achtergrond `skybox`.\n- `sh`: gladde bolfuncties, trager te trainen\n- `sv`: cellen zoals in het artikel; een scherpere cel kan buren opslokken\n- `sv_1`: `sv` met elke cel het sterkst op zijn eigen plek; fijner detail"),
+    RU("Как скайбокс представляет небо. Используется только с фоном `skybox`.\n- `sh`: гладкие сферические гармоники, обучение медленнее\n- `sv`: ячейки, как в статье; более резкая ячейка может поглотить соседей\n- `sv_1`: `sv`, где ячейка сильнее всего в своей точке; детали тоньше"),
+    TR("Gökyüzü kutusunun gökyüzünü nasıl temsil ettiği. Yalnızca `skybox` arka planıyla.\n- `sh`: yumuşak küresel harmonikler, eğitim daha yavaş\n- `sv`: makaledeki hücreler; daha keskin bir hücre komşularını yutabilir\n- `sv_1`: her hücrenin kendi yerinde en güçlü olduğu `sv`; daha ince ayrıntı"));
+
+SS_MSG(background_sv_cells,
+    EN("Skybox cells"),
+    JA("スカイボックスのセル数"),
+    ZH_HANS("天空盒单元数"),
+    ZH_HANT("天空盒單元數"),
+    KO("스카이박스 셀 수"),
+    DE("Skybox-Zellen"),
+    FR("Cellules du skybox"),
+    ES("Celdas del skybox"),
+    PT("Células do skybox"),
+    IT("Celle dello skybox"),
+    NL("Cellen van de skybox"),
+    RU("Ячейки скайбокса"),
+    TR("Gökyüzü kutusu hücreleri"));
+
+SS_MSG(background_sv_cells_help,
+    EN("How many cells an `sv` or `sv_1` skybox has (1–65536). More cells hold finer sky detail and add a little time per step."),
+    JA("`sv` または `sv_1` スカイボックスのセル数です（1–65536）。多いほど空の細部を捉えますが、1ステップの時間が少し増えます。"),
+    ZH_HANS("`sv` 或 `sv_1` 天空盒的单元数量（1–65536）。单元越多，天空细节越细，每步耗时略增。"),
+    ZH_HANT("`sv` 或 `sv_1` 天空盒的單元數量（1–65536）。單元越多，天空細節越細，每步耗時略增。"),
+    KO("`sv` 또는 `sv_1` 스카이박스의 셀 수입니다(1–65536). 많을수록 하늘의 세부를 더 곱게 담지만 스텝마다 시간이 조금 늘어납니다."),
+    DE("Wie viele Zellen eine `sv`- oder `sv_1`-Skybox hat (1–65536). Mehr Zellen erfassen feinere Himmelsdetails und kosten pro Schritt etwas mehr Zeit."),
+    FR("Nombre de cellules d'un skybox `sv` ou `sv_1` (1–65536). Plus de cellules captent un ciel plus fin, pour un peu plus de temps par étape."),
+    ES("Cuántas celdas tiene un skybox `sv` o `sv_1` (1–65536). Más celdas captan un cielo más fino y añaden algo de tiempo por paso."),
+    PT("Quantas células um skybox `sv` ou `sv_1` tem (1–65536). Mais células captam um céu mais fino e somam um pouco de tempo por passo."),
+    IT("Quante celle ha uno skybox `sv` o `sv_1` (1–65536). Più celle catturano un cielo più fine e aggiungono un po' di tempo per passo."),
+    NL("Hoeveel cellen een `sv`- of `sv_1`-skybox heeft (1–65536). Meer cellen leggen fijner luchtdetail vast en kosten per stap iets meer tijd."),
+    RU("Сколько ячеек у скайбокса `sv` или `sv_1` (1–65536). Больше ячеек — тоньше детали неба и чуть дольше каждый шаг."),
+    TR("Bir `sv` veya `sv_1` gökyüzü kutusunun hücre sayısı (1–65536). Daha çok hücre gökyüzünü daha ince yakalar ve her adıma biraz süre ekler."));
 
 SS_MSG(background_noise_warmup,
     EN("Background noise warm-up"), JA("背景ノイズの立ち上がり"),
@@ -3322,53 +3368,6 @@ SS_MSG(noise_lr_final_help,
     TR("Eğitimin sonunda ne kadar konum titreşimi kaldığı. Düşük değerler son "
        "adımlarda ayrıntının oturup keskinleşmesini sağlar."));
 
-SS_MSG(use_revised_densification,
-    EN("Revised densification rule"), JA("改良版の増やし方を使う"),
-    ZH_HANS("使用改进的加密规则"), ZH_HANT("使用改良的加密規則"),
-    KO("개선된 밀집화 규칙 사용"), DE("Überarbeitete Verdichtungsregel"),
-    FR("Règle de densification révisée"),
-    ES("Regla de densificación revisada"),
-    PT("Regra de densificação revisada"),
-    IT("Regola di densificazione rivista"), NL("Herziene verdichtingsregel"),
-    RU("Уточнённое правило уплотнения"),
-    TR("Gözden geçirilmiş yoğunlaştırma kuralı"));
-SS_MSG(use_revised_densification_help,
-    EN("Use the improved rule for deciding where new splats go. It usually recovers "
-       "missing detail faster; turn off to match the original method."),
-    JA("新しいスプラットの置き場所を決める、改良された規則を使います。ふつうは"
-       "足りない細部を早く取り戻せます。オリジナルの方法に合わせたいときはオフ"
-       "にしてください。"),
-    ZH_HANS("采用改进的规则来决定新泼溅放在哪里。通常能更快补回缺失的细节；想"
-            "复现原始方法就关闭它。"),
-    ZH_HANT("採用改良的規則來決定新潑濺放在哪裡。通常能更快補回缺失的細節；想"
-            "重現原始方法就關閉它。"),
-    KO("새 스플랫을 어디에 놓을지 정하는 개선된 규칙을 씁니다. 보통 부족한 디"
-       "테일을 더 빨리 되찾습니다. 원래 방식과 맞추려면 끄십시오."),
-    DE("Die verbesserte Regel dafür verwenden, wohin neue Splats kommen. Sie "
-       "holt fehlendes Detail meist schneller zurück; abschalten, um dem ursprünglichen "
-       "Verfahren zu entsprechen."),
-    FR("Utiliser la règle améliorée qui décide où vont les nouveaux splats. Elle "
-       "récupère en général plus vite le détail manquant ; décocher pour retrouver "
-       "la méthode d'origine."),
-    ES("Usar la regla mejorada que decide dónde van los splats nuevos. Suele "
-       "recuperar antes el detalle que falta; desactívela para igualar el método "
-       "original."),
-    PT("Usar a regra melhorada que decide para onde vão os splats novos. Costuma "
-       "recuperar mais depressa o detalhe que falta; desligue para igualar o "
-       "método original."),
-    IT("Usare la regola migliorata che decide dove vanno i nuovi splat. Di solito "
-       "recupera più in fretta il dettaglio mancante; disattivare per riprodurre "
-       "il metodo originale."),
-    NL("De verbeterde regel gebruiken die bepaalt waar nieuwe splats komen. Die "
-       "haalt ontbrekend detail meestal sneller terug; zet uit om de oorspronkelijke "
-       "methode te evenaren."),
-    RU("Использовать улучшенное правило выбора мест для новых сплатов. Обычно "
-       "оно быстрее возвращает недостающие детали; выключите, чтобы совпасть "
-       "с исходным методом."),
-    TR("Yeni splat'ların nereye gideceğine karar veren geliştirilmiş kuralı kullanır. "
-       "Eksik ayrıntıyı genelde daha çabuk geri getirir; özgün yöntemle eşleşmek "
-       "için kapatın."));
-
 SS_MSG(densify_score_mode,
     EN("Detail score mode"), JA("詳細スコアの取り方"),
     ZH_HANS("细节评分方式"), ZH_HANT("細節評分方式"), KO("디테일 점수 방식"),
@@ -3692,19 +3691,19 @@ SS_MSG(densify_learned_score,
     RU("Обучаемые оценки сплатов"),
     TR("Öğrenilen splat puanları"));
 SS_MSG(densify_learned_score_help,
-    EN("Fit one score per splat so the blended scores reproduce the detail error map.\n- Assigns error to splats that explain the pixel, on the same scale as averaged scores.\n- Requires revised densification and a detail error measure."),
-    JA("各スプラットが覆う誤差を平均する代わりに、点数を色と同じように重ねたものが誤差マップを再現するように、スプラットごとの点数を学習します。\n- 画素の誤差はそれを説明できるスプラットに割り当てられるので、再現の悪い境目に接しているだけの大きなスプラットは、その境目の誤差を負わなくなります。\n- 点数の大きさは平均したものと同じです。改良版の増やし方と誤差の測り方が必要です。"),
-    ZH_HANS("不再对每个泼溅覆盖范围内的误差取平均，而是为每个泼溅学习一个分数，使这些分数像颜色一样混合后能重现误差图。\n- 像素的误差因此会分给能够解释它的泼溅：只是挨着一处重建很差的边缘的大泼溅，不再为那条边缘的误差负责。\n- 分数的大小与取平均时相同。需要开启改进的加密规则和误差度量方式。"),
-    ZH_HANT("不再對每個潑濺覆蓋範圍內的誤差取平均，而是為每個潑濺學習一個分數，使這些分數像顏色一樣混合後能重現誤差圖。\n- 像素的誤差因此會分給能夠解釋它的潑濺：只是挨著一處重建很差的邊緣的大潑濺，不再為那條邊緣的誤差負責。\n- 分數的大小與取平均時相同。需要開啟改良的加密規則和誤差度量方式。"),
-    KO("각 스플랫이 덮은 오차를 평균하는 대신, 점수를 색처럼 섞었을 때 오차 맵이 재현되도록 스플랫마다 점수를 학습합니다.\n- 화소의 오차는 그것을 설명할 수 있는 스플랫에 돌아가므로, 잘못 재구성된 경계에 맞닿아 있을 뿐인 큰 스플랫은 그 경계의 오차를 떠안지 않게 됩니다.\n- 점수의 크기는 평균할 때와 같습니다. 개선된 밀집화 규칙과 오차 측정 방식이 필요합니다."),
-    DE("Statt den Fehler unter jedem Splat zu mitteln, je Splat eine Punktzahl lernen, sodass die wie Farben überblendeten Punktzahlen die Fehlerkarte nachbilden. Der Fehler eines Pixels geht dann an die Splats, die ihn erklären können:\n- Ein großer Splat, der nur an eine schlecht rekonstruierte Kante grenzt, trägt deren Fehler nicht mehr.\n- Die Punktzahlen behalten den Maßstab der gemittelten.\n- Setzt die überarbeitete Verdichtungsregel und ein Fehlermaß voraus."),
-    FR("Au lieu de moyenner l'erreur sous chaque splat, apprendre une note par splat de sorte que les notes, mélangées comme les couleurs, reproduisent la carte d'erreur.\n- L'erreur d'un pixel revient alors aux splats capables de l'expliquer : un gros splat qui ne fait que border une arête mal reconstruite n'en porte plus l'erreur.\n- Les notes gardent l'échelle des notes moyennées. Requiert la règle de densification révisée et une mesure d'erreur."),
-    ES("En lugar de promediar el error bajo cada splat, aprender una puntuación por splat de modo que las puntuaciones, mezcladas como los colores, reproduzcan el mapa de error.\n- El error de un píxel va entonces a los splats que pueden explicarlo: un splat grande que solo bordea una arista mal reconstruida deja de cargar con su error.\n- Las puntuaciones conservan la escala de las promediadas.\n- Requiere la regla de densificación revisada y una medida de error."),
-    PT("Em vez de calcular a média do erro sob cada splat, aprender uma pontuação por splat de modo que as pontuações, misturadas como as cores, reproduzam o mapa de erro.\n- O erro de um pixel vai então para os splats que o podem explicar: um splat grande que apenas faz fronteira com uma aresta mal reconstruída deixa de carregar o seu erro.\n- As pontuações mantêm a escala das calculadas pela média. Exige a regra de densificação revisada e uma medida de erro."),
-    IT("Invece di fare la media dell'errore sotto ogni splat, apprendere un punteggio per splat in modo che i punteggi, miscelati come i colori, riproducano la mappa d'errore.\n- L'errore di un pixel va allora agli splat che possono spiegarlo: uno splat grande che confina soltanto con un bordo ricostruito male smette di prenderne l'errore.\n- I punteggi mantengono la scala di quelli mediati.\n- Richiede la regola di densificazione rivista e una misura dell'errore."),
-    NL("In plaats van de fout onder elke splat te middelen, per splat een score leren zodat de scores, gemengd zoals kleuren, de foutkaart nabootsen. De fout van een pixel gaat dan naar de splats die hem kunnen verklaren:\n- een grote splat die alleen grenst aan een slecht gereconstrueerde rand krijgt die fout niet meer.\n- De scores houden de schaal van de gemiddelde. Vereist de herziene verdichtingsregel en een foutmaat."),
-    RU("Вместо усреднения ошибки под каждым сплатом обучать для каждого сплата оценку так, чтобы оценки, смешанные как цвета, воспроизводили карту ошибки.\n- Ошибка пикселя тогда достаётся сплатам, которые могут её объяснить: крупный сплат, лишь граничащий с плохо восстановленным краем, перестаёт брать на себя его ошибку.\n- Оценки сохраняют масштаб усреднённых. Требует уточнённого правила уплотнения и меры ошибки."),
-    TR("Her splat'ın altındaki hatanın ortalamasını almak yerine, puanlar renkler gibi karıştırıldığında hata haritasını yeniden üretecek şekilde splat başına bir puan öğrenir.\n- Bir pikselin hatası böylece onu açıklayabilen splat'lara gider: kötü yeniden kurulmuş bir kenara yalnızca komşu olan büyük bir splat artık o kenarın hatasını üstlenmez.\n- Puanlar, ortalaması alınanlarla aynı ölçeği korur.\n- Gözden geçirilmiş yoğunlaştırma kuralını ve bir hata ölçüsünü gerektirir."));
+    EN("Fit one score per splat so the blended scores reproduce the detail error map.\n- Assigns error to splats that explain the pixel, on the same scale as averaged scores.\n- Requires a detail error measure."),
+    JA("各スプラットが覆う誤差を平均する代わりに、点数を色と同じように重ねたものが誤差マップを再現するように、スプラットごとの点数を学習します。\n- 画素の誤差はそれを説明できるスプラットに割り当てられるので、再現の悪い境目に接しているだけの大きなスプラットは、その境目の誤差を負わなくなります。\n- 点数の大きさは平均したものと同じです。誤差の測り方が必要です。"),
+    ZH_HANS("不再对每个泼溅覆盖范围内的误差取平均，而是为每个泼溅学习一个分数，使这些分数像颜色一样混合后能重现误差图。\n- 像素的误差因此会分给能够解释它的泼溅：只是挨着一处重建很差的边缘的大泼溅，不再为那条边缘的误差负责。\n- 分数的大小与取平均时相同。需要一种误差度量方式。"),
+    ZH_HANT("不再對每個潑濺覆蓋範圍內的誤差取平均，而是為每個潑濺學習一個分數，使這些分數像顏色一樣混合後能重現誤差圖。\n- 像素的誤差因此會分給能夠解釋它的潑濺：只是挨著一處重建很差的邊緣的大潑濺，不再為那條邊緣的誤差負責。\n- 分數的大小與取平均時相同。需要一種誤差度量方式。"),
+    KO("각 스플랫이 덮은 오차를 평균하는 대신, 점수를 색처럼 섞었을 때 오차 맵이 재현되도록 스플랫마다 점수를 학습합니다.\n- 화소의 오차는 그것을 설명할 수 있는 스플랫에 돌아가므로, 잘못 재구성된 경계에 맞닿아 있을 뿐인 큰 스플랫은 그 경계의 오차를 떠안지 않게 됩니다.\n- 점수의 크기는 평균할 때와 같습니다. 오차 측정 방식이 필요합니다."),
+    DE("Statt den Fehler unter jedem Splat zu mitteln, je Splat eine Punktzahl lernen, sodass die wie Farben überblendeten Punktzahlen die Fehlerkarte nachbilden. Der Fehler eines Pixels geht dann an die Splats, die ihn erklären können:\n- Ein großer Splat, der nur an eine schlecht rekonstruierte Kante grenzt, trägt deren Fehler nicht mehr.\n- Die Punktzahlen behalten den Maßstab der gemittelten.\n- Setzt ein Fehlermaß voraus."),
+    FR("Au lieu de moyenner l'erreur sous chaque splat, apprendre une note par splat de sorte que les notes, mélangées comme les couleurs, reproduisent la carte d'erreur.\n- L'erreur d'un pixel revient alors aux splats capables de l'expliquer : un gros splat qui ne fait que border une arête mal reconstruite n'en porte plus l'erreur.\n- Les notes gardent l'échelle des notes moyennées. Requiert une mesure d'erreur."),
+    ES("En lugar de promediar el error bajo cada splat, aprender una puntuación por splat de modo que las puntuaciones, mezcladas como los colores, reproduzcan el mapa de error.\n- El error de un píxel va entonces a los splats que pueden explicarlo: un splat grande que solo bordea una arista mal reconstruida deja de cargar con su error.\n- Las puntuaciones conservan la escala de las promediadas.\n- Requiere una medida de error."),
+    PT("Em vez de calcular a média do erro sob cada splat, aprender uma pontuação por splat de modo que as pontuações, misturadas como as cores, reproduzam o mapa de erro.\n- O erro de um pixel vai então para os splats que o podem explicar: um splat grande que apenas faz fronteira com uma aresta mal reconstruída deixa de carregar o seu erro.\n- As pontuações mantêm a escala das calculadas pela média. Exige uma medida de erro."),
+    IT("Invece di fare la media dell'errore sotto ogni splat, apprendere un punteggio per splat in modo che i punteggi, miscelati come i colori, riproducano la mappa d'errore.\n- L'errore di un pixel va allora agli splat che possono spiegarlo: uno splat grande che confina soltanto con un bordo ricostruito male smette di prenderne l'errore.\n- I punteggi mantengono la scala di quelli mediati.\n- Richiede una misura dell'errore."),
+    NL("In plaats van de fout onder elke splat te middelen, per splat een score leren zodat de scores, gemengd zoals kleuren, de foutkaart nabootsen. De fout van een pixel gaat dan naar de splats die hem kunnen verklaren:\n- een grote splat die alleen grenst aan een slecht gereconstrueerde rand krijgt die fout niet meer.\n- De scores houden de schaal van de gemiddelde. Vereist een foutmaat."),
+    RU("Вместо усреднения ошибки под каждым сплатом обучать для каждого сплата оценку так, чтобы оценки, смешанные как цвета, воспроизводили карту ошибки.\n- Ошибка пикселя тогда достаётся сплатам, которые могут её объяснить: крупный сплат, лишь граничащий с плохо восстановленным краем, перестаёт брать на себя его ошибку.\n- Оценки сохраняют масштаб усреднённых. Требует меры ошибки."),
+    TR("Her splat'ın altındaki hatanın ortalamasını almak yerine, puanlar renkler gibi karıştırıldığında hata haritasını yeniden üretecek şekilde splat başına bir puan öğrenir.\n- Bir pikselin hatası böylece onu açıklayabilen splat'lara gider: kötü yeniden kurulmuş bir kenara yalnızca komşu olan büyük bir splat artık o kenarın hatasını üstlenmez.\n- Puanlar, ortalaması alınanlarla aynı ölçeği korur.\n- Bir hata ölçüsü gerektirir."));
 SS_MSG(densify_oversize_split_fraction,
     EN("Split share for oversized splats"),
     JA("大きすぎるスプラットに回す分割の割合"),
@@ -8720,6 +8719,96 @@ SS_MSG(background_sh_lr_help,
     TR("Gökyüzü kutusu ayrıntısının ne kadar hızlı değiştiği. Yalnızca `sh` arka "
        "planıyla kullanılır."));
 
+SS_MSG(background_sv_color_lr,
+    EN("Skybox cell color rate"),
+    JA("スカイボックスのセル色の学習率"),
+    ZH_HANS("天空盒单元颜色学习率"),
+    ZH_HANT("天空盒單元顏色學習率"),
+    KO("스카이박스 셀 색 학습률"),
+    DE("Lernrate der Skybox-Zellfarben"),
+    FR("Taux de la couleur des cellules du skybox"),
+    ES("Tasa del color de las celdas del skybox"),
+    PT("Taxa da cor das células do skybox"),
+    IT("Tasso del colore delle celle dello skybox"),
+    NL("Snelheid van de celkleuren van de skybox"),
+    RU("Скорость цвета ячеек скайбокса"),
+    TR("Gökyüzü kutusu hücre rengi oranı"));
+
+SS_MSG(background_sv_color_lr_help,
+    EN("How fast the colors of `sv`/`sv_1` skybox cells change."),
+    JA("`sv`/`sv_1` スカイボックスのセルの色がどれだけ速く変わるかです。"),
+    ZH_HANS("`sv`/`sv_1` 天空盒单元颜色变化的快慢。"),
+    ZH_HANT("`sv`/`sv_1` 天空盒單元顏色變化的快慢。"),
+    KO("`sv`/`sv_1` 스카이박스 셀의 색이 얼마나 빨리 변하는지입니다."),
+    DE("Wie schnell sich die Farben der Zellen einer `sv`/`sv_1`-Skybox ändern."),
+    FR("À quelle vitesse la couleur des cellules d'un skybox `sv`/`sv_1` change."),
+    ES("Con qué rapidez cambia el color de las celdas de un skybox `sv`/`sv_1`."),
+    PT("Com que rapidez a cor das células de um skybox `sv`/`sv_1` muda."),
+    IT("Con quanta rapidità cambia il colore delle celle di uno skybox `sv`/`sv_1`."),
+    NL("Hoe snel de kleuren van de cellen van een `sv`/`sv_1`-skybox veranderen."),
+    RU("Насколько быстро меняется цвет ячеек скайбокса `sv`/`sv_1`."),
+    TR("Bir `sv`/`sv_1` gökyüzü kutusundaki hücre renklerinin ne kadar hızlı değiştiği."));
+
+SS_MSG(background_sv_site_lr,
+    EN("Skybox cell position rate"),
+    JA("スカイボックスのセル位置の学習率"),
+    ZH_HANS("天空盒单元位置学习率"),
+    ZH_HANT("天空盒單元位置學習率"),
+    KO("스카이박스 셀 위치 학습률"),
+    DE("Lernrate der Skybox-Zellpositionen"),
+    FR("Taux de la position des cellules du skybox"),
+    ES("Tasa de la posición de las celdas del skybox"),
+    PT("Taxa da posição das células do skybox"),
+    IT("Tasso della posizione delle celle dello skybox"),
+    NL("Snelheid van de celposities van de skybox"),
+    RU("Скорость положения ячеек скайбокса"),
+    TR("Gökyüzü kutusu hücre konumu oranı"));
+
+SS_MSG(background_sv_site_lr_help,
+    EN("How fast `sv`/`sv_1` skybox cells move across the sky."),
+    JA("`sv`/`sv_1` スカイボックスのセルが空の上をどれだけ速く動くかです。"),
+    ZH_HANS("`sv`/`sv_1` 天空盒单元在天空中移动的快慢。"),
+    ZH_HANT("`sv`/`sv_1` 天空盒單元在天空中移動的快慢。"),
+    KO("`sv`/`sv_1` 스카이박스 셀이 하늘 위를 얼마나 빨리 움직이는지입니다."),
+    DE("Wie schnell die Zellen einer `sv`/`sv_1`-Skybox über den Himmel wandern."),
+    FR("À quelle vitesse les cellules d'un skybox `sv`/`sv_1` se déplacent dans le ciel."),
+    ES("Con qué rapidez se mueven por el cielo las celdas de un skybox `sv`/`sv_1`."),
+    PT("Com que rapidez as células de um skybox `sv`/`sv_1` se movem pelo céu."),
+    IT("Con quanta rapidità le celle di uno skybox `sv`/`sv_1` si spostano nel cielo."),
+    NL("Hoe snel de cellen van een `sv`/`sv_1`-skybox over de lucht bewegen."),
+    RU("Насколько быстро ячейки скайбокса `sv`/`sv_1` перемещаются по небу."),
+    TR("Bir `sv`/`sv_1` gökyüzü kutusundaki hücrelerin gökyüzünde ne kadar hızlı hareket ettiği."));
+
+SS_MSG(background_sv_sharpness_lr,
+    EN("Skybox cell sharpness rate"),
+    JA("スカイボックスのセルの鋭さの学習率"),
+    ZH_HANS("天空盒单元锐度学习率"),
+    ZH_HANT("天空盒單元銳度學習率"),
+    KO("스카이박스 셀 선명도 학습률"),
+    DE("Lernrate der Skybox-Zellschärfe"),
+    FR("Taux de la netteté des cellules du skybox"),
+    ES("Tasa de la nitidez de las celdas del skybox"),
+    PT("Taxa da nitidez das células do skybox"),
+    IT("Tasso della nitidezza delle celle dello skybox"),
+    NL("Snelheid van de celscherpte van de skybox"),
+    RU("Скорость резкости ячеек скайбокса"),
+    TR("Gökyüzü kutusu hücre keskinliği oranı"));
+
+SS_MSG(background_sv_sharpness_lr_help,
+    EN("How fast the edges between `sv`/`sv_1` skybox cells sharpen or soften."),
+    JA("`sv`/`sv_1` スカイボックスのセル境界がどれだけ速く鋭く、または柔らかくなるかです。"),
+    ZH_HANS("`sv`/`sv_1` 天空盒单元之间的边界变锐或变柔的快慢。"),
+    ZH_HANT("`sv`/`sv_1` 天空盒單元之間的邊界變銳或變柔的快慢。"),
+    KO("`sv`/`sv_1` 스카이박스 셀 사이 경계가 얼마나 빨리 선명해지거나 부드러워지는지입니다."),
+    DE("Wie schnell die Kanten zwischen den Zellen einer `sv`/`sv_1`-Skybox schärfer oder weicher werden."),
+    FR("À quelle vitesse les bords entre les cellules d'un skybox `sv`/`sv_1` s'affinent ou s'adoucissent."),
+    ES("Con qué rapidez los bordes entre las celdas de un skybox `sv`/`sv_1` se afilan o se suavizan."),
+    PT("Com que rapidez as bordas entre as células de um skybox `sv`/`sv_1` ficam mais nítidas ou mais suaves."),
+    IT("Con quanta rapidità i bordi tra le celle di uno skybox `sv`/`sv_1` si affilano o si ammorbidiscono."),
+    NL("Hoe snel de randen tussen de cellen van een `sv`/`sv_1`-skybox scherper of zachter worden."),
+    RU("Насколько быстро границы между ячейками скайбокса `sv`/`sv_1` становятся резче или мягче."),
+    TR("Bir `sv`/`sv_1` gökyüzü kutusundaki hücreler arasındaki sınırların ne kadar hızlı keskinleştiği ya da yumuşadığı."));
+
 SS_MSG(max_steps,
     EN("Learning-rate schedule length"), JA("学習率スケジュールの長さ"),
     ZH_HANS("学习率调度长度"), ZH_HANT("學習率排程長度"),
@@ -8967,6 +9056,51 @@ SS_MSG(choice_skybox,
     NL("skybox"),
     RU("скайбокс"),
     TR("gökyüzü kutusu"));
+
+SS_MSG(choice_spherical_harmonics,
+    EN("spherical harmonics"),
+    JA("球面調和関数"),
+    ZH_HANS("球谐函数"),
+    ZH_HANT("球諧函數"),
+    KO("구면 조화 함수"),
+    DE("Kugelflächenfunktionen"),
+    FR("harmoniques sphériques"),
+    ES("armónicos esféricos"),
+    PT("harmônicos esféricos"),
+    IT("armoniche sferiche"),
+    NL("bolfuncties"),
+    RU("сферические гармоники"),
+    TR("küresel harmonikler"));
+
+SS_MSG(choice_spherical_voronoi,
+    EN("spherical Voronoi"),
+    JA("球面ボロノイ"),
+    ZH_HANS("球面 Voronoi"),
+    ZH_HANT("球面 Voronoi"),
+    KO("구면 보로노이"),
+    DE("sphärisches Voronoi"),
+    FR("Voronoï sphérique"),
+    ES("Voronoi esférico"),
+    PT("Voronoi esférico"),
+    IT("Voronoi sferico"),
+    NL("sferisch Voronoi"),
+    RU("сферический Вороной"),
+    TR("küresel Voronoi"));
+
+SS_MSG(choice_shifted_spherical_voronoi,
+    EN("shifted spherical Voronoi"),
+    JA("シフト版球面ボロノイ"),
+    ZH_HANS("平移球面 Voronoi"),
+    ZH_HANT("平移球面 Voronoi"),
+    KO("이동된 구면 보로노이"),
+    DE("verschobenes sphärisches Voronoi"),
+    FR("Voronoï sphérique décalé"),
+    ES("Voronoi esférico desplazado"),
+    PT("Voronoi esférico deslocado"),
+    IT("Voronoi sferico traslato"),
+    NL("verschoven sferisch Voronoi"),
+    RU("сдвинутый сферический Вороной"),
+    TR("kaydırılmış küresel Voronoi"));
 
 SS_MSG(choice_per_pixel,
     EN("per pixel"),
@@ -9255,6 +9389,10 @@ inline constexpr ChoiceText kChoiceText[] = {
     {"background_mode", "black",  &choice_black},
     {"background_mode", "color",  &choice_color},
     {"background_mode", "skybox", &choice_skybox},
+
+    {"background_skybox_format", "sh", &choice_spherical_harmonics},
+    {"background_skybox_format", "sv", &choice_spherical_voronoi},
+    {"background_skybox_format", "sv_1", &choice_shifted_spherical_voronoi},
 
     {"background_transparency_suppression", "none",         &choice_none},
     {"background_transparency_suppression", "noise",        &choice_per_pixel},

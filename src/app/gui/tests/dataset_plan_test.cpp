@@ -143,6 +143,69 @@ int main() {
                "GPU routing does not change output recipes");
     }
 
+    {
+        SfmJob color_job = made;
+        auto& inputs = color_job.prep.inputs;
+        inputs[0].subdir = "cam";
+        inputs.push_back(inputs[0]);
+        inputs[1].path += "2";
+        inputs[1].subdir = "cam2";
+        color_job.prep.image_gamut = "Rec.709";
+        color_job.prep.image_is_linear = true;
+        const auto before = plan_job(color_job);
+        const auto frames = frames_fields(color_job.prep);
+        const auto masks = masks_fields(color_job.prep);
+        inputs[0].color = spirula::ImageColor{"Rec.2020", false};
+        inputs[1].color = spirula::ImageColor{};
+        const auto now = plan_job(color_job);
+        expect(frames == frames_fields(color_job.prep) &&
+                   masks != masks_fields(color_job.prep) && before.model != now.model &&
+                   geometry_fields(before.geometry) != geometry_fields(now.geometry) &&
+                   dense_fields(before.dense) != dense_fields(now.dense),
+               "source color changes analysis without changing frame extraction");
+
+        const auto saved = encode_record_inputs({inputs, {}}, ws.string());
+        DatasetRecord rec;
+        rec.inputs = json_parse(saved);
+        inputs[0].color.reset();
+        inputs[1].color.reset();
+        restore_record_inputs(rec, color_job.prep, color_job.camera_model);
+        expect(inputs[0].color && inputs[0].color->gamut == "Rec.2020" &&
+                   inputs[0].color->linear == false && inputs[1].color &&
+                   inputs[1].color->gamut.empty() && !inputs[1].color->linear,
+               "source colors preserve display overrides and file defaults across restore");
+
+        auto colors = spirula::read_image_colors(json_parse(
+            spirula::write_image_colors(source_colors(color_job.prep))));
+        const auto* nested = spirula::image_color_for(colors, "cam/lens/frame.jpg");
+        const auto* separate = spirula::image_color_for(colors, "cam2/frame.jpg");
+        expect(nested && nested->gamut == "Rec.2020" && nested->linear == false &&
+                   separate && separate->gamut.empty() && !separate->linear &&
+                   !spirula::image_color_for(colors, "camera/frame.jpg"),
+               "folder colors match nested images and respect directory boundaries");
+    }
+
+    {
+        SfmJob job = made;
+        PrepInput video = insv();
+        video.color = spirula::ImageColor{"Rec.2020", true};
+        PrepInput photos;
+        photos.path = "photos";
+        photos.detected_color = {"Rec.2020", true};
+        job.prep.inputs = {video, photos};
+        auto point = resolve_point_color(job, job.prep.inputs);
+        expect(point.gamut == "Rec.2020" && point.linear == true,
+               "automatic point color uses shared source settings, including metadata");
+        job.prep.inputs[1].color = spirula::ImageColor{"ACEScg", true};
+        point = resolve_point_color(job, job.prep.inputs);
+        expect(point.gamut == "Rec.709" && point.linear == true,
+               "automatic point color falls back only for fields that disagree");
+        job.point_color = {"DCI-P3", false};
+        point = resolve_point_color(job, job.prep.inputs);
+        expect(point.gamut == "DCI-P3" && point.linear == false,
+               "manual point settings override both automatic fields");
+    }
+
     // ---- which LUT a row's frames go through ---------------------------------
     {
         std::vector<PrepInput> rows(5);
@@ -1071,6 +1134,23 @@ int main() {
                "... and a scan's photographs joining is a model change");
     }
 
+    {
+        // Two clips' lenses fitting one circle: who shares is a masks setting.
+        PrepJob own = video_job(ws).prep;
+        own.inputs.push_back(own.inputs[0]);
+        own.inputs[0].subdir = "a";
+        own.inputs[1].subdir = "b";
+        for (PrepInput& in : own.inputs) in.stencil.detect_border = true;
+        PrepJob shared = own;
+        for (PrepInput& in : shared.inputs) in.stencil_follow[""].share = 1;
+        expect(!(masks_fields(shared) == masks_fields(own)),
+               "lenses sharing their border circle is a masks setting changed");
+        PrepJob renumbered = shared;
+        for (PrepInput& in : renumbered.inputs) in.stencil_follow[""].share = 7;
+        expect(masks_fields(renumbered) == masks_fields(shared),
+               "... recorded by who shares, not by the share's number");
+    }
+
     // ---- and what the old stamps still say, back on the panel --------------
     {
         std::ofstream(ws / ".spirula-recon")
@@ -1191,6 +1271,28 @@ int main() {
         in.stencil.cameras["cam1"].mask.shapes.resize(2);
         expect(stencil_cameras(PrepJob{}, in) == std::vector<std::string>{"cam1"},
                "the fixed areas list the extracted lens only");
+        expect(lens_setup(in).empty(), "one lens of a dual file has no setup to share");
+        in.active_lens = -1;
+        in.path = "/captures/VID_1.INSV";
+        expect(lens_setup(in, 2880, 2880) == ".insv 2880x2880",
+               "a dual file's type and frame size name its setup");
+        in.path = "/captures/VID_1.osv";
+        expect(lens_setup(in, 2880, 2880) != ".insv 2880x2880", "another type is another setup");
+        in.path = "/captures/VID_1.insv";
+        const LensCamera x5{"Insta360 X5 SN1", 0.80484}, a1{"Antigravity A1 SN2", 0.80484};
+        expect(lens_setup(in, 1920, 1920, x5) == lens_setup(in, 2880, 2880, x5),
+               "one camera's lens mode at two sizes is one setup");
+        expect(lens_setup(in, 3840, 3840, x5) != lens_setup(in, 3840, 3840, a1),
+               "two cameras of one frame size are two setups");
+        expect(lens_setup(in, 2880, 2880, x5) !=
+                   lens_setup(in, 2880, 2880, LensCamera{x5.name, 0.8148}),
+               "a mode that crops the sensor is another setup");
+        expect(lens_setup(in, 1920, 1920, LensCamera{x5.name, 0}) !=
+                   lens_setup(in, 2880, 2880, LensCamera{x5.name, 0}),
+               "with no calibration, the frame size tells the modes apart");
+        PrepInput phone = insv();
+        phone.path = "/captures/phone.mp4";
+        expect(lens_setup(phone).empty(), "a phone clip has none");
     }
     {
         PrepInput in = insv();

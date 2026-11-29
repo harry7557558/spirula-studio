@@ -11,6 +11,7 @@
 #include "checkpoint/StagedFiles.h"
 #include "core/CheckpointIO.h"
 #include "core/HostMemory.h"
+#include "core/SphericalVoronoi.h"
 
 #include <algorithm>
 #include <cmath>
@@ -87,9 +88,13 @@ static std::string _build_state_json(EngineState& s, int step, bool full) {
     emit_bg("bilagrid_rgb",    s.bilagrid_rgb,    &s.bilagrid_rgb.type, s.bilagrid_rgb.C);
     emit_bg("bilagrid_depth",  s.bilagrid_depth,  nullptr, 0);
     emit_bg("bilagrid_normal", s.bilagrid_normal, nullptr, 0);
-    j << "  \"background\": {\"mode\": "
-      << (s.background.mode == EngineBackground::Mode::Sh ? "\"sh\"" : "\"other\"")
-      << ", \"sh_degree\": " << s.background.sh_degree
+    const auto bg_mode = s.background.mode;
+    j << "  \"background\": {\"mode\": \""
+      << (bg_mode == EngineBackground::Mode::Sh   ? "sh"
+          : bg_mode == EngineBackground::Mode::Sv ? sv_format_name(s.background.sv_version)
+                                                  : "other")
+      << "\", \"sh_degree\": " << s.background.sh_degree
+      << ", \"sv_cells\": " << s.background.sv_cells
       << ", \"splat_transfer\": " << s.background.splat_transfer
       << ", \"splat_is_linear\": " << b(s.background.splat_is_linear)
       << "},\n";
@@ -153,7 +158,9 @@ struct CheckpointData {
     ColorBasis basis{};
     int sh_bits = 32;
     bool quant = false, fpbo = false;
-    int bg_degree = 0, bg_transfer = 0;
+    // SH: bg_size is the degree and bg holds float3 rows; SV: cells, floats.
+    bool bg_sv = false;
+    int bg_size = 0, bg_sv_version = 0, bg_transfer = 0;
     bool bg_linear = false;
     size_t means = kNoRange, quats = kNoRange, scales = kNoRange, opacity = kNoRange, dc = kNoRange;
     size_t sh = kNoRange, values = kNoRange, bounds = kNoRange;
@@ -269,10 +276,16 @@ static Capture describe_checkpoint(bool full) {
         d.sh = capture.view(s.world.features_sh.data_ptr(), n * k);
     }
 
-    if (s.background.mode == EngineBackground::Mode::Sh && s.background.sh_coeffs.size() > 0) {
-        d.bg_count = size_t(s.background.sh_coeffs.size());
-        d.bg = capture.view(s.background.sh_coeffs.data_ptr(), d.bg_count);
-        d.bg_degree = s.background.sh_degree;
+    const auto& bg = s.background;
+    const bool sh = bg.mode == EngineBackground::Mode::Sh && bg.sh_coeffs.size() > 0;
+    const bool sv = bg.mode == EngineBackground::Mode::Sv && bg.sv_params.size() > 0;
+    if (sh || sv) {
+        d.bg_sv = sv;
+        d.bg_count = size_t(sv ? bg.sv_params.size() : bg.sh_coeffs.size());
+        d.bg = sv ? capture.view(bg.sv_params.data_ptr(), d.bg_count)
+                  : capture.view(bg.sh_coeffs.data_ptr(), d.bg_count);
+        d.bg_size = sv ? bg.sv_cells : bg.sh_degree;
+        d.bg_sv_version = bg.sv_version;
         d.bg_transfer = s.background.splat_transfer;
         d.bg_linear = s.background.splat_is_linear;
         if (s.color_space.splat_enabled)
@@ -424,13 +437,18 @@ static void write_checkpoint(const CheckpointData& d, const std::vector<const vo
                  [&](std::ostream& ply) { write_ply(ply, d, device, y_up, camera_hash); });
     if (d.bg != kNoRange) {
         staged.write(root / "background.webp", [&](std::ostream& webp) {
-            std::vector<float3> coeffs;
-            std::vector<float> matrix;
-            const auto* bg = checkpoint_view(d, device, coeffs, d.bg, 0, d.bg_count);
+            ckpt::Skybox sky;
+            sky.format = d.bg_sv ? ckpt::Skybox::Format::Sv : ckpt::Skybox::Format::Sh;
+            sky.size = d.bg_size;
+            sky.sv_version = d.bg_sv_version;
+            const size_t floats = d.bg_sv ? d.bg_count : 3 * d.bg_count;
+            std::vector<float> scratch, matrix;
+            const float* data = checkpoint_view(d, device, scratch, d.bg, 0, floats);
+            sky.data.assign(data, data + floats);
             const auto* transform = d.matrix == kNoRange ? nullptr :
                 checkpoint_view(d, device, matrix, d.matrix, 0, 9);
-            if (!ckpt::export_background_sh_webp(webp, bg, d.bg_degree, 2 * height, height,
-                                                 d.bg_transfer, d.bg_linear, transform))
+            if (!ckpt::export_skybox_webp(webp, sky, 2 * height, height,
+                                          d.bg_transfer, d.bg_linear, transform))
                 throw std::runtime_error("failed to write checkpoint background.webp");
         });
     }
@@ -589,22 +607,22 @@ int engine_load_checkpoint(std::string input_dir, bool restore_projective_depth)
     _ensure_ppisp_optim_state();
 
     for (const auto& m : members) {
-        if (m.name == "eng.bg_sky.sh_coeffs.npy") {
-            int deg = 0;
-            int bg_transfer = s.background.splat_transfer;
-            bool bg_is_linear = s.background.splat_is_linear;
-            std::vector<float3> coefficients;
-            if (!ckpt::load_background_sh(tarpath, deg, coefficients, bg_transfer, bg_is_linear))
-                throw std::runtime_error("engine_load_checkpoint: invalid SH background");
-            engine_init_background_sh(deg, bg_transfer, bg_is_linear);
-            break;
-        }
+        if (m.name != "eng.bg_sky.sh_coeffs.npy" && m.name != "eng.bg_sky.sv_params.npy") continue;
+        int bg_transfer = s.background.splat_transfer;
+        bool bg_is_linear = s.background.splat_is_linear;
+        ckpt::Skybox sky;
+        if (!ckpt::load_skybox(tarpath, sky, bg_transfer, bg_is_linear))
+            throw std::runtime_error("engine_load_checkpoint: invalid skybox background");
+        if (sky.format == ckpt::Skybox::Format::Sv)
+            engine_init_background_sv(sky.size, sky.sv_version, bg_transfer, bg_is_linear);
+        else
+            engine_init_background_sh(sky.size, bg_transfer, bg_is_linear);
+        break;
     }
-    _ensure_bg_sh_optim_state();
+    _ensure_bg_skybox_optim_state();
 
     // Restore each saved .npy into its pool slot by name.
     std::vector<char> host_stage;
-    int restored = 0;
     if (!restore_projective_depth) engine_clear_projective_depth();
     for (auto& m : members) {
         const std::string& fn = m.name;
@@ -636,7 +654,6 @@ int engine_load_checkpoint(std::string input_dir, bool restore_projective_depth)
                 + std::to_string(info.data_bytes) + " vs slot " + std::to_string(nbytes));
 
         ckpt::read_into_device(in, info.data_offset, ptr, nbytes, host_stage);
-        ++restored;
     }
 
     backend::device_synchronize();

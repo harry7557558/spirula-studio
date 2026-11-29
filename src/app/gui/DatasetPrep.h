@@ -13,6 +13,7 @@
 #include "app/Pano360.h"
 #include "app/gui/FilmReel.h"
 #include "app/gui/PrepProgress.h"
+#include "data/ImageColors.h"
 
 #include <cstddef>
 #include <algorithm>
@@ -71,10 +72,11 @@ inline std::string rig_letter(int letter) {
     return s;
 }
 
-// Which parts of a row of the fixed-areas table follow the row above it
-// (StencilRows.h); a part that does not is the row's own choice.
+// A row of the fixed-areas table (StencilRows.h): whether its drawn areas
+// follow the row above, and the lens circle it shares. Rows of a job with one
+// nonzero `share` get one border fit over all their frames; 0 fits its own.
 struct StencilFollow {
-    bool border = false;
+    int share = 0;
     bool areas = false;
 };
 
@@ -129,6 +131,8 @@ struct PrepInput {
     // The colour LUT baked into this video's frames as they are extracted: a
     // spec (app/CubeLut.h), kLutNone, or empty for automatic (input_lut).
     std::string lut;
+    std::optional<spirula::ImageColor> color;
+    spirula::ImageColor detected_color;
     // The built-in the file's own metadata asks for (app::detect_log_lut).
     // Probed, never saved.
     std::string lut_detected;
@@ -167,7 +171,8 @@ struct PrepInput {
     // resolved per camera folder when it asks for the border to be fitted
     // (app::FrameStencil), which is what gives a dual-fisheye file two circles.
     app::FrameStencil stencil;
-    // Its rows' "same as above", by FrameStencil camera key (settle_follow).
+    // Its rows' "same as above" and shared borders, by FrameStencil camera key
+    // (settle_follow).
     std::map<std::string, StencilFollow> stencil_follow;
     // The laser scan these photographs came out of (LidarStep.h), "" for
     // anything else. Their drawn areas are the scan's, PrepJob::scan_stencils.
@@ -252,6 +257,9 @@ struct PrepCapture {
     bool source_indices() const { return fps == 0.0 && time_offset == 0.0; }
 };
 
+// Where a tracked video's camera track is written, under the workspace.
+std::string track_file(const std::string& workspace, const std::string& subdir);
+
 // What the blur rule left out of images/, one path a line after a "# rule"
 // line: "- path" as the frames were made (it has no camera), a bare path when
 // moved aside since. A run that keeps the frames takes both out again.
@@ -303,6 +311,11 @@ struct PrepJob {
     // rate above becomes the average and stays within `adaptive_range` of it.
     bool  adaptive_fps = false;
     float adaptive_range = 4.0f;
+    // Follow the camera through each video first (app/FrameTrack.h): frames
+    // are kept by view overlap, the rates above unread, and the track is left
+    // in <workspace>/tracks/ for the reconstruction to start from.
+    bool  track_camera = false;
+    float track_overlap = 0.8f;
     int   sharp_window = 3;          // keep the sharpest of N (1 = off)
     // Which chosen frames are left out after all (pick_rule below): blurred
     // across more than `blur_px` pixels, or under `similar_bits` different
@@ -460,8 +473,9 @@ inline std::string blur_rule_text(const PrepJob& job) {
 }
 
 // No selection happens at all: no sharpness window, no motion plan.
+// Tracked, the rate is not read: frames are kept by overlap whatever it says.
 inline bool every_frame(const PrepJob& job, const PrepInput& in) {
-    return in.is_video && !(input_fps(job, in) > 0.0f);
+    return in.is_video && !job.track_camera && !(input_fps(job, in) > 0.0f);
 }
 
 // Nothing left for adaptive spacing to decide, which the panel warns about.
@@ -498,6 +512,20 @@ inline constexpr bool kStreamingFrameExtraction = false;
 
 // The numbering that wrote a capture, independent of today's decoder/device.
 PrepCapture video_capture(const PrepJob& job, const PrepInput& in, bool source_indices);
+
+inline bool has_source_colors(const std::vector<PrepInput>& inputs) {
+    return std::any_of(inputs.begin(), inputs.end(),
+                       [](const PrepInput& in) { return in.color.has_value(); });
+}
+
+inline spirula::ImageColors source_colors(const PrepJob& job, bool per_file = false) {
+    spirula::ImageColors colors;
+    if (!per_file && !has_source_colors(job.inputs)) return colors;
+    const spirula::ImageColor fallback{job.image_gamut, job.image_is_linear};
+    for (const PrepInput& in : job.inputs)
+        colors[in.subdir.empty() ? "." : in.subdir] = in.color.value_or(fallback);
+    return colors;
+}
 
 struct PrepResult {
     std::vector<PrepCapture> captures;
@@ -562,6 +590,19 @@ bool is_packed_lens_path(const std::string& path);
 inline bool is_dual_lens(const PrepInput& in) {
     return in.active_lens < 0 && (is_dual_fisheye_path(in.path) || in.packed_lenses >= 2);
 }
+// What a file says about its camera: the model and serial, and the factory
+// calibration's focal over the frame width, which a lens mode that crops the
+// sensor changes and one that only scales it does not. Empty, 0 when unsaid.
+struct LensCamera {
+    std::string name;
+    double focal = 0;
+};
+LensCamera lens_camera(const std::string& path);
+// The camera and lens mode behind a dual-fisheye input: `cam`, or where its
+// file names none, the type and frame size (0 when not measured). Only inputs
+// of one setup share a lens circle by default (settle_follow). "" for any other.
+std::string lens_setup(const PrepInput& in, int width = 0, int height = 0,
+                       const LensCamera& cam = {});
 // The video track the lens kept is decoded from; -1 for every track, which is
 // also a packed frame's case: its lens is cut out of the picture afterwards.
 inline int kept_track(const PrepInput& in) {
@@ -688,6 +729,7 @@ bool folder_has_heif(const std::string& dir);
 
 // The photo extensions an input folder is indexed for.
 bool is_image_file(const std::filesystem::path& p);
+spirula::ImageColor probe_photo_color(const std::string& path, const std::atomic<bool>& cancel);
 
 // Is this folder an already-reconstructed dataset -- something the trainer's
 // dataparsers can read -- rather than raw input? True for a Nerfstudio
@@ -770,6 +812,11 @@ struct StageTally {
     int64_t started = 0;   // `done` when the input now running began
 
     void plan(int64_t estimate) { total += estimate; }
+    // An input's share is known better than it was: a plan's frames counted.
+    void replan(int64_t was, int64_t now) {
+        total += now - was;
+        clamp();
+    }
     void settle(int64_t produced, int64_t estimated) {
         done = std::max(done, started + produced);
         total += produced - estimated;
@@ -875,6 +922,10 @@ private:
     bool apply_stencil(const PrepJob& job, const PrepInput& in,
                        const std::string& images, const std::string& masks,
                        const std::string& merge_from, std::string& error);
+    // Each lens circle rows share (StencilFollow::share), fitted once over all
+    // their frames and drawn into their stencils. `images`/`masks` by input.
+    void fit_shared_borders(PrepJob& job, const std::vector<std::string>& images,
+                            const std::vector<std::string>& masks);
     int exec(const std::vector<std::string>& argv,
              const std::function<void(const std::string&)>& on_line = {});
     // What this input is expected to put in images/, for the step's bar: the
@@ -896,7 +947,15 @@ private:
     std::vector<bool> _planned;
     StageTally _frames_tally, _masks_tally;
     int _frame_threads = 0;
-    std::function<void(int64_t)> _frame_progress;
+    // (frames written, where the bar stands): the second is ahead of the
+    // first while a planned video reads through a stretch it keeps nothing of.
+    std::function<void(int64_t, int64_t)> _frame_progress;
+    // An input's plan came out at this many images: the step's total, which
+    // was guessed from the frame rate, takes it. Set while frames are made.
+    std::function<void(size_t row, int64_t images)> _replan;
+    // Two videos read side by side share one bar: where each one's pass over
+    // its clip (following the camera, measuring motion) reports instead.
+    std::function<void(int64_t done)> _scan_hook;
     std::vector<std::string> _left_out;   // kSkippedListFile, as this run sorts
     std::vector<std::string> _unbuilt;    // ... and its "- " lines
     std::vector<bool> _streamed;          // ruled on by streaming extraction as it went

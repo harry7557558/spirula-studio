@@ -310,6 +310,56 @@ std::vector<Pano360View> pano360_views(const Pano360Layout& l,
     return views;
 }
 
+namespace {
+
+// Where a direction in the camera frame reads from the canvas.
+void canvas_at(const Pano360Layout& l, float x, float y, float z, float& sx, float& sy) {
+    if (l.sphere()) {
+        const double n = std::sqrt((double)x * x + (double)y * y + (double)z * z);
+        const double az = std::atan2((double)x, (double)z);
+        const double el = std::asin(std::min(1.0, std::max(-1.0, y / n)));
+        // Wrapped in azimuth, clamped in elevation: the panorama is a
+        // ring, and the rows the format cut off it are not there.
+        sx = (float)((az / (2 * kPi) + 0.5) * l.canvasW());
+        sy = std::min(std::max((float)((el / kPi + 0.5) * 2 * l.face - sphere_vpad(l)), 0.0f),
+                      (float)(l.track_h - 1));
+        return;
+    }
+    const float face = (float)l.face;
+    int cell;
+    float u, w;
+    dir_to_cell(x, y, z, cell, u, w);
+    const float cu = (float)(2.0 / kPi * std::atan(u) + 0.5);
+    const float cv = (float)(2.0 / kPi * std::atan(w) + 0.5);
+    const float row = (float)(cell / 3);
+    sx = (cu + (cell % 3)) * face;
+    sy = (cv + row) * face;
+    // The two rows are unrelated cube faces, so a bilinear tap must not
+    // cross between them; within a row the cells are sphere-adjacent
+    // and a tap across is the right pixel.
+    sx = std::min(std::max(sx, 0.0f), 3 * face - 1.0f);
+    sy = std::min(std::max(sy, row * face), (row + 1) * face - 1.0f);
+}
+
+}  // namespace
+
+void pano360_source(const Pano360Layout& l, float x, float y, float z, int& row, float& tx,
+                    float& ty) {
+    float sx, sy;
+    canvas_at(l, x, y, z, sx, sy);
+    row = 0;
+    if (l.sphere()) {
+        tx = sx + (float)l.margin;
+        ty = sy;
+        return;
+    }
+    row = sy >= (float)l.face ? 1 : 0;
+    ty = sy - (float)(row * l.face);
+    tx = sx;
+    for (const Eac360Slice& s : eac360_slices(l))
+        if (sx >= (float)s.dst_x && sx < (float)(s.dst_x + s.width)) tx = (float)s.src_x + (sx - (float)s.dst_x);
+}
+
 void pano360_remap(const Pano360Layout& l, const Pano360View& v,
                    Pano360Remap& out) {
     out.width = v.width;
@@ -318,7 +368,6 @@ void pano360_remap(const Pano360Layout& l, const Pano360View& v,
     out.y.resize((size_t)v.width * v.height);
     const Mat3 r{{v.rot[0], v.rot[1], v.rot[2], v.rot[3], v.rot[4], v.rot[5],
                   v.rot[6], v.rot[7], v.rot[8]}};
-    const float face = (float)l.face;
     const double focal = v.fov > 0.0f
                              ? (v.width * 0.5) / std::tan(rad(v.fov) * 0.5)
                              : 0.0;
@@ -341,33 +390,8 @@ void pano360_remap(const Pano360Layout& l, const Pano360View& v,
             const float y = r(1, 0) * dx + r(1, 1) * dy + r(1, 2) * dz;
             const float z = r(2, 0) * dx + r(2, 1) * dy + r(2, 2) * dz;
 
-            if (l.sphere()) {
-                const double n = std::sqrt((double)x * x + (double)y * y + (double)z * z);
-                const double az = std::atan2((double)x, (double)z);
-                const double el = std::asin(std::min(1.0, std::max(-1.0, y / n)));
-                const size_t k = (size_t)j * v.width + i;
-                // Wrapped in azimuth, clamped in elevation: the panorama is a
-                // ring, and the rows the format cut off it are not there.
-                out.x[k] = (float)((az / (2 * kPi) + 0.5) * l.canvasW());
-                out.y[k] = std::min(
-                    std::max((float)((el / kPi + 0.5) * 2 * l.face - sphere_vpad(l)),
-                             0.0f),
-                    (float)(l.track_h - 1));
-                continue;
-            }
-            int cell;
-            float u, w;
-            dir_to_cell(x, y, z, cell, u, w);
-            const float cu = (float)(2.0 / kPi * std::atan(u) + 0.5);
-            const float cv = (float)(2.0 / kPi * std::atan(w) + 0.5);
-            const float row = (float)(cell / 3);
-            float sx = (cu + (cell % 3)) * face;
-            float sy = (cv + row) * face;
-            // The two rows are unrelated cube faces, so a bilinear tap must not
-            // cross between them; within a row the cells are sphere-adjacent
-            // and a tap across is the right pixel.
-            sx = std::min(std::max(sx, 0.0f), 3 * face - 1.0f);
-            sy = std::min(std::max(sy, row * face), (row + 1) * face - 1.0f);
+            float sx, sy;
+            canvas_at(l, x, y, z, sx, sy);
             const size_t k = (size_t)j * v.width + i;
             out.x[k] = sx;
             out.y[k] = sy;

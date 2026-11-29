@@ -2,6 +2,7 @@
 
 #include "sfm/core/Manifest.h"
 
+#include "core/ColorSpace.h"
 #include "data/Yaml.h"
 #include "sfm/core/CameraSetup.h"
 
@@ -74,6 +75,24 @@ Manifest manifest_read(const std::string& path) {
         CameraMode parsed;
         if (!m.camera_mode.empty() && !parseCameraMode(m.camera_mode, parsed))
             bad(path, "camera_mode: expected single, folder or image");
+    }
+    if (const JsonValue* v = root.find("image_colors")) {
+        try {
+            m.image_colors = spirula::read_image_colors(*v);
+        } catch (const std::exception& e) {
+            bad(path, e.what());
+        }
+    }
+    if (const JsonValue* v = root.find("point_color")) {
+        try {
+            m.point_color = spirula::read_image_color(*v);
+            if (m.point_color->gamut.empty() || m.point_color->gamut == "none")
+                m.point_color->gamut = "Rec.709";
+            m.point_color->linear = m.point_color->linear.value_or(false);
+            (void)colorspace::gamut_to_rec709(m.point_color->gamut);
+        } catch (const std::exception& e) {
+            bad(path, e.what());
+        }
     }
     if (const JsonValue* v = root.find("image_gamut"))
         m.image_gamut = str_of(*v, path, "image_gamut");
@@ -215,7 +234,9 @@ Manifest manifest_read(const std::string& path) {
             ManifestCapture mc;
             if (const JsonValue* v = c.find("prefix")) mc.prefix = str_of(*v, path, "prefix");
             if (const JsonValue* v = c.find("telemetry")) mc.telemetry = str_of(*v, path, "telemetry");
-            if (mc.telemetry.empty()) bad(path, "captures: each entry names its telemetry file");
+            if (const JsonValue* v = c.find("track")) mc.track = str_of(*v, path, "track");
+            if (mc.telemetry.empty() && mc.track.empty())
+                bad(path, "captures: each entry names its telemetry file or its track");
             if (const JsonValue* v = c.find("fps")) {
                 if (v->type != JsonValue::Type::Number || v->num < 0) bad(path, "fps: expected a number");
                 mc.fps = v->num;
@@ -272,6 +293,13 @@ std::string manifest_write(const Manifest& m, bool json) {
     if (!m.mask_dir.empty()) root.obj.emplace_back("mask_dir", text(m.mask_dir));
     if (m.has_mask_flipped) root.obj.emplace_back("mask_flipped", boolean(m.mask_flipped));
     if (!m.camera_mode.empty()) root.obj.emplace_back("camera_mode", text(m.camera_mode));
+    if (!m.image_colors.empty())
+        root.obj.emplace_back("image_colors", json_parse(spirula::write_image_colors(m.image_colors)));
+    if (m.point_color) {
+        JsonWriter point;
+        spirula::write_image_color(point, *m.point_color);
+        root.obj.emplace_back("point_color", json_parse(point.str()));
+    }
     if (!m.image_gamut.empty()) root.obj.emplace_back("image_gamut", text(m.image_gamut));
     if (m.image_linear >= 0) root.obj.emplace_back("image_linear", boolean(m.image_linear != 0));
     if (!m.cameras.empty()) {
@@ -360,7 +388,8 @@ std::string manifest_write(const Manifest& m, bool json) {
             JsonValue e;
             e.type = JsonValue::Type::Object;
             e.obj.emplace_back("prefix", text(c.prefix));
-            e.obj.emplace_back("telemetry", text(c.telemetry));
+            if (!c.telemetry.empty()) e.obj.emplace_back("telemetry", text(c.telemetry));
+            if (!c.track.empty()) e.obj.emplace_back("track", text(c.track));
             if (c.fps > 0) e.obj.emplace_back("fps", number(c.fps));
             if (c.time_offset != 0) e.obj.emplace_back("time_offset", number(c.time_offset));
             if (!c.imu) e.obj.emplace_back("imu", boolean(false));
@@ -397,6 +426,8 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
         cfg.camera_mode = m.camera_mode;
         cfg.camera_mode_pinned = true;
     }
+    cfg.image_colors = m.image_colors;
+    if (!seen.count("point-color")) cfg.point_color = m.point_color;
     if (!m.image_gamut.empty() && !seen.count("image-gamut")) cfg.image_gamut = m.image_gamut;
     if (m.image_linear >= 0 && !seen.count("image-linear"))
         cfg.image_is_linear = m.image_linear != 0;
@@ -438,7 +469,8 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
     }
     for (const ManifestCapture& c : m.captures)
         cfg.telemetry_inputs.push_back(
-            {c.prefix, resolve(c.telemetry, base), c.fps, c.time_offset, c.imu, c.gps});
+            {c.prefix, c.telemetry.empty() ? std::string() : resolve(c.telemetry, base), c.fps,
+             c.time_offset, c.imu, c.gps, c.track.empty() ? std::string() : resolve(c.track, base)});
     for (const ManifestExif& x : m.exif) {
         if (!x.gps) cfg.exif_gps_off.push_back(x.prefix);
         if (!x.attitude) cfg.exif_attitude_off.push_back(x.prefix);

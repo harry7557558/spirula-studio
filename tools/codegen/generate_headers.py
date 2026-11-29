@@ -94,6 +94,8 @@ HEADER_SOURCES = dict([
     _fam("kernels/tile", "IntersectTile", "IntersectTile.cu"),
     _fam("kernels/background", "BackgroundSphericalHarmonics",
          "BackgroundSphericalHarmonics.cu"),
+    _fam("kernels/background", "BackgroundSphericalVoronoi",
+         "BackgroundSphericalVoronoi.cu"),
     _fam("kernels/loss", "PerSplatLoss", "PerSplatLoss.cu"),
     _fam("kernels/loss", "PerPixelLoss", "PerPixelLoss.cu"),
     _fam("kernels/loss", "FusedSSIM", "FusedSSIM.cu"),
@@ -133,7 +135,7 @@ HEADER_SOURCES = dict([
          "DensifySampling.cu",     # quantile/median, indexing, scatter, sampling
          "DensifyScoring.cu",      # covariance scale init, param update
          "Relocation.cu",
-         "McmcRelocation.cu",      # MCMC relocation + noise
+         "DensifyNoise.cu",        # exploration noise
          "DensifySplitFilter.cu",  # long-axis split, image edge filters
          "RegionWeight.cu"),       # the region test that gates the draw
 ])

@@ -264,9 +264,7 @@ void SegmentPanel::destroy_gl() {
 app::FrameMask SegmentPanel::resolved(const app::FrameStencil& s) const {
     const app::CameraStencil& cs = s.for_camera(shown_camera());
     app::FrameMask fm = cs.mask;
-    if (cs.detect_border && _border.found) {
-        fm.shapes.insert(fm.shapes.begin(), app::shrink_border(_border.shape, cs.shrink));
-    }
+    if (cs.detect_border && _border.found) fm.border = app::shrink_border(_border.shape, cs.shrink);
     return fm;
 }
 
@@ -709,11 +707,12 @@ void SegmentPanel::upload_stencil(const app::FrameMask& stencil, const float win
                                   int h) {
     char view[96];
     std::snprintf(view, sizeof view, "|%g,%g,%g,%g|%dx%d", win[0], win[1], win[2], win[3], w, h);
-    const std::string key = app::format_mask_shapes(stencil.shapes) + view;
+    std::string key = app::format_mask_shapes(stencil.shapes) + view;
+    if (stencil.border) key += app::format_mask_shapes({*stencil.border});
     if (key == _stencil_key) return;
     _stencil_key = key;
-    // The GUI never sets FrameMask::image, so the shapes are the whole overlay.
-    if (stencil.shapes.empty()) {
+    // The GUI never sets FrameMask::image, so shapes and border are the overlay.
+    if (stencil.empty()) {
         if (_stencil_tex) {
             glDeleteTextures(1, &_stencil_tex);
             _stencil_tex = 0;
@@ -723,6 +722,7 @@ void SegmentPanel::upload_stencil(const app::FrameMask& stencil, const float win
     app::FrameMask part;
     for (const app::MaskShape& s : stencil.shapes)
         part.shapes.push_back(stencil_crop(s, win[0], win[1], win[2], win[3]));
+    if (stencil.border) part.border = stencil_crop(*stencil.border, win[0], win[1], win[2], win[3]);
     std::vector<uint8_t> px;
     std::string err;
     if (!app::rasterize_frame_mask(part, w, h, px, err)) return;
@@ -1954,7 +1954,7 @@ void SegmentPanel::draw(MaskSettings& settings, app::FrameStencil& stencil) {
 
     ImGui::Spacing();
     ImGui::BeginDisabled(_busy.load());
-    if (ui::Button(dmsg::preview_try_it, ImVec2(-1, 30))) _needs_run = true;
+    if (ui::Button(dmsg::preview_try_it, ImVec2(-1, px(30.0f)))) _needs_run = true;
     ImGui::EndDisabled();
 
     // Rerun once the user stops typing, so every keystroke does not queue a

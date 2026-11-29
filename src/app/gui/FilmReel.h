@@ -63,11 +63,18 @@ class PickSheet;
 
 // The reels a run feeds as it works, one per step that produces pictures.
 // Any may be null: a caller with no screen wants the pipeline without them.
+}  // namespace gui
+namespace app {
+class TrackLiveSet;
+}
+namespace gui {
+
 struct RunFilms {
     FilmReel* frames = nullptr;
     FilmReel* masks = nullptr;
     FilmReel* geometry = nullptr;
     PickSheet* picks = nullptr;      // what the blur gate ruled on (PickSheet.h)
+    app::TrackLiveSet* tracks = nullptr;   // each video's camera-tracking pass (app/TrackLive.h)
 };
 
 class FilmReel {
