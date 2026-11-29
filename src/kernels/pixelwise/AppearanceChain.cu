@@ -68,7 +68,8 @@ __device__ __forceinline__ float3x3 _app_matrix(const float* m) {
     return r;
 }
 
-// `drawn`: the randomized draw replaced the base here, so no v_bg flows back.
+// `drawn`: the randomized draw replaced the base here, so the base gets no
+// gradient (kernels/background/SkyboxImageGrad.h rebuilds the skybox's).
 __device__ __forceinline__ float3 _app_background(
     const AppearanceChainParams& p, unsigned bid, unsigned x, unsigned y,
     unsigned W, unsigned H, size_t pix, bool& drawn
@@ -235,9 +236,6 @@ __global__ void appearance_chain_backward_kernel(
             v = v_raw;
             v_transmittance.store1(bid, y, x,
                                    v_transmittance.load1(bid, y, x) + v_T);
-            if (p.bg == AppearanceBg::Image)
-                ((float3*)p.v_bg_image)[pix] =
-                    drawn ? make_float3(0.0f, 0.0f, 0.0f) : v_bg;
         } else if (overexposure_scale != 0.0f) {
             v = v + SlangPixelWise::overexposure_grad(raw, overexposure_scale);
         }

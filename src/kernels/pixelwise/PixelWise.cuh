@@ -178,7 +178,6 @@ struct AppearanceChainParams {
     float bg_randomize_weight = 0.0f;
     const float* bg_exponent_by_cam = nullptr;  // power per parameter slot; null = 1
     const float* bg_image = nullptr;            // Image: [B, H, W, 3]
-    float* v_bg_image = nullptr;                // Image, backward: [B, H, W, 3]
 
     int cs_enabled = 0;                         // working space -> display
     int cs_transfer = 0;

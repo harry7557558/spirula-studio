@@ -17,6 +17,7 @@
 #include "atomic_float.slang"
 #include "background_noise.slang"
 #include "rgb_format.slang"
+#include "skybox_grad.slang"
 
 [SpecializationConstant] const int kBg = 0;
 [SpecializationConstant] const int kPpisp = 0;
@@ -46,7 +47,6 @@ struct AppParams {
     uint* raw16;             // fwd: a float16 copy of the raw render, or unbound
     float* v_transmittance;  // bwd, added into
     float* bg_image;         // kBgImage: [B,H,W,3]
-    float* v_bg_image;       // kBgImage bwd: [B,H,W,3]
     float* exponent_by_cam;  // kMatchLuma
     int* cam_indices;        // [B] parameter slot per image
     float* cs_matrix;        // [3,3] row-major
@@ -89,21 +89,13 @@ float3x3 _app_matrix(float* m) {
     return cm;
 }
 
-// Nearest, as core/Interpolation.cuh's nearest_sample_u8.
+// The randomized draw or the base at this pixel.
 [ForceInline]
-bool _app_segment(AppParams p, uint bid, uint gid) {
-    float u = (float(gid % uint(p.W)) + 0.5f) * float(p.mask_w) / float(p.W) - 0.5f;
-    float v = (float(gid / uint(p.W)) + 0.5f) * float(p.mask_h) / float(p.H) - 0.5f;
-    int x = max(0, min(p.mask_w - 1, int(floor(u + 0.5f))));
-    int y = max(0, min(p.mask_h - 1, int(floor(v + 0.5f))));
-    uint i = (bid * uint(p.mask_h) + uint(y)) * uint(p.mask_w) + uint(x);
-    return (u8_load(p.bg_mask, i) & 2u) != 0u;
-}
-
-// `drawn`: the randomized draw replaced the base here, so no v_bg flows back.
-[ForceInline]
-float3 _app_background(AppParams p, uint bid, uint gid, uint pix, out bool drawn) {
-    drawn = kBgDraw != 0 && !(kBgMask != 0 && _app_segment(p, bid, gid));
+float3 _app_background(AppParams p, uint bid, uint gid, uint pix) {
+    bool drawn = kBgDraw != 0 &&
+        !(kBgMask != 0 && bg_mask_keeps_base(p.bg_mask, p.mask_w, p.mask_h, bid,
+                                             gid % uint(p.W), gid / uint(p.W),
+                                             uint(p.W), uint(p.H)));
     if (drawn)
         return _bg_noise_color(p.blocky, p.block_px, p.seed, gid, bid, uint(p.W),
                                p.randomize_weight,
@@ -135,11 +127,8 @@ void _app_load_params(AppParams p, uint bid, out int slot,
 
 [ForceInline]
 float3 _app_forward(AppParams p, float3 c, uint pix, uint bid, uint gid) {
-    if (_app_has_bg()) {
-        bool drawn;
-        c = blend_background(c, p.transmittance[pix],
-                             _app_background(p, bid, gid, pix, drawn));
-    }
+    if (_app_has_bg())
+        c = blend_background(c, p.transmittance[pix], _app_background(p, bid, gid, pix));
     if (kPpisp != 0) {
         int slot;
         float pbuf[kMaxParams];
@@ -209,8 +198,7 @@ void appearance_bwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         uint x = gid % uint(p.W), y = gid / uint(p.W);
         float3 raw = rgb_load3(p.rgb, pix, p.rgb_fmt);
         float T = _app_has_bg() ? p.transmittance[pix] : 0.0f;
-        bool drawn = false;
-        float3 bg = _app_has_bg() ? _app_background(p, bid, gid, pix, drawn) : float3(0.0f);
+        float3 bg = _app_has_bg() ? _app_background(p, bid, gid, pix) : float3(0.0f);
         float3 c_bg = _app_has_bg() ? blend_background(raw, T, bg) : raw;
         float3 v = _app_ld3(p.out_rgb, pix);
 
@@ -255,7 +243,6 @@ void appearance_bwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
             blend_background_bwd(raw, T, bg, v, p.oe_scale, v_raw, v_T, v_bg);
             v = v_raw;
             p.v_transmittance[pix] = p.v_transmittance[pix] + v_T;
-            if (kBg == kBgImage) _app_st3(p.v_bg_image, pix, drawn ? float3(0.0f) : v_bg);
         } else if (p.oe_scale != 0.0f) {
             v += overexposure_grad(raw, p.oe_scale);
         }

@@ -15,7 +15,7 @@ namespace {
 // Mirrors AppParams in shaders/appearance_chain.slang.
 struct AppParams {
     uint64_t rgb, transmittance, out_rgb, fwd_out, raw16, v_transmittance,
-        bg_image, v_bg_image, exponent_by_cam, cam_indices, cs_matrix,
+        bg_image, exponent_by_cam, cam_indices, cs_matrix,
         ppisp_params, v_ppisp_params, intrins, bg_mask;
     float bg_r, bg_g, bg_b;
     float randomize_weight;
@@ -28,7 +28,7 @@ struct AppParams {
     int32_t mask_h, mask_w;
     uint32_t _pad0;
 };
-static_assert(sizeof(AppParams) == 15 * 8 + 19 * 4 + 4, "layout");
+static_assert(sizeof(AppParams) == 14 * 8 + 19 * 4 + 4, "layout");
 
 // In appearance_chain.slang declaration order.
 backend::vk::SpecList spec_list(const AppearanceChainParams& c) {
@@ -57,7 +57,6 @@ AppParams make_params(const AppearanceChainParams& c, const TorchTensorView& rgb
     p.raw16 = vkk::or_fallback(nullptr);
     p.transmittance = vkk::or_fallback(transmittance.data_ptr());
     p.bg_image = vkk::or_fallback(c.bg_image);
-    p.v_bg_image = vkk::or_fallback(c.v_bg_image);
     p.exponent_by_cam = vkk::or_fallback(c.bg_exponent_by_cam);
     p.cam_indices = vkk::or_fallback(c.cam_indices);
     p.cs_matrix = vkk::or_fallback(c.cs_matrix);

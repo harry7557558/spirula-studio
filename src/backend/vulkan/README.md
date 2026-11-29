@@ -462,8 +462,7 @@ Vulkan.
 - `kernels/BackgroundShFwd.cpp` + `backend/vulkan/shaders/background_sh.slang`:
   per-pixel skybox via the same `generate_ray` / `transform_ray_d` /
   `sh{N}_to_color_dir` exports the CUDA kernel wraps. SH degree is a spec
-  constant; camera model is a runtime int (as in CUDA). The backward throws
-  until the training phase (`TODO` in the file).
+  constant; camera model is a runtime int (as in CUDA).
 - `kernels/IntersectTile.cpp` + `backend/vulkan/shaders/intersect_tile.slang`:
   `do_intersect_tile_generic` = count -> `backend::inclusive_sum<int32>` ->
   4-byte n_isects readback -> key write -> `backend::sort_pairs<int64,int32>`
@@ -589,12 +588,10 @@ the engine level.
   `atomic_float.slang` provides the portable float atomic add: a
   compare-exchange loop over the u32 bit image (no VK_EXT_shader_atomic_float
   dependency; same nondeterministic ordering as CUDA atomicAdd).
-  render_background_sh_backward replaces CUDA's warp==32 block-atomic SH
-  reduction (`sh_block_atomic_add_f3_512`) with an atomics-free design: a
-  fixed grid of 16384 grid-striding threads each accumulates a private
-  float3 scratch slice through the plain `sh{N}_to_color_dir_vjp_inplace`
-  exports, then a single-workgroup deterministic reduce folds slices into
-  v_sh_coeffs. `pwtrain_parity` covers all of it (incl. bg SH fwd+bwd at
+  render_background_sh_backward sums each thread's pixels in registers
+  (`sh_dir_coeffs_grad_add`, shared with CUDA), writes one row of partials
+  per workgroup, and a reduce pass folds the rows into v_sh_coeffs: no
+  atomics, and deterministic. `pwtrain_parity` covers all of it (incl. bg SH fwd+bwd at
   degrees 1/3): 221k floats, <=0.003% violations x 3 devices (the outliers
   are fisheye-boundary pixels of the undistort iteration).
 - **Rasterization backward (phase 5, third slice)**: `kernels/RasterizeBwd.cpp`

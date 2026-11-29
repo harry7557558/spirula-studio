@@ -314,11 +314,6 @@ void engine_background_view(bool active, bool show_draw, bool show_base = false)
 // Adam step over the skybox parameters; a no-op without a skybox.
 void engine_background_optim_step(int step, const BackgroundStepConfig& cfg);
 
-// Copy the engine's background for the current cameras into a host
-// (..., H, W, 3) float buffer: a skybox gives the last forward's image, Color
-// and the randomized modes a flat fill. 0 when no background is active.
-int engine_copy_background_to_host(TorchTensorView out_image);
-
 // --- Linear / wide-gamut color space ---
 //
 // Configure linear / wide-gamut handling for both the splat (predicted) RGB

@@ -1,6 +1,7 @@
 #include "core/Tensor.h"
 
 #include "backend/api/BackendTypes.h"
+#include "kernels/background/SkyboxImageGrad.h"
 #include <cstdint>
 #include <string>
 
@@ -32,8 +33,7 @@ void render_background_sh_backward(
     TorchTensorView viewmats,
     TorchTensorView intrins,
     TorchTensorView dist_coeffs,
-    TorchTensorView sh_coeffs,
-    TorchTensorView out_color,
-    TorchTensorView v_out_color,
-    TorchTensorView v_sh_coeffs           // [(sh_degree+1)^2, 3] zeroed
+    TorchTensorView out_color,            // [B, H, W, 3] the forward's output
+    const SkyboxImageGrad& grad,          // dL/d out_color
+    TorchTensorView v_sh_coeffs           // [(sh_degree+1)^2, 3] accumulated into
 );
