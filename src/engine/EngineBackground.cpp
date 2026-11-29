@@ -1,10 +1,10 @@
-// Engine background blending: a base fill (black / color / SH skybox) and an
-// optional randomized draw, both through the appearance chain kernel. The
-// fused path runs it with PPISP and the encode; the per-stage path runs it
-// alone, out of place on fwd.renders.rgb, keeping the pre-blend buffer for a
-// backward that rewrites v_render_rgb and ADDS into v_render_Ts. SH mode also
-// accumulates per-camera gradient into the coefficient table; the rotation
-// gradient is dropped (cameras are fixed here).
+// Engine background blending: a base fill (black / color / SH or spherical
+// Voronoi skybox) and an optional randomized draw, both through the appearance
+// chain kernel. The fused path runs it with PPISP and the encode; the
+// per-stage path runs it alone, out of place on fwd.renders.rgb, keeping the
+// pre-blend buffer for a backward that rewrites v_render_rgb and ADDS into
+// v_render_Ts. A skybox also accumulates the batch's gradient into its
+// parameters; the rotation gradient is dropped (cameras are fixed here).
 
 #include "engine/Engine.h"
 #include "engine/EngineCommon.h"
@@ -12,6 +12,7 @@
 #include "engine/EngineState.h"
 
 #include "kernels/background/BackgroundSphericalHarmonics.cuh"
+#include "kernels/background/BackgroundSphericalVoronoi.cuh"
 #include "core/ColorSpace.h"
 #include "kernels/pixelwise/PixelWise.cuh"
 #include "kernels/optim/Optimizer.cuh"
@@ -19,6 +20,8 @@
 #include <algorithm>
 #include <random>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 
 // ============================================================================
@@ -68,12 +71,33 @@ void engine_init_background_color(const float color[3], int splat_transfer,
     bg.color_display = {color[0], color[1], color[2]};
 }
 
+// One skybox format at a time: the other's saved slots would go into the
+// next checkpoint (a resume can switch formats after init).
+static void _bg_drop_skybox(EngineBackground& bg, EngineBackground::Mode keep) {
+    auto& pool = DevicePool::global();
+    if (keep != EngineBackground::Mode::Sh) {
+        for (PoolSlot slot : {PoolSlot::EngBgSkyShCoeffs, PoolSlot::EngBgSkyG1, PoolSlot::EngBgSkyG2})
+            pool.free(slot);
+        bg.sh_coeffs = DeviceVector<float3>{};
+        bg.sh_g1 = bg.sh_g2 = DeviceVector<float3>{};
+        bg.sh_optim_initialized = false;
+    }
+    if (keep != EngineBackground::Mode::Sv) {
+        for (PoolSlot slot : {PoolSlot::EngBgSkySvParams, PoolSlot::EngBgSkySvG1, PoolSlot::EngBgSkySvG2})
+            pool.free(slot);
+        bg.sv_params = bg.sv_g1 = bg.sv_g2 = DeviceVector<float>{};
+        bg.sv_cells = 0;
+        bg.sv_optim_initialized = false;
+    }
+}
+
 // Allocates the SH parameter table; slot 0 is the DC colour.
 void engine_init_background_sh(int sh_degree, int splat_transfer,
                                bool splat_is_linear) {
     if (sh_degree < 0 || sh_degree > 4)
         throw std::runtime_error("engine_init_background_sh: sh_degree must be in [0, 4]");
     auto& bg = engine().background;
+    _bg_drop_skybox(bg, EngineBackground::Mode::Sh);
     bg.mode           = EngineBackground::Mode::Sh;
     bg.enabled        = true;
     bg.sh_degree      = sh_degree;
@@ -89,6 +113,28 @@ void engine_init_background_sh(int sh_degree, int splat_transfer,
     bg.sh_coeffs.resize(PoolSlot::EngBgSkyShCoeffs, n);
     bg.sh_coeffs.zero();
     bg.sh_optim_initialized = false;
+}
+
+void engine_init_background_sv(int cells, int version, int splat_transfer,
+                               bool splat_is_linear) {
+    if (cells < 1 || cells > kSvMaxCells)
+        throw std::runtime_error("engine_init_background_sv: cells must be in [1, " +
+                                 std::to_string(kSvMaxCells) + "]");
+    if (version != 0 && version != 1)
+        throw std::runtime_error("engine_init_background_sv: unknown version");
+    auto& bg = engine().background;
+    _bg_drop_skybox(bg, EngineBackground::Mode::Sv);
+    bg.mode            = EngineBackground::Mode::Sv;
+    bg.enabled         = true;
+    bg.sv_cells        = cells;
+    bg.sv_version      = version;
+    bg.splat_transfer  = splat_transfer;
+    bg.splat_is_linear = splat_is_linear;
+    const std::vector<float> host = sv_seed_params(cells);
+    bg.sv_params.resize(PoolSlot::EngBgSkySvParams, (int64_t)host.size());
+    backend::memcpy_sync(bg.sv_params.data_ptr(), host.data(), host.size() * sizeof(float),
+                         backend::MemcpyKind::HostToDevice);
+    bg.sv_optim_initialized = false;
 }
 
 
@@ -130,8 +176,16 @@ static BgLumaViews _bg_luma_views(const EngineBackground& bg) {
     return v;
 }
 
-void _ensure_bg_sh_optim_state() {
+void _ensure_bg_skybox_optim_state() {
     auto& bg = engine().background;
+    if (bg.mode == EngineBackground::Mode::Sv && !bg.sv_optim_initialized) {
+        const int64_t n = bg.sv_params.size();
+        if (n == 0) return;
+        bg.sv_g1.resize(PoolSlot::EngBgSkySvG1, n); bg.sv_g1.zero();
+        bg.sv_g2.resize(PoolSlot::EngBgSkySvG2, n); bg.sv_g2.zero();
+        bg.sv_optim_initialized = true;
+        return;
+    }
     if (bg.sh_optim_initialized) return;
     if (bg.mode != EngineBackground::Mode::Sh) return;
     int64_t n = bg.sh_coeffs.size();
@@ -146,6 +200,10 @@ static inline DeviceTensorFloatND _sh_slice_fnd(float3* base, int64_t n) {
     // T=float so we need s.back()*element_size == sizeof(float) -> trailing 1.
     TorchTensorView tv((uint64_t)base, 4, {n, 3LL, 1LL});
     return DeviceTensorFloatND(tv);
+}
+
+static inline DeviceTensorFloatND _flat_fnd(float* base, int64_t n) {
+    return DeviceTensorFloatND(TorchTensorView((uint64_t)base, 4, {n, 1LL}));
 }
 
 // Build the (viewmats, intrins, dist_coeffs, sh_coeffs) TorchTensorView pack
@@ -175,6 +233,11 @@ static BgShViews _engine_bg_sh_views(int C_batch) {
     }
     v.sh_coeffs = _dv_tv(bg.sh_coeffs);
     return v;
+}
+
+static TorchTensorView _sv_lse_tv(int C_batch, int H, int W) {
+    return TorchTensorView((uint64_t)engine().background.fwd_lse.data_ptr(), 4,
+                           {(int64_t)C_batch, (int64_t)H, (int64_t)W});
 }
 
 
@@ -226,6 +289,16 @@ void _engine_background_chain_params(AppearanceChainParams& p) {
             W, H, engine().camera.model_str, engine().camera.distortion_str,
             bg.sh_degree, vs.viewmats, vs.intrins, vs.dist_coeffs,
             vs.sh_coeffs, _dt3d_tv(bg.fwd_background));
+        p.bg = AppearanceBg::Image;
+        p.bg_image = (const float*)bg.fwd_background.data_ptr();
+    } else if (bg.mode == EngineBackground::Mode::Sv) {
+        bg.fwd_background.resize(PoolSlot::EngBgSkyImage, C_batch, H, W);
+        bg.fwd_lse.resize(PoolSlot::EngBgSkySvLse, (int64_t)C_batch * H * W);
+        BgShViews vs = _engine_bg_sh_views(C_batch);
+        render_background_sv_forward(
+            W, H, engine().camera.model_str, engine().camera.distortion_str,
+            bg.sv_cells, bg.sv_version, vs.viewmats, vs.intrins, vs.dist_coeffs,
+            _dv_tv(bg.sv_params), _dt3d_tv(bg.fwd_background), _sv_lse_tv(C_batch, H, W));
         p.bg = AppearanceBg::Image;
         p.bg_image = (const float*)bg.fwd_background.data_ptr();
     }
@@ -286,8 +359,30 @@ void _engine_background_forward() {
     fwd_rgb_tensor = post_rgb;
 }
 
-void _engine_background_sh_backward(const float* v_background) {
+static void _engine_background_sv_backward(const float* v_background) {
     auto& bg = engine().background;
+    const int C_batch = (int)engine().camera.num;
+    const int H = engine().camera.height;
+    const int W = engine().camera.width;
+    const int64_t n = bg.sv_params.size();
+    float* v_sv = DevicePool::global().acquire<float>(PoolSlot::EngBgSkyVSv, (size_t)n);
+    backend::memset_async(v_sv, 0, n * sizeof(float), backend::kDefaultStream);
+    BgShViews vs = _engine_bg_sh_views(C_batch);
+    render_background_sv_backward(
+        W, H, engine().camera.model_str, engine().camera.distortion_str, bg.sv_cells,
+        bg.sv_version, vs.viewmats, vs.intrins, vs.dist_coeffs, _dv_tv(bg.sv_params),
+        _dt3d_tv(bg.fwd_background), _sv_lse_tv(C_batch, H, W),
+        TorchTensorView((uint64_t)v_background, 4,
+                        {(int64_t)C_batch, (int64_t)H, (int64_t)W, 3LL}),
+        TorchTensorView((uint64_t)v_sv, 4, {n}));
+}
+
+void _engine_background_skybox_backward(const float* v_background) {
+    auto& bg = engine().background;
+    if (bg.mode == EngineBackground::Mode::Sv) {
+        _engine_background_sv_backward(v_background);
+        return;
+    }
     const int C_batch = (int)engine().camera.num;
     const int H = engine().camera.height;
     const int W = engine().camera.width;
@@ -340,21 +435,49 @@ void _engine_background_backward_hook(
     appearance_chain_backward(p, _engine_image_view(bg.fwd_pre_blend_rgb, PixelFormat::F32),
                               engine().fwd.render_Ts, DeviceTensor3D<float3>(v_render_rgb),
                               DeviceTensor3D<float>(v_render_Ts));
-    if (v_bg) _engine_background_sh_backward(v_bg);
+    if (v_bg) _engine_background_skybox_backward(v_bg);
 }
 
 
+// Adam over the three SV parameter ranges, each at its own rate.
+static void _engine_background_sv_optim_step(int step, const BackgroundStepConfig& cfg) {
+    auto& bg = engine().background;
+    _ensure_bg_skybox_optim_state();
+    const int64_t K = bg.sv_cells;
+    if (K == 0 || bg.sv_params.size() != 7 * K) return;
+    float* v_sv = DevicePool::global().acquire<float>(PoolSlot::EngBgSkyVSv, (size_t)(7 * K));
+    DeviceVector<int32_t> no_per_splat_steps;
+    const struct { int64_t first, count; float lr; } ranges[] = {
+        {0, 3 * K, cfg.lr_sv_site},
+        {3 * K, K, cfg.lr_sv_sharpness},
+        {4 * K, 3 * K, cfg.lr_sv_color},
+    };
+    for (const auto& r : ranges) {
+        if (r.lr <= 0.0f) continue;
+        fused_adam_step(
+            r.count, _flat_fnd(bg.sv_params.data_ptr() + r.first, r.count),
+            _flat_fnd(v_sv + r.first, r.count), _flat_fnd(bg.sv_g1.data_ptr() + r.first, r.count),
+            _flat_fnd(bg.sv_g2.data_ptr() + r.first, r.count), r.lr, step + 1, no_per_splat_steps,
+            /*l2_reg=*/0.0f, /*l2_reg_offset=*/0.0f, SbOptimCells{},
+            /*grad_scale=*/1.0f, /*zero_grad=*/false);
+    }
+}
+
 // ============================================================================
-// Optimizer step: Adam over SH coeffs (DC slot uses lr_dc, slots 1+ use lr_sh).
-// Reads `eng.bg_sky.v_sh` pool buffer populated by the backward hook.
+// Optimizer step: Adam over the skybox. SH: the DC slot uses lr_dc, slots 1+
+// lr_sh, reading the `eng.bg_sky.v_sh` gradient the backward hook filled.
 // ============================================================================
 void engine_background_optim_step(int step, const BackgroundStepConfig& cfg) {
     auto& bg = engine().background;
     if (!bg.enabled) return;
     StepTimingScope timing(StepPart::Background, StepScale::Fixed);
+    if (bg.mode == EngineBackground::Mode::Sv) {
+        _engine_background_sv_optim_step(step, cfg);
+        return;
+    }
     if (bg.mode != EngineBackground::Mode::Sh) return;
 
-    _ensure_bg_sh_optim_state();
+    _ensure_bg_skybox_optim_state();
     int64_t n = bg.sh_coeffs.size();
     if (n == 0) return;
 
@@ -413,10 +536,10 @@ int engine_copy_background_to_host(TorchTensorView out_image) {
 
     auto& cs = engine().color_space;
 
-    if (bg.mode == EngineBackground::Mode::Sh) {
+    if (bg.mode == EngineBackground::Mode::Sh || bg.mode == EngineBackground::Mode::Sv) {
         if (bg.fwd_background.data_ptr() == nullptr) return 0;
 
-        // When the splat works in a non-sRGB color space, the SH-rendered
+        // When the splat works in a non-sRGB color space, the rendered
         // skybox is in that working color space. Convert through a scratch
         // device buffer so the host gets sRGB without mutating fwd_background.
         const float3* src = bg.fwd_background.data_ptr();
@@ -460,6 +583,15 @@ int engine_copy_background_to_host(TorchTensorView out_image) {
 bool engine_has_background_sh(int* out_degree) {
     if (engine().background.enabled && engine().background.mode == EngineBackground::Mode::Sh) {
         if (out_degree) *out_degree = engine().background.sh_degree;
+        return true;
+    }
+    return false;
+}
+
+bool engine_has_background_sv(int* out_cells, int* out_version) {
+    if (engine().background.enabled && engine().background.mode == EngineBackground::Mode::Sv) {
+        if (out_cells) *out_cells = engine().background.sv_cells;
+        if (out_version) *out_version = engine().background.sv_version;
         return true;
     }
     return false;

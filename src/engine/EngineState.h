@@ -458,11 +458,11 @@ struct BilagridNormal {
 };
 
 // Background blending. Applied BEFORE bilagrid/PPISP. Noise and Pseudorandom
-// are the same stateless blend over a different draw; Sh is a trained skybox,
-// SH(world ray dir) + DC color, and carries the only persistent state here.
+// are the same stateless blend over a different draw; Sh and Sv are trained
+// skyboxes of the world ray direction, and carry the only persistent state here.
 struct EngineBackground {
     // The base fill; `suppress` draws over it outside a bound mask's segments.
-    enum class Mode { None = 0, Color = 1, Sh = 2 };
+    enum class Mode { None = 0, Color = 1, Sh = 2, Sv = 3 };
     Mode mode    = Mode::None;
     BackgroundSuppression suppress = BackgroundSuppression::None;
     bool enabled = false;               // mode != None || suppress != None
@@ -497,8 +497,17 @@ struct EngineBackground {
     DeviceVector<float3> sh_g1, sh_g2;
     bool sh_optim_initialized = false;
 
+    // Spherical Voronoi: sites [K,3], log sharpness [K], colors [K,3] in one
+    // array (shaders/spherical_voronoi.slang), its Adam moments, and the last
+    // forward's per-pixel log-sum-exp for the backward.
+    int sv_cells = 0;
+    int sv_version = 0;  // 0 `sv`, 1 `sv_1` (core/SphericalVoronoi.h)
+    DeviceVector<float> sv_params, sv_g1, sv_g2;
+    bool sv_optim_initialized = false;
+    DeviceVector<float> fwd_lse;
+
     // Per-iter, resized each forward. fwd_pre_blend_rgb is kept in BOTH modes
-    // (the backward reads it); fwd_background is the skybox image (Sh mode).
+    // (the backward reads it); fwd_background is the skybox image.
     DeviceTensor3D<float3> fwd_pre_blend_rgb;
     DeviceTensor3D<float3> fwd_background;
 

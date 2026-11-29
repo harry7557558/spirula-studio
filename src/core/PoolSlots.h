@@ -287,6 +287,12 @@ enum class SaveClass : uint8_t {
   X(EngBgExponentByCam             , "eng.bg.exponent_by_cam",            Appearance, Never) \
   X(EngBgSkyVBg                    , "eng.bg_sky.v_bg",                   Appearance, Never) \
   X(EngBgSkyVSh                    , "eng.bg_sky.v_sh",                   Appearance, Never) \
+  /* ---- background spherical Voronoi ---- */ \
+  X(EngBgSkySvParams               , "eng.bg_sky.sv_params",              Appearance, Always) \
+  X(EngBgSkySvG1                   , "eng.bg_sky.sv_g1",                  Appearance, Resume) \
+  X(EngBgSkySvG2                   , "eng.bg_sky.sv_g2",                  Appearance, Resume) \
+  X(EngBgSkySvLse                  , "eng.bg_sky.sv_lse",                 Appearance, Never) \
+  X(EngBgSkyVSv                    , "eng.bg_sky.v_sv",                   Appearance, Never) \
   /* ---- PPISP ---- */ \
   X(EngPpispParams                 , "eng.ppisp.params",                  Appearance, Always) \
   X(EngPpispGrads                  , "eng.ppisp.grads",                   Appearance, Never) \

@@ -3,6 +3,7 @@
 
 #include "engine/Engine.h"
 #include "backend/api/BackendRuntime.h"
+#include "core/SphericalVoronoi.h"
 #include "engine/EngineCommon.h"
 #include "engine/EngineInternal.h"
 #include "engine/EngineState.h"
@@ -31,6 +32,9 @@ struct Scene {
     int bg_transfer = 0;
     bool bg_is_linear = false;
     DeviceVector<float3> bg_sh_coeffs;
+    int bg_sv_cells = 0;  // a spherical Voronoi skybox instead, when nonzero
+    int bg_sv_version = 0;
+    DeviceVector<float> bg_sv_params;
     int64_t rows_missing = 0;  // engine_scene_upload_3dgs rows still owed
 };
 
@@ -257,6 +261,29 @@ void engine_scene_set_background_sh(int slot, int sh_degree,
     s.has_bg_sh = true;
     s.bg_sh_degree = sh_degree;
     s.bg_sh_coeffs = upload_dv<float3>(buffer_name(slot, "bg_sh_coeffs"), coeffs);
+    s.bg_sv_cells = 0;
+    s.bg_sv_params = DeviceVector<float>{};
+}
+
+void engine_scene_set_background_sv(int slot, int cells, int version, TorchTensorView params,
+                                   int transfer, bool is_linear) {
+    Scene& s = at(slot);
+    s.bg_sv_cells = 0;
+    s.bg_sv_params = DeviceVector<float>{};
+    if (std::get<0>(params) == 0) return;
+    const auto& shape = std::get<2>(params);
+    if (cells < 1 || cells > kSvMaxCells || (version != 0 && version != 1) ||
+        std::get<1>(params) != sizeof(float) ||
+        shape.size() != 1 || shape[0] != (int64_t)kSvFloatsPerCell * cells)
+        throw std::runtime_error("engine_scene_set_background_sv: invalid parameter shape");
+    s.has_bg_sh = false;
+    s.bg_sh_degree = 0;
+    s.bg_sh_coeffs = DeviceVector<float3>{};
+    s.bg_transfer = transfer;
+    s.bg_is_linear = is_linear;
+    s.bg_sv_cells = cells;
+    s.bg_sv_version = version;
+    s.bg_sv_params = upload_dv<float>(buffer_name(slot, "bg_sv_params"), params);
 }
 
 
@@ -332,19 +359,32 @@ void engine_scene_activate(int slot) {
         g_cs_slot = slot;
         g_cs_gen = s.cs_gen;
     }
+    auto& bg = engine().background;
     if (s.has_bg_sh && s.bg_sh_coeffs.size() > 0) {
-        engine().background.mode = EngineBackground::Mode::Sh;
-        engine().background.suppress = BackgroundSuppression::None;
-        engine().background.enabled = true;
-        engine().background.splat_transfer = s.bg_transfer;
-        engine().background.splat_is_linear = s.bg_is_linear;
-        engine().background.sh_degree = s.bg_sh_degree;
-        engine().background.sh_coeffs = s.bg_sh_coeffs;
+        bg.mode = EngineBackground::Mode::Sh;
+        bg.suppress = BackgroundSuppression::None;
+        bg.enabled = true;
+        bg.splat_transfer = s.bg_transfer;
+        bg.splat_is_linear = s.bg_is_linear;
+        bg.sh_degree = s.bg_sh_degree;
+        bg.sh_coeffs = s.bg_sh_coeffs;
+        bg.sv_params = DeviceVector<float>{};
+    } else if (s.bg_sv_cells > 0 && s.bg_sv_params.size() > 0) {
+        bg.mode = EngineBackground::Mode::Sv;
+        bg.suppress = BackgroundSuppression::None;
+        bg.enabled = true;
+        bg.splat_transfer = s.bg_transfer;
+        bg.splat_is_linear = s.bg_is_linear;
+        bg.sv_cells = s.bg_sv_cells;
+        bg.sv_version = s.bg_sv_version;
+        bg.sv_params = s.bg_sv_params;
+        bg.sh_coeffs = DeviceVector<float3>{};
     } else {
-        engine().background.enabled = false;
-        engine().background.mode = EngineBackground::Mode::None;
-        engine().background.suppress = BackgroundSuppression::None;
-        engine().background.sh_coeffs = DeviceVector<float3>{};
+        bg.enabled = false;
+        bg.mode = EngineBackground::Mode::None;
+        bg.suppress = BackgroundSuppression::None;
+        bg.sh_coeffs = DeviceVector<float3>{};
+        bg.sv_params = DeviceVector<float>{};
     }
 }
 
@@ -364,12 +404,17 @@ void engine_scene_free(int slot) {
     if (s.world.means.data_ptr() &&
         engine().world.means.data_ptr() == s.world.means.data_ptr())
         engine().world = WorldSplats{};
-    if (s.bg_sh_coeffs.data_ptr() &&
-        engine().background.sh_coeffs.data_ptr() == s.bg_sh_coeffs.data_ptr()) {
-        engine().background.enabled = false;
-        engine().background.mode = EngineBackground::Mode::None;
-        engine().background.suppress = BackgroundSuppression::None;
-        engine().background.sh_coeffs = DeviceVector<float3>{};
+    auto& bg = engine().background;
+    const bool sh_bound = s.bg_sh_coeffs.data_ptr() &&
+                          bg.sh_coeffs.data_ptr() == s.bg_sh_coeffs.data_ptr();
+    const bool sv_bound = s.bg_sv_params.data_ptr() &&
+                          bg.sv_params.data_ptr() == s.bg_sv_params.data_ptr();
+    if (sh_bound || sv_bound) {
+        bg.enabled = false;
+        bg.mode = EngineBackground::Mode::None;
+        bg.suppress = BackgroundSuppression::None;
+        bg.sh_coeffs = DeviceVector<float3>{};
+        bg.sv_params = DeviceVector<float>{};
     }
     DevicePool::global().free_dynamic_prefix(slot_prefix(slot));
     s = Scene{};
