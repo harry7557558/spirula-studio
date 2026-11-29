@@ -8,6 +8,7 @@
 #include "app/gui/edit/MeshDoc.h"
 #include "app/gui/edit/PointsDoc.h"
 #include "app/gui/edit/SplatDoc.h"
+#include "app/gui/render/ModelSource.h"
 #include "checkpoint/SplatPly.h"
 #include "core/Camera.h"
 #include "core/HostMemory.h"
@@ -767,20 +768,10 @@ void CompareView::feed_render() {
         si.uid = m.uid;
         si.pane = i;
         si.name = display_name(m.src.file().empty() ? m.path : m.src.file());
+        si.view = render::source_view_of(m.src);
         render::SourceView& v = si.view;
-        v.key = m.src.scene_key();
-        spirula::Sim3 file_to_norm;
-        switch (m.src.kind()) {
-            case SplatViewer::Kind::Points: {
-                v.kind = render::SourceView::Points;
-                v.ds = &m.src.points();
-                v.post = &m.src.post();
-                double T[16], A[16];
-                for (int k = 0; k < 16; k++) T[k] = v.ds->train_to_normalized[k];
-                dsparse::invert_affine4x4(T, A);
-                double a[12];
-                for (int k = 0; k < 12; k++) a[k] = A[k];
-                file_to_norm = spirula::Sim3::from_3x4(a);
+        switch (v.kind) {
+            case render::SourceView::Points: {
                 // Up as the pane shows it: the parsers' guess while it levels
                 // the cameras, else the file's own +Z, which a measured or
                 // hand-placed frame is known to have.
@@ -790,25 +781,10 @@ void CompareView::feed_render() {
                     si.up[k] = level ? v.ds->normalized_rotation[6 + k] : (k == 2 ? 1.0 : 0.0);
                 break;
             }
-            case SplatViewer::Kind::Mesh:
-                v.kind = render::SourceView::Mesh;
-                v.mesh = &m.src.mesh();
+            case render::SourceView::Mesh:
                 si.dataset = run_dataset(m.src.file());
-                for (int k = 0; k < 12; k++) v.mesh_t2n[k] = m.src.mesh_to_normalized()[k];
-                file_to_norm = spirula::Sim3::from_3x4(m.src.mesh_to_normalized());
                 break;
-            default: {
-                v.kind = render::SourceView::Splats;
-                float t[12];
-                m.src.to_view_frame(t);
-                file_to_norm = spirula::Sim3::from_3x4(t);
-                v.cfg = m.src.render_config();
-                v.hooks = m.src.make_hooks();
-                v.file = m.src.file();
-                v.sh_max = m.src.sh_degree();
-                v.gamut = m.src.gamut();
-                v.transfer = m.src.transfer();
-                v.linear = m.src.linear_color();
+            default:
                 si.dataset = run_dataset(v.file);
                 // Splats deleted in the editor stay deleted in the render,
                 // even while an effect rewrites the others.
@@ -822,12 +798,10 @@ void CompareView::feed_render() {
                     v.alive = _alive;
                 }
                 break;
-            }
         }
-        v.file_to_norm = file_to_norm;
         float e[12];
         m.panel.edit_transform(e);
-        v.norm_to_world = file_to_norm.inverse() * spirula::Sim3::from_3x4(e);
+        v.norm_to_world = v.norm_to_world * spirula::Sim3::from_3x4(e);
         out.push_back(std::move(si));
     }
     for (render::SourceInfo& si : out) {
