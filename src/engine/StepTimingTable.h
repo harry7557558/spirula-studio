@@ -12,6 +12,9 @@
   X("background_sh.background_sh_bwd",               Background,  Pixels) \
   X("background_sh.background_sh_bwd_reduce",        Background,  Pixels) \
   X("background_sh.background_sh_fwd",               Background,  Pixels) \
+  X("background_sv.background_sv_bwd",               Background,  Pixels) \
+  X("background_sv.background_sv_fwd",               Background,  Pixels) \
+  X("background_sv.background_sv_prepare",           Background,  Fixed) \
   X("bilagrid_affine.bilagrid_affine_bwd_v1_grid",   Appearance,  Pixels) \
   X("bilagrid_affine.bilagrid_affine_bwd_v1_rgb",    Appearance,  Pixels) \
   X("bilagrid_affine.bilagrid_affine_bwd_v2",        Appearance,  Pixels) \

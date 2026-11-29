@@ -142,5 +142,5 @@ void _engine_appearance_backward(TorchTensorView v_render_rgb,
                               engine().fwd.render_Ts,
                               DeviceTensor3D<float3>(v_render_rgb),
                               DeviceTensor3D<float>(v_render_Ts));
-    if (v_bg) _engine_background_sh_backward(v_bg);
+    if (v_bg) _engine_background_skybox_backward(v_bg);
 }

@@ -355,8 +355,7 @@ struct BilagridStepConfig {
 };
 
 
-// Background blending step config. When mode=Noise, only `randomize_weight`
-// Adam over the per-band SH coefficients (index 0 = DC color, 1+ = bands).
+// Background blending step config: the skybox's Adam rates and this step's draw.
 enum class BackgroundSuppression : int {
     None = 0,
     Noise = 1,         // a color per pixel
@@ -367,6 +366,10 @@ enum class BackgroundSuppression : int {
 struct BackgroundStepConfig {
     float    lr_dc           = 0.0f;
     float    lr_sh           = 0.0f;
+    // Spherical Voronoi: cell colors, site directions, log sharpness.
+    float    lr_sv_color     = 0.0f;
+    float    lr_sv_site      = 0.0f;
+    float    lr_sv_sharpness = 0.0f;
     float    randomize_weight = 0.0f;
     uint32_t seed             = 0;
     bool     match_luminance  = false;   // randomized draw ^ per-image power

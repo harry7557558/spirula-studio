@@ -231,9 +231,6 @@ private:
 
     // ---- frames ----
     FrameSpec frame_spec(double t, int W, int H, bool photo);
-    bool fx_frame(Transition kind, bool camera, int source, const FrameSpec& f, LayerFx& x);
-    void side_effect(FrameSpec& f, LayerSpec& l, Transition kind, double u, bool in,
-                     const float param[2], const float colour[3], bool camera, bool edge);
     void preview_size(float box_w, float box_h, int& W, int& H) const;
     void request_preview();
 

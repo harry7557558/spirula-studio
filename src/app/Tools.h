@@ -56,6 +56,7 @@ constexpr const char* kToolSam   = "sam";
 constexpr const char* kToolGeometry = "geometry";
 constexpr const char* kToolDense = "dense";
 constexpr const char* kToolGui   = "gui";
+constexpr const char* kToolRender = "render";
 constexpr const char* kToolEncode = "encode";
 constexpr const char* kToolE57 = "e57";
 constexpr const char* kToolLidar = "lidar";
@@ -84,6 +85,8 @@ int spirula_dense_main(int argc, char** argv);
 #endif
 #ifdef SS_TOOL_GUI
 int spirula_gui_main(int argc, char** argv);
+// Needs GL, so only where the window is built.
+int spirula_render_main(int argc, char** argv);
 #endif
 #ifdef SS_TOOL_E57
 int spirula_e57_main(int argc, char** argv);

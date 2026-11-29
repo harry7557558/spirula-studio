@@ -389,12 +389,11 @@ void SplatViewer::run(std::string path) {
         }
 
         const spirula::ColorResolution color = spirula::resolve_color(cfg);
-        int bg_deg = 0, bg_transfer = (int)color.splat_transfer;
+        int bg_transfer = (int)color.splat_transfer;
         bool bg_is_linear = color.splat_linear;
-        std::vector<float3> bg_coeffs;
+        ckpt::Skybox sky;
         fs::path ckpt_dir = fs::path(ply).parent_path();
-        bool has_bg = ckpt::load_background_sh(ckpt_dir, bg_deg, bg_coeffs,
-                                               bg_transfer, bg_is_linear);
+        bool has_bg = ckpt::load_skybox(ckpt_dir, sky, bg_transfer, bg_is_linear);
         _hardware_supported = !has_bg;
         if (_hardware && !_hardware_supported) {
             _hardware = false;
@@ -457,12 +456,17 @@ void SplatViewer::run(std::string path) {
                 color.splat_linear,
                 cs_on ? vec(spirula::gamut_to_rec709(color.splat_gamut))
                       : std::vector<float>{});
-            if (!_hardware && has_bg && !bg_coeffs.empty()) {
-                const int64_t n_bg = (int64_t)bg_coeffs.size();
-                TorchTensorView bg_tv((uint64_t)(uintptr_t)bg_coeffs.data(),
-                                      (uint32_t)sizeof(float), {n_bg, 3LL});
-                engine_scene_set_background_sh(_pending_slot, bg_deg, bg_tv,
-                                               bg_transfer, bg_is_linear);
+            if (!_hardware && has_bg && !sky.data.empty()) {
+                const int64_t n_bg = (int64_t)sky.data.size();
+                const uint64_t bg_ptr = (uint64_t)(uintptr_t)sky.data.data();
+                if (sky.format == ckpt::Skybox::Format::Sv)
+                    engine_scene_set_background_sv(_pending_slot, sky.size, sky.sv_version,
+                                                   TorchTensorView(bg_ptr, 4, {n_bg}),
+                                                   bg_transfer, bg_is_linear);
+                else
+                    engine_scene_set_background_sh(_pending_slot, sky.size,
+                                                   TorchTensorView(bg_ptr, 4, {n_bg / 3, 3LL}),
+                                                   bg_transfer, bg_is_linear);
             }
         }
 

@@ -191,6 +191,8 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(TrainVec3f, background_color, train_v3f(0.0f, 0.0f, 0.0f), "splats", "basic", "") \
     X(std::string, background_transparency_suppression, "none", "splats", "basic", "none|noise|pseudorandom|random") \
     X(int, background_sh_degree, 4, "splats", "advanced", "")                \
+    X(std::string, background_skybox_format, "sv_1", "splats", "advanced", "sh|sv|sv_1") \
+    X(int, background_sv_cells, 256, "splats", "advanced", "")               \
     X(int, background_export_height, 512, "splats", "basic", "")          \
     X(int, background_noise_warmup, 2000, "splats", "expert", "")            \
     X(float, background_noise_pre_warmup, 0.25f, "splats", "expert", "")     \
@@ -411,6 +413,9 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, features_sb_lr, 0.0025f, "rates", "basic", "")                  \
     X(float, background_dc_lr, 0.0025f, "rates", "advanced", "")             \
     X(float, background_sh_lr, 0.0005f, "rates", "advanced", "")             \
+    X(float, background_sv_color_lr, 0.001f, "rates", "expert", "")          \
+    X(float, background_sv_site_lr, 0.002f, "rates", "expert", "")           \
+    X(float, background_sv_sharpness_lr, 0.006f, "rates", "expert", "")      \
     X(std::optional<int>, max_steps, std::nullopt, "rates", "advanced", "")  \
     X(bool, use_scale_agnostic_mean, true, "rates", "expert", "")            \
     X(bool, use_per_splat_bias_correction, true, "rates", "expert", "")      \
@@ -729,9 +734,8 @@ inline bool train_mask_preserves_background(const TrainConfig& c) {
     const bool skybox = c.background_mode == "skybox";
     switch (resolve_train_mask_mode(c)) {
     case ResolvedMaskMode::Segment:
-        return c.preserve_background.value_or(skybox &&
-                                              c.background_transparency_suppression != "none");
-    case ResolvedMaskMode::SegmentAndIgnore: return c.preserve_background.value_or(skybox);
+    case ResolvedMaskMode::SegmentAndIgnore:
+        return c.preserve_background.value_or(skybox);
     default: return false;
     }
 }

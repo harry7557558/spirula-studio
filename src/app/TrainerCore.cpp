@@ -7,6 +7,7 @@
 #include "core/Env.h"
 #include "core/HardwareThreads.h"
 #include "core/SphericalBeta.h"
+#include "core/SphericalVoronoi.h"
 #include "core/Tensor.h"
 #include "data/SceneTransform.h"
 #include "app/EvalMetrics.h"
@@ -919,6 +920,9 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     if (c.background_mode == "skybox") {
         cfg.background.lr_dc = scheduled_lr(step, max_steps_lr, c.background_dc_lr);
         cfg.background.lr_sh = scheduled_lr(step, max_steps_lr, c.background_sh_lr);
+        cfg.background.lr_sv_color = c.background_sv_color_lr;
+        cfg.background.lr_sv_site = c.background_sv_site_lr;
+        cfg.background.lr_sv_sharpness = c.background_sv_sharpness_lr;
     }
     cfg.background.seed = (uint32_t)(step & 0x7FFFFFFF);
 
@@ -1048,6 +1052,9 @@ std::string train_config_error(const TrainConfig& c) {
     if (c.background_export_height < 1 || c.background_export_height > 8192)
         return lfmt(lmsg::err_bad_flag_value,
                     {"--background-export-height", std::to_string(c.background_export_height)});
+    if (c.background_sv_cells < 1 || c.background_sv_cells > kSvMaxCells)
+        return lfmt(lmsg::err_bad_flag_value,
+                    {"--background-sv-cells", std::to_string(c.background_sv_cells)});
     if (c.quantization_level != 0 && c.quantization_level != 1)
         return lmsg::bad_quantization_level.get();
     if (c.sb_lobes < 0 || c.sb_lobes > ColorBasis::kMaxSbLobes)
@@ -1664,6 +1671,10 @@ void TrainerSession::setup_engine_steps() {
         engine_init_background_color(cfg.background_color.data(),
                                      (int)color.splat_transfer,
                                      color.splat_linear);
+    else if (cfg.background_mode == "skybox" && sv_version_of(cfg.background_skybox_format) >= 0)
+        engine_init_background_sv(cfg.background_sv_cells,
+                                  sv_version_of(cfg.background_skybox_format),
+                                  (int)color.splat_transfer, color.splat_linear);
     else if (cfg.background_mode == "skybox")
         engine_init_background_sh(cfg.background_sh_degree,
                                   (int)color.splat_transfer,
@@ -1941,10 +1952,15 @@ void TrainerSession::restore_checkpoint() {
             e.what());
     }
     if (adapted) remove_tree(tmp);
-    int bg_deg = 0;
+    int bg_deg = 0, bg_cells = 0, bg_version = 0;
     if (engine_has_background_sh(&bg_deg)) {
         cfg.background_mode = "skybox";
+        cfg.background_skybox_format = "sh";
         cfg.background_sh_degree = bg_deg;
+    } else if (engine_has_background_sv(&bg_cells, &bg_version)) {
+        cfg.background_mode = "skybox";
+        cfg.background_skybox_format = sv_format_name(bg_version);
+        cfg.background_sv_cells = bg_cells;
     }
     log(lfmt(lmsg::resumed_from, {r.tar_path.string(), (long long)start_step}));
 }
