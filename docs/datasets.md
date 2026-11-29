@@ -207,9 +207,11 @@ datasets may carry a `feature_masks/` that nothing reads.
 A segment is trained as empty space, and what shows through it is the
 background (`background_mode`: `black`, `color` or `skybox`).
 `preserve_background` decides whether its colour is supervised too, which is
-what trains a skybox on the sky; left unset it is on for `segment_and_ignore`,
-and for `segment` only with a skybox under a transparency draw (where the
-skybox shows nowhere else). It does nothing in `ignore` mode. Ground-truth depth
+what trains a skybox on the sky. Left unset it is on only with a skybox, and
+for `segment` only under a transparency draw too (where the skybox shows
+nowhere else). `black` and `color` cannot learn, so forcing it on there only
+pulls splats into the segment against its empty target; with it off, masked
+eval leaves segments out. It does nothing in `ignore` mode. Ground-truth depth
 and normals are never read on a segment.
 `background_transparency_suppression` (`noise`, `pseudorandom`, `random`) draws
 a background that changes every step behind everything else -- kept and
