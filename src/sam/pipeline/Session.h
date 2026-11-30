@@ -40,6 +40,7 @@ struct Session::Impl {
 
     // Point/box prompt tokens for the SAM decoder. Returns the token count.
     int64_t buildSparsePrompt(const VisualPrompt& prompt, nn::Tensor& out_sparse);
+    void ensureTrkNeck();
 
     // The text encoder (24 blocks over 32 tokens) reads nothing but the prompt,
     // yet every frame asks again for each phrase of a masking run: entry i's

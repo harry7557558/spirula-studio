@@ -810,6 +810,8 @@ bool finite_result(const sam::Result& r) {
             !std::isfinite(d.box.y1))
             return false;
         if (d.mask.data.size() != (size_t)d.mask.width * d.mask.height) return false;
+        for (float value : d.sam_token)
+            if (!std::isfinite(value)) return false;
     }
     return true;
 }
@@ -840,6 +842,12 @@ bool load_with_weight_chunks(sam::Session& session, const sam::ModelParams& para
     return true;
 }
 
+bool same_mask(const sam::Mask& a, const sam::Mask& b) {
+    return a.width > 0 && a.height > 0 && a.width == b.width && a.height == b.height &&
+           a.data.size() == (size_t)a.width * a.height && a.data == b.data &&
+           std::isfinite(a.iou_score) && a.iou_score == b.iou_score;
+}
+
 }  // namespace
 
 int main() {
@@ -865,7 +873,7 @@ int main() {
 
     std::printf("\nSingle image\n");
     nn::Image img = make_image(160, 120);
-    check(session.encodeImage(img), "encode image (ViT + both necks)");
+    check(session.encodeImage(img), "encode image");
     if (!session.imageEncoded()) {
         std::printf("  encode failed: %s\n", session.lastError().c_str());
         return 1;
@@ -926,13 +934,46 @@ int main() {
               "empty phrase batch");
     }
     {
+        check(session.vramReport().find("neck.trk") == std::string::npos,
+              "Concept Segmentation leaves Tracker Neck VRAM unallocated");
         sam::VisualPrompt vp;
         vp.pos_points.push_back({80.0f, 60.0f});
         vp.neg_points.push_back({10.0f, 10.0f});
-        sam::Result r = session.segmentVisual(vp);
-        check(session.lastError().empty() && r.detections.size() == 1,
-              "segmentVisual (points) returns one mask");
-        check(finite_result(r), "segmentVisual results are finite");
+        const sam::Result first = session.segmentVisual(vp);
+        const bool first_ok = session.lastError().empty() && first.detections.size() == 1 &&
+                              finite_result(first);
+        check(first_ok && session.vramReport().find("neck.trk") != std::string::npos,
+              "Visual Segmentation materializes the Tracker Neck and returns one mask");
+
+        sam::Tracker tracker(session, {});
+        sam::Mask seed;
+        check(tracker.addInstance(vp, &seed) > 0 && session.lastError().empty() && first_ok &&
+                  same_mask(seed, first.detections.front().mask),
+              "Tracker seed matches Visual Segmentation on the same encoded frame");
+
+        nn::Image next = img;
+        for (uint8_t& value : next.data) value = 255 - value;
+        check(session.encodeImage(next), "encode a different frame at the same dimensions");
+        sam::ConceptPrompt cp;
+        cp.text = "a cat";
+        cp.score_threshold = 0.0f;
+        const sam::Result concepts = session.segmentConcept(cp);
+        check(session.lastError().empty() && !concepts.detections.empty() &&
+                  finite_result(concepts),
+              "Concept Segmentation returns valid detections on the second frame");
+
+        sam::Mask next_seed;
+        const int next_id = tracker.addInstance(vp, &next_seed);
+        const sam::Result second = session.segmentVisual(vp);
+        const bool second_ok = session.lastError().empty() && second.detections.size() == 1 &&
+                               finite_result(second);
+        check(next_id > 0 && second_ok && same_mask(next_seed, second.detections.front().mask),
+              "Tracker can materialize the Tracker Neck before Visual Segmentation");
+        check(first_ok && second_ok &&
+                  !first.detections.front().sam_token.empty() &&
+                  !second.detections.front().sam_token.empty() &&
+                  first.detections.front().sam_token != second.detections.front().sam_token,
+              "The second frame produces a fresh decoder token at the same prompt coordinates");
     }
     {
         sam::VisualPrompt vp;
@@ -994,6 +1035,10 @@ int main() {
               return entry.category == nn::vk::VramCategory::Weights;
           }),
           "unload releases checkpoint and repacked weights");
+    const auto unloaded_vram = session.vramReport();
+    check(!session.imageEncoded() && unloaded_vram.find("backbone") == std::string::npos &&
+              unloaded_vram.find("neck.trk") == std::string::npos,
+          "unload clears the encoded frame and releases its VRAM");
 
     // Random weights make whether "sky" matches anything noise, so what is
     // checked is the shape of the answer, not its content.

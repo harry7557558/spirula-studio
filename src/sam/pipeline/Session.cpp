@@ -69,6 +69,7 @@ Session::~Session() { unload(); }
 void Session::unload() {
     const bool was_loaded = impl_->loaded;
     impl_->loaded = false;
+    impl_->feats = {};
     impl_->device_selector.clear();
     impl_->text_cache_ids.clear();
     impl_->text_cache_next = 0;
@@ -88,7 +89,6 @@ void Session::unload() {
     };
     try {
         vk::Stream::get().sync();
-        impl_->feats = model::ImageFeatures{};
         impl_->model = SamModel{};
         for (vk::PoolSlot s : kOwned) vk::VramPool::get().releaseSlot(s);
         impl_->arena.reset();
@@ -144,6 +144,7 @@ bool Session::loadModel(const ModelParams& params) {
         return true;
     }
     try {
+        impl_->feats = {};
         impl_->model.load(params.model_path, params.img_size);
         impl_->arena.reserve(arena_reserve_for(impl_->model));
         impl_->text_cache_ids.clear();
@@ -501,6 +502,10 @@ std::vector<Result> Session::segmentConcepts(const std::vector<ConceptPrompt>& p
 // Promptable visual segmentation
 // ---------------------------------------------------------------------------
 
+void Session::Impl::ensureTrkNeck() {
+    model::ensure_trk_neck(model, arena, feats);
+}
+
 int64_t Session::Impl::buildSparsePrompt(const VisualPrompt& prompt,
                                          nn::Tensor& out_sparse) {
     const int64_t D = model.hp().sam_embed_dim;
@@ -555,6 +560,7 @@ Result Session::segmentVisual(const VisualPrompt& prompt) {
     }
     try {
         NN_SCOPED_TIMER("segmentVisual");
+        impl_->ensureTrkNeck();
         const Hparams& h = impl_->model.hp();
         const int64_t D = h.sam_embed_dim;
         const int G = impl_->model.grid();

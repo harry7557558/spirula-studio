@@ -1,15 +1,6 @@
 // ViT backbone (Meta's Perception Encoder trunk) + SimpleFPN neck.
 //
-// This is ~90% of the model's FLOPs: 32 blocks over 5184 tokens at width 1024,
-// with 4 global-attention blocks and 28 windowed ones, then two necks (one for
-// the detector, one for the tracker) that upsample to 288x288.
-//
-// Differences from the ggml original, all of them consequences of the
-// channel-last layout and the fused ops:
-//   * no permutes anywhere -- the fused qkv projection lands in exactly the
-//     layout the attention kernel indexes, and LayerNorm2d is LayerNorm;
-//   * residual adds ride along on the projection that produces them;
-//   * the neck's transposed convolutions run as GEMM + scatter.
+// Both necks upsample the ViT token grid to 4x in channel-last layout.
 
 #include "sam/Common.h"
 #include "nn/core/Error.h"
@@ -255,21 +246,10 @@ void neck_forward(const SamModel& m, vk::Arena& arena, const Tensor& vit_out, bo
         out[1] = nn::pool_tensor(slot, 1, nn::DType::F32, G * 2, G * 2, D);
         conv_tail(out[1], t1, 1, G * 2, 512);
     }
-    // scale 2: identity resolution.
-    {
-        out[2] = nn::pool_tensor(slot, 2, nn::DType::F32, G, G, D);
-        conv_tail(out[2], vit_out, 2, G, E);
-    }
-    // scale 3: 2x2 max pool then the tail. Dropped by `scalp=1` in the
-    // reference's detector, but the tracker's neck still produces it and the
-    // cost is negligible, so keep it available.
-    {
-        vk::ArenaScope s3(arena);
-        Tensor pooled = nn::arena_tensor(arena, nn::DType::F32, G / 2, G / 2, E);
-        nn::maxpool2x2(pooled, vit_out);
-        out[3] = nn::pool_tensor(slot, 3, nn::DType::F32, G / 2, G / 2, D);
-        conv_tail(out[3], pooled, 3, G / 2, E);
-    }
+    // Level 2 marks the neck ready only after all three levels are produced.
+    Tensor base = nn::pool_tensor(slot, 2, nn::DType::F32, G, G, D);
+    conv_tail(base, vit_out, 2, G, E);
+    out[2] = base;
 }
 
 }  // namespace
@@ -281,6 +261,7 @@ void neck_forward(const SamModel& m, vk::Arena& arena, const Tensor& vit_out, bo
 void encode_image(const SamModel& m, vk::Arena& arena, const Tensor& image,
                   ImageFeatures& out) {
     if (m.family() == Family::Sam2) {
+        out = {};
         encode_image_hiera(m, arena, image, out);
         return;
     }
@@ -289,6 +270,7 @@ void encode_image(const SamModel& m, vk::Arena& arena, const Tensor& image,
 
 void encode_image_vit(const SamModel& m, vk::Arena& arena, const Tensor& image,
                       ImageFeatures& out) {
+    out = {};
     NN_SCOPED_TIMER("encode_image");
     const Hparams& h = m.hp();
     const WeightStore& W = m.w();
@@ -302,7 +284,7 @@ void encode_image_vit(const SamModel& m, vk::Arena& arena, const Tensor& image,
     // Patch embedding: a stride-14 kernel-14 convolution, i.e. a patch
     // extraction followed by one GEMM against the [1024, 3*14*14] weight (which
     // is the checkpoint's memory layout unchanged).
-    Tensor x = nn::arena_tensor(arena, nn::DType::F32, N, E);
+    Tensor x = nn::pool_tensor(vk::PoolSlot::BackboneFeat, 0, nn::DType::F32, N, E);
     {
         vk::ArenaScope inner(arena);
         Tensor patches = nn::arena_tensor(arena, nn::DType::F32, N, (int64_t)P * P * 3);
@@ -332,10 +314,15 @@ void encode_image_vit(const SamModel& m, vk::Arena& arena, const Tensor& image,
         }
     }
 
-    Tensor vit_out = x.view(G, G, E);
-    if (!m.visualOnly()) neck_forward(m, arena, vit_out, /*det=*/true, out.det);
-    neck_forward(m, arena, vit_out, /*det=*/false, out.trk);
+    out.vit_out = x.view(G, G, E);
+    if (m.visualOnly()) ensure_trk_neck(m, arena, out);
+    else neck_forward(m, arena, out.vit_out, /*det=*/true, out.det);
     out.grid = G;
+}
+
+void ensure_trk_neck(const SamModel& m, vk::Arena& arena, ImageFeatures& feats) {
+    if (!feats.trk[2].valid() && feats.vit_out.valid())
+        neck_forward(m, arena, feats.vit_out, /*det=*/false, feats.trk);
 }
 
 }  // namespace model
