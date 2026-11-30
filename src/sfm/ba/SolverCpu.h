@@ -512,6 +512,18 @@ private:
         cgMaxit_ = (uint32_t)opt_.cg_max_iters;
         if (tcN_) {
             buildCoarseEntries(P_, tcK_, tcEnt_, tcKey_);
+            // A run's G is shared by every entry naming it: compute it once per
+            // build. Not in estimateMB, so the solver choices stay as they were.
+            std::vector<uint32_t> runOf(nObs_);
+            for (uint32_t p = 0; p < nPts_; p++)
+                for (uint32_t o = P_.obs_ranges[p]; o < P_.obs_ranges[p + 1]; o++) {
+                    if (o == P_.obs_ranges[p] ||
+                        frame_[P_.obs_image[o]] / tcK_ != frame_[P_.obs_image[o - 1]] / tcK_)
+                        tcRun_.push_back(o);
+                    runOf[o] = (uint32_t)tcRun_.size() - 1;
+                }
+            for (uint32_t& o : tcEnt_) o = runOf[o];
+            tcG_.assign(21 * tcRun_.size(), 0.0);
             const uint32_t nc = tcN_ / 7;
             std::vector<uint64_t> w(nc + 1, 0);
             for (uint32_t c = 0; c < nc; c++)
@@ -615,9 +627,9 @@ private:
                     cgM_.capacity() + cgGIntr_.capacity() + cgSpIntr_.capacity() +
                     cgGrp_.capacity() + camRowOff_.capacity()) *
                    8;
-        b += tcA_.bytes() + (tcP_.capacity() + tcY_.capacity()) * 8 +
-             (tcEnt_.capacity() + tcKey_.capacity() + Jc32_.capacity() + Jp32_.capacity() +
-              camPoint_.capacity()) * 4;
+        b += tcA_.bytes() + (tcP_.capacity() + tcY_.capacity() + tcG_.capacity()) * 8 +
+             (tcEnt_.capacity() + tcKey_.capacity() + tcRun_.capacity() + Jc32_.capacity() +
+              Jp32_.capacity() + camPoint_.capacity()) * 4;
         if (camRows_ || camRows32_)
             b += camRowOff_.back() * (camRows_ ? sizeof(double) : sizeof(float));
         b += S_.bytes() + (P_.cam_obs.capacity() + P_.cam_obs_ranges.capacity() +
@@ -1422,6 +1434,16 @@ private:
         coarseBasis();
         prof_.cbasis += lapSince(tb);
         tcA_.zero(*pool_, nthreads_);
+        const uint32_t nr = (uint32_t)tcRun_.size();
+        const int ntr = taskCount(nr, 4096, nthreads_);
+        pool_->run(ntr, nthreads_, [&](int t, int) {
+            int64_t lo, hi;
+            taskRange(nr, ntr, t, lo, hi);
+            for (int64_t r = lo; r < hi; r++) {
+                const uint32_t o = tcRun_[r];
+                coarseRunG(o, P_.obs_ranges[P_.obs_point[o] + 1], &tcG_[21 * (size_t)r]);
+            }
+        });
         const int nt = (int)tcSplit_.size() - 1;
         pool_->run(nt, nthreads_, [&](int task, int) {
             for (uint32_t c = tcSplit_[task]; c < tcSplit_[task + 1]; c++) {
@@ -1446,19 +1468,18 @@ private:
                         }
                     }
                 }
-                double G[21], GW[21];
+                double GW[21];
                 for (uint32_t cv = 0; cv <= c; cv++) {
                     const uint64_t key = (uint64_t)c * (c + 1) / 2 + cv;
                     for (uint32_t e = tcKey_[key]; e < tcKey_[key + 1]; e++) {
-                        const uint32_t ou = tcEnt_[2 * (size_t)e], ov = tcEnt_[2 * (size_t)e + 1];
-                        const uint32_t p = P_.obs_point[ou], end = P_.obs_ranges[p + 1];
-                        const double* W = &W_[9 * (size_t)p];
-                        coarseRunG(ou, end, G);
+                        const uint32_t ru = tcEnt_[2 * (size_t)e], rv = tcEnt_[2 * (size_t)e + 1];
+                        const double* W = &W_[9 * (size_t)P_.obs_point[tcRun_[ru]]];
+                        const double* G = &tcG_[21 * (size_t)ru];
                         for (int i = 0; i < 7; i++)
                             for (int j = 0; j < 3; j++)
                                 GW[3 * i + j] = G[3 * i] * W[j] + G[3 * i + 1] * W[3 + j] +
                                                 G[3 * i + 2] * W[6 + j];
-                        if (ov != ou) coarseRunG(ov, end, G);
+                        G = &tcG_[21 * (size_t)rv];
                         for (uint32_t i = 0; i < 7; i++) {
                             double* row = tcA_.row(7 * c + i) + 7 * cv;
                             for (uint32_t j = 0; j < 7 && 7 * cv + j <= 7 * c + i; j++) {
@@ -1787,11 +1808,12 @@ private:
     std::vector<double> sbuf_, sgbuf_, part_;
     std::vector<double> cgR_, cgZ_, cgP_, cgSp_, cgV_, cgB_, cgM_, cgGIntr_, cgSpIntr_, cgGrp_;
     // Coarse correction: frames per cluster, dimension (0: off), the run-pair
-    // entries by cluster pair, block rows per task, and each frame's first image.
+    // entries by cluster pair (as run indices), block rows per task, each
+    // frame's first image, each run's first observation and its G.
     uint32_t tcK_ = 0, tcN_ = 0;
     uint64_t tcEntries_ = 0;
-    std::vector<uint32_t> tcEnt_, tcKey_, tcSplit_, frameImg_;
-    std::vector<double> tcP_, tcY_, tcDiag_;
+    std::vector<uint32_t> tcEnt_, tcKey_, tcSplit_, frameImg_, tcRun_;
+    std::vector<double> tcP_, tcY_, tcDiag_, tcG_;
     DenseSpd tcA_;
     bool tcUse_ = false, tcBuild_ = false, tcHave_ = false, tcOff_ = false;
     int tcAge_ = 0;
