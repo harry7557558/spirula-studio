@@ -398,10 +398,14 @@ void EditSession::draw_panel() {
             constexpr int kPerRow = 3;
             const float w = (full - st.ItemSpacing.x * (kPerRow - 1)) / kPerRow;
             int col = 0;
+            static const Icon kToolIcons[kNumSelectTools] = {
+                Icon::Pointer, Icon::Region, Icon::Ellipse, Icon::Lasso,
+                Icon::Polygon, Icon::Brush,  Icon::Partition};
             for (int i = 0; i < kNumSelectTools; i++) {
                 if (col) ImGui::SameLine();
                 const ToolRow& row = tool_table()[i];
-                if (key_button(tool_label(row.id), w, row.key, _tool.id() == row.id)) {
+                if (ui::ToolTile(tool_label(row.id), kToolIcons[i], w, row.key,
+                                 _tool.id() == row.id)) {
                     _tool.set_id(row.id);
                     _pick = Pick::None;
                 }

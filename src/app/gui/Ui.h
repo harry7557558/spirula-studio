@@ -107,6 +107,17 @@ inline const char* label(const char* text, const char* id) {
 
 inline const char* label(const Msg& m) { return label(m.get(), m.id); }
 
+// `s` cut at the end with "..." to fit `w` pixels, on a UTF-8 boundary.
+inline std::string elide_end(const char* s, float w) {
+    std::string out(s);
+    if (ImGui::CalcTextSize(s).x <= w) return out;
+    while (!out.empty()) {
+        do out.pop_back(); while (!out.empty() && (out.back() & 0xC0) == 0x80);
+        if (ImGui::CalcTextSize((out + "...").c_str()).x <= w) break;
+    }
+    return out + "...";
+}
+
 inline const char* label(const std::string& text, const Msg& m) {
     return label(text.c_str(), m.id);
 }
@@ -956,6 +967,34 @@ inline void KeyCapRaw(const char* s) {
     ImGui::Dummy(sz);
     DrawKeyCap(ImGui::GetWindowDrawList(), p, s);
 }
+// A tool: its icon over its name, its key in the corner, lit while in hand.
+inline bool ToolTile(const Msg& m, ::gui::Icon icon, float w, const char* key, bool on) {
+    using namespace ::gui;
+    const float h = std::round(ImGui::GetFrameHeight() * 2.0f);
+    ImGui::PushStyleColor(ImGuiCol_Button, on ? kAccentSoft : kFieldBg);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? kAccentSoft : kRaisedBg);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, on ? kAccentSoft : kRaisedHovered);
+    const bool hit = ImGui::Button(detail::label("", m.id), ImVec2(w, h));
+    ImGui::PopStyleColor(3);
+    const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (on) dl->AddRect(lo, hi, ImGui::GetColorU32(kAccentText), ImGui::GetStyle().FrameRounding, 0, px(1.5f));
+    const float is = std::round(h * 0.38f), fs = std::round(ImGui::GetFontSize() * 0.86f);
+    const float cx = 0.5f * (lo.x + hi.x);
+    const float top = lo.y + 0.5f * (h - is - px(3.0f) - fs);
+    draw_icon(dl, icon, ImVec2(cx - 0.5f * is, top), is,
+              ImGui::GetColorU32(on ? kAccentText : kTextSecondary));
+    const std::string name = detail::elide_end(m.get(), w - px(6.0f));
+    const float tw = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0.0f, name.c_str()).x;
+    dl->AddText(ImGui::GetFont(), fs, ImVec2(cx - 0.5f * tw, top + is + px(3.0f)),
+                ImGui::GetColorU32(on ? kText : kTextSecondary), name.c_str());
+    if (key && *key) {
+        const float kw = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, 0.0f, key).x;
+        dl->AddText(ImGui::GetFont(), fs, ImVec2(hi.x - kw - px(5.0f), lo.y + px(3.0f)),
+                    ImGui::GetColorU32(kTextHint), key);
+    }
+    return hit;
+}
 inline bool KeyButton(const Msg& m, float w, const char* key, bool on = false) {
     if (on) {
         const ImVec4 c = ImGui::GetStyle().Colors[ImGuiCol_ButtonActive];
@@ -1226,16 +1265,6 @@ inline bool BeginPopupModalRaw(const char* title, bool* open = nullptr,
 
 namespace detail {
 
-// `s` cut at the end with "..." to fit `w` pixels, on a UTF-8 boundary.
-inline std::string elide_end(const char* s, float w) {
-    std::string out(s);
-    if (ImGui::CalcTextSize(s).x <= w) return out;
-    while (!out.empty()) {
-        do out.pop_back(); while (!out.empty() && (out.back() & 0xC0) == 0x80);
-        if (ImGui::CalcTextSize((out + "...").c_str()).x <= w) break;
-    }
-    return out + "...";
-}
 
 // Every dropdown's box: ImGui's frame with a thin outline and a chevron in
 // place of its square arrow button, the choice cut short of the chevron.
