@@ -573,7 +573,8 @@ void GuiApp::frame() {
                 auto open = [this] { request_screen(Screen::Train); };
                 if (ph == TrainRunner::Phase::Done)
                     _toasts.push(Toasts::Kind::Done, msg::training_complete.get(),
-                                 fs::absolute(s->out_dir, ec).u8string(), open);
+                                 fs::absolute(s->out_dir, ec).u8string(), open,
+                                 fs::absolute(s->out_dir, ec).u8string());
                 else
                     _toasts.push(Toasts::Kind::Error,
                                  i18n::format(msg::training_failed_note, {_runner.error()}), {}, open);

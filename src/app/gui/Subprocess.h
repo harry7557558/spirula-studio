@@ -120,4 +120,7 @@ std::vector<std::string> command_argv(const std::string& command,
 // waits for the browser to exit.
 bool open_url(const std::string& url);
 
+// open_url on the folder `path` names, or the one it is in when it is a file.
+bool show_in_folder(const std::string& path);
+
 }  // namespace gui

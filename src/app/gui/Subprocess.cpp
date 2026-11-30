@@ -1434,6 +1434,12 @@ bool open_url(const std::string& url) {
 
 #endif
 
+bool show_in_folder(const std::string& path) {
+    std::error_code ec;
+    const fs::path p = fs::u8path(path);
+    return open_url((fs::is_directory(p, ec) ? p : p.parent_path()).u8string());
+}
+
 ProcessPipe::ProcessPipe() : _impl(new Impl) {}
 ProcessReader::ProcessReader() : _impl(new Impl) {}
 ProcessDuplex::ProcessDuplex() : _impl(new Impl) {}

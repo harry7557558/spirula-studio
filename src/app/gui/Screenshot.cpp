@@ -7,6 +7,7 @@
 #include "checkpoint/Resume.h"
 #include "app/gui/CompareView.h"
 #include "app/gui/GuiApp.h"
+#include "app/gui/Subprocess.h"
 #include "app/gui/Ui.h"
 #include "app/gui/ViewportPanel.h"
 #include "backend/api/BackendRuntime.h"
@@ -478,10 +479,16 @@ void GuiApp::poll_screenshot_jobs() {
         try {
             const std::string path = f.get();
             log(ui::format(msg::screenshot_saved, {path}));
-            _toasts.push(Toasts::Kind::Done, ui::format(msg::screenshot_saved, {fs::u8path(path).filename().u8string()}), path);
+            _toasts.push(Toasts::Kind::Done,
+                         ui::format(msg::screenshot_saved, {fs::u8path(path).filename().u8string()}),
+                         path, [path] { show_in_folder(path); }, path);
         } catch (const std::exception& e) {
             log(ui::format(msg::screenshot_failed, {std::string(e.what())}));
-            _toasts.push(Toasts::Kind::Error, ui::format(msg::screenshot_failed, {std::string(e.what())}));
+            _toasts.push(Toasts::Kind::Error, ui::format(msg::screenshot_failed, {std::string(e.what())}),
+                         {}, [this] {
+                             _show_log = true;
+                             _layout_dirty = true;
+                         });
         }
         _shot_jobs.erase(_shot_jobs.begin() + (long)i);
     }

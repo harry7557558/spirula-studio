@@ -37,7 +37,8 @@ std::string clock_now() {
 
 }  // namespace
 
-void Toasts::push(Kind kind, std::string title, std::string detail, std::function<void()> open) {
+void Toasts::push(Kind kind, std::string title, std::string detail, std::function<void()> open,
+                  std::string path) {
     Note n;
     n.id = _next++;
     n.kind = kind;
@@ -45,6 +46,7 @@ void Toasts::push(Kind kind, std::string title, std::string detail, std::functio
     n.detail = std::move(detail);
     n.when = clock_now();
     n.open = std::move(open);
+    n.path = std::move(path);
     n.until = ImGui::GetTime() + (kind == Kind::Error ? kErrorSeconds : kShowSeconds);
     _history.push_front(n);
     if (_history.size() > kHistory) _history.pop_back();

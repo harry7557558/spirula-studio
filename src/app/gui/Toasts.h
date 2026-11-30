@@ -21,13 +21,14 @@ public:
         std::string title, detail;
         std::string when;               // "14:32"
         std::function<void()> open;     // where a click on it goes; may be empty
+        std::string path;               // what it made, to show in its folder; may be empty
         double until = 0.0;             // ImGui time it starts to leave
         float slide = 1.0f, alpha = 0.0f, height = 0.0f;
         bool leaving = false;
     };
 
     void push(Kind kind, std::string title, std::string detail = {},
-              std::function<void()> open = {});
+              std::function<void()> open = {}, std::string path = {});
     // The live ones, stacked upward from `corner`, the bottom right.
     void draw(ImVec2 corner);
 

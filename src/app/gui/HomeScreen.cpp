@@ -509,11 +509,7 @@ void GuiApp::draw_recent_menu(const RecentItem& it, int tab_kind) {
         go_to(Screen::Mesh);
     }
     ImGui::Separator();
-    if (ui::MenuItem(msg::home_recent_show)) {
-        std::error_code ec;
-        const fs::path p = fs::u8path(it.path);
-        open_url((fs::is_directory(p, ec) ? p : p.parent_path()).u8string());
-    }
+    if (ui::MenuItem(msg::home_recent_show)) show_in_folder(it.path);
     if (ui::MenuItem(msg::home_recent_copy)) ImGui::SetClipboardText(it.path.c_str());
     ImGui::Separator();
     if (ui::MenuItem(msg::home_recent_remove)) {
