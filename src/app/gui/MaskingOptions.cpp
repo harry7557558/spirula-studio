@@ -526,39 +526,59 @@ void GuiApp::draw_masking_options(const MaskingPanel& p) {
         ui::help_on_hover_raw(backends().masking_reason.c_str());
     }
 
-    // A sibling, not a child: the stencil is geometry, so it works with no
-    // model downloaded and on a build with no segmentation in it at all.
-    if (ui::Checkbox(dmsg::mask_border_enable, p.border) && *p.border && p.fit_lens_border) {
-        // Ticking it has to do something on its own. The fisheye border is
-        // what it is for, so an input with nothing drawn on it yet gets the
-        // fit, unless it is a GoPro's sphere, whose views have no border.
-        for (PrepInput& in : inputs)
-            if (in.stencil.empty() && !in.pano360.valid() && !is_pano360_path(in.path))
-                in.stencil.detect_border = true;
-    }
-    ui::help_on_hover(dmsg::mask_border_enable_help);
-    if (*p.border) {
-        ImGui::Indent();
-        draw_stencil_rows(p);
-        ImGui::Unindent();
-    }
-
-    // Asked wherever the dataset ends up with masks at all, including ones
-    // that arrived with the photographs: what it decides is the reconstruction,
-    // not whether they are written.
-    if (p.features && (*p.enable || *p.border || with_masks > 0)) {
-        ui::Checkbox(dmsg::mask_for_features, p.features);
-        ui::help_on_hover(dmsg::mask_for_features_help);
-    }
-    if (!*p.enable && !*p.border) return;
-
-    ImGui::Indent();
-
-    const ModelEntry* entry = find_model(_model_id);
-
-    if (*p.enable) {
+    // "Try the mask" and the input it opens: under the moving-objects
+    // settings when they are on, else under the fixed areas'.
+    const auto try_row = [&] {
+        // A scan whose photographs join the inputs is one more to try it on.
+        const StencilTable tried = stencil_table();
+        int tried_scan = -1;
+        for (size_t k = 0; k < tried.scans.size(); k++)
+            if ((int)tried.scans[k] == _mask_try_scan) tried_scan = (int)k;
+        const bool mask_preview_busy = native_work_busy();
+        const bool mask_preview_blocked =
+            mask_preview_busy || (tried_scan >= 0 ? _workspace.empty() : !p.preview_ready);
+        ImGui::BeginDisabled(mask_preview_blocked);
+        if (ui::Button(dmsg::mask_try)) {
+            if (tried_scan >= 0) open_scan_mask_preview((size_t)_mask_try_scan);
+            else p.open_preview();
+        }
+        ImGui::EndDisabled();
+        ui::help_on_hover_disabled(
+            mask_preview_busy ? dmsg::step_locked
+            : tried_scan >= 0 && _workspace.empty() ? dmsg::pick_input_first
+            : tried_scan < 0 && !p.preview_ready && p.preview_wait ? *p.preview_wait
+                                                                   : dmsg::mask_try_help);
+        // Which input it opens, and so which input a NEW click prompts; the ones
+        // already made stay with their own (MaskClick::source).
+        if (tried.names.size() > 1) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(px(kFieldW));
+            std::vector<const char*> names;
+            for (const std::string& n : tried.names) names.push_back(n.c_str());
+            const int shown = tried_scan >= 0 ? (int)(tried.inputs + (size_t)tried_scan)
+                                              : *p.preview_input;
+            int pick = shown;
+            if (ui::ComboRaw(ui::detail::label(dmsg::mask_on_input), &pick,
+                             names.data(), (int)names.size()) &&
+                pick != shown) {
+                // An open panel is showing the old input's frames and editing its
+                // stencil; point both at the new one.
+                if ((size_t)pick < tried.inputs) {
+                    _mask_try_scan = -1;
+                    *p.preview_input = pick;
+                    if (_segment.is_open()) p.open_preview();
+                } else {
+                    _mask_try_scan = (int)tried.scans[(size_t)pick - tried.inputs];
+                    if (_segment.is_open()) open_scan_mask_preview((size_t)_mask_try_scan);
+                }
+            }
+            ui::help_on_hover(dmsg::mask_on_input_help);
+        }
+    };
+    // Each switch's settings directly under it, not under the next switch.
+    const auto moving = [&] {
         draw_dataset_model_picker();
-        entry = find_model(_model_id);
+        const ModelEntry* entry = find_model(_model_id);
         const bool is_subject = entry && entry->kind == MaskModelKind::Subject;
         if (is_subject) {
             ImGui::PushTextWrapPos(px(560.0f));
@@ -585,187 +605,166 @@ void GuiApp::draw_masking_options(const MaskingPanel& p) {
                 ui::TextColoredWrapped(kWarn, dmsg::mask_inputs_need_clicks,
                                        {unprompted});
         }
-    }
 
-    // A scan whose photographs join the inputs is one more to try it on.
-    const StencilTable tried = stencil_table();
-    int tried_scan = -1;
-    for (size_t k = 0; k < tried.scans.size(); k++)
-        if ((int)tried.scans[k] == _mask_try_scan) tried_scan = (int)k;
-    const bool mask_preview_busy = native_work_busy();
-    const bool mask_preview_blocked =
-        mask_preview_busy || (tried_scan >= 0 ? _workspace.empty() : !p.preview_ready);
-    ImGui::BeginDisabled(mask_preview_blocked);
-    if (ui::Button(dmsg::mask_try)) {
-        if (tried_scan >= 0) open_scan_mask_preview((size_t)_mask_try_scan);
-        else p.open_preview();
-    }
-    ImGui::EndDisabled();
-    ui::help_on_hover_disabled(
-        mask_preview_busy ? dmsg::step_locked
-        : tried_scan >= 0 && _workspace.empty() ? dmsg::pick_input_first
-        : tried_scan < 0 && !p.preview_ready && p.preview_wait ? *p.preview_wait
-                                                               : dmsg::mask_try_help);
-    // Which input it opens, and so which input a NEW click prompts; the ones
-    // already made stay with their own (MaskClick::source).
-    if (tried.names.size() > 1) {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(px(kFieldW));
-        std::vector<const char*> names;
-        for (const std::string& n : tried.names) names.push_back(n.c_str());
-        const int shown = tried_scan >= 0 ? (int)(tried.inputs + (size_t)tried_scan)
-                                          : *p.preview_input;
-        int pick = shown;
-        if (ui::ComboRaw(ui::detail::label(dmsg::mask_on_input), &pick,
-                         names.data(), (int)names.size()) &&
-            pick != shown) {
-            // An open panel is showing the old input's frames and editing its
-            // stencil; point both at the new one.
-            if ((size_t)pick < tried.inputs) {
-                _mask_try_scan = -1;
-                *p.preview_input = pick;
-                if (_segment.is_open()) p.open_preview();
-            } else {
-                _mask_try_scan = (int)tried.scans[(size_t)pick - tried.inputs];
-                if (_segment.is_open()) open_scan_mask_preview((size_t)_mask_try_scan);
-            }
+        try_row();
+
+        // Polarity above the two prompts, which are labelled by it -- the same
+        // box means "take this out" or "this is the subject" depending on the
+        // radio. Same order and same wording as the preview panel.
+        const MaskModelFiles picked = selected_mask_model();
+        const MaskModelKind kind = picked.kind;
+        const bool subject = kind == MaskModelKind::Subject;
+        int polarity = _mask.keep_subject ? 1 : 0;
+        if (subject) {
+            // No prompt to label: the choice is about the one thing it finds.
+            if (ui::RadioButton(dmsg::mask_subject_keep, polarity == 1)) polarity = 1;
+            ImGui::SameLine();
+            if (ui::RadioButton(dmsg::mask_subject_remove, polarity == 0)) polarity = 0;
+            _mask.keep_subject = polarity == 1;
+            ui::help_on_hover(dmsg::mask_subject_polarity_help);
+        } else {
+            if (ui::RadioButton(dmsg::mask_remove_named, polarity == 0)) polarity = 0;
+            ImGui::SameLine();
+            if (ui::RadioButton(dmsg::mask_keep_named, polarity == 1)) polarity = 1;
+            _mask.keep_subject = polarity == 1;
+            ui::help_on_hover(dmsg::mask_polarity_help);
         }
-        ui::help_on_hover(dmsg::mask_on_input_help);
-    }
+        const bool keep_subject = _mask.keep_subject;
+        if (subject) {
+            if (ui::CollapsingHeader(dmsg::mask_advanced)) {
+                ImGui::SetNextItemWidth(px(kFieldW));
+                if (ui::InputInt(dmsg::mask_max_size, &_mask.max_image_size))
+                    _mask.max_image_size = std::max(0, _mask.max_image_size);
+                ui::help_on_hover(dmsg::mask_max_size_help);
+                draw_margin_slider(_mask.dilate_ratio, _mask.shrink_ratio, keep_subject,
+                                   px(220.0f), /*inline_label=*/true);
+            }
+            return;
+        }
+        const bool grounded = kind == MaskModelKind::Grounded;
+        // Clicks only: no boxes to type into, and no scores to threshold.
+        const bool text = picked.text;
 
-    if (!*p.enable) {
-        ImGui::Unindent();
-        return;
-    }
+        // English, whatever the interface language is -- see MaskPrompt.h. The
+        // placeholder examples are English for the same reason.
+        if (text) {
+            ImGui::SetNextItemWidth(px(kTextFieldW));
+            ui::InputTextEnglish(
+                keep_subject ? dmsg::mask_what_to_keep : dmsg::mask_what_to_remove,
+                keep_subject ? "the statue; its pedestal" : "tourist; pedestrian; child; person; car; shadow of a person",
+                &_mask.prompt);
+            ui::help_on_hover(keep_subject ? dmsg::mask_prompt_help_keep
+                                           : dmsg::mask_prompt_help_remove);
+            ImGui::SetNextItemWidth(px(kTextFieldW));
+            ui::InputTextEnglish(
+                keep_subject ? dmsg::mask_but_remove : dmsg::mask_but_keep,
+                keep_subject ? "the hand holding it" : "person in a painting",
+                &_mask.negative_prompt);
+            ui::help_on_hover(keep_subject ? dmsg::mask_negative_help_keep
+                                           : dmsg::mask_negative_help_remove);
 
-    // Polarity above the two prompts, which are labelled by it -- the same
-    // box means "take this out" or "this is the subject" depending on the
-    // radio. Same order and same wording as the preview panel.
-    const MaskModelFiles picked = selected_mask_model();
-    const MaskModelKind kind = picked.kind;
-    const bool subject = kind == MaskModelKind::Subject;
-    int polarity = _mask.keep_subject ? 1 : 0;
-    if (subject) {
-        // No prompt to label: the choice is about the one thing it finds.
-        if (ui::RadioButton(dmsg::mask_subject_keep, polarity == 1)) polarity = 1;
-        ImGui::SameLine();
-        if (ui::RadioButton(dmsg::mask_subject_remove, polarity == 0)) polarity = 0;
-        _mask.keep_subject = polarity == 1;
-        ui::help_on_hover(dmsg::mask_subject_polarity_help);
-    } else {
-        if (ui::RadioButton(dmsg::mask_remove_named, polarity == 0)) polarity = 0;
-        ImGui::SameLine();
-        if (ui::RadioButton(dmsg::mask_keep_named, polarity == 1)) polarity = 1;
-        _mask.keep_subject = polarity == 1;
-        ui::help_on_hover(dmsg::mask_polarity_help);
-    }
-    const bool keep_subject = _mask.keep_subject;
-    if (subject) {
+            // Only worth saying when the interface is not already English: for an
+            // English user the box being English is not news.
+            if (i18n::current() != i18n::Lang::en) {
+                ImGui::PushTextWrapPos(px(560.0f));
+                ui::TextDisabled(dmsg::mask_english_only);
+                ImGui::PopTextWrapPos();
+            }
+            draw_subject_palette(_mask.prompt, _mask.negative_prompt, keep_subject);
+        }
+
         if (ui::CollapsingHeader(dmsg::mask_advanced)) {
+            if (text) {
+                ImGui::SetNextItemWidth(px(kTextFieldW));
+                ui::InputTextEnglish(dmsg::mask_features_only, "sky; cloud",
+                                     &_mask.feature_prompt);
+                ui::help_on_hover(dmsg::mask_features_only_help);
+            }
+            // The preview reads these off the same fields. Grounding DINO scores
+            // on its own scale, so the slider is its threshold there, and it keeps
+            // every box, so there is no NMS to set.
+            if (text) {
+                ImGui::SetNextItemWidth(px(kFieldW));
+                ui::SliderFloat(dmsg::mask_threshold,
+                                grounded ? &_mask.box_threshold : &_mask.threshold, 0.05f, 0.95f,
+                                "%.2f");
+                ui::help_on_hover(dmsg::mask_threshold_help);
+            }
+            if (text && !grounded) {
+                ImGui::SetNextItemWidth(px(kFieldW));
+                ui::SliderFloat(dmsg::mask_nms, &_mask.nms, 0.05f, 0.95f, "%.2f");
+                ui::help_on_hover(dmsg::mask_nms_help);
+            }
             ImGui::SetNextItemWidth(px(kFieldW));
             if (ui::InputInt(dmsg::mask_max_size, &_mask.max_image_size))
                 _mask.max_image_size = std::max(0, _mask.max_image_size);
             ui::help_on_hover(dmsg::mask_max_size_help);
-            draw_margin_slider(_mask.dilate_ratio, _mask.shrink_ratio, keep_subject,
-                               px(220.0f), /*inline_label=*/true);
-        }
-        ImGui::Unindent();
-        return;
-    }
-    const bool grounded = kind == MaskModelKind::Grounded;
-    // Clicks only: no boxes to type into, and no scores to threshold.
-    const bool text = picked.text;
+            draw_margin_slider(_mask.dilate_ratio, _mask.shrink_ratio, keep_subject, px(220.0f),
+                               /*inline_label=*/true);
 
-    // English, whatever the interface language is -- see MaskPrompt.h. The
-    // placeholder examples are English for the same reason.
-    if (text) {
-        ImGui::SetNextItemWidth(px(kTextFieldW));
-        ui::InputTextEnglish(
-            keep_subject ? dmsg::mask_what_to_keep : dmsg::mask_what_to_remove,
-            keep_subject ? "the statue; its pedestal" : "tourist; pedestrian; child; person; car; shadow of a person",
-            &_mask.prompt);
-        ui::help_on_hover(keep_subject ? dmsg::mask_prompt_help_keep
-                                       : dmsg::mask_prompt_help_remove);
-        ImGui::SetNextItemWidth(px(kTextFieldW));
-        ui::InputTextEnglish(
-            keep_subject ? dmsg::mask_but_remove : dmsg::mask_but_keep,
-            keep_subject ? "the hand holding it" : "person in a painting",
-            &_mask.negative_prompt);
-        ui::help_on_hover(keep_subject ? dmsg::mask_negative_help_keep
-                                       : dmsg::mask_negative_help_remove);
+            // The rest is the memory bank, which photos never get.
+            bool any_video = false;
+            for (const PrepInput& s : inputs) any_video = any_video || s.is_video;
+            if (any_video) {
+                // A clicked object means nothing on any frame but its own without
+                // the bank, so it forces the option on and the box shows what will
+                // run.
+                const bool forced = !_mask.clicks.empty();
+                bool memory = _mask_memory || forced;
+                ImGui::BeginDisabled(forced);
+                if (ui::Checkbox(dmsg::mask_memory, &memory)) _mask_memory = memory;
+                ImGui::EndDisabled();
+                ui::help_on_hover_disabled(dmsg::mask_memory_help);
 
-        // Only worth saying when the interface is not already English: for an
-        // English user the box being English is not news.
-        if (i18n::current() != i18n::Lang::en) {
-            ImGui::PushTextWrapPos(px(560.0f));
-            ui::TextDisabled(dmsg::mask_english_only);
-            ImGui::PopTextWrapPos();
-        }
-        draw_subject_palette(_mask.prompt, _mask.negative_prompt, keep_subject);
-    }
-
-    if (ui::CollapsingHeader(dmsg::mask_advanced)) {
-        if (text) {
-            ImGui::SetNextItemWidth(px(kTextFieldW));
-            ui::InputTextEnglish(dmsg::mask_features_only, "sky; cloud",
-                                 &_mask.feature_prompt);
-            ui::help_on_hover(dmsg::mask_features_only_help);
-        }
-        // The preview reads these off the same fields. Grounding DINO scores
-        // on its own scale, so the slider is its threshold there, and it keeps
-        // every box, so there is no NMS to set.
-        if (text) {
-            ImGui::SetNextItemWidth(px(kFieldW));
-            ui::SliderFloat(dmsg::mask_threshold,
-                            grounded ? &_mask.box_threshold : &_mask.threshold, 0.05f, 0.95f,
-                            "%.2f");
-            ui::help_on_hover(dmsg::mask_threshold_help);
-        }
-        if (text && !grounded) {
-            ImGui::SetNextItemWidth(px(kFieldW));
-            ui::SliderFloat(dmsg::mask_nms, &_mask.nms, 0.05f, 0.95f, "%.2f");
-            ui::help_on_hover(dmsg::mask_nms_help);
-        }
-        ImGui::SetNextItemWidth(px(kFieldW));
-        if (ui::InputInt(dmsg::mask_max_size, &_mask.max_image_size))
-            _mask.max_image_size = std::max(0, _mask.max_image_size);
-        ui::help_on_hover(dmsg::mask_max_size_help);
-        draw_margin_slider(_mask.dilate_ratio, _mask.shrink_ratio, keep_subject, px(220.0f),
-                           /*inline_label=*/true);
-
-        // The rest is the memory bank, which photos never get.
-        bool any_video = false;
-        for (const PrepInput& s : inputs) any_video = any_video || s.is_video;
-        if (any_video) {
-            // A clicked object means nothing on any frame but its own without
-            // the bank, so it forces the option on and the box shows what will
-            // run.
-            const bool forced = !_mask.clicks.empty();
-            bool memory = _mask_memory || forced;
-            ImGui::BeginDisabled(forced);
-            if (ui::Checkbox(dmsg::mask_memory, &memory)) _mask_memory = memory;
-            ImGui::EndDisabled();
-            ui::help_on_hover_disabled(dmsg::mask_memory_help);
-
-            ImGui::Indent();
-            ImGui::BeginDisabled(!memory);
-            // Grounding DINO searches every frame; only clicks are tracked.
-            if (!grounded) {
+                ImGui::Indent();
+                ImGui::BeginDisabled(!memory);
+                // Grounding DINO searches every frame; only clicks are tracked.
+                if (!grounded) {
+                    ImGui::SetNextItemWidth(px(200.0f));
+                    if (ui::InputInt(dmsg::mask_detect_every, &_mask_detect_every))
+                        _mask_detect_every = std::clamp(_mask_detect_every, 1, 1000);
+                    ui::help_on_hover_disabled(dmsg::mask_detect_every_help);
+                }
                 ImGui::SetNextItemWidth(px(200.0f));
-                if (ui::InputInt(dmsg::mask_detect_every, &_mask_detect_every))
-                    _mask_detect_every = std::clamp(_mask_detect_every, 1, 1000);
-                ui::help_on_hover_disabled(dmsg::mask_detect_every_help);
+                if (ui::InputInt(dmsg::mask_memory_frames, &_mask_memory_frames))
+                    _mask_memory_frames = std::clamp(_mask_memory_frames, 0, 7);
+                ui::help_on_hover_disabled(dmsg::mask_memory_frames_help);
+                ImGui::EndDisabled();
+                ImGui::Unindent();
             }
-            ImGui::SetNextItemWidth(px(200.0f));
-            if (ui::InputInt(dmsg::mask_memory_frames, &_mask_memory_frames))
-                _mask_memory_frames = std::clamp(_mask_memory_frames, 0, 7);
-            ui::help_on_hover_disabled(dmsg::mask_memory_frames_help);
-            ImGui::EndDisabled();
-            ImGui::Unindent();
         }
+    };
+    if (*p.enable) {
+        ImGui::Indent();
+        moving();
+        ImGui::Unindent();
     }
 
-    ImGui::Unindent();
+    // A sibling, not a child: the stencil is geometry, so it works with no
+    // model downloaded and on a build with no segmentation in it at all.
+    if (ui::Checkbox(dmsg::mask_border_enable, p.border) && *p.border && p.fit_lens_border) {
+        // Ticking it has to do something on its own. The fisheye border is
+        // what it is for, so an input with nothing drawn on it yet gets the
+        // fit, unless it is a GoPro's sphere, whose views have no border.
+        for (PrepInput& in : inputs)
+            if (in.stencil.empty() && !in.pano360.valid() && !is_pano360_path(in.path))
+                in.stencil.detect_border = true;
+    }
+    ui::help_on_hover(dmsg::mask_border_enable_help);
+    if (*p.border) {
+        ImGui::Indent();
+        draw_stencil_rows(p);
+        if (!*p.enable) try_row();
+        ImGui::Unindent();
+    }
+
+    // Asked wherever the dataset ends up with masks at all, including ones
+    // that arrived with the photographs: what it decides is the reconstruction,
+    // not whether they are written.
+    if (p.features && (*p.enable || *p.border || with_masks > 0)) {
+        ui::Checkbox(dmsg::mask_for_features, p.features);
+        ui::help_on_hover(dmsg::mask_for_features_help);
+    }
 }
 
 }  // namespace gui

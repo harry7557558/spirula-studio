@@ -233,6 +233,17 @@ void GuiApp::draw_dataset_basics() {
         ImGui::EndDisabled();
         if (_sfm_job.prep.track_camera) ui::help_on_hover_disabled(dmsg::adaptive_off_tracked);
         else ui::help_on_hover(dmsg::adaptive_fps_help);
+        // Each switch's settings directly under it, not under the next switch.
+        if (_sfm_job.prep.adaptive_fps && !_sfm_job.prep.track_camera) {
+            ImGui::Indent();
+            if (all_videos_every_frame(_sources, _sfm_job.prep.video_fps))
+                ui::TextColoredWrapped(kWarn, dmsg::adaptive_fps_every_frame);
+            ImGui::SetNextItemWidth(px(kFieldW));
+            ui::SliderFloat(dmsg::adaptive_range, &_sfm_job.prep.adaptive_range,
+                            1.0f, 16.0f, "%.1f");
+            ui::help_on_hover(dmsg::adaptive_range_help);
+            ImGui::Unindent();
+        }
         ui::Checkbox(dmsg::track_camera, &_sfm_job.prep.track_camera);
         ui::help_on_hover(dmsg::track_camera_help);
         if (_sfm_job.prep.track_camera) {
@@ -242,17 +253,6 @@ void GuiApp::draw_dataset_basics() {
                             "%.2f");
             ui::help_on_hover(dmsg::track_overlap_help);
             if (_sfm_job.prep.skip_blurry) ui::TextDisabledWrapped(dmsg::track_blur_note);
-            ImGui::Unindent();
-        }
-        if (_sfm_job.prep.adaptive_fps && !_sfm_job.prep.track_camera &&
-            all_videos_every_frame(_sources, _sfm_job.prep.video_fps))
-            ui::TextColoredWrapped(kWarn, dmsg::adaptive_fps_every_frame);
-        if (_sfm_job.prep.adaptive_fps && !_sfm_job.prep.track_camera) {
-            ImGui::Indent();
-            ImGui::SetNextItemWidth(px(kFieldW));
-            ui::SliderFloat(dmsg::adaptive_range, &_sfm_job.prep.adaptive_range,
-                            1.0f, 16.0f, "%.1f");
-            ui::help_on_hover(dmsg::adaptive_range_help);
             ImGui::Unindent();
         }
         if (_ds_advanced) {
