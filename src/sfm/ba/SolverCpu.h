@@ -181,7 +181,9 @@ public:
                                        "iter %3d: CG hit %u-iteration cap, dense fallback",
                                        it, usedCap);
                         restore();
+                        auto tf = Clock::now();
                         newCost = iterate(damping, true, false);
+                        prof_.fallback += lapSince(tf);
                         stats_.cg_fallbacks++;
                         if (++consec_fallbacks >= 3) {
                             useCG_ = false;
@@ -230,11 +232,23 @@ public:
         stats_.final_damping = damping;
         stats_.solve_seconds =
             std::chrono::duration<double>(std::chrono::high_resolution_clock::now() - t0).count();
-        if (spirula::env("SFM_MAP_PROF"))
+        if (spirula::env("SFM_MAP_PROF")) {
             sfm::slog::diag(sfm::slog::Tag::Map,
                             "[prof]   cpu ba: jac %.3f prep %.3f schur %.3f linear %.3f "
                        "back %.3f cost %.3f s",
                        prof_.jac, prof_.prep, prof_.schur, prof_.lin, prof_.back, prof_.cost);
+            const double vec = prof_.pcg - prof_.gather - prof_.bmul - prof_.scatter -
+                               prof_.priorMv - prof_.prec - prof_.coarse;
+            sfm::slog::diag(sfm::slog::Tag::Map,
+                            "[prof]   cpu ba linear: n %u pcg_runs %u pcg_its %u pcg %.3f "
+                            "gather %.3f bmul %.3f scatter %.3f prior %.3f prec %.3f coarse %.3f "
+                            "vec %.3f dense_solves %u dprior %.3f factor %.3f tri %.3f "
+                            "fallbacks %d fallback_s %.3f",
+                            n_, prof_.pcgRuns, prof_.pcgIts, prof_.pcg, prof_.gather, prof_.bmul,
+                            prof_.scatter, prof_.priorMv, prof_.prec, prof_.coarse, vec,
+                            prof_.dsolves, prof_.dprior, prof_.dfactor, prof_.dtri,
+                            stats_.cg_fallbacks, prof_.fallback);
+        }
     }
 
     const SolverStats& stats() const { return stats_; }
@@ -626,8 +640,14 @@ private:
         } else {
             schurAssemble(damping);
             prof_.schur += lap();
+            auto t = Clock::now();
             if (hasPriors_) addPriorDense();
-            S_.factorSolve(g_.data(), *pool_, nthreads_);
+            prof_.dprior += lapSince(t);
+            S_.factor(*pool_, nthreads_);
+            prof_.dfactor += lapSince(t);
+            S_.solve(g_.data(), *pool_, nthreads_);
+            prof_.dtri += lapSince(t);
+            prof_.dsolves++;
         }
         prof_.lin += lap();
         dpAccum();
@@ -1198,6 +1218,7 @@ private:
     }
 
     void cgPrecApply(const std::vector<double>& r, std::vector<double>& z) {
+        auto tp = Clock::now();
         const uint32_t nblk = P_.num_prec_blocks;
         const int nt = taskCount(nblk, 256, nthreads_);
         pool_->run(nt, nthreads_, [&](int t, int) {
@@ -1223,7 +1244,9 @@ private:
                 for (uint32_t i = 0; i < dof; i++) z[cols[i]] = y[i];
             }
         });
+        prof_.prec += lapSince(tp);
         if (tcUse_) coarseApply(r, z);
+        prof_.coarse += lapSince(tp);
     }
 
     // ================
@@ -1410,6 +1433,7 @@ private:
     // Sp = B p, then Sp -= sum_obs Acp v. A frame's rows belong to one task
     // (rig-mates share a task); the tail past the poses is summed per task.
     void cgMatvec() {
+        auto tm = Clock::now();
         const int nt = (int)cgSplit_.size() - 1;
         if (!exclusive_) std::fill(cgSpIntr_.begin(), cgSpIntr_.end(), 0.0);
         const bool rigs = P_.hasRigs();
@@ -1433,6 +1457,7 @@ private:
                 }
             }
         });
+        prof_.bmul += lapSince(tm);
         pool_->run(nt, nthreads_, [&](int task, int) {
             double* si = exclusive_ ? nullptr : &cgSpIntr_[(size_t)task * tail_];
             double acc[kMaxCamDof];
@@ -1458,13 +1483,16 @@ private:
                 }
             }
         });
+        prof_.scatter += lapSince(tm);
         if (hasPriors_) priorMatvec();
+        prof_.priorMv += lapSince(tm);
         if (exclusive_) return;
         for (uint32_t i = 0; i < tail_; i++) {
             double s = 0;
             for (int q = 0; q < nt; q++) s += cgSpIntr_[(size_t)q * tail_ + i];
             cgSp_[poseDim_ + i] = s;
         }
+        prof_.scatter += lapSince(tm);
     }
 
     double dot(const std::vector<double>& a, const std::vector<double>& b) {
@@ -1483,6 +1511,7 @@ private:
     }
 
     uint32_t runPCG(uint32_t maxit) {
+        auto t0 = Clock::now();
         cgR_ = g_;
         std::fill(g_.begin(), g_.end(), 0.0);
         cgPrecApply(cgR_, cgZ_);
@@ -1494,7 +1523,9 @@ private:
         double Q = 0;  // the quadratic model at g, for cg_fin's Nash-Sofer test
         bool qstop = false;
         while (!conv && iters < maxit) {
+            auto tg = Clock::now();
             cgGather();
+            prof_.gather += lapSince(tg);
             cgMatvec();
             const double pAp = dot(cgP_, cgSp_);
             if (!(std::isfinite(pAp) && pAp > 0.0)) {  // lost positive-definiteness
@@ -1534,6 +1565,9 @@ private:
             });
         }
         cgConverged_ = conv && (rr <= tol2 || qstop);
+        prof_.pcg += lapSince(t0);
+        prof_.pcgRuns++;
+        prof_.pcgIts += iters;
         return iters;
     }
 
@@ -1660,7 +1694,19 @@ private:
     bool hasPriors_ = false;
     bool absCentres_ = false;
     DenseSpd S_;
-    struct { double jac = 0, prep = 0, schur = 0, lin = 0, back = 0, cost = 0; } prof_;
+    struct {
+        double jac = 0, prep = 0, schur = 0, lin = 0, back = 0, cost = 0;
+        double pcg = 0, gather = 0, bmul = 0, scatter = 0, priorMv = 0, prec = 0, coarse = 0;
+        double dprior = 0, dfactor = 0, dtri = 0, fallback = 0;
+        uint32_t pcgRuns = 0, pcgIts = 0, dsolves = 0;
+    } prof_;
+    using Clock = std::chrono::steady_clock;
+    static double lapSince(Clock::time_point& t) {
+        const auto now = Clock::now();
+        const double dt = std::chrono::duration<double>(now - t).count();
+        t = now;
+        return dt;
+    }
 };
 
 }  // namespace bacpu
