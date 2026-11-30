@@ -4,7 +4,10 @@
 
 #include "app/gui/Ui.h"
 
+#include "imgui_internal.h"
+
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 
 namespace gui {
@@ -132,6 +135,19 @@ void UiScale::update(ImVec2 display_size) {
     if (std::fabs(s - _applied) < 1e-3f) return;
     _applied = s;
     apply_style(s);
+}
+
+// NewFrame() has turned this frame's wheel into a scroll target for one
+// window; the window's Begin() applies it, so it can still be shortened here.
+void damp_wheel_scroll() {
+    ImGuiContext& g = *GImGui;
+    ImGuiWindow* w = g.WheelingWindow;
+    if (!w || g.WheelingWindowScrolledFrame != g.FrameCount) return;
+    const float k = kWheelScrollLines / 5.0f;
+    for (int axis = 0; axis < 2; axis++) {
+        float& target = w->ScrollTarget[axis];
+        if (target != FLT_MAX) target = w->Scroll[axis] + (target - w->Scroll[axis]) * k;
+    }
 }
 
 // ---------------------------------------------------------------------------

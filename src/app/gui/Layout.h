@@ -106,6 +106,11 @@ private:
     float _applied = 0.0f;
 };
 
+// Panels scroll this many lines per wheel step; ImGui's own is 5. Leaves the
+// wheel itself alone, so the 3D views zoom as before. Call right after NewFrame().
+inline constexpr float kWheelScrollLines = 3.0f;
+void damp_wheel_scroll();
+
 // The gap a splitter occupies between two panes, including the spacing ImGui
 // puts after it.
 float splitter_extent();
