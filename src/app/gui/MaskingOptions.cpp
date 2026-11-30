@@ -383,7 +383,7 @@ void GuiApp::draw_model_fetch(FileDownload& dl, const Msg& missing, const Msg& g
     ImGui::SameLine();
     if (dl.state() == FileDownload::State::Running)
         download_bar(dl, dl.status());
-    else if (ui::Button(get))
+    else if (ui::DownloadButton(get))
         request();
     if (!_license_notice.empty()) {
         ImGui::SameLine();

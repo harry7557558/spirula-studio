@@ -98,13 +98,14 @@ void GuiApp::draw_geometry_options() {
         // The mask download's Stop button carries the same message; two of
         // them can be on screen at once, so this one needs its own ID.
         ImGui::PushID("geomdl");
-        if (ui::Button(dmsg::stop)) _geom_download.cancel();
+        if (ui::IconTextButton(dmsg::stop, Icon::Stop)) _geom_download.cancel();
         ImGui::PopID();
     } else if (geometry_model_missing()) {
         // Checked before a 45 GB stream starts, not discovered at 80%.
         const GeometryDisk disk = geometry_model_disk(_geometry.model);
+        ui::BeginCallout("##geomdl", disk.fits ? kWarn : kErr);
         ImGui::BeginDisabled(!disk.fits);
-        if (ui::Button(dmsg::geom_get_model)) request_geometry_download();
+        if (ui::DownloadButton(dmsg::geom_get_model)) request_geometry_download();
         ImGui::EndDisabled();
         ImGui::SameLine();
         ui::TextDisabledRaw(human_bytes(catalog[(size_t)model_idx].bytes));
@@ -117,6 +118,7 @@ void GuiApp::draw_geometry_options() {
                                     human_bytes(disk.free)});
         if (geom_dl.state() == FileDownload::State::Failed)
             ui::TextColoredWrappedRaw(kErr, geom_dl.status());
+        ui::EndCallout();
     } else {
         ui::TextColored(kOk, dmsg::geom_model_ready);
     }

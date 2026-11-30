@@ -233,14 +233,14 @@ void GuiApp::request_feature_download() {
 }
 
 // The detector and, with LightGlue, the matcher: what they cost and a button
-// that gets them. Under the two combos that chose them.
+// that gets them. Right under the combo that asked for them.
 void GuiApp::draw_feature_download() {
     FileDownload& dl = _feat_download.current();
     if (_feat_download.running()) {
         download_bar(dl, dl.status());
         ImGui::SameLine();
         ImGui::PushID("featdl");
-        if (ui::Button(dmsg::stop)) _feat_download.cancel();
+        if (ui::IconTextButton(dmsg::stop, Icon::Stop)) _feat_download.cancel();
         ImGui::PopID();
         return;
     }
@@ -252,11 +252,13 @@ void GuiApp::draw_feature_download() {
     for (const PendingDownload& d :
          sfm_feature_downloads(_sfm_job.features, _sfm_job.matcher))
         bytes += d.bytes;
-    if (ui::Button(dmsg::feat_get_model)) request_feature_download();
+    ui::BeginCallout("##featdl");
+    if (ui::DownloadButton(dmsg::feat_get_model)) request_feature_download();
     ImGui::SameLine();
     ui::TextDisabledRaw(human_bytes(bytes));
     if (dl.state() == FileDownload::State::Failed)
         ui::TextColoredWrappedRaw(kErr, dl.status());
+    ui::EndCallout();
 }
 
 namespace {
@@ -422,6 +424,8 @@ void GuiApp::draw_sfm_advanced() {
          {dmsg::features_aliked_n32, smsg::detector_aliked_n32_help},
          {dmsg::features_loma_b128, smsg::detector_loma_b128_help},
          {dmsg::features_loma_b, smsg::detector_loma_b_help}});
+    // A learned detector's checkpoint, the matcher's with it when it pairs one.
+    if (_sfm_job.features != 0) draw_feature_download();
     sfm_options_fold(_sfm_job, dmsg::sfm_detector_options,
                      sfm_owned_options(sfm_detector_owner(_sfm_job.features)), _detector_filter);
 
@@ -450,6 +454,8 @@ void GuiApp::draw_sfm_advanced() {
             int shown = _sfm_job.matcher == 2 ? 1 : 0;
             if (ui::ComboWithHelp(dmsg::matcher, &shown, dmsg::matcher_help, {brute_force, flexglue}))
                 _sfm_job.matcher = shown == 1 ? 2 : 0;
+            // SIFT itself downloads nothing, so only FlexGlue's checkpoint goes here.
+            if (_sfm_job.matcher == 2) draw_feature_download();
         }
         sfm_options_fold(_sfm_job, dmsg::sfm_matcher_options,
                          sfm_owned_options(sfm_matcher_owner(_sfm_job.features, _sfm_job.matcher)),
@@ -457,7 +463,6 @@ void GuiApp::draw_sfm_advanced() {
         if (_sfm_job.matcher == 2 &&
             any_fisheye_or_pano_lens(_sources, _sfm_job.camera_model))
             ui::TextColoredWrapped(kWarn, dmsg::matcher_flexglue_wide_lens);
-        if (learned || _sfm_job.matcher == 2) draw_feature_download();
     }
 
     const bool builtin = effective_engine() == Engine::BuiltIn;

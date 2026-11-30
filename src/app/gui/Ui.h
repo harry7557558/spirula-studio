@@ -550,6 +550,29 @@ inline void CardTitle(const Msg& m, std::initializer_list<Arg> a) {
     ImGui::PopStyleColor();
 }
 
+// A tinted box for something that has to be done before a run can use the
+// option above it: a model to download. Always pair with EndCallout().
+inline bool BeginCallout(const char* id, ImVec4 col = ::gui::kWarn) {
+    using namespace ::gui;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, fade(col, 0.09f));
+    ImGui::PushStyleColor(ImGuiCol_Border, fade(col, 0.45f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(10.0f), px(8.0f)));
+    const bool open = ImGui::BeginChild(
+        id, ImVec2(0.0f, 0.0f),
+        ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders |
+            ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened,
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(2);
+    return open;
+}
+inline void EndCallout() { ImGui::EndChild(); }
+
+// The button that fetches a model a run needs: the way forward, so primary.
+inline bool DownloadButton(const Msg& m) {
+    return IconTextButton(m, ::gui::Icon::Download, Tone::Primary);
+}
+
 // A small rounded tag, for a fact (200 cameras) or a state (Done), in `col`
 // on a faint wash of it.
 inline void ChipRaw(const char* text, ImVec4 col = ::gui::kTextSecondary) {
