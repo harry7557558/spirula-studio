@@ -232,6 +232,32 @@ float GuiApp::body_height(float log_h) {
     return -(log_h + splitter_extent() + ImGui::GetStyle().ItemSpacing.y);
 }
 
+namespace {
+
+// The time stamp dimmed, and a line that reports a failure or a warning in
+// its colour. The engine's own words are English, so that is what is read.
+void draw_log_line(const std::string& text) {
+    size_t body = 0;
+    if (!text.empty() && text[0] == '[') {
+        const size_t end = text.find("] ");
+        if (end != std::string::npos) body = end + 2;
+    }
+    auto has = [&](const char* w) { return text.find(w, body) != std::string::npos; };
+    const bool err = has("error") || has("Error") || has("ERROR") || has("failed") ||
+                     has("Failed") || has("FAIL");
+    const bool warn = !err && (has("warning") || has("Warning") || has("WARNING"));
+    if (body) {
+        ui::TextDisabledRaw(text.substr(0, body));
+        ImGui::SameLine(0.0f, 0.0f);
+    }
+    const std::string rest = text.substr(body);
+    if (err) ui::TextColoredRaw(kErr, rest);
+    else if (warn) ui::TextColoredRaw(kWarn, rest);
+    else ui::TextRaw(rest);
+}
+
+}  // namespace
+
 void GuiApp::draw_log_panel(float height) {
     if (height <= 0.0f) return;
 
@@ -248,6 +274,8 @@ void GuiApp::draw_log_panel(float height) {
 
     ImGui::BeginChild("##log", ImVec2(0, height), ImGuiChildFlags_Borders,
                       ImGuiWindowFlags_HorizontalScrollbar);
+    // Monospace, a touch under the body size: columns of numbers line up.
+    ImGui::PushFont(ui::MonoFont(), ImGui::GetStyle().FontSizeBase * 0.9f);
 
     // Reading back where the view sits is the whole state: pinned to the
     // bottom means "follow", and a wheel-up on the previous frame has already
@@ -282,9 +310,10 @@ void GuiApp::draw_log_panel(float height) {
     clip.Begin((int)_log_shown.size());
     while (clip.Step())
         for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++)
-            ui::TextRaw(_log[_log_shown[(size_t)i]].text);
+            draw_log_line(_log[_log_shown[(size_t)i]].text);
     clip.End();
     if (_log_follow) ImGui::SetScrollHereY(1.0f);
+    ImGui::PopFont();
 
     if (ImGui::BeginPopupContextWindow()) {
         if (ui::MenuItem(msg::log_follow, nullptr, _log_follow))
