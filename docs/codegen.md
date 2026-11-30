@@ -176,7 +176,9 @@ Rerun it whenever the engine gains a new kernel call, **or when a port lands**
   `spirula train` and the GUI serve the viewer from a self-contained binary.
   Regenerated at configure time when the HTML changes. `Viewer.cpp` has a dev
   override so HTML edits don't require a rebuild.
-- Slang → SPIR-V blobs → `vk_shaders_embedded.cpp`
+- Slang → SPIR-V blobs → `vk_shaders_embedded.bin` (the deduplicated blobs,
+  which `vk_shaders_embedded.cpp` pulls in with `.incbin`; MSVC links a
+  `vk_shaders_embedded.obj` the tool writes instead)
   (`backend/vulkan/shaders/SpirvShaders.cmake` +
   `backend/vulkan/shaders/spirv_tool.cpp`). SPIR-V is **never committed**; one `slangc` edge per blob, with capability variants
   (`.atomicadd`, `.noint64`, `.int8`) compiled per entry point.

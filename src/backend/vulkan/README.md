@@ -260,8 +260,11 @@ compiled once via `try_compile`, driven by `shaders/SpirvShaders.cmake` —
 transitive #include closure), and CMake emits one slangc `-target spirv`
 custom command per blob so the build's `-j` bounds how many run at once
 (each blob is a normal Ninja edge, printed `[n/m] SPIR-V <name>`, and only
-stale blobs recompile). The same tool then `embed`s the blobs into one
-generated TU (byte arrays + name registry), so binaries are self-contained.
+stale blobs recompile). The same tool then `embed`s the blobs, so binaries are
+self-contained: one pack of the distinct blobs, which a small generated TU
+(the name registry) pulls in with the assembler's `.incbin`, or on MSVC an
+object file the tool writes. As C++ array literals the same 225 MB cost g++
+6.7 GB and 40 s in one compile.
 The embed also fails on an entry with no row in `engine/StepTimingTable.h`,
 the step-time breakdown's table, and on a row that names no entry.
 CMake locates slangc in PATH / `-DSS_SLANGC=`, checks
