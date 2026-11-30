@@ -507,7 +507,8 @@ void GuiApp::draw_dataset_source() {
         if (ImGui::IsItemDeactivatedAfterEdit() && path_edit != s.path)
             replace_source(i, path_edit);
         ImGui::SameLine();
-        if (ui::IconTextButton(dmsg::browse, Icon::Folder)) {
+        // Icons, named on hover: a row of a list keeps its room for the path.
+        if (ui::IconButton(dmsg::browse, Icon::Folder, ui::Tone::Normal)) {
             _pick_source = (int)i;
             if (s.is_video)
                 open_pick(PickAction::SourceReplace, msg::pick_video_file.get(),
@@ -518,7 +519,7 @@ void GuiApp::draw_dataset_source() {
                           FileDialog::Mode::Folder);
         }
         ImGui::SameLine();
-        if (ui::IconTextButton(dmsg::remove, Icon::Trash)) remove = (int)i;
+        if (ui::IconButton(dmsg::remove, Icon::Trash, ui::Tone::Normal)) remove = (int)i;
         {
             // The rate lives beside the video it describes rather than in the
             // settings below, so a list of clips reads as the one decision it

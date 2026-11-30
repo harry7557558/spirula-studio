@@ -201,13 +201,13 @@ void GuiApp::draw_lidar_rows(float path_w, bool one_line) {
         if (ImGui::IsItemDeactivatedAfterEdit() && _lidar[i].edit != _lidar[i].path)
             replace_lidar_source(i, _lidar[i].edit);
         ImGui::SameLine();
-        if (ui::IconTextButton(dmsg::browse, Icon::Folder)) {
+        if (ui::IconButton(dmsg::browse, Icon::Folder, ui::Tone::Normal)) {
             _pick_lidar = (int)i;
             open_pick(PickAction::LidarSource, ldmsg::pick_scan.get(), FileDialog::Mode::File,
                       {".e57", ".las", ".ply"});
         }
         ImGui::SameLine();
-        if (ui::IconTextButton(dmsg::remove, Icon::Trash)) remove = (int)i;
+        if (ui::IconButton(dmsg::remove, Icon::Trash, ui::Tone::Normal)) remove = (int)i;
         if (one_line) ImGui::SameLine();
         ui::Text(ldmsg::scan_row, {(long long)_lidar[i].points, (long long)_lidar[i].photos});
         _lidar_row_h[i] = ImGui::GetCursorScreenPos().y - row_y - ImGui::GetStyle().ItemSpacing.y;
