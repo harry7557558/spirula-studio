@@ -13,7 +13,7 @@ workflows; physical or logical device handles are never shared.
 
 Runtime knobs: `SS_NN_LOG=0..3`, `SS_VK_DEVICE=<index|name|auto|uuid:hex>`,
 `SS_PROFILE=1`, `SS_VK_VALIDATION=1`, `SS_NN_DEBUG_SYNC=1`, `SS_NN_COOPMAT=0`,
-`SS_NN_COOPMAT2=0`, `SS_NN_GEMM_FAST=0`, `SS_SUBMIT_BUDGET_MS`, `SS_VK_SUBMIT_LOG` (docs/notes/gpu-submit-budget.md),
+`SS_NN_COOPMAT2=0`, `SS_NN_GEMM_FAST=0`, `SS_NN_FP16=0`, `SS_SUBMIT_BUDGET_MS`, `SS_VK_SUBMIT_LOG` (docs/notes/gpu-submit-budget.md),
 `SS_NN_METAL=0|1` (macOS, below).
 
 Host loops in `core/Parallel.h` accept a process-local thread cap through
@@ -43,6 +43,15 @@ PyTorch reference, and the arena's scoping is the whole memory strategy.
 
 `Blocks.h` holds the few composites more than one model is built from (the
 LightGlue-family message FFN). They take their weights as arguments, like an op.
+
+### FP16 Activation Tier
+
+Models opt in by allocating selected activations as `DType::F16` when
+`fp16_activations_enabled()` is true. The tier requires Vulkan cooperative
+matrices, FP16 arithmetic and 16-bit buffer storage. GEMM and attention
+accumulation, split-K partials, LayerNorm reductions, and RoPE math use FP32.
+Set `SS_NN_FP16=0` for an FP32 activation run on the same binary, or use
+`set_fp16_activations_enabled()` for in-process A/B tests.
 
 ### Layout conventions
 

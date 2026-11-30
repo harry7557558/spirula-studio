@@ -117,6 +117,7 @@ public:
     uint32_t maxComputeSharedMemory() const { return limits_.maxComputeSharedMemorySize; }
     bool     profiling()              const { return profiling_; }
     float    timestampPeriod()        const { return limits_.timestampPeriod; }
+    bool     hasFloat16()             const { return float16_; }
 
     // Cooperative matrix (tensor cores), resolved at device creation. Exactly
     // one configuration is ever used -- 16x16x16, fp16 operands, fp32
@@ -214,6 +215,7 @@ private:
     bool     memory_budget_ = false;
 
     bool        int64_ = false;
+    bool        float16_ = false;
     bool        metal_objects_ = false;
     bool        coopmat_ = false;
     bool        coopmat2_ = false;

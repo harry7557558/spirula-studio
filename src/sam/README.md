@@ -424,6 +424,13 @@ remaining shape and grid-size assumptions were shaken out. `spirula sam segment`
 on a real model, and the GUI's mask preview, are part of the manual checklist
 before a change lands.
 
+## SAM 3 FP16 Activation Tier
+
+On supported Vulkan devices, SAM 3 stores intermediate ViT, fusion, DETR,
+and mask embeddings in FP16. Image features handed to the neck and tracker,
+box refinement, and final scores and mask logits use FP32. Use
+`SS_NN_FP16=0` to compare with FP32 activations on the same binary.
+
 ## Not done yet
 
 - **One Vulkan device.** `nn::vk::Context`, `sfm::VkCtx` and the engine's

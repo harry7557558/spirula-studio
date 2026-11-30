@@ -143,6 +143,9 @@ struct KernelName {
 // kernel is needed and the device cannot run it. Only for entries that have one.
 KernelName span_entry(const char* entry, std::initializer_list<Tensor> ts);
 
+// Selects the optional native FP16 storage variant when the output is F16.
+KernelName activation_entry(const char* entry, DType output);
+
 // Bytes of a `dtype` tensor a kernel can reach from one pointer here: the
 // narrow limit, or 2^32 elements where the wide kernels can run.
 int64_t span_reach(DType dtype);

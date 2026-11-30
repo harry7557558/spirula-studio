@@ -643,6 +643,17 @@ void Context::createDevice(const ContextOptions& opts) {
     }
     NN_LOG_DEBUG("[vk] shaderInt64: %s\n", int64_ ? "yes" : "no");
 
+    {
+        VkPhysicalDeviceVulkan11Features p11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+        VkPhysicalDeviceVulkan12Features p12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+        VkPhysicalDeviceFeatures2 pf2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        pf2.pNext = &p11;
+        p11.pNext = &p12;
+        vkGetPhysicalDeviceFeatures2(physical_, &pf2);
+        float16_ = p11.storageBuffer16BitAccess && p12.shaderFloat16;
+    }
+    NN_LOG_DEBUG("[vk] native FP16 activation storage: %s\n", float16_ ? "yes" : "no");
+
     // ---- cooperative matrix ---------------------------------------------
     // Everything the fp16 GEMM's tensor-core path needs, resolved to one flag.
     // The kernels that use it live in their own SPIR-V module: a module
@@ -910,6 +921,8 @@ void Context::createDevice(const ContextOptions& opts) {
     VkPhysicalDeviceVulkan11Features f11{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
     f11.pNext = &f12;
+    f11.storageBuffer16BitAccess = float16_;
+    f12.shaderFloat16 = float16_;
 
 #ifdef VK_KHR_cooperative_matrix
     // Exactly the capability list `spirv-dis gemm_coop.spv` prints:

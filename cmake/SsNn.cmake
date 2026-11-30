@@ -63,6 +63,8 @@ function(ss_nn_shaders tag shader_dir out_embed_sources)
         list(APPEND _args -g2)
     endif()
 
+    set(_fp16_modules gemm gemm_coop gemm_coop_fast attention attention_coop
+                      attention_coop2 norm elementwise misc misc_wide)
     set(_blobs "")
     foreach(_src ${_shaders})
         get_filename_component(_stem ${_src} NAME_WE)
@@ -77,6 +79,16 @@ function(ss_nn_shaders tag shader_dir out_embed_sources)
             JOB_POOL ss_nn_slangc
             VERBATIM)
         list(APPEND _blobs ${_out})
+        if(tag STREQUAL "nn" AND _stem IN_LIST _fp16_modules)
+            set(_fp16 ${_spv_dir}/${_stem}_f16.spv)
+            add_custom_command(OUTPUT ${_fp16}
+                COMMAND ${SS_NN_SLANGC} ${_src} -o ${_fp16} ${_args} -DNN_FP16_ACTIVATIONS
+                DEPENDS ${_shaders} ${_common}
+                COMMENT "SPIR-V ${_stem}_f16"
+                JOB_POOL ss_nn_slangc
+                VERBATIM)
+            list(APPEND _blobs ${_fp16})
+        endif()
     endforeach()
 
     list(LENGTH _blobs _n)

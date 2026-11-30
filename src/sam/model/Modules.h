@@ -144,9 +144,9 @@ void detr_decoder(const SamModel& m, vk::Arena& arena, const nn::Tensor& enc_fea
 
 uint64_t concept_prompt_scratch_bytes(const SamModel& m, vk::Arena& arena, int64_t tokens);
 uint64_t concept_mask_scratch_bytes(const SamModel& m, vk::Arena& arena, int64_t tokens,
-                                    int64_t masks, uint64_t stride);
+                                    int64_t masks, uint64_t stride, nn::DType act_dt);
 uint64_t concept_batch_bytes(const SamModel& m, vk::Arena& arena, int batch, int64_t tokens,
-                             uint64_t prompt_scratch, uint64_t mask_scratch);
+                             uint64_t prompt_scratch, uint64_t mask_scratch, nn::DType act_dt);
 
 // Segmentation head: cross-attend the fusion output to the prompt, run the
 // pixel decoder over the FPN levels, and dot the per-query mask embedding with

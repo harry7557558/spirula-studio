@@ -27,10 +27,11 @@ void mha_fused(vk::Arena& arena, const Tensor& out, const Tensor& q_src,
                (long long)D, n_heads);
 
     vk::ArenaScope scope(arena);
+    const nn::DType act_dt = out.dtype;
     const int64_t q_rows = batch * nq, kv_rows = batch * nkv;
-    Tensor q = nn::arena_tensor(arena, nn::DType::F32, q_rows, D);
-    Tensor k = nn::arena_tensor(arena, nn::DType::F32, kv_rows, D);
-    Tensor v = nn::arena_tensor(arena, nn::DType::F32, kv_rows, D);
+    Tensor q = nn::arena_tensor(arena, act_dt, q_rows, D);
+    Tensor k = nn::arena_tensor(arena, act_dt, kv_rows, D);
+    Tensor v = nn::arena_tensor(arena, act_dt, kv_rows, D);
 
     // nn.MultiheadAttention stacks the three projections into one [3D, D]
     // matrix; slicing rows gives each one back with no copy.
@@ -44,7 +45,7 @@ void mha_fused(vk::Arena& arena, const Tensor& out, const Tensor& q_src,
     project(k, k_src, 1, kv_rows);
     project(v, v_src, 2, kv_rows);
 
-    Tensor ctx = nn::arena_tensor(arena, nn::DType::F32, q_rows, D);
+    Tensor ctx = nn::arena_tensor(arena, act_dt, q_rows, D);
     nn::AttnOpts ao;
     ao.arena = &arena;
     ao.n_heads = n_heads;
@@ -112,7 +113,7 @@ void mlp_relu(vk::Arena& arena, const Tensor& out, const Tensor& x, const SamMod
         Tensor b = m.w().getf((std::string(prefix) + ".%d.bias").c_str(), i);
         const bool last = (i == n_layers - 1);
         Tensor dst = last ? out
-                          : nn::arena_tensor(arena, nn::DType::F32, rows, w.rows());
+                          : nn::arena_tensor(arena, out.dtype, rows, w.rows());
         nn::LinearOpts lo;
         lo.bias = b;
         lo.act = last ? final_act : Act::Relu;

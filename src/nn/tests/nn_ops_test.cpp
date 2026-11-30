@@ -648,6 +648,50 @@ void test_coop_gemm(vk::Arena& arena) {
     g_rng = rng_before;
 }
 
+void test_fp16_gemm(vk::Arena& arena) {
+    if (!vk::Context::get().hasFloat16()) return;
+    const bool fast = coop_gemm_fast_enabled();
+    const auto rng_before = g_rng;
+    constexpr int N = 144, K = 64;
+    for (int m : {3, 17, 129}) {
+        vk::ArenaScope scope(arena);
+        const auto x = round_f16(randn(m * K));
+        const auto w = round_f16(randn(N * K, 0.05f));
+        const auto residual = round_f16(randn(m * N));
+        const auto bias = randn(N, 0.1f);
+        const auto tx = upload_f16(arena, x, m, K);
+        const auto tw = upload_f16(arena, w, N, K);
+        const auto out = arena_tensor(arena, DType::F16, m, N);
+        LinearOpts opts;
+        opts.bias = upload_f32(arena, bias, N);
+        opts.residual = out;
+        opts.act = Act::GeluErf;
+        std::vector<float> want(m * N);
+        for (int i = 0; i < m; ++i)
+            for (int j = 0; j < N; ++j) {
+                double sum = 0;
+                for (int k = 0; k < K; ++k) sum += double(x[i * K + k]) * w[j * K + k];
+                want[i * N + j] = act_ref(float(sum) + bias[j] + residual[i * N + j], opts.act);
+            }
+        want = round_f16(want);
+        auto run = [&](const char* label) {
+            tensor_from_host(out, residual.data(), out.numel());
+            linear(out, tx, tw, opts);
+            check(label, readback(out), want, 1e-3f);
+        };
+        set_coop_matrix_enabled(false);
+        run(m == 3 ? "gemm thin f16 act" : "gemm tiled f16 act");
+        set_coop_matrix_enabled(true);
+        if (m >= 16 && coop_matrix_enabled()) {
+            set_coop_gemm_fast_enabled(false);
+            run(m < 128 ? "gemm small-M coop f16 act" : "gemm coop f16 act");
+            set_coop_gemm_fast_enabled(true);
+            if (m >= 128 && fast) run("gemm coop-fast f16 act");
+        }
+    }
+    g_rng = rng_before;
+}
+
 // ================
 // LayerNorm / GroupNorm
 // ================
@@ -719,6 +763,33 @@ void test_norm(vk::Arena& arena) {
     }
 }
 
+void test_fp16_norm(vk::Arena& arena) {
+    if (!vk::Context::get().hasFloat16()) return;
+    vk::ArenaScope scope(arena);
+    const auto rng_before = g_rng;
+    constexpr int R = 4, C = 513;
+    const auto x = round_f16(randn(R * C, 200.0f));
+    const auto residual = round_f16(randn(R * C, 100.0f));
+    const auto tx = upload_f16(arena, x, R, C);
+    const auto out = upload_f16(arena, residual, R, C);
+    std::vector<float> want(R * C);
+    for (int r = 0; r < R; ++r) {
+        double mean = 0.0, variance = 0.0;
+        for (int c = 0; c < C; ++c) mean += x[r * C + c] + residual[r * C + c];
+        mean /= C;
+        for (int c = 0; c < C; ++c) {
+            const double d = x[r * C + c] + residual[r * C + c] - mean;
+            variance += d * d;
+        }
+        const double inv_std = 1.0 / std::sqrt(variance / C + 1e-5);
+        for (int c = 0; c < C; ++c)
+            want[r * C + c] = float((x[r * C + c] + residual[r * C + c] - mean) * inv_std);
+    }
+    layer_norm(out, tx, {}, {}, 1e-5f, out);
+    check("layer_norm + residual f16 act", readback(out), round_f16(want), 1e-3f);
+    g_rng = rng_before;
+}
+
 // ================
 // Attention
 // ================
@@ -777,6 +848,42 @@ void check_coop_attention(const char* name, const Tensor& out, const Tensor& q, 
         attention(out, q, k, v, nq, nk, o);
         check((std::string(name) + suffix).c_str(), readback(out), reference(coop2), tol);
     });
+}
+
+void test_fp16_attention(vk::Arena& arena) {
+    if (!vk::Context::get().hasFloat16()) return;
+    const auto rng_before = g_rng;
+    constexpr int nq = 71, H = 2, HD = 32, dim = H * HD;
+    for (int nk : {79, 1031}) {
+        vk::ArenaScope scope(arena);
+        const auto q = round_f16(randn(nq * dim));
+        const auto k = round_f16(randn(nk * dim));
+        const auto v = round_f16(randn(nk * dim));
+        const auto tq = upload_f16(arena, q, nq, dim);
+        const auto tk = upload_f16(arena, k, nk, dim);
+        const auto tv = upload_f16(arena, v, nk, dim);
+        const auto out = arena_tensor(arena, DType::F16, nq, dim);
+        AttnOpts opts;
+        opts.arena = &arena;
+        opts.n_heads = H;
+        opts.head_dim = HD;
+        const bool split = attention_scratch_bytes(nq, nk, opts) > 0;
+        NN_CHECK(split == (nk >= 1024), "unexpected split-K plan");
+        std::vector<float> want;
+        attn_reference(q, k, v, nq, nk, H, HD, 1.0f / std::sqrt(float(HD)),
+                       nullptr, AttnBias::None, want);
+        want = round_f16(want);
+        const std::string name = split ? "attn split-K f16 act" : "attn f16 act";
+        opts.allow_coop = false;
+        attention(out, tq, tk, tv, nq, nk, opts);
+        check((name + " [scalar]").c_str(), readback(out), want, 1e-3f);
+        opts.allow_coop = true;
+        for_coop_attention(HD, [&](bool, const char* suffix, float tol) {
+            attention(out, tq, tk, tv, nq, nk, opts);
+            check((name + suffix).c_str(), readback(out), want, std::max(tol, 1e-3f));
+        });
+    }
+    g_rng = rng_before;
 }
 
 void test_vit_attention(vk::Arena& arena) {
@@ -1458,13 +1565,15 @@ void test_metal(vk::Arena& arena) {
 // RoPE
 // ================
 
-void test_rope(vk::Arena& arena) {
+void test_rope(vk::Arena& arena, DType dtype = DType::F32) {
     vk::ArenaScope scope(arena);
     const int N = 36, H = 3, HD = 64, dim = H * HD, B = 2, stride = 3 * dim;
     auto x = randn((size_t)B * N * stride);
     auto f = randn((size_t)N * (HD / 2) * 2);
+    if (dtype == DType::F16) x = round_f16(x);
     for (bool split : {false, true}) {
-        Tensor tx = upload_f32(arena, x, B * N, stride);
+        Tensor tx = dtype == DType::F16 ? upload_f16(arena, x, B * N, stride)
+                                       : upload_f32(arena, x, B * N, stride);
         rope(tx, upload_f32(arena, f, (int64_t)N * (HD / 2) * 2), H, HD, N, B, stride, split);
         std::vector<float> want = x;
         for (int b = 0; b < B; ++b)
@@ -1478,8 +1587,38 @@ void test_rope(vk::Arena& arena) {
                         want[first] = x[first] * c - x[second] * s;
                         want[second] = x[first] * s + x[second] * c;
                     }
-        check(split ? "rope split-half batched stride" : "rope consecutive batched stride", readback(tx), want, 1e-5f);
+        std::string name = split ? "rope split-half batched stride" : "rope consecutive batched stride";
+        if (dtype == DType::F16) {
+            check((name + " f16 act").c_str(), readback(tx), round_f16(want), 1e-3f);
+        } else {
+            check(name.c_str(), readback(tx), want, 1e-5f);
+        }
     }
+}
+
+void test_fp16_layout(vk::Arena& arena) {
+    if (!vk::Context::get().hasFloat16()) return;
+    vk::ArenaScope scope(arena);
+    const auto rng_before = g_rng;
+    test_rope(arena, DType::F16);
+    const std::vector<float> x{1, 2, 3, 4, 5, 6};
+    const auto image = upload_f16(arena, x, 2, 3);
+    const auto windows = arena_tensor(arena, DType::F16, 2, 4);
+    window_partition(windows, image, 2, 3, 1, 2);
+    check("window_partition f16 act", readback(windows), {1, 2, 4, 5, 3, 0, 6, 0}, 0.0f);
+    window_unpartition(image, windows, 2, 3, 1, 2, 0, true);
+    check("window_unpartition f16 act", readback(image), {2, 4, 6, 8, 10, 12}, 0.0f);
+
+    const auto tile = upload_f32(arena, {0.25f, -0.5f}, 2);
+    add_tiled(image, image, tile, 2, 3, 1, 1, 2);
+    check("add_tiled f16 act", readback(image), {2.25f, 3.5f, 6.25f, 8.25f, 9.5f, 12.25f}, 0.0f);
+    const auto rhs = upload_f16(arena, {1, 2, 3}, 3);
+    add(image, image, rhs, 1.0f, -2.0f);
+    check("add f16 act", readback(image), {0.25f, -0.5f, 0.25f, 6.25f, 5.5f, 6.25f}, 0.0f);
+    const auto strided = upload_f16(arena, {0, 0, 9, 0, 0, 9}, 2, 3);
+    strided_copy(strided, image.offsetElems(1), 2, 2, 3, 3);
+    check("strided_copy f16 act", readback(strided), {-0.5f, 0.25f, 9, 5.5f, 6.25f, 9}, 0.0f);
+    g_rng = rng_before;
 }
 
 // ================
@@ -2782,9 +2921,10 @@ void test_quantized(vk::Arena& arena) {
 void bench(vk::Arena& arena) {
     const bool coop = vk::Context::get().hasCoopMat();
     const bool fast = coop_gemm_fast_enabled();
-    std::printf("\nGEMM  (fp16 weights, fp32 activations)\n");
+    const bool fp16 = fp16_activations_enabled();
+    std::printf("\nGEMM  (fp16 weights)\n");
     if (coop) {
-        std::printf("  %-22s %10s %10s %10s %10s %9s", "shape", "fp32 ms", "TFLOP/s",
+        std::printf("  %-22s %10s %10s %10s %10s %9s", "shape", "scalar ms", "TFLOP/s",
                     "coop ms", "TFLOP/s", "speedup");
         if (fast) std::printf(" %12s %10s", "coop-fast ms", "TFLOP/s");
         std::putchar('\n');
@@ -2792,25 +2932,28 @@ void bench(vk::Arena& arena) {
         std::printf("  %-22s %10s %10s   (no cooperative matrix: %s)\n", "shape", "ms",
                     "TFLOP/s", vk::Context::get().coopMatReason().c_str());
     }
-    struct G { int64_t M, N, K; const char* name; };
+    struct G { int64_t M, N, K; const char* name; DType dtype = DType::F32; };
     const G gemms[] = {
         {33, 256, 256, "prompt kv"},
         {33, 2048, 256, "scoring mlp"},
         {32, 4096, 1024, "text fc1"},
         {5184, 3072, 1024, "vit qkv"},
+        {5184, 3072, 1024, "vit qkv (f16 act)", DType::F16},
         {5184, 1024, 1024, "vit proj"},
         {5184, 4736, 1024, "vit mlp1"},
+        {5184, 4736, 1024, "vit mlp1 (f16 act)", DType::F16},
         {5184, 1024, 4736, "vit mlp2"},
         {5184, 2048,  256, "fusion ffn"},
         {4096, 4096, 4096, "square 4096"},
     };
     for (const auto& g : gemms) {
+        if (g.dtype == DType::F16 && !fp16) continue;
         vk::ArenaScope scope(arena);
-        Tensor x = arena_tensor(arena, DType::F32, g.M, g.K);
+        Tensor x = arena_tensor(arena, g.dtype, g.M, g.K);
         Tensor w = arena_tensor(arena, DType::F16, g.N, g.K);
-        Tensor o = arena_tensor(arena, DType::F32, g.M, g.N);
-        vk::Stream::get().fill(x.ptr, 0x3f000000u, (uint64_t)g.M * g.K * 4);
-        vk::Stream::get().fill(w.ptr, 0x38003800u, (uint64_t)g.N * g.K * 2);
+        Tensor o = arena_tensor(arena, g.dtype, g.M, g.N);
+        vk::Stream::get().fill(x.ptr, g.dtype == DType::F16 ? 0x38003800u : 0x3f000000u, x.bytes());
+        vk::Stream::get().fill(w.ptr, 0x38003800u, w.bytes());
         const double flop = 2.0 * (double)g.M * g.N * g.K;
         const int iters = g.M < 128 ? 100 : 5;
         set_coop_matrix_enabled(false);
@@ -2841,7 +2984,7 @@ void bench(vk::Arena& arena) {
     // The paired rows are the point of the table.
     const bool coop2 = coop_matrix2_enabled();
     std::printf("\nAttention\n");
-    std::printf("  %-26s %10s %10s", "shape", "fp32 ms", "TFLOP/s");
+    std::printf("  %-26s %10s %10s", "shape", "scalar ms", "TFLOP/s");
     if (coop) std::printf(" %10s %10s", "coop ms", "TFLOP/s");
     if (coop2) std::printf(" %10s %10s", "coop2 ms", "TFLOP/s");
     std::printf("\n");
@@ -2850,10 +2993,12 @@ void bench(vk::Arena& arena) {
         bool split;
         const char* name;
         AttnBias bias = AttnBias::None;
+        DType dtype = DType::F32;
     };
     const A attns[] = {
         {9, 576,  576, 16,  64, false, "vit window"},
         {1, 5184, 5184, 16, 64, false, "vit global"},
+        {1, 5184, 5184, 16, 64, false, "vit global (f16 act)", AttnBias::None, DType::F16},
         {1, 32,     32, 16, 64, false, "text causal", AttnBias::Causal},
         {1, 5184, 5184,  8,  32, false, "fusion self"},
         {1, 5184,   32,  8,  32, false, "fusion cross", AttnBias::PerKey},
@@ -2869,15 +3014,17 @@ void bench(vk::Arena& arena) {
         {1, 5184, 5184,  1,  64, false, "1 head d64"},
     };
     for (const auto& a : attns) {
+        if (a.dtype == DType::F16 && !fp16) continue;
         vk::ArenaScope scope(arena);
         const int64_t dim = (int64_t)a.H * a.HD;
-        Tensor q = arena_tensor(arena, DType::F32, a.B, a.nq, dim);
-        Tensor k = arena_tensor(arena, DType::F32, a.B, a.nk, dim);
-        Tensor v = arena_tensor(arena, DType::F32, a.B, a.nk, dim);
-        Tensor o = arena_tensor(arena, DType::F32, a.B, a.nq, dim);
-        vk::Stream::get().fill(q.ptr, 0x3d800000u, (uint64_t)a.B * a.nq * dim * 4);
-        vk::Stream::get().fill(k.ptr, 0x3d800000u, (uint64_t)a.B * a.nk * dim * 4);
-        vk::Stream::get().fill(v.ptr, 0x3d800000u, (uint64_t)a.B * a.nk * dim * 4);
+        Tensor q = arena_tensor(arena, a.dtype, a.B, a.nq, dim);
+        Tensor k = arena_tensor(arena, a.dtype, a.B, a.nk, dim);
+        Tensor v = arena_tensor(arena, a.dtype, a.B, a.nk, dim);
+        Tensor o = arena_tensor(arena, a.dtype, a.B, a.nq, dim);
+        const uint32_t value = a.dtype == DType::F16 ? 0x2c002c00u : 0x3d800000u;
+        vk::Stream::get().fill(q.ptr, value, q.bytes());
+        vk::Stream::get().fill(k.ptr, value, k.bytes());
+        vk::Stream::get().fill(v.ptr, value, v.bytes());
         AttnOpts ao;
         ao.n_heads = a.H;
         ao.head_dim = a.HD;
@@ -3146,11 +3293,15 @@ int main(int argc, char** argv) {
         test_small_m_gemm(arena);
         test_small_m_gemm_epilogue(arena);
         test_coop_gemm(arena);
+        test_fp16_gemm(arena);
         std::printf("Normalization\n");  test_norm(arena);
+        test_fp16_norm(arena);
         std::printf("Attention\n");
         test_attention(arena);
+        test_fp16_attention(arena);
         test_vit_attention(arena);
         std::printf("RoPE\n");           test_rope(arena);
+        test_fp16_layout(arena);
         std::printf("Convolution\n");    test_conv(arena);
         std::printf("Spatial / gather\n"); test_spatial(arena);
         std::printf("Learned frontend\n"); test_learned_frontend(arena);
@@ -3166,6 +3317,7 @@ int main(int argc, char** argv) {
             std::printf("\nWide addressing\n");
             set_wide_index(WideIndex::Force);
             test_rope(arena);
+            test_fp16_layout(arena);
             test_norm(arena);
             test_conv(arena);
             test_spatial(arena);

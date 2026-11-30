@@ -76,9 +76,9 @@ void stage_a_row<uint WIDTH>(GemmParams p, uint m, uint k, uint base) {
             }
         } else {
             [ForceUnroll] for (uint h = 0; h < 4; ++h) {
-                lo[h] = float16_t(load_elem(p.x, i + h, WIDTH == 8) * p.x_scale);
+                lo[h] = float16_t(load_activation(p.x, i + h, WIDTH == 8) * p.x_scale);
                 if (WIDTH == 8)
-                    hi[h] = float16_t(load_elem(p.x, i + h + 4u, true) * p.x_scale);
+                    hi[h] = float16_t(load_activation(p.x, i + h + 4u, true) * p.x_scale);
             }
         }
     }
@@ -219,8 +219,8 @@ void gemm_nt_coop_fast(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
                     };
                     float v = sum * out_scale;
                     if (kHasBias != 0) v += asfloat(p.bias[n]);
-                    if (kHasResidual != 0) v += p.residual[index];
-                    p.out[index] = apply_act(v, kAct);
+                    if (kHasResidual != 0) v += load_output(p.residual, index);
+                    store_activation(p.out, index, apply_act(v, kAct));
                 }
             }
             if (i != RF - 1 || j != CF - 1) shared_barrier<SUBGROUP_SCOPE>();

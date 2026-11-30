@@ -92,6 +92,19 @@ KernelName span_entry(const char* entry, std::initializer_list<Tensor> ts) {
     return out;
 }
 
+KernelName activation_entry(const char* entry, DType output) {
+    KernelName out{};
+    if (output != DType::F16) {
+        std::snprintf(out.text, sizeof(out.text), "%s", entry);
+        return out;
+    }
+    NN_CHECK(vk::Context::get().hasFloat16(), "%s requires native FP16 storage", entry);
+    const char* dot = std::strchr(entry, '.');
+    NN_CHECK(dot && std::strlen(entry) + 4 < sizeof(out.text), "invalid kernel name '%s'", entry);
+    std::snprintf(out.text, sizeof(out.text), "%.*s_f16%s", int(dot - entry), entry, dot);
+    return out;
+}
+
 Tensor arena_tensor(vk::Arena& a, DType t, int64_t d0, int64_t d1, int64_t d2, int64_t d3,
                     int ndim) {
     Tensor out;

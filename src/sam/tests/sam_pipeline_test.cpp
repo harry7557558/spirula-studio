@@ -812,8 +812,9 @@ nn::Image make_image(int w, int h) {
 
 bool finite_result(const sam::Result& r) {
     for (const auto& d : r.detections) {
-        if (!std::isfinite(d.score) || !std::isfinite(d.box.x0) ||
-            !std::isfinite(d.box.y1))
+        if (!std::isfinite(d.score) || !std::isfinite(d.iou_score) ||
+            !std::isfinite(d.box.x0) || !std::isfinite(d.box.y0) ||
+            !std::isfinite(d.box.x1) || !std::isfinite(d.box.y1))
             return false;
         if (d.mask.data.size() != (size_t)d.mask.width * d.mask.height) return false;
         for (float value : d.sam_token)
@@ -852,6 +853,65 @@ bool same_mask(const sam::Mask& a, const sam::Mask& b) {
     return a.width > 0 && a.height > 0 && a.width == b.width && a.height == b.height &&
            a.data.size() == (size_t)a.width * a.height && a.data == b.data &&
            std::isfinite(a.iou_score) && a.iou_score == b.iou_score;
+}
+
+void test_fp16_activations(sam::Session& session, const nn::Image& img) {
+    nn::set_fp16_activations_enabled(true);
+    if (!nn::fp16_activations_enabled()) {
+        std::printf("  --   SAM 3 FP16 activation tier unavailable or disabled\n");
+        return;
+    }
+    std::vector<sam::ConceptPrompt> prompts(2);
+    prompts[0].text = "a cat";
+    prompts[1].text = "sky";
+    prompts[1].pos_exemplars.push_back({20, 20, 90, 80});
+    for (auto& p : prompts) {
+        p.score_threshold = 0.0f;
+        p.nms_threshold = 1.0f;
+    }
+
+    auto run = [&](bool fp16) {
+        nn::set_fp16_activations_enabled(fp16);
+        check(nn::fp16_activations_enabled() == fp16, "SAM 3 activation switch");
+        const bool encoded = session.encodeImage(img);
+        check(encoded, fp16 ? "FP16 encodeImage" : "FP32 encodeImage");
+        auto results = encoded ? session.segmentConcepts(prompts) : std::vector<sam::Result>{};
+        check(session.lastError().empty() && results.size() == prompts.size() &&
+                  std::all_of(results.begin(), results.end(), [](const auto& r) {
+                      return !r.detections.empty() && finite_result(r);
+                  }), fp16 ? "FP16 segmentConcepts" : "FP32 segmentConcepts");
+        return results;
+    };
+    const auto fp16 = run(true);
+    const auto fp32 = run(false);
+    nn::set_fp16_activations_enabled(true);
+    if (fp16.size() != prompts.size() || fp32.size() != prompts.size()) return;
+
+    const auto matches = [](const sam::Detection& a, const sam::Detection& b) {
+        if (std::abs(a.score - b.score) > 0.005f ||
+            std::abs(a.box.x0 - b.box.x0) > 0.3f || std::abs(a.box.y0 - b.box.y0) > 0.3f ||
+            std::abs(a.box.x1 - b.box.x1) > 0.3f || std::abs(a.box.y1 - b.box.y1) > 0.3f ||
+            a.mask.width != b.mask.width || a.mask.height != b.mask.height ||
+            a.mask.data.size() != b.mask.data.size()) return false;
+        const auto differing = std::inner_product(
+            a.mask.data.begin(), a.mask.data.end(), b.mask.data.begin(), size_t{0},
+            std::plus<>{}, std::not_equal_to<>{});
+        return differing <= a.mask.data.size() / 100;
+    };
+    for (size_t i = 0; i < prompts.size(); ++i) {
+        auto remaining = fp32[i].detections;
+        bool agree = !remaining.empty() && remaining.size() == fp16[i].detections.size();
+        for (const auto& detection : fp16[i].detections) {
+            auto match = std::find_if(remaining.begin(), remaining.end(),
+                                      [&](const auto& ref) { return matches(detection, ref); });
+            if (match == remaining.end()) {
+                agree = false;
+                break;
+            }
+            remaining.erase(match);
+        }
+        check(agree, "FP16 and FP32 concept detections agree");
+    }
 }
 
 void test_phrase_decoder(const std::string& path) {
@@ -1022,6 +1082,7 @@ int main(int argc, char** argv) {
 
     std::printf("\nSingle image\n");
     nn::Image img = make_image(160, 120);
+    test_fp16_activations(session, img);
     check(session.encodeImage(img), "encode image");
     if (!session.imageEncoded()) {
         std::printf("  encode failed: %s\n", session.lastError().c_str());

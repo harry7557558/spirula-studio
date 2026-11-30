@@ -87,17 +87,18 @@ KeySplit key_split(int64_t plan_nq, int plan_batch, int64_t nk, const AttnOpts& 
 
 // `spec` is shared with the combine pass; `espec` adds what the coop kernel needs.
 struct AttnKernel {
-    const char*  entry;
+    KernelName entry;
     vk::SpecList spec, espec;
 };
 
 AttnKernel attention_kernel(const Tensor& q, const Tensor& k, const AttnOpts& o,
-                            uint32_t splits) {
+                            uint32_t splits, DType output) {
     const bool coop = o.allow_coop && coop_matrix_enabled() && o.head_dim % 16 == 0;
     const bool coop2 = coop && o.head_dim <= 256 && coop_matrix2_enabled();
     AttnKernel kn;
-    kn.entry = coop2 ? "attention_coop2.flash_attn_coop2"
-                     : coop ? "attention_coop.flash_attn_coop" : "attention.flash_attn";
+    const char* entry = coop2 ? "attention_coop2.flash_attn_coop2"
+                      : coop ? "attention_coop.flash_attn_coop" : "attention.flash_attn";
+    kn.entry = activation_entry(entry, splits > 1 ? DType::F32 : output);
     kn.spec = {(uint32_t)o.head_dim, (uint32_t)o.bias_mode, (uint32_t)(q.dtype == DType::F16),
                (uint32_t)(k.dtype == DType::F16), splits > 1 ? 1u : 0u};
     kn.espec = kn.spec;
@@ -116,7 +117,7 @@ void attention_one(const Tensor& out, const Tensor& q, const Tensor& k, const Te
     // last chunk (Hiera runs 96 and 72).
     NN_CHECK(o.head_dim <= 256, "attention: head_dim %d exceeds the 256 ceiling",
                o.head_dim);
-    NN_CHECK(out.dtype == DType::F32, "attention output must be f32");
+    NN_CHECK(out.dtype == DType::F32 || out.dtype == DType::F16, "attention output must be float");
 
     check_span("attention", {out, q, k, v, o.bias});
 
@@ -162,7 +163,7 @@ void attention_one(const Tensor& out, const Tensor& q, const Tensor& k, const Te
         p.keys_per_split = ks.per;
         p.n_splits = splits;
     }
-    const AttnKernel kn = attention_kernel(q, k, o, splits);
+    const AttnKernel kn = attention_kernel(q, k, o, splits, out.dtype);
 
     const double work = attention_work(nq, nk, o);
     if (splits <= 1) {
@@ -171,6 +172,7 @@ void attention_one(const Tensor& out, const Tensor& q, const Tensor& k, const Te
         return;
     }
 
+    const KernelName combine = activation_entry("attention.flash_attn_combine", out.dtype);
     // The partials are dead the moment the combine is recorded, and the stream
     // barriers every dispatch, so rewinding the arena here cannot let a later op
     // race them.
@@ -193,7 +195,7 @@ void attention_one(const Tensor& out, const Tensor& q, const Tensor& k, const Te
     cp.n_heads = (uint32_t)o.n_heads;
     cp.n_splits = splits;
     cp.out_stride = (uint32_t)(o.out_stride > 0 ? o.out_stride : dim);
-    vk::Stream::get().dispatchFlat("attention.flash_attn_combine", kn.spec, nq * dim, 256,
+    vk::Stream::get().dispatchFlat(combine, kn.spec, nq * dim, 256,
                                    &cp, sizeof(cp), &cp.groups_per_row);
 }
 
@@ -234,7 +236,8 @@ void attention(const Tensor& out, const Tensor& q, const Tensor& k, const Tensor
                  "attention: batch bias tensor is too small");
     }
     if (metal_attention(out, q, k, v, nq, nk, o)) return;
-    const AttnKernel kn = attention_kernel(q, k, o, key_split(nq, o.batch, nk, o).splits);
+    const AttnKernel kn = attention_kernel(q, k, o, key_split(nq, o.batch, nk, o).splits,
+                                           out.dtype);
     const double cap = vk::Stream::get().workCap(kn.entry, kn.espec);
     const double work = attention_work(nq, nk, o);
     if (cap <= 0 || work <= cap) return attention_one(out, q, k, v, nq, nk, o, nq, o.batch);
@@ -280,7 +283,7 @@ void attention(const Tensor& out, const Tensor& q, const Tensor& k, const Tensor
 
 void rope(const Tensor& x, const Tensor& freqs, int n_heads, int head_dim, int64_t n,
           int batch, int64_t row_stride, bool split_half) {
-    NN_CHECK(x.dtype == DType::F32, "rope operates in place on f32");
+    NN_CHECK(x.dtype == DType::F32 || x.dtype == DType::F16, "rope requires floats");
     NN_CHECK(head_dim > 0 && n_heads > 0 && n > 0 && batch > 0 && (head_dim & 1) == 0,
              "rope: dimensions must be positive and head_dim even");
     NN_CHECK(freqs.numel() >= n * (head_dim / 2) * 2,
@@ -295,7 +298,7 @@ void rope(const Tensor& x, const Tensor& freqs, int n_heads, int head_dim, int64
     p.row_stride = (uint32_t)(row_stride > 0 ? row_stride : (int64_t)n_heads * head_dim);
     p.split_half = split_half ? 1u : 0u;
     const int64_t total = (int64_t)batch * n * n_heads * (head_dim / 2);
-    const KernelName entry = span_entry("misc.rope_apply", {x, freqs});
+    const KernelName entry = activation_entry(span_entry("misc.rope_apply", {x, freqs}), x.dtype);
     vk::Stream::get().dispatchFlat(entry, {0u, 0u}, total, 256, &p, sizeof(p),
                                    &p.groups_per_row);
 }

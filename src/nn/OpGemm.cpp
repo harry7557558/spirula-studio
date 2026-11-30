@@ -65,6 +65,7 @@ int64_t coop_tile_m(uint32_t subgroup) { return (int64_t)(256u / subgroup / 2u) 
 // -1 = follow the device probe; 0/1 = forced by set_coop_matrix_enabled().
 int g_coop_override = -1;
 std::atomic<bool> g_coop_gemm_fast{true};
+std::atomic<bool> g_fp16_activations{true};
 
 bool coop_gemm_fast_available(const vk::Context& ctx) {
     static const bool enabled_by_env = [] {
@@ -188,7 +189,7 @@ void dispatch_gemm(const Tensor& out, const Tensor& x_in, const Tensor& w_in,
     const int64_t N = out.cols();
     const int64_t K = w.cols();
 
-    NN_CHECK(out.dtype == DType::F32, "gemm output must be f32");
+    NN_CHECK(out.dtype == DType::F32 || out.dtype == DType::F16, "gemm output must be float");
     NN_CHECK(w.rows() == N, "gemm: weight is [%lld, %lld] but out has %lld columns",
                (long long)w.rows(), (long long)K, (long long)N);
     const bool gather = g.nbr.valid();
@@ -206,7 +207,8 @@ void dispatch_gemm(const Tensor& out, const Tensor& x_in, const Tensor& w_in,
                  (long long)M);
     }
     if (residual.valid())
-        NN_CHECK(residual.numel() >= M * N, "gemm: residual is too small");
+        NN_CHECK(residual.dtype == out.dtype && residual.numel() >= M * N,
+                 "gemm: residual must match the output dtype and cover all elements");
     if (bias.valid())
         NN_CHECK(bias.numel() >= N, "gemm: bias has %lld entries, need %lld",
                    (long long)bias.numel(), (long long)N);
@@ -241,7 +243,7 @@ void dispatch_gemm(const Tensor& out, const Tensor& x_in, const Tensor& w_in,
 
     check_span("gemm", {w, bias});
     if (gather) check_span("gemm", {x, g.nbr});
-    const int64_t x_elem = x.dtype == DType::F16 ? 2 : 4;
+    const int64_t x_elem = dtype_size(x.dtype), out_elem = dtype_size(out.dtype);
 
     // Row tiles take one grid axis (65535 cap: a full-resolution 1x1 conv passes
     // 4.2 M rows), each call must stay inside one pointer span and one submit's
@@ -249,7 +251,7 @@ void dispatch_gemm(const Tensor& out, const Tensor& x_in, const Tensor& w_in,
     auto by_rows = [&](int64_t tile_m, const char* entry, const vk::SpecList& kspec,
                        const auto& run) {
         // A row tile is the dispatch granularity, so the span is counted in tiles.
-        const int64_t pitch = std::max(N * 4, (int64_t)p.x_row_stride * x_elem);
+        const int64_t pitch = std::max(N * out_elem, (int64_t)p.x_row_stride * x_elem);
         const int64_t tiles = span_rows("gemm", pitch * tile_m);
         const double tile_work = 2.0 * tile_m * N * K;
         const double cap = vk::Stream::get().workCap(entry, kspec);
@@ -260,11 +262,11 @@ void dispatch_gemm(const Tensor& out, const Tensor& x_in, const Tensor& w_in,
             const int64_t rows = std::min(per_call, M - m0);
             GemmParams q = p;
             q.M = (uint32_t)rows;
-            q.out = p.out + (uint64_t)m0 * N * 4;
+            q.out = p.out + (uint64_t)m0 * N * out_elem;
             // A gathered x is indexed by neighbour id, so its table moves instead.
             if (gather) q.nbr = p.nbr + (uint64_t)m0 * p.taps * 4;
             else q.x = p.x + (uint64_t)m0 * p.x_row_stride * x_elem;
-            if (residual.valid()) q.residual = p.residual + (uint64_t)m0 * N * 4;
+            if (residual.valid()) q.residual = p.residual + (uint64_t)m0 * N * out_elem;
             run(q, rows);
         }
     };
@@ -288,9 +290,10 @@ void dispatch_gemm(const Tensor& out, const Tensor& x_in, const Tensor& w_in,
                                (uint32_t)(residual.valid() ? 1 : 0),
                                (uint32_t)(wide_m / 32),
                                last_spec};
-            const char* entry = use_small_tile ? "gemm_coop.gemm_nt_coop_small_m"
-                                : use_fast ? "gemm_coop_fast.gemm_nt_coop_fast"
-                                           : "gemm_coop.gemm_nt_coop";
+            const char* kernel = use_small_tile ? "gemm_coop.gemm_nt_coop_small_m"
+                               : use_fast ? "gemm_coop_fast.gemm_nt_coop_fast"
+                                          : "gemm_coop.gemm_nt_coop";
+            const KernelName entry = activation_entry(kernel, out.dtype);
             by_rows(tile_m, entry, cspec, [&](const GemmParams& q, int64_t rows) {
                 vk::Stream::get().dispatch(entry, cspec, tn,
                                            (uint32_t)((rows + tile_m - 1) / tile_m), 1,
@@ -307,7 +310,8 @@ void dispatch_gemm(const Tensor& out, const Tensor& x_in, const Tensor& w_in,
         const uint32_t per_row = (uint32_t)std::min<int64_t>(N, 65535);
         const uint32_t rows = (uint32_t)((N + per_row - 1) / per_row);
         p.groups_per_row = per_row;
-        vk::Stream::get().dispatch("gemm.gemm_nt_thin", spec, per_row, rows, (uint32_t)M, &p,
+        const KernelName entry = activation_entry("gemm.gemm_nt_thin", out.dtype);
+        vk::Stream::get().dispatch(entry, spec, per_row, rows, (uint32_t)M, &p,
                                    sizeof(p), 2.0 * M * N * K);
     } else {
         // gemm_nt_big keeps the weight tile packed as fp16 in shared, so it has
@@ -315,7 +319,9 @@ void dispatch_gemm(const Tensor& out, const Tensor& x_in, const Tensor& w_in,
         // activation) and does not handle one.
         const bool wide =
             M >= kBigTileLimit && N >= kBigTileLimit && w.dtype == DType::F16;
-        const TileKernel& k = wide ? tile_kernels().f16 : tile_kernels().any;
+        TileKernel k = wide ? tile_kernels().f16 : tile_kernels().any;
+        const KernelName entry = activation_entry(k.entry, out.dtype);
+        k.entry = entry;
         by_rows(k.tile, k.entry, spec, [&](const GemmParams& q, int64_t rows) {
             dispatch_tile(k, spec, rows, N, q);
         });
@@ -335,6 +341,19 @@ void set_coop_matrix_enabled(bool on) {
     // Asking for it where the device cannot do it would trip the driver on the
     // module's capabilities, not degrade -- so this only ever narrows.
     g_coop_override = (on && vk::Context::get().hasCoopMat()) ? 1 : 0;
+}
+
+bool fp16_activations_enabled() {
+    static const bool enabled_by_env = [] {
+        const char* value = spirula::env("NN_FP16");
+        return !value || std::strcmp(value, "0") != 0;
+    }();
+    return enabled_by_env && g_fp16_activations.load(std::memory_order_relaxed) &&
+           vk::Context::get().hasFloat16() && coop_matrix_enabled();
+}
+
+void set_fp16_activations_enabled(bool on) {
+    g_fp16_activations.store(on, std::memory_order_relaxed);
 }
 
 bool coop_gemm_fast_enabled() {

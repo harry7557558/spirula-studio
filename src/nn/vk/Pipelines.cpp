@@ -202,7 +202,7 @@ VkPipeline Pipelines::acquire(const char* entry_name, const SpecList& spec) {
         stage.pNext = &rss;
     }
     // Four-lane softmax reductions need every lane in each quad.
-    if (mod_name == "attention_coop2")
+    if (ep == "flash_attn_coop2")
         stage.flags |= VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT_EXT;
 
     VkComputePipelineCreateInfo cpi{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};

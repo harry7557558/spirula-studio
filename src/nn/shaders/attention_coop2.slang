@@ -67,7 +67,7 @@ void stage_q(uint t, uint q0, uint c0, uint base, AttnParams p) {
         const uint c = i % QK_CHUNK;
         const uint q = q0 + row;
         sQ[row * QK_STRIDE + c] = float16_t(q < p.nq && c0 + c < uint(kHeadDim)
-            ? load_elem(p.q, base + q * p.q_stride + c0 + c, kQF16 != 0)
+            ? load_activation(p.q, base + q * p.q_stride + c0 + c, kQF16 != 0)
             : 0.0f);
     }
 }
@@ -78,7 +78,7 @@ void stage_k(uint t, uint j0, uint j_end, uint c0, uint base, AttnParams p) {
         const uint c = i % QK_CHUNK;
         const uint k = j0 + row;
         sKP[row * QK_STRIDE + c] = float16_t(k < j_end && c0 + c < uint(kHeadDim)
-            ? load_elem(p.k, base + k * p.k_stride + c0 + c, kKVF16 != 0)
+            ? load_activation(p.k, base + k * p.k_stride + c0 + c, kKVF16 != 0)
             : 0.0f);
     }
 }
@@ -92,7 +92,7 @@ void stage_v(uint t, uint j0, uint j_end, uint c0, uint base, AttnParams p) {
         const uint k = j0 + row;
         const uint offset = ((c / FRAG) * BC + row) * FRAG + c % FRAG;
         sV[offset] = float16_t(k < j_end
-            ? load_elem(p.v, base + k * p.v_stride + c0 + c, kKVF16 != 0)
+            ? load_activation(p.v, base + k * p.v_stride + c0 + c, kKVF16 != 0)
             : 0.0f);
     }
 }
@@ -254,7 +254,12 @@ void flash_attn_coop2(uint3 gid : SV_GroupID, uint t : SV_GroupIndex, uniform At
             [unroll]
             for (uint i = lane; i < FRAG * FRAG; i += 32) {
                 const uint q = q0 + row0 + i / FRAG;
-                if (q < p.nq) p.out[obase + q * p.out_stride + d + i % FRAG] = sScore[slot + i];
+                if (q < p.nq) {
+                    const uint index = obase + q * p.out_stride + d + i % FRAG;
+                    const float value = sScore[slot + i];
+                    if (kSplitK != 0) p.out[index] = value;
+                    else store_activation(p.out, index, value);
+                }
             }
         }
         GroupMemoryBarrierWithGroupSync();

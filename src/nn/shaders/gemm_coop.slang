@@ -20,11 +20,11 @@ using namespace linalg;
 [SpecializationConstant] const int kGatherCi    = 0;   // as gemm.slang's
 
 struct GemmParams {
-    float* out;       // [M, N] f32
+    float* out;       // [M, N]
     uint*  x;         // [M, K] f32 or packed f16
     uint*  w;         // [N, K] packed f16
     uint*  bias;      // [N]    f32 (never null: launchers substitute a zeroed block)
-    float* residual;  // [M, N] f32 (never null)
+    float* residual;  // [M, N], same dtype as out
     uint   M;
     uint   N;
     uint   K;
@@ -41,18 +41,18 @@ struct GemmParams {
 };
 
 float load_x(GemmParams p, uint m, uint k) {
-    if (kGatherCi == 0) return load_elem(p.x, m * p.x_row_stride + k, kInputF16 != 0);
+    if (kGatherCi == 0) return load_activation(p.x, m * p.x_row_stride + k, kInputF16 != 0);
     const uint tap = k / uint(kGatherCi);
     const int id = int(p.nbr[m * p.taps + tap]);
     if (id < 0 || uint(id) >= p.n_in) return 0.0f;
-    return load_elem(p.x, uint(id) * uint(kGatherCi) + (k - tap * uint(kGatherCi)), false);
+    return load_activation(p.x, uint(id) * uint(kGatherCi) + (k - tap * uint(kGatherCi)), false);
 }
 
 void store_output(GemmParams p, uint m, uint n, float v) {
     if (kHasBias != 0) v += asfloat(p.bias[n]);
     const uint i = m * p.N + n;
-    if (kHasResidual != 0) v += p.residual[i];
-    p.out[i] = apply_act(v, kAct);
+    if (kHasResidual != 0) v += load_output(p.residual, i);
+    store_activation(p.out, i, apply_act(v, kAct));
 }
 
 typealias MatA = CoopMat<float16_t, MemoryScope::Subgroup, 16, 16, CoopMatMatrixUse::MatrixA>;

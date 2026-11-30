@@ -203,8 +203,8 @@ void fusion_encoder_prefix(const SamModel& m, vk::Arena& arena,
     vk::ArenaScope scope(arena);
     const int64_t N = feats.rows(), D = m.hp().neck_dim;
     const auto& W = m.w();
-    Tensor xn = nn::arena_tensor(arena, nn::DType::F32, N, D);
-    Tensor xnp = nn::arena_tensor(arena, nn::DType::F32, N, D);
+    Tensor xn = nn::arena_tensor(arena, feats.dtype, N, D);
+    Tensor xnp = nn::arena_tensor(arena, feats.dtype, N, D);
     nn::layer_norm(xn, feats, W.get("fenc.layers.0.norm1.weight"),
                    W.get("fenc.layers.0.norm1.bias"));
     nn::add(xnp, xn, pos);
@@ -231,10 +231,10 @@ void fusion_encoder(const SamModel& m, vk::Arena& arena, const Tensor& feats,
         std::snprintf(p, sizeof p, "fenc.layers.%d", i);
         auto wt = [&](const char* s) { return W.getf("%s.%s", p, s); };
 
-        Tensor xn = nn::arena_tensor(arena, nn::DType::F32, rows, D);
+        Tensor xn = nn::arena_tensor(arena, feats.dtype, rows, D);
         if (i != 0 || !prefix_done) {
             vk::ArenaScope sa(arena);
-            Tensor xnp = nn::arena_tensor(arena, nn::DType::F32, rows, D);
+            Tensor xnp = nn::arena_tensor(arena, feats.dtype, rows, D);
             nn::layer_norm(xn, feats, wt("norm1.weight"), wt("norm1.bias"));
             nn::add_tiled(xnp, xn, pos, batch, (int)N, (int)D, 1, (int)N);
             mha_fused(arena, feats, xnp, xnp, xn, N, N, wt("sa.in_proj_weight"),
@@ -249,7 +249,7 @@ void fusion_encoder(const SamModel& m, vk::Arena& arena, const Tensor& feats,
                   h.fenc_heads, AttnBias::PerKey, prompt_bias, feats, batch);
 
         nn::layer_norm(xn, feats, wt("norm3.weight"), wt("norm3.bias"));
-        Tensor hid = nn::arena_tensor(arena, nn::DType::F32, rows,
+        Tensor hid = nn::arena_tensor(arena, feats.dtype, rows,
                                       wt("linear1.weight").rows());
         nn::LinearOpts l1;
         l1.bias = wt("linear1.bias");
@@ -417,6 +417,7 @@ void detr_decoder(const SamModel& m, vk::Arena& arena, const Tensor& enc_feats,
     const int64_t S = m.grid();
     const int64_t NKV = S * S;
     const int NH = h.ddec_heads;
+    const nn::DType act_dt = enc_feats.dtype;
     const int64_t rows = batch * NQ, q_rows = batch * (NQ + 1);
 
     out.boxes = nn::arena_tensor(arena, nn::DType::F32, rows, 4);
@@ -426,7 +427,7 @@ void detr_decoder(const SamModel& m, vk::Arena& arena, const Tensor& enc_feats,
     const Tensor& boxes = out.boxes;
 
     vk::ArenaScope scope(arena);
-    Tensor queries = nn::arena_tensor(arena, nn::DType::F32, q_rows, D);
+    Tensor queries = nn::arena_tensor(arena, act_dt, q_rows, D);
     const int64_t query_stride = (NQ + 1) * D, content_stride = NQ * D;
     nn::strided_copy(queries, W.get("ddec.presence_token.weight"), batch, D, 0, query_stride);
     nn::strided_copy(queries.offsetElems(D), W.get("ddec.query_embed.weight"),
@@ -435,8 +436,8 @@ void detr_decoder(const SamModel& m, vk::Arena& arena, const Tensor& enc_feats,
     nn::unary(boxes, boxes, Act::Sigmoid);
 
     Tensor query_pos = nn::arena_tensor(arena, nn::DType::F32, q_rows, D);
-    Tensor qin = nn::arena_tensor(arena, nn::DType::F32, q_rows, D);
-    Tensor kin = nn::arena_tensor(arena, nn::DType::F32, batch * NKV, D);
+    Tensor qin = nn::arena_tensor(arena, act_dt, q_rows, D);
+    Tensor kin = nn::arena_tensor(arena, act_dt, batch * NKV, D);
     nn::add_tiled(kin, enc_feats, enc_pos, batch, (int)NKV, (int)D, 1, (int)NKV);
 
     for (int i = 0; i < h.ddec_layers; ++i) {
@@ -474,7 +475,7 @@ void detr_decoder(const SamModel& m, vk::Arena& arena, const Tensor& enc_feats,
         nn::layer_norm(queries, queries, wt("norm1.weight"), wt("norm1.bias"));
 
         {
-            Tensor hid = nn::arena_tensor(arena, nn::DType::F32, q_rows,
+            Tensor hid = nn::arena_tensor(arena, act_dt, q_rows,
                                           wt("linear1.weight").rows());
             nn::LinearOpts l1;
             l1.bias = wt("linear1.bias");
@@ -540,16 +541,17 @@ void segmentation_head(const SamModel& m, vk::Arena& arena, const Tensor& enc_fe
     const int64_t D = m.hp().neck_dim;
     const int64_t G = m.grid();
     const int64_t S = G * 4;
+    const nn::DType act_dt = enc_feats.dtype;
     if (n_queries == 0) return;
 
     vk::ArenaScope scope(arena);
 
     // Cross-attend the fusion output to the prompt once more, then use it in
     // place of the lowest-resolution FPN level (_embed_pixels in the reference).
-    Tensor enc = nn::arena_tensor(arena, nn::DType::F32, G * G, D);
+    Tensor enc = nn::arena_tensor(arena, act_dt, G * G, D);
     nn::strided_copy(enc, enc_feats, G * G, D, D, D);
     {
-        Tensor xn = nn::arena_tensor(arena, nn::DType::F32, G * G, D);
+        Tensor xn = nn::arena_tensor(arena, act_dt, G * G, D);
         nn::layer_norm(xn, enc, W.get("seg.cross_attn_norm.weight"),
                        W.get("seg.cross_attn_norm.bias"));
         mha_fused(arena, enc, xn, prompt, prompt, G * G, n_prompt,
@@ -597,7 +599,7 @@ void segmentation_head(const SamModel& m, vk::Arena& arena, const Tensor& enc_fe
     }
     // (The reference allocates a third conv layer here and never uses it.)
 
-    Tensor pixel_embed = nn::arena_tensor(arena, nn::DType::F32, S * S, D);
+    Tensor pixel_embed = nn::arena_tensor(arena, act_dt, S * S, D);
     {
         nn::LinearOpts lo;
         lo.bias = W.get("seg.instance_seg_head.bias");
@@ -605,7 +607,7 @@ void segmentation_head(const SamModel& m, vk::Arena& arena, const Tensor& enc_fe
                    W.get("seg.instance_seg_head.weight"), lo);
     }
 
-    Tensor mask_embed = nn::arena_tensor(arena, nn::DType::F32, n_queries, D);
+    Tensor mask_embed = nn::arena_tensor(arena, act_dt, n_queries, D);
     mlp_relu(arena, mask_embed, queries, m, "seg.mask_predictor.mask_embed.layers", 3);
 
     // masks[q][p] = <mask_embed[q], pixel_embed[p]> -- einsum('qc,pc->qp').
@@ -614,24 +616,25 @@ void segmentation_head(const SamModel& m, vk::Arena& arena, const Tensor& enc_fe
 
 namespace {
 
-uint64_t float_bytes(int64_t elements) {
-    return vk::Arena::alignedBytes(elements * sizeof(float));
+uint64_t float_bytes(int64_t elements, nn::DType dtype = nn::DType::F32) {
+    return vk::Arena::alignedBytes(elements * nn::dtype_size(dtype));
 }
 
 uint64_t mha_bytes(vk::Arena& arena, int batch, int64_t nq, int64_t nk, int64_t dim,
-                   int heads) {
+                   int heads, nn::DType dtype = nn::DType::F32) {
     nn::AttnOpts opts;
     opts.arena = &arena;
     opts.batch = batch;
     opts.n_heads = heads;
     opts.head_dim = (int)(dim / heads);
-    return 2 * (float_bytes(batch * nq * dim) + float_bytes(batch * nk * dim)) +
+    return 2 * (float_bytes(batch * nq * dim, dtype) + float_bytes(batch * nk * dim, dtype)) +
            nn::attention_scratch_bytes(nq, nk, opts);
 }
 
-uint64_t mlp_bytes(const WeightStore& w, const char* prefix, int64_t rows) {
-    return float_bytes(rows * w.getf("%s.0.weight", prefix).rows()) +
-           float_bytes(rows * w.getf("%s.1.weight", prefix).rows());
+uint64_t mlp_bytes(const WeightStore& w, const char* prefix, int64_t rows,
+                   nn::DType dtype = nn::DType::F32) {
+    return float_bytes(rows * w.getf("%s.0.weight", prefix).rows(), dtype) +
+           float_bytes(rows * w.getf("%s.1.weight", prefix).rows(), dtype);
 }
 
 int64_t ffn_width(const WeightStore& w, const char* prefix, int layers) {
@@ -644,21 +647,22 @@ int64_t ffn_width(const WeightStore& w, const char* prefix, int layers) {
 }  // namespace
 
 uint64_t concept_mask_scratch_bytes(const SamModel& m, vk::Arena& arena, int64_t tokens,
-                                    int64_t masks, uint64_t stride) {
+                                    int64_t masks, uint64_t stride, nn::DType act_dt) {
     if (masks == 0) return 0;
     const int64_t d = m.hp().neck_dim, n = (int64_t)m.grid() * m.grid();
-    const auto image = float_bytes(n * d);
+    const auto image = float_bytes(n * d, act_dt);
     const auto mid = float_bytes(4 * n * d), fine = float_bytes(16 * n * d);
+    const auto pixel_embed = float_bytes(16 * n * d, act_dt);
     const auto conv_scratch = [d](int64_t positions) {
         return std::max(float_bytes(8 * 2),
                         vk::Arena::alignedBytes(nn::conv2d_im2col_bytes(positions, 9 * d)));
     };
     const auto decode = image + std::max({
-        image + mha_bytes(arena, 1, n, tokens, d, 8),
+        image + mha_bytes(arena, 1, n, tokens, d, 8, act_dt),
         3 * mid + conv_scratch(4 * n),
         mid + 3 * fine + conv_scratch(16 * n),
-        mid + 2 * fine + float_bytes(masks * d) +
-            mlp_bytes(m.w(), "seg.mask_predictor.mask_embed.layers", masks)});
+        mid + fine + pixel_embed + float_bytes(masks * d, act_dt) +
+            mlp_bytes(m.w(), "seg.mask_predictor.mask_embed.layers", masks, act_dt)});
     return float_bytes(masks) + float_bytes(masks * d) + float_bytes(masks * 16 * n) +
            std::max(decode, vk::Arena::alignedBytes(stride));
 }
@@ -684,12 +688,12 @@ uint64_t concept_prompt_scratch_bytes(const SamModel& m, vk::Arena& arena, int64
 }
 
 uint64_t concept_batch_bytes(const SamModel& m, vk::Arena& arena, int batch, int64_t tokens,
-                             uint64_t prompt_scratch, uint64_t mask_scratch) {
+                             uint64_t prompt_scratch, uint64_t mask_scratch, nn::DType act_dt) {
     const auto& h = m.hp();
     const auto& w = m.w();
     const int64_t d = h.neck_dim, n = (int64_t)m.grid() * m.grid(), nq = h.ddec_num_queries;
     const int64_t q = nq + 1, br = batch * nq, pr = batch * tokens;
-    const auto image = float_bytes(batch * n * d);
+    const auto image = float_bytes(batch * n * d, act_dt);
     const auto query = float_bytes(batch * q * d), content = float_bytes(br * d);
     const auto prompt = float_bytes(pr * d), boxes = float_bytes(br * 4);
     const auto inputs = image + prompt + 2 * float_bytes(pr);
@@ -698,10 +702,12 @@ uint64_t concept_batch_bytes(const SamModel& m, vk::Arena& arena, int batch, int
     // Fusion keeps one normalized image tensor live across its three sublayers.
     uint64_t fusion = 0;
     if (h.fenc_layers > 0) {
-        fusion = image + std::max(mha_bytes(arena, batch, n, tokens, d, h.fenc_heads),
-                                  float_bytes(batch * n * ffn_width(w, "fenc", h.fenc_layers)));
+        fusion = image + std::max(
+            mha_bytes(arena, batch, n, tokens, d, h.fenc_heads, act_dt),
+            float_bytes(batch * n * ffn_width(w, "fenc", h.fenc_layers), act_dt));
         if (h.fenc_layers > 1)
-            fusion = std::max(fusion, 2 * image + mha_bytes(arena, batch, n, n, d, h.fenc_heads));
+            fusion = std::max(fusion,
+                2 * image + mha_bytes(arena, batch, n, n, d, h.fenc_heads, act_dt));
     }
 
     uint64_t decoder_layer = 0;
@@ -709,10 +715,10 @@ uint64_t concept_batch_bytes(const SamModel& m, vk::Arena& arena, int batch, int
         const int heads = h.ddec_heads;
         decoder_layer = std::max({
             float_bytes(br * 512) + 2 * content,
-            mha_bytes(arena, batch, q, q, d, heads),
-            mha_bytes(arena, batch, q, tokens, d, heads),
-            float_bytes(batch * heads * q * n) + mha_bytes(arena, batch, q, n, d, heads),
-            float_bytes(batch * q * ffn_width(w, "ddec", h.ddec_layers)),
+            mha_bytes(arena, batch, q, q, d, heads, act_dt),
+            mha_bytes(arena, batch, q, tokens, d, heads, act_dt),
+            float_bytes(batch * heads * q * n) + mha_bytes(arena, batch, q, n, d, heads, act_dt),
+            float_bytes(batch * q * ffn_width(w, "ddec", h.ddec_layers), act_dt),
             content + boxes + mlp_bytes(w, "ddec.bbox_embed.layers", br)});
     }
     const auto scoring = prompt + std::max(
@@ -720,7 +726,8 @@ uint64_t concept_batch_bytes(const SamModel& m, vk::Arena& arena, int batch, int
         content + 2 * float_bytes(batch * d));
     const auto presence = float_bytes(batch * d) +
                           mlp_bytes(w, "ddec.presence_token_head.layers", batch);
-    const auto decoder = 3 * query + image + std::max({decoder_layer, scoring, presence});
+    const auto decoder = 2 * float_bytes(batch * q * d, act_dt) + query + image +
+                         std::max({decoder_layer, scoring, presence});
     return inputs + std::max({prompt_scratch, fusion, outputs + std::max(decoder, mask_scratch)});
 }
 

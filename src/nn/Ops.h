@@ -82,6 +82,10 @@ void matmul_nt(const Tensor& out, const Tensor& a, const Tensor& b, float alpha 
 bool coop_matrix_enabled();
 void set_coop_matrix_enabled(bool on);
 
+// Model opt-in. SS_NN_FP16=0 also disables the tier when the runtime switch is on.
+bool fp16_activations_enabled();
+void set_fp16_activations_enabled(bool on);
+
 // The Tiered Fast Path needs 32 KiB of shared memory. SS_NN_GEMM_FAST=0
 // disables it for the process; the runtime switch also allows in-process A/B.
 bool coop_gemm_fast_enabled();
@@ -146,8 +150,7 @@ bool fp16_active();
 // Normalization
 // ================
 
-// LayerNorm over the last dimension. `residual`, when present, is added to x
-// first -- the post-norm pattern `x = LN(x + sublayer(x))`.
+// LayerNorm over the last dimension. A residual uses the output dtype and is added before normalization.
 void layer_norm(const Tensor& out, const Tensor& x, const Tensor& w, const Tensor& b,
                 float eps = 1e-5f, const Tensor& residual = {});
 

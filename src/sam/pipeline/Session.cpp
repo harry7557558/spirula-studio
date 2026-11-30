@@ -316,7 +316,8 @@ std::vector<Result> Session::Impl::runConcepts(const std::vector<ConceptPrompt>&
     vk::ArenaScope frame(arena);
     const auto pe = model.neckPe().view(N, D);
     const auto img_feats = feats.det[2].view(N, D);
-    auto prefix = nn::arena_tensor(arena, nn::DType::F32, N, D);
+    const nn::DType act_dt = nn::fp16_activations_enabled() ? nn::DType::F16 : nn::DType::F32;
+    auto prefix = nn::arena_tensor(arena, act_dt, N, D);
     nn::strided_copy(prefix, img_feats, N, D, D, D);
     model::fusion_encoder_prefix(model, arena, prefix, pe);
 
@@ -362,10 +363,10 @@ std::vector<Result> Session::Impl::runConcepts(const std::vector<ConceptPrompt>&
             const int64_t max_masks = prompt.max_detections > 0 ?
                 std::min<int64_t>(NQ, prompt.max_detections) : NQ;
             const auto decode = std::max(mask_scratch,
-                model::concept_mask_scratch_bytes(model, arena, tokens, max_masks, stride));
+                model::concept_mask_scratch_bytes(model, arena, tokens, max_masks, stride, act_dt));
             // One phrase can size mask workspace after thresholding.
             const auto bytes = model::concept_batch_bytes(
-                model, arena, (int)count + 1, padded, build, count == 0 ? 0 : decode);
+                model, arena, (int)count + 1, padded, build, count == 0 ? 0 : decode, act_dt);
             if (bytes + kArenaMargin > available) break;
             T = padded;
             prompt_scratch = build;
@@ -375,7 +376,7 @@ std::vector<Result> Session::Impl::runConcepts(const std::vector<ConceptPrompt>&
 
         vk::ArenaScope batch(arena);
         std::vector<Phrase> phrases(count);
-        auto fused = nn::arena_tensor(arena, nn::DType::F32, count * N, D);
+        auto fused = nn::arena_tensor(arena, act_dt, count * N, D);
         auto tokens = nn::arena_tensor(arena, nn::DType::F32, count * T, D);
         auto bias = nn::arena_tensor(arena, nn::DType::F32, count, T);
         auto valid = nn::arena_tensor(arena, nn::DType::F32, count, T);
@@ -469,7 +470,7 @@ std::vector<Result> Session::Impl::runConcepts(const std::vector<ConceptPrompt>&
                 if (!n) continue;
                 const int64_t length = prompt_tokens(prompts[first + b]);
                 const auto mask_headroom = arena.capacity() - vk::Arena::alignedBytes(arena.mark());
-                NN_CHECK(model::concept_mask_scratch_bytes(model, arena, length, n, stride) <=
+                NN_CHECK(model::concept_mask_scratch_bytes(model, arena, length, n, stride, act_dt) <=
                              mask_headroom,
                          "Concept Segmentation masks exceed activation arena headroom");
                 vk::ArenaScope decode(arena);
