@@ -566,6 +566,10 @@ private:
         snapToFrames(asmSplit_);
         snapToFrames(cgSplit_);
         const int nAsm = (int)asmSplit_.size() - 1, nCg = (int)cgSplit_.size() - 1;
+        // Points come in id order, which bunches the long old tracks: equal point
+        // counts gave one task 2.6x the mean observations (F-PI, 16 threads).
+        const int nPt = taskCount(nPts_, 2048, nthreads_);
+        splitByWeight(P_.obs_ranges, nPt > 1 ? 8 * nPt : 1, ptSplit_);
 
         if (!useCG_ || haveFallback_) {
             S_.init(n_);
@@ -622,8 +626,8 @@ private:
         return (double)b / (1024.0 * 1024.0);
     }
 
-    static void splitByWeight(const std::vector<uint64_t>& pre, int ntasks,
-                              std::vector<uint32_t>& out) {
+    template <class T>
+    static void splitByWeight(const std::vector<T>& pre, int ntasks, std::vector<uint32_t>& out) {
         const uint32_t n = (uint32_t)pre.size() - 1;
         out.assign(1, 0);
         for (int t = 1; t < ntasks; t++) {
@@ -755,12 +759,11 @@ private:
         auto tp = Clock::now();
         withLoss(opt_.loss, [&](auto L) {
             using LT = decltype(L);
-            const int nt = taskCount(nPts_, 2048, nthreads_);
+            const int nt = (int)ptSplit_.size() - 1;
             taskSec_.assign(nt, 0.0);
             pool_->run(nt, nthreads_, [&](int t, int) {
                 auto t0 = Clock::now();
-                int64_t lo, hi;
-                taskRange(nPts_, nt, t, lo, hi);
+                const uint32_t lo = ptSplit_[t], hi = ptSplit_[t + 1];
                 double jcf[2 * kMaxCamDof], jpf[6], r[2], jcl[2 * kMaxCamDof], jpl[6];
                 for (int64_t p = lo; p < hi; p++) {
                     double App[9] = {}, Bp[3] = {};
@@ -1796,7 +1799,7 @@ private:
     double tcLambda_ = 0, lastCg_ = 0;
     static constexpr uint32_t kTcMaxDim = 4096;
     static constexpr double kTcMinIters = 12;
-    std::vector<uint32_t> asmSplit_, cgSplit_;
+    std::vector<uint32_t> asmSplit_, cgSplit_, ptSplit_;
     sfm::PriorAssembler prior_;
     bool hasPriors_ = false;
     bool absCentres_ = false;
