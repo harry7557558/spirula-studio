@@ -35,7 +35,7 @@ namespace gui {
 
 namespace {
 
-const ImVec4 kModifiedColor(1.0f, 0.72f, 0.25f, 1.0f);
+const ImVec4& kModifiedColor = kWarn;
 
 // A field's width once its label has taken the left of the row: the rest of
 // the row, up to the width every form shares.

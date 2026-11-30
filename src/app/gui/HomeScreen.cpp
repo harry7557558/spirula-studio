@@ -99,10 +99,10 @@ std::tm local_tm(std::time_t t) {
 ImVec4 recent_color(RecentKind k) {
     switch (k) {
         case RecentKind::Dataset:        return kAccentText;
-        case RecentKind::Reconstruction: return ImVec4(0.310f, 0.820f, 0.773f, 1.0f);
-        case RecentKind::Model:          return ImVec4(0.961f, 0.647f, 0.357f, 1.0f);
+        case RecentKind::Reconstruction: return ink(ImVec4(0.310f, 0.820f, 0.773f, 1.0f));
+        case RecentKind::Model:          return ink(ImVec4(0.961f, 0.647f, 0.357f, 1.0f));
         case RecentKind::Run:            return kOk;
-        case RecentKind::Project:        return ImVec4(0.816f, 0.635f, 1.0f, 1.0f);
+        case RecentKind::Project:        return ink(ImVec4(0.816f, 0.635f, 1.0f, 1.0f));
     }
     return kDim;
 }

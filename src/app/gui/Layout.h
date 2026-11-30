@@ -80,10 +80,10 @@ inline constexpr ImVec4 kSpectrum[4] = {
     {0.545f, 0.361f, 0.965f, 1.0f}, {0.231f, 0.616f, 1.0f, 1.0f},
     {0.133f, 0.827f, 0.773f, 1.0f}, {0.420f, 0.910f, 0.627f, 1.0f}};
 
-// Status colours for text and marks.
-inline constexpr ImVec4 kOk(0.239f, 0.839f, 0.549f, 1.0f);
-inline constexpr ImVec4 kWarn(0.961f, 0.722f, 0.239f, 1.0f);
-inline constexpr ImVec4 kErr(1.0f, 0.439f, 0.439f, 1.0f);
+// Status colours for text and marks; deeper on the light theme.
+inline ImVec4 kOk(0.239f, 0.839f, 0.549f, 1.0f);
+inline ImVec4 kWarn(0.961f, 0.722f, 0.239f, 1.0f);
+inline ImVec4 kErr(1.0f, 0.439f, 0.439f, 1.0f);
 inline const ImVec4& kDim = kTextHint;
 // The button that leads on to the next stage, at rest, hovered and pressed.
 inline const ImVec4& kGoButton = kAccent;
@@ -92,13 +92,17 @@ inline const ImVec4& kGoButtonActive = kAccentActive;
 
 // How the interface looks beyond its size: the user's choices in Settings.
 struct Appearance {
-    enum class Theme { Abyss, Graphite };
+    enum class Theme { Abyss, Graphite, Pearl };
     Theme theme = Theme::Abyss;
     int accent = 0;          // into kAccents
     bool compact = true;     // the earlier interface's padding, gaps and text
     float text = 1.0f;       // the text's share of the interface size
 };
 Appearance& appearance();
+// The light theme: what is drawn on its surfaces goes darker, not lighter.
+inline bool light_theme() { return appearance().theme == Appearance::Theme::Pearl; }
+// `c`, chosen to read on the dark themes, deepened on the light one.
+ImVec4 ink(ImVec4 c);
 // The palette from appearance(), at once; the style follows on the next frame.
 void apply_appearance();
 // A theme's frame, screen, card and field colours, for a picture of it.

@@ -53,7 +53,7 @@ bool nav_item(const i18n::Msg& name, Icon icon, bool active, float w) {
 bool theme_tile(const i18n::Msg& name, Appearance::Theme t, bool chosen) {
     ImVec4 c[4];
     theme_preview(t, c);
-    const float w = px(168.0f), h = px(104.0f);
+    const float w = px(150.0f), h = px(94.0f);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::BeginGroup();
     const bool hit = ui::InvisibleButtonRaw(name.id, ImVec2(w, h));
@@ -175,15 +175,20 @@ void GuiApp::draw_settings_window() {
         case Look: {
             form_label(msg::theme_label.get());
             ImGui::NewLine();
-            if (theme_tile(msg::theme_abyss, Appearance::Theme::Abyss, a.theme == Appearance::Theme::Abyss)) {
-                a.theme = Appearance::Theme::Abyss;
-                changed_look();
-            }
-            ImGui::SameLine(0.0f, px(kSpaceL));
-            if (theme_tile(msg::theme_graphite, Appearance::Theme::Graphite,
-                           a.theme == Appearance::Theme::Graphite)) {
-                a.theme = Appearance::Theme::Graphite;
-                changed_look();
+            {
+                const struct {
+                    const i18n::Msg* name;
+                    Appearance::Theme theme;
+                } themes[] = {{&msg::theme_abyss, Appearance::Theme::Abyss},
+                              {&msg::theme_graphite, Appearance::Theme::Graphite},
+                              {&msg::theme_pearl, Appearance::Theme::Pearl}};
+                for (const auto& t : themes) {
+                    if (t.theme != Appearance::Theme::Abyss) ImGui::SameLine(0.0f, px(kSpaceM));
+                    if (theme_tile(*t.name, t.theme, a.theme == t.theme)) {
+                        a.theme = t.theme;
+                        changed_look();
+                    }
+                }
             }
             ImGui::Dummy(ImVec2(0.0f, px(kSpaceM)));
 

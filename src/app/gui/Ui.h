@@ -950,7 +950,7 @@ inline void corner_key(const char* key, float label_w = 0.0f) {
         return;   // no room
     ImGui::GetWindowDrawList()->AddText(
         ImVec2(b.x - st.FramePadding.x - tw, a.y + st.FramePadding.y),
-        IM_COL32(255, 255, 255, 90), key);
+        ImGui::GetColorU32(::gui::fade(::gui::kText, 0.35f)), key);
 }
 // A button with its key in the corner, drawn pressed while `on`.
 // A shortcut as a key cap: a quiet rounded box round `s`, its top left at `p`.
@@ -1718,7 +1718,8 @@ inline void progress_bar(float fraction, const ImVec2& size_arg, const char* ove
     const ImVec2 at(std::max(lo.x + st.FramePadding.x, lo.x + 0.5f * (size.x - ts.x)),
                     lo.y + 0.5f * (size.y - ts.y));
     dl->PushClipRect(lo, hi, true);
-    dl->AddText(ImVec2(at.x, at.y + 1.0f), ImGui::GetColorU32(ImVec4(0, 0, 0, 0.55f)), overlay);
+    const ImVec4 halo = ::gui::light_theme() ? ImVec4(1, 1, 1, 0.6f) : ImVec4(0, 0, 0, 0.55f);
+    dl->AddText(ImVec2(at.x, at.y + 1.0f), ImGui::GetColorU32(halo), overlay);
     dl->AddText(at, ImGui::GetColorU32(ImGuiCol_Text), overlay);
     dl->PopClipRect();
 }

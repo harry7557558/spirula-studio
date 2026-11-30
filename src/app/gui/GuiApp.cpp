@@ -282,7 +282,8 @@ void GuiApp::load_settings() {
         else if (k == "show_settings") _show_settings = v != "0";
         else if (k == "native_dialogs") _dialog.use_native(v != "0");
         else if (k == "theme") appearance().theme = v == "graphite" ? Appearance::Theme::Graphite
-                                                                  : Appearance::Theme::Abyss;
+                                                    : v == "pearl"  ? Appearance::Theme::Pearl
+                                                                    : Appearance::Theme::Abyss;
         else if (k == "accent") appearance().accent = std::clamp(atoi(v.c_str()), 0, kAccentCount - 1);
         else if (k == "density") appearance().compact = v != "comfortable";
         else if (k == "text_size") appearance().text = std::clamp((float)atof(v.c_str()), 0.8f, 1.3f);
@@ -341,8 +342,10 @@ void GuiApp::save_settings() {
     std::fprintf(f, "preview_h=%.1f\n", _preview_h);
     std::fprintf(f, "show_settings=%d\n", _show_settings ? 1 : 0);
     std::fprintf(f, "native_dialogs=%d\n", _dialog.native_enabled() ? 1 : 0);
-    std::fprintf(f, "theme=%s\n",
-                 appearance().theme == Appearance::Theme::Graphite ? "graphite" : "abyss");
+    const Appearance::Theme theme = appearance().theme;
+    std::fprintf(f, "theme=%s\n", theme == Appearance::Theme::Graphite ? "graphite"
+                                  : theme == Appearance::Theme::Pearl  ? "pearl"
+                                                                       : "abyss");
     std::fprintf(f, "accent=%d\n", appearance().accent);
     std::fprintf(f, "density=%s\n", appearance().compact ? "compact" : "comfortable");
     std::fprintf(f, "text_size=%.2f\n", appearance().text);

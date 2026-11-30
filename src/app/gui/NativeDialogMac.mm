@@ -96,8 +96,11 @@ void mac_match_title_bar(GLFWwindow* window, float r, float g, float b) {
     if (!w) return;
     w.titlebarAppearsTransparent = YES;
     w.backgroundColor = [NSColor colorWithSRGBRed:r green:g blue:b alpha:1.0];
+    // Title text that reads on the frame: dark on a light theme.
+    const bool light = 0.2126f * r + 0.7152f * g + 0.0722f * b > 0.5f;
     if (@available(macOS 10.14, *))
-        w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        w.appearance = [NSAppearance appearanceNamed:light ? NSAppearanceNameAqua
+                                                           : NSAppearanceNameDarkAqua];
 }
 
 }  // namespace gui

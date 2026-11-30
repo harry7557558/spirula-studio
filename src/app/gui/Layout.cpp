@@ -34,7 +34,9 @@ ImVec4 mix(ImVec4 a, ImVec4 b, float t) {
 void apply_style(float scale) {
     ImGuiStyle& style = ImGui::GetStyle();
     style = ImGuiStyle();
-    ImGui::StyleColorsDark(&style);
+    const bool light = light_theme();
+    if (light) ImGui::StyleColorsLight(&style);
+    else ImGui::StyleColorsDark(&style);
     // Compact keeps the sizes of the interface before this one.
     const bool compact = appearance().compact;
     style.WindowPadding = compact ? ImVec2(kSpaceS, kSpaceS) : ImVec2(kSpaceL, kSpaceM);
@@ -89,7 +91,7 @@ void apply_style(float scale) {
     c[ImGuiCol_DragDropTargetBg]      = fade(kAccent, 0.18f);
     c[ImGuiCol_SliderGrab]            = kAccentText;
     c[ImGuiCol_SliderGrabActive]      = kText;
-    // A step lighter than a field, so a button reads as something to press.
+    // A step beyond a field, so a button reads as something to press.
     c[ImGuiCol_Button]                = kRaisedHovered;
     c[ImGuiCol_ButtonHovered]         = kRaisedActive;
     c[ImGuiCol_ButtonActive]          = mix(kRaisedActive, kTextHint, 0.25f);
@@ -118,15 +120,15 @@ void apply_style(float scale) {
     c[ImGuiCol_TableBorderStrong]     = kLineStrong;
     c[ImGuiCol_TableBorderLight]      = kLine;
     c[ImGuiCol_TableRowBg]            = clear;
-    c[ImGuiCol_TableRowBgAlt]         = ImVec4(1.0f, 1.0f, 1.0f, 0.022f);
+    c[ImGuiCol_TableRowBgAlt]         = light ? ImVec4(0, 0, 0, 0.03f) : ImVec4(1, 1, 1, 0.022f);
     c[ImGuiCol_TextLink]              = kAccentText;
     c[ImGuiCol_TextSelectedBg]        = fade(kAccent, 0.45f);
     c[ImGuiCol_TreeLines]             = kLine;
     c[ImGuiCol_DragDropTarget]        = kAccentText;
     c[ImGuiCol_NavCursor]             = kAccentText;
     c[ImGuiCol_NavWindowingHighlight] = fade(kText, 0.7f);
-    c[ImGuiCol_NavWindowingDimBg]     = ImVec4(0.0f, 0.0f, 0.0f, 0.45f);
-    c[ImGuiCol_ModalWindowDimBg]      = ImVec4(0.0f, 0.0f, 0.0f, 0.55f);
+    c[ImGuiCol_NavWindowingDimBg]     = ImVec4(0.0f, 0.0f, 0.0f, light ? 0.25f : 0.45f);
+    c[ImGuiCol_ModalWindowDimBg]      = ImVec4(0.0f, 0.0f, 0.0f, light ? 0.30f : 0.55f);
     style.ScaleAllSizes(scale);
     style.FontScaleMain = scale * appearance().text * (compact ? 1.0f : kTextScale);
     detail::layout_scale() = scale;
@@ -156,7 +158,8 @@ struct Surfaces {
         text, text2, hint;
 };
 // Abyss: blue-black, the colour of the deep water the shell comes from.
-// Graphite: the same steps in neutral grey.
+// Graphite: the same steps in neutral grey. Pearl: the shell's own white,
+// its steps going darker.
 const Surfaces abyss = {
     {0.035f, 0.043f, 0.067f, 1}, {0.059f, 0.071f, 0.102f, 1}, {0.082f, 0.098f, 0.141f, 1},
     {0.118f, 0.137f, 0.192f, 1}, {0.137f, 0.161f, 0.227f, 1}, {0.169f, 0.196f, 0.271f, 1},
@@ -169,8 +172,19 @@ const Surfaces graphite = {
     {0.259f, 0.259f, 0.275f, 1}, {0.302f, 0.302f, 0.322f, 1}, {0.165f, 0.165f, 0.176f, 1},
     {0.235f, 0.235f, 0.251f, 1}, {0.937f, 0.937f, 0.941f, 1}, {0.690f, 0.690f, 0.706f, 1},
     {0.537f, 0.537f, 0.561f, 1}};
+const Surfaces pearl = {
+    {0.894f, 0.906f, 0.933f, 1}, {0.949f, 0.957f, 0.973f, 1}, {1.000f, 1.000f, 1.000f, 1},
+    {0.992f, 0.992f, 0.996f, 1}, {0.906f, 0.918f, 0.941f, 1}, {0.875f, 0.890f, 0.918f, 1},
+    {0.851f, 0.871f, 0.906f, 1}, {0.796f, 0.820f, 0.863f, 1}, {0.867f, 0.882f, 0.910f, 1},
+    {0.773f, 0.800f, 0.847f, 1}, {0.086f, 0.102f, 0.137f, 1}, {0.278f, 0.306f, 0.369f, 1},
+    {0.431f, 0.463f, 0.533f, 1}};
 const Surfaces& surfaces(Appearance::Theme t) {
-    return t == Appearance::Theme::Graphite ? graphite : abyss;
+    switch (t) {
+        case Appearance::Theme::Graphite: return graphite;
+        case Appearance::Theme::Pearl:    return pearl;
+        case Appearance::Theme::Abyss:    break;
+    }
+    return abyss;
 }
 
 }  // namespace
@@ -194,16 +208,28 @@ void apply_appearance() {
 
     const ImVec4 c = kAccents[std::clamp(a.accent, 0, kAccentCount - 1)];
     const ImVec4 white(1, 1, 1, 1), black(0, 0, 0, 1);
+    const bool light = a.theme == Appearance::Theme::Pearl;
     kAccent = c;
     kAccentHovered = mix(c, white, 0.12f);
     kAccentActive = mix(c, black, 0.12f);
-    kAccentText = mix(c, white, 0.45f);
+    kAccentText = light ? mix(c, black, 0.22f) : mix(c, white, 0.45f);
     kAccentSoft = kAccentHovered;
-    kAccentSoft.w = 0.16f;
+    kAccentSoft.w = light ? 0.14f : 0.16f;
+    kOk = light ? ImVec4(0.086f, 0.541f, 0.302f, 1.0f) : ImVec4(0.239f, 0.839f, 0.549f, 1.0f);
+    kWarn = light ? ImVec4(0.702f, 0.431f, 0.0f, 1.0f) : ImVec4(0.961f, 0.722f, 0.239f, 1.0f);
+    kErr = light ? ImVec4(0.788f, 0.161f, 0.169f, 1.0f) : ImVec4(1.0f, 0.439f, 0.439f, 1.0f);
     g_style_dirty = true;
 }
 
 void UiScale::invalidate() { g_style_dirty = true; }
+
+ImVec4 ink(ImVec4 c) {
+    if (!light_theme()) return c;
+    const float w = c.w;
+    c = mix(c, ImVec4(0, 0, 0, 1), 0.38f);
+    c.w = w;
+    return c;
+}
 
 void theme_preview(Appearance::Theme t, ImVec4 out[4]) {
     const Surfaces& s = surfaces(t);

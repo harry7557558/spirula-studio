@@ -11450,6 +11450,21 @@ SS_MSG(theme_graphite,
     RU("Графит"),
     TR("Grafit"));
 
+SS_MSG(theme_pearl,
+    EN("Pearl"),
+    JA("パール"),
+    ZH_HANS("珍珠"),
+    ZH_HANT("珍珠"),
+    KO("진주"),
+    DE("Perlmutt"),
+    FR("Nacre"),
+    ES("Perla"),
+    PT("Pérola"),
+    IT("Perla"),
+    NL("Parelmoer"),
+    RU("Жемчуг"),
+    TR("İnci"));
+
 SS_MSG(accent_label,
     EN("Accent Color"),
     JA("アクセントカラー"),
