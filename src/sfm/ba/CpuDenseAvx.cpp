@@ -1,12 +1,12 @@
 #include "sfm/ba/CpuDense.h"
 
-#if defined(_M_X64) || defined(__x86_64__)
+#if (defined(_M_X64) || defined(__x86_64__)) && !defined(_M_ARM64EC) && !defined(__FMA__)
 #include <immintrin.h>
 
 namespace bacpu {
 
 #if defined(__GNUC__) || defined(__clang__)
-__attribute__((target("avx,no-fma")))
+__attribute__((target("avx")))
 #endif
 void DenseSpd::updateFullTileAvx(const double* A, const double* Bt, double* C, uint32_t gi) {
 #if defined(__clang__)

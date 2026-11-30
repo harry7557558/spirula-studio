@@ -13,7 +13,7 @@
 #include <cstring>
 #include <vector>
 
-#if defined(_M_X64) && defined(_MSC_VER)
+#if defined(_M_X64) && defined(_MSC_VER) && !defined(_M_ARM64EC) && !defined(__FMA__)
 #include <intrin.h>
 #endif
 
@@ -72,7 +72,7 @@ public:
         diag_in_ = diag;
         rel_ = rel;
         const uint32_t nb = (n_ + kBlock - 1) / kBlock;
-#if defined(_M_X64) || defined(__x86_64__)
+#if (defined(_M_X64) || defined(__x86_64__)) && !defined(_M_ARM64EC) && !defined(__FMA__)
         const bool avx = !diag && n_ >= 3 * kBlock && hasAvx();
 #else
         constexpr bool avx = false;
@@ -129,7 +129,7 @@ public:
     }
 
 private:
-#if defined(_M_X64) || defined(__x86_64__)
+#if (defined(_M_X64) || defined(__x86_64__)) && !defined(_M_ARM64EC) && !defined(__FMA__)
     static bool hasAvx() {
         static const bool supported = [] {
             if (spirula::env_on("SFM_BA_NO_AVX")) return false;
@@ -203,7 +203,7 @@ private:
             return;
         }
 
-#if defined(_M_X64) || defined(__x86_64__)
+#if (defined(_M_X64) || defined(__x86_64__)) && !defined(_M_ARM64EC) && !defined(__FMA__)
         if (avx && mr == kBlock && nc == kBlock) {
             updateFullTileAvx(A, Bt, row(gi) + gj, gi);
             return;
