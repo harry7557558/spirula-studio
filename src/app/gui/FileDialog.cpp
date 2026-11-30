@@ -39,6 +39,44 @@ std::string lower(std::string s) {
     return s;
 }
 
+// Where a pick usually starts: home, the folders under it that exist, and
+// the root. Their names are the folders' own, as on disk.
+struct Place {
+    std::string path, name;
+    Icon icon;
+};
+std::vector<Place> places() {
+    std::vector<Place> out;
+    const std::string home = home_dir();
+    out.push_back({home, msg::fd_home.get(), Icon::Home});
+    std::error_code ec;
+    const struct { const char* dir; Icon icon; } subs[] = {
+        {"Desktop", Icon::Grid},    {"Documents", Icon::File}, {"Downloads", Icon::Download},
+        {"Pictures", Icon::Image},  {"Movies", Icon::Film},    {"Videos", Icon::Film},
+    };
+    for (const auto& sub : subs) {
+        const fs::path p = fs::path(home) / sub.dir;
+        if (fs::is_directory(p, ec)) out.push_back({p.string(), sub.dir, sub.icon});
+    }
+#ifndef _WIN32
+    out.push_back({"/", "/", Icon::Chip});
+#endif
+    return out;
+}
+
+// A row: its icon, then `label` as a selectable indented past it.
+bool icon_row(Icon icon, const std::string& label, bool selected, ImU32 tint,
+              ImGuiSelectableFlags flags = 0) {
+    const float is = std::round(ImGui::GetFontSize() * 1.05f);
+    const float space = std::max(1.0f, ImGui::CalcTextSize(" ").x);
+    const std::string text = std::string((size_t)std::ceil((is + px(10.0f)) / space), ' ') + label;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool hit = ui::SelectableRaw(text.c_str(), selected, flags);
+    const float h = ImGui::GetItemRectSize().y;
+    draw_icon(ImGui::GetWindowDrawList(), icon, ImVec2(p.x + px(2.0f), p.y + 0.5f * (h - is)), is, tint);
+    return hit;
+}
+
 }  // namespace
 
 // Appends the first extension when the name carries none of the accepted
@@ -195,7 +233,7 @@ bool FileDialog::draw() {
         std::error_code ec;
 
         // ---- top bar: up / home / drives / editable path ----
-        if (ui::Button(msg::fd_up)) {
+        if (ui::IconButton(msg::fd_up, Icon::Up, ui::Tone::Normal)) {
             fs::path p(_cwd);
             if (p.has_parent_path() && p.parent_path() != p) {
                 _cwd = p.parent_path().string();
@@ -204,7 +242,7 @@ bool FileDialog::draw() {
             }
         }
         ImGui::SameLine();
-        if (ui::Button(msg::fd_home)) {
+        if (ui::IconButton(msg::fd_home, Icon::Home, ui::Tone::Normal)) {
             _cwd = home_dir();
             _selected.clear();
             refresh();
@@ -250,14 +288,30 @@ bool FileDialog::draw() {
         // ---- listing ----
         float footer = ImGui::GetFrameHeightWithSpacing() + px(8.0f);
         if (_mode == Mode::Save) footer += ImGui::GetFrameHeightWithSpacing();
+        // The places down the left, the folder's contents beside them.
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, kCardBg);
+        if (ImGui::BeginChild("##places", ImVec2(px(170.0f), -footer),
+                              ImGuiChildFlags_AlwaysUseWindowPadding)) {
+            for (const Place& pl : places()) {
+                const bool here = fs::path(_cwd) == fs::path(pl.path);
+                if (icon_row(pl.icon, pl.name, here,
+                             ImGui::GetColorU32(here ? kAccentText : kTextSecondary)) && !here) {
+                    _cwd = pl.path;
+                    _selected.clear();
+                    refresh();
+                }
+            }
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
         if (ImGui::BeginChild("##list", ImVec2(0, -footer), ImGuiChildFlags_Borders)) {
             for (const auto& e : _entries) {
                 const bool sel = is_selected(e.name);
-                std::string label = e.is_dir ? "[+] " : (_multi && sel ? "[x] " : "     ");
-                label += e.name;
+                const Icon icon = e.is_dir ? Icon::Folder : _multi && sel ? Icon::Check : Icon::File;
+                const ImU32 tint = ImGui::GetColorU32(e.is_dir ? kAccentText : sel ? kOk : kTextHint);
                 // File and folder names, exactly as they are on disk.
-                if (ui::SelectableRaw(label.c_str(), sel,
-                                      ImGuiSelectableFlags_AllowDoubleClick)) {
+                if (icon_row(icon, e.name, sel, tint, ImGuiSelectableFlags_AllowDoubleClick)) {
                     if (e.is_dir) _selected.assign(1, e.name);
                     else if (_mode == Mode::Save) _save_name = e.name;
                     else toggle(e.name);
@@ -300,7 +354,7 @@ bool FileDialog::draw() {
             ui::TextDisabled(msg::fd_file_name);
             ImGui::SameLine();
             ImGui::BeginDisabled(name.empty());
-            if (ui::Button(msg::fd_save_here) && !name.empty()) {
+            if (ui::ToneButton(msg::fd_save_here, ui::Tone::Primary) && !name.empty()) {
                 _results.assign(1, (fs::path(_cwd) / name).string());
                 confirmed = true;
             }
@@ -312,13 +366,13 @@ bool FileDialog::draw() {
             }
         } else if (_mode == Mode::Folder || _mode == Mode::FileOrFolder) {
             if (have_sel) {
-                if (ui::Button(msg::fd_select_highlighted)) {
+                if (ui::ToneButton(msg::fd_select_highlighted, ui::Tone::Primary)) {
                     _results.assign(1, (fs::path(_cwd) / _selected[0]).string());
                     confirmed = true;
                 }
                 ImGui::SameLine();
             }
-            if (ui::Button(msg::fd_use_this_folder)) {
+            if (ui::ToneButton(msg::fd_use_this_folder, have_sel ? ui::Tone::Normal : ui::Tone::Primary)) {
                 _results.assign(1, _cwd);
                 confirmed = true;
             }
@@ -327,7 +381,7 @@ bool FileDialog::draw() {
             ImGui::BeginDisabled(!have_sel);
             const bool go = many
                 ? ui::Button(msg::fd_select_files, {(int)_selected.size()})
-                : ui::Button(msg::fd_select_file);
+                : ui::ToneButton(msg::fd_select_file, ui::Tone::Primary);
             if (go && have_sel) {
                 _results.clear();
                 for (const std::string& name : _selected)

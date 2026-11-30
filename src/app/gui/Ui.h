@@ -1179,15 +1179,38 @@ inline void SeparatorText(const Msg& m) {
     ImGui::PopFont();
 }
 inline void OpenPopup(const Msg& m) { ImGui::OpenPopup(detail::label(m)); }
+namespace detail {
+// Every dialog: roomier, its title in semibold on the dialog's own colour so
+// the header and the body read as one card. Undone once Begin has used it.
+inline bool begin_dialog(const char* title, bool* open, ImGuiWindowFlags flags) {
+    using namespace ::gui;
+    if (flags & ImGuiWindowFlags_NoTitleBar) return ImGui::BeginPopupModal(title, open, flags);
+    // Sized to fit, it has nothing to scroll; the taller title can leave a
+    // pixel or two over, which would otherwise show a scrollbar.
+    if (flags & ImGuiWindowFlags_AlwaysAutoResize) flags |= ImGuiWindowFlags_NoScrollbar;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(kSpaceXl - kSpaceXs), px(kSpaceL)));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(kSpaceL), px(kSpaceM)));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, px(14.0f));
+    ImGui::PushStyleColor(ImGuiCol_TitleBg, kPopupBg);
+    ImGui::PushStyleColor(ImGuiCol_TitleBgActive, kPopupBg);
+    ImGui::PushFont(BoldFont(), ImGui::GetStyle().FontSizeBase * 1.08f);
+    const bool shown = ImGui::BeginPopupModal(title, open, flags);
+    ImGui::PopFont();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(3);
+    return shown;
+}
+}  // namespace detail
+
 inline bool BeginPopupModal(const Msg& m, bool* open = nullptr,
                             ImGuiWindowFlags flags = 0) {
-    return ImGui::BeginPopupModal(detail::label(m), open, flags);
+    return detail::begin_dialog(detail::label(m), open, flags);
 }
 // A modal whose title the caller already built -- the file dialog is opened
 // with a different title depending on what it is picking.
 inline bool BeginPopupModalRaw(const char* title, bool* open = nullptr,
                                ImGuiWindowFlags flags = 0) {
-    return ImGui::BeginPopupModal(title, open, flags);
+    return detail::begin_dialog(title, open, flags);
 }
 
 // ---------------------------------------------------------------------------
