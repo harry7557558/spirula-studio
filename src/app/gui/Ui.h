@@ -883,25 +883,86 @@ inline bool InvisibleButtonRaw(const char* id, const ImVec2& size,
                                ImGuiButtonFlags flags = 0) {
     return ImGui::InvisibleButton(id, size, flags);
 }
+namespace detail {
+
+// The keyboard's place, drawn round the last item while keys are steering.
+inline void focus_ring(float rounding) {
+    const ImGuiIO& io = ImGui::GetIO();
+    if (!io.NavVisible || !ImGui::IsItemFocused()) return;
+    const float g = ::gui::px(2.0f);
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    ImGui::GetWindowDrawList()->AddRect(ImVec2(a.x - g, a.y - g), ImVec2(b.x + g, b.y + g),
+                                        ImGui::GetColorU32(::gui::kAccentText), rounding + g,
+                                        0, ::gui::px(2.0f));
+}
+
+// The words of "text###id" or "text##id": everything before the hashes.
+inline const char* label_end(const char* label) {
+    const char* end = std::strstr(label, "##");
+    return end ? end : label + std::strlen(label);
+}
+
+// On or off as a switch: a track that fills with the accent and a knob that
+// sits at the end it is set to, its words after it. A checkbox's height.
+inline bool switch_box(const char* label, bool* v) {
+    using namespace ::gui;
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float h = ImGui::GetFrameHeight();
+    const float th = std::round(h * 0.68f), tw = std::round(th * 1.8f);
+    const char* end = label_end(label);
+    const float text_w = end > label ? ImGui::CalcTextSize(label, end).x : 0.0f;
+    const float w = tw + (text_w > 0.0f ? st.ItemInnerSpacing.x + text_w : 0.0f);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool pressed = ImGui::InvisibleButton(label, ImVec2(w, h), ImGuiButtonFlags_EnableNav);
+    if (pressed) *v = !*v;
+    const bool hot = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 t0(p.x, p.y + 0.5f * (h - th)), t1(p.x + tw, p.y + 0.5f * (h + th));
+    const float r = 0.5f * th;
+    dl->AddRectFilled(t0, t1, ImGui::GetColorU32(*v ? (hot ? kAccentHovered : kAccent)
+                                                    : (hot ? kRaisedBg : kFieldBg)), r);
+    if (!*v) dl->AddRect(t0, t1, ImGui::GetColorU32(kLineStrong), r);
+    const float cx = *v ? t1.x - r : t0.x + r;
+    dl->AddCircleFilled(ImVec2(cx, t0.y + r), r - px(3.0f),
+                        ImGui::GetColorU32(*v ? ImVec4(1, 1, 1, 1) : kTextSecondary));
+    if (text_w > 0.0f)
+        dl->AddText(ImVec2(t1.x + st.ItemInnerSpacing.x, p.y + 0.5f * (h - ImGui::GetFontSize())),
+                    ImGui::GetColorU32(ImGuiCol_Text), label, end);
+    focus_ring(r);
+    return pressed;
+}
+
+}  // namespace detail
+
+// A setting that is on or off: a switch.
 inline bool Checkbox(const Msg& m, bool* v) {
-    return ImGui::Checkbox(detail::label(m), v);
+    return detail::switch_box(detail::label(m), v);
 }
 inline bool Checkbox(const Msg& m, std::initializer_list<Arg> a, bool* v) {
-    return ImGui::Checkbox(detail::label(format(m, a), m), v);
+    return detail::switch_box(detail::label(format(m, a), m), v);
 }
+// One of a list, or a cell of a table: a box with a tick.
 inline bool CheckboxRaw(const char* id, bool* v) {
     return ImGui::Checkbox(id, v);
 }
 namespace detail {
-// A chosen radio button in the accent with a white dot, as a ticked checkbox.
+// One of a few choices as a rounded chip: tinted with the accent while it
+// is the one chosen, quiet otherwise.
 inline bool radio(const char* label, bool active) {
-    if (active) {
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ::gui::kAccent);
-        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ::gui::kAccentHovered);
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ::gui::kAccentActive);
-    }
-    const bool r = ImGui::RadioButton(label, active);
-    if (active) ImGui::PopStyleColor(3);
+    using namespace ::gui;
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float h = ImGui::GetFrameHeight();
+    const float w = ImGui::CalcTextSize(label, label_end(label)).x + 2.4f * st.FramePadding.x;
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.5f * h);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, active ? fade(kAccentText, 0.55f) : kLineStrong);
+    ImGui::PushStyleColor(ImGuiCol_Button, active ? kAccentSoft : ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? kAccentSoft : kRaisedBg);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, kLineStrong);
+    ImGui::PushStyleColor(ImGuiCol_Text, active ? kAccentText : kTextSecondary);
+    const bool r = ImGui::Button(label, ImVec2(w, h));
+    ImGui::PopStyleColor(5);
+    ImGui::PopStyleVar(2);
     return r;
 }
 }  // namespace detail
@@ -965,8 +1026,27 @@ inline bool MenuItemRaw(const char* s, const char* note, bool selected, bool ena
 inline bool BeginTabItem(const Msg& m, ImGuiTabItemFlags flags = 0) {
     return ImGui::BeginTabItem(detail::label(m), nullptr, flags);
 }
+// A fold: a chevron and its title in semibold on a quiet bar that only
+// shows under the pointer. ImGui draws the arrow and words invisibly.
 inline bool CollapsingHeader(const Msg& m, ImGuiTreeNodeFlags flags = 0) {
-    return ImGui::CollapsingHeader(detail::label(m), flags);
+    using namespace ::gui;
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Header, fade(kFieldBg, 0.55f));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, kRaisedBg);
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, kLineStrong);
+    const bool open = ImGui::CollapsingHeader(detail::label(m), flags);
+    ImGui::PopStyleColor(4);
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+    const float fs = ImGui::GetFontSize(), cs = std::round(fs * 0.85f);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    draw_icon(dl, open ? Icon::ChevronDown : Icon::ChevronRight,
+              ImVec2(lo.x + st.FramePadding.x, lo.y + 0.5f * (hi.y - lo.y - cs)), cs,
+              ImGui::GetColorU32(kTextSecondary));
+    ImFont* bold = BoldFont() ? BoldFont() : ImGui::GetFont();
+    dl->AddText(bold, fs, ImVec2(lo.x + fs + 3.0f * st.FramePadding.x, lo.y + 0.5f * (hi.y - lo.y - fs)),
+                ImGui::GetColorU32(kText), m.get());
+    return open;
 }
 inline bool TreeNode(const Msg& m) { return ImGui::TreeNode(detail::label(m)); }
 inline bool TreeNodeEx(const Msg& m, ImGuiTreeNodeFlags flags) {
@@ -1144,23 +1224,83 @@ inline bool ComboWithHelp(const Msg& label, int* value, const Msg& help,
     return ComboWithHelpRaw(widget, value, help, choices, automatic_preview);
 }
 
+namespace detail {
+
+// ImGui's slider, its frame and grab drawn as a filled track: the part up to
+// the value in the accent, the handle a slim pill. ImGui still does the
+// dragging, Ctrl+click typing and keys, and draws the value over the fill.
+template <class Slide, class Fraction>
+inline bool track_slider(bool integer, double range, Slide&& slide, Fraction&& fraction) {
+    using namespace ::gui;
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float w = ImGui::CalcItemWidth(), h = ImGui::GetFrameHeight();
+    static thread_local ImDrawListSplitter split;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    split.Split(dl, 2);
+    split.SetCurrentChannel(dl, 1);
+    const ImVec4 clear(0, 0, 0, 0);
+    for (ImGuiCol c : {ImGuiCol_FrameBg, ImGuiCol_FrameBgHovered, ImGuiCol_FrameBgActive,
+                       ImGuiCol_SliderGrab, ImGuiCol_SliderGrabActive})
+        ImGui::PushStyleColor(c, clear);
+    const bool changed = slide();
+    ImGui::PopStyleColor(5);
+    const bool hot = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
+    split.SetCurrentChannel(dl, 0);
+    const ImVec2 q(p.x + w, p.y + h);
+    dl->AddRectFilled(p, q, ImGui::GetColorU32(active ? kLineStrong : hot ? kRaisedBg : kFieldBg),
+                      st.FrameRounding);
+    // Where ImGui puts its grab's centre, so the handle is under the mouse.
+    const float pad = 2.0f, usable = std::max(1.0f, w - 2.0f * pad);
+    float grab = st.GrabMinSize;
+    if (integer && range >= 0.0) grab = std::max(usable / (float)(range + 1.0), st.GrabMinSize);
+    grab = std::min(grab, usable);
+    const float cx = p.x + pad + 0.5f * grab + std::clamp(fraction(), 0.0f, 1.0f) * (usable - grab);
+    dl->AddRectFilled(p, ImVec2(cx, q.y), ImGui::GetColorU32(fade(kAccent, active ? 0.6f : 0.42f)),
+                      st.FrameRounding, ImDrawFlags_RoundCornersLeft);
+    const float gw = std::max(2.0f, px(3.0f));
+    dl->AddRectFilled(ImVec2(cx - 0.5f * gw, p.y + px(4.0f)), ImVec2(cx + 0.5f * gw, q.y - px(4.0f)),
+                      ImGui::GetColorU32(active ? kText : fade(kText, 0.8f)), 0.5f * gw);
+    split.Merge(dl);
+    return changed;
+}
+
+inline float slider_fraction(double v, double lo, double hi, ImGuiSliderFlags flags) {
+    if (hi == lo) return 0.0f;
+    if ((flags & ImGuiSliderFlags_Logarithmic) && lo > 0.0 && hi > 0.0 && v > 0.0)
+        return (float)(std::log(v / lo) / std::log(hi / lo));
+    return (float)((v - lo) / (hi - lo));
+}
+
+}  // namespace detail
+
 inline bool SliderInt(const Msg& m, int* v, int lo, int hi) {
-    return ImGui::SliderInt(detail::label(m), v, lo, hi);
+    const char* l = detail::label(m);
+    return detail::track_slider(true, (double)hi - lo,
+        [&] { return ImGui::SliderInt(l, v, lo, hi); },
+        [&] { return detail::slider_fraction(*v, lo, hi, 0); });
 }
 // Unlabelled sliders whose value format string carries the meaning
 // ("size x%.2f", "fov %.0f"). The format is a printf pattern ImGui fills in,
 // so it cannot be a Msg -- but the words inside it can be, via format().
 inline bool SliderIntRaw(const char* id, int* v, int lo, int hi,
                          const char* fmt) {
-    return ImGui::SliderInt(id, v, lo, hi, fmt);
+    return detail::track_slider(true, (double)hi - lo,
+        [&] { return ImGui::SliderInt(id, v, lo, hi, fmt); },
+        [&] { return detail::slider_fraction(*v, lo, hi, 0); });
 }
 inline bool SliderFloatRaw(const char* id, float* v, float lo, float hi,
                            const char* fmt, ImGuiSliderFlags flags = 0) {
-    return ImGui::SliderFloat(id, v, lo, hi, fmt, flags);
+    return detail::track_slider(false, 0.0,
+        [&] { return ImGui::SliderFloat(id, v, lo, hi, fmt, flags); },
+        [&] { return detail::slider_fraction(*v, lo, hi, flags); });
 }
 inline bool SliderFloat(const Msg& m, float* v, float lo, float hi,
                         const char* fmt = "%.3f") {
-    return ImGui::SliderFloat(detail::label(m), v, lo, hi, fmt);
+    const char* l = detail::label(m);
+    return detail::track_slider(false, 0.0,
+        [&] { return ImGui::SliderFloat(l, v, lo, hi, fmt); },
+        [&] { return detail::slider_fraction(*v, lo, hi, 0); });
 }
 inline bool SliderFloat3(const Msg& m, float v[3], float lo, float hi,
                          const char* fmt = "%.3f") {
