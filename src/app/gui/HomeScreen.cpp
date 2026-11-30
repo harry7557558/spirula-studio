@@ -254,6 +254,15 @@ void GuiApp::draw_home() {
     // A session exists: the way back to it leads, and building a dataset
     // joins the other tiles.
     const bool session = _runner.phase() != TrainRunner::Phase::Idle;
+    // The newest entry of the recent list, one click away.
+    if (!session && !_recent.items().empty() && !recent_blocked(_recent.items().front())) {
+        const RecentItem last = _recent.items().front();
+        const std::string sub = recent_name(last);
+        if (ui::TileRaw(msg::home_continue, recent_icon(last), ImVec2(left_w, tile_h), false,
+                        sub.c_str()))
+            open_recent(last);
+        ui::help_on_hover_raw(last.path.c_str());
+    }
     if (session) {
         const Msg& back = training_busy() ? msg::home_back_to_training : msg::home_back_to_trainer;
         if (ui::Tile(back, Icon::Train, ImVec2(left_w, tile_h), true)) go_to(Screen::Train);
@@ -366,6 +375,15 @@ void GuiApp::draw_home_recent(bool scroll) {
     };
     // Its own tooltips say what each tab holds, which a truncated label's
     // would only repeat.
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ui::InputTextWithHintRaw("##recentsearch", msg::home_search_hint, &_recent_filter);
+    // Case-insensitive in ASCII: names and paths, the words people type.
+    auto fold = [](std::string t) {
+        for (char& c : t)
+            if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+        return t;
+    };
+    const std::string want = fold(_recent_filter);
     if (!ImGui::BeginTabBar("##recenttabs", ImGuiTabBarFlags_NoTooltip |
                                                 ImGuiTabBarFlags_DrawSelectedOverline))
         return;
@@ -377,7 +395,9 @@ void GuiApp::draw_home_recent(bool scroll) {
         // A copy: opening, removing and clearing all reorder the list.
         std::vector<RecentItem> rows;
         for (const RecentItem& it : _recent.items())
-            if (t.kind < 0 || (int)it.kind == t.kind) rows.push_back(it);
+            if ((t.kind < 0 || (int)it.kind == t.kind) &&
+                (want.empty() || fold(recent_name(it) + "\n" + it.path).find(want) != std::string::npos))
+                rows.push_back(it);
         if (scroll) ImGui::BeginChild("##rows", ImVec2(0, 0));
         ImGui::Dummy(ImVec2(0, px(4.0f)));
         if (rows.empty()) ui::EmptyState(Icon::Clock, msg::home_recent_empty, t.about, px(260.0f));

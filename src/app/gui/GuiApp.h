@@ -1437,6 +1437,7 @@ private:
 
     // Settings (persisted).
     RecentList _recent;
+    std::string _recent_filter;   // the home screen's search over it
     double _recent_probed_at = -1.0;
     // Last frame's phase: a run is recorded, and its --finish-command started,
     // as it ends.

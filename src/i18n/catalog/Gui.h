@@ -11675,6 +11675,36 @@ SS_MSG(log_filter_hint,
     RU("Фильтр журнала"),
     TR("Günlüğü filtrele"));
 
+SS_MSG(home_continue,
+    EN("Continue where you left off"),
+    JA("前回の続きから"),
+    ZH_HANS("继续上次的工作"),
+    ZH_HANT("繼續上次的工作"),
+    KO("지난 작업 이어서 하기"),
+    DE("Dort weitermachen, wo Sie aufgehört haben"),
+    FR("Reprendre là où vous en étiez"),
+    ES("Continuar donde lo dejó"),
+    PT("Continuar de onde parou"),
+    IT("Riprendi da dove avevi lasciato"),
+    NL("Verder waar je gebleven was"),
+    RU("Продолжить с того же места"),
+    TR("Kaldığınız yerden devam edin"));
+
+SS_MSG(home_search_hint,
+    EN("Search recent items"),
+    JA("最近使った項目を検索"),
+    ZH_HANS("搜索最近项目"),
+    ZH_HANT("搜尋最近項目"),
+    KO("최근 항목 검색"),
+    DE("Zuletzt verwendete Elemente durchsuchen"),
+    FR("Rechercher dans les éléments récents"),
+    ES("Buscar en los elementos recientes"),
+    PT("Pesquisar itens recentes"),
+    IT("Cerca tra gli elementi recenti"),
+    NL("Recente items zoeken"),
+    RU("Поиск среди недавних"),
+    TR("Son kullanılanlarda ara"));
+
 }  // namespace gui
 }  // namespace msg
 }  // namespace i18n

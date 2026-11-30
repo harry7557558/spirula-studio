@@ -712,8 +712,8 @@ inline void Chip(const Msg& m, std::initializer_list<Arg> a, ImVec4 col = ::gui:
 // A large button for a way into the program: an icon in a rounded square,
 // the title beside it, and below it `sub` when given. `primary` fills it
 // with the accent, for the one a new user should find first.
-inline bool Tile(const Msg& m, ::gui::Icon icon, const ImVec2& size, bool primary = false,
-                 const Msg* sub = nullptr) {
+inline bool TileRaw(const Msg& m, ::gui::Icon icon, const ImVec2& size, bool primary,
+                    const char* sub) {
     using namespace ::gui;
     const float rounding = px(12.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, rounding);
@@ -746,10 +746,15 @@ inline bool Tile(const Msg& m, ::gui::Icon icon, const ImVec2& size, bool primar
     if (sub) {
         ty += title_h + px(3.0f);
         dl->AddText(ImGui::GetFont(), fs * 0.92f, ImVec2(tx, ty),
-                    ImGui::GetColorU32(primary ? ImVec4(1, 1, 1, 0.82f) : kTextHint), sub->get(),
+                    ImGui::GetColorU32(primary ? ImVec4(1, 1, 1, 0.82f) : kTextHint), sub,
                     nullptr, wrap);
     }
     return r;
+}
+// ... `sub` under the title being a sentence of the catalog's.
+inline bool Tile(const Msg& m, ::gui::Icon icon, const ImVec2& size, bool primary = false,
+                 const Msg* sub = nullptr) {
+    return TileRaw(m, icon, size, primary, sub ? sub->get() : nullptr);
 }
 // How tall a Tile of `m` (and `sub`) is at `width`, at least `min_h`.
 inline float TileHeight(const Msg& m, const Msg* sub, float width, float min_h) {
