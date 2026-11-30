@@ -13,7 +13,16 @@ namespace gui {
 
 #ifdef __APPLE__
 bool mac_reduce_motion();   // NativeDialogMac.mm
+void mac_match_title_bar(GLFWwindow* window, float r, float g, float b);
 #endif
+
+void match_title_bar(GLFWwindow* window, float r, float g, float b) {
+#ifdef __APPLE__
+    mac_match_title_bar(window, r, g, b);
+#else
+    (void)window, (void)r, (void)g, (void)b;
+#endif
+}
 
 bool system_reduce_motion() {
 #if defined(_WIN32)

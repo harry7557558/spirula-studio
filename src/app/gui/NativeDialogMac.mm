@@ -1,8 +1,11 @@
 // The macOS half of NativeDialog.h: NSOpenPanel, which is main-thread only
 // and runs modal, so the caller blocks until the panel is dismissed. Also
-// SystemLook.cpp's one AppKit read.
+// SystemLook.cpp's AppKit calls.
 
 #import <AppKit/AppKit.h>
+#define GLFW_EXPOSE_NATIVE_COCOA
+#include <GLFW/glfw3.h>
+#include <GLFW/glfw3native.h>
 #if __has_include(<UniformTypeIdentifiers/UniformTypeIdentifiers.h>)
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #endif
@@ -86,6 +89,15 @@ std::vector<std::string> mac_save(const std::string& title,
 
 bool mac_reduce_motion() {
     return [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
+}
+
+void mac_match_title_bar(GLFWwindow* window, float r, float g, float b) {
+    NSWindow* w = glfwGetCocoaWindow(window);
+    if (!w) return;
+    w.titlebarAppearsTransparent = YES;
+    w.backgroundColor = [NSColor colorWithSRGBRed:r green:g blue:b alpha:1.0];
+    if (@available(macOS 10.14, *))
+        w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
 }
 
 }  // namespace gui

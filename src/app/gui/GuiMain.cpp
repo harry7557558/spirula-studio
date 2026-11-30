@@ -287,6 +287,7 @@ int spirula_gui_main(int argc, char** argv) {
         sync_title();
 
         double next_frame = 0.0, busy_until = 0.0;
+        ImVec4 title_bar(-1.0f, -1.0f, -1.0f, 1.0f);
         while (!app.wants_exit()) {
             glfwPollEvents();
             for (double wait; (wait = next_frame - glfwGetTime()) > 0.0; )
@@ -317,6 +318,12 @@ int spirula_gui_main(int argc, char** argv) {
             ui::BeginAnimFrame();
             app.frame();
             gui::shadow_floating_windows();
+            // The title bar follows the theme's frame colour.
+            if (title_bar.x != gui::kFrameBg.x || title_bar.y != gui::kFrameBg.y ||
+                title_bar.z != gui::kFrameBg.z) {
+                title_bar = gui::kFrameBg;
+                gui::match_title_bar(window, title_bar.x, title_bar.y, title_bar.z);
+            }
             const bool busy = ui_busy() || scripted || app.animating() || ui::Animating();
             ImGui::Render();
 
