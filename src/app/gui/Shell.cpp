@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <string>
 
 namespace i18n = spirula::i18n;
 namespace msg = spirula::i18n::msg::gui;
@@ -161,11 +162,12 @@ void GuiApp::draw_rail(float height) {
 
 void GuiApp::draw_settings_popup() {
     const float field = px(kFieldW);
-    const float col = std::max(ImGui::CalcTextSize(msg::menu_ui_size.get()).x,
-                               ImGui::CalcTextSize(SS_LANG_MENU_ICON).x +
-                                   ImGui::GetStyle().ItemSpacing.x +
-                                   ImGui::CalcTextSize(msg::menu_language.get()).x) +
-                      px(20.0f);
+    const float col =
+        std::max(ImGui::CalcTextSize(msg::menu_ui_size.get()).x,
+                 ImGui::CalcTextSize((std::string(SS_LANG_MENU_ICON "  ") + msg::menu_language.get())
+                                         .c_str())
+                     .x) +
+        px(20.0f);
     ImGui::PushTextWrapPos(col + field);
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.2f);
     ui::CardTitle(dmsg::section_settings);
@@ -202,9 +204,8 @@ void GuiApp::draw_settings_popup() {
     {
         const i18n::Lang cur = i18n::current();
         ImGui::AlignTextToFramePadding();
-        ui::TextRaw(SS_LANG_MENU_ICON);
-        ImGui::SameLine();
-        ui::Text(msg::menu_language);
+        // The icon first, for a reader who cannot read the current language.
+        ui::TextRaw(std::string(SS_LANG_MENU_ICON "  ") + msg::menu_language.get());
         ImGui::SameLine(col);
         ImGui::SetNextItemWidth(field);
         if (ui::BeginComboRaw("##language", i18n::native_name(cur))) {
@@ -243,7 +244,6 @@ void GuiApp::draw_settings_popup() {
     }
     ImGui::Separator();
     ui::Text(i18n::msg::brand::product);
-    ImGui::SameLine();
     ui::TextDisabled(msg::about_version, {SS_VERSION});
     ui::TextDisabled(i18n::msg::brand::about_line);
     ImGui::PopTextWrapPos();
