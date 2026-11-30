@@ -727,7 +727,7 @@ void GuiApp::draw_data_error_modal() {
         ImGui::CloseCurrentPopup();
     };
     const float bw = px(190.0f);
-    if (ui::Button(msg::data_error_retry, ImVec2(bw, 0))) answer(true);
+    if (ui::ToneButton(msg::data_error_retry, ui::Tone::Primary, ImVec2(bw, 0))) answer(true);
     ui::help_on_hover(msg::data_error_retry_help);
     ImGui::SameLine();
     if (ui::Button(msg::stop_and_save, ImVec2(bw, 0))) answer(false);
@@ -899,10 +899,10 @@ void GuiApp::draw_confirm_modal() {
             ImGui::CloseCurrentPopup();
         };
         const float bw = px(190.0f);
-        if (ui::Button(msg::stop_and_save, ImVec2(bw, 0))) stop(true);
+        if (ui::ToneButton(msg::stop_and_save, ui::Tone::Primary, ImVec2(bw, 0))) stop(true);
         ui::help_on_hover(msg::stop_and_save_help);
         ImGui::SameLine();
-        if (ui::Button(msg::stop_without_saving, ImVec2(bw, 0))) stop(false);
+        if (ui::ToneButton(msg::stop_without_saving, ui::Tone::Danger, ImVec2(bw, 0))) stop(false);
         ui::help_on_hover(msg::stop_without_saving_help);
         ImGui::SameLine();
         if (ui::Button(msg::keep_training, ImVec2(bw, 0))) {

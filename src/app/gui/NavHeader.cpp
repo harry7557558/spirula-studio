@@ -250,7 +250,7 @@ void GuiApp::draw_leave_modal() {
     }
     ui::TextWrapped(*t.body);
     ImGui::Spacing();
-    if (ui::Button(msg::leave_stop, ImVec2(px(kModalButtonW), 0.0f))) {
+    if (ui::ToneButton(msg::leave_stop, ui::Tone::Danger, ImVec2(px(kModalButtonW), 0.0f))) {
         stop_work(_leave_ask.work);
         _pending = Pending::Leave;
         _pending_then = std::move(_leave_ask.go);
@@ -285,7 +285,7 @@ void GuiApp::draw_quit_modal() {
         ui::Text(*w);
     }
     ImGui::Spacing();
-    if (ui::Button(msg::quit_anyway, ImVec2(px(kModalButtonW), 0.0f))) {
+    if (ui::ToneButton(msg::quit_anyway, ui::Tone::Danger, ImVec2(px(kModalButtonW), 0.0f))) {
         _quit = true;
         _quit_shown = false;
         ImGui::CloseCurrentPopup();
