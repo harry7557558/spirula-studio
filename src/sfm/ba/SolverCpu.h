@@ -188,6 +188,10 @@ public:
                         if (++consec_fallbacks >= 3) {
                             useCG_ = false;
                             stats_.solver = "cg->dense";
+                            camRows_ = std::vector<double>();
+                            camRows32_ = std::vector<float>();
+                            camRowOff_ = std::vector<uint64_t>();
+                            camPoint_ = std::vector<uint32_t>();
                             if (opt_.verbose)
                                 sfm::slog::diag(sfm::slog::Tag::Map,
                                            "[cpu] repeated CG stalls, switching to dense");
