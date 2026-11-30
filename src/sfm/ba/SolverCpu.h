@@ -194,6 +194,8 @@ public:
                             camRowOff_ = std::vector<uint64_t>();
                             camPoint_ = std::vector<uint32_t>();
                             camPos_ = std::vector<uint32_t>();
+                            tcG_ = std::vector<double>();
+                            tcRun_ = std::vector<uint32_t>();
                             if (opt_.verbose)
                                 sfm::slog::diag(sfm::slog::Tag::Map,
                                            "[cpu] repeated CG stalls, switching to dense");
