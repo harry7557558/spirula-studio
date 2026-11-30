@@ -5,9 +5,11 @@
 #include "nn/core/Log.h"
 #include "nn/core/Parallel.h"
 #include "nn/Device.h"
+#include "nn/vk/EmbeddedSpirv.h"
 #include "nn/vk/Stream.h"
 #include "sam/Masking.h"
 #include "sam/Sam.h"
+#include "sam/model/Modules.h"
 #include "sam/model/Weights.h"
 
 #include <algorithm>
@@ -21,6 +23,8 @@
 #include <random>
 #include <string>
 #include <vector>
+
+NN_DECLARE_EMBEDDED_MODULES(sam)
 
 namespace {
 
@@ -848,10 +852,105 @@ bool same_mask(const sam::Mask& a, const sam::Mask& b) {
            std::isfinite(a.iou_score) && a.iou_score == b.iou_score;
 }
 
+void test_box_rpb() {
+    std::printf("\nBox relative-position bias\n");
+    Config cfg;
+    cfg.img_size = 1008;
+    cfg.neck = cfg.sam_dim = 64;
+    cfg.ddec_heads = 4;
+    const std::string path = "synthetic_sam3_rpb.ggml";
+    if (!write_model(path, cfg)) {
+        check(false, "write box relative-position bias model");
+        return;
+    }
+
+    NN_ENSURE_EMBEDDED_MODULES(sam);
+    sam::SamModel model;
+    model.load(path);
+    std::remove(path.c_str());
+    const int grid = model.grid();
+    const int heads = model.hp().ddec_heads;
+    const int hidden = model.hp().neck_dim;
+    const float boxes[][4] = {{0.375f, 0.625f, 0.25f, 0.5f},
+                              {0.9f, 0.042f, 0.71f, 0.095f},
+                              {0.0f, 1.0f, 0.0f, 1.0f}};
+    constexpr int queries = sizeof(boxes) / sizeof(boxes[0]);
+    const int keys = grid * grid;
+    const int count = heads * (queries + 1) * keys;
+
+    nn::vk::Arena arena("box_rpb_test");
+    arena.reserve(1 << 20);
+    const auto src = nn::arena_tensor(arena, nn::DType::F32, queries, 4);
+    const auto out = nn::arena_tensor(arena, nn::DType::F32, count);
+    nn::tensor_from_host(src, &boxes[0][0], queries * 4);
+    nn::fill(out, 1.0f);
+    sam::model::build_box_rpb(model, src, out);
+    std::vector<float> actual(count);
+    nn::tensor_to_host(out, actual.data(), count);
+
+    const auto compress = [](double d) {
+        return std::copysign(std::log1p(8 * std::abs(d)) / std::log(8.0), d);
+    };
+    std::vector<double> axis_bias[2];
+    for (int axis = 0; axis < 2; ++axis) {
+        const auto read = [&](int layer, const char* name) {
+            const auto t = model.w().getf("ddec.boxRPB_embed_%c.layers.%d.%s",
+                                          "xy"[axis], layer, name);
+            std::vector<float> data(t.numel());
+            nn::tensor_to_host(t, data.data(), t.numel());
+            return data;
+        };
+        const auto w0 = read(0, "weight"), b0 = read(0, "bias");
+        const auto w1 = read(1, "weight"), b1 = read(1, "bias");
+        auto& bias = axis_bias[axis];
+        bias.resize(queries * grid * heads);
+        std::vector<double> activation(hidden);
+        for (int q = 0; q < queries; ++q) {
+            for (int s = 0; s < grid; ++s) {
+                const double offset = (double)s / grid - boxes[q][axis];
+                const double radius = boxes[q][axis + 2] * 0.5;
+                const double low = compress(offset + radius);
+                const double high = compress(offset - radius);
+                for (int k = 0; k < hidden; ++k)
+                    activation[k] = std::max(0.0, w0[k * 2] * low + w0[k * 2 + 1] * high + b0[k]);
+                for (int h = 0; h < heads; ++h) {
+                    double value = b1[h];
+                    for (int k = 0; k < hidden; ++k) value += w1[h * hidden + k] * activation[k];
+                    bias[(q * grid + s) * heads + h] = value;
+                }
+            }
+        }
+    }
+
+    bool presence_zero = true;
+    bool matches = true;
+    for (int h = 0; h < heads; ++h) {
+        const float* head = actual.data() + h * (queries + 1) * keys;
+        presence_zero &= std::all_of(head, head + keys, [](float v) { return v == 0.0f; });
+        for (int q = 0; q < queries; ++q) {
+            for (int y = 0; y < grid; ++y) {
+                for (int x = 0; x < grid; ++x) {
+                    const double expected = axis_bias[0][(q * grid + x) * heads + h] +
+                                            axis_bias[1][(q * grid + y) * heads + h];
+                    const float value = head[(q + 1) * keys + y * grid + x];
+                    matches &= std::abs(value - expected) <= 1e-6;
+                }
+            }
+        }
+    }
+    check(presence_zero, "box relative-position bias is zero for the presence token");
+    check(matches, "box relative-position bias matches the CPU formula for every head and key");
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     nn::set_log_level(2);
+    if (argc == 2 && std::strcmp(argv[1], "--box-rpb") == 0) {
+        test_box_rpb();
+        nn::shutdown();
+        return g_failures == 0 ? 0 : 1;
+    }
     std::printf("Checkpoint weight conversion\n");
     test_checkpoint_weight_conversion();
 
@@ -1222,6 +1321,7 @@ int main() {
         std::remove(p2.c_str());
     }
 
+    test_box_rpb();
     std::remove(path.c_str());
     nn::shutdown();
 

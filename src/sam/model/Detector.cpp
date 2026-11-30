@@ -28,14 +28,21 @@ struct SineEmbedParams {
     uint64_t out, boxes, dim_t;
     uint32_t nq, groups_per_row;
 };
-struct RpbDeltaParams {
+struct RpbAxisWeights {
+    uint64_t w0, b0, w1, b1;
+};
+struct RpbParams {
     uint64_t out, boxes, coords;
-    uint32_t nq, S, axis, groups_per_row, _pad0;
+    RpbAxisWeights x, y;
+    uint32_t nq, grid, hidden, heads, half_weights, groups_per_row;
 };
-struct RpbCombineParams {
-    uint64_t out, rpb_x, rpb_y;
-    uint32_t nq, S, n_heads, groups_per_row, _pad0;
-};
+static_assert(sizeof(RpbParams) == 112);
+
+// Match the workgroup and tile sizes in detr.slang.
+constexpr uint32_t kRpbWorkgroup = 256;
+constexpr uint32_t kRpbAxisTile = kRpbWorkgroup / 2;
+constexpr uint32_t kRpbHeadTile = 8;
+
 struct PoolParams {
     uint64_t out, x, weights;
     uint32_t T, C, groups_per_row;
@@ -285,56 +292,45 @@ void build_query_pos(const SamModel& m, vk::Arena& arena, const Tensor& boxes,
     nn::linear(out.slice0(1, nq), hid, W.get("ddec.ref_point_head.layers.1.weight"), l1);
 }
 
-// The box-relative positional bias for image cross-attention:
-// [n_heads, nq + 1, S*S], row 0 (presence) zeroed.
-void build_box_rpb(const SamModel& m, vk::Arena& arena, const Tensor& boxes, int64_t nq,
-                   int64_t S, const Tensor& out) {
+}  // namespace
+
+void build_box_rpb(const SamModel& m, const Tensor& boxes, const Tensor& out) {
+    const int64_t nq = boxes.rows();
     const WeightStore& W = m.w();
-    const int n_heads = m.hp().ddec_heads;
-    const int64_t D = m.hp().neck_dim;
-    vk::ArenaScope scope(arena);
+    RpbParams p{};
+    p.out = out.ptr;
+    p.boxes = boxes.ptr;
+    p.coords = m.rpbCoords().ptr;
+    p.nq = (uint32_t)nq;
+    p.grid = (uint32_t)m.grid();
+    p.hidden = (uint32_t)m.hp().neck_dim;
+    p.heads = (uint32_t)m.hp().ddec_heads;
 
-    // Both axis results must outlive the per-axis scratch, so they are
-    // allocated before the loop -- an ArenaScope inside it would rewind over
-    // the x result while computing y.
-    Tensor rpb[2] = {nn::arena_tensor(arena, nn::DType::F32, nq * S, n_heads),
-                     nn::arena_tensor(arena, nn::DType::F32, nq * S, n_heads)};
-    for (int axis = 0; axis < 2; ++axis) {
-        vk::ArenaScope inner(arena);
-        Tensor deltas = nn::arena_tensor(arena, nn::DType::F32, nq * S, 2);
-        RpbDeltaParams dp{};
-        dp.out = deltas.ptr;
-        dp.boxes = boxes.ptr;
-        dp.coords = m.rpbCoords().ptr;
-        dp.nq = (uint32_t)nq;
-        dp.S = (uint32_t)S;
-        dp.axis = (uint32_t)axis;
-        vk::Stream::get().dispatchFlat("detr.rpb_deltas", {0u}, nq * S * 2, 256, &dp,
-                                       sizeof(dp), &dp.groups_per_row);
+    auto axis_weights = [&](char axis, uint32_t shift) {
+        const auto w0 = W.getf("ddec.boxRPB_embed_%c.layers.0.weight", axis);
+        const auto b0 = W.getf("ddec.boxRPB_embed_%c.layers.0.bias", axis);
+        const auto w1 = W.getf("ddec.boxRPB_embed_%c.layers.1.weight", axis);
+        const auto b1 = W.getf("ddec.boxRPB_embed_%c.layers.1.bias", axis);
+        NN_CHECK(w0.rows() == p.hidden && w0.cols() == 2 && b0.numel() == p.hidden &&
+                     w1.rows() == p.heads && w1.cols() == p.hidden && b1.numel() == p.heads,
+                 "invalid DETR box relative-position bias weights for axis %c", axis);
+        p.half_weights |= (uint32_t)(w0.dtype == nn::DType::F16) << shift;
+        p.half_weights |= (uint32_t)(w1.dtype == nn::DType::F16) << (shift + 1);
+        return RpbAxisWeights{w0.ptr, b0.ptr, w1.ptr, b1.ptr};
+    };
+    p.x = axis_weights('x', 0);
+    p.y = axis_weights('y', 2);
 
-        const char* ax = axis == 0 ? "x" : "y";
-        Tensor hid = nn::arena_tensor(arena, nn::DType::F32, nq * S, D);
-        nn::LinearOpts l0;
-        l0.bias = W.getf("ddec.boxRPB_embed_%s.layers.0.bias", ax);
-        l0.act = Act::Relu;
-        nn::linear(hid, deltas, W.getf("ddec.boxRPB_embed_%s.layers.0.weight", ax), l0);
-
-        nn::LinearOpts l1;
-        l1.bias = W.getf("ddec.boxRPB_embed_%s.layers.1.bias", ax);
-        nn::linear(rpb[axis], hid, W.getf("ddec.boxRPB_embed_%s.layers.1.weight", ax), l1);
-    }
-
-    RpbCombineParams cp{};
-    cp.out = out.ptr;
-    cp.rpb_x = rpb[0].ptr;
-    cp.rpb_y = rpb[1].ptr;
-    cp.nq = (uint32_t)nq;
-    cp.S = (uint32_t)S;
-    cp.n_heads = (uint32_t)n_heads;
-    vk::Stream::get().dispatchFlat("detr.rpb_combine", {0u},
-                                   (int64_t)n_heads * (nq + 1) * S * S, 256, &cp,
-                                   sizeof(cp), &cp.groups_per_row);
+    const int64_t axis_tiles = (p.grid + kRpbAxisTile - 1) / kRpbAxisTile;
+    const int64_t head_tiles = (p.heads + kRpbHeadTile - 1) / kRpbHeadTile;
+    const int64_t groups = (nq + 1) * axis_tiles * axis_tiles * head_tiles;
+    const double work = 4.0 * nq * p.grid * axis_tiles * p.hidden * (2 * head_tiles + p.heads) +
+                        (double)out.numel() * vk::Stream::kElemWork;
+    vk::Stream::get().dispatchFlat("detr.rpb_fused", {0u}, groups * kRpbWorkgroup,
+                                   kRpbWorkgroup, &p, sizeof(p), &p.groups_per_row, work);
 }
+
+namespace {
 
 // DotProductScoring: a residual MLP over the prompt, a masked mean, two
 // projections and a scaled dot product.
@@ -424,7 +420,7 @@ void detr_decoder(const SamModel& m, vk::Arena& arena, const Tensor& enc_feats,
 
         build_query_pos(m, arena, boxes, NQ, query_pos);
         Tensor rpb = nn::arena_tensor(arena, nn::DType::F32, (int64_t)NH * (NQ + 1) * NKV);
-        build_box_rpb(m, arena, boxes, NQ, S, rpb);
+        build_box_rpb(m, boxes, rpb);
 
         // The reference's decoder layer is POST-norm and runs
         // self-attention -> text cross-attention -> image cross-attention -> FFN.

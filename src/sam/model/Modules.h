@@ -134,6 +134,9 @@ struct DetrOutputs {
     nn::Tensor presence;       // [1]               -- logit
 };
 
+// Writes [head, query + 1, y, x], with a zero presence row per head.
+void build_box_rpb(const SamModel& m, const nn::Tensor& boxes, const nn::Tensor& out);
+
 void detr_decoder(const SamModel& m, vk::Arena& arena, const nn::Tensor& enc_feats,
                   const nn::Tensor& enc_pos, const nn::Tensor& prompt, int64_t n_prompt,
                   const nn::Tensor& prompt_bias, const nn::Tensor& prompt_valid,
