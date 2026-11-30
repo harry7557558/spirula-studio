@@ -45,8 +45,8 @@ inline constexpr float kBrowseButtonW = 60.0f;
 inline constexpr ImVec4 kFrameBg(0.035f, 0.043f, 0.067f, 1.0f);    // menu bar, rail, status bar
 inline constexpr ImVec4 kPanelBg(0.059f, 0.071f, 0.102f, 1.0f);    // screens
 inline constexpr ImVec4 kCardBg(0.082f, 0.098f, 0.141f, 1.0f);     // cards, popups
-inline constexpr ImVec4 kFieldBg(0.114f, 0.133f, 0.188f, 1.0f);    // fields
-inline constexpr ImVec4 kRaisedBg(0.153f, 0.176f, 0.239f, 1.0f);   // buttons, hover
+inline constexpr ImVec4 kFieldBg(0.137f, 0.161f, 0.227f, 1.0f);    // fields
+inline constexpr ImVec4 kRaisedBg(0.169f, 0.196f, 0.271f, 1.0f);   // buttons, hover
 inline constexpr ImVec4 kLine(0.129f, 0.157f, 0.224f, 1.0f);
 inline constexpr ImVec4 kLineStrong(0.188f, 0.224f, 0.314f, 1.0f);
 inline constexpr ImVec4 kText(0.933f, 0.941f, 0.965f, 1.0f);

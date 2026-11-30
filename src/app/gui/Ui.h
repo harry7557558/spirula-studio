@@ -951,40 +951,102 @@ inline bool BeginPopupModalRaw(const char* title, bool* open = nullptr,
 // A combo's items are messages too -- pass them as a braced list of pointers:
 //   ui::Combo(msg::quality, &q, {&msg::q_fast, &msg::q_balanced});
 
+namespace detail {
+
+// `s` cut at the end with "..." to fit `w` pixels, on a UTF-8 boundary.
+inline std::string elide_end(const char* s, float w) {
+    std::string out(s);
+    if (ImGui::CalcTextSize(s).x <= w) return out;
+    while (!out.empty()) {
+        do out.pop_back(); while (!out.empty() && (out.back() & 0xC0) == 0x80);
+        if (ImGui::CalcTextSize((out + "...").c_str()).x <= w) break;
+    }
+    return out + "...";
+}
+
+// Every dropdown's box: ImGui's frame with a thin outline and a chevron in
+// place of its square arrow button, the choice cut short of the chevron.
+inline bool begin_combo(const char* label, const char* preview, ImGuiComboFlags flags) {
+    using namespace ::gui;
+    if (flags & ImGuiComboFlags_NoPreview) return ImGui::BeginCombo(label, preview, flags);
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float h = ImGui::GetFrameHeight(), w = ImGui::CalcItemWidth();
+    const float chev = std::round(h * 0.46f);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();   // before an open popup becomes current
+    std::string cut;
+    if (preview) {
+        const float room = w - 2.0f * st.FramePadding.x - chev - st.ItemInnerSpacing.x;
+        if (ImGui::CalcTextSize(preview).x > room) {
+            cut = elide_end(preview, std::max(0.0f, room));
+            preview = cut.c_str();
+        }
+    }
+    const bool open = ImGui::BeginCombo(label, preview, flags | ImGuiComboFlags_NoArrowButton);
+    const ImVec2 q(p.x + w, p.y + h);
+    const bool hot = open || ImGui::IsMouseHoveringRect(p, q);
+    dl->AddRect(p, q, ImGui::GetColorU32(hot ? kAccentText : kLineStrong), st.FrameRounding);
+    draw_icon(dl, open ? Icon::ChevronUp : Icon::ChevronDown,
+              ImVec2(q.x - st.FramePadding.x - chev, p.y + 0.5f * (h - chev)), chev,
+              ImGui::GetColorU32(hot ? kText : kTextSecondary));
+    return open;
+}
+
+// ImGui::Combo on that box.
+inline bool combo_list(const char* label, int* cur, const char* const items[], int count) {
+    const char* preview = *cur >= 0 && *cur < count ? items[*cur] : "";
+    if (!begin_combo(label, preview, 0)) return false;
+    bool changed = false;
+    for (int i = 0; i < count; i++) {
+        ImGui::PushID(i);
+        const bool selected = *cur == i;
+        if (ImGui::Selectable(items[i], selected) && !selected) {
+            *cur = i;
+            changed = true;
+        }
+        if (selected) ImGui::SetItemDefaultFocus();
+        ImGui::PopID();
+    }
+    ImGui::EndCombo();
+    return changed;
+}
+
+}  // namespace detail
+
 inline bool Combo(const Msg& m, int* cur, std::initializer_list<const Msg*> its) {
     const auto& v = detail::items(its);
     const char* l = detail::label(m);
-    return detail::named_combo(l, [&] { return ImGui::Combo(l, cur, v.data(), (int)v.size()); });
+    return detail::named_combo(l, [&] { return detail::combo_list(l, cur, v.data(), (int)v.size()); });
 }
 inline bool ComboRaw(const char* id, int* cur, const char* const items[],
                      int count) {
-    return ImGui::Combo(id, cur, items, count);
+    return detail::named_combo(id, [&] { return detail::combo_list(id, cur, items, count); });
 }
 // Unlabelled combo, translated items: the viewport's toolbar is a single row
 // of controls with no room for labels, but what they offer is still words.
 inline bool ComboRaw(const char* id, int* cur,
                      std::initializer_list<const Msg*> its) {
     const auto& v = detail::items(its);
-    return ImGui::Combo(id, cur, v.data(), (int)v.size());
+    return detail::named_combo(id, [&] { return detail::combo_list(id, cur, v.data(), (int)v.size()); });
 }
 inline bool ComboRaw(const char* id, int* cur, const std::vector<const Msg*>& its) {
     static thread_local std::vector<const char*> v;
     v.clear();
     for (const Msg* m : its) v.push_back(m->get());
-    return ImGui::Combo(id, cur, v.data(), (int)v.size());
+    return detail::named_combo(id, [&] { return detail::combo_list(id, cur, v.data(), (int)v.size()); });
 }
 inline bool BeginCombo(const Msg& m, const char* preview, ImGuiComboFlags flags = 0) {
     const char* l = detail::label(m);
-    return detail::named_combo(l, [&] { return ImGui::BeginCombo(l, preview, flags); });
+    return detail::named_combo(l, [&] { return detail::begin_combo(l, preview, flags); });
 }
 inline bool BeginComboRaw(const char* id, const char* preview, ImGuiComboFlags flags = 0) {
-    return detail::named_combo(id, [&] { return ImGui::BeginCombo(id, preview, flags); });
+    return detail::named_combo(id, [&] { return detail::begin_combo(id, preview, flags); });
 }
 // A combo whose box reads `m` and whose popup holds controls rather than a
 // choice: a menu that stays open while they are used.
 inline bool BeginComboMenu(const Msg& m, ImGuiComboFlags flags = 0) {
     const char* l = detail::label("", m.id);
-    return detail::named_combo(l, [&] { return ImGui::BeginCombo(l, m.get(), flags); });
+    return detail::named_combo(l, [&] { return detail::begin_combo(l, m.get(), flags); });
 }
 
 struct ComboChoice {

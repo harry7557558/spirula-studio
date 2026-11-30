@@ -60,8 +60,8 @@ void apply_style(float scale) {
     c[ImGuiCol_TextDisabled]          = kTextHint;
     c[ImGuiCol_WindowBg]              = kCardBg;    // tool windows float a step above the screen
     c[ImGuiCol_ChildBg]               = clear;
-    c[ImGuiCol_PopupBg]               = kCardBg;
-    c[ImGuiCol_Border]                = kLine;
+    c[ImGuiCol_PopupBg]               = ImVec4(0.118f, 0.137f, 0.192f, 1.0f);   // over a card
+    c[ImGuiCol_Border]                = kLineStrong;
     c[ImGuiCol_BorderShadow]          = clear;
     c[ImGuiCol_FrameBg]               = kFieldBg;
     c[ImGuiCol_FrameBgHovered]        = kRaisedBg;
@@ -81,8 +81,8 @@ void apply_style(float scale) {
     c[ImGuiCol_SliderGrab]            = kAccentText;
     c[ImGuiCol_SliderGrabActive]      = kText;
     c[ImGuiCol_Button]                = kRaisedBg;
-    c[ImGuiCol_ButtonHovered]         = ImVec4(0.196f, 0.224f, 0.314f, 1.0f);
-    c[ImGuiCol_ButtonActive]          = ImVec4(0.235f, 0.267f, 0.373f, 1.0f);
+    c[ImGuiCol_ButtonHovered]         = ImVec4(0.212f, 0.243f, 0.333f, 1.0f);
+    c[ImGuiCol_ButtonActive]          = ImVec4(0.255f, 0.290f, 0.392f, 1.0f);
     c[ImGuiCol_Header]                = kFieldBg;
     c[ImGuiCol_HeaderHovered]         = kRaisedBg;
     c[ImGuiCol_HeaderActive]          = kLineStrong;
