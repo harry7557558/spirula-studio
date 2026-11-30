@@ -5,6 +5,7 @@
 // treat nn::ops as trustworthy: when a mask comes out wrong, the question is
 // which module misread the reference, not whether the matmul is broken.
 
+#include "core/Env.h"
 #include "nn/core/Error.h"
 #include "nn/core/Half.h"
 #include "nn/core/Log.h"
@@ -19,14 +20,12 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cstring>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <limits>
 #include <random>
 #include <stdexcept>
-#include <string>
 #include <string>
 #include <vector>
 
@@ -559,6 +558,91 @@ void test_small_m_gemm_epilogue(vk::Arena& arena) {
         }
     }
     set_coop_matrix_enabled(true);
+    g_rng = rng_before;
+}
+
+void test_coop_gemm(vk::Arena& arena) {
+    const auto& ctx = vk::Context::get();
+    const char* fast_env = spirula::env("NN_GEMM_FAST");
+    const bool fast_supported = ctx.hasCoopMat() && ctx.maxComputeSharedMemory() >= 32768 &&
+                                !(fast_env && std::strcmp(fast_env, "0") == 0);
+    NN_CHECK(coop_gemm_fast_enabled() == fast_supported, "unexpected GEMM fast-path gate");
+    if (!ctx.hasCoopMat()) return;
+    if (!fast_supported)
+        std::printf("  --   coop-fast skipped (requires 32 KiB and SS_NN_GEMM_FAST enabled)\n");
+
+    const std::mt19937 rng_before = g_rng;
+    const struct {
+        int M, N, K;
+        Act act;
+        bool f16, bias, residual;
+        float x_scale = 1.0f;
+        int stride_pad = 0;
+    } cases[] = {
+        {129, 144, 32, Act::GeluErf, false, true, true},
+        {257, 256, 64, Act::Relu, true, true, true, 1.25f, 16},
+        {257, 128, 1024, Act::GeluTanh, false, true, false, 1.0f / 256},
+        {129, 128, 4736, Act::None, true, false, false},
+        {5184, 144, 64, Act::None, false, false, true},
+        {129, 144, 64, Act::Relu, true, false, false, 1.0f, 2},
+    };
+    for (const auto& c : cases) {
+        vk::ArenaScope scope(arena);
+        const int M = c.M, N = c.N, K = c.K;
+        const int stride = K + c.stride_pad;
+        const bool prescale_f32 = !c.f16 && c.x_scale != 1.0f;
+        const float alpha = prescale_f32 ? 1.0f / 32768 : -0.75f;
+        auto x = randn(M * stride, prescale_f32 ? 3e4f : 1.0f);
+        if (c.f16) x = round_f16(x);
+        const auto w = round_f16(randn(N * K, 0.05f));
+        const auto bias = randn(N);
+        const auto residual = randn(M * N);
+        const Tensor tx = c.f16 ? upload_f16(arena, x, M, stride)
+                                : upload_f32(arena, x, M, stride);
+        const Tensor tw = upload_f16(arena, w, N, K);
+        LinearOpts opts;
+        opts.alpha = alpha;
+        opts.x_scale = c.x_scale;
+        opts.x_row_stride = c.stride_pad ? stride : 0;
+        opts.act = c.act;
+        if (c.bias) opts.bias = upload_f32(arena, bias, N);
+
+        for (float& v : x) v = half_to_float(float_to_half(v * c.x_scale));
+        std::vector<float> want(M * N);
+        for (int m = 0; m < M; ++m)
+            for (int n = 0; n < N; ++n) {
+                double sum = 0;
+                for (int k = 0; k < K; ++k)
+                    sum += (double)x[m * stride + k] * w[n * K + k];
+                const int i = m * N + n;
+                float v = (float)(sum * (alpha / c.x_scale));
+                if (c.bias) v += bias[n];
+                if (c.residual) v += residual[i];
+                want[i] = act_ref(v, c.act);
+            }
+
+        const int guard_rows = 127;
+        const std::vector<float> guard(guard_rows * N, 37.0f);
+        std::vector<float> initial((M + guard_rows) * N, 37.0f);
+        if (c.residual) std::copy(residual.begin(), residual.end(), initial.begin());
+        for (bool fast : {false, true}) {
+            if (fast && !fast_supported) break;
+            set_coop_gemm_fast_enabled(fast);
+            NN_CHECK(coop_gemm_fast_enabled() == fast, "GEMM fast-path toggle mismatch");
+            vk::ArenaScope run_scope(arena);
+            const Tensor buffer = upload_f32(arena, initial, M + guard_rows, N);
+            const Tensor out = buffer.slice0(0, M);
+            if (c.residual) opts.residual = out;
+            linear(out, tx, tw, opts);
+
+            char name[64];
+            std::snprintf(name, sizeof name, "gemm %dx%dx%d %s %s", M, N, K,
+                          fast ? "coop-fast" : "coop", c.f16 ? "f16" : "f32");
+            check(name, readback(out), want, 2e-4f);
+            check("coop GEMM output guard", readback(buffer.slice0(M, guard_rows)), guard, 0.0f);
+        }
+    }
+    set_coop_gemm_fast_enabled(true);
     g_rng = rng_before;
 }
 
@@ -2633,13 +2717,17 @@ void test_quantized(vk::Arena& arena) {
 
 void bench(vk::Arena& arena) {
     const bool coop = vk::Context::get().hasCoopMat();
+    const bool fast = coop_gemm_fast_enabled();
     std::printf("\nGEMM  (fp16 weights, fp32 activations)\n");
-    if (coop)
-        std::printf("  %-22s %10s %10s %10s %10s %9s\n", "shape", "fp32 ms", "TFLOP/s",
+    if (coop) {
+        std::printf("  %-22s %10s %10s %10s %10s %9s", "shape", "fp32 ms", "TFLOP/s",
                     "coop ms", "TFLOP/s", "speedup");
-    else
+        if (fast) std::printf(" %12s %10s", "coop-fast ms", "TFLOP/s");
+        std::putchar('\n');
+    } else {
         std::printf("  %-22s %10s %10s   (no cooperative matrix: %s)\n", "shape", "ms",
                     "TFLOP/s", vk::Context::get().coopMatReason().c_str());
+    }
     struct G { int64_t M, N, K; const char* name; };
     const G gemms[] = {
         {33, 256, 256, "prompt kv"},
@@ -2668,10 +2756,20 @@ void bench(vk::Arena& arena) {
             continue;
         }
         set_coop_matrix_enabled(true);
+        set_coop_gemm_fast_enabled(false);
         const double cms = timed(iters, [&] { matmul_nt(o, x, w, 1.0f, Act::None); });
-        std::printf("  %-22s %10.4f %10.2f %10.4f %10.2f %8.2fx\n", g.name, ms,
+        std::printf("  %-22s %10.4f %10.2f %10.4f %10.2f %8.2fx", g.name, ms,
                     flop / (ms * 1e9), cms, flop / (cms * 1e9), ms / cms);
+        if (fast && g.M >= 128 && g.N >= 128 && g.N % 16 == 0 && g.K % 32 == 0) {
+            set_coop_gemm_fast_enabled(true);
+            const double fms = timed(iters, [&] { matmul_nt(o, x, w, 1.0f, Act::None); });
+            std::printf(" %12.4f %10.2f", fms, flop / (fms * 1e9));
+        } else if (fast) {
+            std::printf(" %12s %10s", "--", "--");
+        }
+        std::putchar('\n');
     }
+    set_coop_gemm_fast_enabled(true);
     set_coop_matrix_enabled(true);
 
     // `split` mirrors what the model gets: passing an arena lets the launcher
@@ -2983,6 +3081,7 @@ int main(int argc, char** argv) {
         std::printf("GEMM\n");         test_gemm(arena);
         test_small_m_gemm(arena);
         test_small_m_gemm_epilogue(arena);
+        test_coop_gemm(arena);
         std::printf("Normalization\n");  test_norm(arena);
         std::printf("Attention\n");
         test_attention(arena);

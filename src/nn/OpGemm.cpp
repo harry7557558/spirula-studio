@@ -1,6 +1,7 @@
 #include "nn/core/Error.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include "core/Env.h"
@@ -57,11 +58,22 @@ constexpr int64_t kBigTileLimit = 128;
 constexpr int64_t kCoopTileN = 128;
 constexpr int64_t kCoopSmallTileM = 16;
 constexpr int64_t kCoopSmallTileN = 64;
+constexpr uint32_t kCoopFastMinShared = 32 * 1024;
 
 int64_t coop_tile_m(uint32_t subgroup) { return (int64_t)(256u / subgroup / 2u) * 32; }
 
 // -1 = follow the device probe; 0/1 = forced by set_coop_matrix_enabled().
 int g_coop_override = -1;
+std::atomic<bool> g_coop_gemm_fast{true};
+
+bool coop_gemm_fast_available(const vk::Context& ctx) {
+    static const bool enabled_by_env = [] {
+        const char* value = spirula::env("NN_GEMM_FAST");
+        return !value || std::strcmp(value, "0") != 0;
+    }();
+    return enabled_by_env && g_coop_gemm_fast.load(std::memory_order_relaxed) &&
+           ctx.hasCoopMat() && ctx.maxComputeSharedMemory() >= kCoopFastMinShared;
+}
 
 // Which tiled kernel this device runs fastest, timed once per process: no
 // Vulkan property predicts it. On 5184x3072x1024 the wide tile wins 8.6 vs 2.8
@@ -257,27 +269,29 @@ void dispatch_gemm(const Tensor& out, const Tensor& x_in, const Tensor& w_in,
         }
     };
 
-    // N and K multiples of 16: a cooperative-matrix load does no bounds check,
-    // so a 16x16 block of W must lie wholly inside it or wholly outside. The
-    // fragment load's Aligned 16 decoration is why w.ptr is checked as well.
+    // W fragments must lie wholly in bounds or be skipped, and loads require 16-byte alignment.
     if (coop_matrix_enabled() && w.dtype == DType::F16 && N % 16 == 0 && K % 16 == 0 &&
         M >= kCoopSmallTileM && N >= kBigTileLimit && w.ptr % 16 == 0) {
+        const auto& ctx = vk::Context::get();
         const bool use_small_tile = M < kBigTileLimit;
-        const int64_t wide_m = coop_tile_m(vk::Context::get().preferredSubgroupSize());
+        const int64_t wide_m = coop_tile_m(ctx.preferredSubgroupSize());
         const int64_t tile_m = use_small_tile ? kCoopSmallTileM : wide_m;
         const int64_t tile_n = use_small_tile ? kCoopSmallTileN : kCoopTileN;
         const uint32_t tn = (uint32_t)((N + tile_n - 1) / tile_n);
         if (tn <= 65535) {
-            // NOTE: a different constant list from gemm.slang's -- no
-            // kWeightF16 (always fp16 here), plus the subgroup-row count.
+            const bool use_fast = !use_small_tile && !gather && K % 32 == 0 &&
+                                  coop_gemm_fast_available(ctx);
+            const bool vector_x = x.ptr % 16 == 0 && (p.x_row_stride * x_elem) % 16 == 0;
+            const uint32_t last_spec = use_fast ? (uint32_t)vector_x : (uint32_t)(gather ? g.ci : 0);
             vk::SpecList cspec{(uint32_t)(x.dtype == DType::F16),
                                (uint32_t)act,
                                (uint32_t)(bias.valid() ? 1 : 0),
                                (uint32_t)(residual.valid() ? 1 : 0),
                                (uint32_t)(wide_m / 32),
-                               (uint32_t)(gather ? g.ci : 0)};
+                               last_spec};
             const char* entry = use_small_tile ? "gemm_coop.gemm_nt_coop_small_m"
-                                               : "gemm_coop.gemm_nt_coop";
+                                : use_fast ? "gemm_coop_fast.gemm_nt_coop_fast"
+                                           : "gemm_coop.gemm_nt_coop";
             by_rows(tile_m, entry, cspec, [&](const GemmParams& q, int64_t rows) {
                 vk::Stream::get().dispatch(entry, cspec, tn,
                                            (uint32_t)((rows + tile_m - 1) / tile_m), 1,
@@ -322,6 +336,14 @@ void set_coop_matrix_enabled(bool on) {
     // Asking for it where the device cannot do it would trip the driver on the
     // module's capabilities, not degrade -- so this only ever narrows.
     g_coop_override = (on && vk::Context::get().hasCoopMat()) ? 1 : 0;
+}
+
+bool coop_gemm_fast_enabled() {
+    return coop_matrix_enabled() && coop_gemm_fast_available(vk::Context::get());
+}
+
+void set_coop_gemm_fast_enabled(bool on) {
+    g_coop_gemm_fast.store(on, std::memory_order_relaxed);
 }
 
 void linear(const Tensor& out, const Tensor& x, const Tensor& w, const LinearOpts& o) {

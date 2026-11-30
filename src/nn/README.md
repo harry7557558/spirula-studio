@@ -13,7 +13,7 @@ workflows; physical or logical device handles are never shared.
 
 Runtime knobs: `SS_NN_LOG=0..3`, `SS_VK_DEVICE=<index|name|auto|uuid:hex>`,
 `SS_PROFILE=1`, `SS_VK_VALIDATION=1`, `SS_NN_DEBUG_SYNC=1`, `SS_NN_COOPMAT=0`,
-`SS_NN_COOPMAT2=0`, `SS_SUBMIT_BUDGET_MS`, `SS_VK_SUBMIT_LOG` (docs/notes/gpu-submit-budget.md),
+`SS_NN_COOPMAT2=0`, `SS_NN_GEMM_FAST=0`, `SS_SUBMIT_BUDGET_MS`, `SS_VK_SUBMIT_LOG` (docs/notes/gpu-submit-budget.md),
 `SS_NN_METAL=0|1` (macOS, below).
 
 Host loops in `core/Parallel.h` accept a process-local thread cap through
@@ -76,19 +76,28 @@ more than the arithmetic.
 
   | when | kernel | tile |
   |---|---|---|
+  | wide cooperative GEMM, 32 KiB shared memory, dense input, `K` ≡ 0 mod 32 | `gemm_nt_coop_fast` | same output tile as `gemm_nt_coop`, `BK`=32 |
   | cooperative matrix, 16-byte aligned fp16 weight, `M,N ≥ 128`, `N,K` ≡ 0 mod 16 | `gemm_nt_coop` | 128×128 on wave32, 64×128 on wave64 |
   | cooperative matrix, 16-byte aligned fp16 weight, `16 ≤ M < 128`, `N ≥ 128`, `N,K` ≡ 0 mod 16 | `gemm_nt_coop_small_m` | 16×64 |
   | `M ≤ 4` | `gemm_nt_thin` | one workgroup per output element, reduce over K in registers |
   | `M ≥ 128`, `N ≥ 128`, fp16 weight | `gemm_nt_big` | 128×128, `BK`=16, 8×8 accumulators per thread |
   | otherwise | `gemm_nt` | 64×64, `BK`=16, 4×4 accumulators |
 
-  Both cooperative kernels use FP16 operands and FP32 accumulation. The
+  The cooperative kernels use FP16 operands and FP32 accumulation. The
   16-row tile covers text and prompt projections and zero-pads partial rows.
   The thin kernel covers single-token projections and mask heads.
   `gemm_nt_big` stages FP16 weights in shared memory.
 
-  `sparse_conv` uses the same kernels with `x` read through a neighbour
-  table (`kGatherCi`, `load_x` in both GEMM modules): row m, column t·Ci + c is
+  The Tiered Fast Path uses vector loads for 16-byte-aligned activation rows,
+  two 10 KiB A buffers and 8 KiB of subgroup-local epilogue staging.
+  Each subgroup loads weight fragments directly from global memory. One
+  workgroup barrier publishes each 32-column K tile. The epilogue synchronizes
+  within each subgroup. `nn_ops_test --bench` reports `coop` and `coop-fast`
+  side by side on eligible shapes. Set `SS_NN_GEMM_FAST=0` to use the
+  Baseline Vulkan Path.
+
+  `sparse_conv` uses the baseline kernels with `x` read through a neighbour
+  table (`kGatherCi` in `gemm` and `gemm_coop`): row m, column t·Ci + c is
   `x[nbr[m, t], c]`. It is a sparse convolution with no column matrix, which
   for MoGe-3's refiner would be 3.2 GB a convolution. Row splits move the
   table, not `x`. The gathered loads, not the multiply, bound it at narrow
@@ -292,8 +301,10 @@ These are load-bearing; see `src/nn/vk/README.md` for the device baseline.
 
 1. Workgroup **X** must be a multiple of every plausible subgroup size. 2-D
    kernels use flat 64/128/256-wide X and decode `(x, y)` in-shader.
-2. Shared memory budget is **16 KiB**, the Vulkan floor. The wide and small
-   cooperative GEMMs use 14.0 and 4.75 KiB. Cooperative attention uses 15.3 KiB.
+2. The Baseline Vulkan Path has a **16 KiB** shared-memory budget, the Vulkan
+   floor. The wide and small cooperative GEMMs use 14.0 and 4.75 KiB.
+   Cooperative attention uses 15.3 KiB. The separate fast GEMM module uses
+   28 KiB and loads lazily after a 32 KiB runtime probe.
 3. Never leave a params pointer field null if a shader may load through it —
    CPU Vulkan implementations speculate loads across branches. Use
    `vk::or_fallback()`.

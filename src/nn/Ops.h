@@ -62,8 +62,8 @@ struct LinearOpts {
 
 // out[M, N] = act(alpha * x[M, K] @ w[N, K]^T + bias + residual)
 //
-// `w` may be F16 (the normal case for checkpoint weights) or F32; `x` and `out`
-// are F32. The weight layout is PyTorch's [out_features, in_features] verbatim.
+// `w` and `x` may be F16 or F32, and `out` is F32.
+// The weight layout is PyTorch's [out_features, in_features] verbatim.
 void linear(const Tensor& out, const Tensor& x, const Tensor& w,
             const LinearOpts& opts = {});
 
@@ -81,6 +81,11 @@ void matmul_nt(const Tensor& out, const Tensor& a, const Tensor& b, float alpha 
 // precision and a numerical difference is worth being able to bisect.
 bool coop_matrix_enabled();
 void set_coop_matrix_enabled(bool on);
+
+// The Tiered Fast Path needs 32 KiB of shared memory. SS_NN_GEMM_FAST=0
+// disables it for the process; the runtime switch also allows in-process A/B.
+bool coop_gemm_fast_enabled();
+void set_coop_gemm_fast_enabled(bool on);
 
 // Which tiled fp32 kernel the big shapes use; OpGemm.cpp measures it per
 // device. This forces it, so one process can check both -- they accumulate over
