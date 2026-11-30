@@ -154,6 +154,12 @@ void GuiApp::draw_shortcuts_help() {
     if (!ui::BeginPopupModal(msg::shortcuts_title, &open,
                              ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
         return;
+    draw_shortcut_table();
+    if (!open || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
+void GuiApp::draw_shortcut_table() {
     struct Row {
         std::string what;
         ImGuiKeyChord chord;
@@ -199,8 +205,6 @@ void GuiApp::draw_shortcuts_help() {
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + px(kModalWrapW));
     ui::TextDisabled(msg::shortcuts_tools_note);
     ImGui::PopTextWrapPos();
-    if (!open || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ImGui::CloseCurrentPopup();
-    ImGui::EndPopup();
 }
 
 }  // namespace gui

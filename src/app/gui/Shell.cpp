@@ -166,101 +166,10 @@ void GuiApp::draw_rail(float height) {
     const float settings_h = ui::RailItemHeight(dmsg::section_settings, inner);
     const float bottom = ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - settings_h;
     if (bottom > ImGui::GetCursorPosY()) ImGui::SetCursorPosY(bottom);
-    const bool open = ImGui::IsPopupOpen("##settings");
-    if (ui::RailItem(dmsg::section_settings, Icon::Settings, open, false, inner) ||
-        std::exchange(_open_settings, false))
-        ImGui::OpenPopup("##settings");
-    const ImVec2 anchor(ImGui::GetItemRectMax().x + px(10.0f), ImGui::GetItemRectMax().y);
-    ImGui::SetNextWindowPos(anchor, ImGuiCond_Appearing, ImVec2(0.0f, 1.0f));
-    if (ImGui::BeginPopup("##settings")) {
-        draw_settings_popup();
-        ImGui::EndPopup();
-    }
+    if (ui::RailItem(dmsg::section_settings, Icon::Settings, _settings_shown, false, inner))
+        _open_settings = true;
     ImGui::EndChild();
     ImGui::PopStyleVar(2);
-}
-
-void GuiApp::draw_settings_popup() {
-    const float field = px(kFieldW);
-    const float col =
-        std::max(ImGui::CalcTextSize(msg::menu_ui_size.get()).x,
-                 ImGui::CalcTextSize((std::string(SS_LANG_MENU_ICON "  ") + msg::menu_language.get())
-                                         .c_str())
-                     .x) +
-        px(20.0f);
-    ImGui::PushTextWrapPos(col + field);
-    ImGui::PushFont(ui::BoldFont(), ImGui::GetStyle().FontSizeBase * 1.2f);
-    ui::CardTitle(dmsg::section_settings);
-    ImGui::PopFont();
-    ImGui::Spacing();
-
-    // Interface size: automatic, or a fixed share of the DPI scale.
-    {
-        const float cur = _scale.user();
-        char preview[32];
-        if (cur <= 0.0f) std::snprintf(preview, sizeof preview, "%s", msg::ui_size_auto.get());
-        else std::snprintf(preview, sizeof preview, "%d%%", (int)(cur * 100.0f + 0.5f));
-        ImGui::AlignTextToFramePadding();
-        ui::Text(msg::menu_ui_size);
-        ImGui::SameLine(col);
-        ImGui::SetNextItemWidth(field);
-        if (ui::BeginComboRaw("##ui_size", preview)) {
-            if (ui::Selectable(msg::ui_size_auto, cur <= 0.0f)) {
-                _scale.set_user(0.0f);
-                _layout_dirty = true;
-            }
-            for (float f : {0.75f, 0.9f, 1.0f, 1.15f, 1.35f, 1.6f, 2.0f}) {
-                char label[16];
-                std::snprintf(label, sizeof label, "%d%%", (int)(f * 100.0f + 0.5f));
-                if (ui::SelectableRaw(label, std::fabs(cur - f) < 1e-3f)) {
-                    _scale.set_user(f);
-                    _layout_dirty = true;
-                }
-            }
-            ImGui::EndCombo();
-        }
-    }
-    // Language: native names, so it reads whatever the current one is.
-    {
-        const i18n::Lang cur = i18n::current();
-        ImGui::AlignTextToFramePadding();
-        // The icon first, for a reader who cannot read the current language.
-        ui::TextRaw(std::string(SS_LANG_MENU_ICON "  ") + msg::menu_language.get());
-        ImGui::SameLine(col);
-        ImGui::SetNextItemWidth(field);
-        if (ui::BeginComboRaw("##language", i18n::native_name(cur))) {
-            for (unsigned i = 0; i < i18n::kLangCount; i++) {
-                const i18n::Lang l = i18n::Lang(i);
-                if (ui::SelectableRaw(i18n::native_name(l), l == cur) && l != cur) {
-                    i18n::set_current(l);
-                    save_settings();
-                }
-            }
-            ImGui::EndCombo();
-        }
-    }
-#if defined(SS_BUILD_SAM) || defined(SS_TOOL_SFM) || defined(SS_BACKEND_VULKAN)
-    draw_device_picker();
-#endif
-    ImGui::Separator();
-    if (ui::Checkbox(msg::menu_show_log, &_show_log)) _layout_dirty = true;
-    if (ui::Checkbox(msg::menu_show_settings, &_show_settings)) _layout_dirty = true;
-    {
-        bool native = _dialog.native_enabled();
-        ImGui::BeginDisabled(!_dialog.native_available());
-        if (ui::Checkbox(msg::menu_native_dialogs, &native)) {
-            _dialog.use_native(native);
-            _layout_dirty = true;
-        }
-        ImGui::EndDisabled();
-        ui::help_on_hover_disabled(msg::native_dialogs_help);
-    }
-    if (ui::IconTextButton(msg::menu_reset_layout, Icon::Reset)) reset_panel_sizes();
-    ImGui::Separator();
-    ui::Text(i18n::msg::brand::product);
-    ui::TextDisabled(msg::about_version, {SS_VERSION});
-    ui::TextDisabled(i18n::msg::brand::about_line);
-    ImGui::PopTextWrapPos();
 }
 
 float GuiApp::status_bar_height() const {

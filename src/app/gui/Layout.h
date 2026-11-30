@@ -18,9 +18,13 @@ namespace gui {
 // that already carries a scale compounds.
 void apply_style(float scale);
 
-// The scale the style currently carries. FontScaleMain is where apply_style
-// puts it, so this cannot drift from what is on screen.
-inline float ui_scale() { return ImGui::GetStyle().FontScaleMain; }
+namespace detail {
+inline float& layout_scale() { static float s = 1.0f; return s; }
+}  // namespace detail
+
+// The scale the style currently carries, set only by apply_style. The text is
+// drawn at this times Appearance::text.
+inline float ui_scale() { return detail::layout_scale(); }
 
 // A hand-written pixel constant, at the current scale.
 inline float px(float unscaled) { return unscaled * ui_scale(); }
@@ -51,22 +55,26 @@ inline constexpr float kActionButtonH = 34.0f;
 inline constexpr float kBrowseButtonW = 60.0f;
 
 // The palette. Surfaces step up in lightness from the window frame to a
-// hovered field; text comes in three strengths.
-inline constexpr ImVec4 kFrameBg(0.035f, 0.043f, 0.067f, 1.0f);    // menu bar, rail, status bar
-inline constexpr ImVec4 kPanelBg(0.059f, 0.071f, 0.102f, 1.0f);    // screens
-inline constexpr ImVec4 kCardBg(0.082f, 0.098f, 0.141f, 1.0f);     // cards, popups
-inline constexpr ImVec4 kFieldBg(0.137f, 0.161f, 0.227f, 1.0f);    // fields
-inline constexpr ImVec4 kRaisedBg(0.169f, 0.196f, 0.271f, 1.0f);   // buttons, hover
-inline constexpr ImVec4 kLine(0.129f, 0.157f, 0.224f, 1.0f);
-inline constexpr ImVec4 kLineStrong(0.188f, 0.224f, 0.314f, 1.0f);
-inline constexpr ImVec4 kText(0.933f, 0.941f, 0.965f, 1.0f);
-inline constexpr ImVec4 kTextSecondary(0.667f, 0.694f, 0.769f, 1.0f);
-inline constexpr ImVec4 kTextHint(0.514f, 0.545f, 0.643f, 1.0f);
-inline constexpr ImVec4 kAccent(0.416f, 0.353f, 0.910f, 1.0f);
-inline constexpr ImVec4 kAccentHovered(0.486f, 0.427f, 0.957f, 1.0f);
-inline constexpr ImVec4 kAccentActive(0.353f, 0.290f, 0.839f, 1.0f);
-inline constexpr ImVec4 kAccentText(0.682f, 0.643f, 1.0f, 1.0f);
-inline constexpr ImVec4 kAccentSoft(0.486f, 0.427f, 0.957f, 0.16f);
+// hovered field; text comes in three strengths. The theme and the accent in
+// Appearance set these; read them at the point of use, not into a static.
+inline ImVec4 kFrameBg(0.035f, 0.043f, 0.067f, 1.0f);    // menu bar, rail, status bar
+inline ImVec4 kPanelBg(0.059f, 0.071f, 0.102f, 1.0f);    // screens
+inline ImVec4 kCardBg(0.082f, 0.098f, 0.141f, 1.0f);     // cards, tool windows
+inline ImVec4 kPopupBg(0.118f, 0.137f, 0.192f, 1.0f);    // popups, notes, over a card
+inline ImVec4 kFieldBg(0.137f, 0.161f, 0.227f, 1.0f);    // fields
+inline ImVec4 kRaisedBg(0.169f, 0.196f, 0.271f, 1.0f);   // buttons, hover
+inline ImVec4 kRaisedHovered(0.212f, 0.243f, 0.333f, 1.0f);
+inline ImVec4 kRaisedActive(0.255f, 0.290f, 0.392f, 1.0f);
+inline ImVec4 kLine(0.129f, 0.157f, 0.224f, 1.0f);
+inline ImVec4 kLineStrong(0.188f, 0.224f, 0.314f, 1.0f);
+inline ImVec4 kText(0.933f, 0.941f, 0.965f, 1.0f);
+inline ImVec4 kTextSecondary(0.667f, 0.694f, 0.769f, 1.0f);
+inline ImVec4 kTextHint(0.514f, 0.545f, 0.643f, 1.0f);
+inline ImVec4 kAccent(0.416f, 0.353f, 0.910f, 1.0f);
+inline ImVec4 kAccentHovered(0.486f, 0.427f, 0.957f, 1.0f);
+inline ImVec4 kAccentActive(0.353f, 0.290f, 0.839f, 1.0f);
+inline ImVec4 kAccentText(0.682f, 0.643f, 1.0f, 1.0f);
+inline ImVec4 kAccentSoft(0.486f, 0.427f, 0.957f, 0.16f);
 // The cool arc of the banner artwork, violet to green, for progress fills.
 inline constexpr ImVec4 kSpectrum[4] = {
     {0.545f, 0.361f, 0.965f, 1.0f}, {0.231f, 0.616f, 1.0f, 1.0f},
@@ -76,11 +84,28 @@ inline constexpr ImVec4 kSpectrum[4] = {
 inline constexpr ImVec4 kOk(0.239f, 0.839f, 0.549f, 1.0f);
 inline constexpr ImVec4 kWarn(0.961f, 0.722f, 0.239f, 1.0f);
 inline constexpr ImVec4 kErr(1.0f, 0.439f, 0.439f, 1.0f);
-inline constexpr ImVec4 kDim = kTextHint;
+inline const ImVec4& kDim = kTextHint;
 // The button that leads on to the next stage, at rest, hovered and pressed.
-inline constexpr ImVec4 kGoButton = kAccent;
-inline constexpr ImVec4 kGoButtonHovered = kAccentHovered;
-inline constexpr ImVec4 kGoButtonActive = kAccentActive;
+inline const ImVec4& kGoButton = kAccent;
+inline const ImVec4& kGoButtonHovered = kAccentHovered;
+inline const ImVec4& kGoButtonActive = kAccentActive;
+
+// How the interface looks beyond its size: the user's choices in Settings.
+struct Appearance {
+    enum class Theme { Abyss, Graphite };
+    Theme theme = Theme::Abyss;
+    int accent = 0;          // into kAccents
+    bool compact = false;    // tighter padding and gaps
+    float text = 1.0f;       // the text's share of the interface size
+};
+Appearance& appearance();
+// The palette from appearance(), at once; the style follows on the next frame.
+void apply_appearance();
+// A theme's frame, screen, card and field colours, for a picture of it.
+void theme_preview(Appearance::Theme t, ImVec4 out[4]);
+// The accent choices; the first is the default.
+inline constexpr int kAccentCount = 6;
+extern const ImVec4 kAccents[kAccentCount];
 
 // `c` at `alpha` times its own opacity.
 inline ImVec4 fade(ImVec4 c, float alpha) { return ImVec4(c.x, c.y, c.z, c.w * alpha); }
@@ -109,6 +134,8 @@ public:
     // Call before the first widget of the frame: a mid-frame style swap would
     // measure half the window against one scale and half against the other.
     void update(ImVec2 display_size);
+    // Rebuild the style on the next update(): the appearance changed.
+    static void invalidate();
 
 private:
     float _dpi = 1.0f;

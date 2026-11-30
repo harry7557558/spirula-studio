@@ -469,8 +469,11 @@ private:
         Icon icon;
     };
     static const std::vector<WorkspaceDef>& workspaces();
-    // The window's settings, gathered from the View, language and GPU menus.
-    void draw_settings_popup();
+    // The Settings window (SettingsWindow.cpp): the View, language and GPU
+    // menus' choices, and the interface's look.
+    void draw_settings_window();
+    int _settings_section = 0;
+    bool _settings_shown = false;
     // What is running and how far it has got, the GPU, and the log switch.
     void draw_status_bar();
     float status_bar_height() const;
@@ -480,11 +483,12 @@ private:
     void handle_shortcuts();
     std::vector<PaletteEntry> palette_entries();
     void draw_shortcuts_help();
+    void draw_shortcut_table();
     // The panels back to their first sizes, both shown.
     void reset_panel_sizes();
     CommandPalette _palette;
     bool _shortcuts_open = false;
-    bool _open_settings = false;   // Cmd+, before the rail has drawn
+    bool _open_settings = false;   // asked for this frame; opened by draw_settings_window
 
     // ---- notes when work ends, and the Activity list (Activity.cpp) ----
     // Dataset, mesh and render ends; training's is in frame(), the batch's

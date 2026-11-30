@@ -281,6 +281,11 @@ void GuiApp::load_settings() {
         else if (k == "preview_h") _preview_h = (float)atof(v.c_str());
         else if (k == "show_settings") _show_settings = v != "0";
         else if (k == "native_dialogs") _dialog.use_native(v != "0");
+        else if (k == "theme") appearance().theme = v == "graphite" ? Appearance::Theme::Graphite
+                                                                  : Appearance::Theme::Abyss;
+        else if (k == "accent") appearance().accent = std::clamp(atoi(v.c_str()), 0, kAccentCount - 1);
+        else if (k == "density") appearance().compact = v == "compact";
+        else if (k == "text_size") appearance().text = std::clamp((float)atof(v.c_str()), 0.8f, 1.3f);
         // Absent -- an upgrade from a build that did not write it -- leaves the
         // default, which is ON: the files are what makes a run resumable.
         else if (k == "keep_intermediate") _sfm_job.keep_intermediate = v != "0";
@@ -297,6 +302,7 @@ void GuiApp::load_settings() {
     _ds_panel_w = std::clamp(_ds_panel_w, 320.0f, 1200.0f);
     _mesh_panel_w = std::max(320.0f, _mesh_panel_w);
     _edit_panel_w = std::clamp(_edit_panel_w, 220.0f, 900.0f);
+    apply_appearance();
 
     // The settings file is the third step of the chain and loses to both
     // --lang and SS_LANG, so the whole chain is re-run rather than the stored
@@ -335,6 +341,11 @@ void GuiApp::save_settings() {
     std::fprintf(f, "preview_h=%.1f\n", _preview_h);
     std::fprintf(f, "show_settings=%d\n", _show_settings ? 1 : 0);
     std::fprintf(f, "native_dialogs=%d\n", _dialog.native_enabled() ? 1 : 0);
+    std::fprintf(f, "theme=%s\n",
+                 appearance().theme == Appearance::Theme::Graphite ? "graphite" : "abyss");
+    std::fprintf(f, "accent=%d\n", appearance().accent);
+    std::fprintf(f, "density=%s\n", appearance().compact ? "compact" : "comfortable");
+    std::fprintf(f, "text_size=%.2f\n", appearance().text);
     std::fprintf(f, "keep_intermediate=%d\n", _sfm_job.keep_intermediate ? 1 : 0);
     std::fprintf(f, "save_full_checkpoint=%d\n", _keep_full_ckpt ? 1 : 0);
     for (const auto& [key, dir] : _dialog_dirs)
@@ -708,6 +719,7 @@ void GuiApp::frame() {
     draw_resume_error();
     draw_data_error_modal();
     draw_shortcuts_help();
+    draw_settings_window();
     if (_palette.active()) _palette.draw(palette_entries());
     ImGui::EndChild();
 

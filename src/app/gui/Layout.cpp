@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <utility>
 
 namespace gui {
 
@@ -28,10 +29,11 @@ void apply_style(float scale) {
     ImGuiStyle& style = ImGui::GetStyle();
     style = ImGuiStyle();
     ImGui::StyleColorsDark(&style);
-    style.WindowPadding = ImVec2(kSpaceL, kSpaceM);
-    style.FramePadding = ImVec2(10, 6);
-    style.ItemSpacing = ImVec2(kSpaceS, kSpaceS);
-    style.ItemInnerSpacing = ImVec2(kSpaceS, 6);
+    const bool compact = appearance().compact;
+    style.WindowPadding = compact ? ImVec2(kSpaceM, 10) : ImVec2(kSpaceL, kSpaceM);
+    style.FramePadding = compact ? ImVec2(8, 4) : ImVec2(10, 6);
+    style.ItemSpacing = compact ? ImVec2(kSpaceS, 6) : ImVec2(kSpaceS, kSpaceS);
+    style.ItemInnerSpacing = compact ? ImVec2(6, 4) : ImVec2(kSpaceS, 6);
     style.CellPadding = ImVec2(kSpaceS, kSpaceXs);
     style.IndentSpacing = kSpaceXl - kSpaceXs;
     style.ScrollbarSize = kSpaceM;
@@ -60,7 +62,7 @@ void apply_style(float scale) {
     c[ImGuiCol_TextDisabled]          = kTextHint;
     c[ImGuiCol_WindowBg]              = kCardBg;    // tool windows float a step above the screen
     c[ImGuiCol_ChildBg]               = clear;
-    c[ImGuiCol_PopupBg]               = ImVec4(0.118f, 0.137f, 0.192f, 1.0f);   // over a card
+    c[ImGuiCol_PopupBg]               = kPopupBg;
     c[ImGuiCol_Border]                = kLineStrong;
     c[ImGuiCol_BorderShadow]          = clear;
     c[ImGuiCol_FrameBg]               = kFieldBg;
@@ -72,8 +74,8 @@ void apply_style(float scale) {
     c[ImGuiCol_MenuBarBg]             = kFrameBg;
     c[ImGuiCol_ScrollbarBg]           = clear;
     c[ImGuiCol_ScrollbarGrab]         = kLineStrong;
-    c[ImGuiCol_ScrollbarGrabHovered]  = ImVec4(0.235f, 0.275f, 0.380f, 1.0f);
-    c[ImGuiCol_ScrollbarGrabActive]   = ImVec4(0.290f, 0.333f, 0.459f, 1.0f);
+    c[ImGuiCol_ScrollbarGrabHovered]  = kRaisedActive;
+    c[ImGuiCol_ScrollbarGrabActive]   = kTextHint;
     c[ImGuiCol_CheckMark]             = ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
     c[ImGuiCol_CheckboxSelectedBg]    = kAccent;
     c[ImGuiCol_UnsavedMarker]         = kWarn;
@@ -81,8 +83,8 @@ void apply_style(float scale) {
     c[ImGuiCol_SliderGrab]            = kAccentText;
     c[ImGuiCol_SliderGrabActive]      = kText;
     c[ImGuiCol_Button]                = kRaisedBg;
-    c[ImGuiCol_ButtonHovered]         = ImVec4(0.212f, 0.243f, 0.333f, 1.0f);
-    c[ImGuiCol_ButtonActive]          = ImVec4(0.255f, 0.290f, 0.392f, 1.0f);
+    c[ImGuiCol_ButtonHovered]         = kRaisedHovered;
+    c[ImGuiCol_ButtonActive]          = kRaisedActive;
     c[ImGuiCol_Header]                = kFieldBg;
     c[ImGuiCol_HeaderHovered]         = kRaisedBg;
     c[ImGuiCol_HeaderActive]          = kLineStrong;
@@ -118,7 +120,92 @@ void apply_style(float scale) {
     c[ImGuiCol_NavWindowingDimBg]     = ImVec4(0.0f, 0.0f, 0.0f, 0.45f);
     c[ImGuiCol_ModalWindowDimBg]      = ImVec4(0.0f, 0.0f, 0.0f, 0.55f);
     style.ScaleAllSizes(scale);
-    style.FontScaleMain = scale;
+    style.FontScaleMain = scale * appearance().text;
+    detail::layout_scale() = scale;
+}
+
+Appearance& appearance() {
+    static Appearance a;
+    return a;
+}
+
+const ImVec4 kAccents[kAccentCount] = {
+    {0.416f, 0.353f, 0.910f, 1.0f},   // violet
+    {0.231f, 0.494f, 0.937f, 1.0f},   // blue
+    {0.051f, 0.580f, 0.565f, 1.0f},   // teal
+    {0.204f, 0.612f, 0.365f, 1.0f},   // green
+    {0.835f, 0.522f, 0.094f, 1.0f},   // amber
+    {0.851f, 0.263f, 0.435f, 1.0f},   // rose
+};
+
+namespace {
+
+bool g_style_dirty = false;
+
+ImVec4 mix(ImVec4 a, ImVec4 b, float t) {
+    return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, 1.0f);
+}
+
+struct Surfaces {
+    ImVec4 frame, panel, card, popup, field, raised, raised_hov, raised_act, line, line_strong,
+        text, text2, hint;
+};
+// Abyss: blue-black, the colour of the deep water the shell comes from.
+// Graphite: the same steps in neutral grey.
+const Surfaces abyss = {
+    {0.035f, 0.043f, 0.067f, 1}, {0.059f, 0.071f, 0.102f, 1}, {0.082f, 0.098f, 0.141f, 1},
+    {0.118f, 0.137f, 0.192f, 1}, {0.137f, 0.161f, 0.227f, 1}, {0.169f, 0.196f, 0.271f, 1},
+    {0.212f, 0.243f, 0.333f, 1}, {0.255f, 0.290f, 0.392f, 1}, {0.129f, 0.157f, 0.224f, 1},
+    {0.188f, 0.224f, 0.314f, 1}, {0.933f, 0.941f, 0.965f, 1}, {0.667f, 0.694f, 0.769f, 1},
+    {0.514f, 0.545f, 0.643f, 1}};
+const Surfaces graphite = {
+    {0.067f, 0.067f, 0.071f, 1}, {0.094f, 0.094f, 0.102f, 1}, {0.122f, 0.122f, 0.129f, 1},
+    {0.157f, 0.157f, 0.165f, 1}, {0.176f, 0.176f, 0.188f, 1}, {0.212f, 0.212f, 0.227f, 1},
+    {0.259f, 0.259f, 0.275f, 1}, {0.302f, 0.302f, 0.322f, 1}, {0.165f, 0.165f, 0.176f, 1},
+    {0.235f, 0.235f, 0.251f, 1}, {0.937f, 0.937f, 0.941f, 1}, {0.690f, 0.690f, 0.706f, 1},
+    {0.537f, 0.537f, 0.561f, 1}};
+const Surfaces& surfaces(Appearance::Theme t) {
+    return t == Appearance::Theme::Graphite ? graphite : abyss;
+}
+
+}  // namespace
+
+void apply_appearance() {
+    const Appearance& a = appearance();
+    const Surfaces& t = surfaces(a.theme);
+    kFrameBg = t.frame;
+    kPanelBg = t.panel;
+    kCardBg = t.card;
+    kPopupBg = t.popup;
+    kFieldBg = t.field;
+    kRaisedBg = t.raised;
+    kRaisedHovered = t.raised_hov;
+    kRaisedActive = t.raised_act;
+    kLine = t.line;
+    kLineStrong = t.line_strong;
+    kText = t.text;
+    kTextSecondary = t.text2;
+    kTextHint = t.hint;
+
+    const ImVec4 c = kAccents[std::clamp(a.accent, 0, kAccentCount - 1)];
+    const ImVec4 white(1, 1, 1, 1), black(0, 0, 0, 1);
+    kAccent = c;
+    kAccentHovered = mix(c, white, 0.12f);
+    kAccentActive = mix(c, black, 0.12f);
+    kAccentText = mix(c, white, 0.45f);
+    kAccentSoft = kAccentHovered;
+    kAccentSoft.w = 0.16f;
+    g_style_dirty = true;
+}
+
+void UiScale::invalidate() { g_style_dirty = true; }
+
+void theme_preview(Appearance::Theme t, ImVec4 out[4]) {
+    const Surfaces& s = surfaces(t);
+    out[0] = s.frame;
+    out[1] = s.panel;
+    out[2] = s.card;
+    out[3] = s.field;
 }
 
 void UiScale::update(ImVec2 display_size) {
@@ -132,7 +219,8 @@ void UiScale::update(ImVec2 display_size) {
         f = std::round(f * 20.0f) / 20.0f;
     }
     const float s = _dpi * f;
-    if (std::fabs(s - _applied) < 1e-3f) return;
+    const bool dirty = std::exchange(g_style_dirty, false);
+    if (std::fabs(s - _applied) < 1e-3f && !dirty) return;
     _applied = s;
     apply_style(s);
 }
