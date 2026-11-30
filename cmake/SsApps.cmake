@@ -490,6 +490,11 @@ add_executable(frame_pick_test
     ${SS_SRC}/app/FrameSharpness.cpp)
 ss_configure_app(frame_pick_test)
 
+# The ffmpeg `select` an adaptive plan becomes, against the clock: no device.
+add_executable(frame_clock_test ${SS_SRC}/app/tests/frame_clock_test.cpp)
+ss_configure_app(frame_clock_test)
+add_test(NAME frame_clock_test COMMAND frame_clock_test)
+
 add_executable(model_download_test
     ${SS_SRC}/app/tests/model_download_test.cpp
     ${SS_SRC}/app/gui/ModelCache.cpp
@@ -510,6 +515,23 @@ enable_testing()
 add_test(NAME data_manager_validation_test COMMAND data_manager_validation_test)
 set_tests_properties(data_manager_validation_test PROPERTIES
     LABELS "cpu;headless" TIMEOUT 15)
+
+# Frame names in a crash report. POSIX: the Windows walk is separate code.
+if(NOT WIN32)
+    add_executable(crash_log_test
+        ${SS_SRC}/app/tests/crash_log_test.cpp
+        ${SS_SRC}/app/CrashLog.cpp)
+    target_include_directories(crash_log_test PRIVATE ${SS_SRC} ${CMAKE_BINARY_DIR})
+    target_link_libraries(crash_log_test PRIVATE ss_i18n Threads::Threads ${CMAKE_DL_LIBS})
+    target_compile_definitions(crash_log_test PRIVATE ${SS_I18N_DEFS})
+    target_compile_options(crash_log_test PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
+    set_property(TARGET crash_log_test PROPERTY CXX_STANDARD 17)
+    # ELF: dladdr names only exported symbols.
+    set_property(TARGET crash_log_test PROPERTY ENABLE_EXPORTS ON)
+    add_test(NAME crash_log_test COMMAND crash_log_test)
+    set_tests_properties(crash_log_test PROPERTIES LABELS "cpu;headless" TIMEOUT 30)
+endif()
 
 add_test(NAME subprocess_lifecycle_test COMMAND subprocess_lifecycle_test)
 set_tests_properties(subprocess_lifecycle_test PROPERTIES
@@ -637,6 +659,10 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/tests/progress_clock_test.cpp
         ${SS_SRC}/app/gui/ProgressClock.cpp)
     ss_configure_app(progress_clock_test)
+
+    add_executable(desktop_entry_test
+        ${SS_SRC}/app/gui/tests/desktop_entry_test.cpp)
+    ss_configure_app(desktop_entry_test)
 
     add_executable(recent_list_test
         ${SS_SRC}/app/gui/tests/recent_list_test.cpp

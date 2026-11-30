@@ -2,6 +2,8 @@
 
 #include "app/gui/TrainRunner.h"
 
+#include "app/AppPaths.h"
+
 #include "backend/api/BackendRuntime.h"
 #include "engine/Engine.h"
 #include "i18n/catalog/Gui.h"
@@ -13,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <stdexcept>
 
 namespace gui {
@@ -193,6 +196,7 @@ void TrainRunner::start_training(const TrainConfig& cfg, const std::string& pres
     _session->preset = preset;
     _session->run_log = run_log;
     _session->app_version = SS_VERSION;
+    _session->roi_mask_cache = (std::filesystem::path(app::cache_dir()) / "roi-masks").string();
     _session->log_fn = [this](const std::string& s) { push_log(s); };
     _phase = Phase::Preparing;
     TrainerSession* s = _session.get();

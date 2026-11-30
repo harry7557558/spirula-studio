@@ -1257,11 +1257,11 @@ void bake_texture(MeshData& mesh, const std::vector<int>& face_chart,
                    mlog::num(secs_since(t0), 2)});
     if (n_cov == 0) return;
 
-    // ---- evaluate colors (chunked to bound VRAM; each chunk re-renders the
-    //      cameras, so chunks are large) ----
+    // ---- evaluate colors; colorize splits them by the device's memory, and
+    //      takes its count as an int ----
     auto t1 = Clock::now();
     std::vector<float> rgb(n_cov * 3);
-    const size_t kChunk = 16 << 20;
+    const size_t kChunk = (size_t)1 << 30;
     for (size_t off = 0; off < n_cov; off += kChunk) {
         size_t n = std::min(kChunk, n_cov - off);
         colorize(pos_of.data() + off * 3, (int)n, rgb.data() + off * 3);

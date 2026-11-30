@@ -21,6 +21,7 @@
 #include "data/ScenePartition.h"
 #include "data/SceneTransform.h"
 #include "external/stb_image.h"
+#include "external/stb_image_write.h"
 
 #include <algorithm>
 #include <array>
@@ -503,6 +504,159 @@ int main(int argc, char** argv) {
         check(k5 > 0.6 && k5 < 0.75, "region masks: a camera over the inside keeps the region and a margin, not "
                                      "the sides (" + std::to_string(k5) + ")");
         check(kept_in(boxed, 35) == 0.0, "region masks: one wholly past the region keeps nothing");
+
+        // A run of points outside a camera's view is skipped as one. Ordered along the corridor the
+        // runs are compact and most are skipped; shuffled, each spans the corridor and none is.
+        // 20,000 points, so the spacing estimate reads all of them in either order.
+        for (const bool lens : {false, true}) {
+            Corridor wide = make_corridor(40, 500, 11);
+            if (lens)
+                for (int cam = 0; cam < 40; cam++) {
+                    wide.ds.camera_distortions[(size_t)cam] = 1;
+                    const float k[4] = {-0.05f, 0.01f, 0.002f, -0.001f};
+                    for (int j = 0; j < 4; j++) wide.ds.dist_coeffs[(size_t)cam * 8 + j] = k[j];
+                }
+            const int64_t count = wide.ds.points.num();
+            std::vector<int64_t> order((size_t)count);
+            for (int64_t i = 0; i < count; i++) order[(size_t)i] = i;
+            auto masks = [&](const char* name) {
+                std::vector<double> xyz; std::vector<uint8_t> in;
+                for (const int64_t i : order) {
+                    for (int r = 0; r < 3; r++) xyz.push_back(wide.ds.points.xyz[(size_t)i * 3 + r]);
+                    in.push_back(wide.ds.points.xyz[(size_t)i * 3] < 20.0);
+                }
+                std::vector<std::string> bytes;
+                for (const auto& file : write_region_masks(wide.ds, xyz.data(), count, in.data(), (dir / name).string(), false, nullptr, &box)) {
+                    std::ifstream input(file, std::ios::binary);
+                    bytes.emplace_back(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+                }
+                return bytes;
+            };
+            std::stable_sort(order.begin(), order.end(), [&](int64_t a, int64_t b) {
+                return wide.ds.points.xyz[(size_t)a * 3] < wide.ds.points.xyz[(size_t)b * 3];
+            });
+            const auto ordered = masks("ordered");
+            std::shuffle(order.begin(), order.end(), std::mt19937(5));
+            const auto shuffled = masks("shuffled");
+            check(ordered.size() == 40 && !ordered[0].empty() && ordered == shuffled,
+                  std::string("region masks: skipping runs of points out of view changes no mask") + (lens ? " (with a lens)" : ""));
+        }
+
+        // ---- kept region masks: the same inputs are a copy, any other input is computed ----
+        {
+            const fs::path cache = dir / "cache";
+            const double* xyz = c.ds.points.xyz.data();
+            auto bytes_of = [](const std::vector<std::string>& files) {
+                std::vector<std::string> bytes;
+                for (const auto& file : files) {
+                    std::ifstream input(file, std::ios::binary);
+                    bytes.emplace_back(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+                }
+                return bytes;
+            };
+            auto sets = [&] {
+                int count = 0;
+                std::error_code error;
+                for (fs::directory_iterator it(cache, error), end; !error && it != end; it.increment(error))
+                    count += it->is_directory() && it->path().filename().string().size() == 64;
+                return count;
+            };
+            int calls = 0;
+            // One call with the fixture's inputs unless told otherwise; true when it reused a kept set.
+            auto masks = [&](std::vector<std::string>* out, double* share, const ParsedDataset& ds, const double* points,
+                             const uint8_t* labels, bool flip, const Region* region, const Sim3& frame,
+                             const std::string& root) {
+                bool reused = false;
+                auto files = cached_region_masks(ds, points, n, labels, (dir / ("kept-" + std::to_string(calls++))).string(),
+                                                 flip, root, share, region, frame, &reused);
+                if (out) *out = std::move(files);
+                return reused;
+            };
+            auto again = [&] { return masks(nullptr, nullptr, c.ds, xyz, inside.data(), false, &box, {}, cache.string()); };
+
+            std::vector<std::string> first, second;
+            double share_first = -1, share_second = -2;
+            check(!masks(&first, &share_first, c.ds, xyz, inside.data(), false, &box, {}, cache.string()) &&
+                      bytes_of(first) == bytes_of(boxed) && sets() == 1,
+                  "kept region masks: the first call writes what write_region_masks writes, and keeps it");
+            check(masks(&second, &share_second, c.ds, xyz, inside.data(), false, &box, {}, cache.string()) &&
+                      bytes_of(second) == bytes_of(first) && share_second == share_first && second[0] != first[0] && sets() == 1,
+                  "kept region masks: the same inputs are copied to the new folder, with their share");
+
+            // A kept file that lost bytes is not trusted; the set is written again and reused after.
+            fs::path kept_set;
+            for (const auto& item : fs::directory_iterator(cache)) kept_set = item.path();
+            fs::resize_file(kept_set / "000003.png", 1);
+            std::vector<std::string> repaired;
+            check(!masks(&repaired, nullptr, c.ds, xyz, inside.data(), false, &box, {}, cache.string()) &&
+                      bytes_of(repaired) == bytes_of(first) && again(),
+                  "kept region masks: a damaged set is computed again and replaced");
+            fs::remove(kept_set / "masks.json");
+            check(!again() && again(), "kept region masks: a set without its manifest is computed again");
+
+            // Each input that decides a mask makes a different set.
+            auto labels = inside;
+            labels[7] = !labels[7];
+            check(!masks(nullptr, nullptr, c.ds, xyz, labels.data(), false, &box, {}, cache.string()),
+                  "kept region masks: a changed label is computed");
+            auto moved = c.ds.points.xyz;
+            moved[4] += 1e-9;
+            check(!masks(nullptr, nullptr, c.ds, moved.data(), inside.data(), false, &box, {}, cache.string()),
+                  "kept region masks: a moved point is computed");
+            ParsedDataset posed = c.ds;
+            posed.c2w[3] += 1e-3f;
+            check(!masks(nullptr, nullptr, posed, xyz, inside.data(), false, &box, {}, cache.string()),
+                  "kept region masks: a moved camera is computed");
+            ParsedDataset lensed = c.ds;
+            lensed.intrins[0] += 1.0f;
+            check(!masks(nullptr, nullptr, lensed, xyz, inside.data(), false, &box, {}, cache.string()),
+                  "kept region masks: a changed focal length is computed");
+            BoxRegion wider = box;
+            wider.half[1] = 1.0;
+            check(!masks(nullptr, nullptr, c.ds, xyz, inside.data(), false, &wider, {}, cache.string()),
+                  "kept region masks: a changed region is computed");
+            check(!masks(nullptr, nullptr, c.ds, xyz, inside.data(), false, nullptr, {}, cache.string()),
+                  "kept region masks: no region is not the region's set");
+            Sim3 shifted;
+            shifted.t[0] = 0.5;
+            check(!masks(nullptr, nullptr, c.ds, xyz, inside.data(), false, &box, shifted, cache.string()),
+                  "kept region masks: a moved region frame is computed");
+            check(sets() == 8 && again(), "kept region masks: with eight sets kept, the first inputs are still a copy");
+            check(!masks(nullptr, nullptr, c.ds, xyz, inside.data(), true, &box, {}, cache.string()),
+                  "kept region masks: the other mask polarity is computed");
+            // An existing mask is part of the result, by content: the same path with other pixels is another set.
+            ParsedDataset masked = c.ds;
+            const fs::path user_mask = dir / "user-mask.png";
+            masked.mask_filenames.assign((size_t)masked.num_cameras, std::string());
+            masked.mask_filenames[5] = user_mask.string();
+            std::vector<uint8_t> pixels(64, 255);
+            stbi_write_png(user_mask.string().c_str(), 8, 8, 1, pixels.data(), 8);
+            std::vector<std::string> with_mask, with_hole;
+            const bool mask_reused = masks(&with_mask, nullptr, masked, xyz, inside.data(), false, &box, {}, cache.string());
+            std::fill(pixels.begin(), pixels.end(), (uint8_t)0);
+            stbi_write_png(user_mask.string().c_str(), 8, 8, 1, pixels.data(), 8);
+            const bool hole_reused = masks(&with_hole, nullptr, masked, xyz, inside.data(), false, &box, {}, cache.string());
+            check(!mask_reused && !hole_reused && bytes_of(with_mask)[5] == bytes_of(first)[5] &&
+                      bytes_of(with_hole)[5] != bytes_of(first)[5],
+                  "kept region masks: an existing mask counts by its content");
+
+            // The last few sets stay; the one just used is among them.
+            for (int k = 1; k <= 12; k++) {
+                moved[4] = c.ds.points.xyz[4] + k * 1e-6;
+                masks(nullptr, nullptr, c.ds, moved.data(), inside.data(), false, &box, {}, cache.string());
+            }
+            check(sets() == 8 && masks(nullptr, nullptr, c.ds, moved.data(), inside.data(), false, &box, {}, cache.string()),
+                  "kept region masks: eight sets are kept, the latest among them (" + std::to_string(sets()) + ")");
+
+            // Without a cache, or with one that cannot be made, the masks are computed all the same.
+            std::vector<std::string> uncached, blocked;
+            const fs::path file_in_the_way = dir / "not-a-folder";
+            { std::ofstream(file_in_the_way) << "x"; }
+            check(!masks(&uncached, nullptr, c.ds, xyz, inside.data(), false, &box, {}, "") &&
+                      !masks(&blocked, nullptr, c.ds, xyz, inside.data(), false, &box, {}, (file_in_the_way / "cache").string()) &&
+                      bytes_of(uncached) == bytes_of(first) && bytes_of(blocked) == bytes_of(first),
+                  "kept region masks: no cache and an unusable cache still write the masks");
+        }
         std::error_code ec;
         fs::remove_all(dir, ec);
     }

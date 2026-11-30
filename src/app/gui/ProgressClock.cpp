@@ -17,6 +17,9 @@ constexpr size_t kMaxSamples = 512;
 // Cost per unit of work may rise as the job goes (a model that gets dearer to
 // solve as it grows) or fall (a fixed start-up cost); the fitted exponent stays inside these.
 constexpr double kMinExponent = 0.5, kMaxExponent = 3.0;
+// An exponent above one is taken in full only from this share of the work on: fitted on the
+// first few percent it says little about the rest, and w^-p turns a wrong one into days.
+constexpr double kExponentTrust = 0.25;
 // A stall counts down to this share of the last estimate and holds there rather than reading as done.
 constexpr double kStallFloor = 0.2;
 
@@ -89,6 +92,7 @@ void ProgressClock::estimate(double now, double w, double external) {
             const double det = n * sxx - sx * sx;
             if (n >= 4 && w >= 1.5 * w_min && det > 0.0)
                 p = std::clamp((n * sxy - sx * sy) / det, kMinExponent, kMaxExponent);
+            if (p > 1.0) p = 1.0 + (p - 1.0) * std::min(1.0, w / kExponentTrust);
         }
         rem = T * (std::pow(w, -p) - 1.0);
         // The current pace, which the fit lags: a phase that slowed down or a start-up cost.

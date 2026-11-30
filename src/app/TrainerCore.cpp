@@ -1220,6 +1220,7 @@ void TrainerSession::set_mask_classes(DataManagerConfig& dm) const {
 
 void TrainerSession::set_downscale_cache(DataManagerConfig& dm) const {
     dm.cache_progressive_images = cfg.cache_downscaled_images && cfg.progressive_resolution;
+    dm.cache_fitted_images = cfg.cache_downscaled_images;
     dm.image_dir = (fs::path(cfg.data) / cfg.image_dir).lexically_normal().string();
     const float d = cfg.train_resolution_divisor;
     if (!cfg.cache_downscaled_images || !(d >= 2.0f) || d != std::floor(d)) return;
@@ -1655,13 +1656,14 @@ void TrainerSession::setup_engine_steps() {
         Sim3 to_region;
         to_region.s = 1.0 / rs;
         for (int r = 0; r < 3; r++) to_region.t[r] = ds.center[(size_t)r];
-        ds.mask_filenames = write_region_masks(ds, xyz.data(), (int64_t)inside.size(), inside.data(),
-                                               (out_dir / "roi_masks").string(), cfg.flip_mask, &share,
-                                               roi.get(), to_region);
+        bool reused = false;
+        ds.mask_filenames = cached_region_masks(ds, xyz.data(), (int64_t)inside.size(), inside.data(),
+                                                (out_dir / "roi_masks").string(), cfg.flip_mask, roi_mask_cache,
+                                                &share, roi.get(), to_region, &reused);
         has_mask = true;
         char pct[16];
         std::snprintf(pct, sizeof pct, "%.0f", 100.0 * share);
-        log(lfmt(lmsg::region_masks, {(long long)ds.num_cameras, pct}));
+        log(lfmt(reused ? lmsg::region_masks_reused : lmsg::region_masks, {(long long)ds.num_cameras, pct}));
     }
 
     // Background blending.

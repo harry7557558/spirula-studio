@@ -1,5 +1,6 @@
 #include "dense/Reconstruction.h"
 
+#include "core/AtomicFile.h"
 #include "core/HardwareThreads.h"
 #include "data/SparseEdit.h"
 #include "data/Knn.h"
@@ -7,16 +8,21 @@
 #include "dense/DiskArray.h"
 #include "dense/ExternalSort.h"
 #include "dense/Fusion.h"
+#include "dense/DiskPlan.h"
 #include "dense/DiskTable.h"
+#include "dense/WorkerPool.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <chrono>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <condition_variable>
 #include <future>
+#include <mutex>
 #include <thread>
 #include <map>
 #include <set>
@@ -43,6 +49,20 @@ struct RefinedSurface {
 struct SourceRecord {
     int64_t source;
     Record record;
+};
+
+// What a kept reference adds to the run besides its points; written last, so its presence
+// with matching sizes is what makes the reference reusable.
+struct KeptReference {
+    char magic[8];
+    uint64_t surfaces, tracks, geometry, triangulated, insufficient_support, imprecise;
+};
+constexpr char kKeptMagic[8] = {'S','S','D','R','E','F','0','1'};
+
+// One finished pair's share of the run's counters, so a pair that is skipped still counts.
+struct KeptPair {
+    uint32_t a, b;
+    uint64_t tested, masked, low_overlap, cycle, geometry, triangulated;
 };
 
 bool sample(const float* data, int w, int h, int c, double px, double py, float* out,
@@ -101,7 +121,13 @@ struct Reconstruction::Impl {
     std::vector<bool> completed;
     std::vector<double> spacings;
     uint64_t run_records = 1, pending_limit = 1;
-    struct ReferenceResult { fs::path file, tracks; ReconstructionStatistics statistics; double seconds = 0; };
+    struct ReferenceResult { fs::path file, tracks; ReconstructionStatistics statistics; double seconds = 0; bool kept = false; };
+    fs::path kept_dir;
+    uint64_t kept_reserve = 0;
+    std::vector<char> restored;
+    std::vector<KeptReference> kept_references;
+    std::map<std::pair<uint32_t,uint32_t>, KeptPair> kept_pairs;
+    std::ofstream pair_log;
     FilterPlan plan;
     GeometryOptions support_geometry;
     bool two_image_rule = false, keep_tracks = false;
@@ -110,7 +136,26 @@ struct Reconstruction::Impl {
     BufferedOutputFile two_image_output, observation_output, range_output, error_output;
     unsigned reference_workers = 1;
     uint64_t reference_budget = 1, published_references = 0;
+    // Records appended to each tile (view * tile_rows + row): what sorting a reference's largest tile takes.
+    int tile_rows = 1;
+    std::vector<uint64_t> tile_records;
     std::deque<std::future<ReferenceResult>> references;
+    // One row of a pair's matches: `forward` belongs to the anchor view, `reverse` to the target.
+    struct RowRecords {
+        std::vector<Record> forward, reverse;
+        uint64_t tested = 0, low_overlap = 0, masked = 0, cycle = 0, geometry = 0, triangulated = 0;
+    };
+    std::vector<RowRecords> rows;
+    size_t row_batch = 1;
+    std::atomic<bool> abandoned{false};
+    // References being refined or queued for it, and the memory granted to them. `reference_workers`
+    // and `reference_share` bound these, not the results waiting to be published.
+    std::mutex refining_mutex;
+    std::condition_variable refining_changed;
+    unsigned refining = 0;
+    uint64_t reference_share = 1, refining_bytes = 0;
+    // Last, so it stops before anything its tasks use is destroyed.
+    std::unique_ptr<WorkerPool> pool;
 
     Impl(const std::string& dir, const std::vector<View>& v, const DenseConfig& c, const std::atomic<bool>* stop,
          const std::string& live_dir)
@@ -125,14 +170,22 @@ struct Reconstruction::Impl {
         run_records = std::max<uint64_t>(1, config.image_cache_bytes / (8 * (sizeof(Surface) - sizeof(Surface::id))));
         pending_limit = std::max<uint64_t>(sizeof(Record), config.image_cache_bytes / 8);
         const unsigned hardware = std::max(1u, spirula::hardware_threads());
+        const unsigned workers = std::min(c.cpu_workers ? (unsigned)c.cpu_workers : hardware, hardware);
         const uint64_t requested = c.matching_space == "source" && c.samples_per_reference ?
             std::min<uint64_t>(c.samples_per_reference, (uint64_t)width * height) : (uint64_t)width * kRows;
         const uint64_t working_bytes = std::max<uint64_t>(sizeof(Record), requested * 128);
-        reference_workers = (unsigned)std::min<uint64_t>(std::min(c.cpu_workers ? (unsigned)c.cpu_workers : hardware, hardware),
-            std::max<uint64_t>(1, config.image_cache_bytes / 4 / working_bytes));
+        reference_workers = (unsigned)std::min<uint64_t>(workers, std::max<uint64_t>(1, config.image_cache_bytes / 4 / working_bytes));
         reference_workers = (unsigned)std::min<uint64_t>(reference_workers, std::max<size_t>(1, views.size()));
         reference_budget = std::max<uint64_t>(sizeof(Record), config.image_cache_bytes / 4 / reference_workers);
+        reference_share = std::max<uint64_t>(reference_budget, config.image_cache_bytes / 4);
+        tile_rows = (height + kRows - 1) / kRows;
+        tile_records.assign(views.size() * (size_t)tile_rows, 0);
         stats.refinement_workers = reference_workers;
+        // The thread adding pairs works too, so the pool holds the rest. Rows wait in memory
+        // for their turn to be appended: a quarter of the pending-tile share bounds a batch.
+        pool = std::make_unique<WorkerPool>(std::max(1u, workers - 1));
+        const uint64_t row_bytes = 2 * sizeof(Record) * (((uint64_t)width + config.stride - 1) / config.stride);
+        row_batch = (size_t)std::clamp<uint64_t>(pending_limit / 4 / row_bytes, 1, 4ull * workers);
         completed.resize(views.size());
         for (const auto& view : views) view.validate();
         fs::create_directories(work);
@@ -155,14 +208,16 @@ struct Reconstruction::Impl {
         }
         if ((two_image_rule && (!two_image_output || !error_output)) ||
             (config.reprojection_check && (!observation_output || !range_output)))
-            throw std::runtime_error("cannot write dense point observations");
+            throw std::runtime_error("cannot open dense point observations in " + quoted_path(work) + ": " + io_error_text());
         surface_output.open(work / "surfaces.bin", std::ios::binary | std::ios::trunc, disk_io_buffer_bytes(config.image_cache_bytes));
-        if (!surface_output) throw std::runtime_error("cannot write dense surfaces");
+        if (!surface_output) throw std::runtime_error("cannot open " + quoted_path(work / "surfaces.bin") + ": " + io_error_text());
         open_preview("filtered");
     }
 
+    ~Impl() { abandoned = true; pool.reset(); }
+
     void check() const {
-        if (cancel && cancel->load()) throw std::runtime_error("dense processing cancelled");
+        if (abandoned || (cancel && cancel->load())) throw std::runtime_error("dense processing cancelled");
     }
 
     fs::path tile(uint32_t view, int row) const {
@@ -170,6 +225,7 @@ struct Reconstruction::Impl {
     }
 
     void append(uint32_t view, const Record& r) {
+        if (!restored.empty() && restored[view]) return;
         if (completed.at(view)) throw std::runtime_error("dense reference was completed before its last pair");
         pending[std::make_pair(view, (int)(r.pixel / width) / kRows)].push_back(r);
         pending_bytes += sizeof r;
@@ -182,10 +238,85 @@ struct Reconstruction::Impl {
             const auto path = tile(key.first, key.second);
             std::ofstream stream(path, std::ios::binary | std::ios::app);
             stream.write(reinterpret_cast<const char*>(records.data()), (std::streamsize)(records.size() * sizeof(Record)));
-            if (!stream) throw std::runtime_error("cannot write dense observation tile " + quoted_path(path) + ": " + io_error_text());
+            if (!stream) throw_write_failure(path, records.size() * sizeof(Record), errno);
+            tile_records[(size_t)key.first * tile_rows + key.second] += records.size();
         }
         pending.clear();
         pending_bytes = 0;
+    }
+
+    fs::path kept_file(uint32_t v, const char* kind) const {
+        return kept_dir / (std::string(kind) + "-" + std::to_string(v) + ".bin");
+    }
+
+    void keep_references(const fs::path& directory, uint64_t reserve) {
+        kept_dir = directory; kept_reserve = reserve;
+        fs::create_directories(kept_dir);
+        restored.assign(views.size(), 0); kept_references.assign(views.size(), {});
+        for (uint32_t v = 0; v < views.size(); ++v) {
+            std::ifstream input(kept_file(v, "done"), std::ios::binary);
+            KeptReference kept;
+            if (!input.read(reinterpret_cast<char*>(&kept), sizeof kept) || std::memcmp(kept.magic, kKeptMagic, sizeof kKeptMagic)) continue;
+            std::error_code error;
+            if (fs::file_size(kept_file(v, "reference"), error) != kept.surfaces * sizeof(RefinedSurface) || error) continue;
+            if (keep_tracks && (fs::file_size(kept_file(v, "tracks"), error) != kept.tracks * sizeof(TrackObservation) || error)) continue;
+            restored[v] = 1; kept_references[v] = kept;
+        }
+        // A reference is kept only after each of its pairs was logged, so a torn last entry is no loss.
+        const auto log = kept_dir / "pairs.log";
+        {
+            std::ifstream input(log, std::ios::binary);
+            KeptPair pair;
+            while (input.read(reinterpret_cast<char*>(&pair), sizeof pair)) kept_pairs[{pair.a, pair.b}] = pair;
+        }
+        std::error_code error;
+        const auto bytes = fs::exists(log, error) ? fs::file_size(log, error) : 0;
+        if (!error && bytes % sizeof(KeptPair)) fs::resize_file(log, bytes - bytes % sizeof(KeptPair), error);
+        pair_log.open(log, std::ios::binary | std::ios::app);
+        if (!pair_log) throw std::runtime_error("cannot write dense pair log " + quoted_path(log) + ": " + io_error_text());
+    }
+
+    // Kept results only serve a resumed run, so a nearly full disk stops collecting them.
+    bool kept_has_room() const {
+        std::error_code error;
+        const auto space = fs::space(kept_dir, error);
+        return !error && space.available > kept_reserve + std::max<uint64_t>(4ull << 30, space.capacity / 20);
+    }
+
+    bool pair_restored(uint32_t a, uint32_t b) const {
+        return !restored.empty() && restored[a] && (config.matching_space == "source" || restored[b]) && kept_pairs.count({a, b});
+    }
+
+    void count(const KeptPair& pair) {
+        stats.tested += pair.tested; stats.masked += pair.masked; stats.low_overlap += pair.low_overlap;
+        stats.cycle += pair.cycle; stats.geometry += pair.geometry; stats.triangulated += pair.triangulated;
+    }
+
+    void skip_pair(uint32_t a, uint32_t b) {
+        if (!pair_restored(a, b)) throw std::runtime_error("dense pair has no kept result to skip to");
+        count(kept_pairs.at({a, b})); ++stats.restored_pairs;
+    }
+
+    void add_pair(uint32_t a, uint32_t b, const ViewPixels& pa, const ViewPixels& pb, const roma::PairPrediction& prediction) {
+        const bool source = config.matching_space == "source";
+        const bool reverse_anchor = prediction.backward.width == 0 && !source, second = prediction.backward.width && !source;
+        // A pair an interrupted run finished keeps its counters; only views without a kept result need its rows again.
+        const auto logged = kept_pairs.find({a, b});
+        const bool known = logged != kept_pairs.end();
+        const KeptPair before{a, b, stats.tested, stats.masked, stats.low_overlap, stats.cycle, stats.geometry, stats.triangulated};
+        const bool has_a = !restored.empty() && restored[a], has_b = !restored.empty() && restored[b];
+        if (!known || !has_a || (reverse_anchor && !has_b)) direction(a, b, pa, pb, prediction.forward, prediction.backward, reverse_anchor);
+        if (second && (!known || !has_b)) direction(b, a, pb, pa, prediction.backward, prediction.forward, false);
+        if (known) {
+            stats.tested = before.tested; stats.masked = before.masked; stats.low_overlap = before.low_overlap;
+            stats.cycle = before.cycle; stats.geometry = before.geometry; stats.triangulated = before.triangulated;
+            count(logged->second);
+        } else if (pair_log.is_open()) {
+            const KeptPair pair{a, b, stats.tested - before.tested, stats.masked - before.masked, stats.low_overlap - before.low_overlap,
+                                stats.cycle - before.cycle, stats.geometry - before.geometry, stats.triangulated - before.triangulated};
+            pair_log.write(reinterpret_cast<const char*>(&pair), sizeof pair); pair_log.flush();
+            if (!pair_log) throw_write_failure(kept_dir / "pairs.log", sizeof pair, errno);
+        }
     }
 
     void open_preview(const char* phase) {
@@ -223,64 +354,104 @@ struct Reconstruction::Impl {
             prediction.warp.size() != (size_t)width * height * 2 ||
             prediction.overlap.size() != (size_t)width * height || prediction.precision.size() != (size_t)width * height * 3)
             throw std::runtime_error("dense prediction dimensions do not match resolved settings");
-        const View& va = views.at(a), &vb = views.at(b);
-        const bool periodic_a = camhost::full_longitude(va.camera), periodic_b = camhost::full_longitude(vb.camera);
-        for (int y = 0; y < height; y += config.stride) {
+        const size_t total = ((size_t)height + config.stride - 1) / config.stride;
+        // Rows are matched on every thread and appended in row order, so the tiles do not depend on the thread count.
+        for (size_t first = 0; first < total; first += row_batch) {
             check();
-            for (int x = 0; x < width; x += config.stride) {
-                const size_t i = (size_t)y * width + x;
-                ++stats.tested;
-                const float overlap = prediction.overlap[i];
-                if (!std::isfinite(overlap) || overlap < config.min_overlap || overlap <= 0 || overlap > 1) { ++stats.low_overlap; continue; }
-                const double ax = (x + 0.5) * pa.width / width, ay = (y + 0.5) * pa.height / height;
-                double tx = (prediction.warp[i * 2] + 1.0) * 0.5 * width;
-                const double ty = (prediction.warp[i * 2 + 1] + 1.0) * 0.5 * height;
-                double target[2] = {tx * pb.width / width,ty * pb.height / height};
-                if (!camhost::normalize_pixel(vb.camera,target)) { ++stats.masked; continue; }
-                const double bx = target[0], by = target[1]; tx = bx * width / pb.width;
-                if (!kept(pa,ax,ay,periodic_a) || !kept(pb,bx,by,periodic_b)) { ++stats.masked; continue; }
-                if (config.effective_cycle_check()) {
-                    float warp[2], probability;
-                    if (reverse.width != width || reverse.height != height ||
-                        !sample(reverse.warp.data(),width,height,2,tx,ty,warp,periodic_b,periodic_a) ||
-                        !sample(reverse.overlap.data(),width,height,1,tx,ty,&probability,periodic_b) || probability < config.min_overlap) {
-                        ++stats.cycle; continue;
-                    }
-                    const auto delta = pixel_residual(va,{(warp[0] + 1) * 0.5 * pa.width,(warp[1] + 1) * 0.5 * pa.height},{ax,ay});
-                    if (std::hypot(delta.x * width / pa.width,delta.y * height / pa.height) > config.max_cycle_error) {
-                        ++stats.cycle; continue;
-                    }
-                }
-                const double sx = (double)width / pb.width, sy = (double)height / pb.height;
-                const float* p = &prediction.precision[i * 3];
-                Observation oa{&va, {ax, ay}, overlap}, ob{&vb, {bx, by}, overlap, p[0] * sx * sx, p[1] * sx * sy, p[2] * sy * sy};
-                if (config.matching_space == "source" && (!valid_observation(oa) || !valid_observation(ob))) {
-                    ++stats.geometry; continue;
-                }
-                sfm::Vec3 point;
-                if (config.matching_space != "source" && !triangulate(oa, ob, config.geometry, point)) { ++stats.geometry; continue; }
-                Record r;
-                r.pixel = (uint32_t)i; r.target = b;
-                r.anchor[0] = ax; r.anchor[1] = ay; r.target_pixel[0] = bx; r.target_pixel[1] = by;
-                store(r.point, point); r.overlap = overlap;
-                r.precision[0] = (float)ob.precision_xx; r.precision[1] = (float)ob.precision_xy; r.precision[2] = (float)ob.precision_yy;
-                if (!sample(pa.rgb.data(),pa.width,pa.height,3,ax,ay,r.color,periodic_a) ||
-                    !sample(pb.rgb.data(),pb.width,pb.height,3,bx,by,r.color + 3,periodic_b)) { ++stats.masked; continue; }
-                append(a, r);
-                if (config.matching_space != "source") ++stats.triangulated;
-                if (reverse_anchor) {
-                    r.pixel = (uint32_t)((int)std::floor(ty) * width + (int)std::floor(tx)); r.target = a;
-                    std::swap(r.anchor[0], r.target_pixel[0]); std::swap(r.anchor[1], r.target_pixel[1]);
-                    r.precision[0] = r.precision[2] = 1; r.precision[1] = 0;
-                    for (int k = 0; k < 3; ++k) std::swap(r.color[k], r.color[k + 3]);
-                    append(b, r);
-                }
+            const size_t count = std::min(row_batch, total - first);
+            if (rows.size() < count) rows.resize(count);
+            pool->run(count, [&](size_t i) {
+                direction_row(a, b, pa, pb, prediction, reverse, reverse_anchor, (int)(first + i) * config.stride, rows[i]);
+            });
+            for (size_t i = 0; i < count; ++i) {
+                const auto& row = rows[i];
+                stats.tested += row.tested; stats.low_overlap += row.low_overlap; stats.masked += row.masked;
+                stats.cycle += row.cycle; stats.geometry += row.geometry; stats.triangulated += row.triangulated;
+                for (const auto& r : row.forward) append(a, r);
+                for (const auto& r : row.reverse) append(b, r);
             }
         }
     }
 
+    void direction_row(uint32_t a, uint32_t b, const ViewPixels& pa, const ViewPixels& pb, const roma::Prediction& prediction,
+                       const roma::Prediction& reverse, bool reverse_anchor, int y, RowRecords& out) const {
+        out.forward.clear(); out.reverse.clear();
+        out.tested = out.low_overlap = out.masked = out.cycle = out.geometry = out.triangulated = 0;
+        check();
+        const View& va = views.at(a), &vb = views.at(b);
+        const bool periodic_a = camhost::full_longitude(va.camera), periodic_b = camhost::full_longitude(vb.camera);
+        for (int x = 0; x < width; x += config.stride) {
+            const size_t i = (size_t)y * width + x;
+            ++out.tested;
+            const float overlap = prediction.overlap[i];
+            if (!std::isfinite(overlap) || overlap < config.min_overlap || overlap <= 0 || overlap > 1) { ++out.low_overlap; continue; }
+            const double ax = (x + 0.5) * pa.width / width, ay = (y + 0.5) * pa.height / height;
+            double tx = (prediction.warp[i * 2] + 1.0) * 0.5 * width;
+            const double ty = (prediction.warp[i * 2 + 1] + 1.0) * 0.5 * height;
+            double target[2] = {tx * pb.width / width,ty * pb.height / height};
+            if (!camhost::normalize_pixel(vb.camera,target)) { ++out.masked; continue; }
+            const double bx = target[0], by = target[1]; tx = bx * width / pb.width;
+            if (!kept(pa,ax,ay,periodic_a) || !kept(pb,bx,by,periodic_b)) { ++out.masked; continue; }
+            if (config.effective_cycle_check()) {
+                float warp[2], probability;
+                if (reverse.width != width || reverse.height != height ||
+                    !sample(reverse.warp.data(),width,height,2,tx,ty,warp,periodic_b,periodic_a) ||
+                    !sample(reverse.overlap.data(),width,height,1,tx,ty,&probability,periodic_b) || probability < config.min_overlap) {
+                    ++out.cycle; continue;
+                }
+                const auto delta = pixel_residual(va,{(warp[0] + 1) * 0.5 * pa.width,(warp[1] + 1) * 0.5 * pa.height},{ax,ay});
+                if (std::hypot(delta.x * width / pa.width,delta.y * height / pa.height) > config.max_cycle_error) {
+                    ++out.cycle; continue;
+                }
+            }
+            const double sx = (double)width / pb.width, sy = (double)height / pb.height;
+            const float* p = &prediction.precision[i * 3];
+            Observation oa{&va, {ax, ay}, overlap}, ob{&vb, {bx, by}, overlap, p[0] * sx * sx, p[1] * sx * sy, p[2] * sy * sy};
+            if (config.matching_space == "source" && (!valid_observation(oa) || !valid_observation(ob))) {
+                ++out.geometry; continue;
+            }
+            sfm::Vec3 point;
+            if (config.matching_space != "source" && !triangulate(oa, ob, config.geometry, point)) { ++out.geometry; continue; }
+            Record r;
+            r.pixel = (uint32_t)i; r.target = b;
+            r.anchor[0] = ax; r.anchor[1] = ay; r.target_pixel[0] = bx; r.target_pixel[1] = by;
+            store(r.point, point); r.overlap = overlap;
+            r.precision[0] = (float)ob.precision_xx; r.precision[1] = (float)ob.precision_xy; r.precision[2] = (float)ob.precision_yy;
+            if (!sample(pa.rgb.data(),pa.width,pa.height,3,ax,ay,r.color,periodic_a) ||
+                !sample(pb.rgb.data(),pb.width,pb.height,3,bx,by,r.color + 3,periodic_b)) { ++out.masked; continue; }
+            out.forward.push_back(r);
+            if (config.matching_space != "source") ++out.triangulated;
+            if (reverse_anchor) {
+                r.pixel = (uint32_t)((int)std::floor(ty) * width + (int)std::floor(tx)); r.target = a;
+                std::swap(r.anchor[0], r.target_pixel[0]); std::swap(r.anchor[1], r.target_pixel[1]);
+                r.precision[0] = r.precision[2] = 1; r.precision[1] = 0;
+                for (int k = 0; k < 3; ++k) std::swap(r.color[k], r.color[k + 3]);
+                out.reverse.push_back(r);
+            }
+        }
+    }
+
+    // A reference's per-pixel working arrays, reused from pixel to pixel instead of allocated for each.
+    struct RefineScratch {
+        DiskArray<Record> candidates;
+        DiskArray<int64_t> sources;
+        DiskArray<SourceRecord> ranked;
+        DiskArray<Observation> observations;
+        DiskArray<std::array<float,3>> colors;
+        DiskArray<uint32_t> retained;
+        std::vector<const View*> others;
+        RefineScratch(const fs::path& work, uint32_t reference, uint64_t budget)
+            : candidates(work / ("candidates-" + std::to_string(reference) + ".bin"), budget / 8),
+              sources(work / ("cluster-sources-" + std::to_string(reference) + ".bin"), budget / 16),
+              ranked(work / ("support-ranked-" + std::to_string(reference) + ".bin"), budget / 8),
+              observations(work / ("point-observations-" + std::to_string(reference) + ".bin"), budget / 8),
+              colors(work / ("point-colors-" + std::to_string(reference) + ".bin"), budget / 32),
+              retained(work / ("point-retained-" + std::to_string(reference) + ".bin"), budget / 32) {}
+    };
+
     bool refine(uint32_t reference, const DiskArray<Record>& input_records, Surface& surface, double& spacing,
-                std::vector<TrackObservation>& track, double& error, ReconstructionStatistics& statistics, uint64_t budget) {
+                std::vector<TrackObservation>& track, double& error, ReconstructionStatistics& statistics, uint64_t budget,
+                RefineScratch& scratch) {
         const View& view = views[reference];
         sfm::Vec3 reference_ray;
         if (input_records.empty() || (view.source_camera &&
@@ -294,7 +465,7 @@ struct Reconstruction::Impl {
             return depth(view, point, &reference_ray) > 0 &&
                 reprojection_error(target, point) <= 2 * config.geometry.max_reprojection_error;
         };
-        DiskArray<Record> candidates(work / ("candidates-" + std::to_string(reference) + ".bin"), budget / 8);
+        auto& candidates = scratch.candidates; candidates.clear();
         if (config.matching_space == "source") {
             for (auto record : input_records) {
                 check();
@@ -309,7 +480,7 @@ struct Reconstruction::Impl {
         const auto& records = config.matching_space == "source" ? candidates : input_records;
         if (records.empty()) return false;
         size_t best = 0, best_count = 0;
-        DiskArray<int64_t> sources(work / ("cluster-sources-" + std::to_string(reference) + ".bin"),budget / 16);
+        auto& sources = scratch.sources;
         for (size_t i = 0; i < records.size(); ++i) {
             check();
             sources.clear(); sources.push_back(view.source_image);
@@ -326,7 +497,7 @@ struct Reconstruction::Impl {
         }
         if (best_count < (size_t)support_geometry.min_source_images) { ++statistics.insufficient_support; return false; }
         const Record seed = records[best];
-        DiskArray<SourceRecord> ranked(work / ("support-ranked-" + std::to_string(reference) + ".bin"),budget / 8);
+        auto& ranked = scratch.ranked; ranked.clear();
         auto anchor = seed; anchor.target = reference;
         anchor.target_pixel[0] = seed.anchor[0]; anchor.target_pixel[1] = seed.anchor[1];
         anchor.precision[0] = anchor.precision[2] = 1; anchor.precision[1] = 0;
@@ -345,8 +516,8 @@ struct Reconstruction::Impl {
         ranked.sort([](const SourceRecord& a,const SourceRecord& b) {
             return a.source != b.source ? a.source < b.source : a.record.overlap > b.record.overlap;
         },budget / 8,[&] { check(); });
-        DiskArray<Observation> observations(work / ("point-observations-" + std::to_string(reference) + ".bin"),budget / 8);
-        DiskArray<std::array<float,3>> colors(work / ("point-colors-" + std::to_string(reference) + ".bin"),budget / 32);
+        auto& observations = scratch.observations; observations.clear();
+        auto& colors = scratch.colors; colors.clear();
         uint32_t reference_index = 0;
         sfm::Vec3 initial{}; double total = 0; int64_t previous = -1;
         for (const auto source_record : ranked) {
@@ -368,7 +539,7 @@ struct Reconstruction::Impl {
             initial = initial + vector(ptr->point) * weight; total += weight;
         }
         PointEstimate result;
-        DiskArray<uint32_t> retained(work / ("point-retained-" + std::to_string(reference) + ".bin"),budget / 32);
+        auto& retained = scratch.retained;
         if (!refine_unique_point(config.matching_space == "source" && total > 0 ? initial * (1 / total) : vector(seed.point),
                                  observations,support_geometry,retained,result,[&] { check(); })) {
             ++statistics.insufficient_support; return false;
@@ -377,7 +548,7 @@ struct Reconstruction::Impl {
         for (const auto index : retained) retained_reference |= index == reference_index;
         if (!retained_reference) { ++statistics.insufficient_support; return false; }
         track.clear();
-        std::vector<const View*> others;
+        auto& others = scratch.others; others.clear();
         for (const auto index : retained) {
             const auto o = observations[index];
             track.push_back({(uint32_t)(o.view - views.data()), {(float)o.pixel.x, (float)o.pixel.y}});
@@ -421,38 +592,93 @@ struct Reconstruction::Impl {
         return true;
     }
 
-    void visit_tile(uint32_t reference, int row, uint64_t budget,
-                    const std::function<void(uint32_t,const DiskArray<Record>&)>& consume) {
+    // A reference's two sort buffers, mapped once for its largest tile and reused by every tile.
+    struct TileBuffers {
+        detail::RecordBuffer<Record> run, scratch;
+        explicit TileBuffers(size_t records) : run(records), scratch(records) {}
+    };
+
+    // Twice the bytes of the reference's largest tile: a sort's run and its scratch.
+    uint64_t sort_need(uint32_t reference) const {
+        const auto first = tile_records.begin() + (size_t)reference * tile_rows;
+        return 2 * sizeof(Record) * *std::max_element(first, first + tile_rows);
+    }
+
+    // With `memory`, a tile is read once and sorted there; `keep` writes the sorted copy for a
+    // second visit. Without it, or for a tile that outgrew the buffers, the sort goes through files.
+    void visit_tile(uint32_t reference, int row, uint64_t budget, uint64_t sort_budget, TileBuffers* memory, bool keep,
+                    ReconstructionStatistics& statistics, const std::function<void(uint32_t,const DiskArray<Record>&)>& consume) {
         const auto source = tile(reference, row);
-        if (!fs::exists(source)) return;
         const auto ordered = source.string() + ".ordered";
-        if (!fs::exists(ordered)) {
-            auto compare = [](const Record& a, const Record& b) {
-                return std::tie(a.pixel,a.target,a.anchor[0],a.anchor[1]) < std::tie(b.pixel,b.target,b.anchor[0],b.anchor[1]);
-            };
-            external_sort<Record>(source, ordered, budget / 2, compare, [&] { check(); });
-        }
-        BufferedInputFile input(ordered,std::ios::binary, disk_io_buffer_bytes(budget));
-        Record record; DiskArray<Record> records(work / ("support-" + std::to_string(reference) + ".bin"), budget / 4);
+        auto compare = [](const Record& a, const Record& b) {
+            return std::tie(a.pixel,a.target,a.anchor[0],a.anchor[1]) < std::tie(b.pixel,b.target,b.anchor[0],b.anchor[1]);
+        };
+        DiskArray<Record> records(work / ("support-" + std::to_string(reference) + ".bin"), budget / 4);
         auto publish = [&] { if (!records.empty()) { check(); consume(records.front().pixel,records); records.clear(); } };
-        while (read_disk_record(input,record)) {
+        auto add = [&](const Record& record) {
             if (!records.empty() && records.front().pixel != record.pixel) publish();
             records.push_back(record);
+        };
+        std::error_code absent;
+        const uint64_t bytes = memory ? fs::file_size(source, absent) : 0;
+        if (memory && !absent && bytes && bytes / sizeof(Record) <= memory->run.capacity()) {
+            if (bytes % sizeof(Record)) throw std::runtime_error("truncated dense intermediate");
+            const size_t count = (size_t)(bytes / sizeof(Record));
+            {
+                BufferedInputFile input;
+                open_disk_file(input, source, std::ios::binary, disk_io_buffer_bytes(budget), "dense tile");
+                input.read(reinterpret_cast<char*>(memory->run.data()), (std::streamsize)bytes);
+                if ((uint64_t)input.gcount() != bytes) throw std::runtime_error("truncated dense intermediate");
+            }
+            fs::remove(source);
+            const std::function<void(Record&)> unchanged;
+            const Record* sorted = detail::sort_run(memory->run.data(), count, memory->scratch, 1, compare, unchanged);
+            ++statistics.memory_tiles;
+            if (keep) {
+                BufferedOutputFile output;
+                open_disk_file(output, ordered, std::ios::binary | std::ios::trunc, disk_io_buffer_bytes(budget), "dense tile");
+                output.write(reinterpret_cast<const char*>(sorted), (std::streamsize)bytes);
+                if (!output) throw_write_failure(ordered, bytes, errno);
+                flush_disk_output(output);
+            }
+            for (size_t i = 0; i < count; ++i) add(sorted[i]);
+            publish();
+            return;
         }
+        if (!fs::exists(source) && !fs::exists(ordered)) return;
+        if (!fs::exists(ordered)) {
+            // A tile is a few runs of a worker's share; four at once merges them in one pass, and
+            // keeps a machine's workers within its open-file limit.
+            // The sorted copy replaces the tile, so a reference never holds its observations twice.
+            external_sort<Record>(source, ordered, sort_budget, compare, [&] { check(); }, {}, SortOptions{1, 4, true});
+            ++statistics.disk_tiles;
+        }
+        BufferedInputFile input(ordered,std::ios::binary, disk_io_buffer_bytes(budget));
+        Record record;
+        while (read_disk_record(input,record)) add(record);
         publish();
     }
 
-    ReferenceResult refine_reference(uint32_t v) {
+    // `sort_share` is the memory this reference was granted for sorting a tile, beyond `reference_budget`.
+    ReferenceResult refine_reference(uint32_t v, uint64_t sort_share) {
         const auto started = std::chrono::steady_clock::now();
         ReferenceResult result{work / ("reference-" + std::to_string(v) + ".bin"), work / ("reference-tracks-" + std::to_string(v) + ".bin")};
+        result.kept = !kept_dir.empty() && kept_has_room();
+        const fs::path final_file = kept_file(v, "reference"), final_tracks = kept_file(v, "tracks");
+        if (result.kept) { result.file = final_file.string() + ".part"; result.tracks = final_tracks.string() + ".part"; }
         const uint64_t requested = std::min<uint64_t>(config.samples_per_reference, (uint64_t)width * height);
         std::set<uint32_t> selected;
         BufferedInputFile disk_selection;
         uint32_t selection_pixel = 0; bool selection_available = false;
-        if (config.matching_space == "source" && requested) {
+        // The selection below reads every tile before refinement does, so its sorted tiles are kept.
+        const bool selecting = config.matching_space == "source" && requested;
+        const uint64_t need = sort_need(v), sort_budget = std::max(reference_budget / 2, sort_share);
+        std::unique_ptr<TileBuffers> memory;
+        if (need && need <= sort_budget) memory = std::make_unique<TileBuffers>((size_t)(need / (2 * sizeof(Record))));
+        if (selecting) {
             auto visit = [&](const std::function<void(uint32_t,float)>& add) {
                 for (int t = 0; t * kRows < height; ++t)
-                    visit_tile(v,t,reference_budget,[&](uint32_t pixel,const auto& records) {
+                    visit_tile(v,t,reference_budget,sort_budget,memory.get(),true,result.statistics,[&](uint32_t pixel,const auto& records) {
                         float score = 0; for (const auto& r : records) score = std::max(score,r.overlap);
                         add(pixel,score);
                     });
@@ -472,9 +698,10 @@ struct Reconstruction::Impl {
         DiskArray<RefinedSurface> accepted(work / ("accepted-" + std::to_string(v) + ".bin"), reference_budget / 4);
         DiskArray<TrackObservation> tracks(work / ("tracks-" + std::to_string(v) + ".bin"), reference_budget / 16);
         std::vector<TrackObservation> track;
+        RefineScratch scratch(work, v, reference_budget);
         for (int t = 0; t * kRows < height; ++t) {
-            visit_tile(v,t,reference_budget,[&](uint32_t pixel,const auto& records) {
-                if (config.matching_space == "source" && requested) {
+            visit_tile(v,t,reference_budget,sort_budget,memory.get(),false,result.statistics,[&](uint32_t pixel,const auto& records) {
+                if (selecting) {
                     if (disk_selection.is_open()) {
                         while (selection_available && selection_pixel < pixel)
                             selection_available = read_disk_record(disk_selection,selection_pixel);
@@ -482,28 +709,31 @@ struct Reconstruction::Impl {
                     } else if (!selected.count(pixel)) return;
                 }
                 RefinedSurface p; p.pixel = pixel;
-                if (refine(v,records,p.surface,p.spacing,track,p.error,result.statistics,reference_budget)) {
+                if (refine(v,records,p.surface,p.spacing,track,p.error,result.statistics,reference_budget,scratch)) {
                     p.track_count = keep_tracks ? (uint32_t)track.size() : 0;
                     if (keep_tracks) for (const auto& o : track) tracks.push_back(o);
                     accepted.push_back(p);
                 }
             });
         }
-        auto find = [&](uint32_t pixel, Surface& surface) {
-            uint64_t lo = 0, hi = accepted.size();
-            while (lo < hi) {
-                const auto mid = lo + (hi - lo) / 2;
-                if (accepted[mid].pixel < pixel) lo = mid + 1; else hi = mid;
+        // `accepted` is in pixel order and each neighbour's pixel only grows with the scan, so a
+        // cursor per neighbour reads forward once; a binary search re-read a spilled array for every point.
+        uint64_t right = 0, below = 0;
+        auto find = [&](uint64_t& cursor, uint32_t pixel, Surface& surface) {
+            RefinedSurface candidate;
+            for (; cursor < accepted.size(); ++cursor) {
+                candidate = accepted[cursor];
+                if (candidate.pixel >= pixel) break;
             }
-            if (lo == accepted.size() || accepted[lo].pixel != pixel) return false;
-            surface = accepted[lo].surface; return true;
+            if (cursor == accepted.size() || candidate.pixel != pixel) return false;
+            surface = candidate.surface; return true;
         };
         BufferedOutputFile output(result.file,std::ios::binary | std::ios::trunc, disk_io_buffer_bytes(reference_budget));
         for (auto entry : accepted) {
             check(); auto& p = entry.surface; Surface px, py;
             const auto pixel = entry.pixel;
             if (pixel % width + config.stride < (uint32_t)width && pixel / width + config.stride < (uint32_t)height &&
-                find(pixel + config.stride,px) && find(pixel + width * config.stride,py) &&
+                find(right,pixel + config.stride,px) && find(below,pixel + width * config.stride,py) &&
                 depth_consistent(views[v],vector(p.point),vector(px.point),config.geometry.max_relative_depth_error) &&
                 depth_consistent(views[v],vector(p.point),vector(py.point),config.geometry.max_relative_depth_error)) {
                 const auto dx = vector(px.point) - vector(p.point), dy = vector(py.point) - vector(p.point);
@@ -512,11 +742,24 @@ struct Reconstruction::Impl {
             }
             write_disk_record(output,entry);
         }
-        output.flush(); if (!output) throw std::runtime_error("cannot write refined dense reference");
+        flush_disk_output(output);
+        output.close();
         if (keep_tracks) {
             BufferedOutputFile track_output(result.tracks,std::ios::binary | std::ios::trunc, disk_io_buffer_bytes(reference_budget));
             for (const auto o : tracks) write_disk_record(track_output,o);
-            track_output.flush(); if (!track_output) throw std::runtime_error("cannot write dense point tracks");
+            flush_disk_output(track_output);
+        }
+        if (result.kept) {
+            replace_file(result.file, final_file); result.file = final_file;
+            if (keep_tracks) { replace_file(result.tracks, final_tracks); result.tracks = final_tracks; }
+            KeptReference kept{{}, accepted.size(), tracks.size(), result.statistics.geometry, result.statistics.triangulated,
+                               result.statistics.insufficient_support, result.statistics.imprecise};
+            std::memcpy(kept.magic, kKeptMagic, sizeof kKeptMagic);
+            const auto done = kept_file(v, "done"), part = fs::path(done.string() + ".part");
+            std::ofstream marker(part, std::ios::binary | std::ios::trunc);
+            marker.write(reinterpret_cast<const char*>(&kept), sizeof kept); marker.flush();
+            if (!marker) throw_write_failure(part, sizeof kept, errno);
+            marker.close(); replace_file(part, done);
         }
         // A completed reference's tiles are never read again, and they hold every observation of its pairs.
         for (int t = 0; t * kRows < height; ++t) {
@@ -534,6 +777,8 @@ struct Reconstruction::Impl {
         stats.insufficient_support += result.statistics.insufficient_support;
         stats.reference_work_seconds += result.seconds;
         stats.imprecise += result.statistics.imprecise;
+        stats.memory_tiles += result.statistics.memory_tiles;
+        stats.disk_tiles += result.statistics.disk_tiles;
         {
             BufferedInputFile input(result.file,std::ios::binary, disk_io_buffer_bytes(config.image_cache_bytes)), track_input;
             if (keep_tracks) track_input.open(result.tracks,std::ios::binary, disk_io_buffer_bytes(config.image_cache_bytes));
@@ -556,7 +801,8 @@ struct Reconstruction::Impl {
                 emit(entry,track);
             }
         }
-        fs::remove(result.file); if (keep_tracks) fs::remove(result.tracks); ++published_references;
+        if (!result.kept) { fs::remove(result.file); if (keep_tracks) fs::remove(result.tracks); }
+        ++published_references;
     }
 
     void read_track(std::istream& input, const RefinedSurface& entry, std::vector<TrackObservation>& track) {
@@ -607,7 +853,7 @@ struct Reconstruction::Impl {
 
     // The bar is the median error of the run's three-image points, so it waits for every reference.
     void admit_two_image_points() {
-        two_image_output.flush(); if (!two_image_output) throw std::runtime_error("dense two-image point write failed");
+        flush_disk_output(two_image_output);
         two_image_output.close();
         stats.two_image_bar = long_track_median();
         BufferedInputFile input(work / "two-image.bin",std::ios::binary, disk_io_buffer_bytes(config.image_cache_bytes));
@@ -658,12 +904,47 @@ struct Reconstruction::Impl {
     void complete_reference(uint32_t v, bool background = false) {
         if (v >= views.size() || completed[v]) throw std::runtime_error("invalid or repeated dense reference completion");
         flush(); completed[v] = true;
-        if (!background) {
+        if (!restored.empty() && restored[v]) {
+            const auto& kept = kept_references[v];
+            ReferenceResult result{kept_file(v, "reference"), kept_file(v, "tracks")};
+            result.kept = true;
+            result.statistics.geometry = kept.geometry; result.statistics.triangulated = kept.triangulated;
+            result.statistics.insufficient_support = kept.insufficient_support; result.statistics.imprecise = kept.imprecise;
+            ++stats.restored_references;
+            // Through the same queue as the others, so points are published in the order of an uninterrupted run.
+            std::promise<ReferenceResult> ready; ready.set_value(std::move(result));
+            references.push_back(ready.get_future());
+            if (!background) while (!references.empty()) drain_references(true);
+            else drain_references(false);
+        } else if (!background) {
             while (!references.empty()) drain_references(true);
-            publish_reference(refine_reference(v));
+            publish_reference(refine_reference(v, reference_share - reference_budget));
         } else {
-            while (references.size() >= reference_workers) drain_references(true);
-            references.push_back(std::async(std::launch::async,[this,v] { return refine_reference(v); }));
+            // Results are published in order, so a slow reference holds back those behind it. They wait
+            // on disk; only past four times the workers does this thread wait for the slow one.
+            while (references.size() >= 4 * (size_t)reference_workers) drain_references(true);
+            // Each reference is granted its arrays and room to sort its largest tile in memory, so as
+            // many run at once as the share holds. One whose tile cannot fit sorts through files, on
+            // half its budget as before, and so does not hold the others back.
+            const uint64_t need = sort_need(v);
+            const uint64_t granted = reference_budget + (reference_budget + need <= reference_share ? need : reference_budget / 2);
+            {
+                std::unique_lock<std::mutex> lock(refining_mutex);
+                refining_changed.wait(lock, [&] {
+                    return refining < reference_workers && (!refining || refining_bytes + granted <= reference_share);
+                });
+                ++refining; refining_bytes += granted;
+            }
+            references.push_back(pool->submit([this,v,granted] {
+                struct Finished {
+                    Impl& impl; uint64_t granted;
+                    ~Finished() {
+                        { std::lock_guard<std::mutex> lock(impl.refining_mutex); --impl.refining; impl.refining_bytes -= granted; }
+                        impl.refining_changed.notify_all();
+                    }
+                } finished{*this, granted};
+                return refine_reference(v, granted - reference_budget);
+            }));
             drain_references(false);
         }
     }
@@ -676,11 +957,10 @@ struct Reconstruction::Impl {
         while (!references.empty()) { drain_references(true); if (progress) progress("refine",published_references,views.size()); }
         if (two_image_rule) admit_two_image_points();
         if (config.reprojection_check) {
-            observation_output.flush(); range_output.flush();
-            if (!observation_output || !range_output) throw std::runtime_error("dense point observation write failed");
+            flush_disk_output(observation_output); flush_disk_output(range_output);
             observation_output.close(); range_output.close();
         }
-        surface_output.flush(); if (!surface_output) throw std::runtime_error("dense surface write failed");
+        flush_disk_output(surface_output);
         surface_output.close();
         if (!kept_points) throw std::runtime_error("dense filtering produced no points; check overlap, baseline, masks and distinct-image support");
         if (config.voxel_size > 0) stats.resolved_voxel_size = config.voxel_size;
@@ -695,9 +975,19 @@ struct Reconstruction::Impl {
 
     void fuse(const std::string& ply, const ParsedDataset& dataset, const DenseProgress& progress) {
         const auto fused = work / "fused.bin";
+        // Fusion's sort needs the surfaces once more. Stopping here, with what is short and where,
+        // beats a failed write an hour in; with kept references the next run is back here in minutes.
+        std::error_code space_error;
+        const uint64_t need = fusion_disk_bytes(fs::file_size(work / "surfaces.bin"));
+        const auto room = fs::space(work, space_error);
+        if (!space_error && room.available < need)
+            throw std::runtime_error("dense fusion needs about " + byte_text(need) + " of free space in " + quoted_path(work) +
+                " and its volume has " + byte_text(room.available) + "; free space there and run again" +
+                (kept_dir.empty() ? "" : " (the references already kept are not refined again)") +
+                ", or move the cache folder to a larger volume and set temp_dir to it");
         const auto result = fuse_surfaces(work / "surfaces.bin",fused,work,stats.resolved_voxel_size,
             config.image_cache_bytes,(unsigned)config.cpu_workers,[&] { check(); },
-            [&](uint64_t done,uint64_t total) { if (progress) progress("fuse",done,total); });
+            [&](uint64_t done,uint64_t total) { if (progress) progress("fuse",done,total); },true);
         stats.fused = result.surfaces;
         stats.fusion_workers = result.workers; stats.fusion_partitions = result.partitions;
         stats.fusion_boundary_candidates = result.boundary_candidates;
@@ -869,8 +1159,21 @@ void Reconstruction::add_pair(uint32_t a, uint32_t b, const ViewPixels& pa, cons
     if (impl_->config.effective_cycle_check() &&
         (prediction.backward.warp.size() != prediction.forward.warp.size() || prediction.backward.overlap.size() != prediction.forward.overlap.size()))
         throw std::runtime_error("dense cycle checking requires a reverse prediction");
-    impl_->direction(a, b, pa, pb, prediction.forward, prediction.backward, prediction.backward.width == 0 && impl_->config.matching_space != "source");
-    if (prediction.backward.width && impl_->config.matching_space != "source") impl_->direction(b, a, pb, pa, prediction.backward, prediction.forward, false);
+    impl_->add_pair(a, b, pa, pb, prediction);
+}
+
+void Reconstruction::keep_references(const std::string& directory, uint64_t reserve) {
+    if (impl_->finished || impl_->stats.tested || impl_->stats.restored_pairs) throw std::runtime_error("kept dense references must be set before the first pair");
+    impl_->keep_references(directory, reserve);
+}
+
+bool Reconstruction::pair_restored(uint32_t a, uint32_t b) const {
+    return a < impl_->views.size() && b < impl_->views.size() && impl_->pair_restored(a, b);
+}
+
+void Reconstruction::skip_pair(uint32_t a, uint32_t b) {
+    if (impl_->finished) throw std::runtime_error("dense reconstruction is already finished");
+    impl_->skip_pair(a, b);
 }
 
 void Reconstruction::set_filter_plan(const FilterPlan& plan) {

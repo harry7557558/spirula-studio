@@ -788,6 +788,17 @@ bool owned_pipe(int fds[2]) {
     return false;
 }
 
+// macOS sends a broken pipe's SIGPIPE to the process, where the writer's own
+// signal mask cannot hold it, so the descriptor itself has to opt out.
+bool without_sigpipe(int fd) {
+#ifdef F_SETNOSIGPIPE
+    return fcntl(fd, F_SETNOSIGPIPE, 1) == 0;
+#else
+    (void)fd;
+    return true;
+#endif
+}
+
 struct OwnedChild {
     pid_t guardian = -1;
     int owner = -1, status = -1;
@@ -839,6 +850,15 @@ bool wait_completion(int fd) {
     do { remaining = ::read(fd, ignored, sizeof ignored); }
     while (remaining > 0 || (remaining < 0 && errno == EINTR));
     return remaining == 0;
+}
+
+// True once `worker` leads its own group or is exiting. macOS answers ESRCH
+// for an exiting or unreaped child, which still holds its PID and any group
+// it made; a worker cannot exec before setting its group itself.
+bool group_settled(pid_t worker) {
+    if (setpgid(worker, worker) == 0) return true;
+    const pid_t group = getpgid(worker);
+    return group == worker || (group < 0 && errno == ESRCH);
 }
 
 // A guardian outside the work group owns its lifetime. EOF is also delivered
@@ -908,7 +928,7 @@ pid_t fork_owned(OwnedChild& child, ExecArgs& exec) {
         close(completion[1]);
         close_guardian_fds(keep, max_fd);
         // Establish the group before reporting readiness to cancellation.
-        if (worker > 0 && setpgid(worker, worker) != 0 && getpgid(worker) != worker) {
+        if (worker > 0 && !group_settled(worker)) {
             ::kill(worker, SIGKILL);
             int ignored;
             while (waitpid(worker, &ignored, 0) < 0 && errno == EINTR) {}
@@ -1230,7 +1250,10 @@ bool ProcessDuplex::start(const std::vector<std::string>& argv,
     ExecArgs exec(argv);
     int in[2], out[2], err[2];
     if (!owned_pipe(in)) return false;
-    if (!owned_pipe(out)) { close(in[0]); close(in[1]); return false; }
+    if (!without_sigpipe(in[1]) || !owned_pipe(out)) {
+        close(in[0]); close(in[1]);
+        return false;
+    }
     if (!owned_pipe(err)) {
         close(in[0]); close(in[1]); close(out[0]); close(out[1]);
         return false;

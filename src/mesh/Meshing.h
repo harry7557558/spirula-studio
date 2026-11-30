@@ -11,6 +11,7 @@
 #ifndef SPIRULA_MESHING_H
 #define SPIRULA_MESHING_H
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -211,6 +212,16 @@ private:
     int num_kept_ = 0;
     int64_t max_points_ = 0;
 };
+
+// What a loop over the cameras holds on the device per point of occupancy and
+// of colour: xyz, the cameras' sums and the result. And the points a loop
+// took whatever the device held, which it still takes at least.
+constexpr size_t kOccPointBytes = 12 + 16 + 4, kColorPointBytes = 12 + 16 + 12;
+constexpr int kProbesPerLoop = 1 << 24, kColorsPerLoop = 16 << 20;
+// Points one loop over the cameras may hold on the device at `bytes` each,
+// beside `fixed` bytes of images and sums: what fits in half of the memory
+// free there, and `least` at least. SS_MESH_LOOP_MB sets the memory instead.
+int64_t camera_loop_points(size_t bytes, size_t fixed, int64_t least);
 
 // Full pipeline entry point. Writes a binary PLY to output_path. False on
 // failure, or when `cfg.check` found defects in the mesh it wrote.
