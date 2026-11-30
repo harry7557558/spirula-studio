@@ -496,6 +496,99 @@ inline void Chip(const Msg& m, std::initializer_list<Arg> a, ImVec4 col = ::gui:
     ChipRaw(format(m, a), col);
 }
 
+// A large button for a way into the program: an icon in a rounded square,
+// the title beside it, and below it `sub` when given. `primary` fills it
+// with the accent, for the one a new user should find first.
+inline bool Tile(const Msg& m, ::gui::Icon icon, const ImVec2& size, bool primary = false,
+                 const Msg* sub = nullptr) {
+    using namespace ::gui;
+    const float rounding = px(12.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, rounding);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, primary ? 0.0f : 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, kLine);
+    ImGui::PushStyleColor(ImGuiCol_Button, primary ? kAccent : kCardBg);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, primary ? kAccentHovered : kRaisedBg);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, primary ? kAccentActive : kLineStrong);
+    const bool r = ImGui::Button(detail::label("", m.id), size);
+    ImGui::PopStyleColor(4);
+    ImGui::PopStyleVar(2);
+
+    const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float pad = px(16.0f), box = px(40.0f);
+    const ImVec2 b0(lo.x + pad, sub ? lo.y + pad : lo.y + 0.5f * (hi.y - lo.y - box));
+    dl->AddRectFilled(b0, ImVec2(b0.x + box, b0.y + box),
+                      ImGui::GetColorU32(primary ? ImVec4(1, 1, 1, 0.16f) : kFieldBg), px(10.0f));
+    const float is = px(22.0f);
+    draw_icon(dl, icon, ImVec2(b0.x + 0.5f * (box - is), b0.y + 0.5f * (box - is)), is,
+              ImGui::GetColorU32(primary ? ImVec4(1, 1, 1, 1) : kAccentText));
+    const float tx = b0.x + box + px(14.0f);
+    const float wrap = std::max(1.0f, hi.x - pad - tx);
+    const ImU32 title = ImGui::GetColorU32(primary ? ImVec4(1, 1, 1, 1) : kText);
+    ImFont* font = ImGui::GetFont();
+    const float fs = ImGui::GetFontSize();
+    const float title_h = font->CalcTextSizeA(fs, FLT_MAX, wrap, m.get()).y;
+    float ty = sub ? b0.y + px(1.0f) : lo.y + 0.5f * (hi.y - lo.y - title_h);
+    dl->AddText(font, fs, ImVec2(tx, ty), title, m.get(), nullptr, wrap);
+    if (sub) {
+        ty += title_h + px(3.0f);
+        dl->AddText(font, fs * 0.92f, ImVec2(tx, ty),
+                    ImGui::GetColorU32(primary ? ImVec4(1, 1, 1, 0.82f) : kTextHint), sub->get(),
+                    nullptr, wrap);
+    }
+    return r;
+}
+// How tall a Tile of `m` (and `sub`) is at `width`, at least `min_h`.
+inline float TileHeight(const Msg& m, const Msg* sub, float width, float min_h) {
+    using namespace ::gui;
+    const float pad = px(16.0f), box = px(40.0f);
+    const float wrap = std::max(1.0f, width - 2.0f * pad - box - px(14.0f));
+    ImFont* font = ImGui::GetFont();
+    const float fs = ImGui::GetFontSize();
+    float h = font->CalcTextSizeA(fs, FLT_MAX, wrap, m.get()).y;
+    if (sub) h += px(3.0f) + font->CalcTextSizeA(fs * 0.92f, FLT_MAX, wrap, sub->get()).y;
+    return std::max(min_h, std::max(h, box) + 2.0f * pad);
+}
+
+// A dashed outline round `m`, centred: where something can be dropped.
+inline void DropZone(const Msg& m, ::gui::Icon icon, const ImVec2& size) {
+    using namespace ::gui;
+    const ImVec2 lo = ImGui::GetCursorScreenPos(), hi(lo.x + size.x, lo.y + size.y);
+    ImGui::Dummy(size);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PathRect(lo, hi, px(12.0f));
+    std::vector<ImVec2> pts(dl->_Path.Data, dl->_Path.Data + dl->_Path.Size);
+    dl->PathClear();
+    if (!pts.empty()) pts.push_back(pts.front());
+    const float dash = px(6.0f), gap = px(5.0f), th = std::max(1.0f, px(1.0f));
+    const ImU32 col = ImGui::GetColorU32(kLineStrong);
+    float carry = 0.0f;   // length into the current dash or gap
+    bool on = true;
+    for (size_t i = 1; i < pts.size(); i++) {
+        ImVec2 a = pts[i - 1];
+        const ImVec2 b = pts[i];
+        float len = std::sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
+        const ImVec2 dir = len > 0.0f ? ImVec2((b.x - a.x) / len, (b.y - a.y) / len) : ImVec2(0, 0);
+        while (len > 0.0f) {
+            const float step = std::min(len, (on ? dash : gap) - carry);
+            const ImVec2 e(a.x + dir.x * step, a.y + dir.y * step);
+            if (on) dl->AddLine(a, e, col, th);
+            a = e;
+            len -= step;
+            carry += step;
+            if (carry >= (on ? dash : gap) - 1e-3f) { carry = 0.0f; on = !on; }
+        }
+    }
+    const float is = px(22.0f), gapx = px(12.0f);
+    const float wrap = std::max(1.0f, size.x - 3.0f * gapx - is);
+    const ImVec2 ts = ImGui::CalcTextSize(m.get(), nullptr, false, wrap);
+    const float x = lo.x + std::max(gapx, 0.5f * (size.x - is - gapx - ts.x));
+    const ImU32 txt = ImGui::GetColorU32(kTextHint);
+    draw_icon(dl, icon, ImVec2(x, lo.y + 0.5f * (size.y - is)), is, txt);
+    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(),
+                ImVec2(x + is + gapx, lo.y + 0.5f * (size.y - ts.y)), txt, m.get(), nullptr, wrap);
+}
+
 // ---------------------------------------------------------------------------
 // The workspace rail
 // ---------------------------------------------------------------------------
@@ -529,7 +622,8 @@ inline bool RailItem(const Msg& m, ::gui::Icon icon, bool active, bool working, 
     const char* text = m.get();
     const char* end = text + std::strlen(text);
     const float h = RailItemHeight(m, width);
-    const bool r = ImGui::InvisibleButton(detail::label(m), ImVec2(width, h));
+    const bool r = ImGui::InvisibleButton(detail::label(m), ImVec2(width, h),
+                                          ImGuiButtonFlags_EnableNav);
     const bool hot = ImGui::IsItemHovered();
     const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
     ImDrawList* dl = ImGui::GetWindowDrawList();
