@@ -1020,7 +1020,7 @@ void RenderSession::draw_effects_section(float full) {
         ui::help_on_hover(msg::model_edit_help);
         ImGui::SameLine();
         ImGui::BeginDisabled(_project.sources.size() < 2);
-        if (ui::ButtonRaw("x##rm", ImVec2(xw, 0))) remove = i;
+        if (ui::IconButtonRaw("##rm", Icon::Close, ui::Tone::Ghost, xw)) remove = i;
         ImGui::EndDisabled();
         ui::help_on_hover(msg::model_remove_help);
         ImGui::Indent();
@@ -1176,7 +1176,7 @@ void RenderSession::draw_effects_section(float full) {
         ImGui::SameLine();
         // One shot is always left: something is on screen.
         ImGui::BeginDisabled(nshots < 2);
-        if (ui::ButtonRaw("x##del", ImVec2(px(28.0f), 0))) remove = i;
+        if (ui::IconButtonRaw("##del", Icon::Close, ui::Tone::Ghost, px(28.0f))) remove = i;
         ImGui::EndDisabled();
         if (nshots < 2) ui::help_on_hover_disabled(msg::shot_keep_one);
         // Earlier or later: the models trade places, the times stay.

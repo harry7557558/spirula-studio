@@ -466,10 +466,12 @@ void GuiApp::draw_batch_rows() {
 void GuiApp::draw_batch_row(BatchRow& row, int index, int& remove, int& move) {
     ImGui::PushID(index);
     const bool open = _batch_open_row == index;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(kSpaceS), px(kSpaceS)));
+    ui::BeginCard("##row");
+    ImGui::PopStyleVar();
 
     // ---- the header line ----
-    if (ui::ButtonRaw(open ? "-##expand" : "+##expand",
-                      ImVec2(ImGui::GetFrameHeight(), 0)))
+    if (ui::IconButtonRaw("##expand", open ? Icon::ChevronDown : Icon::ChevronRight))
         _batch_open_row = open ? -1 : index;
     ui::help_on_hover(msg::batch_row_expand_help);
     ImGui::SameLine();
@@ -481,15 +483,15 @@ void GuiApp::draw_batch_row(BatchRow& row, int index, int& remove, int& move) {
     ui::help_on_hover(msg::batch_row_enabled_help);
     ImGui::EndDisabled();
     ImGui::SameLine();
-    ui::TextDisabledRaw(std::to_string(index + 1) + ".");
+    ImGui::AlignTextToFramePadding();
+    ui::TextDisabledRaw(std::to_string(index + 1));
 
     // The stages as chips, each its own widget: a row of labels, never a
     // sentence stitched together out of them.
     for (int st = 0; st < kNumBatchStages; st++) {
         if (!row.stages[st]) continue;
         ImGui::SameLine();
-        ui::TextColored(row.enabled ? kOk : kDim,
-                        batch_stage_name((BatchStage)st));
+        ui::Chip(batch_stage_name((BatchStage)st), row.enabled ? kAccentText : kDim);
     }
     if (row.does(BatchStage::Train) && batch_num_runs(row) > 1) {
         ImGui::SameLine();
@@ -513,13 +515,13 @@ void GuiApp::draw_batch_row(BatchRow& row, int index, int& remove, int& move) {
                                  2 * style_x + ImGui::GetCursorPosX(),
                              ImGui::GetCursorPosX() + style_x));
     ImGui::BeginDisabled(_batch_active);
-    if (ui::ButtonRaw("^##up", ImVec2(bw, 0))) move = -1;
+    if (ui::IconButtonRaw("##up", Icon::ChevronUp, ui::Tone::Ghost, bw)) move = -1;
     ui::help_on_hover(msg::batch_move_up);
     ImGui::SameLine(0, style_x);
-    if (ui::ButtonRaw("v##down", ImVec2(bw, 0))) move = 1;
+    if (ui::IconButtonRaw("##down", Icon::ChevronDown, ui::Tone::Ghost, bw)) move = 1;
     ui::help_on_hover(msg::batch_move_down);
     ImGui::SameLine(0, style_x);
-    if (ui::ButtonRaw("x##rm", ImVec2(bw, 0))) remove = index;
+    if (ui::IconButtonRaw("##rm", Icon::Trash, ui::Tone::Ghost, bw)) remove = index;
     ui::help_on_hover(dmsg::remove);
     ImGui::EndDisabled();
 
@@ -565,7 +567,7 @@ void GuiApp::draw_batch_row(BatchRow& row, int index, int& remove, int& move) {
         ImGui::EndDisabled();
         ImGui::Unindent();
     }
-    ImGui::Separator();
+    ui::EndCard();
     ImGui::PopID();
 }
 
@@ -580,7 +582,7 @@ void GuiApp::draw_batch_row_dataset(BatchRow& row, int index) {
         ImGui::SetNextItemWidth(-bw);
         if (ui::InputTextRaw("##src", &row.sources[i])) batch_edited();
         ImGui::SameLine(0, px(2.0f));
-        if (ui::ButtonRaw("x##rmsrc")) drop = (int)i;
+        if (ui::IconButtonRaw("##rmsrc", Icon::Close)) drop = (int)i;
         ImGui::PopID();
     }
     if (drop >= 0) {
@@ -641,7 +643,7 @@ void GuiApp::draw_batch_row_train(BatchRow& row, int index) {
                            roi_column ? ds : std::string(), roi_files))
             batch_edited();
         ImGui::SameLine();
-        if (ui::ButtonRaw("x##rmrun", ImVec2(bw, 0))) drop = (int)i;
+        if (ui::IconButtonRaw("##rmrun", Icon::Close, ui::Tone::Ghost, bw)) drop = (int)i;
         ui::help_on_hover(dmsg::remove);
         ImGui::PopID();
     }

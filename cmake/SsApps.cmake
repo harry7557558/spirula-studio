@@ -730,6 +730,7 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/SfmProgress.cpp
         ${SS_SRC}/app/gui/GlLoader.cpp
         ${SS_SRC}/app/gui/Layout.cpp
+        ${SS_SRC}/app/gui/Icons.cpp
         ${SS_SRC}/app/gui/Automation.cpp
         ${SS_SRC}/app/AppPaths.cpp
         ${SS_SRC}/app/FrameMask.cpp

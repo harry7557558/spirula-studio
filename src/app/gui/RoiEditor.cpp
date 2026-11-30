@@ -2176,7 +2176,7 @@ void RoiEditor::draw_properties() {
             edited();
             ImGui::SameLine();
             ImGui::BeginDisabled(n <= 3);
-            if (ui::ButtonRaw("x##del")) remove = (int)i;
+            if (ui::IconButtonRaw("##del", Icon::Close)) remove = (int)i;
             ImGui::EndDisabled();
             ImGui::PopID();
         }
