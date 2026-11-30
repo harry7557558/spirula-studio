@@ -57,11 +57,7 @@ void check_slicing(const char* name, double work, const nn::Tensor& out, F run) 
 }
 
 void check_profile(nn::vk::Arena& arena, const nn::vk::Context& ctx) {
-    uint32_t family_count = 0;
-    vkGetPhysicalDeviceQueueFamilyProperties(ctx.physical(), &family_count, nullptr);
-    std::vector<VkQueueFamilyProperties> families(family_count);
-    vkGetPhysicalDeviceQueueFamilyProperties(ctx.physical(), &family_count, families.data());
-    if (families[ctx.queueFamily()].timestampValidBits == 0 || ctx.timestampPeriod() <= 0) {
+    if (!ctx.hasTimestamps()) {
         std::printf("  SKIP profiling: compute queue does not support timestamps\n");
         return;
     }

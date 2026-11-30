@@ -1958,6 +1958,16 @@ void test_spatial(vk::Arena& arena) {
                         x[((size_t)y * W + xx) * C + c] +
                         tile[((size_t)(y % th) * tw + (xx % tw)) * C + c];
         check("add_tiled (ViT pos embed)", readback(to), want, 1e-6f);
+        Tensor tile_f16 = upload_f16(arena, tile, th * tw, C);
+        add_tiled(to, upload_f32(arena, x, H, W, C), tile_f16, H, W, C, th, tw);
+        const auto tile_q = round_f16(tile);
+        for (int y = 0; y < H; ++y)
+            for (int xx = 0; xx < W; ++xx)
+                for (int c = 0; c < C; ++c)
+                    want[((size_t)y * W + xx) * C + c] =
+                        x[((size_t)y * W + xx) * C + c] +
+                        tile_q[((size_t)(y % th) * tw + (xx % tw)) * C + c];
+        check("add_tiled (F32 + F16 pos embed)", readback(to), want, 1e-5f);
     }
     {
         // f32 -> f16 -> f32 round trip through the convert kernel.

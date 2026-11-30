@@ -184,7 +184,8 @@ void gemm_nt_coop_small_m(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
     const uint tile_n = gid.x * SMALL_N;
     // kSgRows is 128 / subgroup width. Each subgroup owns 16 or 32 columns.
     const uint cf = 4u / uint(kSgRows);
-    const uint sg_col = WaveGetWaveIndex() * cf * 16u;
+    const uint sg_size = 128u / uint(kSgRows);
+    const uint sg_col = (tid.x / sg_size) * cf * 16u;
     float16_t* wh = (float16_t*)p.w;
 
     MatC acc[SMALL_CF];

@@ -117,6 +117,7 @@ public:
     uint32_t maxComputeSharedMemory() const { return limits_.maxComputeSharedMemorySize; }
     bool     profiling()              const { return profiling_; }
     float    timestampPeriod()        const { return limits_.timestampPeriod; }
+    bool     hasTimestamps()          const { return timestamps_; }
     bool     hasFloat16()             const { return float16_; }
 
     // Cooperative matrix (tensor cores), resolved at device creation. Exactly
@@ -212,6 +213,7 @@ private:
     bool     subgroup_size_control_ = false;
     uint32_t preferred_subgroup_ = 32;
     bool     profiling_ = false;
+    bool     timestamps_ = false;
     bool     memory_budget_ = false;
 
     bool        int64_ = false;

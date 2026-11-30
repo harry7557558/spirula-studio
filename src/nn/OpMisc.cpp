@@ -222,6 +222,7 @@ void mul_rows(const Tensor& out, const Tensor& a, const Tensor& b, Act act) {
 
 void unary(const Tensor& out, const Tensor& x, Act act, float pre_scale, float pre_bias,
            float post_scale, float post_bias) {
+    NN_CHECK(out.dtype == DType::F32, "unary output must be f32");
     vk::SpecList spec{0u, 0u, (uint32_t)act, (uint32_t)(x.dtype == DType::F16)};
     const int64_t oe = dtype_size(out.dtype), xe = dtype_size(x.dtype);
     const int64_t per = span_rows_even("unary", std::max(oe, xe));

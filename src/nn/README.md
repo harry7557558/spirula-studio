@@ -323,8 +323,10 @@ These are load-bearing; see `src/nn/vk/README.md` for the device baseline.
    because the last folded row is padding. GEMM's row tiles hit the same cap at
    4.2 M rows — a full-resolution 1x1 conv over a 2048x2048 map — and split
    into several dispatches on shifted pointers rather than folding.
-6. Reductions use a deterministic groupshared tree, not wave intrinsics, so
-   wave32 and wave64 devices agree bit for bit.
+6. Baseline reductions use a deterministic groupshared tree, not wave
+   intrinsics, so wave32 and wave64 devices agree bit for bit. The wave32-gated
+   `attention_coop2` Tiered Fast Path uses fixed-width 4-lane quad shuffles for
+   online softmax within each row.
 7. A kernel indexes from its params pointers with a 32-bit element index and
    the driver folds the byte offset to 32 bits, so an access 4 GiB past a
    pointer wraps back to it — silently, and widening the shader's index to 64

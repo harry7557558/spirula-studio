@@ -62,7 +62,7 @@ struct LinearOpts {
 
 // out[M, N] = act(alpha * x[M, K] @ w[N, K]^T + bias + residual)
 //
-// `w` and `x` may be F16 or F32, and `out` is F32.
+// `w`, `x`, and `out` may be F16 or F32 (F16 `out` requires the FP16 tier).
 // The weight layout is PyTorch's [out_features, in_features] verbatim.
 void linear(const Tensor& out, const Tensor& x, const Tensor& w,
             const LinearOpts& opts = {});

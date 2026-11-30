@@ -150,8 +150,8 @@ void gemm_nt_coop_fast(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
                        uniform GemmParams p) {
     const uint tm = uint(kSgRows) * RF * CK;
     const uint sg_size = THREADS / (uint(kSgRows) * 2u);
-    const uint sg = WaveGetWaveIndex();
-    const uint lane = WaveGetLaneIndex();
+    const uint sg = tid.x / sg_size;
+    const uint lane = tid.x % sg_size;
     const uint sr = sg >> 1;
     const uint sg_col = (sg & 1u) * CF * CK;
     const uint tile_m = gid.y * tm;

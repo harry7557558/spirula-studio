@@ -475,6 +475,7 @@ void detr_decoder(const SamModel& m, vk::Arena& arena, const Tensor& enc_feats,
         nn::layer_norm(queries, queries, wt("norm1.weight"), wt("norm1.bias"));
 
         {
+            vk::ArenaScope ffn(arena);
             Tensor hid = nn::arena_tensor(arena, act_dt, q_rows,
                                           wt("linear1.weight").rows());
             nn::LinearOpts l1;
@@ -490,6 +491,7 @@ void detr_decoder(const SamModel& m, vk::Arena& arena, const Tensor& enc_feats,
 
         // Box refinement uses the final norm and skips each presence row.
         {
+            vk::ArenaScope refine(arena);
             Tensor normed = nn::arena_tensor(arena, nn::DType::F32, rows, D);
             nn::strided_copy(normed, queries.offsetElems(D), batch, content_stride,
                              query_stride, content_stride);

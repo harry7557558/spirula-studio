@@ -591,6 +591,8 @@ void Context::createDevice(const ContextOptions& opts) {
                 break;
             }
     NN_CHECK(queue_family_ != UINT32_MAX, "no compute queue family");
+    timestamps_ = qf2[queue_family_].queueFamilyProperties.timestampValidBits > 0 &&
+                  limits_.timestampPeriod > 0.0f;
 
     // ---- optional extensions -------------------------------------------
     uint32_t ne = 0;
