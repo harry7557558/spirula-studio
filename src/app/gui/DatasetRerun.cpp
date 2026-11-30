@@ -403,7 +403,8 @@ bool GuiApp::draw_plan_rows(const DatasetPlan& plan, bool interactive) {
     for (int k = 0; parts && k < kNumModelParts; k++)
         label_w = std::max(label_w, indent + box + ImGui::CalcTextSize(
                                                        plan_part_name((ModelPart)k).get()).x);
-    const float state_x = ImGui::GetCursorPosX() + label_w + spacing * 2.0f;
+    const float state_x = ImGui::GetCursorPosX() + std::round(ImGui::GetFontSize() * 0.95f) + spacing +
+                          label_w + spacing * 2.0f;
     bool differs = false;
     auto state = [&](const Msg& text, const StepPlan& sp, bool first_change) {
         ImGui::SameLine(state_x);
@@ -449,6 +450,15 @@ bool GuiApp::draw_plan_rows(const DatasetPlan& plan, bool interactive) {
         if (sp.act == Act::None) continue;
         // Split, each stage names the settings that reach it instead.
         const bool split = step == Step::Model && parts;
+        // A mark before the name: it runs, or what is there is kept.
+        {
+            const float is = std::round(ImGui::GetFontSize() * 0.95f);
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            draw_icon(ImGui::GetWindowDrawList(), makes(sp.act) ? Icon::Resume : Icon::Check,
+                      ImVec2(at.x, at.y + 0.5f * (ImGui::GetTextLineHeight() - is)), is,
+                      ImGui::GetColorU32(makes(sp.act) ? kAccentText : kOk));
+            ImGui::SetCursorScreenPos(ImVec2(at.x + is + spacing, at.y));
+        }
         ui::TextDisabled(plan_step_name(step));
         state(plan_state(sp), sp, !split || !makes(sp.act));
         for (int q = 0; split && q < kNumModelParts; q++)
