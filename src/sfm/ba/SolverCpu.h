@@ -243,11 +243,11 @@ public:
                             "[prof]   cpu ba linear: n %u pcg_runs %u pcg_its %u pcg %.3f "
                             "gather %.3f bmul %.3f scatter %.3f prior %.3f prec %.3f coarse %.3f "
                             "vec %.3f dense_solves %u dprior %.3f factor %.3f tri %.3f "
-                            "fallbacks %d fallback_s %.3f",
+                            "fallbacks %d fallback_s %.3f camcopy %.3f",
                             n_, prof_.pcgRuns, prof_.pcgIts, prof_.pcg, prof_.gather, prof_.bmul,
                             prof_.scatter, prof_.priorMv, prof_.prec, prof_.coarse, vec,
                             prof_.dsolves, prof_.dprior, prof_.dfactor, prof_.dtri,
-                            stats_.cg_fallbacks, prof_.fallback);
+                            stats_.cg_fallbacks, prof_.fallback, prof_.camcopy);
         }
     }
 
@@ -559,6 +559,14 @@ private:
                 cgSpIntr_.assign((size_t)nCg * tail_, 0.0);
                 cgGrp_.assign((size_t)nCg * nSharedBlk_ * kCamBlk, 0.0);
             }
+            camRowOff_.assign(nImg_ + 1, 0);
+            for (uint32_t a = 0; a < nImg_; a++)
+                camRowOff_[a + 1] = camRowOff_[a] + (uint64_t)(2 * dof_[a] + 6) *
+                                                        (P_.cam_obs_ranges[a + 1] - P_.cam_obs_ranges[a]);
+            camPoint_.resize(nObs_);
+            for (uint32_t t = 0; t < nObs_; t++) camPoint_[t] = P_.obs_point[P_.cam_obs[t]];
+            if (jac32_) camRows32_.assign(camRowOff_[nImg_], 0.0f);
+            else camRows_.assign(camRowOff_[nImg_], 0.0);
         }
     }
 
@@ -570,10 +578,11 @@ private:
                     sbuf_.capacity() + sgbuf_.capacity() + cgR_.capacity() + cgZ_.capacity() +
                     cgP_.capacity() + cgSp_.capacity() + cgV_.capacity() + cgB_.capacity() +
                     cgM_.capacity() + cgGIntr_.capacity() + cgSpIntr_.capacity() +
-                    cgGrp_.capacity()) *
+                    cgGrp_.capacity() + camRows_.capacity() + camRowOff_.capacity()) *
                    8;
         b += tcA_.bytes() + (tcP_.capacity() + tcY_.capacity()) * 8 +
-             (tcEnt_.capacity() + tcKey_.capacity() + Jc32_.capacity() + Jp32_.capacity()) * 4;
+             (tcEnt_.capacity() + tcKey_.capacity() + Jc32_.capacity() + Jp32_.capacity() +
+              camRows32_.capacity() + camPoint_.capacity()) * 4;
         b += S_.bytes() + (P_.cam_obs.capacity() + P_.cam_obs_ranges.capacity() +
                            P_.cam_chunks.capacity() + P_.prec_blocks.capacity()) * 4;
         b += cols_.capacity() * sizeof(cols_[0]);
@@ -766,6 +775,34 @@ private:
                     memcpy(&Bp_[3 * (size_t)p], Bp, sizeof Bp);
                 }
             });
+        });
+        if (!camRowOff_.empty() && useCG_) {
+            auto t = Clock::now();
+            camCopy();
+            prof_.camcopy += lapSince(t);
+        }
+    }
+
+    // The scatter pass walks observations camera by camera; give it their
+    // Jacobian rows in that order, [Jc | Jp] per observation.
+    void camCopy() {
+        const int nt = (int)cgSplit_.size() - 1;
+        pool_->run(nt, nthreads_, [&](int task, int) {
+            for (uint32_t img = cgSplit_[task]; img < cgSplit_[task + 1]; img++) {
+                const uint32_t w = 2 * dof_[img];
+                uint64_t d = camRowOff_[img];
+                for (uint32_t t = P_.cam_obs_ranges[img]; t < P_.cam_obs_ranges[img + 1];
+                     t++, d += w + 6) {
+                    const uint32_t o = P_.cam_obs[t];
+                    if (jac32_) {
+                        std::memcpy(&camRows32_[d], &Jc32_[P_.jc_off[o]], w * sizeof(float));
+                        std::memcpy(&camRows32_[d + w], &Jp32_[6 * (size_t)o], 6 * sizeof(float));
+                    } else {
+                        std::memcpy(&camRows_[d], &Jc_[P_.jc_off[o]], w * sizeof(double));
+                        std::memcpy(&camRows_[d + w], &Jp_[6 * (size_t)o], 6 * sizeof(double));
+                    }
+                }
+            }
         });
     }
 
@@ -1465,13 +1502,13 @@ private:
                 const uint32_t* cols = cols_[img].data();
                 const uint32_t dof = dof_[img];
                 std::fill(acc, acc + dof, 0.0);
-                for (uint32_t t = P_.cam_obs_ranges[img]; t < P_.cam_obs_ranges[img + 1]; t++) {
-                    const uint32_t o = P_.cam_obs[t], p = P_.obs_point[o];
-                    double Jc_b[2 * kMaxCamDof];
-                    const double* Jc = jcRow(o, Jc_b);
-                    double Jp_b[6];
-                    const double* Jp = jpRow(o, Jp_b);
-                    const double* v = &cgV_[3 * (size_t)p];
+                uint64_t d = camRowOff_[img];
+                for (uint32_t t = P_.cam_obs_ranges[img]; t < P_.cam_obs_ranges[img + 1];
+                     t++, d += 2 * dof + 6) {
+                    double row_b[2 * kMaxCamDof + 6];
+                    const double* Jc = camRow(d, 2 * dof + 6, row_b);
+                    const double* Jp = Jc + 2 * dof;
+                    const double* v = &cgV_[3 * (size_t)camPoint_[t]];
                     const double d0 = Jp[0] * v[0] + Jp[1] * v[1] + Jp[2] * v[2];
                     const double d1 = Jp[3] * v[0] + Jp[4] * v[1] + Jp[5] * v[2];
                     for (uint32_t a = 0; a < dof; a++) acc[a] += Jc[a] * d0 + Jc[dof + a] * d1;
@@ -1697,7 +1734,7 @@ private:
     struct {
         double jac = 0, prep = 0, schur = 0, lin = 0, back = 0, cost = 0;
         double pcg = 0, gather = 0, bmul = 0, scatter = 0, priorMv = 0, prec = 0, coarse = 0;
-        double dprior = 0, dfactor = 0, dtri = 0, fallback = 0;
+        double dprior = 0, dfactor = 0, dtri = 0, fallback = 0, camcopy = 0;
         uint32_t pcgRuns = 0, pcgIts = 0, dsolves = 0;
     } prof_;
     using Clock = std::chrono::steady_clock;
@@ -1706,6 +1743,15 @@ private:
         const double dt = std::chrono::duration<double>(now - t).count();
         t = now;
         return dt;
+    }
+    std::vector<double> camRows_;  // camCopy's rows (camRows32_ when jac32_)
+    std::vector<float> camRows32_;
+    std::vector<uint64_t> camRowOff_;  // per image, where its rows start
+    std::vector<uint32_t> camPoint_;   // obs_point in cam_obs order
+    const double* camRow(uint64_t d, uint32_t n, double* buf) const {
+        if (!jac32_) return &camRows_[d];
+        for (uint32_t k = 0; k < n; k++) buf[k] = camRows32_[d + k];
+        return buf;
     }
 };
 
