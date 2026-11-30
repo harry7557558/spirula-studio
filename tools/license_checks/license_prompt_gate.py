@@ -143,6 +143,7 @@ def main():
         ctl("click", "home_new_dataset")
         ctl("drop", str(imgs))
         until(lambda: state()["screen"] == "new_dataset", "the New Dataset screen")
+        reveal("mask_enable")
         ctl("click", "mask_enable")
         until(lambda: guictl.call("/ui/tree", {"named": "1", "q": "mask_get_model"})["items"],
               "the Get the model button")
