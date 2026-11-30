@@ -434,8 +434,7 @@ void GuiApp::draw_partition_queue_modal() {
 
 void GuiApp::draw_batch_rows() {
     if (_batch.empty()) {
-        ui::TextDisabled(msg::batch_empty);
-        ui::TextDisabled(msg::batch_drop_hint);
+        ui::EmptyState(Icon::Batch, msg::batch_empty, &msg::batch_drop_hint, px(280.0f));
         return;
     }
     int remove = -1, move = 0, move_from = -1;

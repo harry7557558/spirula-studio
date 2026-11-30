@@ -357,7 +357,7 @@ void GuiApp::draw_new_dataset() {
         if (!running && !source_preview_available() && !run_preview_available()) {
             _source_view.pause();
             ImGui::BeginChild("##dsEmptyPreview", ImVec2(0, col_h));
-            ui::CenteredText(dmsg::preview_choose_source);
+            ui::EmptyState(Icon::Image, dmsg::preview_choose_source);
             ImGui::EndChild();
         } else draw_dataset_right(ImGui::GetContentRegionAvail().y);
         ImGui::EndGroup();

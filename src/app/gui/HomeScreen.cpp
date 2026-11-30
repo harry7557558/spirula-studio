@@ -380,10 +380,7 @@ void GuiApp::draw_home_recent(bool scroll) {
             if (t.kind < 0 || (int)it.kind == t.kind) rows.push_back(it);
         if (scroll) ImGui::BeginChild("##rows", ImVec2(0, 0));
         ImGui::Dummy(ImVec2(0, px(4.0f)));
-        if (rows.empty()) {
-            ui::TextDisabled(msg::home_recent_empty);
-            ui::TextDisabledWrapped(*t.about);
-        }
+        if (rows.empty()) ui::EmptyState(Icon::Clock, msg::home_recent_empty, t.about, px(260.0f));
         bool picked = false;
         RecentItem go;
         for (const RecentItem& it : rows) {

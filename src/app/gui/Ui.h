@@ -250,6 +250,62 @@ inline void TextWrapped(const Msg& m, std::initializer_list<Arg> a) {
     ImGui::PopTextWrapPos();
 }
 
+namespace detail {
+// `s` word-wrapped at `wrap`, each line centred on `cx`, from `y` down;
+// returns the height drawn. `measure` only: nothing is drawn.
+inline float centred_lines(ImDrawList* dl, ImFont* font, float size, const char* s, float cx,
+                           float y, float wrap, ImU32 col, bool measure = false) {
+    const char* end = s + std::strlen(s);
+    float h = 0.0f;
+    while (s < end) {
+        const char* e = font->CalcWordWrapPosition(size, s, end, wrap);
+        if (e == s) e = s + 1;
+        const char* t = e;
+        while (t > s && (t[-1] == ' ' || t[-1] == '\n')) t--;
+        if (!measure) {
+            const float w = font->CalcTextSizeA(size, FLT_MAX, 0.0f, s, t).x;
+            dl->AddText(font, size, ImVec2(cx - 0.5f * w, y + h), col, s, t);
+        }
+        h += ImGui::GetTextLineHeight() * size / ImGui::GetFontSize();
+        s = e;
+        while (s < end && (*s == ' ' || *s == '\n')) s++;
+    }
+    return h;
+}
+}  // namespace detail
+
+// What a list or a view shows with nothing in it: an icon in a soft disc, what
+// is missing, and what to do about it, centred in `height` (the rest of the
+// region when 0). Leaves the cursor below it.
+inline void EmptyState(::gui::Icon icon, const Msg& title, const Msg* body = nullptr,
+                       float height = 0.0f) {
+    using namespace ::gui;
+    const ImVec2 p = ImGui::GetCursorScreenPos(), avail = ImGui::GetContentRegionAvail();
+    const float h = height > 0.0f ? height : avail.y;
+    const float wrap = std::max(1.0f, std::min(avail.x - px(kSpaceL), px(400.0f)));
+    const float disc = px(64.0f), gap = px(kSpaceM);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImFont* bold = BoldFont();
+    const float fs = ImGui::GetFontSize(), title_fs = std::round(fs * 1.12f);
+    const float title_h = detail::centred_lines(dl, bold, title_fs, title.get(), 0, 0, wrap, 0, true);
+    const float body_h = body ? detail::centred_lines(dl, ImGui::GetFont(), fs, body->get(), 0, 0, wrap, 0, true)
+                              : 0.0f;
+    const float total = disc + gap + title_h + (body ? px(kSpaceXs) + body_h : 0.0f);
+    const float cx = p.x + 0.5f * avail.x;
+    float y = p.y + std::max(0.0f, 0.45f * (h - total));
+    dl->AddCircleFilled(ImVec2(cx, y + 0.5f * disc), 0.5f * disc, ImGui::GetColorU32(kAccentSoft));
+    const float is = std::round(disc * 0.44f);
+    draw_icon(dl, icon, ImVec2(cx - 0.5f * is, y + 0.5f * (disc - is)), is, ImGui::GetColorU32(kAccentText));
+    y += disc + gap;
+    y += detail::centred_lines(dl, bold, title_fs, title.get(), cx, y, wrap, ImGui::GetColorU32(kText));
+    if (body) {
+        y += px(kSpaceXs);
+        y += detail::centred_lines(dl, ImGui::GetFont(), fs, body->get(), cx, y, wrap,
+                                   ImGui::GetColorU32(kTextHint));
+    }
+    ImGui::Dummy(ImVec2(avail.x, std::max(y - p.y + px(kSpaceM), height > 0.0f ? height : 0.0f)));
+}
+
 inline void CenteredText(const Msg& m) {
     const ImVec2 area = ImGui::GetContentRegionAvail();
     const ImVec2 pos = ImGui::GetCursorPos();
