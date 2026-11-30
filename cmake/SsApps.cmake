@@ -282,6 +282,14 @@ if(SS_BUILD_GUI)
         ${SS_ROOT}/assets/fonts/SpirulaUI-Regular.ttf
         ${CMAKE_BINARY_DIR}/app_generated/ui_font.h
         UiFont)
+    ss_embed_file(
+        ${SS_ROOT}/assets/fonts/SpirulaUI-Semibold.ttf
+        ${CMAKE_BINARY_DIR}/app_generated/ui_font_bold.h
+        UiFontBold)
+    ss_embed_file(
+        ${SS_ROOT}/assets/fonts/SpirulaMono-Regular.ttf
+        ${CMAKE_BINARY_DIR}/app_generated/ui_font_mono.h
+        UiFontMono)
     ss_cjk_faces()
 
     # The window icon X11 wants handed to it (GuiMain.cpp) and the one the
