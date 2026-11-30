@@ -773,13 +773,16 @@ inline bool Button(const Msg& m, std::initializer_list<Arg> a,
     return ImGui::Button(detail::label(format(m, a), m), size);
 }
 // The key in the corner of the button it belongs to: a modal grammar nobody
-// can see is a modal grammar nobody uses. Drawn over the last item.
-inline void corner_key(const char* key) {
+// can see is a modal grammar nobody uses. Drawn over the last item, unless it
+// would run into the centred label `label_w` wide.
+inline void corner_key(const char* key, float label_w = 0.0f) {
     if (!key || !*key) return;
     const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     const ImGuiStyle& st = ImGui::GetStyle();
     const float tw = ImGui::CalcTextSize(key).x;
-    if (tw + 2.0f * st.FramePadding.x > b.x - a.x) return;   // no room
+    if (label_w > 0.0f ? tw + st.FramePadding.x + ::gui::px(3.0f) > 0.5f * (b.x - a.x - label_w)
+                       : tw + 2.0f * st.FramePadding.x > b.x - a.x)
+        return;   // no room
     ImGui::GetWindowDrawList()->AddText(
         ImVec2(b.x - st.FramePadding.x - tw, a.y + st.FramePadding.y),
         IM_COL32(255, 255, 255, 90), key);
@@ -793,7 +796,7 @@ inline bool KeyButton(const Msg& m, float w, const char* key, bool on = false) {
     }
     const bool hit = ImGui::Button(detail::label(m), ImVec2(w, 0));
     if (on) ImGui::PopStyleColor(2);
-    corner_key(key);
+    corner_key(key, ImGui::CalcTextSize(m.get()).x);
     return hit;
 }
 namespace detail {
@@ -844,8 +847,21 @@ inline bool Checkbox(const Msg& m, std::initializer_list<Arg> a, bool* v) {
 inline bool CheckboxRaw(const char* id, bool* v) {
     return ImGui::Checkbox(id, v);
 }
+namespace detail {
+// A chosen radio button in the accent with a white dot, as a ticked checkbox.
+inline bool radio(const char* label, bool active) {
+    if (active) {
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ::gui::kAccent);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ::gui::kAccentHovered);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ::gui::kAccentActive);
+    }
+    const bool r = ImGui::RadioButton(label, active);
+    if (active) ImGui::PopStyleColor(3);
+    return r;
+}
+}  // namespace detail
 inline bool RadioButton(const Msg& m, bool active) {
-    return ImGui::RadioButton(detail::label(m), active);
+    return detail::radio(detail::label(m), active);
 }
 inline bool TextLink(const Msg& m) { return ImGui::TextLink(detail::label(m)); }
 inline bool Selectable(const Msg& m, bool selected = false) {
@@ -865,7 +881,7 @@ inline bool SelectableRaw(const char* s, bool selected, ImGuiSelectableFlags f,
     return ImGui::Selectable(s, selected, f, size);
 }
 inline bool RadioButtonRaw(const char* s, bool active) {
-    return ImGui::RadioButton(s, active);
+    return detail::radio(s, active);
 }
 
 // ---------------------------------------------------------------------------
