@@ -41,7 +41,7 @@ void GuiApp::draw_dataset_form(float height, bool running) {
     ImGui::BeginChild("##dsform", ImVec2(0, height - _ds_action_h), ImGuiChildFlags_NavFlattened);
 
     // Step settings stay editable until the runner consumes them; inputs and engine stay fixed.
-    ui::BeginCard("##dssources");
+    ui::BeginCard("##dscard_sources");
     ImGui::BeginDisabled(native_work_busy());
     draw_dataset_source();
 
@@ -67,7 +67,7 @@ void GuiApp::draw_dataset_form(float height, bool running) {
     ImGui::EndDisabled();
     ui::EndCard();
 
-    ui::BeginCard("##dspreset");
+    ui::BeginCard("##dscard_preset");
     ui::CardTitle(msg::section_preset);
     // A batch owns these settings while it runs -- each row's come from its
     // own preset -- so what the running row IS building goes here instead.
@@ -80,7 +80,7 @@ void GuiApp::draw_dataset_form(float height, bool running) {
     }
     ui::EndCard();
 
-    ui::BeginCard("##dssettings");
+    ui::BeginCard("##dscard_settings");
     ui::CardTitle(dmsg::section_settings);
     // The GPU choice sits at the top of the settings it constrains: a preview,
     // a masking step and the reconstruction all run on it, so it is offered
@@ -97,26 +97,26 @@ void GuiApp::draw_dataset_form(float height, bool running) {
     draw_dataset_basics();
     ui::EndCard();
 
-    ui::BeginCard("##dsmasks");
+    ui::BeginCard("##dscard_masks");
     ImGui::BeginDisabled(dataset_locked(Stage::Masks));
     draw_masking_options(dataset_masking_panel());
     ImGui::EndDisabled();
     ui::EndCard();
 
     // A laser scan gives the run its depth and normals.
-    ui::BeginCard("##dsgeometry");
+    ui::BeginCard("##dscard_geometry");
     ImGui::BeginDisabled(dataset_locked(Stage::Geometry) || !_lidar.empty());
     draw_geometry_options();
     ImGui::EndDisabled();
     ui::EndCard();
-    ui::BeginCard("##dsdense");
+    ui::BeginCard("##dscard_dense");
     ImGui::BeginDisabled(dataset_locked(Stage::Dense));
     draw_dense_options();
     ImGui::EndDisabled();
     ui::EndCard();
 
     if (!_batch_active) {
-        ui::BeginCard("##dstrain");
+        ui::BeginCard("##dscard_train");
         ImGui::PushID("dataset_training");
         ImGui::BeginDisabled(running || native_work_busy());
         if (ui::Checkbox(dmsg::train_after_creation, &_dataset_training.enabled))
@@ -132,7 +132,7 @@ void GuiApp::draw_dataset_form(float height, bool running) {
         ui::EndCard();
     }
 
-    ui::BeginCard("##dsadvanced");
+    ui::BeginCard("##dscard_advanced");
     ImGui::BeginDisabled(dataset_locked(Stage::Features));
     if (effective_engine() == Engine::BuiltIn) draw_sfm_advanced();
     else                                       draw_colmap_options();

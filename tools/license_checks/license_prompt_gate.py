@@ -210,7 +210,7 @@ def main():
               "the Start button")
         # The default preset masks nothing; the 360 camera preset removes people, so the
         # row needs the masking checkpoint and its text detector.
-        ctl("click", "--at", "300,362")
+        ctl("click", "##dspreset")
         entry = [i for i in guictl.call("/ui/tree", {"named": "0", "q": "360-camera"})["items"]]
         check(bool(entry), "the 360 camera preset is offered for the row")
         x0, y0, x1, y1 = entry[0]["rect"]

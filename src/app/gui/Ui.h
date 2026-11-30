@@ -978,7 +978,7 @@ inline bool BeginCombo(const Msg& m, const char* preview, ImGuiComboFlags flags 
     return detail::named_combo(l, [&] { return ImGui::BeginCombo(l, preview, flags); });
 }
 inline bool BeginComboRaw(const char* id, const char* preview, ImGuiComboFlags flags = 0) {
-    return ImGui::BeginCombo(id, preview, flags);
+    return detail::named_combo(id, [&] { return ImGui::BeginCombo(id, preview, flags); });
 }
 // A combo whose box reads `m` and whose popup holds controls rather than a
 // choice: a menu that stays open while they are used.
