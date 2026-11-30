@@ -1,12 +1,7 @@
 #pragma once
-// The loaded model: weights plus everything derivable from them that is worth
-// computing once.
-//
-// The derived tables (sinusoidal position encodings, the memory-attention RoPE
-// grid, the prompt encoder's dense grids, the repacked transposed-conv weights)
-// are pure functions of the hyperparameters and the checkpoint. sam3.cpp
-// recomputes several of them per frame and per prompt; here they are built at
-// load and live in the VRAM pool.
+// The loaded model owns checkpoint weights and caches derived tables.
+// Host vectors feed prompt assembly. Device tables and repacked weights
+// stay in the VRAM pool.
 
 #include "sam/model/Weights.h"
 #include "nn/Ops.h"
@@ -17,6 +12,12 @@
 #include <vector>
 
 namespace sam {
+
+struct GeometryTokenWeights {
+    std::vector<float> box_proj_w, box_proj_b;
+    std::vector<float> pos_proj_w, pos_proj_b;
+    std::vector<float> label_embed, cls_embed;
+};
 
 class SamModel {
 public:
@@ -72,7 +73,9 @@ public:
     // DETR: the [64] angle multipliers for gen_sineembed_for_position, and the
     // [grid] normalized coordinates the box-relative bias is built from.
     const nn::Tensor& sineDimT() const { return sine_dim_t_; }
-    const std::vector<float>& rpbCoords() const { return rpb_coords_; }
+    const nn::Tensor& rpbCoords() const { return rpb_coords_; }
+
+    const GeometryTokenWeights& geometryTokenWeights() const { return geometry_token_weights_; }
 
     // Transposed-conv weights repacked to [Cout*4, Cin] (see nn::conv_transpose2x2).
     const nn::Tensor& neckDeconv(bool det, int scale, int which) const {
@@ -113,7 +116,8 @@ private:
     nn::Tensor dense_pe_;
     nn::Tensor dense_nomask_;
     nn::Tensor sine_dim_t_;
-    std::vector<float> rpb_coords_;
+    nn::Tensor rpb_coords_;
+    GeometryTokenWeights geometry_token_weights_;
 
     nn::Tensor deconv_[2][2][2];   // [det/trk][scale 0..1][deconv 0..1]
     nn::Tensor sam_upscale_[2];

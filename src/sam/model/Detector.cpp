@@ -68,26 +68,13 @@ void encode_geometry(const SamModel& m, vk::Arena& arena,
 
     vk::ArenaScope scope(arena);
 
-    // ---- pre-transformer token construction ----
-    // Four additive terms per exemplar: a direct coordinate projection, a
-    // pooled visual feature, a sinusoidal box encoding and a positive/negative
-    // label embedding. The first, third and fourth are tiny and assembled on
-    // the host (four boxes at most in practice); the pooled term needs the
-    // feature map and stays on device.
+    // The visual term stays on device. The other exemplar terms use cached host weights.
     Tensor tokens = nn::arena_tensor(arena, nn::DType::F32, N, D);
-    {
+    const auto& weights = m.geometryTokenWeights();
+    if (nb == 0) {
+        nn::tensor_from_host(tokens, weights.cls_embed.data(), D);
+    } else {
         std::vector<float> host((size_t)N * D, 0.0f);
-        std::vector<float> box_proj_w((size_t)4 * D), box_proj_b((size_t)D);
-        std::vector<float> pos_proj_w((size_t)(2 * (D / 2) + 2) * D), pos_proj_b((size_t)D);
-        std::vector<float> label_w((size_t)2 * D), cls((size_t)D);
-        nn::tensor_to_host(W.get("geom.boxes_direct_project.weight"), box_proj_w.data(),
-                           4 * D);
-        nn::tensor_to_host(W.get("geom.boxes_direct_project.bias"), box_proj_b.data(), D);
-        nn::tensor_to_host(W.get("geom.boxes_pos_enc_project.weight"), pos_proj_w.data(),
-                           (int64_t)pos_proj_w.size());
-        nn::tensor_to_host(W.get("geom.boxes_pos_enc_project.bias"), pos_proj_b.data(), D);
-        nn::tensor_to_host(W.get("geom.label_embed.weight"), label_w.data(), 2 * D);
-        nn::tensor_to_host(W.get("geom.cls_embed.weight"), cls.data(), D);
 
         const int num_pos_feats = (int)(D / 2);
         const int pos_len = 2 * num_pos_feats + 2;
@@ -97,27 +84,25 @@ void encode_geometry(const SamModel& m, vk::Arena& arena,
             float* dst = host.data() + (size_t)b * D;
             const float coords[4] = {e.cx, e.cy, e.w, e.h};
             for (int64_t d = 0; d < D; ++d) {
-                float s = box_proj_b[(size_t)d];
+                float s = weights.box_proj_b[(size_t)d];
                 for (int j = 0; j < 4; ++j)
-                    s += coords[j] * box_proj_w[(size_t)(d * 4 + j)];
+                    s += coords[j] * weights.box_proj_w[(size_t)(d * 4 + j)];
                 dst[d] = s;
             }
             sine_encode_box(pe.data(), e.cx, e.cy, e.w, e.h, num_pos_feats);
             for (int64_t d = 0; d < D; ++d) {
-                float s = pos_proj_b[(size_t)d];
+                float s = weights.pos_proj_b[(size_t)d];
                 for (int j = 0; j < pos_len; ++j)
-                    s += pe[(size_t)j] * pos_proj_w[(size_t)(d * pos_len + j)];
+                    s += pe[(size_t)j] * weights.pos_proj_w[(size_t)(d * pos_len + j)];
                 dst[d] += s;
             }
             const int label = (e.label != 0) ? 1 : 0;
-            for (int64_t d = 0; d < D; ++d) dst[d] += label_w[(size_t)(label * D + d)];
+            for (int64_t d = 0; d < D; ++d)
+                dst[d] += weights.label_embed[(size_t)(label * D + d)];
         }
-        std::copy(cls.begin(), cls.end(), host.begin() + (size_t)nb * D);
+        std::copy(weights.cls_embed.begin(), weights.cls_embed.end(), host.begin() + (size_t)nb * D);
         nn::tensor_from_host(tokens, host.data(), (int64_t)host.size());
-    }
 
-    // ---- pooled visual term ----
-    if (nb > 0) {
         vk::ArenaScope pool(arena);
         // The reference LayerNorms the feature map before pooling.
         Tensor normed = nn::arena_tensor(arena, nn::DType::F32, G * G, D);
@@ -309,9 +294,6 @@ void build_box_rpb(const SamModel& m, vk::Arena& arena, const Tensor& boxes, int
     const int64_t D = m.hp().neck_dim;
     vk::ArenaScope scope(arena);
 
-    Tensor coords = nn::arena_tensor(arena, nn::DType::F32, S);
-    nn::tensor_from_host(coords, m.rpbCoords().data(), S);
-
     // Both axis results must outlive the per-axis scratch, so they are
     // allocated before the loop -- an ArenaScope inside it would rewind over
     // the x result while computing y.
@@ -323,7 +305,7 @@ void build_box_rpb(const SamModel& m, vk::Arena& arena, const Tensor& boxes, int
         RpbDeltaParams dp{};
         dp.out = deltas.ptr;
         dp.boxes = boxes.ptr;
-        dp.coords = coords.ptr;
+        dp.coords = m.rpbCoords().ptr;
         dp.nq = (uint32_t)nq;
         dp.S = (uint32_t)S;
         dp.axis = (uint32_t)axis;
