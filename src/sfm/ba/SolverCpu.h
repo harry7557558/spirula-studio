@@ -1207,12 +1207,13 @@ private:
                 std::fill(accB, accB + nb, 0.0);
                 std::fill(accM, accM + nb, 0.0);
                 std::fill(gacc, gacc + dof, 0.0);
-                for (uint32_t t = P_.cam_obs_ranges[img]; t < P_.cam_obs_ranges[img + 1]; t++) {
-                    const uint32_t o = P_.cam_obs[t], p = P_.obs_point[o];
-                    double Jc_b[2 * kMaxCamDof];
-                    const double* Jc = jcRow(o, Jc_b);
-                    double Jp_b[6];
-                    const double* Jp = jpRow(o, Jp_b);
+                uint64_t d = camRowOff_[img];
+                for (uint32_t t = P_.cam_obs_ranges[img]; t < P_.cam_obs_ranges[img + 1];
+                     t++, d += 2 * dof + 6) {
+                    const uint32_t o = P_.cam_obs[t], p = camPoint_[t];
+                    double row_b[2 * kMaxCamDof + 6];
+                    const double* Jc = camRow(d, 2 * dof + 6, row_b);
+                    const double* Jp = Jc + 2 * dof;
                     const double* Wp = &W_[9 * (size_t)p];
                     const double* Bp = &Bp_[3 * (size_t)p];
                     double Y[6];
