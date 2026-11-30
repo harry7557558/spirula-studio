@@ -502,7 +502,13 @@ void GuiApp::draw_basic_options() {
     };
 
     // Output location first -- the thing every new user looks for.
-    ImGui::SetNextItemWidth(w);
+    if (form_label(msg::opt_output_folder.get())) ui::SetTooltipWrapped(msg::opt_output_folder_help);
+    {
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float browse = ImGui::CalcTextSize("...").x + 2.0f * st.FramePadding.x;
+        const float room = std::min(ImGui::GetContentRegionAvail().x, px(kFormFieldMaxW));
+        ImGui::SetNextItemWidth(std::max(1.0f, room - browse - st.ItemSpacing.x));
+    }
     if (ui::InputTextRaw("##outdir", &_cfg.output_dir_prefix))
         _cfg_ui.touched.insert("output_dir_prefix");
     ImGui::SameLine();
@@ -510,9 +516,6 @@ void GuiApp::draw_basic_options() {
         open_pick(PickAction::OutputPrefix, msg::pick_output_folder.get(),
                   FileDialog::Mode::Folder, {}, _cfg.output_dir_prefix);
     }
-    ImGui::SameLine();
-    ui::Text(msg::opt_output_folder);
-    ui::help_on_hover_disabled(msg::opt_output_folder_help);
     ImGui::SetNextItemWidth(w);
     if (ui::InputTextWithHint(msg::opt_run_name, msg::opt_run_name_hint,
                               &_cfg.output_dir_name))

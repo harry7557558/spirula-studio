@@ -38,6 +38,8 @@ inline constexpr float kFieldW = 220.0f;
 inline constexpr float kTextFieldW = 320.0f;    // free text: prompts, names
 inline constexpr float kPathFieldW = 300.0f;
 inline constexpr float kCompactFieldW = 120.0f; // toolbar sliders and combos
+// A form's fields fill their row up to this.
+inline constexpr float kFormFieldMaxW = 340.0f;
 
 // Wrap widths for PushTextWrapPos(px(...)), and button sizes: a modal's, a
 // screen's main action, and the "..." that opens a picker beside a path.
@@ -122,6 +124,11 @@ void damp_wheel_scroll();
 // A soft shadow round every popup, menu, tooltip, dialog and tool window
 // drawn this frame. Call after the last window, before Render().
 void shadow_floating_windows();
+
+// A form row's label left of its field (above it when too long), the field's
+// width then fitted to the row; just before it after SameLine or in a table.
+// Submits no item. True while the label is under the mouse.
+bool form_label(const char* text, const ImVec4* colour = nullptr);
 
 // The gap a splitter occupies between two panes, including the spacing ImGui
 // puts after it.

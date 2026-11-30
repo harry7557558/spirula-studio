@@ -122,6 +122,15 @@ inline bool named_combo(const char* label, Draw&& draw) {
     return r;
 }
 
+// A raw field id that shows text ("Name###id"): the text goes left of the
+// field as its form label, and the field keeps the same id, showing nothing.
+inline const char* field_id(const char* id) {
+    const char* h = std::strstr(id, "###");
+    if (!h || h == id) return id;
+    ::gui::form_label(id);
+    return h;
+}
+
 // Msg* list -> the const char*[] ImGui's Combo wants.
 inline const std::vector<const char*>& items(
         std::initializer_list<const Msg*> ms) {
@@ -1195,31 +1204,37 @@ inline bool combo_list(const char* label, int* cur, const char* const items[], i
 
 inline bool Combo(const Msg& m, int* cur, std::initializer_list<const Msg*> its) {
     const auto& v = detail::items(its);
-    const char* l = detail::label(m);
+    ::gui::form_label(m.get());
+    const char* l = detail::label("", m.id);
     return detail::named_combo(l, [&] { return detail::combo_list(l, cur, v.data(), (int)v.size()); });
 }
 inline bool ComboRaw(const char* id, int* cur, const char* const items[],
                      int count) {
+    id = detail::field_id(id);
     return detail::named_combo(id, [&] { return detail::combo_list(id, cur, items, count); });
 }
 // Unlabelled combo, translated items: the viewport's toolbar is a single row
 // of controls with no room for labels, but what they offer is still words.
 inline bool ComboRaw(const char* id, int* cur,
                      std::initializer_list<const Msg*> its) {
+    id = detail::field_id(id);
     const auto& v = detail::items(its);
     return detail::named_combo(id, [&] { return detail::combo_list(id, cur, v.data(), (int)v.size()); });
 }
 inline bool ComboRaw(const char* id, int* cur, const std::vector<const Msg*>& its) {
+    id = detail::field_id(id);
     static thread_local std::vector<const char*> v;
     v.clear();
     for (const Msg* m : its) v.push_back(m->get());
     return detail::named_combo(id, [&] { return detail::combo_list(id, cur, v.data(), (int)v.size()); });
 }
 inline bool BeginCombo(const Msg& m, const char* preview, ImGuiComboFlags flags = 0) {
-    const char* l = detail::label(m);
+    ::gui::form_label(m.get());
+    const char* l = detail::label("", m.id);
     return detail::named_combo(l, [&] { return detail::begin_combo(l, preview, flags); });
 }
 inline bool BeginComboRaw(const char* id, const char* preview, ImGuiComboFlags flags = 0) {
+    id = detail::field_id(id);
     return detail::named_combo(id, [&] { return detail::begin_combo(id, preview, flags); });
 }
 // A combo whose box reads `m` and whose popup holds controls rather than a
@@ -1237,6 +1252,7 @@ struct ComboChoice {
 inline bool ComboWithHelpRaw(const char* widget, int* value, const Msg& help,
                              std::initializer_list<ComboChoice> choices,
                              const char* automatic_preview = nullptr) {
+    widget = detail::field_id(widget);
     const int count = (int)choices.size();
     const char* preview = *value == 0 && automatic_preview ? automatic_preview
                         : *value >= 0 && *value < count ? choices.begin()[*value].label.get()
@@ -1264,17 +1280,8 @@ inline bool ComboWithHelpRaw(const char* widget, int* value, const Msg& help,
 inline bool ComboWithHelp(const Msg& label, int* value, const Msg& help,
                           std::initializer_list<ComboChoice> choices,
                           const char* automatic_preview = nullptr) {
-    const float width = ImGui::CalcItemWidth();
-    const float available = ImGui::GetContentRegionAvail().x;
-    const bool wrap_label = width + ImGui::GetStyle().ItemInnerSpacing.x +
-                            ImGui::CalcTextSize(label.get()).x > available;
-    if (wrap_label) {
-        TextWrapped(label);
-        help_on_hover(help);
-        ImGui::SetNextItemWidth(std::min(width, available));
-    }
-    const char* widget = detail::label(wrap_label ? "" : label.get(), label.id);
-    return ComboWithHelpRaw(widget, value, help, choices, automatic_preview);
+    if (::gui::form_label(label.get())) SetTooltipWrapped(help);
+    return ComboWithHelpRaw(detail::label("", label.id), value, help, choices, automatic_preview);
 }
 
 namespace detail {
@@ -1328,7 +1335,8 @@ inline float slider_fraction(double v, double lo, double hi, ImGuiSliderFlags fl
 }  // namespace detail
 
 inline bool SliderInt(const Msg& m, int* v, int lo, int hi) {
-    const char* l = detail::label(m);
+    ::gui::form_label(m.get());
+    const char* l = detail::label("", m.id);
     return detail::track_slider(true, (double)hi - lo,
         [&] { return ImGui::SliderInt(l, v, lo, hi); },
         [&] { return detail::slider_fraction(*v, lo, hi, 0); });
@@ -1338,48 +1346,58 @@ inline bool SliderInt(const Msg& m, int* v, int lo, int hi) {
 // so it cannot be a Msg -- but the words inside it can be, via format().
 inline bool SliderIntRaw(const char* id, int* v, int lo, int hi,
                          const char* fmt) {
+    id = detail::field_id(id);
     return detail::track_slider(true, (double)hi - lo,
         [&] { return ImGui::SliderInt(id, v, lo, hi, fmt); },
         [&] { return detail::slider_fraction(*v, lo, hi, 0); });
 }
 inline bool SliderFloatRaw(const char* id, float* v, float lo, float hi,
                            const char* fmt, ImGuiSliderFlags flags = 0) {
+    id = detail::field_id(id);
     return detail::track_slider(false, 0.0,
         [&] { return ImGui::SliderFloat(id, v, lo, hi, fmt, flags); },
         [&] { return detail::slider_fraction(*v, lo, hi, flags); });
 }
 inline bool SliderFloat(const Msg& m, float* v, float lo, float hi,
                         const char* fmt = "%.3f") {
-    const char* l = detail::label(m);
+    ::gui::form_label(m.get());
+    const char* l = detail::label("", m.id);
     return detail::track_slider(false, 0.0,
         [&] { return ImGui::SliderFloat(l, v, lo, hi, fmt); },
         [&] { return detail::slider_fraction(*v, lo, hi, 0); });
 }
 inline bool SliderFloat3(const Msg& m, float v[3], float lo, float hi,
                          const char* fmt = "%.3f") {
-    return ImGui::SliderFloat3(detail::label(m), v, lo, hi, fmt);
+    ::gui::form_label(m.get());
+    return ImGui::SliderFloat3(detail::label("", m.id), v, lo, hi, fmt);
 }
 inline bool ColorEdit3Raw(const char* id, float v[3],
                           ImGuiColorEditFlags flags = 0) {
+    id = detail::field_id(id);
     return ImGui::ColorEdit3(id, v, flags);
 }
 inline bool InputInt(const Msg& m, int* v, int step = 0, int step_fast = 0) {
-    return detail::input_int(detail::label(m), v, step, step_fast);
+    ::gui::form_label(m.get());
+    return detail::input_int(detail::label("", m.id), v, step, step_fast);
 }
 inline bool InputIntRaw(const char* id, int* v) {
+    id = detail::field_id(id);
     return detail::input_int(id, v, 0, 0);
 }
 inline bool InputFloat(const Msg& m, float* v, float step = 0.0f,
                        float step_fast = 0.0f, const char* fmt = "%.3f") {
-    return ImGui::InputFloat(detail::label(m), v, step, step_fast, fmt);
+    ::gui::form_label(m.get());
+    return ImGui::InputFloat(detail::label("", m.id), v, step, step_fast, fmt);
 }
 inline bool InputText(const Msg& m, std::string* v,
                       ImGuiInputTextFlags flags = 0) {
-    return ImGui::InputText(detail::label(m), v, flags);
+    ::gui::form_label(m.get());
+    return ImGui::InputText(detail::label("", m.id), v, flags);
 }
 inline bool InputTextWithHint(const Msg& m, const Msg& hint, std::string* v,
                               ImGuiInputTextFlags flags = 0) {
-    return ImGui::InputTextWithHint(detail::label(m), hint.get(), v, flags);
+    ::gui::form_label(m.get());
+    return ImGui::InputTextWithHint(detail::label("", m.id), hint.get(), v, flags);
 }
 
 // A field whose CONTENT is English whatever the interface language is,
@@ -1390,11 +1408,13 @@ inline bool InputTextWithHint(const Msg& m, const Msg& hint, std::string* v,
 // be advice to type something that works worse.
 inline bool InputTextEnglish(const Msg& m, const char* example, std::string* v,
                              ImGuiInputTextFlags flags = 0) {
-    return ImGui::InputTextWithHint(detail::label(m), example, v, flags);
+    ::gui::form_label(m.get());
+    return ImGui::InputTextWithHint(detail::label("", m.id), example, v, flags);
 }
 inline bool InputTextEnglishRaw(const char* id, const char* example,
                                 std::string* v,
                                 ImGuiInputTextFlags flags = 0) {
+    id = detail::field_id(id);
     return ImGui::InputTextWithHint(id, example, v, flags);
 }
 
@@ -1402,47 +1422,59 @@ inline bool InputTextEnglishRaw(const char* id, const char* example,
 // through here so the lint does not have to special-case them.
 inline bool InputTextRaw(const char* id, std::string* v,
                          ImGuiInputTextFlags flags = 0) {
+    id = detail::field_id(id);
     return ImGui::InputText(id, v, flags);
 }
 inline bool InputTextWithHintRaw(const char* id, const Msg& hint,
                                  std::string* v,
                                  ImGuiInputTextFlags flags = 0) {
+    id = detail::field_id(id);
     return ImGui::InputTextWithHint(id, hint.get(), v, flags);
 }
 inline bool InputFloatRaw(const char* id, float* v, const char* fmt) {
+    id = detail::field_id(id);
     return ImGui::InputFloat(id, v, 0.0f, 0.0f, fmt);
 }
 inline bool InputFloatRaw(const char* id, float* v, float step, float step_fast,
                           const char* fmt, ImGuiInputTextFlags flags = 0) {
+    id = detail::field_id(id);
     return ImGui::InputFloat(id, v, step, step_fast, fmt, flags);
 }
 inline bool InputDoubleRaw(const char* id, double* v, double step,
                            double step_fast, const char* fmt) {
+    id = detail::field_id(id);
     return ImGui::InputDouble(id, v, step, step_fast, fmt);
 }
 inline bool InputInt2Raw(const char* id, int v[2], ImGuiInputTextFlags flags = 0) {
+    id = detail::field_id(id);
     return ImGui::InputInt2(id, v, flags);
 }
 inline bool InputInt2(const Msg& m, int v[2], ImGuiInputTextFlags flags = 0) {
-    return ImGui::InputInt2(detail::label(m), v, flags);
+    ::gui::form_label(m.get());
+    return ImGui::InputInt2(detail::label("", m.id), v, flags);
 }
 inline bool InputDouble(const Msg& m, double* v, const char* fmt) {
-    return ImGui::InputDouble(detail::label(m), v, 0.0, 0.0, fmt);
+    ::gui::form_label(m.get());
+    return ImGui::InputDouble(detail::label("", m.id), v, 0.0, 0.0, fmt);
 }
 inline bool DragFloatRaw(const char* id, float* v, float speed, float lo,
                          float hi, const char* fmt) {
+    id = detail::field_id(id);
     return ImGui::DragFloat(id, v, speed, lo, hi, fmt);
 }
 inline bool DragFloat3Raw(const char* id, float v[3], float speed, const char* fmt) {
+    id = detail::field_id(id);
     return ImGui::DragFloat3(id, v, speed, 0.0f, 0.0f, fmt);
 }
 // Doubles, for coordinates a geo-referenced model puts beyond float's reach.
 inline bool DragDoubleNRaw(const char* id, double* v, int n, float speed, double lo,
                            double hi, const char* fmt) {
+    id = detail::field_id(id);
     return ImGui::DragScalarN(id, ImGuiDataType_Double, v, n, speed, &lo, &hi, fmt);
 }
 inline bool InputTextHintBufRaw(const char* id, const Msg& hint, char* buf,
                                 size_t buf_size) {
+    id = detail::field_id(id);
     return ImGui::InputTextWithHint(id, hint.get(), buf, buf_size);
 }
 // A box for text the CALLER sizes, because it grows with what is in it.

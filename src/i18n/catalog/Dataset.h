@@ -1817,19 +1817,19 @@ SS_MSG(existing_masks_tooltip,
     TR("Bölütleme yapmadan mevcut maskeleri kullanır: {0}"));
 
 SS_MSG(output_folder,
-    EN("output dataset folder"),
+    EN("Output dataset folder"),
     JA("出力先のデータセットフォルダ"),
     ZH_HANS("输出数据集文件夹"),
     ZH_HANT("輸出資料集資料夾"),
     KO("출력 데이터셋 폴더"),
     DE("Ausgabeordner des Datensatzes"),
-    FR("dossier du jeu de données de sortie"),
-    ES("carpeta del conjunto de datos de salida"),
-    PT("pasta do conjunto de dados de saída"),
-    IT("cartella del set di dati in uscita"),
-    NL("uitvoermap van de dataset"),
-    RU("папка выходного набора данных"),
-    TR("çıktı veri kümesi klasörü"));
+    FR("Dossier du jeu de données de sortie"),
+    ES("Carpeta del conjunto de datos de salida"),
+    PT("Pasta do conjunto de dados de saída"),
+    IT("Cartella del set di dati in uscita"),
+    NL("Uitvoermap van de dataset"),
+    RU("Папка выходного набора данных"),
+    TR("Çıktı veri kümesi klasörü"));
 
 SS_MSG(resume_previous,
     EN("Resume previous run"),

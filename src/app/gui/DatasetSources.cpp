@@ -707,7 +707,13 @@ void GuiApp::draw_dataset_source() {
                                (!_lidar.empty() && !_lidar_in_frame));
     }
 
-    ImGui::SetNextItemWidth(px(-220.0f));
+    form_label(dmsg::output_folder.get());
+    {
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float browse = ImGui::CalcTextSize(dmsg::browse.get()).x + 2.0f * st.FramePadding.x;
+        ImGui::SetNextItemWidth(
+            std::max(1.0f, ImGui::GetContentRegionAvail().x - browse - st.ItemSpacing.x));
+    }
     ui::InputTextRaw("##ws", &_workspace);
     ImGui::SameLine();
     // Two "Browse..." buttons in one scope: the message supplies the ID, so
@@ -718,8 +724,6 @@ void GuiApp::draw_dataset_source() {
                   FileDialog::Mode::Folder);
     }
     ImGui::PopID();
-    ImGui::SameLine();
-    ui::Text(dmsg::output_folder);
 
     // What is there already: what a run can pick up and what it would write
     // over. The output is often the input folder (images/ + masks/), so the

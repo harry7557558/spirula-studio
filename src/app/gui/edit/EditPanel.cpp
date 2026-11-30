@@ -990,6 +990,13 @@ void EditSession::draw_transform_tab(float full) {
         const float fw = (std::max(full - lw - st.ItemInnerSpacing.x, full * 0.5f) -
                           st.ItemInnerSpacing.x * 2) / 3.0f;
         auto row = [&](const Msg& name, int first, int n, const char* fmt) {
+            // The name in a column of its own, then the fields.
+            const float x0 = ImGui::GetCursorPosX();
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushStyleColor(ImGuiCol_Text, kTextSecondary);
+            ui::Text(name);
+            ImGui::PopStyleColor();
+            ImGui::SameLine(x0 + lw + st.ItemInnerSpacing.x);
             for (int k = 0; k < n; k++) {
                 if (k) ImGui::SameLine(0.0f, st.ItemInnerSpacing.x);
                 ImGui::PushID(first + k);
@@ -999,8 +1006,6 @@ void EditSession::draw_transform_tab(float full) {
                 commit |= ImGui::IsItemDeactivatedAfterEdit();
                 ImGui::PopID();
             }
-            ImGui::SameLine(0.0f, st.ItemInnerSpacing.x);
-            ui::Text(name);
         };
         row(xmsg::field_position, 0, 3, "%.4g");
         row(xmsg::field_rotation, 3, 3, "%.2f");

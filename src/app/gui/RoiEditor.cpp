@@ -2065,16 +2065,14 @@ void RoiEditor::draw_properties() {
     const double unit = std::max(1e-9, shared_size() / std::max(_S.s, 1e-300));
     const float speed = (float)(unit * 0.002);
     const char* fmt = unit > 100 ? "%.2f" : unit > 1 ? "%.3f" : "%.4f";
-    const float lw = px(-90.0f);
     auto edited = [this] {
         if (ImGui::IsItemDeactivatedAfterEdit()) commit();
     };
 
-    ImGui::SetNextItemWidth(lw);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ::gui::form_label(rmsg::lbl_position.get());
     if (ui::DragDoubleNRaw("##pos", raw.origin, 3, speed, 0.0, 0.0, fmt)) touch();
     edited();
-    ImGui::SameLine();
-    ui::Text(rmsg::lbl_position);
     ui::help_on_hover(rmsg::position_help);
 
     // Angles in the shared frame, where +Z is up.
@@ -2086,7 +2084,8 @@ void RoiEditor::draw_properties() {
         deg[k] = e[k] * 180 / kPi;
         if (std::fabs(deg[k]) < 0.05) deg[k] = 0.0;   // not "-0.0"
     }
-    ImGui::SetNextItemWidth(lw);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ::gui::form_label(rmsg::lbl_rotation.get());
     if (ui::DragDoubleNRaw("##rot", deg, 3, 0.5f, 0.0, 0.0, "%.1f")) {
         for (int k = 0; k < 3; k++) e[k] = deg[k] * kPi / 180;
         rotation_of(e, s.R);
@@ -2094,8 +2093,6 @@ void RoiEditor::draw_properties() {
         touch();
     }
     edited();
-    ImGui::SameLine();
-    ui::Text(rmsg::lbl_rotation);
     ui::help_on_hover(rmsg::rotation_help);
 
     // Each pair of sides along the shape's own axes, from the pivot.

@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -34,9 +35,11 @@ namespace gui {
 
 namespace {
 
-constexpr float kFieldWidth = 170.0f;      // unscaled, like every width here
-constexpr float kWideFieldWidth = 260.0f;  // text, paths and colours
 const ImVec4 kModifiedColor(1.0f, 0.72f, 0.25f, 1.0f);
+
+// A field's width once its label has taken the left of the row: the rest of
+// the row, up to the width every form shares.
+float field_w() { return std::min(ImGui::GetContentRegionAvail().x, px(kFormFieldMaxW)); }
 
 std::vector<std::string> split_choices(const char* choices) {
     std::vector<std::string> out;
@@ -133,12 +136,12 @@ bool draw_value(const char*, bool& v, const char*) {
 }
 
 bool draw_value(const char*, int& v, const char*) {
-    ImGui::SetNextItemWidth(px(kFieldWidth));
+    ImGui::SetNextItemWidth(field_w());
     return ui::InputIntRaw("##v", &v);
 }
 
 bool draw_value(const char*, float& v, const char*) {
-    ImGui::SetNextItemWidth(px(kFieldWidth));
+    ImGui::SetNextItemWidth(field_w());
     return ui::InputFloatRaw("##v", &v, "%g");
 }
 
@@ -148,13 +151,13 @@ bool draw_value(const char*, float& v, const char*) {
 bool draw_value(const char* key, std::string& v, const char* choices,
                 bool blank_none = true) {
     if (train_choices_free_form(choices)) {
-        ImGui::SetNextItemWidth(px(kFieldWidth));
+        ImGui::SetNextItemWidth(field_w());
         return ui::InputTextRaw("##v", &v);
     }
     std::vector<std::string> opts = split_choices(choices);
     std::string cur = (blank_none && v.empty()) ? "none" : v;
     bool changed = false;
-    ImGui::SetNextItemWidth(px(kFieldWidth));
+    ImGui::SetNextItemWidth(field_w());
     if (ui::BeginComboRaw("##v", choice_display(key, cur).c_str())) {
         for (const auto& o : opts) {
             bool sel = (o == cur);
@@ -173,7 +176,7 @@ bool draw_value(const char*, std::optional<bool>& v, const char*) {
     // Literal[True, False, None] -> tri-state dropdown.
     const char* cur = !v.has_value() ? "auto" : (*v ? "true" : "false");
     bool changed = false;
-    ImGui::SetNextItemWidth(px(kFieldWidth));
+    ImGui::SetNextItemWidth(field_w());
     if (ui::BeginComboRaw("##v", cur)) {
         if (ui::SelectableRaw("auto",  !v.has_value())) { v = std::nullopt; changed = true; }
         if (ui::SelectableRaw("true",  v.has_value() && *v))  { v = true;  changed = true; }
@@ -218,7 +221,7 @@ bool draw_color3(std::array<float, 3>& v) {
     const ImGuiStyle& st = ImGui::GetStyle();
     const float gap = st.ItemInnerSpacing.x;
     const float slider_w =
-        (px(kWideFieldWidth) - ImGui::GetFrameHeight() - 3 * gap) / 3.0f;
+        (field_w() - ImGui::GetFrameHeight() - 3 * gap) / 3.0f;
     static const char* kChannel[3] = {"R %.3f", "G %.3f", "B %.3f"};
 
     // Grouped so the row's tooltip and its right-click reset still hang off
@@ -243,14 +246,14 @@ bool draw_value(const char* key, std::array<float, N>& v, const char*) {
     if constexpr (N == 3) {
         if (is_color_key(key)) return draw_color3(v);
     }
-    ImGui::SetNextItemWidth(px(kWideFieldWidth));
+    ImGui::SetNextItemWidth(field_w());
     return ImGui::InputScalarN("##v", ImGuiDataType_Float, v.data(), (int)N,
                                nullptr, nullptr, "%g");
 }
 
 template <size_t N>
 bool draw_value(const char*, std::array<int, N>& v, const char*) {
-    ImGui::SetNextItemWidth(px(kWideFieldWidth));
+    ImGui::SetNextItemWidth(field_w());
     return ImGui::InputScalarN("##v", ImGuiDataType_S32, v.data(), (int)N);
 }
 
@@ -284,7 +287,7 @@ bool draw_path(const char* key, std::string& v, const TrainPathSpec& spec,
     const float button_w = ImGui::CalcTextSize("...").x + 2 * style.FramePadding.x;
     // Grouped so the row's tooltip and right-click reset cover the button too.
     ImGui::BeginGroup();
-    ImGui::SetNextItemWidth(px(kWideFieldWidth) - gap - button_w);
+    ImGui::SetNextItemWidth(field_w() - gap - button_w);
     const bool changed = ui::InputTextRaw("##v", &v);
     ImGui::SameLine(0.0f, gap);
     if (ui::ButtonRaw("...##pick")) {
@@ -337,18 +340,31 @@ bool field_row(const char* cli_key, const Msg& name, const Msg& help,
     bool modified = !(v == def);
     ImGui::PushID(cli_key);
     PathRow row{name, data, pick};
-    bool changed = draw_value_of(cli_key, v, base, choices, row);
-    bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort |
-                                        ImGuiHoveredFlags_AllowWhenDisabled);
-    ImGui::OpenPopupOnItemClick("ctx", ImGuiPopupFlags_MouseButtonRight);
-    ImGui::SameLine();
     // What the row is called is translated; what it IS on the command line is
     // `--<cli_key>`, one hover away and still what the search box matches.
-    if (modified) ui::TextColoredRaw(kModifiedColor, std::string(name.get()) + " *");
-    else          ui::TextRaw(name.get());
-    hovered |= ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort |
+    const std::string shown = std::string(name.get()) + (modified ? " *" : "");
+    const auto item_hovered = [] {
+        return ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort |
                                     ImGuiHoveredFlags_AllowWhenDisabled);
-    ImGui::OpenPopupOnItemClick("ctx", ImGuiPopupFlags_MouseButtonRight);
+    };
+    bool changed = false, hovered = false;
+    if constexpr (std::is_same_v<T, bool>) {
+        // A switch keeps its words to its right.
+        changed = draw_value_of(cli_key, v, base, choices, row);
+        hovered = item_hovered();
+        ImGui::OpenPopupOnItemClick("ctx", ImGuiPopupFlags_MouseButtonRight);
+        ImGui::SameLine();
+        if (modified) ui::TextColoredRaw(kModifiedColor, shown);
+        else          ui::TextRaw(shown);
+        hovered |= item_hovered();
+        ImGui::OpenPopupOnItemClick("ctx", ImGuiPopupFlags_MouseButtonRight);
+    } else {
+        hovered = form_label(shown.c_str(), modified ? &kModifiedColor : nullptr);
+        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("ctx");
+        changed = draw_value_of(cli_key, v, base, choices, row);
+        hovered |= item_hovered();
+        ImGui::OpenPopupOnItemClick("ctx", ImGuiPopupFlags_MouseButtonRight);
+    }
 
     if (hovered && ImGui::BeginTooltip()) {
         ImGui::PushTextWrapPos(px(kTooltipWrapW));

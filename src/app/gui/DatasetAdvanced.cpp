@@ -757,7 +757,13 @@ void GuiApp::draw_colmap_options() {
         ui::help_on_hover(dmsg::colmap_merge_models_help);
         ui::Checkbox(dmsg::colmap_final_ba, &_colmap_job.final_bundle_adjust);
         ui::help_on_hover(dmsg::colmap_final_ba_help);
-        ImGui::SetNextItemWidth(px(-160.0f));
+        form_label(dmsg::colmap_vocab_tree.get());
+        {
+            const ImGuiStyle& st = ImGui::GetStyle();
+            const float browse = ImGui::CalcTextSize(dmsg::browse.get()).x + 2.0f * st.FramePadding.x;
+            ImGui::SetNextItemWidth(
+                std::max(1.0f, ImGui::GetContentRegionAvail().x - browse - st.ItemSpacing.x));
+        }
         ui::InputTextWithHintRaw("##vocab", dmsg::colmap_vocab_tree_hint,
                                  &_colmap_job.vocab_tree_path);
         ImGui::SameLine();
@@ -767,8 +773,6 @@ void GuiApp::draw_colmap_options() {
                       FileDialog::Mode::File, {".bin"});
         }
         ImGui::PopID();
-        ImGui::SameLine();
-        ui::Text(dmsg::colmap_vocab_tree);
 
         draw_color_space_options(/*with_point_color=*/false);
         ImGui::Spacing();

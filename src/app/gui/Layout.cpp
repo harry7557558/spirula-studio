@@ -187,6 +187,53 @@ void shadow_floating_windows() {
     }
 }
 
+bool form_label(const char* text, const ImVec4* colour) {
+    ImGuiContext& g = *GImGui;
+    ImGuiWindow* w = g.CurrentWindow;
+    const ImGuiStyle& st = g.Style;
+    const char* end = ImGui::FindRenderedTextEnd(text);
+    const ImVec2 ts = ImGui::CalcTextSize(text, end);
+    const ImU32 col = ImGui::GetColorU32(colour ? *colour : kTextSecondary);
+    const float want = (g.NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth)
+                           ? g.NextItemData.Width
+                           : w->DC.ItemWidth;
+    // Inline, the width the caller asked for; in a form, every field ends at
+    // the same right edge, up to a width past which a field only gets emptier.
+    auto fit = [&](float room) {
+        return std::max(1.0f, want > 0.0f ? std::min(want, room) : room + want);
+    };
+    auto fill = [&](float room) {
+        return std::max(1.0f, want > 0.0f ? std::min(room, px(kFormFieldMaxW)) : room + want);
+    };
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float avail = ImGui::GetContentRegionAvail().x;
+    ImDrawList* dl = w->DrawList;
+    ImVec2 lo = p, hi(p.x + ts.x, p.y + ImGui::GetFrameHeight());
+
+    if (w->DC.IsSameLine || ImGui::GetCurrentTable()) {
+        dl->AddText(ImVec2(p.x, p.y + st.FramePadding.y), col, text, end);
+        const float x = ts.x > 0.0f ? ts.x + st.ItemInnerSpacing.x : 0.0f;
+        ImGui::SetCursorScreenPos(ImVec2(p.x + x, p.y));
+        ImGui::SetNextItemWidth(fit(avail - x));
+    } else {
+        const float column = std::clamp(avail * 0.42f, px(96.0f), px(210.0f));
+        if (ts.x <= column - st.ItemInnerSpacing.x) {
+            dl->AddText(ImVec2(p.x, p.y + st.FramePadding.y), col, text, end);
+            ImGui::SetCursorScreenPos(ImVec2(p.x + column, p.y));
+            ImGui::SetNextItemWidth(fill(avail - column));
+        } else {
+            ImFont* font = ImGui::GetFont();
+            const float fs = ImGui::GetFontSize();
+            const ImVec2 wrapped = font->CalcTextSizeA(fs, FLT_MAX, avail, text, end);
+            dl->AddText(font, fs, p, col, text, end, avail);
+            hi = ImVec2(p.x + wrapped.x, p.y + wrapped.y);
+            ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + wrapped.y + px(kSpaceXs)));
+            ImGui::SetNextItemWidth(fill(avail));
+        }
+    }
+    return ImGui::IsMouseHoveringRect(lo, hi) && ImGui::IsWindowHovered();
+}
+
 // ---------------------------------------------------------------------------
 // Splitters
 // ---------------------------------------------------------------------------
