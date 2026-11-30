@@ -1446,6 +1446,7 @@ private:
     float _edit_panel_w = kEditPanelW;
     bool _show_settings = true;
     bool _layout_dirty = false;      // a splitter moved -> persist once idle
+    float _train_footer_h = 0.0f;    // the Train screen's run card, as tall as last frame
     // The New Dataset screen's run/status band, measured last frame: the form
     // above it is sized against this, and how tall it is depends on what the
     // run is saying.

@@ -135,9 +135,20 @@ void GuiApp::draw_train() {
         const float w = std::clamp(_panel_w * ui_scale(), px(220.0f),
                                    std::max(px(220.0f),
                                             ImGui::GetContentRegionAvail().x * 0.45f));
-        ImGui::BeginChild("##settings", ImVec2(w, 0), ImGuiChildFlags_Borders);
+        // The options scroll; the run's controls stay pinned under them.
+        ImGui::BeginGroup();
+        const float gap = ImGui::GetStyle().ItemSpacing.y;
+        const float list_h = std::max(px(120.0f), body_avail - _train_footer_h - gap);
+        ImGui::BeginChild("##settings", ImVec2(w, list_h), ImGuiChildFlags_NavFlattened);
         draw_train_settings();
         ImGui::EndChild();
+        ui::BeginCard("##trainrun", w);
+        ui::CardTitle(msg::section_training);
+        draw_train_controls();
+        draw_metrics();
+        ui::EndCard();
+        _train_footer_h = ImGui::GetItemRectSize().y;
+        ImGui::EndGroup();
         float dragged = w;
         if (splitter_v("##panelsplit", &dragged, px(220.0f),
                        ImGui::GetWindowWidth() * 0.7f, body_avail)) {
@@ -223,7 +234,19 @@ void GuiApp::draw_train_settings() {
                 ph == TrainRunner::Phase::Evaluating;
 
     // ---- dataset ----
-    ui::SeparatorText(msg::section_dataset);
+    ui::BeginCard("##ds");
+    ui::CardTitle(msg::section_dataset);
+    ImGui::SameLine();
+    {
+        ImGui::BeginDisabled(busy && ph != TrainRunner::Phase::Loading);
+        const float bw = ui::IconTextButtonWidth(msg::change_dataset);
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - bw));
+        if (ui::IconTextButton(msg::change_dataset, Icon::Folder, ui::Tone::Ghost)) {
+            open_pick(PickAction::OpenDataset, msg::menu_open_dataset.get(),
+                      FileDialog::Mode::Folder);
+        }
+        ImGui::EndDisabled();
+    }
     switch (ph) {
         case TrainRunner::Phase::Loading:
             ui::TextColored(kDim, msg::parsing_dataset);
@@ -239,7 +262,7 @@ void GuiApp::draw_train_settings() {
                     ph == TrainRunner::Phase::Training ||
                     ph == TrainRunner::Phase::Evaluating ||
                     ph == TrainRunner::Phase::Done) {
-                    ui::Text(msg::dataset_summary,
+                    ui::Chip(msg::dataset_summary,
                              {(long long)s->ds.num_cameras,
                               (long long)s->post.n_post,
                               format_count((double)s->ds.points.num())});
@@ -249,70 +272,65 @@ void GuiApp::draw_train_settings() {
             }
             break;
     }
-    ImGui::BeginDisabled(busy && ph != TrainRunner::Phase::Loading);
-    if (ui::Button(msg::change_dataset)) {
-        open_pick(PickAction::OpenDataset, msg::menu_open_dataset.get(),
-                  FileDialog::Mode::Folder);
-    }
-    ImGui::EndDisabled();
-
     draw_engine_device_picker(busy);
+    ui::EndCard();
 
     // ---- preset + options ----
     // A batch owns the config while it runs (each row has its own preset), so
     // show what the row is training instead of the editor.
     if (_batch_active) {
+        ui::BeginCard("##batch");
         draw_batch_progress();
-    } else {
-        // Snapshot: any change to a dataset-parsing option below triggers an
-        // automatic reload (deferred until the edited widget loses focus).
-        TrainConfig parse_before = _cfg;
-        ImGui::BeginDisabled(busy);
-        ui::SeparatorText(msg::section_preset);
-        // A preset reloads the dataset itself; against the old snapshot the
-        // preset's own values would look like an edit and load it again.
-        if (draw_preset_picker()) parse_before = _cfg;
-
-        ui::SeparatorText(msg::section_basic_options);
-        draw_basic_options();
-
-        // Without a dense cloud the only choice is the dataset's own points,
-        // so the section stays out of the way; Advanced still has the flag.
-        if (dense_cloud_present() ||
-            (!_cfg.seed_pointcloud.empty() && _cfg.seed_pointcloud != spirula::dense::kSparseSeed))
-            draw_seed_cloud(ph);
-        draw_roi_row(px(170.0f));
-
-        ImGui::Spacing();
-        if (ui::CollapsingHeader(msg::section_all_options))
-            draw_config_editor(_cfg, _defaults, _cfg_ui);
-        if (!_cfg_ui.pick.field.empty()) {
-            const PathPick p = std::exchange(_cfg_ui.pick, {});
-            _pick_field = p.field;
-            open_pick(PickAction::ConfigPath, p.title,
-                      p.folder ? FileDialog::Mode::Folder : FileDialog::Mode::File,
-                      p.extensions, p.start_dir);
-        }
-        ImGui::EndDisabled();
-
-        // Macro options (quality, floater_suppression, ...) fill in their flags
-        // except hand-edited ones, so the panels show what the run will use.
-        // None is a dataset-parsing field, so the snapshot below stays valid.
-        TrainConfig macro_base;   // not _defaults: a saved preset bakes in macros
-        train_apply_preset(macro_base, _preset);
-        train_resolve_macros(_cfg, _cfg_ui.touched, nullptr, &macro_base);
-
-        if (_cfg.save_full_checkpoint != parse_before.save_full_checkpoint) {
-            _keep_full_ckpt = _cfg.save_full_checkpoint;
-            save_settings();
-        }
-        if (!parse_settings_equal(parse_before, _cfg)) _parse_dirty = true;
+        ui::EndCard();
+        return;
     }
+    // Snapshot: any change to a dataset-parsing option below triggers an
+    // automatic reload (deferred until the edited widget loses focus).
+    TrainConfig parse_before = _cfg;
+    ImGui::BeginDisabled(busy);
+    ui::BeginCard("##preset");
+    ui::CardTitle(msg::section_preset);
+    // A preset reloads the dataset itself; against the old snapshot the
+    // preset's own values would look like an edit and load it again.
+    if (draw_preset_picker()) parse_before = _cfg;
+    ui::EndCard();
 
-    // ---- controls + metrics ----
-    ui::SeparatorText(msg::section_training);
-    draw_train_controls();
-    draw_metrics();
+    ui::BeginCard("##basic");
+    ui::CardTitle(msg::section_basic_options);
+    draw_basic_options();
+    // Without a dense cloud the only choice is the dataset's own points,
+    // so the section stays out of the way; Advanced still has the flag.
+    if (dense_cloud_present() ||
+        (!_cfg.seed_pointcloud.empty() && _cfg.seed_pointcloud != spirula::dense::kSparseSeed))
+        draw_seed_cloud(ph);
+    draw_roi_row(px(170.0f));
+    ui::EndCard();
+
+    ui::BeginCard("##alloptions");
+    if (ui::CollapsingHeader(msg::section_all_options))
+        draw_config_editor(_cfg, _defaults, _cfg_ui);
+    ui::EndCard();
+    if (!_cfg_ui.pick.field.empty()) {
+        const PathPick p = std::exchange(_cfg_ui.pick, {});
+        _pick_field = p.field;
+        open_pick(PickAction::ConfigPath, p.title,
+                  p.folder ? FileDialog::Mode::Folder : FileDialog::Mode::File,
+                  p.extensions, p.start_dir);
+    }
+    ImGui::EndDisabled();
+
+    // Macro options (quality, floater_suppression, ...) fill in their flags
+    // except hand-edited ones, so the panels show what the run will use.
+    // None is a dataset-parsing field, so the snapshot below stays valid.
+    TrainConfig macro_base;   // not _defaults: a saved preset bakes in macros
+    train_apply_preset(macro_base, _preset);
+    train_resolve_macros(_cfg, _cfg_ui.touched, nullptr, &macro_base);
+
+    if (_cfg.save_full_checkpoint != parse_before.save_full_checkpoint) {
+        _keep_full_ckpt = _cfg.save_full_checkpoint;
+        save_settings();
+    }
+    if (!parse_settings_equal(parse_before, _cfg)) _parse_dirty = true;
 }
 
 // Every edit here records itself in _cfg_ui.touched, the same way the
@@ -698,9 +716,9 @@ void GuiApp::draw_train_controls() {
                               ph == TrainRunner::Phase::Done ||
                               ph == TrainRunner::Phase::TrainError);
             ImGui::BeginDisabled(!can_start);
-            if (ui::Button(ph == TrainRunner::Phase::Done ? msg::train_again
-                                                          : msg::start_training,
-                           ImVec2(-px(8.0f), px(36.0f))))
+            if (ui::IconTextButton(ph == TrainRunner::Phase::Done ? msg::train_again
+                                                                  : msg::start_training,
+                                   Icon::Play, ui::Tone::Primary, ImVec2(-1.0f, px(38.0f))))
                 start_training();
             ImGui::EndDisabled();
             // What a finished run is for: a picture of it, a cleaned copy, or a
@@ -765,8 +783,10 @@ void GuiApp::draw_train_controls() {
             // next, which is not what anybody pressing it means.
             float half = _batch_active
                              ? -px(8.0f)
-                             : (ImGui::GetContentRegionAvail().x - px(12.0f)) * 0.5f;
-            if (ui::Button(paused ? msg::resume : msg::pause, ImVec2(half, px(32.0f))))
+                             : (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+            if (ui::IconTextButton(paused ? msg::resume : msg::pause,
+                                   paused ? Icon::Play : Icon::Pause, ui::Tone::Normal,
+                                   ImVec2(half, px(34.0f))))
                 _runner.set_paused(!paused);
             if (_batch_active) break;
             ImGui::SameLine();
@@ -775,8 +795,8 @@ void GuiApp::draw_train_controls() {
             ImGui::BeginDisabled(stopping);
             // Asks first: whether the run's last minutes reach the disk is
             // the one thing about stopping that cannot be undone afterwards.
-            if (ui::Button(stopping ? msg::stopping : msg::stop,
-                           ImVec2(half, px(32.0f)))) {
+            if (ui::IconTextButton(stopping ? msg::stopping : msg::stop, Icon::Stop,
+                                   ui::Tone::Normal, ImVec2(half, px(34.0f)))) {
                 _pending = Pending::StopHere;
                 _open_confirm = true;
             }
@@ -792,7 +812,7 @@ void GuiApp::draw_metrics() {
     _runner.get_metrics(pts);
     if (pts.empty()) return;
 
-    ui::SeparatorText(msg::section_metrics);
+    ImGui::Spacing();
     int stride = std::max<size_t>(1, pts.size() / 240);
     static std::vector<float> steps, values;
     steps.clear();
