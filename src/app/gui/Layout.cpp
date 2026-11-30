@@ -55,7 +55,7 @@ void apply_style(float scale) {
     const ImVec4 clear(0, 0, 0, 0);
     c[ImGuiCol_Text]                  = kText;
     c[ImGuiCol_TextDisabled]          = kTextHint;
-    c[ImGuiCol_WindowBg]              = kPanelBg;
+    c[ImGuiCol_WindowBg]              = kCardBg;    // tool windows float a step above the screen
     c[ImGuiCol_ChildBg]               = clear;
     c[ImGuiCol_PopupBg]               = kCardBg;
     c[ImGuiCol_Border]                = kLine;
@@ -63,8 +63,8 @@ void apply_style(float scale) {
     c[ImGuiCol_FrameBg]               = kFieldBg;
     c[ImGuiCol_FrameBgHovered]        = kRaisedBg;
     c[ImGuiCol_FrameBgActive]         = kLineStrong;
-    c[ImGuiCol_TitleBg]               = kFrameBg;
-    c[ImGuiCol_TitleBgActive]         = kCardBg;
+    c[ImGuiCol_TitleBg]               = kCardBg;
+    c[ImGuiCol_TitleBgActive]         = kFieldBg;
     c[ImGuiCol_TitleBgCollapsed]      = kFrameBg;
     c[ImGuiCol_MenuBarBg]             = kFrameBg;
     c[ImGuiCol_ScrollbarBg]           = clear;
