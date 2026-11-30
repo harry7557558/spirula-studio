@@ -25,6 +25,10 @@ constexpr int64_t kSmallTensorElems = 65536;
 // enough that a 1.6 GiB model is seven allocations rather than 1465.
 constexpr uint64_t kWeightChunkBytes = 256ull << 20;
 
+// Amortize thread creation over contiguous ranges of weights.
+constexpr int64_t kDequantBlocksPerChunk = 8192;
+constexpr int64_t kConvertElemsPerChunk = 65536;
+
 bool force_f32(const std::string& name) {
     // The RoPE tables are read as raw f32 by misc.slang::rope_apply.
     return name.find("freqs_cis") != std::string::npos;
@@ -64,56 +68,56 @@ uint64_t file_bytes_for(FileDType t, int64_t n, int64_t row_len) {
 // ---------------------------------------------------------------------------
 // ggml block dequantization
 //
-// These are the exact layouts ggml writes; the nibble ordering of q4 in
-// particular is not the obvious one (low nibbles hold elements 0..15 and high
-// nibbles elements 16..31 of the same block), and getting it wrong produces a
-// model that loads, runs, and returns noise.
+// In each q4 block, low nibbles hold elements 0..15, high nibbles 16..31.
 // ---------------------------------------------------------------------------
 
 void dequant_q4_0(const uint8_t* src, float* dst, int64_t n) {
-    const int64_t nb = n / 32;
-    for (int64_t b = 0; b < nb; ++b) {
-        const uint8_t* p = src + b * 18;
-        uint16_t dh;
-        std::memcpy(&dh, p, 2);
-        const float d = half_to_float(dh);
-        const uint8_t* qs = p + 2;
-        float* out = dst + b * 32;
-        for (int j = 0; j < 16; ++j) {
-            out[j] = ((int)(qs[j] & 0x0F) - 8) * d;
-            out[j + 16] = ((int)(qs[j] >> 4) - 8) * d;
+    nn::parallel_for(n / 32, [=](int64_t lo, int64_t hi) {
+        for (int64_t b = lo; b < hi; ++b) {
+            const uint8_t* p = src + b * 18;
+            uint16_t dh;
+            std::memcpy(&dh, p, 2);
+            const float d = half_to_float(dh);
+            const uint8_t* qs = p + 2;
+            float* out = dst + b * 32;
+            for (int j = 0; j < 16; ++j) {
+                out[j] = ((int)(qs[j] & 0x0F) - 8) * d;
+                out[j + 16] = ((int)(qs[j] >> 4) - 8) * d;
+            }
         }
-    }
+    }, kDequantBlocksPerChunk);
 }
 
 void dequant_q4_1(const uint8_t* src, float* dst, int64_t n) {
-    const int64_t nb = n / 32;
-    for (int64_t b = 0; b < nb; ++b) {
-        const uint8_t* p = src + b * 20;
-        uint16_t dh, mh;
-        std::memcpy(&dh, p, 2);
-        std::memcpy(&mh, p + 2, 2);
-        const float d = half_to_float(dh), m = half_to_float(mh);
-        const uint8_t* qs = p + 4;
-        float* out = dst + b * 32;
-        for (int j = 0; j < 16; ++j) {
-            out[j] = (float)(qs[j] & 0x0F) * d + m;
-            out[j + 16] = (float)(qs[j] >> 4) * d + m;
+    nn::parallel_for(n / 32, [=](int64_t lo, int64_t hi) {
+        for (int64_t b = lo; b < hi; ++b) {
+            const uint8_t* p = src + b * 20;
+            uint16_t dh, mh;
+            std::memcpy(&dh, p, 2);
+            std::memcpy(&mh, p + 2, 2);
+            const float d = half_to_float(dh), m = half_to_float(mh);
+            const uint8_t* qs = p + 4;
+            float* out = dst + b * 32;
+            for (int j = 0; j < 16; ++j) {
+                out[j] = (float)(qs[j] & 0x0F) * d + m;
+                out[j + 16] = (float)(qs[j] >> 4) * d + m;
+            }
         }
-    }
+    }, kDequantBlocksPerChunk);
 }
 
 void dequant_q8_0(const uint8_t* src, float* dst, int64_t n) {
-    const int64_t nb = n / 32;
-    for (int64_t b = 0; b < nb; ++b) {
-        const uint8_t* p = src + b * 34;
-        uint16_t dh;
-        std::memcpy(&dh, p, 2);
-        const float d = half_to_float(dh);
-        const int8_t* qs = reinterpret_cast<const int8_t*>(p + 2);
-        float* out = dst + b * 32;
-        for (int j = 0; j < 32; ++j) out[j] = (float)qs[j] * d;
-    }
+    nn::parallel_for(n / 32, [=](int64_t lo, int64_t hi) {
+        for (int64_t b = lo; b < hi; ++b) {
+            const uint8_t* p = src + b * 34;
+            uint16_t dh;
+            std::memcpy(&dh, p, 2);
+            const float d = half_to_float(dh);
+            const int8_t* qs = reinterpret_cast<const int8_t*>(p + 2);
+            float* out = dst + b * 32;
+            for (int j = 0; j < 32; ++j) out[j] = (float)qs[j] * d;
+        }
+    }, kDequantBlocksPerChunk);
 }
 
 }  // namespace
@@ -342,11 +346,13 @@ void WeightStore::load(const std::string& path) {
                     std::memcpy(f32.data(), raw.data(), (size_t)n * 4);
                     break;
                 case FileDType::F16:
-                    for (int64_t i = 0; i < n; ++i) {
-                        uint16_t h;
-                        std::memcpy(&h, raw.data() + i * 2, 2);
-                        f32[(size_t)i] = half_to_float(h);
-                    }
+                    nn::parallel_for(n, [&](int64_t lo, int64_t hi) {
+                        for (int64_t i = lo; i < hi; ++i) {
+                            uint16_t h;
+                            std::memcpy(&h, raw.data() + i * 2, 2);
+                            f32[(size_t)i] = half_to_float(h);
+                        }
+                    }, kConvertElemsPerChunk);
                     break;
                 case FileDType::Q4_0: dequant_q4_0(raw.data(), f32.data(), n); break;
                 case FileDType::Q4_1: dequant_q4_1(raw.data(), f32.data(), n); break;
@@ -356,7 +362,10 @@ void WeightStore::load(const std::string& path) {
                 vk::Stream::get().upload(dst, f32.data(), (uint64_t)n * 4);
             } else {
                 f16.resize((size_t)n);
-                for (int64_t i = 0; i < n; ++i) f16[(size_t)i] = float_to_half(f32[(size_t)i]);
+                nn::parallel_for(n, [&](int64_t lo, int64_t hi) {
+                    for (int64_t i = lo; i < hi; ++i)
+                        f16[(size_t)i] = float_to_half(f32[(size_t)i]);
+                }, kConvertElemsPerChunk);
                 vk::Stream::get().upload(dst, f16.data(), (uint64_t)n * 2);
             }
         }

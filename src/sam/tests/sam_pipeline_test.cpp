@@ -3,17 +3,21 @@
 
 #include "nn/core/Half.h"
 #include "nn/core/Log.h"
+#include "nn/core/Parallel.h"
 #include "nn/Device.h"
 #include "nn/vk/Stream.h"
 #include "sam/Masking.h"
 #include "sam/Sam.h"
+#include "sam/model/Weights.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <fstream>
+#include <iterator>
 #include <random>
 #include <string>
 #include <vector>
@@ -155,32 +159,34 @@ public:
         for (int32_t f : flags) wr32(f);
     }
 
-    // Tensor record. `shape` is PyTorch order; the file stores ggml's ne[],
-    // which is the reverse -- exactly what convert_sam3_to_ggml.py writes, and
-    // what WeightStore::load un-reverses.
     void tensor(const std::string& name, std::vector<int32_t> shape) {
-        wr32((int32_t)shape.size());
-        wr32((int32_t)name.size());
-        wr32(cfg.sam2 ? 0 : 1);
-        for (size_t i = shape.size(); i-- > 0;) wr32(shape[i]);
-        out.write(name.data(), (std::streamsize)name.size());
-        // 32-byte alignment before the payload.
-        const size_t pos = (size_t)out.tellp();
-        const size_t pad = (32 - pos % 32) % 32;
-        static const char zeros[32] = {};
-        if (pad) out.write(zeros, (std::streamsize)pad);
-
         int64_t n = 1;
         for (int32_t d : shape) n *= d;
         if (cfg.sam2) {
             buf.resize((size_t)n);
             for (float& v : buf) v = dist(rng);
-            out.write((const char*)buf.data(), (std::streamsize)(n * sizeof(float)));
+            tensor(name, shape, sam::FileDType::F32, buf.data(), buf.size() * sizeof(float));
         } else {
             half_buf.resize((size_t)n);
             for (uint16_t& v : half_buf) v = nn::float_to_half(dist(rng));
-            out.write((const char*)half_buf.data(), (std::streamsize)(n * sizeof(uint16_t)));
+            tensor(name, shape, sam::FileDType::F16, half_buf.data(),
+                   half_buf.size() * sizeof(uint16_t));
         }
+    }
+
+    // The file stores the shape in ggml's fastest-dimension-first order.
+    void tensor(const std::string& name, const std::vector<int32_t>& shape,
+                sam::FileDType dtype, const void* data, size_t bytes) {
+        wr32((int32_t)shape.size());
+        wr32((int32_t)name.size());
+        wr32((int32_t)dtype);
+        for (size_t i = shape.size(); i-- > 0;) wr32(shape[i]);
+        out.write(name.data(), (std::streamsize)name.size());
+        const size_t pos = (size_t)out.tellp();
+        const size_t pad = (32 - pos % 32) % 32;
+        static const char zeros[32] = {};
+        if (pad) out.write(zeros, (std::streamsize)pad);
+        out.write(static_cast<const char*>(data), (std::streamsize)bytes);
         ++count;
     }
 
@@ -678,6 +684,108 @@ bool write_model(const std::string& path, const Config& c) {
     return true;
 }
 
+void test_checkpoint_weight_conversion() {
+    constexpr int kRows = 16387;
+    constexpr int kCols = 32;
+    constexpr int kFormats = 5;
+    constexpr float values[] = {-2.0f, -0.5f, 1.0f, 3.5f};
+    constexpr uint16_t halves[] = {0xc000, 0xb800, 0x3c00, 0x4300};
+    constexpr uint8_t q4[] = {4, 7, 10, 15};
+    constexpr uint8_t q8[] = {252, 255, 2, 7};
+
+    std::vector<float> f32;
+    std::vector<uint16_t> f16;
+    std::vector<uint8_t> q4_0, q4_1, q8_0;
+    for (int row = 0; row < kRows + kFormats - 1; ++row) {
+        const int lo = (row + row / 4) % 4;
+        const int hi = (lo + 1) % 4;
+        const uint8_t packed = q4[lo] | (q4[hi] << 4);
+        q4_0.insert(q4_0.end(), {0x00, 0x38});             // scale 0.5
+        q4_1.insert(q4_1.end(), {0x00, 0x38, 0x00, 0xc4}); // scale 0.5, minimum -4
+        q8_0.insert(q8_0.end(), {0x00, 0x38});
+        q4_0.insert(q4_0.end(), 16, packed);
+        q4_1.insert(q4_1.end(), 16, packed);
+        for (int i : {lo, hi}) {
+            q8_0.insert(q8_0.end(), 16, q8[i]);
+            f32.insert(f32.end(), 16, values[i]);
+            f16.insert(f16.end(), 16, halves[i]);
+        }
+    }
+
+    using sam::FileDType;
+    const struct {
+        const char* name;
+        FileDType dtype;
+        const void* data;
+        size_t row_bytes;
+    } formats[kFormats] = {
+        {"f32", FileDType::F32, f32.data(), kCols * sizeof(float)},
+        {"f16", FileDType::F16, f16.data(), kCols * sizeof(uint16_t)},
+        {"q4_0", FileDType::Q4_0, q4_0.data(), 18},
+        {"q4_1", FileDType::Q4_1, q4_1.data(), 20},
+        {"q8_0", FileDType::Q8_0, q8_0.data(), 34},
+    };
+    const struct {
+        const char* suffix;
+        nn::DType dtype;
+        const void* expected;
+    } layouts[] = {
+        {".freqs_cis", nn::DType::F32, f32.data()},
+        {".weight", nn::DType::F16, f16.data()},
+    };
+    const std::string path = "synthetic_sam3_weight_conversion.ggml";
+    {
+        ModelWriter w(path, Config{});
+        w.writeHeader((int)(std::size(formats) * std::size(layouts)));
+        for (const auto& layout : layouts) {
+            for (size_t i = 0; i < std::size(formats); ++i) {
+                const auto& format = formats[i];
+                // Adjacent tensors use different rows to expose stale scratch data.
+                const auto* data = static_cast<const uint8_t*>(format.data) + i * format.row_bytes;
+                w.tensor(std::string(format.name) + layout.suffix, {kRows, kCols},
+                         format.dtype, data, kRows * format.row_bytes);
+            }
+        }
+        w.writeTokenizer();
+        check(w.ok(), "write checkpoint with mixed weight formats");
+    }
+
+    const unsigned saved_cap = nn::configured_parallel_threads();
+    try {
+        for (unsigned cap : {1u, 0u}) {
+            nn::set_parallel_threads(cap);
+            nn::vk::VramPool::get().releaseSlot(nn::vk::PoolSlot::Weights);
+            sam::WeightStore weights;
+            weights.load(path);
+            for (const auto& layout : layouts) {
+                const size_t row_bytes = kCols * nn::dtype_size(layout.dtype);
+                std::vector<uint8_t> bytes(kRows * row_bytes);
+                for (size_t i = 0; i < std::size(formats); ++i) {
+                    const auto& format = formats[i];
+                    const auto tensor = weights.get(std::string(format.name) + layout.suffix);
+                    const bool layout_ok = tensor.valid() && tensor.dtype == layout.dtype &&
+                                           tensor.ndim == 2 && tensor.rows() == kRows &&
+                                           tensor.cols() == kCols;
+                    if (layout_ok)
+                        nn::vk::Stream::get().download(bytes.data(), tensor.ptr, bytes.size());
+                    const auto* expected = static_cast<const uint8_t*>(layout.expected) + i * row_bytes;
+                    const std::string label = std::string(format.name) + " -> " +
+                        nn::dtype_name(layout.dtype) + " weight bits (thread cap " +
+                        (cap ? "1" : "auto") + ")";
+                    check(layout_ok && std::memcmp(bytes.data(), expected, bytes.size()) == 0,
+                          label.c_str());
+                }
+            }
+        }
+    } catch (const std::exception& e) {
+        std::printf("       %s\n", e.what());
+        check(false, "load and read back mixed weight formats");
+    }
+    nn::set_parallel_threads(saved_cap);
+    nn::vk::VramPool::get().releaseSlot(nn::vk::PoolSlot::Weights);
+    std::remove(path.c_str());
+}
+
 // ---------------------------------------------------------------------------
 
 nn::Image make_image(int w, int h) {
@@ -736,6 +844,9 @@ bool load_with_weight_chunks(sam::Session& session, const sam::ModelParams& para
 
 int main() {
     nn::set_log_level(2);
+    std::printf("Checkpoint weight conversion\n");
+    test_checkpoint_weight_conversion();
+
     const Config cfg;
     const std::string path = "synthetic_sam3.ggml";
 
