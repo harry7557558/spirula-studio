@@ -75,8 +75,9 @@ inline ImVec4 kAccentHovered(0.486f, 0.427f, 0.957f, 1.0f);
 inline ImVec4 kAccentActive(0.353f, 0.290f, 0.839f, 1.0f);
 inline ImVec4 kAccentText(0.682f, 0.643f, 1.0f, 1.0f);
 inline ImVec4 kAccentSoft(0.486f, 0.427f, 0.957f, 0.16f);
-// The cool arc of the banner artwork, violet to green, for progress fills.
-inline constexpr ImVec4 kSpectrum[4] = {
+// The progress fill's four stops, from Appearance::fill; by default the cool
+// arc of the banner artwork, violet to green.
+inline ImVec4 kSpectrum[4] = {
     {0.545f, 0.361f, 0.965f, 1.0f}, {0.231f, 0.616f, 1.0f, 1.0f},
     {0.133f, 0.827f, 0.773f, 1.0f}, {0.420f, 0.910f, 0.627f, 1.0f}};
 
@@ -95,6 +96,7 @@ struct Appearance {
     enum class Theme { Abyss, Graphite, Pearl };
     Theme theme = Theme::Abyss;
     int accent = 0;          // into kAccents
+    int fill = 0;            // the progress fill, as for fill_stops()
     bool compact = true;     // the earlier interface's padding, gaps and text
     float text = 1.0f;       // the text's share of the interface size
 };
@@ -110,17 +112,20 @@ void theme_preview(Appearance::Theme t, ImVec4 out[4]);
 // The accent choices; the first is the default.
 inline constexpr int kAccentCount = 6;
 extern const ImVec4 kAccents[kAccentCount];
+// The progress fills: the spectrum, the accent's own, and three more.
+inline constexpr int kFillCount = 5;
+void fill_stops(int fill, ImVec4 out[4]);
 
 // `c` at `alpha` times its own opacity.
 inline ImVec4 fade(ImVec4 c, float alpha) { return ImVec4(c.x, c.y, c.z, c.w * alpha); }
 
-// The spectrum at `t` in [0, 1], its stops evenly spaced.
-inline ImVec4 spectrum_at(float t) {
+// The fill `stops` at `t` in [0, 1], its four stops evenly spaced.
+inline ImVec4 spectrum_at(float t, const ImVec4* stops = kSpectrum) {
     t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
     const float f = t * 3.0f;
     const int i = f >= 3.0f ? 2 : (int)f;
     const float u = f - (float)i;
-    const ImVec4 a = kSpectrum[i], b = kSpectrum[i + 1];
+    const ImVec4 a = stops[i], b = stops[i + 1];
     return ImVec4(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, a.z + (b.z - a.z) * u, 1.0f);
 }
 

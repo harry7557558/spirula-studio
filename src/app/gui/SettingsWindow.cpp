@@ -94,6 +94,10 @@ const i18n::Msg* const kAccentNames[kAccentCount] = {
     &msg::accent_green,  &msg::accent_amber, &msg::accent_rose,
 };
 
+const i18n::Msg* const kFillNames[kFillCount] = {
+    &msg::fill_spectrum, &msg::fill_accent, &msg::fill_ocean, &msg::fill_sunset, &msg::fill_forest,
+};
+
 }  // namespace
 
 void GuiApp::draw_settings_window() {
@@ -213,6 +217,36 @@ void GuiApp::draw_settings_window() {
                     if (a.accent == i || hot)
                         dl->AddCircle(c, 0.5f * d - px(1.0f),
                                       ImGui::GetColorU32(a.accent == i ? kText : kTextHint), 0, px(1.5f));
+                }
+            }
+            ImGui::Dummy(ImVec2(0.0f, px(kSpaceXs)));
+
+            // The progress fills, each as a short bar of itself.
+            form_label(msg::progress_label.get());
+            {
+                const float h = ImGui::GetFrameHeight(), w = std::round(h * 1.9f);
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                for (int i = 0; i < kFillCount; i++) {
+                    if (i) ImGui::SameLine(0.0f, px(kSpaceS));
+                    const ImVec2 p = ImGui::GetCursorScreenPos();
+                    ImGui::PushID(i);
+                    if (ui::InvisibleButtonRaw(kFillNames[i]->id, ImVec2(w, h))) {
+                        a.fill = i;
+                        changed_look();
+                    }
+                    const bool hot = ImGui::IsItemHovered();
+                    if (hot) ui::SetTooltipWrapped(*kFillNames[i]);
+                    ImGui::PopID();
+                    ImVec4 stops[4];
+                    fill_stops(i, stops);
+                    const float in = px(5.0f), r = 0.5f * (h - 2.0f * in);
+                    const ImVec2 lo(p.x + in, p.y + in), hi(p.x + w - in, p.y + h - in);
+                    ui::detail::spectrum_fill(dl, lo, hi, lo.x, hi.x, r, stops);
+                    if (a.fill == i || hot)
+                        dl->AddRect(ImVec2(p.x + px(1.0f), p.y + px(1.0f)),
+                                    ImVec2(p.x + w - px(1.0f), p.y + h - px(1.0f)),
+                                    ImGui::GetColorU32(a.fill == i ? kText : kTextHint),
+                                    0.5f * h - px(1.0f), 0, px(1.5f));
                 }
             }
             ImGui::Dummy(ImVec2(0.0f, px(kSpaceXs)));

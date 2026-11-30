@@ -1662,11 +1662,12 @@ inline void TableSetupColumnRaw(const char* s, ImGuiTableColumnFlags flags = 0,
 namespace detail {
 
 // The fill between x0 and x1 of the bar lo..hi, coloured by where each part
-// lies on the whole bar: violet at the start, green at the end.
-inline void spectrum_fill(ImDrawList* dl, ImVec2 lo, ImVec2 hi, float x0, float x1, float r) {
+// lies on the whole bar: the first of `stops` at the start, the last at the end.
+inline void spectrum_fill(ImDrawList* dl, ImVec2 lo, ImVec2 hi, float x0, float x1, float r,
+                          const ImVec4* stops = ::gui::kSpectrum) {
     if (x1 <= x0) return;
     const float w = std::max(1.0f, hi.x - lo.x);
-    auto col = [&](float x) { return ImGui::GetColorU32(::gui::spectrum_at((x - lo.x) / w)); };
+    auto col = [&](float x) { return ImGui::GetColorU32(::gui::spectrum_at((x - lo.x) / w, stops)); };
     if (x1 - x0 <= 2.0f * r) {
         dl->AddRectFilled(ImVec2(x0, lo.y), ImVec2(x1, hi.y), col(x1), r);
         return;

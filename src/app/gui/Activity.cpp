@@ -127,8 +127,8 @@ void GuiApp::draw_activity_popup() {
         if (fraction >= 0.0f) {
             const float bw = w - (x - p.x) - pad, bh = px(4.0f), by = y + 0.3f * lh - 0.5f * bh;
             dl->AddRectFilled(ImVec2(x, by), ImVec2(x + bw, by + bh), ImGui::GetColorU32(kFieldBg), bh);
-            dl->AddRectFilled(ImVec2(x, by), ImVec2(x + bw * std::clamp(fraction, 0.0f, 1.0f), by + bh),
-                              ImGui::GetColorU32(kAccent), bh);
+            ui::detail::spectrum_fill(dl, ImVec2(x, by), ImVec2(x + bw, by + bh), x,
+                                      x + bw * std::clamp(fraction, 0.0f, 1.0f), 0.5f * bh);
         }
         ImGui::PopID();
     };

@@ -285,6 +285,7 @@ void GuiApp::load_settings() {
                                                     : v == "pearl"  ? Appearance::Theme::Pearl
                                                                     : Appearance::Theme::Abyss;
         else if (k == "accent") appearance().accent = std::clamp(atoi(v.c_str()), 0, kAccentCount - 1);
+        else if (k == "progress_fill") appearance().fill = std::clamp(atoi(v.c_str()), 0, kFillCount - 1);
         else if (k == "density") appearance().compact = v != "comfortable";
         else if (k == "text_size") appearance().text = std::clamp((float)atof(v.c_str()), 0.8f, 1.3f);
         // Absent -- an upgrade from a build that did not write it -- leaves the
@@ -347,6 +348,7 @@ void GuiApp::save_settings() {
                                   : theme == Appearance::Theme::Pearl  ? "pearl"
                                                                        : "abyss");
     std::fprintf(f, "accent=%d\n", appearance().accent);
+    std::fprintf(f, "progress_fill=%d\n", appearance().fill);
     std::fprintf(f, "density=%s\n", appearance().compact ? "compact" : "comfortable");
     std::fprintf(f, "text_size=%.2f\n", appearance().text);
     std::fprintf(f, "keep_intermediate=%d\n", _sfm_job.keep_intermediate ? 1 : 0);

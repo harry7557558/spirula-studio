@@ -148,6 +148,30 @@ const ImVec4 kAccents[kAccentCount] = {
     {0.851f, 0.263f, 0.435f, 1.0f},   // rose
 };
 
+void fill_stops(int fill, ImVec4 out[4]) {
+    static const ImVec4 fixed[kFillCount][4] = {
+        {{0.545f, 0.361f, 0.965f, 1}, {0.231f, 0.616f, 1.000f, 1},
+         {0.133f, 0.827f, 0.773f, 1}, {0.420f, 0.910f, 0.627f, 1}},   // spectrum
+        {},                                                         // the accent's
+        {{0.165f, 0.333f, 0.890f, 1}, {0.169f, 0.514f, 0.973f, 1},
+         {0.122f, 0.698f, 0.910f, 1}, {0.200f, 0.839f, 0.851f, 1}},   // ocean
+        {{0.855f, 0.243f, 0.471f, 1}, {0.937f, 0.384f, 0.337f, 1},
+         {0.965f, 0.553f, 0.204f, 1}, {0.976f, 0.761f, 0.247f, 1}},   // sunset
+        {{0.090f, 0.522f, 0.494f, 1}, {0.149f, 0.651f, 0.455f, 1},
+         {0.380f, 0.776f, 0.341f, 1}, {0.663f, 0.855f, 0.271f, 1}},   // forest
+    };
+    fill = std::clamp(fill, 0, kFillCount - 1);
+    if (fill == 1) {
+        const ImVec4 c = kAccents[std::clamp(appearance().accent, 0, kAccentCount - 1)];
+        out[0] = mix(c, ImVec4(0, 0, 0, 1), 0.12f);
+        out[1] = c;
+        out[2] = mix(c, ImVec4(1, 1, 1, 1), 0.22f);
+        out[3] = mix(c, ImVec4(1, 1, 1, 1), 0.42f);
+        return;
+    }
+    for (int i = 0; i < 4; i++) out[i] = fixed[fill][i];
+}
+
 namespace {
 
 bool g_style_dirty = false;
@@ -215,6 +239,7 @@ void apply_appearance() {
     kAccentText = light ? mix(c, black, 0.22f) : mix(c, white, 0.45f);
     kAccentSoft = kAccentHovered;
     kAccentSoft.w = light ? 0.14f : 0.16f;
+    fill_stops(a.fill, kSpectrum);
     kOk = light ? ImVec4(0.086f, 0.541f, 0.302f, 1.0f) : ImVec4(0.239f, 0.839f, 0.549f, 1.0f);
     kWarn = light ? ImVec4(0.702f, 0.431f, 0.0f, 1.0f) : ImVec4(0.961f, 0.722f, 0.239f, 1.0f);
     kErr = light ? ImVec4(0.788f, 0.161f, 0.169f, 1.0f) : ImVec4(1.0f, 0.439f, 0.439f, 1.0f);
