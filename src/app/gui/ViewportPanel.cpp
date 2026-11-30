@@ -1608,7 +1608,7 @@ void ViewportPanel::draw_controls(bool engine, const ImVec2& avail) {
     // A strip of frosted glass: the controls float over the picture rather
     // than sitting in boxes of their own.
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(kSpaceXs), px(kSpaceXs)));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, px(10.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, corner_px(10.0f));
     ImGui::BeginChild("##vpcontrols", ImVec2(0.0f, 0.0f),
                       ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY |
                           ImGuiChildFlags_AlwaysUseWindowPadding,

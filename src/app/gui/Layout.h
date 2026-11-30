@@ -97,6 +97,7 @@ struct Appearance {
     Theme theme = Theme::Abyss;
     int accent = 0;          // into kAccents
     int fill = 0;            // the progress fill, as for fill_stops()
+    float corners = 1.0f;    // the share of each corner's radius kept: 0 is square
     bool compact = true;     // the earlier interface's padding, gaps and text
     float text = 1.0f;       // the text's share of the interface size
 };
@@ -105,6 +106,9 @@ Appearance& appearance();
 inline bool light_theme() { return appearance().theme == Appearance::Theme::Pearl; }
 // `c`, chosen to read on the dark themes, deepened on the light one.
 ImVec4 ink(ImVec4 c);
+// A radius of `r` pixels, cut by the corner setting; corner_px() for unscaled.
+inline float corner_r(float r) { return r * appearance().corners; }
+inline float corner_px(float unscaled) { return corner_r(px(unscaled)); }
 // The palette from appearance(), at once; the style follows on the next frame.
 void apply_appearance();
 // A theme's frame, screen, card and field colours, for a picture of it.

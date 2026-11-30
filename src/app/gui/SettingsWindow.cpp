@@ -37,7 +37,7 @@ bool nav_item(const i18n::Msg& name, Icon icon, bool active, float w) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (active || hot)
         dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h),
-                          ImGui::GetColorU32(active ? kRaisedBg : kFieldBg), px(8.0f));
+                          ImGui::GetColorU32(active ? kRaisedBg : kFieldBg), corner_px(8.0f));
     const float is = std::round(ImGui::GetFontSize() * 1.1f);
     draw_icon(dl, icon, ImVec2(p.x + px(10.0f), p.y + 0.5f * (h - is)), is,
               ImGui::GetColorU32(active ? kAccentText : kTextSecondary));
@@ -59,25 +59,25 @@ bool theme_tile(const i18n::Msg& name, Appearance::Theme t, bool chosen) {
     const bool hit = ui::InvisibleButtonRaw(name.id, ImVec2(w, h));
     const bool hot = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float r = px(10.0f);
+    const float r = corner_px(10.0f);
     const ImVec2 q(p.x + w, p.y + h);
     dl->AddRectFilled(p, q, ImGui::GetColorU32(c[0]), r);
     const float rail = px(22.0f);
     dl->AddRectFilled(ImVec2(p.x + rail, p.y + px(8.0f)), ImVec2(q.x - px(8.0f), q.y - px(8.0f)),
-                      ImGui::GetColorU32(c[1]), px(6.0f));
+                      ImGui::GetColorU32(c[1]), corner_px(6.0f));
     for (int i = 0; i < 4; i++)
         dl->AddRectFilled(ImVec2(p.x + px(7.0f), p.y + px(12.0f) + i * px(14.0f)),
                           ImVec2(p.x + px(15.0f), p.y + px(20.0f) + i * px(14.0f)),
-                          ImGui::GetColorU32(i == 0 ? kAccent : c[3]), px(2.0f));
+                          ImGui::GetColorU32(i == 0 ? kAccent : c[3]), corner_px(2.0f));
     const ImVec2 card0(p.x + rail + px(8.0f), p.y + px(16.0f));
     const ImVec2 card1(p.x + rail + px(70.0f), q.y - px(16.0f));
-    dl->AddRectFilled(card0, card1, ImGui::GetColorU32(c[2]), px(5.0f));
+    dl->AddRectFilled(card0, card1, ImGui::GetColorU32(c[2]), corner_px(5.0f));
     for (int i = 0; i < 3; i++)
         dl->AddRectFilled(ImVec2(card0.x + px(6.0f), card0.y + px(8.0f) + i * px(14.0f)),
                           ImVec2(card1.x - px(6.0f), card0.y + px(15.0f) + i * px(14.0f)),
-                          ImGui::GetColorU32(c[3]), px(3.0f));
+                          ImGui::GetColorU32(c[3]), corner_px(3.0f));
     dl->AddRectFilled(ImVec2(card1.x + px(8.0f), card0.y), ImVec2(q.x - px(16.0f), card0.y + px(12.0f)),
-                      ImGui::GetColorU32(kAccent), px(6.0f));
+                      ImGui::GetColorU32(kAccent), corner_px(6.0f));
     dl->AddRect(p, q, ImGui::GetColorU32(chosen ? kAccentText : hot ? kTextHint : kLineStrong), r, 0,
                 chosen ? px(2.0f) : 1.0f);
     const float tw = ImGui::CalcTextSize(name.get()).x;
@@ -239,14 +239,14 @@ void GuiApp::draw_settings_window() {
                     ImGui::PopID();
                     ImVec4 stops[4];
                     fill_stops(i, stops);
-                    const float in = px(5.0f), r = 0.5f * (h - 2.0f * in);
+                    const float in = px(5.0f), r = corner_r(0.5f * (h - 2.0f * in));
                     const ImVec2 lo(p.x + in, p.y + in), hi(p.x + w - in, p.y + h - in);
                     ui::detail::spectrum_fill(dl, lo, hi, lo.x, hi.x, r, stops);
                     if (a.fill == i || hot)
                         dl->AddRect(ImVec2(p.x + px(1.0f), p.y + px(1.0f)),
                                     ImVec2(p.x + w - px(1.0f), p.y + h - px(1.0f)),
                                     ImGui::GetColorU32(a.fill == i ? kText : kTextHint),
-                                    0.5f * h - px(1.0f), 0, px(1.5f));
+                                    corner_r(0.5f * h - px(1.0f)), 0, px(1.5f));
                 }
             }
             ImGui::Dummy(ImVec2(0.0f, px(kSpaceXs)));
@@ -278,6 +278,17 @@ void GuiApp::draw_settings_window() {
                     }
                 }
                 ImGui::EndCombo();
+            }
+
+            constexpr float kCorners[3] = {1.0f, 0.5f, 0.0f};
+            int corners = 0;
+            for (int i = 0; i < 3; i++)
+                if (std::fabs(a.corners - kCorners[i]) < 0.01f) corners = i;
+            form_label(msg::corners_label.get());
+            if (ui::Segmented("##corners", &corners,
+                              {&msg::corners_round, &msg::corners_slight, &msg::corners_square})) {
+                a.corners = kCorners[corners];
+                changed_look();
             }
 
             constexpr float kTextSizes[3] = {0.9f, 1.0f, 1.12f};

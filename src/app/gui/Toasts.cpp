@@ -70,7 +70,7 @@ void Toasts::draw(ImVec2 corner) {
                                 ImVec2(1.0f, 1.0f));
         ImGui::SetNextWindowSize(ImVec2(w, 0.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(n.alpha, 0.0f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, px(12.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, corner_px(12.0f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(kSpaceM), px(kSpaceM)));
         ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_PopupBg));
         char name[40];

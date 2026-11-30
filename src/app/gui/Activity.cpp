@@ -104,7 +104,7 @@ void GuiApp::draw_activity_popup() {
         ui::InvisibleButtonRaw("##act", ImVec2(w, h));
         const bool hot = go && ImGui::IsItemHovered();
         if (hot) {
-            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(kRaisedBg), px(8.0f));
+            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(kRaisedBg), corner_px(8.0f));
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         }
         if (go && ImGui::IsItemClicked()) {
@@ -126,9 +126,10 @@ void GuiApp::draw_activity_popup() {
         }
         if (fraction >= 0.0f) {
             const float bw = w - (x - p.x) - pad, bh = px(4.0f), by = y + 0.3f * lh - 0.5f * bh;
-            dl->AddRectFilled(ImVec2(x, by), ImVec2(x + bw, by + bh), ImGui::GetColorU32(kFieldBg), bh);
+            const float r = corner_r(0.5f * bh);
+            dl->AddRectFilled(ImVec2(x, by), ImVec2(x + bw, by + bh), ImGui::GetColorU32(kFieldBg), r);
             ui::detail::spectrum_fill(dl, ImVec2(x, by), ImVec2(x + bw, by + bh), x,
-                                      x + bw * std::clamp(fraction, 0.0f, 1.0f), 0.5f * bh);
+                                      x + bw * std::clamp(fraction, 0.0f, 1.0f), r);
         }
         ImGui::PopID();
     };

@@ -448,12 +448,12 @@ bool GuiApp::draw_recent_row(const RecentItem& it, bool badge) {
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (hot && !blocked)
-        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(kRaisedBg), px(9.0f));
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(kRaisedBg), corner_px(9.0f));
     const ImVec4 color = recent_color(it.kind);
     const float box = 2.0f * line + lead;
     const ImVec2 b0(p.x + px(8.0f), p.y + pad_y);
     dl->AddRectFilled(b0, ImVec2(b0.x + box, b0.y + box), ImGui::GetColorU32(fade(color, 0.14f)),
-                      px(8.0f));
+                      corner_px(8.0f));
     const float is = std::round(box * 0.56f);
     draw_icon(dl, recent_icon(it), ImVec2(b0.x + 0.5f * (box - is), b0.y + 0.5f * (box - is)), is,
               ImGui::GetColorU32(color));
@@ -479,7 +479,7 @@ bool GuiApp::draw_recent_row(const RecentItem& it, bool badge) {
     if (*kind) {
         const float cx = right - kind_w + sep;
         dl->AddRectFilled(ImVec2(cx, y0 - px(1.0f)), ImVec2(right, y0 + line + px(1.0f)),
-                          ImGui::GetColorU32(fade(color, 0.14f)), 0.5f * line + px(1.0f));
+                          ImGui::GetColorU32(fade(color, 0.14f)), corner_r(0.5f * line + px(1.0f)));
         dl->AddText(ImVec2(cx + chip_pad, y0), ImGui::GetColorU32(color), kind);
     }
     if (!when.empty())

@@ -473,7 +473,7 @@ void GuiApp::draw_dataset_plan(const DatasetPlan& plan) {
     bg.w *= 0.5f;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, bg);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(10.0f), px(6.0f)));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, px(4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, corner_px(4.0f));
     ImGui::BeginChild("##dsplan", ImVec2(0, 0),
                       ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding,
                       ImGuiWindowFlags_NoScrollbar);

@@ -123,7 +123,7 @@ void CommandPalette::draw(const std::vector<PaletteEntry>& all) {
                             ImGuiCond_Always, ImVec2(0.5f, 0.0f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(w, 0.0f), ImVec2(w, FLT_MAX));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(kSpaceS), px(kSpaceS)));
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, px(14.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, corner_px(14.0f));
     const bool up = ui::BeginPopupModalRaw(id, nullptr,
                                            ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
                                                ImGuiWindowFlags_NoSavedSettings |
@@ -230,9 +230,9 @@ void CommandPalette::draw(const std::vector<PaletteEntry>& all) {
             }
             const ImVec2 q(p.x + width, p.y + row_h);
             if (k == _sel) {
-                ldl->AddRectFilled(p, q, ImGui::GetColorU32(kAccentSoft), px(8.0f));
+                ldl->AddRectFilled(p, q, ImGui::GetColorU32(kAccentSoft), corner_px(8.0f));
                 ldl->AddRectFilled(ImVec2(p.x, p.y + px(8.0f)), ImVec2(p.x + px(3.0f), q.y - px(8.0f)),
-                                   ImGui::GetColorU32(kAccentText), px(2.0f));
+                                   ImGui::GetColorU32(kAccentText), corner_px(2.0f));
             }
             const float alpha = e.enabled ? 1.0f : 0.45f;
             const float is = std::round(ImGui::GetFontSize() * 1.15f);

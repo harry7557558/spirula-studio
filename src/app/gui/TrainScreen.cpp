@@ -847,8 +847,8 @@ void GuiApp::draw_train_hud() {
     for (int t = 0; t < n; t++) {
         const Tile& tile = tiles[t];
         const ImVec2 p(x, y), q(x + tw, y + th);
-        dl->AddRectFilled(p, q, ImGui::GetColorU32(fade(kFrameBg, 0.78f)), px(10.0f));
-        dl->AddRect(p, q, ImGui::GetColorU32(fade(kText, 0.08f)), px(10.0f));
+        dl->AddRectFilled(p, q, ImGui::GetColorU32(fade(kFrameBg, 0.78f)), corner_px(10.0f));
+        dl->AddRect(p, q, ImGui::GetColorU32(fade(kText, 0.08f)), corner_px(10.0f));
         const char* label = tile.label ? tile.label
                           : t == 2 ? msg::metric_loss.get() : msg::home_kind_splats.get();
         const float label_fs = std::round(ImGui::GetFontSize() * 0.82f);

@@ -515,7 +515,7 @@ inline bool Segmented(const char* id, int* cur, std::initializer_list<const Msg*
     const float stretch = natural > 0.0f ? (total - 2.0f * pad) / natural : 1.0f;
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + total, p.y + h),
-                                              ImGui::GetColorU32(kFieldBg), st.FrameRounding + pad);
+                                              ImGui::GetColorU32(kFieldBg), st.FrameRounding + corner_r(pad));
     ImGui::PushID(id);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
                         ImVec2(st.FramePadding.x, std::max(0.0f, st.FramePadding.y - pad)));
@@ -709,7 +709,7 @@ inline void ChipRaw(const char* text, ImVec4 col = ::gui::kTextSecondary) {
     const float y0 = p.y + 0.5f * (fh - h);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + ts.x + 2.0f * pad, y0 + h),
-                      ImGui::GetColorU32(::gui::fade(col, 0.14f)), 0.5f * h);
+                      ImGui::GetColorU32(::gui::fade(col, 0.14f)), ::gui::corner_r(0.5f * h));
     dl->AddText(ImVec2(p.x + pad, p.y + 0.5f * (fh - ts.y)), ImGui::GetColorU32(col), text);
 }
 inline void ChipRaw(const std::string& s, ImVec4 col = ::gui::kTextSecondary) {
@@ -726,7 +726,7 @@ inline void Chip(const Msg& m, std::initializer_list<Arg> a, ImVec4 col = ::gui:
 inline bool TileRaw(const Msg& m, ::gui::Icon icon, const ImVec2& size, bool primary,
                     const char* sub) {
     using namespace ::gui;
-    const float rounding = px(12.0f);
+    const float rounding = corner_px(12.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, rounding);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, primary ? 0.0f : 1.0f);
     ImGui::PushStyleColor(ImGuiCol_Border, kLine);
@@ -742,7 +742,7 @@ inline bool TileRaw(const Msg& m, ::gui::Icon icon, const ImVec2& size, bool pri
     const float pad = px(16.0f), box = px(40.0f);
     const ImVec2 b0(lo.x + pad, sub ? lo.y + pad : lo.y + 0.5f * (hi.y - lo.y - box));
     dl->AddRectFilled(b0, ImVec2(b0.x + box, b0.y + box),
-                      ImGui::GetColorU32(primary ? ImVec4(1, 1, 1, 0.16f) : kFieldBg), px(10.0f));
+                      ImGui::GetColorU32(primary ? ImVec4(1, 1, 1, 0.16f) : kFieldBg), corner_px(10.0f));
     const float is = px(22.0f);
     draw_icon(dl, icon, ImVec2(b0.x + 0.5f * (box - is), b0.y + 0.5f * (box - is)), is,
               ImGui::GetColorU32(primary ? ImVec4(1, 1, 1, 1) : kAccentText));
@@ -785,7 +785,7 @@ inline void DropZone(const Msg& m, ::gui::Icon icon, const ImVec2& size) {
     const ImVec2 lo = ImGui::GetCursorScreenPos(), hi(lo.x + size.x, lo.y + size.y);
     ImGui::Dummy(size);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->PathRect(lo, hi, px(12.0f));
+    dl->PathRect(lo, hi, corner_px(12.0f));
     std::vector<ImVec2> pts(dl->_Path.Data, dl->_Path.Data + dl->_Path.Size);
     dl->PathClear();
     if (!pts.empty()) pts.push_back(pts.front());
@@ -852,7 +852,7 @@ inline void RailHighlight(ImVec2 p, ImVec2 size) {
     using namespace ::gui;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 q(p.x + size.x, p.y + size.y);
-    dl->AddRectFilled(p, q, ImGui::GetColorU32(kRaisedBg), px(9.0f));
+    dl->AddRectFilled(p, q, ImGui::GetColorU32(kRaisedBg), corner_px(9.0f));
     const float x = p.x - px(7.0f), y0 = p.y + px(10.0f), y1 = q.y - px(10.0f);
     if (y1 <= y0) return;
     dl->AddRectFilledMultiColor(ImVec2(x, y0), ImVec2(x + px(3.0f), y1),
@@ -876,7 +876,7 @@ inline bool RailItem(const Msg& m, ::gui::Icon icon, bool active, bool working, 
     const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (active && draw_active) RailHighlight(lo, ImVec2(width, h));
-    else if (hot && !active) dl->AddRectFilled(lo, hi, ImGui::GetColorU32(kCardBg), px(9.0f));
+    else if (hot && !active) dl->AddRectFilled(lo, hi, ImGui::GetColorU32(kCardBg), corner_px(9.0f));
     const ImU32 col = ImGui::GetColorU32(active || hot ? kText : kTextHint);
     const ImVec2 ip(lo.x + 0.5f * (width - is), lo.y + pad);
     draw_icon(dl, icon, ip, is, col);
@@ -962,8 +962,8 @@ inline void DrawKeyCap(ImDrawList* dl, ImVec2 p, const char* s) {
     using namespace ::gui;
     const ImVec2 sz = KeyCapSize(s), t = ImGui::CalcTextSize(s);
     const ImVec2 q(p.x + sz.x, p.y + sz.y);
-    dl->AddRectFilled(p, q, ImGui::GetColorU32(kFieldBg), px(5.0f));
-    dl->AddRect(p, q, ImGui::GetColorU32(kLineStrong), px(5.0f));
+    dl->AddRectFilled(p, q, ImGui::GetColorU32(kFieldBg), corner_px(5.0f));
+    dl->AddRect(p, q, ImGui::GetColorU32(kLineStrong), corner_px(5.0f));
     dl->AddText(ImVec2(p.x + 0.5f * (sz.x - t.x), p.y + 0.5f * (sz.y - t.y)),
                 ImGui::GetColorU32(kTextSecondary), s);
 }
@@ -1085,17 +1085,17 @@ inline bool switch_box(const char* label, bool* v) {
     const bool hot = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 t0(p.x, p.y + 0.5f * (h - th)), t1(p.x + tw, p.y + 0.5f * (h + th));
-    const float r = 0.5f * th;
+    const float r = 0.5f * th, tr = corner_r(r), k = r - px(3.0f);
     dl->AddRectFilled(t0, t1, ImGui::GetColorU32(*v ? (hot ? kAccentHovered : kAccent)
-                                                    : (hot ? kRaisedBg : kFieldBg)), r);
-    if (!*v) dl->AddRect(t0, t1, ImGui::GetColorU32(kLineStrong), r);
-    const float cx = *v ? t1.x - r : t0.x + r;
-    dl->AddCircleFilled(ImVec2(cx, t0.y + r), r - px(3.0f),
-                        ImGui::GetColorU32(*v ? ImVec4(1, 1, 1, 1) : kTextSecondary));
+                                                    : (hot ? kRaisedBg : kFieldBg)), tr);
+    if (!*v) dl->AddRect(t0, t1, ImGui::GetColorU32(kLineStrong), tr);
+    const float cx = *v ? t1.x - r : t0.x + r, cy = t0.y + r;
+    dl->AddRectFilled(ImVec2(cx - k, cy - k), ImVec2(cx + k, cy + k),
+                      ImGui::GetColorU32(*v ? ImVec4(1, 1, 1, 1) : kTextSecondary), corner_r(k));
     if (text_w > 0.0f)
         dl->AddText(ImVec2(t1.x + st.ItemInnerSpacing.x, p.y + 0.5f * (h - ImGui::GetFontSize())),
                     ImGui::GetColorU32(ImGuiCol_Text), label, end);
-    focus_ring(r);
+    focus_ring(tr);
     return pressed;
 }
 
@@ -1120,7 +1120,7 @@ inline bool radio(const char* label, bool active) {
     const ImGuiStyle& st = ImGui::GetStyle();
     const float h = ImGui::GetFrameHeight();
     const float w = ImGui::CalcTextSize(label, label_end(label)).x + 2.4f * st.FramePadding.x;
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.5f * h);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, corner_r(0.5f * h));
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
     ImGui::PushStyleColor(ImGuiCol_Border, active ? fade(kAccentText, 0.55f) : kLineStrong);
     ImGui::PushStyleColor(ImGuiCol_Button, active ? kAccentSoft : ImVec4(0, 0, 0, 0));
@@ -1239,7 +1239,7 @@ inline bool begin_dialog(const char* title, bool* open, ImGuiWindowFlags flags) 
     if (flags & ImGuiWindowFlags_AlwaysAutoResize) flags |= ImGuiWindowFlags_NoScrollbar;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(kSpaceXl - kSpaceXs), px(kSpaceL)));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(kSpaceL), px(kSpaceM)));
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, px(14.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, ::gui::corner_px(14.0f));
     ImGui::PushStyleColor(ImGuiCol_TitleBg, kPopupBg);
     ImGui::PushStyleColor(ImGuiCol_TitleBgActive, kPopupBg);
     ImGui::PushFont(BoldFont(), ImGui::GetStyle().FontSizeBase * 1.08f);
