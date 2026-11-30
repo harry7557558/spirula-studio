@@ -88,13 +88,12 @@ void GuiApp::draw_train() {
     const bool preparing = _runner.phase() == TrainRunner::Phase::Preparing;
     // The two ways to watch a run, right-aligned: the scene in 3D, or one
     // training photograph beside the render of the same camera.
-    const float mode_w = px(160.0f);
+    const float mode_w = ui::SegmentedWidth({&msg::preview_mode_3d, &msg::preview_mode_images});
     const ImGuiStyle& st = ImGui::GetStyle();
-    const float right_w = mode_w + ImGui::CalcTextSize(msg::screenshot.get()).x +
-                          ImGui::CalcTextSize("...").x + 4.0f * st.FramePadding.x +
-                          3.0f * st.ItemSpacing.x;
+    const float right_w = mode_w + ui::IconTextButtonWidth(msg::screenshot) +
+                          ImGui::GetFrameHeight() + 3.0f * st.ItemSpacing.x;
     // Preparing has no clean interruption point, so nothing leaves it.
-    draw_screen_header(nullptr, [&] {
+    draw_screen_header(&msg::screen_training, [&] {
         if (_batch_active) {
             ImGui::SameLine();
             if (ui::Button(msg::batch_show_list)) go_to(Screen::Batch);
@@ -120,10 +119,8 @@ void GuiApp::draw_train() {
     {
         draw_screenshot_controls(mode_w);
         ImGui::SameLine(std::max(0.0f, ImGui::GetContentRegionMax().x - mode_w));
-        ImGui::SetNextItemWidth(mode_w);
         int mode = _preview_images ? 1 : 0;
-        if (ui::ComboRaw("##previewmode", &mode,
-                         {&msg::preview_mode_3d, &msg::preview_mode_images}))
+        if (ui::Segmented("##previewmode", &mode, {&msg::preview_mode_3d, &msg::preview_mode_images}))
             _preview_images = mode == 1;
         ui::help_on_hover(msg::preview_mode_help);
     }

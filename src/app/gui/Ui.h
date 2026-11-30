@@ -384,22 +384,92 @@ inline bool ToneButton(const Msg& m, Tone t, const ImVec2& size = ImVec2(0, 0)) 
     return r;
 }
 
+// A row of choices joined into one control, the current one raised. Each
+// choice keeps its own message id. `width` 0 is as wide as the words need.
+inline bool Segmented(const char* id, int* cur, std::initializer_list<const Msg*> opts,
+                      float width = 0.0f) {
+    using namespace ::gui;
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float pad = px(3.0f), h = ImGui::GetFrameHeight();
+    float natural = 0.0f;
+    for (const Msg* o : opts) natural += ImGui::CalcTextSize(o->get()).x + 2.0f * st.FramePadding.x;
+    const float total = width > 0.0f ? width : natural + 2.0f * pad;
+    const float stretch = natural > 0.0f ? (total - 2.0f * pad) / natural : 1.0f;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + total, p.y + h),
+                                              ImGui::GetColorU32(kFieldBg), st.FrameRounding + pad);
+    ImGui::PushID(id);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                        ImVec2(st.FramePadding.x, std::max(0.0f, st.FramePadding.y - pad)));
+    bool changed = false;
+    int i = 0;
+    float x = p.x + pad;
+    for (const Msg* o : opts) {
+        const float w = (ImGui::CalcTextSize(o->get()).x + 2.0f * ImGui::GetStyle().FramePadding.x) *
+                        stretch;
+        ImGui::SetCursorScreenPos(ImVec2(x, p.y + pad));
+        const bool on = *cur == i;
+        ImGui::PushStyleColor(ImGuiCol_Button, on ? kRaisedBg : ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, on ? kRaisedBg : kCardBg);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, kLineStrong);
+        ImGui::PushStyleColor(ImGuiCol_Text, on ? kText : kTextSecondary);
+        if (ImGui::Button(detail::label(*o), ImVec2(w, h - 2.0f * pad)) && !on) {
+            *cur = i;
+            changed = true;
+        }
+        ImGui::PopStyleColor(4);
+        x += w;
+        i++;
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopID();
+    ImGui::SetCursorScreenPos(p);
+    ImGui::Dummy(ImVec2(total, h));
+    return changed;
+}
+// How wide Segmented draws `opts` at their natural size.
+inline float SegmentedWidth(std::initializer_list<const Msg*> opts) {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    float w = 2.0f * ::gui::px(3.0f);
+    for (const Msg* o : opts) w += ImGui::CalcTextSize(o->get()).x + 2.0f * st.FramePadding.x;
+    return w;
+}
+
 // The icon size that sits in a frame of height `h`.
 inline float icon_size_for(float h) { return std::round(h * 0.64f); }
 
-// A square button showing `icon`; `m` names it, as its id and its tooltip.
-inline bool IconButton(const Msg& m, ::gui::Icon icon, Tone t = Tone::Ghost, float side = 0.0f) {
+// A square button showing `icon`, with `id` ("###name") and no tooltip.
+inline bool IconButtonRaw(const char* id, ::gui::Icon icon, Tone t = Tone::Ghost,
+                          float side = 0.0f) {
     const float h = side > 0.0f ? side : ImGui::GetFrameHeight();
     const int n = detail::push_tone(t);
-    const bool r = ImGui::Button(detail::label("", m.id), ImVec2(h, h));
+    const bool r = ImGui::Button(id, ImVec2(h, h));
     const ImU32 col = ImGui::GetColorU32(ImGuiCol_Text);
     ImGui::PopStyleColor(n);
     const ImVec2 lo = ImGui::GetItemRectMin();
     const float s = icon_size_for(h);
     ::gui::draw_icon(ImGui::GetWindowDrawList(), icon,
                      ImVec2(lo.x + 0.5f * (h - s), lo.y + 0.5f * (h - s)), s, col);
+    return r;
+}
+// ... and with `m` naming it, as its id and its tooltip.
+inline bool IconButton(const Msg& m, ::gui::Icon icon, Tone t = Tone::Ghost, float side = 0.0f) {
+    const bool r = IconButtonRaw(detail::label("", m.id), icon, t, side);
     help_on_hover_raw(m.get(), ImGuiHoveredFlags_AllowWhenDisabled);
     return r;
+}
+
+// A screen's name in the header row: larger than the rest, centred on the
+// row's buttons so whatever follows on the line lines up with them.
+inline void ScreenTitle(const Msg& m) {
+    const float fh = ImGui::GetFrameHeight();
+    const float size = ImGui::GetFontSize() * 1.32f;
+    ImFont* font = ImGui::GetFont();
+    const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, m.get());
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(ts.x, fh));
+    ImGui::GetWindowDrawList()->AddText(font, size, ImVec2(p.x, p.y + 0.5f * (fh - ts.y)),
+                                        ImGui::GetColorU32(ImGuiCol_Text), m.get());
 }
 
 namespace detail {
@@ -429,6 +499,13 @@ inline bool icon_text_button(const char* text, const char* id, ::gui::Icon icon,
     return r;
 }
 }  // namespace detail
+
+// How wide IconTextButton draws `m` at its natural size.
+inline float IconTextButtonWidth(const Msg& m) {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    return icon_size_for(ImGui::GetFrameHeight()) * 0.9f + st.ItemInnerSpacing.x +
+           ImGui::CalcTextSize(m.get()).x + 2.0f * st.FramePadding.x;
+}
 
 // A button with `icon` before its words.
 inline bool IconTextButton(const Msg& m, ::gui::Icon icon, Tone t = Tone::Normal,

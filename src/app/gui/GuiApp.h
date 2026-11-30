@@ -258,8 +258,8 @@ private:
     // What quitting would stop, besides training.
     std::vector<const spirula::i18n::Msg*> running_work() const;
     // ---- the header row and the modals behind it (NavHeader.cpp) ----
-    // Back, home, the screen's name, then `links` to where its work goes
-    // next. The caller continues the row with its own controls.
+    // Back, the screen's name, then `links` to where its work goes next.
+    // The caller continues the row with its own controls.
     void draw_screen_header(const spirula::i18n::Msg* title,
                             const std::function<void()>& links = {},
                             bool enabled = true);

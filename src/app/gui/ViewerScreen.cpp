@@ -26,14 +26,14 @@ namespace gui {
 void GuiApp::draw_viewer() {
     _compare.set_recents(recent_models(_recent));
     const ImGuiStyle& st = ImGui::GetStyle();
-    const float shot_w = ImGui::CalcTextSize(msg::screenshot.get()).x +
-                         ImGui::CalcTextSize("...").x + 4.0f * st.FramePadding.x +
+    const float shot_w = ui::IconTextButtonWidth(msg::screenshot) + ImGui::GetFrameHeight() +
                          st.ItemSpacing.x;
-    draw_screen_header(nullptr, [&] {
+    draw_screen_header(viewer_mode() == ViewMode::Edit ? &msg::screen_editing : &msg::screen_viewer,
+                       [&] {
         ImGui::SameLine(0.0f, px(14.0f));
         // Every route off this screen throws the open document away, so each
         // one goes past the same question first.
-        if (ui::Button(msg::viewer_open_another)) {
+        if (ui::IconTextButton(msg::viewer_open_another, Icon::Folder, ui::Tone::Ghost)) {
             _compare.confirm_discard_edits([this] {
                 open_pick(PickAction::SplatFile, msg::viewer_pick_file.get(),
                           FileDialog::Mode::FileOrFolder, kOpenableExtensions);
@@ -45,7 +45,8 @@ void GuiApp::draw_viewer() {
         // The way into render mode for someone who has not found it on the pane.
         if (_compare.rendering() < 0 && _compare.count() > 0) {
             ImGui::SameLine();
-            if (ui::Button(rmsg::train_render)) _compare.begin_render(std::max(0, _compare.editing()));
+            if (ui::IconTextButton(rmsg::train_render, Icon::Film, ui::Tone::Ghost))
+                _compare.begin_render(std::max(0, _compare.editing()));
             ui::help_on_hover(rmsg::enter_render_help);
         }
         draw_viewer_links(shot_w + st.ItemSpacing.x);
