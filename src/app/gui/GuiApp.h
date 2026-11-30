@@ -512,6 +512,17 @@ private:
     void draw_recent_menu(const RecentItem& item, int tab_kind);
     // An entry's own action. By value: every one of them reorders the list.
     void open_recent(RecentItem item);
+    // A workspace with nothing in it: what belongs here, the `ways` to fill
+    // it (the first leads), and the recent items of `kinds`, which open there.
+    struct EmptyWay {
+        const spirula::i18n::Msg* label;
+        Icon icon;
+        std::function<void()> go;
+        bool disabled = false;
+    };
+    void draw_empty_workspace(Icon icon, const spirula::i18n::Msg& title,
+                              const spirula::i18n::Msg& body, const std::vector<EmptyWay>& ways,
+                              std::initializer_list<RecentKind> kinds);
     // A reconstruction while something else holds the device -- unless it is
     // the one running, whose screen it already is.
     bool recent_blocked(const RecentItem& item) const;

@@ -28,8 +28,10 @@ void GuiApp::draw_viewer() {
     const ImGuiStyle& st = ImGui::GetStyle();
     const float shot_w = ui::IconTextButtonWidth(msg::screenshot) + ImGui::GetFrameHeight() +
                          st.ItemSpacing.x;
+    const bool empty = _compare.count() == 0;
     draw_screen_header(viewer_mode() == ViewMode::Edit ? &msg::screen_editing : &msg::screen_viewer,
                        [&] {
+        if (empty) return;
         ImGui::SameLine(0.0f, px(14.0f));
         // Every route off this screen throws the open document away, so each
         // one goes past the same question first.
@@ -51,10 +53,12 @@ void GuiApp::draw_viewer() {
         }
         draw_viewer_links(shot_w + st.ItemSpacing.x);
     });
-    ImGui::SameLine();
-    const float avail = ImGui::GetContentRegionAvail().x;
-    if (avail > shot_w) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - shot_w);
-    draw_viewer_screenshot_controls();
+    if (!empty) {
+        ImGui::SameLine();
+        const float avail = ImGui::GetContentRegionAvail().x;
+        if (avail > shot_w) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - shot_w);
+        draw_viewer_screenshot_controls();
+    }
     if (_mesh_preview_open) draw_mesh_result();
 
     const float log_h = log_height(ImGui::GetContentRegionAvail().y);
@@ -93,6 +97,16 @@ void GuiApp::draw_mesh_result() {
 void GuiApp::draw_compare_panes() {
     _compare.render().set_ffmpeg(_ffmpeg_exe);
     const CompareView::Sidebar side = _compare.sidebar();
+    if (_compare.count() == 0 && side == CompareView::Sidebar::None) {
+        draw_empty_workspace(Icon::Viewer, msg::viewer_empty_title, msg::home_open_splat_help,
+                             {{&msg::home_open_splat, Icon::Folder,
+                               [this] {
+                                   open_pick(PickAction::SplatFile, msg::viewer_pick_file.get(),
+                                             FileDialog::Mode::FileOrFolder, kOpenableExtensions);
+                               }}},
+                             {RecentKind::Model, RecentKind::Run, RecentKind::Project});
+        return;
+    }
     if (side != CompareView::Sidebar::None) {
         const float avail = ImGui::GetContentRegionAvail().x;
         const float h = ImGui::GetContentRegionAvail().y;

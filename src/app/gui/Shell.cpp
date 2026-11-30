@@ -68,21 +68,10 @@ void GuiApp::open_workspace(Screen s) {
         case Screen::Home:
             request_go_home();
             return;
-        case Screen::Train:
-            // Nothing loaded: the dataset picker is the way in, as on Home.
-            if (_runner.phase() == TrainRunner::Phase::Idle) {
-                open_pick(PickAction::OpenDataset, msg::menu_open_dataset.get(),
-                          FileDialog::Mode::Folder);
-                return;
-            }
-            break;
         case Screen::Viewer:
-            if (_compare.count() == 0) {
-                if (_viewer_reopen.paths.empty() && !_viewer_reopen.mesh) {
-                    open_pick(PickAction::SplatFile, msg::viewer_pick_file.get(),
-                              FileDialog::Mode::FileOrFolder, kOpenableExtensions);
-                    return;
-                }
+            // What was on it when it was left comes back; with nothing to
+            // bring back, the screen says how to fill it.
+            if (_compare.count() == 0 && (!_viewer_reopen.paths.empty() || _viewer_reopen.mesh)) {
                 request_leave(Screen::Viewer, [this] {
                     go_to(Screen::Viewer);
                     reopen_viewer();
@@ -171,6 +160,62 @@ void GuiApp::draw_rail(float height) {
         _open_settings = true;
     ImGui::EndChild();
     ImGui::PopStyleVar(2);
+}
+
+void GuiApp::draw_empty_workspace(Icon icon, const i18n::Msg& title, const i18n::Msg& body,
+                                  const std::vector<EmptyWay>& ways,
+                                  std::initializer_list<RecentKind> kinds) {
+    probe_recent();
+    std::vector<RecentItem> rows;
+    for (const RecentItem& it : _recent.items()) {
+        if (std::find(kinds.begin(), kinds.end(), it.kind) == kinds.end()) continue;
+        rows.push_back(it);
+        if (rows.size() == 5) break;
+    }
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    const float x0 = ImGui::GetCursorPosX();
+    const float col_w = std::min(avail.x - px(kSpaceXl), px(560.0f));
+    // Roughly how tall it all is, to sit a little above the middle.
+    const float row_h = 2.0f * ImGui::GetTextLineHeight() + px(17.0f) + st.ItemSpacing.y;
+    const float est = px(190.0f) + 2.0f * ImGui::GetFrameHeight() +
+                      (rows.empty() ? 0.0f : px(70.0f) + (float)rows.size() * row_h);
+    ImGui::Dummy(ImVec2(0.0f, std::max(px(kSpaceL), 0.4f * (avail.y - est))));
+    ui::EmptyState(icon, title, &body, 1.0f);
+
+    float row_w = ways.empty() ? 0.0f : st.ItemSpacing.x * (float)(ways.size() - 1);
+    for (const EmptyWay& w : ways) row_w += ui::IconTextButtonWidth(*w.label);
+    ImGui::SetCursorPosX(x0 + std::max(0.0f, 0.5f * (avail.x - row_w)));
+    for (size_t i = 0; i < ways.size(); i++) {
+        if (i) ImGui::SameLine();
+        ImGui::BeginDisabled(ways[i].disabled);
+        if (ui::IconTextButton(*ways[i].label, ways[i].icon, i == 0 ? ui::Tone::Primary : ui::Tone::Normal))
+            ways[i].go();
+        ImGui::EndDisabled();
+    }
+    const float hint_w = ImGui::CalcTextSize(msg::empty_drop_hint.get()).x;
+    ImGui::SetCursorPosX(x0 + std::max(0.0f, 0.5f * (avail.x - hint_w)));
+    ui::TextDisabled(msg::empty_drop_hint);
+    if (rows.empty()) return;
+
+    ImGui::Dummy(ImVec2(0.0f, px(kSpaceL)));
+    ImGui::SetCursorPosX(x0 + 0.5f * (avail.x - col_w));
+    bool picked = false;
+    RecentItem go;
+    ui::BeginCard("##emptyrecent", col_w);
+    ui::CardTitle(msg::home_recent);
+    for (const RecentItem& it : rows) {
+        ImGui::PushID((int)it.kind);
+        ImGui::PushID(it.path.c_str());
+        if (draw_recent_row(it, true)) {
+            go = it;
+            picked = true;
+        }
+        ImGui::PopID();
+        ImGui::PopID();
+    }
+    ui::EndCard();
+    if (picked) open_recent(go);
 }
 
 float GuiApp::status_bar_height() const {

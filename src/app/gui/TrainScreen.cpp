@@ -85,6 +85,33 @@ void GuiApp::start_training() {
 }
 
 void GuiApp::draw_train() {
+    // Nothing loaded: the ways in, rather than settings for no dataset.
+    if (_runner.phase() == TrainRunner::Phase::Idle && !_batch_active) {
+        draw_screen_header(&msg::screen_training);
+        const float log_h = log_height(ImGui::GetContentRegionAvail().y);
+        ImGui::BeginChild("##trainempty", ImVec2(0, body_height(log_h)));
+        std::vector<EmptyWay> ways = {
+            {&msg::home_open_dataset, Icon::Folder,
+             [this] {
+                 open_pick(PickAction::OpenDataset, msg::menu_open_dataset.get(),
+                           FileDialog::Mode::Folder);
+             }},
+            {&msg::home_new_dataset, Icon::Dataset, [this] { go_to(Screen::NewDataset); },
+             native_work_busy()},
+        };
+        if (_keep_full_ckpt)
+            ways.push_back({&msg::resume_training, Icon::Resume,
+                            [this] {
+                                open_pick(PickAction::ResumeRun, msg::resume_training.get(),
+                                          FileDialog::Mode::FileOrFolder, {".tar", ".ply"});
+                            },
+                            native_work_busy()});
+        draw_empty_workspace(Icon::Train, msg::train_empty_title, msg::home_open_dataset_help, ways,
+                             {RecentKind::Dataset});
+        ImGui::EndChild();
+        draw_log_panel(log_h);
+        return;
+    }
     const bool preparing = _runner.phase() == TrainRunner::Phase::Preparing;
     // The two ways to watch a run, right-aligned: the scene in 3D, or one
     // training photograph beside the render of the same camera.
