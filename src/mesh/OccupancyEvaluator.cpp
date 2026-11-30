@@ -217,7 +217,8 @@ int64_t camera_loop_points(size_t bytes, size_t fixed, int64_t least) {
         free = std::min<uint64_t>(free, host > 0 ? host : spirula::totalRamBytes() / 4);
     }
     const uint64_t room = free > fixed ? (free - fixed) / 2 : 0;
-    return std::max(least, (int64_t)(room / bytes));
+    // the CUDA samplers index xyz as 3 * i in an int
+    return std::max(least, std::min<int64_t>((int64_t)(room / bytes), INT_MAX / 3));
 }
 
 // Points a host buffer stages between the device and a per-edge walk: 12 MiB of xyz.

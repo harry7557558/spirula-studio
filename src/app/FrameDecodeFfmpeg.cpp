@@ -43,9 +43,10 @@ FfmpegSpelling ffmpeg_spelling(const std::string& exe) {
     std::atomic<bool> never{false};
     gui::run_process({exe, "-hide_banner", "-version"}, "",
                      [&](const std::string& line) {
-                         if (major < 0)
-                             std::sscanf(line.c_str(), "ffmpeg version %d.%d",
-                                         &major, &minor);
+                         // release builds of some packagers read "n6.1.1"
+                         if (major < 0 && std::sscanf(line.c_str(), "ffmpeg version %d.%d",
+                                                      &major, &minor) < 1)
+                             std::sscanf(line.c_str(), "ffmpeg version n%d.%d", &major, &minor);
                      },
                      never);
     FfmpegSpelling s;
