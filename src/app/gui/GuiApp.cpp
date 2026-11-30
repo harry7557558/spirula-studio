@@ -284,7 +284,7 @@ void GuiApp::load_settings() {
         else if (k == "theme") appearance().theme = v == "graphite" ? Appearance::Theme::Graphite
                                                                   : Appearance::Theme::Abyss;
         else if (k == "accent") appearance().accent = std::clamp(atoi(v.c_str()), 0, kAccentCount - 1);
-        else if (k == "density") appearance().compact = v == "compact";
+        else if (k == "density") appearance().compact = v != "comfortable";
         else if (k == "text_size") appearance().text = std::clamp((float)atof(v.c_str()), 0.8f, 1.3f);
         // Absent -- an upgrade from a build that did not write it -- leaves the
         // default, which is ON: the files are what makes a run resumable.

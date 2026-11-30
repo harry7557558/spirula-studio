@@ -213,9 +213,9 @@ void GuiApp::draw_settings_window() {
             ImGui::Dummy(ImVec2(0.0f, px(kSpaceXs)));
 
             form_label(msg::density_label.get());
-            int density = a.compact ? 1 : 0;
-            if (ui::Segmented("##density", &density, {&msg::density_comfortable, &msg::density_compact})) {
-                a.compact = density == 1;
+            int density = a.compact ? 0 : 1;
+            if (ui::Segmented("##density", &density, {&msg::density_compact, &msg::density_comfortable})) {
+                a.compact = density == 0;
                 changed_look();
             }
 

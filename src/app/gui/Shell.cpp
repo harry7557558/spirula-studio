@@ -116,14 +116,15 @@ void GuiApp::draw_rail(float height) {
     const std::vector<WorkspaceDef>& items = workspaces();
 
     // As wide as the longest name needs, within limits: a long word wraps.
-    const float pad_x = px(7.0f);
+    const bool compact = appearance().compact;
+    const float pad_x = px(compact ? 5.0f : 7.0f);
     float inner = 0.0f;
     for (const WorkspaceDef& w : items) inner = std::max(inner, ui::RailItemWidth(*w.name));
     inner = std::max(inner, ui::RailItemWidth(dmsg::section_settings));
     inner = std::clamp(inner + px(12.0f), px(58.0f), px(104.0f));
     const float width = inner + 2.0f * pad_x;
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad_x, px(10.0f)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad_x, px(compact ? 6.0f : 10.0f)));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, px(3.0f)));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, kFrameBg);
     ImGui::BeginChild("##rail", ImVec2(width, height), ImGuiChildFlags_AlwaysUseWindowPadding,
@@ -173,12 +174,13 @@ void GuiApp::draw_rail(float height) {
 }
 
 float GuiApp::status_bar_height() const {
-    return std::round(ImGui::GetFrameHeight() + px(8.0f));
+    return std::round(ImGui::GetFrameHeight() + px(appearance().compact ? 4.0f : 8.0f));
 }
 
 void GuiApp::draw_status_bar() {
     const float h = status_bar_height();
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(12.0f), px(4.0f)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                        ImVec2(px(12.0f), 0.5f * (h - ImGui::GetFrameHeight())));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, kFrameBg);
     ImGui::BeginChild("##statusbar", ImVec2(0.0f, h), ImGuiChildFlags_AlwaysUseWindowPadding,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);

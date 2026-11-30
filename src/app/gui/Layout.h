@@ -95,7 +95,7 @@ struct Appearance {
     enum class Theme { Abyss, Graphite };
     Theme theme = Theme::Abyss;
     int accent = 0;          // into kAccents
-    bool compact = false;    // tighter padding and gaps
+    bool compact = true;     // the earlier interface's padding, gaps and text
     float text = 1.0f;       // the text's share of the interface size
 };
 Appearance& appearance();

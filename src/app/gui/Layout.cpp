@@ -22,7 +22,7 @@ constexpr float kRefW = 1600.0f;
 constexpr float kRefH = 950.0f;
 constexpr float kAutoMin = 0.80f;
 constexpr float kAutoMax = 1.25f;
-// Text a touch larger than the 16 px the fonts are built at.
+// Comfortable's text: a touch larger than the 16 px the fonts are built at.
 constexpr float kTextScale = 1.06f;
 
 ImVec4 mix(ImVec4 a, ImVec4 b, float t) {
@@ -35,12 +35,13 @@ void apply_style(float scale) {
     ImGuiStyle& style = ImGui::GetStyle();
     style = ImGuiStyle();
     ImGui::StyleColorsDark(&style);
+    // Compact keeps the sizes of the interface before this one.
     const bool compact = appearance().compact;
-    style.WindowPadding = compact ? ImVec2(kSpaceM, 10) : ImVec2(kSpaceL, kSpaceM);
-    style.FramePadding = compact ? ImVec2(9, 5) : ImVec2(kSpaceM, 7);
-    style.ItemSpacing = compact ? ImVec2(kSpaceS, 7) : ImVec2(10, 10);
-    style.ItemInnerSpacing = compact ? ImVec2(6, 5) : ImVec2(kSpaceS, 7);
-    style.CellPadding = ImVec2(kSpaceS, kSpaceXs);
+    style.WindowPadding = compact ? ImVec2(kSpaceS, kSpaceS) : ImVec2(kSpaceL, kSpaceM);
+    style.FramePadding = compact ? ImVec2(6, 4) : ImVec2(kSpaceM, 7);
+    style.ItemSpacing = compact ? ImVec2(kSpaceS, 6) : ImVec2(10, 10);
+    style.ItemInnerSpacing = compact ? ImVec2(kSpaceXs, kSpaceXs) : ImVec2(kSpaceS, 7);
+    style.CellPadding = compact ? ImVec2(kSpaceXs, 2) : ImVec2(kSpaceS, kSpaceXs);
     style.IndentSpacing = kSpaceXl - kSpaceXs;
     style.ScrollbarSize = kSpaceM;
     style.GrabMinSize = kSpaceM;
@@ -127,7 +128,7 @@ void apply_style(float scale) {
     c[ImGuiCol_NavWindowingDimBg]     = ImVec4(0.0f, 0.0f, 0.0f, 0.45f);
     c[ImGuiCol_ModalWindowDimBg]      = ImVec4(0.0f, 0.0f, 0.0f, 0.55f);
     style.ScaleAllSizes(scale);
-    style.FontScaleMain = scale * appearance().text * kTextScale;
+    style.FontScaleMain = scale * appearance().text * (compact ? 1.0f : kTextScale);
     detail::layout_scale() = scale;
 }
 

@@ -824,6 +824,11 @@ inline void DropZone(const Msg& m, ::gui::Icon icon, const ImVec2& size) {
 
 // The rail's word size, as a share of the body text.
 inline constexpr float kRailTextScale = 0.82f;
+// A rail entry's inset and icon size, tighter at the compact density.
+inline float RailPad() { return ::gui::px(::gui::appearance().compact ? 4.0f : 6.0f); }
+inline float RailIconSize() {
+    return std::round(ImGui::GetFontSize() * (::gui::appearance().compact ? 1.3f : 1.45f));
+}
 
 // How wide a rail entry has to be for `m` to fit one line.
 inline float RailItemWidth(const Msg& m) {
@@ -834,7 +839,7 @@ inline float RailItemWidth(const Msg& m) {
 // How tall RailItem draws `m` at `width`.
 inline float RailItemHeight(const Msg& m, float width) {
     const float fs = ImGui::GetFontSize() * kRailTextScale;
-    const float pad = ::gui::px(6.0f), is = std::round(ImGui::GetFontSize() * 1.45f);
+    const float pad = RailPad(), is = RailIconSize();
     const float wrap = std::max(1.0f, width - 2.0f * pad);
     const float text_h = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, wrap, m.get()).y;
     return pad + is + ::gui::px(4.0f) + text_h + pad;
@@ -860,7 +865,7 @@ inline bool RailItem(const Msg& m, ::gui::Icon icon, bool active, bool working, 
     using namespace ::gui;
     ImFont* font = ImGui::GetFont();
     const float fs = ImGui::GetFontSize() * kRailTextScale;
-    const float pad = px(6.0f), is = std::round(ImGui::GetFontSize() * 1.45f);
+    const float pad = RailPad(), is = RailIconSize();
     const float wrap = std::max(1.0f, width - 2.0f * pad);
     const char* text = m.get();
     const char* end = text + std::strlen(text);
