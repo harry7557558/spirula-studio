@@ -11660,6 +11660,21 @@ SS_MSG(text_large,
     RU("Крупный"),
     TR("Büyük"));
 
+SS_MSG(log_filter_hint,
+    EN("Filter the log"),
+    JA("ログを絞り込む"),
+    ZH_HANS("筛选日志"),
+    ZH_HANT("篩選紀錄"),
+    KO("로그 필터"),
+    DE("Protokoll filtern"),
+    FR("Filtrer le journal"),
+    ES("Filtrar el registro"),
+    PT("Filtrar o registro"),
+    IT("Filtra il log"),
+    NL("Log filteren"),
+    RU("Фильтр журнала"),
+    TR("Günlüğü filtrele"));
+
 }  // namespace gui
 }  // namespace msg
 }  // namespace i18n

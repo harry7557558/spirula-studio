@@ -272,6 +272,46 @@ void GuiApp::draw_log_panel(float height) {
         }
     }
 
+    // A filter, then what the panel's context menu offers, as icon buttons.
+    {
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float side = ImGui::GetFrameHeight();
+        const float x0 = ImGui::GetCursorPosX();
+        const float row_w = ImGui::GetContentRegionAvail().x;
+        ImGui::SetNextItemWidth(std::min(px(280.0f), row_w * 0.45f));
+        if (ui::InputTextWithHintRaw("##logfilter", msg::log_filter_hint, &_log_filter)) {
+            _log_shown_dirty = true;
+            _log_scroll_end = true;
+        }
+        // SetCursorPosX, not SameLine(x): inside a group SameLine counts from the group's edge.
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + st.ItemSpacing.x,
+                                      x0 + row_w - 4.0f * side - 3.0f * px(kSpaceXs)));
+        auto toggle = [&](const spirula::i18n::Msg& m, Icon icon, bool on) {
+            return ui::IconButton(m, icon, on ? ui::Tone::Normal : ui::Tone::Ghost, side);
+        };
+        if (toggle(msg::log_follow, Icon::Down, _log_follow)) {
+            if (_log_follow) _log_unfollow = true;
+            else _log_scroll_end = true;
+        }
+        ImGui::SameLine(0.0f, px(kSpaceXs));
+        if (toggle(msg::log_details, Icon::Layers, _log_details)) {
+            _log_details = !_log_details;
+            _log_shown_dirty = true;
+            _log_scroll_end = true;
+            save_settings();
+        }
+        ImGui::SameLine(0.0f, px(kSpaceXs));
+        if (ui::IconButton(msg::log_copy, Icon::Copy, ui::Tone::Ghost, side)) {
+            std::string all;
+            for (const auto& e : _log) { all += e.text; all += '\n'; }
+            ImGui::SetClipboardText(all.c_str());
+        }
+        ImGui::SameLine(0.0f, px(kSpaceXs));
+        if (ui::IconButton(msg::log_clear, Icon::Trash, ui::Tone::Ghost, side)) clear_log();
+        height = std::max(side, height - side - st.ItemSpacing.y);
+    }
+
     ImGui::BeginChild("##log", ImVec2(0, height), ImGuiChildFlags_Borders,
                       ImGuiWindowFlags_HorizontalScrollbar);
     // Monospace, a touch under the body size: columns of numbers line up.
@@ -284,6 +324,11 @@ void GuiApp::draw_log_panel(float height) {
     if (_log_scroll_end) {
         _log_scroll_end = false;
         _log_follow = true;
+    }
+    if (_log_unfollow) {
+        _log_unfollow = false;
+        _log_follow = false;
+        ImGui::SetScrollY(std::max(0.0f, ImGui::GetScrollMaxY() - ImGui::GetTextLineHeightWithSpacing()));
     }
     if (_log_dropped) {
         if (!_log_follow)
@@ -298,8 +343,17 @@ void GuiApp::draw_log_panel(float height) {
     // where a bug report is copied from.
     if (_log_shown_dirty) {
         _log_shown.clear();
+        // Case-insensitive in ASCII, which covers paths, numbers and flags.
+        auto fold = [](std::string t) {
+            for (char& c : t)
+                if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+            return t;
+        };
+        const std::string want = fold(_log_filter);
         for (size_t i = 0; i < _log.size(); i++)
-            if (_log_details || !_log[i].detail) _log_shown.push_back(i);
+            if ((_log_details || !_log[i].detail) &&
+                (want.empty() || fold(_log[i].text).find(want) != std::string::npos))
+                _log_shown.push_back(i);
         _log_shown_dirty = false;
     }
 

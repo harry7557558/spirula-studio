@@ -169,7 +169,11 @@ void GuiApp::draw_train() {
     const int step = stepping ? _runner.latest_progress().step : -1;
     // The images view's textures are ~0.7 GB at 60 MP; hidden, training can have them.
     if (_preview_images) _images.draw(stepping, step);
-    else                 { _images.destroy_gl(); _viewport.draw(stepping, step); }
+    else                 {
+        _images.destroy_gl();
+        _viewport.draw(stepping, step);
+        draw_train_hud();
+    }
     ImGui::EndChild();
     draw_status_strip();
     draw_log_panel(log_h);
@@ -807,6 +811,76 @@ void GuiApp::draw_train_controls() {
             ui::help_on_hover(msg::stop_help);
             break;
         }
+    }
+}
+
+// The run's numbers over the bottom-left of the image as it trains: each the
+// latest value and, under it, its course so far.
+void GuiApp::draw_train_hud() {
+    const TrainRunner::Phase ph = _runner.phase();
+    if (ph != TrainRunner::Phase::Training && ph != TrainRunner::Phase::Done) return;
+    static std::vector<TrainRunner::MetricPoint> pts;
+    _runner.get_metrics(pts);
+    if (pts.size() < 2) return;
+    float ix, iy, iw, ih;
+    _viewport.image_rect(ix, iy, iw, ih);
+    const float tw = px(128.0f), th = px(66.0f), gap = px(kSpaceS), margin = px(kSpaceM);
+    const int fits = (int)((iw - 2.0f * margin + gap) / (tw + gap));
+    if (fits < 1 || ih < th * 3.0f) return;
+
+    struct Tile {
+        const char* label;
+        float (*get)(const TrainRunner::MetricPoint&);
+        int digits;
+    };
+    static const Tile tiles[] = {
+        {"PSNR", [](const TrainRunner::MetricPoint& p) { return p.psnr; }, 2},
+        {"SSIM", [](const TrainRunner::MetricPoint& p) { return p.ssim; }, 3},
+        {nullptr, [](const TrainRunner::MetricPoint& p) { return p.rgb_loss; }, 4},
+        {nullptr, [](const TrainRunner::MetricPoint& p) { return p.num_splats; }, -1},
+    };
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const size_t stride = std::max<size_t>(1, pts.size() / 96);
+    float x = ix + margin;
+    const float y = iy + ih - margin - th;
+    const int n = std::min<int>(fits, (int)std::size(tiles));
+    for (int t = 0; t < n; t++) {
+        const Tile& tile = tiles[t];
+        const ImVec2 p(x, y), q(x + tw, y + th);
+        dl->AddRectFilled(p, q, ImGui::GetColorU32(fade(kFrameBg, 0.78f)), px(10.0f));
+        dl->AddRect(p, q, ImGui::GetColorU32(fade(kText, 0.08f)), px(10.0f));
+        const char* label = tile.label ? tile.label
+                          : t == 2 ? msg::metric_loss.get() : msg::home_kind_splats.get();
+        const float label_fs = std::round(ImGui::GetFontSize() * 0.82f);
+        dl->AddText(ImGui::GetFont(), label_fs, ImVec2(x + px(10.0f), y + px(7.0f)),
+                    ImGui::GetColorU32(kTextHint), label);
+        const float last = tile.get(pts.back());
+        char v[32];
+        if (tile.digits < 0) std::snprintf(v, sizeof v, "%s", format_count((double)last).c_str());
+        else std::snprintf(v, sizeof v, "%.*f", tile.digits, last);
+        const float big = std::round(ImGui::GetFontSize() * 1.2f);
+        dl->AddText(ui::BoldFont(), big, ImVec2(x + px(10.0f), y + px(7.0f) + label_fs + px(1.0f)),
+                    ImGui::GetColorU32(kText), v);
+
+        // The course: scaled to its own range, newest at the right.
+        float lo = FLT_MAX, hi = -FLT_MAX;
+        for (size_t i = 0; i < pts.size(); i += stride) {
+            lo = std::min(lo, tile.get(pts[i]));
+            hi = std::max(hi, tile.get(pts[i]));
+        }
+        lo = std::min(lo, last);
+        hi = std::max(hi, last);
+        const float sx0 = x + px(10.0f), sx1 = q.x - px(10.0f);
+        const float sy0 = q.y - px(20.0f), sy1 = q.y - px(7.0f);
+        std::vector<ImVec2> line;
+        const size_t count = (pts.size() + stride - 1) / stride;
+        for (size_t i = 0, k = 0; i < pts.size(); i += stride, k++) {
+            const float u = count > 1 ? (float)k / (float)(count - 1) : 1.0f;
+            const float val = hi > lo ? (tile.get(pts[i]) - lo) / (hi - lo) : 0.5f;
+            line.push_back(ImVec2(sx0 + u * (sx1 - sx0), sy1 - val * (sy1 - sy0)));
+        }
+        dl->AddPolyline(line.data(), (int)line.size(), ImGui::GetColorU32(kAccentText), 0, px(1.4f));
+        x += tw + gap;
     }
 }
 

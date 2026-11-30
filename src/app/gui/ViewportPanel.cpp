@@ -1605,11 +1605,22 @@ void ViewportPanel::draw_controls(bool engine, const ImVec2& avail) {
     const ImGuiWindowFlags overlay = ImGuiWindowFlags_NoScrollbar |
         ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings |
         ImGuiWindowFlags_NoBackground;
+    // A strip of frosted glass: the controls float over the picture rather
+    // than sitting in boxes of their own.
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(kSpaceXs), px(kSpaceXs)));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, px(10.0f));
     ImGui::BeginChild("##vpcontrols", ImVec2(0.0f, 0.0f),
-                      ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY, overlay);
+                      ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY |
+                          ImGuiChildFlags_AlwaysUseWindowPadding,
+                      overlay);
+    ImGui::PopStyleVar(2);
+    overlay_backdrop(ImGui::GetColorU32(fade(kFrameBg, 0.7f)), false);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, fade(kText, 0.10f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, fade(kText, 0.16f));
     place(text_w(msg::viewport_options.get()) + 2.0f * st.FramePadding.x);
     const bool was_open = _options_open;
-    if (was_open) ImGui::PushStyleColor(ImGuiCol_Button, st.Colors[ImGuiCol_ButtonActive]);
+    if (was_open) ImGui::PushStyleColor(ImGuiCol_Button, fade(kText, 0.16f));
     if (ui::Button(msg::viewport_options)) _options_open = !_options_open;
     if (was_open) ImGui::PopStyleColor();
     _options_button_hovered = ImGui::IsItemHovered();
@@ -1642,6 +1653,7 @@ void ViewportPanel::draw_controls(bool engine, const ImVec2& avail) {
                  : spirula::i18n::format(msg::overlay_points, {(long long)_preview.num_points()}));
     const std::string legend = grid_legend();
     if (!legend.empty()) note(legend);
+    ImGui::PopStyleColor(3);
     ImGui::EndChild();
 
     if (_options_open) {

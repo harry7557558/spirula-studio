@@ -770,6 +770,7 @@ private:
     void draw_basic_options();
     void draw_train_controls();
     void draw_metrics();
+    void draw_train_hud();
     void draw_status_strip();
     // Right-aligned VRAM readout on the status strip; x0/avail describe the
     // strip's content region (window-local left edge and width).
@@ -1464,6 +1465,8 @@ private:
     bool _log_details = false;
     size_t _log_dropped = 0;
     bool _log_follow = true;
+    bool _log_unfollow = false;   // the Follow button turned off: step off the bottom
+    std::string _log_filter;
     // Set from the jump button and the context menu, which are both drawn in
     // windows of their own -- ImGui's scroll calls act on the current window,
     // so neither can move the panel directly.
