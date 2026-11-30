@@ -987,12 +987,36 @@ int main() {
               "The second frame produces a fresh decoder token at the same prompt coordinates");
     }
     {
+        check(session.encodeImage(img), "re-encode source image for mask-grid check");
         sam::VisualPrompt vp;
         vp.box = {30.0f, 20.0f, 130.0f, 100.0f};
         vp.use_box = true;
         vp.multimask = true;
         sam::Result r = session.segmentVisual(vp);
         check(r.detections.size() == 3, "segmentVisual (box, multimask) returns 3 masks");
+    }
+    {
+        check(session.encodeImage(img), "re-encode source image for mask-grid check");
+        sam::VisualPrompt vp;
+        vp.box = {30.0f, 20.0f, 130.0f, 100.0f};
+        vp.use_box = true;
+        vp.pos_points.push_back({80.0f, 60.0f});
+        const sam::Result source = session.segmentVisual(vp);
+        const bool encoded = session.encodeImage(img, 80, 0);
+        check(encoded, "encode source RGB with a narrower mask grid");
+        if (encoded) {
+            vp.box.x0 *= 0.5f;
+            vp.box.x1 *= 0.5f;
+            vp.pos_points.front().x *= 0.5f;
+            const sam::Result capped = session.segmentVisual(vp);
+            check(capped.detections.size() == 1 && capped.detections[0].mask.width == 80 &&
+                      capped.detections[0].mask.height == 120 && finite_result(capped),
+                  "mask export uses the specified width and the source height");
+            check(source.detections.size() == 1 && capped.detections.size() == 1 &&
+                      !source.detections[0].sam_token.empty() &&
+                      source.detections[0].sam_token == capped.detections[0].sam_token,
+                  "equivalent clicks and boxes decode identically across mask grids");
+        }
     }
 
     std::printf("\nVideo tracking\n");
@@ -1058,7 +1082,7 @@ int main() {
         sam::MaskOptions mo;
         mo.model = path;
         mo.video = false;
-        mo.max_size = 0;
+        mo.max_size = 93;
         mo.threshold = 0.0f;
         mo.keep_prompted = true;   // with nothing named, must still keep all
         mo.feature_text = "sky; cloud";
@@ -1140,7 +1164,7 @@ int main() {
             sam::MaskOptions mo;
             mo.model = p2;
             mo.video = true;
-            mo.max_size = 0;
+            mo.max_size = 93;
             sam::SeedPrompt a;                      // object 0, frame 0
             a.prompt.pos_points.push_back({80.0f, 60.0f});
             sam::SeedPrompt b;                      // object 1, frame 2

@@ -164,12 +164,20 @@ bool Session::loadModel(const ModelParams& params) {
 }
 
 bool Session::encodeImage(const Image& image) {
+    return encodeImage(image, 0, 0);
+}
+
+bool Session::encodeImage(const Image& image, int output_width, int output_height) {
     if (!impl_->loaded) {
         impl_->error = "no model loaded";
         return false;
     }
-    if (image.empty() || image.channels != 3) {
+    if (image.empty() || image.channels != 3 || image.width <= 0 || image.height <= 0) {
         impl_->error = "encodeImage: expected a non-empty 3-channel RGB image";
+        return false;
+    }
+    if (output_width < 0 || output_height < 0) {
+        impl_->error = "encodeImage: output dimensions must be non-negative";
         return false;
     }
     try {
@@ -183,8 +191,8 @@ bool Session::encodeImage(const Image& image) {
         nn::tensor_from_host(img, host.data(), (int64_t)host.size());
 
         model::encode_image(impl_->model, impl_->arena, img, impl_->feats);
-        impl_->feats.orig_width = image.width;
-        impl_->feats.orig_height = image.height;
+        impl_->feats.orig_width = output_width > 0 ? output_width : image.width;
+        impl_->feats.orig_height = output_height > 0 ? output_height : image.height;
         vk::Stream::get().sync();
         impl_->error.clear();
         return true;
