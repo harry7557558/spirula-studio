@@ -18,7 +18,7 @@ struct AttnParams {
     uint32_t nq, nk, n_heads;
     float    scale;
     uint32_t q_stride, k_stride, v_stride, out_stride;
-    uint32_t bias_stride_h, bias_stride_q, keys_per_split, n_splits;
+    uint32_t bias_stride_h, bias_stride_q, bias_stride_b, keys_per_split, n_splits;
 };
 
 struct CombineParams {
@@ -139,6 +139,7 @@ void attention_one(const Tensor& out, const Tensor& q, const Tensor& k, const Te
     p.out_stride = (uint32_t)(o.out_stride > 0 ? o.out_stride : dim);
     p.bias_stride_h = (uint32_t)(o.bias_stride_h > 0 ? o.bias_stride_h : nq * nk);
     p.bias_stride_q = (uint32_t)(o.bias_stride_q > 0 ? o.bias_stride_q : nk);
+    p.bias_stride_b = (uint32_t)o.bias_stride_b;
 
     if (o.bias_mode == AttnBias::PerKey)
         NN_CHECK(o.bias.valid() && o.bias.numel() >= nk,
@@ -207,12 +208,31 @@ void set_coop_matrix2_enabled(bool on) {
     g_coop_matrix2_enabled.store(on, std::memory_order_relaxed);
 }
 
+uint64_t attention_scratch_bytes(int64_t nq, int64_t nk, const AttnOpts& o) {
+    const auto splits = key_split(nq, o.batch, nk, o).splits;
+    if (splits <= 1) return 0;
+    const uint64_t rows = (uint64_t)splits * o.n_heads * nq;
+    return vk::Arena::alignedBytes(rows * o.head_dim * sizeof(float)) +
+           vk::Arena::alignedBytes(rows * 2 * sizeof(float));
+}
+
 // SAM's memory attention is ~190 GFLOP in one dispatch, ~2 s on a 2-CU iGPU and
 // past its watchdog, so a problem over the submit budget runs as slices: query
 // blocks, or batch items when the batch stride is derived from nq.
 void attention(const Tensor& out, const Tensor& q, const Tensor& k, const Tensor& v,
                int64_t nq, int64_t nk, const AttnOpts& o) {
     NN_CHECK(o.head_dim > 0 && o.n_heads > 0, "attention: head_dim/n_heads unset");
+    NN_CHECK(o.bias_stride_b >= 0 && o.bias_stride_b <= UINT32_MAX,
+             "attention: invalid batch bias stride");
+    if (o.bias_stride_b > 0) {
+        int64_t extent = nk;
+        if (o.bias_mode == AttnBias::Full || o.bias_mode == AttnBias::Window) {
+            extent += (o.n_heads - 1) * (o.bias_stride_h > 0 ? o.bias_stride_h : nq * nk) +
+                      (nq - 1) * (o.bias_stride_q > 0 ? o.bias_stride_q : nk);
+        }
+        NN_CHECK(o.bias.valid() && o.bias.numel() >= (o.batch - 1) * o.bias_stride_b + extent,
+                 "attention: batch bias tensor is too small");
+    }
     if (metal_attention(out, q, k, v, nq, nk, o)) return;
     const AttnKernel kn = attention_kernel(q, k, o, key_split(nq, o.batch, nk, o).splits);
     const double cap = vk::Stream::get().workCap(kn.entry, kn.espec);
@@ -235,6 +255,10 @@ void attention(const Tensor& out, const Tensor& q, const Tensor& k, const Tensor
         for (int64_t b0 = 0; b0 < o.batch; b0 += per) {
             so.batch = (int)std::min<int64_t>(per, o.batch - b0);
             if (o.bias_mode == AttnBias::Window) so.labels = o.labels.offsetElems(b0 * nq);
+            if (o.bias_stride_b > 0) {
+                const auto offset = b0 * o.bias_stride_b;
+                so.bias = o.bias.offsetElems(offset).view(o.bias.numel() - offset);
+            }
             attention_one(out.offsetElems(b0 * nq * os), q.offsetElems(b0 * nq * qs),
                           k.offsetElems(b0 * nk * ks), v.offsetElems(b0 * nk * vs), nq, nk,
                           so, nq, o.batch);

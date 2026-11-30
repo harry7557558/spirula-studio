@@ -54,8 +54,8 @@ struct RpbAxisWeights {
 };
 
 struct RpbParams {
-    float* out;     // [heads, nq + 1, grid, grid]
-    float* boxes;   // [nq, 4] (cx, cy, w, h)
+    float* out;     // [batch, heads, nq + 1, grid, grid]
+    float* boxes;   // [batch, nq, 4] (cx, cy, w, h)
     float* coords;  // [grid] i / grid
     RpbAxisWeights x;
     RpbAxisWeights y;
@@ -64,6 +64,7 @@ struct RpbParams {
     uint hidden;
     uint heads;
     uint half_weights;
+    uint batch;
     uint groups_per_row;
 };
 
@@ -89,8 +90,11 @@ void rpb_fused(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
     uint y0 = ((group / tiles) % tiles) * RPB_AXIS_TILE;
     uint row = group / (tiles * tiles);
     uint qi = row % (p.nq + 1u);
-    uint h0 = (row / (p.nq + 1u)) * RPB_HEAD_TILE;
-    if (h0 >= p.heads) return;
+    uint head_tiles = (p.heads + RPB_HEAD_TILE - 1u) / RPB_HEAD_TILE;
+    uint head_row = row / (p.nq + 1u);
+    uint b = head_row / head_tiles;
+    uint h0 = (head_row % head_tiles) * RPB_HEAD_TILE;
+    if (b >= p.batch) return;
 
     uint width = min(RPB_AXIS_TILE, p.grid - x0);
     uint height = min(RPB_AXIS_TILE, p.grid - y0);
@@ -102,7 +106,7 @@ void rpb_fused(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
         RpbAxisWeights w = axis == 0u ? p.x : p.y;
         uint half_weights = p.half_weights >> (2u * axis);
         float coord = p.coords[s];
-        uint box = (qi - 1u) * 4u + axis;
+        uint box = (b * p.nq + qi - 1u) * 4u + axis;
         float center = p.boxes[box];
         float radius = 0.5f * p.boxes[box + 2u];
         float low = rpb_log_delta(coord, center - radius);
@@ -136,7 +140,8 @@ void rpb_fused(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
         uint cell = i - h * area;
         uint y = cell / width;
         uint x = cell - y * width;
-        uint dst = (((h0 + h) * (p.nq + 1u) + qi) * p.grid + y0 + y) * p.grid + x0 + x;
+        uint head = b * p.heads + h0 + h;
+        uint dst = ((head * (p.nq + 1u) + qi) * p.grid + y0 + y) * p.grid + x0 + x;
         uint base = h * (2u * RPB_AXIS_TILE);
         p.out[dst] = qi == 0u ? 0.0f : rpb_axes[base + width + y] + rpb_axes[base + x];
     }
@@ -147,11 +152,12 @@ void rpb_fused(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
 // ---------------------------------------------------------------------------
 
 struct PoolParams {
-    float* out;      // [C]
-    uint*  x;        // [T, C]
-    uint*  weights;  // [T] f32; already 1/n_valid for valid tokens, 0 for padding
+    float* out;      // [batch, C]
+    uint*  x;        // [batch, T, C]
+    uint*  weights;  // [batch, T] f32; 1/n_valid for valid tokens, 0 for padding
     uint   T;
     uint   C;
+    uint   batch;
     uint   groups_per_row;
 };
 
@@ -159,12 +165,35 @@ struct PoolParams {
 [numthreads(WG, 1, 1)]
 void pool_weighted(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
                    uniform PoolParams p) {
-    uint c = fold_index(gid, tid, p.groups_per_row, uint(WG));
-    if (c >= p.C) return;
+    uint i = fold_index(gid, tid, p.groups_per_row, uint(WG));
+    if (i >= p.batch * p.C) return;
+    uint c = i % p.C;
+    uint base = (i / p.C) * p.T;
     float acc = 0.0f;
     for (uint t = 0; t < p.T; ++t)
-        acc += asfloat(p.x[t * p.C + c]) * asfloat(p.weights[t]);
-    p.out[c] = acc;
+        acc += asfloat(p.x[(base + t) * p.C + c]) * asfloat(p.weights[base + t]);
+    p.out[i] = acc;
+}
+
+struct ScoreParams {
+    float* out;
+    float* queries;
+    float* prompt;
+    uint nq, C, rows, groups_per_row;
+    float scale;
+};
+
+[shader("compute")]
+[numthreads(WG, 1, 1)]
+void score_queries(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
+                   uniform ScoreParams p) {
+    uint q = fold_index(gid, tid, p.groups_per_row, uint(WG));
+    if (q >= p.rows) return;
+    uint prompt_base = (q / p.nq) * p.C;
+    float score = 0.0f;
+    for (uint c = 0; c < p.C; ++c)
+        score += p.queries[q * p.C + c] * p.prompt[prompt_base + c];
+    p.out[q] = score * p.scale;
 }
 
 // ---------------------------------------------------------------------------

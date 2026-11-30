@@ -15,6 +15,7 @@
 #include "nn/vk/Context.h"
 #include "nn/vk/MetalInterop.h"
 #include "nn/vk/Stream.h"
+#include "nn/vk/StreamTesting.h"
 #include "nn/vk/Transfer.h"
 
 #include <algorithm>
@@ -887,6 +888,68 @@ void test_attention(vk::Arena& arena) {
                            c.H, c.HD, o.scale, &bias, c.mode, ref);
             return ref;
         });
+        set_coop_matrix_enabled(true);
+    }
+
+    {
+        vk::ArenaScope scope(arena);
+        constexpr int B = 3, nq = 5, nk = 7, H = 2, HD = 32, dim = H * HD;
+        const auto q = randn(B * nq * dim), k = randn(B * nk * dim);
+        const auto v = randn(B * nk * dim);
+        const Tensor tq = upload_f32(arena, q, B * nq, dim);
+        const Tensor tk = upload_f32(arena, k, B * nk, dim);
+        const Tensor tv = upload_f32(arena, v, B * nk, dim);
+        const Tensor out = arena_tensor(arena, DType::F32, B * nq, dim);
+        auto rows = [](const std::vector<float>& x, int b, int n) {
+            return std::vector<float>(x.begin() + b * n, x.begin() + (b + 1) * n);
+        };
+        for (AttnBias mode : {AttnBias::PerKey, AttnBias::Full}) {
+            vk::ArenaScope bias_scope(arena);
+            const int size = mode == AttnBias::Full ? H * nq * nk : nk;
+            const int stride = size + 3;
+            auto bias = randn(B * stride);
+            if (mode == AttnBias::PerKey) {
+                for (int b = 0; b < B; ++b)
+                    for (int j = b + 1; j < nk; ++j) bias[b * stride + j] = -1e9f;
+            }
+            AttnOpts o;
+            o.batch = B;
+            o.n_heads = H;
+            o.head_dim = HD;
+            o.scale = 1.0f / std::sqrt((float)HD);
+            o.bias_mode = mode;
+            o.bias = upload_f32(arena, bias, B * stride);
+            o.bias_stride_b = stride;
+            for (int tier = 0; tier < 3; ++tier) {
+                const bool coop = tier >= 1, coop2 = tier == 2;
+                set_coop_matrix_enabled(coop);
+                set_coop_matrix2_enabled(coop2);
+                if (coop && (!coop_matrix_enabled() || HD % 16 != 0)) continue;
+                if (coop2 && !coop_matrix2_enabled()) continue;
+                std::vector<float> want, phrase;
+                for (int b = 0; b < B; ++b) {
+                    const auto qb = rows(q, b, nq * dim), kb = rows(k, b, nk * dim);
+                    const auto vb = rows(v, b, nk * dim), bb = rows(bias, b, stride);
+                    attn_reference(coop ? round_f16(qb) : qb, coop ? round_f16(kb) : kb,
+                                   coop2 ? round_f16(vb) : vb, nq, nk, H, HD, o.scale, &bb, mode,
+                                   phrase);
+                    want.insert(want.end(), phrase.begin(), phrase.end());
+                }
+                const char* name = mode == AttnBias::PerKey ? "attn batch masks" : "attn batch bias";
+                vk::testing::override_work_cap(1e30);
+                attention(out, tq, tk, tv, nq, nk, o);
+                const auto actual = readback(out);
+                vk::testing::override_work_cap(8.0 * nq * nk * dim);
+                attention(out, tq, tk, tv, nq, nk, o);
+                vk::testing::override_work_cap(-1);
+                const auto suffix = tier == 0 ? "" : (tier == 1 ? " [coop]" : " [coop2]");
+                const auto label = std::string(name) + suffix;
+                const float tol = coop2 ? 2e-2f : 3e-4f;
+                check(label.c_str(), actual, want, tol);
+                check((label + " [submit slices]").c_str(), readback(out), want, tol);
+            }
+        }
+        set_coop_matrix2_enabled(true);
         set_coop_matrix_enabled(true);
     }
 

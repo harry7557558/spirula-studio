@@ -56,6 +56,7 @@ struct AttnParams {
     uint   out_stride;
     uint   bias_stride_h;
     uint   bias_stride_q;
+    uint   bias_stride_b;
     uint   keys_per_split;
     uint   n_splits;
 };
@@ -101,10 +102,11 @@ float score(float dot, uint q, uint k, uint j_end, uint head, uint batch, AttnPa
         return NEG_INF;
 
     float value = dot * p.scale;
+    const uint bias_base = batch * p.bias_stride_b;
     if (kBiasMode == BIAS_PERKEY)
-        value += asfloat(p.bias[k]);
+        value += asfloat(p.bias[bias_base + k]);
     if (kBiasMode == BIAS_FULL || kBiasMode == BIAS_WINDOW)
-        value += asfloat(p.bias[head * p.bias_stride_h + q * p.bias_stride_q + k]);
+        value += asfloat(p.bias[bias_base + head * p.bias_stride_h + q * p.bias_stride_q + k]);
     if (kBiasMode == BIAS_WINDOW && p.labels[batch * p.nq + q] != p.labels[batch * p.nq + k])
         value -= 100.0f;
     return value;

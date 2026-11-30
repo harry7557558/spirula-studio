@@ -91,6 +91,7 @@ struct AttnParams {
     uint   out_stride;
     uint   bias_stride_h;
     uint   bias_stride_q;
+    uint   bias_stride_b;
     uint   keys_per_split;
     uint   n_splits;
 };
@@ -119,6 +120,7 @@ void flash_attn_coop(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
     const uint head_off = head * HD;
     const uint qbase = batch * p.nq * p.q_stride + head_off;
     const uint kbase = batch * p.nk * p.k_stride + head_off;
+    const uint bias_base = batch * p.bias_stride_b;
     const uint vbase = batch * p.nk * p.v_stride + head_off;
     const uint obase = (kSplitK != 0)
                            ? (split * p.nq * p.out_stride + head_off)
@@ -209,15 +211,15 @@ void flash_attn_coop(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
                 if (gk >= j_end || gq >= p.nq) {
                     v = -1e30f;
                 } else if (kBiasMode == BIAS_PERKEY) {
-                    v += asfloat(p.bias[gk]);
+                    v += asfloat(p.bias[bias_base + gk]);
                 } else if (kBiasMode == BIAS_FULL) {
                     v += asfloat(
-                        p.bias[head * p.bias_stride_h + gq * p.bias_stride_q + gk]);
+                        p.bias[bias_base + head * p.bias_stride_h + gq * p.bias_stride_q + gk]);
                 } else if (kBiasMode == BIAS_CAUSAL) {
                     if (gk > gq) v = -1e30f;
                 } else if (kBiasMode == BIAS_WINDOW) {
                     v += asfloat(
-                        p.bias[head * p.bias_stride_h + gq * p.bias_stride_q + gk]);
+                        p.bias[bias_base + head * p.bias_stride_h + gq * p.bias_stride_q + gk]);
                     if (p.labels[batch * p.nq + gq] != p.labels[batch * p.nq + gk])
                         v -= 100.0f;
                 }

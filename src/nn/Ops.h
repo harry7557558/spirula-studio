@@ -182,6 +182,7 @@ struct AttnOpts {
     int64_t q_stride = 0, k_stride = 0, v_stride = 0, out_stride = 0;
     // For AttnBias::Full: element strides of the [n_heads][nq][nk] bias.
     int64_t bias_stride_h = 0, bias_stride_q = 0;
+    int64_t bias_stride_b = 0;  // PerKey, Full or Window; 0 broadcasts
     // Scratch for flash-decoding. When a problem has too few (queries x heads)
     // to fill the device -- one head over a few thousand queries, which is what
     // memory attention is -- the key range is split across extra workgroups and
@@ -200,6 +201,9 @@ struct AttnOpts {
 // the tiling and why it has to be this way.
 void attention(const Tensor& out, const Tensor& q, const Tensor& k, const Tensor& v,
                int64_t nq, int64_t nk, const AttnOpts& opts);
+
+// Aligned arena workspace for flash-decoding, when selected.
+uint64_t attention_scratch_bytes(int64_t nq, int64_t nk, const AttnOpts& opts);
 
 // In-place axial RoPE; freqs[n, head_dim/2, 2] holds (cos, sin).
 // split_half pairs dimensions i and i+head_dim/2 instead of 2i and 2i+1.
@@ -247,6 +251,7 @@ struct ConvOpts {
 // Runs as chunked im2col + GEMM; `arena` supplies the column workspace.
 void conv2d(vk::Arena& arena, const Tensor& out, const Tensor& in, const Tensor& w,
             int kh, int kw, const ConvOpts& opts = {});
+uint64_t conv2d_im2col_bytes(int64_t positions, int64_t row_elements);
 
 // Depthwise (groups == channels); w is [C, kh, kw].
 void conv2d_depthwise(const Tensor& out, const Tensor& in, const Tensor& w, int kh,
