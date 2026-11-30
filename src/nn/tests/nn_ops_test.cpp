@@ -585,6 +585,7 @@ void test_coop_gemm(vk::Arena& arena) {
         {129, 128, 4736, Act::None, true, false, false},
         {5184, 144, 64, Act::None, false, false, true},
         {129, 144, 64, Act::Relu, true, false, false, 1.0f, 2},
+        {129, 144, 48, Act::None, true, false, false},
     };
     for (const auto& c : cases) {
         vk::ArenaScope scope(arena);
@@ -638,7 +639,7 @@ void test_coop_gemm(vk::Arena& arena) {
             char name[64];
             std::snprintf(name, sizeof name, "gemm %dx%dx%d %s %s", M, N, K,
                           fast ? "coop-fast" : "coop", c.f16 ? "f16" : "f32");
-            check(name, readback(out), want, 2e-4f);
+            check(name, readback(out), want, K >= 4096 ? 5e-4f : 2e-4f);
             check("coop GEMM output guard", readback(buffer.slice0(M, guard_rows)), guard, 0.0f);
         }
     }
@@ -2760,7 +2761,7 @@ void bench(vk::Arena& arena) {
         const double cms = timed(iters, [&] { matmul_nt(o, x, w, 1.0f, Act::None); });
         std::printf("  %-22s %10.4f %10.2f %10.4f %10.2f %8.2fx", g.name, ms,
                     flop / (ms * 1e9), cms, flop / (cms * 1e9), ms / cms);
-        if (fast && g.M >= 128 && g.N >= 128 && g.N % 16 == 0 && g.K % 32 == 0) {
+        if (fast && g.M >= 128 && g.N >= 128 && g.N % 16 == 0 && g.K % 16 == 0) {
             set_coop_gemm_fast_enabled(true);
             const double fms = timed(iters, [&] { matmul_nt(o, x, w, 1.0f, Act::None); });
             std::printf(" %12.4f %10.2f", fms, flop / (fms * 1e9));

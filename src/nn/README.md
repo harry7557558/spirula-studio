@@ -76,7 +76,7 @@ more than the arithmetic.
 
   | when | kernel | tile |
   |---|---|---|
-  | wide cooperative GEMM, 32 KiB shared memory, dense input, `K` ≡ 0 mod 32 | `gemm_nt_coop_fast` | same output tile as `gemm_nt_coop`, `BK`=32 |
+  | wide cooperative GEMM, 32 KiB shared memory, dense input, `K` ≡ 0 mod 16 | `gemm_nt_coop_fast` | same output tile as `gemm_nt_coop`, `BK`=16 |
   | cooperative matrix, 16-byte aligned fp16 weight, `M,N ≥ 128`, `N,K` ≡ 0 mod 16 | `gemm_nt_coop` | 128×128 on wave32, 64×128 on wave64 |
   | cooperative matrix, 16-byte aligned fp16 weight, `16 ≤ M < 128`, `N ≥ 128`, `N,K` ≡ 0 mod 16 | `gemm_nt_coop_small_m` | 16×64 |
   | `M ≤ 4` | `gemm_nt_thin` | one workgroup per output element, reduce over K in registers |
@@ -88,13 +88,12 @@ more than the arithmetic.
   The thin kernel covers single-token projections and mask heads.
   `gemm_nt_big` stages FP16 weights in shared memory.
 
-  The Tiered Fast Path uses vector loads for 16-byte-aligned activation rows,
-  two 10 KiB A buffers and 8 KiB of subgroup-local epilogue staging.
-  Each subgroup loads weight fragments directly from global memory. One
-  workgroup barrier publishes each 32-column K tile. The epilogue synchronizes
-  within each subgroup. `nn_ops_test --bench` reports `coop` and `coop-fast`
-  side by side on eligible shapes. Set `SS_NN_GEMM_FAST=0` to use the
-  Baseline Vulkan Path.
+  The Tiered Fast Path uses vector loads for weights and 16-byte-aligned
+  activation rows. It double-buffers both operands in 24 KiB of shared memory.
+  One workgroup barrier publishes each 16-column K tile. The 8 KiB epilogue
+  uses subgroup barriers. `nn_ops_test --bench`
+  reports `coop` and `coop-fast` side by side on eligible shapes. Set
+  `SS_NN_GEMM_FAST=0` to use the Baseline Vulkan Path.
 
   `sparse_conv` uses the baseline kernels with `x` read through a neighbour
   table (`kGatherCi` in `gemm` and `gemm_coop`): row m, column t·Ci + c is
@@ -304,7 +303,7 @@ These are load-bearing; see `src/nn/vk/README.md` for the device baseline.
 2. The Baseline Vulkan Path has a **16 KiB** shared-memory budget, the Vulkan
    floor. The wide and small cooperative GEMMs use 14.0 and 4.75 KiB.
    Cooperative attention uses 15.3 KiB. The separate fast GEMM module uses
-   28 KiB and loads lazily after a 32 KiB runtime probe.
+   32 KiB and loads lazily after a 32 KiB runtime probe.
 3. Never leave a params pointer field null if a shader may load through it —
    CPU Vulkan implementations speculate loads across branches. Use
    `vk::or_fallback()`.

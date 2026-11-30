@@ -279,8 +279,7 @@ void dispatch_gemm(const Tensor& out, const Tensor& x_in, const Tensor& w_in,
         const int64_t tile_n = use_small_tile ? kCoopSmallTileN : kCoopTileN;
         const uint32_t tn = (uint32_t)((N + tile_n - 1) / tile_n);
         if (tn <= 65535) {
-            const bool use_fast = !use_small_tile && !gather && K % 32 == 0 &&
-                                  coop_gemm_fast_available(ctx);
+            const bool use_fast = !use_small_tile && !gather && coop_gemm_fast_available(ctx);
             const bool vector_x = x.ptr % 16 == 0 && (p.x_row_stride * x_elem) % 16 == 0;
             const uint32_t last_spec = use_fast ? (uint32_t)vector_x : (uint32_t)(gather ? g.ci : 0);
             vk::SpecList cspec{(uint32_t)(x.dtype == DType::F16),
