@@ -1146,7 +1146,7 @@ void CompareView::draw_pane(int index, const ImVec2& size, const std::function<v
             ui::TextDisabled(msg::viewer_loading);
             break;
         case SplatViewer::State::Failed:
-            ui::TextColored(ImVec4(1, 0.5f, 0.5f, 1), msg::viewer_failed);
+            ui::TextColored(kErr, msg::viewer_failed);
             ui::TextDisabledRaw(m.src.error());
             break;
         case SplatViewer::State::Ready:

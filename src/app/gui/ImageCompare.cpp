@@ -1270,7 +1270,7 @@ void ImageCompare::draw(bool training, int step) {
     if (_tex_dirty) rebuild_textures();
 
     if (!_error.empty()) {
-        ui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), msg::viewport_render_error,
+        ui::TextColored(kErr, msg::viewport_render_error,
                         {_error});
         return;
     }

@@ -2410,7 +2410,7 @@ void ViewportPanel::draw_engine(bool training, const ImVec2& avail, int step) {
         ui::TextDisabledRaw(line);
     }
     if (!_last_error.empty() && _tex)
-        ui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), msg::viewport_render_error,
+        ui::TextColored(kErr, msg::viewport_render_error,
                         {_last_error});
 }
 

@@ -617,8 +617,7 @@ void EditSession::draw_panel() {
         ui::TextDisabledWrapped(msg::sparse_edit_help);
     if (d.dirty()) ui::TextDisabled(msg::save_unsaved);
     if (!_status.empty())
-        ui::TextColoredWrappedRaw(_status_err ? ImVec4(1, 0.5f, 0.5f, 1)
-                                              : ImVec4(0.6f, 0.9f, 0.6f, 1),
+        ui::TextColoredWrappedRaw(_status_err ? kErr : kOk,
                                   _status);
     // The edit stays open behind a render, so what it did is what is filmed.
     if (_to_render) {
@@ -892,8 +891,8 @@ void EditSession::draw_transform_tab(float full) {
     const bool marker_dataset = !_marker_dataset.directory.empty();
     if (!marker_dataset) ui::TextDisabledWrapped(mmsg::marker_dataset_missing);
     if (!_marker_status.empty())
-        ui::TextColoredWrappedRaw(_marker_status_err ? ImVec4(1, 0.5f, 0.5f, 1)
-                                                   : st.Colors[ImGuiCol_Text], _marker_status);
+        ui::TextColoredWrappedRaw(_marker_status_err ? kErr : st.Colors[ImGuiCol_Text],
+                                  _marker_status);
     if (_marker_busy.load())
         ui::Text(mmsg::marker_progress, {(long long)_marker_done.load(), (long long)_marker_total.load()});
     ImGui::BeginDisabled(!marker_dataset);

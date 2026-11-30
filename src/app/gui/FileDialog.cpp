@@ -307,7 +307,7 @@ bool FileDialog::draw() {
             ImGui::EndDisabled();
             if (exists) {
                 ImGui::SameLine();
-                ui::TextColored(ImVec4(1.0f, 0.78f, 0.35f, 1.0f),
+                ui::TextColored(kWarn,
                                 msg::fd_will_replace);
             }
         } else if (_mode == Mode::Folder || _mode == Mode::FileOrFolder) {

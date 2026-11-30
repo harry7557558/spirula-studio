@@ -371,7 +371,7 @@ void ViewportPanel::draw_view_buttons() {
     if (_views->error.empty()) {
         ui::Text(msg::viewport_views);
     } else {
-        ui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), msg::viewport_views);
+        ui::TextColored(kErr, msg::viewport_views);
         ui::help_on_hover(msg::view_save_failed, {_views->error});
     }
     int rename = -1;
