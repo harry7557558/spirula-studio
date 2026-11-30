@@ -528,12 +528,12 @@ The PCG's scatter pass (`Sp -= sum_obs Acp v`, one task per run of images)
 reads each observation's `[Jc | Jp]` rows in camera order, while the Jacobian
 pass stores them point-major for the gather. Read in place that is five random
 pages per observation and was two thirds of every PCG iteration, unmoved by
-fp32 rows or by halving the threads. `camCopy()` therefore copies the rows into
-camera order after each Jacobian pass whenever CG is in use: one more copy of
-the Jacobians in RAM (4.5 GB at 13.4M observations with per-image intrinsics),
-kept out of `estimateMB` so the solver, fp32 and fallback choices are those of
-a solver without it. On a 4,680-image model the scatter fell 0.257 -> 0.066 s
-for a 0.21 s copy per Jacobian pass, bit-identical.
+fp32 rows or by halving the threads. The Jacobian pass therefore also writes
+each observation's rows into a camera-ordered copy whenever CG is in use: one
+more copy of the Jacobians in RAM (4.5 GB at 13.4M observations with per-image
+intrinsics), kept out of `estimateMB` so the solver, fp32 and fallback choices
+are those of a solver without it. On a 4,680-image model the scatter fell
+0.257 -> 0.066 s, bit-identical.
 
 Measured against the fp64 GPU path on an RTX 5070 Laptop, same machine, one
 global BA: a 152-image capture 1.85 s against 0.81 s, a 1015-image one
