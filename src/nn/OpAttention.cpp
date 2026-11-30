@@ -4,11 +4,14 @@
 #include "nn/vk/Stream.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace nn {
 
 namespace {
+
+std::atomic<bool> g_coop_matrix2_enabled{true};
 
 struct AttnParams {
     uint64_t out, q, k, v, bias, part_ml, labels;
@@ -90,16 +93,15 @@ struct AttnKernel {
 
 AttnKernel attention_kernel(const Tensor& q, const Tensor& k, const AttnOpts& o,
                             uint32_t splits) {
-    // Tensor cores carry Q @ K^T when the head dim is a multiple of the fragment's
-    // K: Hiera's 96 is, its 72 is not, and the rest are 16, 32, 64 or 256.
-    // attention_coop.slang says why P @ V stays on the scalar path.
     const bool coop = o.allow_coop && coop_matrix_enabled() && o.head_dim % 16 == 0;
+    const bool coop2 = coop && o.head_dim <= 256 && coop_matrix2_enabled();
     AttnKernel kn;
-    kn.entry = coop ? "attention_coop.flash_attn_coop" : "attention.flash_attn";
+    kn.entry = coop2 ? "attention_coop2.flash_attn_coop2"
+                     : coop ? "attention_coop.flash_attn_coop" : "attention.flash_attn";
     kn.spec = {(uint32_t)o.head_dim, (uint32_t)o.bias_mode, (uint32_t)(q.dtype == DType::F16),
                (uint32_t)(k.dtype == DType::F16), splits > 1 ? 1u : 0u};
     kn.espec = kn.spec;
-    if (coop)
+    if (coop && !coop2)
         kn.espec.values[kn.espec.count++] = 256u / vk::Context::get().preferredSubgroupSize();
     return kn;
 }
@@ -195,6 +197,15 @@ void attention_one(const Tensor& out, const Tensor& q, const Tensor& k, const Te
 }
 
 }  // namespace
+
+bool coop_matrix2_enabled() {
+    return g_coop_matrix2_enabled.load(std::memory_order_relaxed) &&
+           vk::Context::get().hasCoopMat2() && coop_matrix_enabled();
+}
+
+void set_coop_matrix2_enabled(bool on) {
+    g_coop_matrix2_enabled.store(on, std::memory_order_relaxed);
+}
 
 // SAM's memory attention is ~190 GFLOP in one dispatch, ~2 s on a 2-CU iGPU and
 // past its watchdog, so a problem over the submit budget runs as slices: query

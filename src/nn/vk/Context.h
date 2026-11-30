@@ -114,6 +114,7 @@ public:
     bool     hasSubgroupSizeControl() const { return subgroup_size_control_; }
     uint32_t preferredSubgroupSize()  const { return preferred_subgroup_; }
     uint32_t maxPushConstantsSize()   const { return limits_.maxPushConstantsSize; }
+    uint32_t maxComputeSharedMemory() const { return limits_.maxComputeSharedMemorySize; }
     bool     profiling()              const { return profiling_; }
     float    timestampPeriod()        const { return limits_.timestampPeriod; }
 
@@ -126,6 +127,7 @@ public:
     //
     // $SS_NN_COOPMAT=0 forces it off, for bisecting a numerical difference.
     bool               hasCoopMat()    const { return coopmat_; }
+    bool               hasCoopMat2()   const { return coopmat2_; }
     const std::string& coopMatReason() const { return coopmat_reason_; }
 
     // 64-bit integer arithmetic, which only the `*_wide` shader modules use --
@@ -214,6 +216,7 @@ private:
     bool        int64_ = false;
     bool        metal_objects_ = false;
     bool        coopmat_ = false;
+    bool        coopmat2_ = false;
     std::string coopmat_reason_ = "not probed";
 };
 

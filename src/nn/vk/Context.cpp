@@ -721,6 +721,36 @@ void Context::createDevice(const ContextOptions& opts) {
     NN_LOG_DEBUG("[vk] cooperative matrix: %s\n",
                  coopmat_ ? "16x16x16 fp16/fp32" : coopmat_reason_.c_str());
 
+#ifdef VK_NV_cooperative_matrix2
+    if (coopmat_ && preferred_subgroup_ == 32 && maxComputeSharedMemory() >= 32768 &&
+        envFlagDefaultOn("NN_COOPMAT2") && has(VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME)) {
+        VkPhysicalDeviceCooperativeMatrix2FeaturesNV pcm2{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV};
+        VkPhysicalDeviceSubgroupSizeControlFeaturesEXT psg{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES_EXT};
+        VkPhysicalDeviceFeatures2 pf2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        pf2.pNext = &pcm2;
+        pcm2.pNext = &psg;
+        vkGetPhysicalDeviceFeatures2(physical_, &pf2);
+
+        VkPhysicalDeviceSubgroupProperties sp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+        VkPhysicalDeviceSubgroupSizeControlPropertiesEXT sc{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES_EXT};
+        VkPhysicalDeviceProperties2 pp2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        pp2.pNext = &sp;
+        sp.pNext = &sc;
+        vkGetPhysicalDeviceProperties2(physical_, &pp2);
+
+        coopmat2_ = pcm2.cooperativeMatrixPerElementOperations == VK_TRUE &&
+                    psg.subgroupSizeControl == VK_TRUE && psg.computeFullSubgroups == VK_TRUE &&
+                    (sc.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) &&
+                    sc.maxComputeWorkgroupSubgroups >= 8 &&
+                    (sp.supportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT);
+        if (coopmat2_) exts.push_back(VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME);
+    }
+#endif
+    NN_LOG_DEBUG("[vk] cooperative matrix 2 attention: %s\n", coopmat2_ ? "enabled" : "disabled");
+
     // ---- video decode ---------------------------------------------------
     bool want_video = opts.want_video;
 #ifdef SS_HAVE_VIDEO
@@ -902,6 +932,15 @@ void Context::createDevice(const ContextOptions& opts) {
     if (coopmat_) {
         fcm.pNext = chain;
         chain = &fcm;
+    }
+#endif
+#ifdef VK_NV_cooperative_matrix2
+    VkPhysicalDeviceCooperativeMatrix2FeaturesNV fcm2{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV};
+    if (coopmat2_) {
+        fcm2.cooperativeMatrixPerElementOperations = VK_TRUE;
+        fcm2.pNext = chain;
+        chain = &fcm2;
     }
 #endif
     // Decoded pictures are multi-planar YCbCr images. We never sample them --

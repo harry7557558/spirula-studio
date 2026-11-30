@@ -13,7 +13,7 @@ workflows; physical or logical device handles are never shared.
 
 Runtime knobs: `SS_NN_LOG=0..3`, `SS_VK_DEVICE=<index|name|auto|uuid:hex>`,
 `SS_PROFILE=1`, `SS_VK_VALIDATION=1`, `SS_NN_DEBUG_SYNC=1`, `SS_NN_COOPMAT=0`,
-`SS_SUBMIT_BUDGET_MS`, `SS_VK_SUBMIT_LOG` (docs/notes/gpu-submit-budget.md),
+`SS_NN_COOPMAT2=0`, `SS_SUBMIT_BUDGET_MS`, `SS_VK_SUBMIT_LOG` (docs/notes/gpu-submit-budget.md),
 `SS_NN_METAL=0|1` (macOS, below).
 
 Host loops in `core/Parallel.h` accept a process-local thread cap through
@@ -94,14 +94,18 @@ more than the arithmetic.
   table, not `x`. The gathered loads, not the multiply, bound it at narrow
   widths: at 32 output channels the tensor-core kernel is only 10% faster.
 
-- **Attention** has a cooperative-matrix variant too (`flash_attn_coop`),
-  selected whenever the device offers tensor cores and `head_dim` is a multiple
-  of 16 — Hiera's 96 qualifies, its 72 does not. Only `Q @ K^T` moves: the
-  second matmul rescales its accumulator by a per-query factor on every key
-  tile, and the KHR extension does not say which element of a fragment a lane
-  holds, so that rescale is not expressible. The score matrix has no such
-  problem because the softmax already reads it by (row, column) out of shared
-  memory. Everything below applies to both.
+- **Attention** uses 16×16×16 cooperative matrices for head dimensions
+  divisible by 16. The Baseline Vulkan Path (`flash_attn_coop`) computes
+  `Q @ K^T` on tensor cores and uses scalar FP32 for `P @ V`. The Tiered Fast
+  Path (`flash_attn_coop2`) also uses tensor cores for `P @ V`, staging V once
+  per key tile and applying online softmax rescaling and final normalization
+  to the FP32 output fragments with `MapElement`. Both P and V enter the
+  matmul in FP16.
+
+  The tier requires `VK_NV_cooperative_matrix2` per-element operations,
+  32-lane full subgroups with quad operations, and at least 32 KiB of compute
+  shared memory. Set `SS_NN_COOPMAT2=0` to use the baseline kernel.
+  `nn_ops_test --bench` compares `coop` and `coop2` on supported devices.
 
   The scalar kernel is one 64-query × 32-key tile whatever the head dim: Q and K are
   staged in 16-dim chunks, so shared memory no longer scales with `head_dim`
@@ -118,7 +122,7 @@ more than the arithmetic.
 
 ## What the kernels are actually bound by
 
-Measured with `nn_ops_test --bench`, which runs both kernels at the shapes SAM 3
+Measured with `nn_ops_test --bench`, which runs the attention kernels at the shapes SAM 3
 uses. The fp32 analysis below is from an RTX 3070 Laptop; the cooperative-matrix
 numbers are from an RTX 5070 Laptop, where the fp32 kernels land at 7.2–8.4
 TFLOP/s. Worth reading before tuning either of them, because the two are bound

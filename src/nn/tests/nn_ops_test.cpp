@@ -17,11 +17,13 @@
 #include "nn/vk/Transfer.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstring>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -68,8 +70,8 @@ void check(const char* name, const std::vector<float>& got, const std::vector<fl
     size_t worst_i = 0;
     for (size_t i = 0; i < got.size(); ++i) {
         double denom = std::max(floor, (double)std::fabs(want[i]));
-        double e = std::fabs((double)got[i] - (double)want[i]) / denom;
-        if (!std::isfinite(e)) e = HUGE_VAL;
+        double e = std::isfinite(got[i]) ? std::fabs((double)got[i] - (double)want[i]) / denom
+                                         : HUGE_VAL;
         if (e > worst) { worst = e; worst_i = i; }
     }
     if (worst > tol) {
@@ -107,14 +109,6 @@ std::vector<float> round_f16(const std::vector<float>& v) {
     std::vector<float> out(v.size());
     for (size_t i = 0; i < v.size(); ++i) out[i] = half_to_float(float_to_half(v[i]));
     return out;
-}
-
-// Every attention case is checked on both paths where the device offers both:
-// the scalar kernel against an exact reference, the cooperative-matrix one --
-// which only takes head dims that are a multiple of 16 -- against the rounded
-// one. Running both in one process is what `set_coop_matrix_enabled` is for.
-bool coop_attn(int head_dim) {
-    return vk::Context::get().hasCoopMat() && head_dim % 16 == 0;
 }
 
 float act_ref(float x, Act a) {
@@ -679,17 +673,84 @@ void attn_reference(const std::vector<float>& q, const std::vector<float>& k,
         }
 }
 
+template <typename Test>
+void for_coop_attention(int head_dim, Test test) {
+    if (!vk::Context::get().hasCoopMat() || head_dim % 16 != 0) return;
+    set_coop_matrix_enabled(true);
+    set_coop_matrix2_enabled(false);
+    test(false, " [coop]", 3e-4f);
+    set_coop_matrix2_enabled(true);
+    // The second matmul consumes half-precision probabilities.
+    if (coop_matrix2_enabled()) test(true, " [coop2]", 1.5e-2f);
+}
+
+template <typename Reference>
+void check_coop_attention(const char* name, const Tensor& out, const Tensor& q, const Tensor& k,
+                          const Tensor& v, int nq, int nk, const AttnOpts& o, Reference reference) {
+    for_coop_attention(o.head_dim, [&](bool coop2, const char* suffix, float tol) {
+        attention(out, q, k, v, nq, nk, o);
+        check((std::string(name) + suffix).c_str(), readback(out), reference(coop2), tol);
+    });
+}
+
+void test_vit_attention(vk::Arena& arena) {
+    if (!vk::Context::get().hasCoopMat()) return;
+    const int H = 16, HD = 64, dim = H * HD;
+    struct Case { int batch, tokens; const char* name; };
+    for (const Case c : {Case{9, 576, "attn ViT window"}, Case{1, 5184, "attn ViT global"}}) {
+        vk::ArenaScope scope(arena);
+        const size_t size = (size_t)c.batch * c.tokens * dim;
+        const auto q = randn(size), k = randn(size), v = randn(size);
+        const Tensor tq = upload_f32(arena, q, c.batch, c.tokens, dim);
+        const Tensor tk = upload_f32(arena, k, c.batch, c.tokens, dim);
+        const Tensor tv = upload_f32(arena, v, c.batch, c.tokens, dim);
+        const Tensor out = arena_tensor(arena, DType::F32, c.batch, c.tokens, dim);
+        AttnOpts o;
+        o.n_heads = H;
+        o.head_dim = HD;
+        o.batch = c.batch;
+        o.arena = &arena;
+        const std::array rows{0, 15, 16, c.tokens / 2, c.tokens - 1};
+        // Run the full dispatch and use every key in each sampled query's CPU reference.
+        for_coop_attention(HD, [&](bool coop2, const char* suffix, float tol) {
+            attention(out, tq, tk, tv, c.tokens, c.tokens, o);
+            const auto result = readback(out);
+            std::vector<float> got, want;
+            for (int b = 0; b < c.batch; ++b) {
+                const size_t begin = (size_t)b * c.tokens * dim;
+                const size_t end = begin + (size_t)c.tokens * dim;
+                std::vector<float> queries, ref;
+                for (int row : rows) {
+                    const size_t start = begin + (size_t)row * dim;
+                    queries.insert(queries.end(), q.begin() + start, q.begin() + start + dim);
+                    got.insert(got.end(), result.begin() + start, result.begin() + start + dim);
+                }
+                const std::vector<float> keys(k.begin() + begin, k.begin() + end);
+                const std::vector<float> values(v.begin() + begin, v.begin() + end);
+                attn_reference(round_f16(queries), round_f16(keys),
+                               coop2 ? round_f16(values) : values, (int)rows.size(), c.tokens, H, HD,
+                               1.0f / std::sqrt((float)HD), nullptr, AttnBias::None, ref);
+                want.insert(want.end(), ref.begin(), ref.end());
+            }
+            check((std::string(c.name) + suffix).c_str(), got, want, tol);
+        });
+    }
+}
+
 void test_attention(vk::Arena& arena) {
-    struct Case { int nq, nk, H, HD; AttnBias mode; const char* name; };
+    struct Case {
+        int nq, nk, H, HD;
+        AttnBias mode;
+        const char* name;
+        bool q16 = false, kv16 = false;
+    };
     const Case cases[] = {
         {40, 40, 4, 64, AttnBias::None, "attn 40x40 h4 d64"},
         {70, 33, 8, 32, AttnBias::None, "attn 70x33 h8 d32 (ragged)"},
-        {32, 32, 1, 256, AttnBias::None, "attn 32x32 h1 d256 (memory attn)"},
+        {33, 79, 1, 256, AttnBias::None, "attn d256 (memory attn)"},
+        {67, 95, 2, 128, AttnBias::None, "attn d128 (ragged, fp16 Q)", true},
         {17, 96, 2, 16, AttnBias::None, "attn 17x96 h2 d16"},
-        // Hiera's head dim divides neither 16 nor the 16-wide staging chunk:
-        // 96 for tiny/small, 72 for large/b+. The second one is q-pooled, so
-        // nq is a quarter of nk.
-        {49, 49, 8, 96, AttnBias::None, "attn h8 d96 (hiera tiny)"},
+        {49, 49, 8, 96, AttnBias::None, "attn d96 (fp16 KV)", false, true},
         {16, 64, 16, 72, AttnBias::None, "attn h16 d72 pooled (hiera large)"},
         {24, 24, 2, 64, AttnBias::Causal, "attn causal (text encoder)"},
         {12, 20, 3, 32, AttnBias::PerKey, "attn per-key bias (padding)"},
@@ -709,6 +770,7 @@ void test_attention(vk::Arena& arena) {
             tbias = upload_f32(arena, bias, c.nk);
         } else if (c.mode == AttnBias::Full) {
             bias = randn((size_t)c.H * c.nq * c.nk);
+            std::fill_n(bias.begin(), c.nk, -std::numeric_limits<float>::infinity());
             tbias = upload_f32(arena, bias, (int64_t)c.H * c.nq * c.nk);
         }
 
@@ -719,9 +781,14 @@ void test_attention(vk::Arena& arena) {
         o.scale = 1.0f / std::sqrt((float)c.HD);
         o.bias_mode = c.mode;
         o.bias = tbias;
-        Tensor tq = upload_f32(arena, q, c.nq, dim);
-        Tensor tk = upload_f32(arena, k, c.nk, dim);
-        Tensor tv = upload_f32(arena, v, c.nk, dim);
+        if (c.q16) q = round_f16(q);
+        if (c.kv16) {
+            k = round_f16(k);
+            v = round_f16(v);
+        }
+        Tensor tq = c.q16 ? upload_f16(arena, q, c.nq, dim) : upload_f32(arena, q, c.nq, dim);
+        Tensor tk = c.kv16 ? upload_f16(arena, k, c.nk, dim) : upload_f32(arena, k, c.nk, dim);
+        Tensor tv = c.kv16 ? upload_f16(arena, v, c.nk, dim) : upload_f32(arena, v, c.nk, dim);
 
         set_coop_matrix_enabled(false);
         attention(to, tq, tk, tv, c.nq, c.nk, o);
@@ -729,24 +796,21 @@ void test_attention(vk::Arena& arena) {
         attn_reference(q, k, v, c.nq, c.nk, c.H, c.HD, o.scale, &bias, c.mode, want);
         check(c.name, readback(to), want, 3e-4f);
 
-        if (coop_attn(c.HD)) {
-            set_coop_matrix_enabled(true);
-            attention(to, tq, tk, tv, c.nq, c.nk, o);
-            std::vector<float> want16;
-            attn_reference(round_f16(q), round_f16(k), v, c.nq, c.nk, c.H, c.HD, o.scale,
-                           &bias, c.mode, want16);
-            check((std::string(c.name) + " [coop]").c_str(), readback(to), want16, 3e-4f);
-        }
+        check_coop_attention(c.name, to, tq, tk, tv, c.nq, c.nk, o, [&](bool coop2) {
+            std::vector<float> ref;
+            attn_reference(round_f16(q), round_f16(k), coop2 ? round_f16(v) : v, c.nq, c.nk,
+                           c.H, c.HD, o.scale, &bias, c.mode, ref);
+            return ref;
+        });
         set_coop_matrix_enabled(true);
     }
 
-    // Batched: the ViT's window attention runs 9 independent 576-token problems.
+    // Independent batched windows with query and key tails.
     {
         vk::ArenaScope scope(arena);
-        const int B = 3, nq = 20, H = 2, HD = 32, dim = H * HD;
-        auto q = randn((size_t)B * nq * dim);
-        auto k = randn((size_t)B * nq * dim);
-        auto v = randn((size_t)B * nq * dim);
+        const int B = 3, nq = 37, H = 2, HD = 64, dim = H * HD;
+        const auto q = randn((size_t)B * nq * dim), k = randn((size_t)B * nq * dim),
+                   v = randn((size_t)B * nq * dim);
         Tensor to = arena_tensor(arena, DType::F32, B, nq, dim);
         AttnOpts o;
         o.n_heads = H;
@@ -755,43 +819,27 @@ void test_attention(vk::Arena& arena) {
         Tensor tq = upload_f32(arena, q, B, nq, dim);
         Tensor tk = upload_f32(arena, k, B, nq, dim);
         Tensor tv = upload_f32(arena, v, B, nq, dim);
+        auto reference = [&](bool qk16, bool v16) {
+            std::vector<float> want((size_t)B * nq * dim);
+            for (int b = 0; b < B; ++b) {
+                auto slice = [&](const std::vector<float>& input, bool fp16) {
+                    std::vector<float> batch(input.begin() + (size_t)b * nq * dim,
+                                             input.begin() + (size_t)(b + 1) * nq * dim);
+                    return fp16 ? round_f16(batch) : batch;
+                };
+                std::vector<float> ref;
+                attn_reference(slice(q, qk16), slice(k, qk16), slice(v, v16), nq, nq, H, HD,
+                               1.0f / std::sqrt((float)HD), nullptr, AttnBias::None, ref);
+                std::copy(ref.begin(), ref.end(), want.begin() + (size_t)b * nq * dim);
+            }
+            return want;
+        };
         set_coop_matrix_enabled(false);
         attention(to, tq, tk, tv, nq, nq, o);
-        std::vector<float> want((size_t)B * nq * dim);
-        for (int b = 0; b < B; ++b) {
-            std::vector<float> qb(q.begin() + (size_t)b * nq * dim,
-                                  q.begin() + (size_t)(b + 1) * nq * dim);
-            std::vector<float> kb(k.begin() + (size_t)b * nq * dim,
-                                  k.begin() + (size_t)(b + 1) * nq * dim);
-            std::vector<float> vb(v.begin() + (size_t)b * nq * dim,
-                                  v.begin() + (size_t)(b + 1) * nq * dim);
-            std::vector<float> ob;
-            attn_reference(qb, kb, vb, nq, nq, H, HD, 1.0f / std::sqrt((float)HD), nullptr,
-                           AttnBias::None, ob);
-            std::copy(ob.begin(), ob.end(), want.begin() + (size_t)b * nq * dim);
-        }
-        check("attn batched (ViT windows)", readback(to), want, 3e-4f);
+        check("attn batched (ViT windows)", readback(to), reference(false, false), 3e-4f);
+        check_coop_attention("attn batched (ViT windows)", to, tq, tk, tv, nq, nq, o,
+                             [&](bool coop2) { return reference(true, coop2); });
         set_coop_matrix_enabled(true);
-        if (coop_attn(HD)) {
-            attention(to, tq, tk, tv, nq, nq, o);
-            // Same reference loop, on operands rounded the way the fragments
-            // hold them.
-            const auto q16 = round_f16(q), k16 = round_f16(k);
-            std::vector<float> want16((size_t)B * nq * dim);
-            for (int b = 0; b < B; ++b) {
-                std::vector<float> qb(q16.begin() + (size_t)b * nq * dim,
-                                      q16.begin() + (size_t)(b + 1) * nq * dim);
-                std::vector<float> kb(k16.begin() + (size_t)b * nq * dim,
-                                      k16.begin() + (size_t)(b + 1) * nq * dim);
-                std::vector<float> vb(v.begin() + (size_t)b * nq * dim,
-                                      v.begin() + (size_t)(b + 1) * nq * dim);
-                std::vector<float> ob;
-                attn_reference(qb, kb, vb, nq, nq, H, HD, 1.0f / std::sqrt((float)HD),
-                               nullptr, AttnBias::None, ob);
-                std::copy(ob.begin(), ob.end(), want16.begin() + (size_t)b * nq * dim);
-            }
-            check("attn batched (ViT windows) [coop]", readback(to), want16, 3e-4f);
-        }
     }
 
     // Strided q/k/v: pointing straight into a fused [N, 3*E] projection.
@@ -819,33 +867,27 @@ void test_attention(vk::Arena& arena) {
         attn_reference(q, k, v, nq, nq, H, HD, 1.0f / std::sqrt((float)HD), nullptr,
                        AttnBias::None, want);
         check("attn fused-qkv strides", readback(to), want, 3e-4f);
+        check_coop_attention("attn fused-qkv strides", to, tqkv, tqkv.offsetElems(dim),
+                             tqkv.offsetElems(2 * dim), nq, nq, o, [&](bool coop2) {
+            std::vector<float> ref;
+            attn_reference(round_f16(q), round_f16(k), coop2 ? round_f16(v) : v, nq, nq, H, HD,
+                           1.0f / std::sqrt((float)HD), nullptr, AttnBias::None, ref);
+            return ref;
+        });
         set_coop_matrix_enabled(true);
-        if (coop_attn(HD)) {
-            attention(to, tqkv, tqkv.offsetElems(dim), tqkv.offsetElems(2 * dim), nq, nq,
-                      o);
-            std::vector<float> want16;
-            attn_reference(round_f16(q), round_f16(k), v, nq, nq, H, HD,
-                           1.0f / std::sqrt((float)HD), nullptr, AttnBias::None, want16);
-            check("attn fused-qkv strides [coop]", readback(to), want16, 3e-4f);
-        }
     }
 
-    // Flash-decoding: passing an arena lets the launcher split the key range
-    // across workgroups when there are too few queries x heads to fill the
-    // device, which is exactly the memory-attention shape. The partial
-    // softmaxes then have to merge back to the same answer.
-    //
-    // The per-key bias marks the tail of the range as padding, so at least one
-    // slice sees nothing but masked keys -- the case where a naive combine
-    // would inject phantom keys with weight exp(0).
+    // Split-K with ragged tiles, late maxima, and fully masked partials.
     {
         vk::ArenaScope scope(arena);
-        const int nq = 64, nk = 4096, H = 1, HD = 256, dim = H * HD;
+        const int nq = 67, nk = 4099, H = 1, HD = 256, dim = H * HD;
         auto q = randn((size_t)nq * dim);
         auto k = randn((size_t)nk * dim);
         auto v = randn((size_t)nk * dim);
         auto bias = std::vector<float>((size_t)nk, 0.0f);
-        for (int j = 3000; j < nk; ++j) bias[(size_t)j] = -1e9f;
+        for (int j = 0; j < nk; ++j)
+            bias[(size_t)j] = j < 3000 ? (float)(j / 128) * 0.5f
+                                       : -std::numeric_limits<float>::infinity();
 
         Tensor to = arena_tensor(arena, DType::F32, nq, dim);
         AttnOpts o;
@@ -865,14 +907,14 @@ void test_attention(vk::Arena& arena) {
                        AttnBias::PerKey, want);
         check("attn split-k (memory attn)", readback(to), want, 3e-4f);
 
+        check_coop_attention("attn split-k (memory attn)", to, tq, tk, tv, nq, nk, o,
+                             [&](bool coop2) {
+            std::vector<float> ref;
+            attn_reference(round_f16(q), round_f16(k), coop2 ? round_f16(v) : v, nq, nk, H, HD,
+                           1.0f / std::sqrt((float)HD), &bias, AttnBias::PerKey, ref);
+            return ref;
+        });
         set_coop_matrix_enabled(true);
-        if (coop_attn(HD)) {
-            attention(to, tq, tk, tv, nq, nk, o);
-            std::vector<float> want16;
-            attn_reference(round_f16(q), round_f16(k), v, nq, nk, H, HD,
-                           1.0f / std::sqrt((float)HD), &bias, AttnBias::PerKey, want16);
-            check("attn split-k (memory attn) [coop]", readback(to), want16, 3e-4f);
-        }
     }
 }
 
@@ -2206,7 +2248,7 @@ void test_segmentation_ops(vk::Arena& arena) {
     }
     {   // Window attention: the relative-position bias plus Swin's -100 mask.
         vk::ArenaScope scope(arena);
-        const int B = 3, N = 16, H = 2, HD = 32, dim = H * HD;
+        const int B = 3, N = 67, H = 2, HD = 64, dim = H * HD;
         auto q = randn((size_t)B * N * dim), k = randn((size_t)B * N * dim),
              v = randn((size_t)B * N * dim);
         auto bias = randn((size_t)H * N * N);
@@ -2225,7 +2267,7 @@ void test_segmentation_ops(vk::Arena& arena) {
         o.labels = tl;
         Tensor tq = upload_f32(arena, q, B, N, dim), tk = upload_f32(arena, k, B, N, dim),
                tv = upload_f32(arena, v, B, N, dim);
-        auto reference = [&](bool f16) {
+        auto reference = [&](bool qk16, bool v16) {
             std::vector<float> want((size_t)B * N * dim);
             for (int b = 0; b < B; ++b) {
                 std::vector<float> full((size_t)H * N * N);
@@ -2236,28 +2278,24 @@ void test_segmentation_ops(vk::Arena& arena) {
                                 bias[((size_t)h * N + i) * N + j] +
                                 (lab[(size_t)b * N + i] != lab[(size_t)b * N + j] ? -100.0f
                                                                                   : 0.0f);
-                auto sl = [&](const std::vector<float>& a) {
+                auto sl = [&](const std::vector<float>& a, bool fp16) {
                     std::vector<float> r(a.begin() + (size_t)b * N * dim,
                                          a.begin() + (size_t)(b + 1) * N * dim);
-                    return f16 ? round_f16(r) : r;
+                    return fp16 ? round_f16(r) : r;
                 };
                 std::vector<float> ob;
-                attn_reference(sl(q), sl(k), std::vector<float>(v.begin() + (size_t)b * N * dim,
-                                                               v.begin() + (size_t)(b + 1) * N * dim),
-                               N, N, H, HD, 1.0f / std::sqrt((float)HD), &full, AttnBias::Full,
-                               ob);
+                attn_reference(sl(q, qk16), sl(k, qk16), sl(v, v16), N, N, H, HD,
+                               1.0f / std::sqrt((float)HD), &full, AttnBias::Full, ob);
                 std::copy(ob.begin(), ob.end(), want.begin() + (size_t)b * N * dim);
             }
             return want;
         };
         set_coop_matrix_enabled(false);
         attention(to, tq, tk, tv, N, N, o);
-        check("attn window bias + mask", readback(to), reference(false), 3e-4f);
+        check("attn window bias + mask", readback(to), reference(false, false), 3e-4f);
+        check_coop_attention("attn window bias + mask", to, tq, tk, tv, N, N, o,
+                             [&](bool coop2) { return reference(true, coop2); });
         set_coop_matrix_enabled(true);
-        if (coop_attn(HD)) {
-            attention(to, tq, tk, tv, N, N, o);
-            check("attn window bias + mask [coop]", readback(to), reference(true), 3e-4f);
-        }
     }
     {   // patch_merge, odd edges included.
         vk::ArenaScope scope(arena);
@@ -2639,19 +2677,30 @@ void bench(vk::Arena& arena) {
     // `split` mirrors what the model gets: passing an arena lets the launcher
     // slice the key range when the shape does not produce enough workgroups.
     // The paired rows are the point of the table.
+    const bool coop2 = coop_matrix2_enabled();
     std::printf("\nAttention\n");
-    if (coop)
-        std::printf("  %-26s %10s %10s %10s %10s\n", "shape", "fp32 ms", "TFLOP/s",
-                    "coop ms", "TFLOP/s");
-    else
-        std::printf("  %-26s %10s %10s\n", "shape", "ms", "TFLOP/s");
-    struct A { int B, nq, nk, H, HD; bool split; const char* name; };
+    std::printf("  %-26s %10s %10s", "shape", "fp32 ms", "TFLOP/s");
+    if (coop) std::printf(" %10s %10s", "coop ms", "TFLOP/s");
+    if (coop2) std::printf(" %10s %10s", "coop2 ms", "TFLOP/s");
+    std::printf("\n");
+    struct A {
+        int B, nq, nk, H, HD;
+        bool split;
+        const char* name;
+        AttnBias bias = AttnBias::None;
+    };
     const A attns[] = {
         {9, 576,  576, 16,  64, false, "vit window"},
         {1, 5184, 5184, 16, 64, false, "vit global"},
+        {1, 32,     32, 16, 64, false, "text causal", AttnBias::Causal},
         {1, 5184, 5184,  8,  32, false, "fusion self"},
+        {1, 5184,   32,  8,  32, false, "fusion cross", AttnBias::PerKey},
+        {1, 201,   201,  8,  32, false, "detr self"},
+        {1, 201,    32,  8,  32, false, "detr text cross", AttnBias::PerKey},
+        {1, 201,  5184,  8,  32, true,  "detr image cross", AttnBias::Full},
         {1, 5184, 5184,  1, 256, false, "memory self"},
         {1, 5184, 5184,  1, 256, true,  "memory self  split-k"},
+        {1, 5184, 36288, 1, 256, true,  "sam3 memory cross split-k"},
         {1, 4096, 28672, 1, 256, false, "sam2 memory cross"},
         {1, 4096, 28672, 1, 256, true,  "sam2 memory cross  split-k"},
         {1, 5184, 5184,  4, 256, false, "memory self x4 heads"},
@@ -2671,19 +2720,35 @@ void bench(vk::Arena& arena) {
         ao.n_heads = a.H;
         ao.head_dim = a.HD;
         ao.batch = a.B;
+        ao.bias_mode = a.bias;
+        const int64_t bias_elems =
+            a.bias == AttnBias::Full ? (int64_t)a.H * a.nq * a.nk
+                                    : a.bias == AttnBias::PerKey ? a.nk : 0;
+        if (bias_elems != 0) {
+            ao.bias = arena_tensor(arena, DType::F32, bias_elems);
+            vk::Stream::get().fill(ao.bias.ptr, 0, (uint64_t)bias_elems * sizeof(float));
+        }
         if (a.split) ao.arena = &arena;
         const double flop = 4.0 * a.B * a.H * (double)a.nq * a.nk * a.HD;
+        auto dispatch = [&] { attention(o, q, k, v, a.nq, a.nk, ao); };
         set_coop_matrix_enabled(false);
-        const double ms = timed(5, [&] { attention(o, q, k, v, a.nq, a.nk, ao); });
-        if (!coop) {
-            std::printf("  %-26s %10.2f %10.2f\n", a.name, ms, flop / (ms * 1e9));
-            continue;
+        const double ms = timed(5, dispatch);
+        std::printf("  %-26s %10.2f %10.2f", a.name, ms, flop / (ms * 1e9));
+        if (coop) {
+            set_coop_matrix_enabled(true);
+            set_coop_matrix2_enabled(false);
+            const double cms = timed(5, dispatch);
+            std::printf(" %10.2f %10.2f", cms, flop / (cms * 1e9));
         }
-        set_coop_matrix_enabled(true);
-        const double cms = timed(5, [&] { attention(o, q, k, v, a.nq, a.nk, ao); });
-        std::printf("  %-26s %10.2f %10.2f %10.2f %10.2f\n", a.name, ms,
-                    flop / (ms * 1e9), cms, flop / (cms * 1e9));
+        if (coop2) {
+            set_coop_matrix2_enabled(true);
+            const double c2ms = timed(5, dispatch);
+            std::printf(" %10.2f %10.2f", c2ms, flop / (c2ms * 1e9));
+        }
+        std::printf("\n");
     }
+    set_coop_matrix_enabled(true);
+    set_coop_matrix2_enabled(true);
 }
 
 
@@ -2884,7 +2949,8 @@ int main(int argc, char** argv) {
             std::printf("  [%d] %-40s %-11s %5.1f GiB %s\n", d.index, d.name.c_str(),
                         d.type, d.vram_bytes / 1073741824.0,
                         d.usable ? "" : d.unusable_reason.c_str());
-        vk::Context::get();
+        const auto& ctx = vk::Context::get();
+        std::printf("Vulkan cooperative matrix 2: %s\n", ctx.hasCoopMat2() ? "enabled" : "unavailable");
         std::printf("Metal as requested: %s\n", metal_status().c_str());
         set_metal_enabled(false);
 
@@ -2918,7 +2984,9 @@ int main(int argc, char** argv) {
         test_small_m_gemm(arena);
         test_small_m_gemm_epilogue(arena);
         std::printf("Normalization\n");  test_norm(arena);
-        std::printf("Attention\n");      test_attention(arena);
+        std::printf("Attention\n");
+        test_attention(arena);
+        test_vit_attention(arena);
         std::printf("RoPE\n");           test_rope(arena);
         std::printf("Convolution\n");    test_conv(arena);
         std::printf("Spatial / gather\n"); test_spatial(arena);

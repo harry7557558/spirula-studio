@@ -160,6 +160,10 @@ void group_norm(vk::Arena& arena, const Tensor& out, const Tensor& x, const Tens
 // Attention
 // ================
 
+// NV attention tier. SS_NN_COOPMAT2=0 disables it at device creation.
+bool coop_matrix2_enabled();
+void set_coop_matrix2_enabled(bool on);
+
 struct AttnOpts {
     bool allow_coop = true;
     int   n_heads = 1;
