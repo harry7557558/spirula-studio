@@ -42,6 +42,7 @@ void GuiApp::draw_dataset_form(float height, bool running) {
 
     // Step settings stay editable until the runner consumes them; inputs and engine stay fixed.
     ui::BeginCard("##dscard_sources");
+    ui::CardTitle(msg::batch_row_inputs);
     ImGui::BeginDisabled(native_work_busy());
     draw_dataset_source();
 
@@ -98,6 +99,7 @@ void GuiApp::draw_dataset_form(float height, bool running) {
     ui::EndCard();
 
     ui::BeginCard("##dscard_masks");
+    ui::CardTitle(dmsg::step_masks);
     ImGui::BeginDisabled(dataset_locked(Stage::Masks));
     draw_masking_options(dataset_masking_panel());
     ImGui::EndDisabled();
@@ -105,11 +107,13 @@ void GuiApp::draw_dataset_form(float height, bool running) {
 
     // A laser scan gives the run its depth and normals.
     ui::BeginCard("##dscard_geometry");
+    ui::CardTitle(msg::timing_part_geometry);
     ImGui::BeginDisabled(dataset_locked(Stage::Geometry) || !_lidar.empty());
     draw_geometry_options();
     ImGui::EndDisabled();
     ui::EndCard();
     ui::BeginCard("##dscard_dense");
+    ui::CardTitle(spirula::i18n::msg::dense::title);
     ImGui::BeginDisabled(dataset_locked(Stage::Dense));
     draw_dense_options();
     ImGui::EndDisabled();
@@ -117,6 +121,7 @@ void GuiApp::draw_dataset_form(float height, bool running) {
 
     if (!_batch_active) {
         ui::BeginCard("##dscard_train");
+        ui::CardTitle(msg::screen_training);
         ImGui::PushID("dataset_training");
         ImGui::BeginDisabled(running || native_work_busy());
         if (ui::Checkbox(dmsg::train_after_creation, &_dataset_training.enabled))

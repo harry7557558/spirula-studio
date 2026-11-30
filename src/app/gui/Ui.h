@@ -660,7 +660,7 @@ inline void EndCard() { ImGui::EndChild(); }
 inline void CardTitle(const Msg& m) {
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, ::gui::kText);
-    PushBold();
+    ImGui::PushFont(BoldFont(), ImGui::GetStyle().FontSizeBase * 1.08f);
     ImGui::TextUnformatted(m.get());
     ImGui::PopFont();
     ImGui::PopStyleColor();
@@ -668,7 +668,7 @@ inline void CardTitle(const Msg& m) {
 inline void CardTitle(const Msg& m, std::initializer_list<Arg> a) {
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, ::gui::kText);
-    PushBold();
+    ImGui::PushFont(BoldFont(), ImGui::GetStyle().FontSizeBase * 1.08f);
     ImGui::TextUnformatted(format(m, a).c_str());
     ImGui::PopFont();
     ImGui::PopStyleColor();
