@@ -281,7 +281,7 @@ void RenderSession::draw_overwrite_popup() {
         start_export(false, true);
     }
     ImGui::SameLine();
-    if (ui::Button(msg::render_cancel)) ImGui::CloseCurrentPopup();
+    if (ui::IconTextButton(msg::render_cancel, Icon::Stop)) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 
@@ -330,7 +330,7 @@ void RenderSession::draw_panel() {
                                     ? msg::start_hint_photo : msg::start_hint_video);
         if (_project.output.kind != OutputKind::Photo) {
             const float half = (full - st.ItemSpacing.x) * 0.5f;
-            if (ui::Button(msg::quick_orbit, ImVec2(half, 0))) make_orbit();
+            if (ui::IconTextButton(msg::quick_orbit, Icon::Rotate, ui::Tone::Normal, ImVec2(half, 0))) make_orbit();
             ui::help_on_hover(msg::quick_orbit_help);
             ImGui::SameLine();
             bool have_ds = false;
@@ -339,11 +339,11 @@ void RenderSession::draw_panel() {
                                       s.view.ds->num_cameras > 1) ||
                           (s.dataset && s.dataset->num_cameras > 1);
             ImGui::BeginDisabled(!have_ds);
-            if (ui::Button(msg::quick_capture, ImVec2(half, 0))) follow_capture();
+            if (ui::IconTextButton(msg::quick_capture, Icon::Camera, ui::Tone::Normal, ImVec2(half, 0))) follow_capture();
             ImGui::EndDisabled();
             ui::help_on_hover_disabled(have_ds ? msg::quick_capture_help
                                                : msg::quick_capture_none);
-            if (!_flying && ui::Button(msg::quick_fly, ImVec2(full, 0))) start_flight();
+            if (!_flying && ui::IconTextButton(msg::quick_fly, Icon::Forward, ui::Tone::Normal, ImVec2(full, 0))) start_flight();
             ui::help_on_hover(msg::quick_fly_help);
         }
     }
@@ -365,10 +365,10 @@ void RenderSession::draw_panel() {
     // The way out, and the way to the editor, never scroll away.
     const float half = (full - st.ItemSpacing.x) * 0.5f;
     ImGui::BeginDisabled(exporting());
-    if (ui::Button(msg::to_edit, ImVec2(half, 0)) && _to_edit) _to_edit();
+    if (ui::IconTextButton(msg::to_edit, Icon::Pencil, ui::Tone::Normal, ImVec2(half, 0)) && _to_edit) _to_edit();
     ui::help_on_hover(msg::to_edit_help);
     ImGui::SameLine();
-    if (ui::Button(msg::leave, ImVec2(half, 0)) && _on_leave) _on_leave();
+    if (ui::IconTextButton(msg::leave, Icon::Close, ui::Tone::Normal, ImVec2(half, 0)) && _on_leave) _on_leave();
     ImGui::EndDisabled();
     if (!_status.empty()) {
         // One line; the whole of it is in the log and on hover.
@@ -395,7 +395,7 @@ void RenderSession::draw_flight_controls(float full) {
         return;
     }
     if (_project.output.kind == OutputKind::Photo) return;
-    if (ui::Button(msg::fly_new, ImVec2(full, 0))) start_flight();
+    if (ui::IconTextButton(msg::fly_new, Icon::Plus, ui::Tone::Normal, ImVec2(full, 0))) start_flight();
     ui::help_on_hover(msg::quick_fly_help);
     if (_flight.size() < 2 || _fit_keys.empty() || keys_json() != _fit_keys) return;
     ui::SeparatorText(msg::fit_title);
@@ -434,7 +434,7 @@ void RenderSession::draw_keys_section(float full) {
     ImGui::SameLine();
     int one = single_selected();
     ImGui::BeginDisabled(one < 0);
-    if (ui::Button(msg::key_update, ImVec2(half, 0))) update_key_from_view(one);
+    if (ui::IconTextButton(msg::key_update, Icon::Camera, ui::Tone::Normal, ImVec2(half, 0))) update_key_from_view(one);
     ImGui::EndDisabled();
     ui::help_on_hover(msg::key_update_help);
     if (ui::KeyButton(msg::key_look_through, half, "0")) look_through(_time);
@@ -1012,11 +1012,11 @@ void RenderSession::draw_effects_section(float full) {
         const float row = bw(msg::model_view) + bw(msg::model_edit) + xw + 2.0f * gst.ItemSpacing.x;
         ImGui::SameLine(std::max(ImGui::GetCursorPosX(), full - row));
         ImGui::BeginDisabled(r == 0);
-        if (ui::Button(msg::model_view)) view = i;
+        if (ui::IconTextButton(msg::model_view, Icon::Eye)) view = i;
         ImGui::EndDisabled();
         ui::help_on_hover_disabled(r == 0 ? msg::model_viewing : msg::model_view_help);
         ImGui::SameLine();
-        if (ui::Button(msg::model_edit)) edit = i;
+        if (ui::IconTextButton(msg::model_edit, Icon::Pencil)) edit = i;
         ui::help_on_hover(msg::model_edit_help);
         ImGui::SameLine();
         ImGui::BeginDisabled(_project.sources.size() < 2);
@@ -1113,7 +1113,7 @@ void RenderSession::draw_effects_section(float full) {
     if (remove >= 0) remove_source(remove);
     else if (view >= 0) view_source(view, false);
     else if (edit >= 0) view_source(edit, true);
-    if (ui::Button(msg::model_add) && _pick)
+    if (ui::IconTextButton(msg::model_add, Icon::Plus) && _pick)
         _pick(Pick::AddModel,
               _sources.empty() ? std::string()
                                : fs::u8path(_sources[0].path).parent_path().string(), "");
@@ -1263,7 +1263,7 @@ void RenderSession::draw_effects_section(float full) {
         std::swap(a, b);
         project_changed();
     }
-    if (ui::Button(msg::shot_add)) {
+    if (ui::IconTextButton(msg::shot_add, Icon::Plus)) {
         Shot s;
         s.start = _time;
         s.source = _project.shots.empty() ? 0 : _project.shots.back().source;
@@ -1354,9 +1354,9 @@ void RenderSession::draw_project_section(float full) {
         }
     }
     ImGui::SameLine();
-    if (ui::Button(msg::project_save_as, ImVec2(third, 0))) ask_save_as();
+    if (ui::IconTextButton(msg::project_save_as, Icon::Save, ui::Tone::Normal, ImVec2(third, 0))) ask_save_as();
     ImGui::SameLine();
-    if (ui::Button(msg::project_open, ImVec2(third, 0)) && _pick)
+    if (ui::IconTextButton(msg::project_open, Icon::Folder, ui::Tone::Normal, ImVec2(third, 0)) && _pick)
         _pick(Pick::OpenProject, dir, "");
     if (!_project_path.empty()) {
         ui::TextDisabledRaw(elide_middle(_project_path, full));
@@ -1528,7 +1528,7 @@ void RenderSession::draw_output_section(float full) {
         project_changed();
     }
     ImGui::SameLine();
-    if (ui::Button(msg::out_browse, ImVec2(px(90.0f), 0)) && _pick) {
+    if (ui::IconTextButton(msg::out_browse, Icon::Folder, ui::Tone::Normal, ImVec2(px(90.0f), 0)) && _pick) {
         _export_after_pick = false;
         _pick(Pick::Output, _sources.empty() ? "" : default_project_dir(_sources[0].path),
               suggested_output_name());
@@ -1551,7 +1551,7 @@ void RenderSession::draw_output_section(float full) {
         const std::string caption = spirula::i18n::format(
             msg::render_progress, {(long long)_job.frame, (long long)_job.frames});
         timed_progress_bar(_job_clock, caption.c_str(), full);
-        if (ui::Button(msg::render_cancel, ImVec2(full, 0))) cancel_export();
+        if (ui::IconTextButton(msg::render_cancel, Icon::Stop, ui::Tone::Normal, ImVec2(full, 0))) cancel_export();
     }
 }
 

@@ -760,7 +760,7 @@ void GuiApp::draw_colmap_options() {
         form_label(dmsg::colmap_vocab_tree.get());
         {
             const ImGuiStyle& st = ImGui::GetStyle();
-            const float browse = ImGui::CalcTextSize(dmsg::browse.get()).x + 2.0f * st.FramePadding.x;
+            const float browse = ui::IconTextButtonWidth(dmsg::browse);
             ImGui::SetNextItemWidth(
                 std::max(1.0f, ImGui::GetContentRegionAvail().x - browse - st.ItemSpacing.x));
         }
@@ -768,7 +768,7 @@ void GuiApp::draw_colmap_options() {
                                  &_colmap_job.vocab_tree_path);
         ImGui::SameLine();
         ImGui::PushID("vt");
-        if (ui::Button(dmsg::browse)) {
+        if (ui::IconTextButton(dmsg::browse, Icon::Folder)) {
             open_pick(PickAction::VocabTree, msg::pick_vocab_tree.get(),
                       FileDialog::Mode::File, {".bin"});
         }

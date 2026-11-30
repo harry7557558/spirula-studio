@@ -589,7 +589,7 @@ void GuiApp::draw_batch_row_dataset(BatchRow& row, int index) {
         row.sources.erase(row.sources.begin() + drop);
         batch_edited();
     }
-    if (ui::Button(msg::batch_add_video)) {
+    if (ui::IconTextButton(msg::batch_add_video, Icon::Film)) {
         _pick_row = index;
         open_pick(PickAction::BatchSourceVideo, msg::batch_pick_source.get(),
                   FileDialog::Mode::File,
@@ -598,7 +598,7 @@ void GuiApp::draw_batch_row_dataset(BatchRow& row, int index) {
                   "", /*multi=*/true);
     }
     ImGui::SameLine();
-    if (ui::Button(msg::batch_add_photos)) {
+    if (ui::IconTextButton(msg::batch_add_photos, Icon::Image)) {
         _pick_row = index;
         open_pick(PickAction::BatchSourceImages, msg::batch_pick_photos.get(),
                   FileDialog::Mode::Folder);
@@ -652,7 +652,7 @@ void GuiApp::draw_batch_row_train(BatchRow& row, int index) {
         batch_edited();
     }
     if (row.runs.empty()) ui::TextDisabled(msg::batch_runs_default);
-    if (ui::Button(msg::batch_add_run)) {
+    if (ui::IconTextButton(msg::batch_add_run, Icon::Plus)) {
         row.runs.push_back(batch_run_on_screen(row.dataset));
         batch_edited();
     }

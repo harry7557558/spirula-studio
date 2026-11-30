@@ -507,7 +507,7 @@ void GuiApp::draw_dataset_source() {
         if (ImGui::IsItemDeactivatedAfterEdit() && path_edit != s.path)
             replace_source(i, path_edit);
         ImGui::SameLine();
-        if (ui::Button(dmsg::browse)) {
+        if (ui::IconTextButton(dmsg::browse, Icon::Folder)) {
             _pick_source = (int)i;
             if (s.is_video)
                 open_pick(PickAction::SourceReplace, msg::pick_video_file.get(),
@@ -518,7 +518,7 @@ void GuiApp::draw_dataset_source() {
                           FileDialog::Mode::Folder);
         }
         ImGui::SameLine();
-        if (ui::Button(dmsg::remove)) remove = (int)i;
+        if (ui::IconTextButton(dmsg::remove, Icon::Trash)) remove = (int)i;
         {
             // The rate lives beside the video it describes rather than in the
             // settings below, so a list of clips reads as the one decision it
@@ -710,7 +710,7 @@ void GuiApp::draw_dataset_source() {
     form_label(dmsg::output_folder.get());
     {
         const ImGuiStyle& st = ImGui::GetStyle();
-        const float browse = ImGui::CalcTextSize(dmsg::browse.get()).x + 2.0f * st.FramePadding.x;
+        const float browse = ui::IconTextButtonWidth(dmsg::browse);
         ImGui::SetNextItemWidth(
             std::max(1.0f, ImGui::GetContentRegionAvail().x - browse - st.ItemSpacing.x));
     }
@@ -719,7 +719,7 @@ void GuiApp::draw_dataset_source() {
     // Two "Browse..." buttons in one scope: the message supplies the ID, so
     // they need distinguishing exactly as two identical literals would.
     ImGui::PushID("ws");
-    if (ui::Button(dmsg::browse)) {
+    if (ui::IconTextButton(dmsg::browse, Icon::Folder)) {
         open_pick(PickAction::Workspace, msg::pick_output_folder.get(),
                   FileDialog::Mode::Folder);
     }

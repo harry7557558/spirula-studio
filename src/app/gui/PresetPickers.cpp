@@ -477,10 +477,10 @@ void GuiApp::draw_dataset_preset_picker() {
             apply_dataset_builtin(picked.builtin);
     }
 
-    if (ui::Button(msg::preset_save)) open_preset_save(PresetKind::Dataset);
+    if (ui::IconTextButton(msg::preset_save, Icon::Save)) open_preset_save(PresetKind::Dataset);
     ui::help_on_hover(msg::preset_save_help);
     ImGui::SameLine();
-    if (ui::Button(msg::preset_load))
+    if (ui::IconTextButton(msg::preset_load, Icon::Folder))
         open_pick(PickAction::DatasetPresetFile, msg::preset_pick_file.get(),
                   FileDialog::Mode::File, {".json"});
     ui::help_on_hover(msg::preset_load_help_plain);
@@ -519,10 +519,10 @@ void GuiApp::draw_mesh_preset_picker() {
         }
     }
 
-    if (ui::Button(msg::preset_save)) open_preset_save(PresetKind::Mesh);
+    if (ui::IconTextButton(msg::preset_save, Icon::Save)) open_preset_save(PresetKind::Mesh);
     ui::help_on_hover(msg::preset_save_help);
     ImGui::SameLine();
-    if (ui::Button(msg::preset_load))
+    if (ui::IconTextButton(msg::preset_load, Icon::Folder))
         open_pick(PickAction::MeshPresetFile, msg::preset_pick_file.get(),
                   FileDialog::Mode::File, {".json"});
     ui::help_on_hover(msg::preset_load_help_plain);
@@ -590,10 +590,10 @@ bool GuiApp::draw_preset_picker() {
     ui::TextColoredWrappedRaw(
         kDim, _train_presets.file.empty() ? preset_help(_preset) : _train_presets.desc);
 
-    if (ui::Button(msg::preset_save)) open_preset_save(PresetKind::Train);
+    if (ui::IconTextButton(msg::preset_save, Icon::Save)) open_preset_save(PresetKind::Train);
     ui::help_on_hover(msg::preset_save_help);
     ImGui::SameLine();
-    if (ui::Button(msg::preset_load)) {
+    if (ui::IconTextButton(msg::preset_load, Icon::Folder)) {
         open_pick(PickAction::PresetFile, msg::preset_pick_file.get(),
                   FileDialog::Mode::File, {".json"});
     }

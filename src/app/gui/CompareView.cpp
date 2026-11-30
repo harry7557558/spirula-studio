@@ -1014,7 +1014,7 @@ void CompareView::draw_placement_popup(int index) {
     ui::SliderFloat3(msg::compare_rotation, m.euler, -180.0f, 180.0f, "%.1f");
     ImGui::SetNextItemWidth(w);
     ui::SliderFloat(msg::compare_size, &m.scale, 0.1f, 10.0f, "%.3f");
-    if (ui::Button(msg::compare_reset_placement)) {
+    if (ui::IconTextButton(msg::compare_reset_placement, Icon::Reset)) {
         for (int i = 0; i < 3; i++) m.offset[i] = m.euler[i] = 0.0f;
         m.scale = 1.0f;
         m.align = true;
@@ -1023,7 +1023,7 @@ void CompareView::draw_placement_popup(int index) {
     // Deferred to the next poll(): this popup lives inside the pane it is
     // about to move or delete.
     ImGui::BeginDisabled(index == 0);
-    if (ui::Button(msg::compare_move_left)) {
+    if (ui::IconTextButton(msg::compare_move_left, Icon::ChevronLeft)) {
         _pending_move_index = index;
         _pending_move = -1;
         ImGui::CloseCurrentPopup();
@@ -1031,14 +1031,14 @@ void CompareView::draw_placement_popup(int index) {
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(index + 1 >= count());
-    if (ui::Button(msg::compare_move_right)) {
+    if (ui::IconTextButton(msg::compare_move_right, Icon::ChevronRight)) {
         _pending_move_index = index;
         _pending_move = 1;
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ui::Button(msg::compare_remove)) {
+    if (ui::IconTextButton(msg::compare_remove, Icon::Trash)) {
         _pending_remove = index;
         ImGui::CloseCurrentPopup();
     }
