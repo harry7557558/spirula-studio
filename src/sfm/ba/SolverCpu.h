@@ -253,6 +253,29 @@ public:
                             prof_.scatter, prof_.priorMv, prof_.prec, prof_.coarse, vec,
                             prof_.dsolves, prof_.dprior, prof_.dfactor, prof_.dtri,
                             stats_.cg_fallbacks, prof_.fallback, prof_.camcopy);
+            uint32_t extImg = 0, intrImg = 0;
+            uint64_t extObs = 0, intrObs = 0;
+            for (uint32_t img = 0; img < nImg_; img++) {
+                const uint32_t nobs = P_.cam_obs_ranges[img + 1] - P_.cam_obs_ranges[img];
+                if (eoff_[img] != kNoSlot && efree_[img] < 6) extImg++, extObs += nobs;
+                withModel(model_[img], [&](auto M) {
+                    if (gz_[img] < decltype(M)::kNumIntr) intrImg++, intrObs += nobs;
+                });
+            }
+            sfm::slog::diag(sfm::slog::Tag::Map,
+                            "[prof]   cpu ba schur-jac: threads %d n %u shared %u passes %u "
+                            "jbackup %.3f jpass %.3f jtask_max %.3f jtask_sum %.3f jtasks %u "
+                            "jprior %.3f asms %u szero %.3f spair %.3f stask_max %.3f "
+                            "stask_sum %.3f stasks %u sfold %.3f pairs %llu cdiag %.3f cprior %.3f "
+                            "cpfac %.3f cbuilds %u cbasis %.3f casm %.3f cfac %.3f centries %llu "
+                            "ext_img %u ext_obs %llu intr_img %u intr_obs %llu",
+                            nthreads_, n_, m_, prof_.passes, prof_.jbackup, prof_.jpass,
+                            prof_.jtaskMax, prof_.jtaskSum, prof_.jtasks, prof_.jprior, prof_.asms,
+                            prof_.szero, prof_.spair, prof_.staskMax, prof_.staskSum, prof_.stasks,
+                            prof_.sfold, (unsigned long long)prof_.pairs, prof_.cdiag, prof_.cprior,
+                            prof_.cpfac, prof_.cbuilds, prof_.cbasis, prof_.casm, prof_.cfac,
+                            (unsigned long long)prof_.centries, extImg,
+                            (unsigned long long)extObs, intrImg, (unsigned long long)intrObs);
         }
     }
 
@@ -634,25 +657,36 @@ private:
             mark = now;
             return dt;
         };
+        auto tj = Clock::now();
         if (reuse) {
             Bp_ = Bp0_;  // the point back-substitution overwrote it in place
+            prof_.jbackup += lapSince(tj);
         } else {
             poses0_ = P_.poses;
             exts0_ = P_.exts;
             intr0_ = P_.intr;
             points0_ = P_.points;
+            prof_.jbackup += lapSince(tj);
             jacobianPass();
+            tj = Clock::now();
             Bp0_ = Bp_;
+            prof_.jbackup += lapSince(tj);
+            prof_.passes++;
         }
         if (hasPriors_) prior_.assemble(P_, P_.poses.data(), P_.exts.data(), damping, opt_.fix_rotations);
+        prof_.jprior += lapSince(tj);
         if (!reuse && opt_.gradient_tol > 0 && gradientConverged()) return 0;
         prof_.jac += lap();
         pointPrep(damping);
         prof_.prep += lap();
         if (cg) {
+            auto tc = Clock::now();
             cgCamDiag(damping);
+            prof_.cdiag += lapSince(tc);
             if (hasPriors_) addPriorCg();
+            prof_.cprior += lapSince(tc);
             cgPrecFactor();
+            prof_.cpfac += lapSince(tc);
             if (tcBuild_) coarseBuild();
             prof_.schur += lap();
             cgIters_ = runPCG(cgMaxit_);
@@ -718,10 +752,13 @@ private:
     // per range of points, so App/Bp need no atomics and every write is
     // sequential (observations are stored point-major).
     void jacobianPass() {
+        auto tp = Clock::now();
         withLoss(opt_.loss, [&](auto L) {
             using LT = decltype(L);
             const int nt = taskCount(nPts_, 2048, nthreads_);
+            taskSec_.assign(nt, 0.0);
             pool_->run(nt, nthreads_, [&](int t, int) {
+                auto t0 = Clock::now();
                 int64_t lo, hi;
                 taskRange(nPts_, nt, t, lo, hi);
                 double jcf[2 * kMaxCamDof], jpf[6], r[2], jcl[2 * kMaxCamDof], jpl[6];
@@ -784,8 +821,11 @@ private:
                     memcpy(&App_[9 * (size_t)p], App, sizeof App);
                     memcpy(&Bp_[3 * (size_t)p], Bp, sizeof Bp);
                 }
+                taskSec_[t] = lapSince(t0);
             });
         });
+        prof_.jpass += lapSince(tp);
+        addTaskTimes(prof_.jtaskMax, prof_.jtaskSum, prof_.jtasks);
         if (!camRowOff_.empty() && useCG_) {
             auto t = Clock::now();
             camCopy();
@@ -965,6 +1005,7 @@ private:
     }
 
     void schurAssemble(double lambda) {
+        auto ts = Clock::now();
         S_.zero(*pool_, nthreads_);
         std::fill(g_.begin(), g_.end(), 0.0);
         if (m_) {
@@ -973,7 +1014,12 @@ private:
         }
         const double dmp = 1.0 + lambda;
         const int nt = (int)asmSplit_.size() - 1;
+        taskSec_.assign(nt, 0.0);
+        taskPairs_.assign(nt, 0);
+        prof_.szero += lapSince(ts);
         pool_->run(nt, nthreads_, [&](int task, int) {
+            auto t0 = Clock::now();
+            uint64_t pairs = 0;
             double* sb = m_ ? &sbuf_[(size_t)task * m_ * n_] : nullptr;
             double* sg = m_ ? &sgbuf_[(size_t)task * m_] : nullptr;
             double z0[kMaxCamDof], z1[kMaxCamDof];
@@ -984,6 +1030,7 @@ private:
                 for (uint32_t t = P_.cam_obs_ranges[a]; t < P_.cam_obs_ranges[a + 1]; t++) {
                     const uint32_t oi = P_.cam_obs[t];
                     const uint32_t p = P_.obs_point[oi];
+                    pairs += oi - P_.obs_ranges[p];
                     const double* Wp = &W_[9 * (size_t)p];
                     double Jpi_b[6];
                     const double* Jpi = jpRow(oi, Jpi_b);
@@ -1032,7 +1079,13 @@ private:
                     }
                 }
             }
+            taskPairs_[task] = pairs;
+            taskSec_[task] = lapSince(t0);
         });
+        prof_.spair += lapSince(ts);
+        addTaskTimes(prof_.staskMax, prof_.staskSum, prof_.stasks);
+        for (uint64_t c : taskPairs_) prof_.pairs += c;
+        prof_.asms++;
         if (!m_) return;
         const int nt2 = taskCount(n_, 4096, nthreads_);
         pool_->run(nt2, nthreads_, [&](int t, int) {
@@ -1058,6 +1111,7 @@ private:
             for (int q = 0; q < nt; q++) s += sgbuf_[(size_t)q * m_ + k];
             g_[sharedCol_[k]] += s;
         }
+        prof_.sfold += lapSince(ts);
     }
 
     // ================
@@ -1360,7 +1414,9 @@ private:
     // write is its own: the B part from its frames' images, the Schur part
     // from the run pairs keyed to its rows.
     void coarseBuild() {
+        auto tb = Clock::now();
         coarseBasis();
+        prof_.cbasis += lapSince(tb);
         tcA_.zero(*pool_, nthreads_);
         const int nt = (int)tcSplit_.size() - 1;
         pool_->run(nt, nthreads_, [&](int task, int) {
@@ -1418,7 +1474,11 @@ private:
                 }
             }
         });
+        prof_.casm += lapSince(tb);
         tcA_.factor(*pool_, nthreads_, tcDiag_.data(), 1e-6);
+        prof_.cfac += lapSince(tb);
+        prof_.cbuilds++;
+        prof_.centries += tcEnt_.size() / 2;
     }
 
     void coarseApply(const std::vector<double>& r, std::vector<double>& z) {
@@ -1746,6 +1806,11 @@ private:
         double pcg = 0, gather = 0, bmul = 0, scatter = 0, priorMv = 0, prec = 0, coarse = 0;
         double dprior = 0, dfactor = 0, dtri = 0, fallback = 0, camcopy = 0;
         uint32_t pcgRuns = 0, pcgIts = 0, dsolves = 0;
+        double jbackup = 0, jpass = 0, jtaskMax = 0, jtaskSum = 0, jprior = 0;
+        double szero = 0, spair = 0, staskMax = 0, staskSum = 0, sfold = 0;
+        double cdiag = 0, cprior = 0, cpfac = 0, cbasis = 0, casm = 0, cfac = 0;
+        uint32_t passes = 0, jtasks = 0, asms = 0, stasks = 0, cbuilds = 0;
+        uint64_t pairs = 0, centries = 0;
     } prof_;
     using Clock = std::chrono::steady_clock;
     static double lapSince(Clock::time_point& t) {
@@ -1753,6 +1818,14 @@ private:
         const double dt = std::chrono::duration<double>(now - t).count();
         t = now;
         return dt;
+    }
+    std::vector<double> taskSec_;  // per-task seconds of the last parallel region timed
+    std::vector<uint64_t> taskPairs_;
+    void addTaskTimes(double& maxSum, double& sum, uint32_t& count) const {
+        double mx = 0;
+        for (double s : taskSec_) mx = std::max(mx, s), sum += s;
+        maxSum += mx;
+        count += (uint32_t)taskSec_.size();
     }
     std::unique_ptr<double[]> camRows_;  // camCopy's rows (camRows32_ when jac32_)
     std::unique_ptr<float[]> camRows32_;
