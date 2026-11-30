@@ -626,6 +626,7 @@ void GuiApp::frame() {
 
     draw_menu_bar();
     handle_back_input();
+    handle_shortcuts();
     // The rail, then the screen beside it; the status bar under both.
     const float body_h = ImGui::GetContentRegionAvail().y - status_bar_height();
     draw_rail(body_h);
@@ -695,6 +696,8 @@ void GuiApp::frame() {
     draw_quit_modal();
     draw_resume_error();
     draw_data_error_modal();
+    draw_shortcuts_help();
+    if (_palette.active()) _palette.draw(palette_entries());
     ImGui::EndChild();
 
     ImGui::SetCursorPos(ImVec2(0.0f, ImGui::GetWindowHeight() - status_bar_height()));

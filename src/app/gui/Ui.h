@@ -867,6 +867,25 @@ inline void corner_key(const char* key, float label_w = 0.0f) {
         IM_COL32(255, 255, 255, 90), key);
 }
 // A button with its key in the corner, drawn pressed while `on`.
+// A shortcut as a key cap: a quiet rounded box round `s`, its top left at `p`.
+inline ImVec2 KeyCapSize(const char* s) {
+    const ImVec2 t = ImGui::CalcTextSize(s);
+    return ImVec2(std::max(t.x + ::gui::px(12.0f), t.y + ::gui::px(4.0f)), t.y + ::gui::px(4.0f));
+}
+inline void DrawKeyCap(ImDrawList* dl, ImVec2 p, const char* s) {
+    using namespace ::gui;
+    const ImVec2 sz = KeyCapSize(s), t = ImGui::CalcTextSize(s);
+    const ImVec2 q(p.x + sz.x, p.y + sz.y);
+    dl->AddRectFilled(p, q, ImGui::GetColorU32(kFieldBg), px(5.0f));
+    dl->AddRect(p, q, ImGui::GetColorU32(kLineStrong), px(5.0f));
+    dl->AddText(ImVec2(p.x + 0.5f * (sz.x - t.x), p.y + 0.5f * (sz.y - t.y)),
+                ImGui::GetColorU32(kTextSecondary), s);
+}
+inline void KeyCapRaw(const char* s) {
+    const ImVec2 p = ImGui::GetCursorScreenPos(), sz = KeyCapSize(s);
+    ImGui::Dummy(sz);
+    DrawKeyCap(ImGui::GetWindowDrawList(), p, s);
+}
 inline bool KeyButton(const Msg& m, float w, const char* key, bool on = false) {
     if (on) {
         const ImVec4 c = ImGui::GetStyle().Colors[ImGuiCol_ButtonActive];

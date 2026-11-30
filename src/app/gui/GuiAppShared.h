@@ -49,6 +49,7 @@ unsigned app_icon_texture();
 // panes do: "splat.ply" alone would name every checkpoint there is.
 std::string recent_name(const RecentItem& it);
 const spirula::i18n::Msg& recent_badge(const RecentItem& it);
+Icon recent_icon(const RecentItem& it);
 // What the viewer's "add a model" menu offers: models and finished runs.
 std::vector<std::string> recent_models(const RecentList& r);
 

@@ -21,21 +21,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 namespace i18n = spirula::i18n;
 namespace msg = spirula::i18n::msg::gui;
 namespace dmsg = spirula::i18n::msg::dataset;
 
 namespace gui {
-
-namespace {
-
-struct Workspace {
-    const i18n::Msg* name;
-    Icon icon;
-};
-
-}  // namespace
 
 // One window and an image that never changes: the driver frees it with the context.
 unsigned app_icon_texture() {
@@ -104,19 +96,29 @@ void GuiApp::open_workspace(Screen s) {
     request_screen(s);
 }
 
-void GuiApp::draw_rail(float height) {
-    const Workspace items[] = {
-        {&msg::screen_home, Icon::Home},          {&msg::link_dataset, Icon::Dataset},
-        {&msg::screen_training, Icon::Train},     {&msg::screen_viewer, Icon::Viewer},
-        {&msg::screen_meshing, Icon::Mesh},       {&msg::screen_batch, Icon::Batch},
+const std::vector<GuiApp::WorkspaceDef>& GuiApp::workspaces() {
+    static const std::vector<WorkspaceDef> w = {
+        {Screen::Home, &msg::screen_home, Icon::Home},
+        {Screen::NewDataset, &msg::link_dataset, Icon::Dataset},
+        {Screen::Train, &msg::screen_training, Icon::Train},
+        {Screen::Viewer, &msg::screen_viewer, Icon::Viewer},
+        {Screen::Mesh, &msg::screen_meshing, Icon::Mesh},
+        {Screen::Batch, &msg::screen_batch, Icon::Batch},
     };
-    const Screen screens[] = {Screen::Home, Screen::NewDataset, Screen::Train,
-                              Screen::Viewer, Screen::Mesh, Screen::Batch};
+    return w;
+}
+
+bool GuiApp::workspace_blocked(Screen s) const {
+    return s != _screen && s == Screen::NewDataset && native_work_busy() && !dataset_busy();
+}
+
+void GuiApp::draw_rail(float height) {
+    const std::vector<WorkspaceDef>& items = workspaces();
 
     // As wide as the longest name needs, within limits: a long word wraps.
     const float pad_x = px(7.0f);
     float inner = 0.0f;
-    for (const Workspace& w : items) inner = std::max(inner, ui::RailItemWidth(*w.name));
+    for (const WorkspaceDef& w : items) inner = std::max(inner, ui::RailItemWidth(*w.name));
     inner = std::max(inner, ui::RailItemWidth(dmsg::section_settings));
     inner = std::clamp(inner + px(12.0f), px(58.0f), px(104.0f));
     const float width = inner + 2.0f * pad_x;
@@ -139,13 +141,11 @@ void GuiApp::draw_rail(float height) {
     dl->ChannelsSetCurrent(1);
     const float top = ImGui::GetWindowPos().y;
     float mark_y = -1.0f, mark_h = 0.0f;
-    for (size_t i = 0; i < std::size(items); i++) {
-        const Screen s = screens[i];
+    for (const WorkspaceDef& item : items) {
+        const Screen s = item.screen;
         const bool active = s == _screen;
-        // A run that holds the device cannot be joined by a new dataset run.
-        const bool blocked = s == Screen::NewDataset && native_work_busy() && !dataset_busy();
-        ImGui::BeginDisabled(blocked && !active);
-        if (ui::RailItem(*items[i].name, items[i].icon, active, workspace_working(s), inner, false))
+        ImGui::BeginDisabled(workspace_blocked(s));
+        if (ui::RailItem(*item.name, item.icon, active, workspace_working(s), inner, false))
             open_workspace(s);
         if (active) {
             mark_y = ImGui::GetItemRectMin().y - top;
@@ -167,7 +167,8 @@ void GuiApp::draw_rail(float height) {
     const float bottom = ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - settings_h;
     if (bottom > ImGui::GetCursorPosY()) ImGui::SetCursorPosY(bottom);
     const bool open = ImGui::IsPopupOpen("##settings");
-    if (ui::RailItem(dmsg::section_settings, Icon::Settings, open, false, inner))
+    if (ui::RailItem(dmsg::section_settings, Icon::Settings, open, false, inner) ||
+        std::exchange(_open_settings, false))
         ImGui::OpenPopup("##settings");
     const ImVec2 anchor(ImGui::GetItemRectMax().x + px(10.0f), ImGui::GetItemRectMax().y);
     ImGui::SetNextWindowPos(anchor, ImGuiCond_Appearing, ImVec2(0.0f, 1.0f));
@@ -254,13 +255,7 @@ void GuiApp::draw_settings_popup() {
         ImGui::EndDisabled();
         ui::help_on_hover_disabled(msg::native_dialogs_help);
     }
-    if (ui::IconTextButton(msg::menu_reset_layout, Icon::Reset)) {
-        _panel_w = kDefaultPanelW;
-        _edit_panel_w = kEditPanelW;
-        _log_h = kDefaultLogH;
-        _show_log = _show_settings = true;
-        _layout_dirty = true;
-    }
+    if (ui::IconTextButton(msg::menu_reset_layout, Icon::Reset)) reset_panel_sizes();
     ImGui::Separator();
     ui::Text(i18n::msg::brand::product);
     ui::TextDisabled(msg::about_version, {SS_VERSION});

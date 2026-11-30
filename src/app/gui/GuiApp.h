@@ -8,6 +8,7 @@
 #include "config/TrainConfig.h"
 #include "app/gui/BatchProcess.h"
 #include "app/gui/ColmapRunner.h"
+#include "app/gui/CommandPalette.h"
 #include "app/gui/CommandRunner.h"
 #include "app/gui/CompareView.h"
 #include "app/gui/Fonts.h"
@@ -458,11 +459,31 @@ private:
     // when there is nothing for it to show yet.
     void open_workspace(Screen s);
     bool workspace_working(Screen s) const;
+    // A run that holds the device cannot be joined by a new dataset run.
+    bool workspace_blocked(Screen s) const;
+    // The workspaces in rail order, for the rail, the palette and Cmd+1..6.
+    struct WorkspaceDef {
+        Screen screen;
+        const spirula::i18n::Msg* name;
+        Icon icon;
+    };
+    static const std::vector<WorkspaceDef>& workspaces();
     // The window's settings, gathered from the View, language and GPU menus.
     void draw_settings_popup();
     // What is running and how far it has got, the GPU, and the log switch.
     void draw_status_bar();
     float status_bar_height() const;
+
+    // ---- the command palette and keyboard shortcuts (Commands.cpp) ----
+    // The window-wide keys; none of them while a popup or dialog is up.
+    void handle_shortcuts();
+    std::vector<PaletteEntry> palette_entries();
+    void draw_shortcuts_help();
+    // The panels back to their first sizes, both shown.
+    void reset_panel_sizes();
+    CommandPalette _palette;
+    bool _shortcuts_open = false;
+    bool _open_settings = false;   // Cmd+, before the rail has drawn
 
     // ---- screens ----
     void draw_home();

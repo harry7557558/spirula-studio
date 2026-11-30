@@ -69,6 +69,21 @@ std::vector<std::string> recent_models(const RecentList& r) {
     return out;
 }
 
+Icon recent_icon(const RecentItem& it) {
+    switch (it.kind) {
+        case RecentKind::Dataset:        return Icon::Dataset;
+        case RecentKind::Reconstruction: return Icon::Points;
+        case RecentKind::Run:            return Icon::Train;
+        case RecentKind::Project:        return Icon::Film;
+        case RecentKind::Model:          break;
+    }
+    switch (it.content) {
+        case ModelContent::Mesh:   return Icon::Mesh;
+        case ModelContent::Points: return Icon::Points;
+        default:                   return Icon::Viewer;
+    }
+}
+
 namespace {
 
 std::tm local_tm(std::time_t t) {
@@ -90,21 +105,6 @@ ImVec4 recent_color(RecentKind k) {
         case RecentKind::Project:        return ImVec4(0.816f, 0.635f, 1.0f, 1.0f);
     }
     return kDim;
-}
-
-Icon recent_icon(const RecentItem& it) {
-    switch (it.kind) {
-        case RecentKind::Dataset:        return Icon::Dataset;
-        case RecentKind::Reconstruction: return Icon::Points;
-        case RecentKind::Run:            return Icon::Train;
-        case RecentKind::Project:        return Icon::Film;
-        case RecentKind::Model:          break;
-    }
-    switch (it.content) {
-        case ModelContent::Mesh:   return Icon::Mesh;
-        case ModelContent::Points: return Icon::Points;
-        default:                   return Icon::Viewer;
-    }
 }
 
 // "Today 14:32", "Yesterday 09:10", or the date. Empty when the entry came
