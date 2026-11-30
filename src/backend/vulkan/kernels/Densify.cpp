@@ -191,6 +191,26 @@ struct WidenQshValueParams {
 static_assert(sizeof(WidenQshValueParams) == 3 * 8 + 4 * 4,
               "params layout must match the slang struct");
 
+// Mirrors SplatImpactParams in shaders/splat_impact.slang.
+struct SplatImpactParams {
+    uint64_t s_screen, gaussian_ids, tile_offsets, flatten_ids;
+    uint64_t render_Ts, last_ids, impact;
+    uint32_t I, N, n_isects, width, height, tile_width, tile_height, macro_log2;
+    uint32_t phase;
+    float kernel_cut;
+};
+static_assert(sizeof(SplatImpactParams) == 7 * 8 + 10 * 4,
+              "params layout must match the slang struct");
+
+// Mirrors RetireLowImpactParams.
+struct RetireLowImpactParams {
+    uint64_t impact, logit_opacs, max_weight;
+    float threshold;
+    uint32_t num_splats, wgs_per_row, has_max_weight;
+};
+static_assert(sizeof(RetireLowImpactParams) == 3 * 8 + 4 * 4,
+              "params layout must match the slang struct");
+
 // kShOptimBits spec value: 0 = fp32 SH state, 8 / 4 = QuantizedAdamState.
 uint32_t sh_optim_spec(int sh_optim_bits) {
     if (sh_optim_bits == 32) return 0;
@@ -512,6 +532,67 @@ void densify_clip_scale_tensor(
     p.num_splats = (uint32_t)num_splats;
     vkk::dispatch_flat("densify.densify_clip_scale", {}, num_splats, 256, &p,
                        sizeof(p), &p.wgs_per_row);
+}
+
+void splat_impact_tensor(
+    int64_t num_splats,
+    DeviceTensorFloatND screen,
+    DeviceVector<int32_t> gaussian_ids,
+    uint32_t image_width,
+    uint32_t image_height,
+    DeviceTensor3D<int32_t> tile_offsets,
+    DeviceVector<int32_t> flatten_ids,
+    int macro_log2,
+    DeviceTensor3D<float> render_Ts,
+    DeviceTensor3D<int32_t> last_ids,
+    float kernel_cut,
+    uint32_t phase,
+    DeviceVector<float> impact
+) {
+    const uint32_t I = (uint32_t)render_Ts.size<0>();
+    if (flatten_ids.size() == 0 || I == 0) return;
+    const bool packed = gaussian_ids.data_ptr() != nullptr;
+    SplatImpactParams p{};
+    p.s_screen = (uint64_t)screen.data_ptr();
+    p.gaussian_ids = vkk::or_fallback(gaussian_ids.data_ptr());
+    p.tile_offsets = (uint64_t)tile_offsets.data_ptr();
+    p.flatten_ids = (uint64_t)flatten_ids.data_ptr();
+    p.render_Ts = (uint64_t)render_Ts.data_ptr();
+    p.last_ids = (uint64_t)last_ids.data_ptr();
+    p.impact = (uint64_t)impact.data_ptr();
+    p.I = I;
+    p.N = packed ? 0u : (uint32_t)num_splats;
+    p.n_isects = (uint32_t)flatten_ids.size();
+    p.width = image_width;
+    p.height = image_height;
+    p.tile_width = (uint32_t)tile_offsets.size<2>();
+    p.tile_height = (uint32_t)tile_offsets.size<1>();
+    p.macro_log2 = (uint32_t)macro_log2;
+    p.phase = phase & 15u;
+    p.kernel_cut = kernel_cut;
+    // An 8x8 workgroup covers 32x32 pixels: one thread per 4x4 block.
+    vkk::dispatch_ring("splat_impact.splat_impact_2d", {}, I,
+                       (image_height + 31) / 32, (image_width + 31) / 32,
+                       &p, sizeof(p));
+}
+
+void retire_low_impact_tensor(
+    int64_t num_splats,
+    float threshold,
+    DeviceVector<float> impact,
+    DeviceVector<float> opacs,
+    DeviceVector<float> max_weight
+) {
+    if (num_splats <= 0) return;
+    RetireLowImpactParams p{};
+    p.impact = (uint64_t)impact.data_ptr();
+    p.logit_opacs = (uint64_t)opacs.data_ptr();
+    p.max_weight = vkk::or_fallback(max_weight.data_ptr());
+    p.threshold = threshold;
+    p.num_splats = (uint32_t)num_splats;
+    p.has_max_weight = max_weight.data_ptr() != nullptr ? 1u : 0u;
+    vkk::dispatch_flat("splat_impact.retire_low_impact", {}, num_splats, 256,
+                       &p, sizeof(p), &p.wgs_per_row);
 }
 
 void revised_add_noise_tensor(

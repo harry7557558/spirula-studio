@@ -218,6 +218,8 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(std::string, dead_criterion, "either", "detail", "advanced", "opacity|max_weight|either") \
     X(float, min_weight, 0.05f, "detail", "advanced", "")                    \
     X(float, max_dead_fraction, 0.02f, "detail", "expert", "")               \
+    X(float, relocate_low_impact_fraction, 0.0f, "detail", "advanced", "")   \
+    X(int, low_impact_score_steps, 20, "detail", "expert", "")               \
     X(int, refine_every, 100, "detail", "advanced", "")                      \
     X(int, refine_start_iter, 500, "detail", "expert", "")                   \
     X(int, refine_stop_num_iter, 2500, "detail", "advanced", "")             \

@@ -136,6 +136,7 @@ HEADER_SOURCES = dict([
          "DensifyScoring.cu",      # covariance scale init, param update
          "Relocation.cu",
          "DensifyNoise.cu",        # exploration noise
+         "SplatImpact.cu",         # relocation of the least useful splats
          "DensifySplitFilter.cu",  # long-axis split, image edge filters
          "RegionWeight.cu"),       # the region test that gates the draw
 ])

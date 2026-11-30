@@ -174,6 +174,7 @@ static std::map<std::string, float> _engine_step_fwd_bwd_only(
 
     _set_cur_cam_indices(bilagrid_cam_indices);
     engine_max_weight_begin_step(step, max_steps, cfg.densify);
+    engine_splat_impact_begin_step(step, max_steps, cfg.densify);
 
     // A tile the mask excludes entirely is read by no term of the loss, so it
     // is left out of the intersections; alpha supervision is the one term that
@@ -232,6 +233,7 @@ static std::map<std::string, float> _engine_step_fwd_bwd_only(
         forward_3dgs(primitive, sh_degree, packed, /*output_median=*/false,
                      (int)render.dist_type, render.normal);
     }
+    engine_splat_impact_accumulate(step, max_steps, cfg.densify);
     _engine_step_image_stages(bilagrid_cam_indices);
     _engine_calib_warp_before_loss(step, skip_tiles);
 

@@ -35,6 +35,12 @@ void engine_pca_reg_step(int step, const PcaRegConfig& cfg,
 // within a step (EngineDensify.cpp).
 void engine_max_weight_begin_step(int step, int max_steps, const DensifyConfig& cfg);
 
+// Splat impact for relocate_low_impact_fraction (EngineDensify.cpp): begin_step
+// readies the buffer before the forward, accumulate adds what that forward's
+// renders say about each splat. 3DGS and Mip primitives only.
+void engine_splat_impact_begin_step(int step, int max_steps, const DensifyConfig& cfg);
+void engine_splat_impact_accumulate(int step, int max_steps, const DensifyConfig& cfg);
+
 // Tests only: runs on each background checkpoint writer before it opens a file.
 // A save submitted while one is set keeps that gate; pass {} to clear.
 void engine_set_checkpoint_writer_gate(std::function<void()> gate);

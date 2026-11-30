@@ -833,6 +833,14 @@ struct EngineState {
         float dead_below = 0.0f;    // the next refine's dead test; 0 = min_weight
     } max_weight;
 
+    // DensifyConfig::relocate_low_impact_fraction: how much each splat changed
+    // the renders over the current refine window's scoring steps, as a sum of
+    // squared RGB differences. Empty when relocation by impact is off.
+    struct SplatImpact {
+        DeviceVector<float> value;  // [max_N]; 0 = no sample reached the splat
+        uint32_t samples = 0;       // advances the sampled pixel of each 4x4 block
+    } splat_impact;
+
     // The learned densification score lives in optim.accum_buffer as
     // (s^power, update count); docs/notes/learned-densify-score.md. A splat
     // no update has reached renders and starts from exp(log_prior).

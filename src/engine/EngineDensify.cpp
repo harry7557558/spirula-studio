@@ -235,6 +235,92 @@ void engine_max_weight_begin_step(int step, int max_steps, const DensifyConfig& 
 }
 
 
+// ---- Relocation by impact ------------------------------------------------
+// relocate_low_impact_fraction; see docs/notes/relocate-low-impact.md.
+
+// The steps whose forwards can feed a refine: from the window before the first
+// refine up to the step where densification stops.
+static bool _impact_window_active(const DensifyConfig& cfg, int step, int max_steps) {
+    if (!(cfg.relocate_low_impact_fraction > 0.0f) || cfg.refine_every <= 0) return false;
+    // The impact pass reads the 2D screen rows of the 3DGS forward.
+    if (engine_primitive_eval3d(engine().primitive)) return false;
+    const int stop = densify_stop_step(cfg.refine_stop_iter, cfg.refine_stop_num_iter, max_steps);
+    return step > cfg.refine_start_iter - cfg.refine_every && step < stop;
+}
+
+// The tail of each refine window, ending at the refine step itself.
+static bool _impact_step_scored(const DensifyConfig& cfg, int step, int max_steps) {
+    if (!_impact_window_active(cfg, step, max_steps)) return false;
+    const int scored = cfg.low_impact_score_steps;
+    if (scored <= 0 || scored >= cfg.refine_every) return true;
+    const int into_window = step % cfg.refine_every;
+    return into_window == 0 || into_window > cfg.refine_every - scored;
+}
+
+
+void engine_splat_impact_begin_step(int step, int max_steps, const DensifyConfig& cfg) {
+    auto& impact = engine().splat_impact;
+    if (!_impact_window_active(cfg, step, max_steps)) {
+        if (impact.value.data_ptr() != nullptr)
+            DevicePool::global().free(PoolSlot::EngSplatImpact);
+        impact = EngineState::SplatImpact{};
+        return;
+    }
+    if (impact.value.data_ptr() == nullptr || impact.value.size() != engine().max_num_splats) {
+        impact.value.resize(PoolSlot::EngSplatImpact, engine().max_num_splats);
+        impact.value.zero();
+    }
+}
+
+
+void engine_splat_impact_accumulate(int step, int max_steps, const DensifyConfig& cfg) {
+    auto& impact = engine().splat_impact;
+    const auto& f = engine().fwd;
+    if (impact.value.data_ptr() == nullptr || f.splats_s.empty()) return;
+    if (!_impact_step_scored(cfg, step, max_steps)) return;
+
+    StepTimingScope timing(StepPart::Densify, StepScale::SplatsPixels);
+    // One pixel per 4x4 block a call; a stride of 7 (coprime to 16) covers the
+    // block every 16 calls.
+    splat_impact_tensor(engine().cur_num_splats, f.splats_s[0], f.gaussian_ids,
+                        (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
+                        f.tile_offsets, f.flatten_ids, f.macro_log2, f.render_Ts, f.last_ids,
+                        f.kernel_cut, impact.samples++ * 7u, impact.value);
+}
+
+
+// At a refine, before relocation: retires the lowest-impact share of the
+// splats the window sampled and clears the scores for the next one.
+static void _retire_low_impact(int step, int max_steps, const DensifyConfig& cfg,
+                               DeviceVector<float> dv_max_weight) {
+    auto& impact = engine().splat_impact;
+    if (impact.value.data_ptr() == nullptr || !_impact_window_active(cfg, step, max_steps))
+        return;
+
+    const int64_t n = engine().cur_num_splats;
+    std::vector<float> scores((size_t)n);
+    backend::memcpy_sync(scores.data(), impact.value.data_ptr(), scores.size() * sizeof(float),
+                         backend::MemcpyKind::DeviceToHost);
+    std::vector<float> sampled;
+    sampled.reserve(scores.size());
+    for (float s : scores)
+        if (s > 0.0f) sampled.push_back(s);
+
+    const int64_t retired = std::min<int64_t>(
+        std::llround((double)cfg.relocate_low_impact_fraction * (double)n),
+        (int64_t)sampled.size());
+    if (retired > 0) {
+        std::nth_element(sampled.begin(), sampled.begin() + (retired - 1), sampled.end());
+        retire_low_impact_tensor(n, sampled[(size_t)(retired - 1)], impact.value,
+                                 engine().world.opacities, dv_max_weight);
+    }
+    if (_stats_log_on())
+        std::fprintf(stderr, "[impact] step=%d n=%lld sampled=%lld retired=%lld\n", step,
+                     (long long)n, (long long)sampled.size(), (long long)retired);
+    impact.value.zero();
+}
+
+
 int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
     StepTimingScope timing(StepPart::Densify, StepScale::Splats);
     int64_t cur_num_splats = engine().cur_num_splats;
@@ -574,6 +660,9 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
     if (do_densify && _stats_log_on())
         _refine_stats(cur_num_splats, cfg, split_opacity_k, dead_by_opacity, dv_max_weight,
                       min_weight, stats);
+
+    if (do_densify)
+        _retire_low_impact(step, max_steps, cfg, dv_max_weight);
 
     if (do_densify) {
         num_relocated = relocate_splats_with_long_axis_split_tensor(

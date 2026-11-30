@@ -24,6 +24,7 @@ the detail.
 | [notes/spherical-beta.md](notes/spherical-beta.md) | spherical-beta lobes: the colour row they share with SH, training, rotation, the PLY layout, results |
 | [notes/spherical-voronoi-skybox.md](notes/spherical-voronoi-skybox.md) | the spherical Voronoi skybox: the function, its seed and rates, the tile-culled kernels, speed against the SH skybox |
 | [notes/s-cielab.md](notes/s-cielab.md) | the S-CIELAB alternative to SSIM: colour pipeline, blur radii, the `auto` densification map |
+| [notes/relocate-low-impact.md](notes/relocate-low-impact.md) | relocating the splats whose removal changes the renders least: the score, the scoring window, results |
 | [notes/pca-reg.md](notes/pca-reg.md) | the local-PCA surface regularizer (PCAsplat): its terms, the six ways of finding neighbours, and what each costs |
 | [notes/flip.md](notes/flip.md) | the FLIP alternative: the viewing distance that makes its filters 11x11, where it departs from the reference, its two densification maps |
 | [notes/calib-warp.md](notes/calib-warp.md) | a per-image smooth warp of the ground truth that absorbs calibration residual, its Gauss-Newton fit, the aligned eval metrics (`al_`, `alcc_`), results and what was dropped |

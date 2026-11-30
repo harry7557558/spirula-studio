@@ -236,6 +236,11 @@ struct DensifyConfig {
     // A refine that finds more than this share dead lowers the weight test
     // toward min_opacity; it climbs back while fewer die. <= 0: no limit.
     float max_dead_fraction             = 0.0f;
+    // Each refine also relocates this share of the splats whose removal would
+    // change the renders least, scored over the last low_impact_score_steps
+    // steps of the refine window (<= 0: the whole window). 0 disables.
+    float relocate_low_impact_fraction  = 0.0f;
+    int   low_impact_score_steps        = 20;
     float max_screen_size               = 0.0f;
     float max_screen_size_clip_hardness = 0.0f;
     // With the soft penalty on, the hard clip drops to a once-per-refine

@@ -211,6 +211,8 @@
   X("sort_scan.sort_hist_u64",                       Scope,       Scope) \
   X("sort_scan.sort_spine_global",                   Scope,       Scope) \
   X("sort_scan.sort_spine_local",                    Scope,       Scope) \
+  X("splat_impact.retire_low_impact",                Densify,     Splats) \
+  X("splat_impact.splat_impact_2d",                  Densify,     SplatsPixels) \
   X("surfel_test.surfel_eval",                       Other,       Fixed) \
   X("test_kernels.dispatch_grid",                    Other,       Fixed) \
   X("test_kernels.dispatch_group_only",              Other,       Fixed) \

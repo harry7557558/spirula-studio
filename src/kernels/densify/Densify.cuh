@@ -288,6 +288,32 @@ void revised_add_noise_tensor(
 );
 
 
+void splat_impact_tensor(
+    int64_t num_splats,
+    DeviceTensorFloatND screen,  // splats_s[0] of a 2D primitive
+    DeviceVector<int32_t> gaussian_ids,
+    uint32_t image_width,
+    uint32_t image_height,
+    DeviceTensor3D<int32_t> tile_offsets,
+    DeviceVector<int32_t> flatten_ids,
+    int macro_log2,
+    DeviceTensor3D<float> render_Ts,
+    DeviceTensor3D<int32_t> last_ids,
+    float kernel_cut,
+    uint32_t phase,              // which pixel of each 4x4 block, mod 16
+    DeviceVector<float> impact   // [N], accumulated
+);
+
+
+void retire_low_impact_tensor(
+    int64_t num_splats,
+    float threshold,
+    DeviceVector<float> impact,
+    DeviceVector<float> opacs,
+    DeviceVector<float> max_weight
+);
+
+
 void long_axis_split_tensor(
     std::string primitive,
     float split_opacity_k,
