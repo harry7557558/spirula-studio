@@ -133,16 +133,35 @@ void GuiApp::draw_rail(float height) {
         ImGui::GetWindowDrawList()->AddLine(ImVec2(x, wp.y), ImVec2(x, wp.y + height),
                                             ImGui::GetColorU32(kLine));
     }
+    // The highlight goes under the items and slides from the last screen's.
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->ChannelsSplit(2);
+    dl->ChannelsSetCurrent(1);
+    const float top = ImGui::GetWindowPos().y;
+    float mark_y = -1.0f, mark_h = 0.0f;
     for (size_t i = 0; i < std::size(items); i++) {
         const Screen s = screens[i];
         const bool active = s == _screen;
         // A run that holds the device cannot be joined by a new dataset run.
         const bool blocked = s == Screen::NewDataset && native_work_busy() && !dataset_busy();
         ImGui::BeginDisabled(blocked && !active);
-        if (ui::RailItem(*items[i].name, items[i].icon, active, workspace_working(s), inner))
+        if (ui::RailItem(*items[i].name, items[i].icon, active, workspace_working(s), inner, false))
             open_workspace(s);
+        if (active) {
+            mark_y = ImGui::GetItemRectMin().y - top;
+            mark_h = ImGui::GetItemRectSize().y;
+        }
         ImGui::EndDisabled();
     }
+    if (mark_y >= 0.0f) {
+        if (_rail_mark_y < 0.0f) _rail_mark_y = mark_y, _rail_mark_h = mark_h;
+        ui::Approach(_rail_mark_y, mark_y, 20.0f);
+        ui::Approach(_rail_mark_h, mark_h, 20.0f);
+        dl->ChannelsSetCurrent(0);
+        ui::RailHighlight(ImVec2(ImGui::GetWindowPos().x + pad_x, top + _rail_mark_y),
+                          ImVec2(inner, _rail_mark_h));
+    }
+    dl->ChannelsMerge();
 
     const float settings_h = ui::RailItemHeight(dmsg::section_settings, inner);
     const float bottom = ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - settings_h;

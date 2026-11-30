@@ -782,6 +782,11 @@ private:
     void clear_log();
 
     Screen _screen = Screen::Home;
+    // A new screen fades in; the rail's highlight slides to it (pixels from
+    // the rail's top, -1 before the first frame).
+    Screen _shown_screen = Screen::Home;
+    float _screen_fade = 1.0f;
+    float _rail_mark_y = -1.0f, _rail_mark_h = 0.0f;
     // The way back: the screens that led here, the most recent last.
     std::vector<Screen> _nav_back;
     // What the viewer was opened into; Back steps out of anything deeper.

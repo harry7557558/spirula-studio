@@ -59,6 +59,32 @@ inline ImFont* MonoFont() { return face(2); }
 inline void PushBold() { ImGui::PushFont(BoldFont(), 0.0f); }
 inline void PushMono() { ImGui::PushFont(MonoFont(), 0.0f); }
 
+// ---------------------------------------------------------------------------
+// Depth and motion
+// ---------------------------------------------------------------------------
+
+namespace detail {
+inline bool& anim_busy() { static bool b = false; return b; }
+inline bool& reduce_motion() { static bool b = false; return b; }
+}  // namespace detail
+
+// Call before the first widget of a frame; Animating() after the last says
+// whether anything moved, which keeps the frames coming until it settles.
+inline void BeginAnimFrame() { detail::anim_busy() = false; }
+inline bool Animating() { return detail::anim_busy(); }
+// The system asks for less motion: every Approach() lands at once.
+inline void SetReduceMotion(bool on) { detail::reduce_motion() = on; }
+
+// `current` eased toward `target`, `rate` per second; `eps` is close enough.
+inline float Approach(float& current, float target, float rate, float eps = 0.25f) {
+    if (detail::reduce_motion() || std::fabs(target - current) <= eps) return current = target;
+    const float dt = std::min(ImGui::GetIO().DeltaTime, 0.1f);
+    current += (target - current) * (1.0f - std::exp(-rate * dt));
+    detail::anim_busy() = true;
+    return current;
+}
+
+
 using ::spirula::i18n::Arg;
 using ::spirula::i18n::Msg;
 using ::spirula::i18n::format;
@@ -735,7 +761,21 @@ inline float RailItemHeight(const Msg& m, float width) {
 
 // One workspace: its icon over its name, lit while it is on screen, with a
 // dot while it has work running. `width` is the rail's inner width.
-inline bool RailItem(const Msg& m, ::gui::Icon icon, bool active, bool working, float width) {
+// The selected rail item's pill and spectrum bar, at `p` sized `size`.
+inline void RailHighlight(ImVec2 p, ImVec2 size) {
+    using namespace ::gui;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 q(p.x + size.x, p.y + size.y);
+    dl->AddRectFilled(p, q, ImGui::GetColorU32(kRaisedBg), px(9.0f));
+    const float x = p.x - px(7.0f), y0 = p.y + px(10.0f), y1 = q.y - px(10.0f);
+    if (y1 <= y0) return;
+    dl->AddRectFilledMultiColor(ImVec2(x, y0), ImVec2(x + px(3.0f), y1),
+                                ImGui::GetColorU32(kSpectrum[0]), ImGui::GetColorU32(kSpectrum[0]),
+                                ImGui::GetColorU32(kSpectrum[2]), ImGui::GetColorU32(kSpectrum[2]));
+}
+// `draw_active` false: the caller draws the highlight, to move it between items.
+inline bool RailItem(const Msg& m, ::gui::Icon icon, bool active, bool working, float width,
+                     bool draw_active = true) {
     using namespace ::gui;
     ImFont* font = ImGui::GetFont();
     const float fs = ImGui::GetFontSize() * kRailTextScale;
@@ -749,14 +789,8 @@ inline bool RailItem(const Msg& m, ::gui::Icon icon, bool active, bool working, 
     const bool hot = ImGui::IsItemHovered();
     const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (active || hot)
-        dl->AddRectFilled(lo, hi, ImGui::GetColorU32(active ? kRaisedBg : kCardBg), px(9.0f));
-    if (active) {
-        const float x = lo.x - px(7.0f), y0 = lo.y + px(10.0f), y1 = hi.y - px(10.0f);
-        dl->AddRectFilledMultiColor(ImVec2(x, y0), ImVec2(x + px(3.0f), y1),
-                                    ImGui::GetColorU32(kSpectrum[0]), ImGui::GetColorU32(kSpectrum[0]),
-                                    ImGui::GetColorU32(kSpectrum[2]), ImGui::GetColorU32(kSpectrum[2]));
-    }
+    if (active && draw_active) RailHighlight(lo, ImVec2(width, h));
+    else if (hot && !active) dl->AddRectFilled(lo, hi, ImGui::GetColorU32(kCardBg), px(9.0f));
     const ImU32 col = ImGui::GetColorU32(active || hot ? kText : kTextHint);
     const ImVec2 ip(lo.x + 0.5f * (width - is), lo.y + pad);
     draw_icon(dl, icon, ip, is, col);

@@ -1,5 +1,6 @@
 // The macOS half of NativeDialog.h: NSOpenPanel, which is main-thread only
-// and runs modal, so the caller blocks until the panel is dismissed.
+// and runs modal, so the caller blocks until the panel is dismissed. Also
+// SystemLook.cpp's one AppKit read.
 
 #import <AppKit/AppKit.h>
 #if __has_include(<UniformTypeIdentifiers/UniformTypeIdentifiers.h>)
@@ -81,6 +82,10 @@ std::vector<std::string> mac_save(const std::string& title,
             out.push_back([[[panel URL] path] UTF8String]);
         return out;
     }
+}
+
+bool mac_reduce_motion() {
+    return [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
 }
 
 }  // namespace gui

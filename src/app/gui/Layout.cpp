@@ -150,6 +150,43 @@ void damp_wheel_scroll() {
     }
 }
 
+// Into the window's own draw list, after its contents: the shadow lies wholly
+// outside the window, so it covers what is beneath and nothing of its own.
+static void draw_shadow(ImGuiWindow* w, float strength) {
+    ImDrawList* dl = w->DrawList;
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    dl->PushClipRect(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), false);
+    const ImVec2 p = w->Pos, q(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y);
+    const float spread = px(18.0f), drop = px(5.0f);
+    constexpr int kLayers = 9;
+    const float step = spread / kLayers;
+    for (int i = 0; i < kLayers; i++) {
+        const float d = step * ((float)i + 0.5f);
+        const float t = (float)i / kLayers;
+        const float a = 0.10f * strength * (1.0f - t) * (1.0f - t);
+        const float dy = drop * t;
+        dl->AddRect(ImVec2(p.x - d, p.y - d + dy), ImVec2(q.x + d, q.y + d + dy),
+                    ImGui::GetColorU32(ImVec4(0, 0, 0, a)), w->WindowRounding + d, 0,
+                    step + 0.5f);
+    }
+    dl->PopClipRect();
+}
+
+void shadow_floating_windows() {
+    ImGuiContext& g = *GImGui;
+    for (ImGuiWindow* w : g.Windows) {
+        if (!w->Active || w->Hidden || w->Collapsed) continue;
+        const ImGuiWindowFlags f = w->Flags;
+        if (f & ImGuiWindowFlags_Tooltip) draw_shadow(w, 0.6f);
+        else if (f & ImGuiWindowFlags_Modal) draw_shadow(w, 1.6f);
+        else if (f & ImGuiWindowFlags_Popup) draw_shadow(w, 1.0f);
+        // A tool window; not the full-window host, not a see-through overlay.
+        else if (!(f & (ImGuiWindowFlags_ChildWindow | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                        ImGuiWindowFlags_NoBackground)))
+            draw_shadow(w, 1.4f);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Splitters
 // ---------------------------------------------------------------------------

@@ -634,6 +634,11 @@ void GuiApp::frame() {
     ImGui::BeginChild("##main", ImVec2(0.0f, body_h), ImGuiChildFlags_AlwaysUseWindowPadding,
                       ImGuiWindowFlags_NoScrollbar);
     ImGui::PopStyleColor();
+    if (_shown_screen != _screen) {
+        _shown_screen = _screen;
+        _screen_fade = 0.3f;
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ui::Approach(_screen_fade, 1.0f, 16.0f, 0.01f));
     switch (_screen) {
         case Screen::Home:   draw_home();   break;
         case Screen::NewDataset: draw_new_dataset(); break;
@@ -642,6 +647,7 @@ void GuiApp::frame() {
         case Screen::Batch:  draw_batch();  break;
         case Screen::Mesh:   draw_mesh();   break;
     }
+    ImGui::PopStyleVar();
     // The tool windows a dataset link opens, over whichever screen opened them.
     if (_roi_editor.is_open()) _roi_editor.draw();
     if (_partition_panel.is_open()) _partition_panel.draw();

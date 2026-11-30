@@ -119,6 +119,10 @@ private:
 inline constexpr float kWheelScrollLines = 3.0f;
 void damp_wheel_scroll();
 
+// A soft shadow round every popup, menu, tooltip, dialog and tool window
+// drawn this frame. Call after the last window, before Render().
+void shadow_floating_windows();
+
 // The gap a splitter occupies between two panes, including the spacing ImGui
 // puts after it.
 float splitter_extent();

@@ -14,6 +14,8 @@
 #include "app/gui/GuiApp.h"
 #include "app/gui/Layout.h"
 #include "app/gui/NavCamera.h"
+#include "app/gui/SystemLook.h"
+#include "app/gui/Ui.h"
 #include "app/gui/VulkanPrime.h"
 #include "i18n/catalog/Brand.h"
 
@@ -240,6 +242,9 @@ int spirula_gui_main(int argc, char** argv) {
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
     gui::automation::arm();
+    // A driven window lands every animation at once, so a screenshot shows
+    // where things settle.
+    ui::SetReduceMotion(gui::system_reduce_motion() || gui::automation::armed());
 
     {
         gui::GuiApp app;
@@ -309,8 +314,10 @@ int spirula_gui_main(int argc, char** argv) {
             if (const auto d = gui::automation::take_drop(); !d.empty()) app.handle_drop(d);
             ImGui::NewFrame();
             gui::damp_wheel_scroll();
+            ui::BeginAnimFrame();
             app.frame();
-            const bool busy = ui_busy() || scripted || app.animating();
+            gui::shadow_floating_windows();
+            const bool busy = ui_busy() || scripted || app.animating() || ui::Animating();
             ImGui::Render();
 
             const double now = glfwGetTime();
