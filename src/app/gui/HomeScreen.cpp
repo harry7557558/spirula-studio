@@ -221,7 +221,7 @@ void GuiApp::draw_home_banner(float avail, float indent) {
 
     const float title = ImGui::GetStyle().FontSizeBase * 2.4f;
     ImGui::SetCursorScreenPos(ImVec2(p0.x + indent, p1.y - px(96.0f)));
-    ImGui::PushFont(nullptr, title);
+    ImGui::PushFont(ui::BoldFont(), title);
     ui::Text(spirula::i18n::msg::brand::product);
     ImGui::PopFont();
     ImGui::SetCursorScreenPos(ImVec2(p0.x + indent, p1.y - px(36.0f)));

@@ -169,7 +169,7 @@ void GuiApp::draw_settings_popup() {
                      .x) +
         px(20.0f);
     ImGui::PushTextWrapPos(col + field);
-    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.2f);
+    ImGui::PushFont(ui::BoldFont(), ImGui::GetStyle().FontSizeBase * 1.2f);
     ui::CardTitle(dmsg::section_settings);
     ImGui::PopFont();
     ImGui::Spacing();

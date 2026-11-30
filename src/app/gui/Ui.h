@@ -47,6 +47,18 @@
 
 namespace ui {
 
+// The faces Fonts.cpp loads, by their place in the atlas: [0] the UI face,
+// [1] its semibold, [2] the monospace log face. Null before the atlas exists.
+inline ImFont* face(int i) {
+    const ImVector<ImFont*>& f = ImGui::GetIO().Fonts->Fonts;
+    return i < f.Size ? f[i] : nullptr;
+}
+inline ImFont* BoldFont() { return face(1); }
+inline ImFont* MonoFont() { return face(2); }
+// Keeps the current size, as PushFont(f, 0.0f) does.
+inline void PushBold() { ImGui::PushFont(BoldFont(), 0.0f); }
+inline void PushMono() { ImGui::PushFont(MonoFont(), 0.0f); }
+
 using ::spirula::i18n::Arg;
 using ::spirula::i18n::Msg;
 using ::spirula::i18n::format;
@@ -373,13 +385,17 @@ inline int push_tone(Tone t) {
 // the accent colour, so it is found before the tools around it.
 inline bool GoButton(const Msg& m, const ImVec2& size = ImVec2(0, 0)) {
     const int n = detail::push_tone(Tone::Primary);
+    PushBold();
     const bool r = ImGui::Button(detail::label(m), size);
+    ImGui::PopFont();
     ImGui::PopStyleColor(n);
     return r;
 }
 inline bool ToneButton(const Msg& m, Tone t, const ImVec2& size = ImVec2(0, 0)) {
     const int n = detail::push_tone(t);
+    if (t == Tone::Primary) PushBold();
     const bool r = ImGui::Button(detail::label(m), size);
+    if (t == Tone::Primary) ImGui::PopFont();
     ImGui::PopStyleColor(n);
     return r;
 }
@@ -464,7 +480,7 @@ inline bool IconButton(const Msg& m, ::gui::Icon icon, Tone t = Tone::Ghost, flo
 inline void ScreenTitle(const Msg& m) {
     const float fh = ImGui::GetFrameHeight();
     const float size = ImGui::GetFontSize() * 1.32f;
-    ImFont* font = ImGui::GetFont();
+    ImFont* font = BoldFont() ? BoldFont() : ImGui::GetFont();
     const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, m.get());
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::Dummy(ImVec2(ts.x, fh));
@@ -475,6 +491,7 @@ inline void ScreenTitle(const Msg& m) {
 namespace detail {
 inline bool icon_text_button(const char* text, const char* id, ::gui::Icon icon, Tone t,
                              ImVec2 size) {
+    if (t == Tone::Primary) PushBold();
     const ImGuiStyle& st = ImGui::GetStyle();
     const float h = ImGui::GetFrameHeight();
     const float is = icon_size_for(h) * 0.9f;
@@ -496,6 +513,7 @@ inline bool icon_text_button(const char* text, const char* id, ::gui::Icon icon,
     dl->AddText(ImVec2(x + is + st.ItemInnerSpacing.x,
                        lo.y + 0.5f * (size.y - ImGui::GetFontSize())),
                 col, text, end);
+    if (t == Tone::Primary) ImGui::PopFont();
     return r;
 }
 }  // namespace detail
@@ -540,13 +558,17 @@ inline void EndCard() { ImGui::EndChild(); }
 inline void CardTitle(const Msg& m) {
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, ::gui::kText);
+    PushBold();
     ImGui::TextUnformatted(m.get());
+    ImGui::PopFont();
     ImGui::PopStyleColor();
 }
 inline void CardTitle(const Msg& m, std::initializer_list<Arg> a) {
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, ::gui::kText);
+    PushBold();
     ImGui::TextUnformatted(format(m, a).c_str());
+    ImGui::PopFont();
     ImGui::PopStyleColor();
 }
 
@@ -625,14 +647,14 @@ inline bool Tile(const Msg& m, ::gui::Icon icon, const ImVec2& size, bool primar
     const float tx = b0.x + box + px(14.0f);
     const float wrap = std::max(1.0f, hi.x - pad - tx);
     const ImU32 title = ImGui::GetColorU32(primary ? ImVec4(1, 1, 1, 1) : kText);
-    ImFont* font = ImGui::GetFont();
+    ImFont* font = BoldFont() ? BoldFont() : ImGui::GetFont();
     const float fs = ImGui::GetFontSize();
     const float title_h = font->CalcTextSizeA(fs, FLT_MAX, wrap, m.get()).y;
     float ty = sub ? b0.y + px(1.0f) : lo.y + 0.5f * (hi.y - lo.y - title_h);
     dl->AddText(font, fs, ImVec2(tx, ty), title, m.get(), nullptr, wrap);
     if (sub) {
         ty += title_h + px(3.0f);
-        dl->AddText(font, fs * 0.92f, ImVec2(tx, ty),
+        dl->AddText(ImGui::GetFont(), fs * 0.92f, ImVec2(tx, ty),
                     ImGui::GetColorU32(primary ? ImVec4(1, 1, 1, 0.82f) : kTextHint), sub->get(),
                     nullptr, wrap);
     }
@@ -643,10 +665,10 @@ inline float TileHeight(const Msg& m, const Msg* sub, float width, float min_h) 
     using namespace ::gui;
     const float pad = px(16.0f), box = px(40.0f);
     const float wrap = std::max(1.0f, width - 2.0f * pad - box - px(14.0f));
-    ImFont* font = ImGui::GetFont();
+    ImFont* bold = BoldFont() ? BoldFont() : ImGui::GetFont();
     const float fs = ImGui::GetFontSize();
-    float h = font->CalcTextSizeA(fs, FLT_MAX, wrap, m.get()).y;
-    if (sub) h += px(3.0f) + font->CalcTextSizeA(fs * 0.92f, FLT_MAX, wrap, sub->get()).y;
+    float h = bold->CalcTextSizeA(fs, FLT_MAX, wrap, m.get()).y;
+    if (sub) h += px(3.0f) + ImGui::GetFont()->CalcTextSizeA(fs * 0.92f, FLT_MAX, wrap, sub->get()).y;
     return std::max(min_h, std::max(h, box) + 2.0f * pad);
 }
 
@@ -954,7 +976,9 @@ inline bool TreeNode(const Msg& m, std::initializer_list<Arg> a) {
     return ImGui::TreeNode(detail::label(format(m, a), m));
 }
 inline void SeparatorText(const Msg& m) {
+    PushBold();
     ImGui::SeparatorText(detail::label(m));
+    ImGui::PopFont();
 }
 inline void OpenPopup(const Msg& m) { ImGui::OpenPopup(detail::label(m)); }
 inline bool BeginPopupModal(const Msg& m, bool* open = nullptr,
