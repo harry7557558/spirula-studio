@@ -22,6 +22,12 @@ constexpr float kRefW = 1600.0f;
 constexpr float kRefH = 950.0f;
 constexpr float kAutoMin = 0.80f;
 constexpr float kAutoMax = 1.25f;
+// Text a touch larger than the 16 px the fonts are built at.
+constexpr float kTextScale = 1.06f;
+
+ImVec4 mix(ImVec4 a, ImVec4 b, float t) {
+    return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, 1.0f);
+}
 
 }  // namespace
 
@@ -31,9 +37,9 @@ void apply_style(float scale) {
     ImGui::StyleColorsDark(&style);
     const bool compact = appearance().compact;
     style.WindowPadding = compact ? ImVec2(kSpaceM, 10) : ImVec2(kSpaceL, kSpaceM);
-    style.FramePadding = compact ? ImVec2(8, 4) : ImVec2(10, 6);
-    style.ItemSpacing = compact ? ImVec2(kSpaceS, 6) : ImVec2(kSpaceS, kSpaceS);
-    style.ItemInnerSpacing = compact ? ImVec2(6, 4) : ImVec2(kSpaceS, 6);
+    style.FramePadding = compact ? ImVec2(9, 5) : ImVec2(kSpaceM, 7);
+    style.ItemSpacing = compact ? ImVec2(kSpaceS, 7) : ImVec2(10, 10);
+    style.ItemInnerSpacing = compact ? ImVec2(6, 5) : ImVec2(kSpaceS, 7);
     style.CellPadding = ImVec2(kSpaceS, kSpaceXs);
     style.IndentSpacing = kSpaceXl - kSpaceXs;
     style.ScrollbarSize = kSpaceM;
@@ -82,9 +88,10 @@ void apply_style(float scale) {
     c[ImGuiCol_DragDropTargetBg]      = fade(kAccent, 0.18f);
     c[ImGuiCol_SliderGrab]            = kAccentText;
     c[ImGuiCol_SliderGrabActive]      = kText;
-    c[ImGuiCol_Button]                = kRaisedBg;
-    c[ImGuiCol_ButtonHovered]         = kRaisedHovered;
-    c[ImGuiCol_ButtonActive]          = kRaisedActive;
+    // A step lighter than a field, so a button reads as something to press.
+    c[ImGuiCol_Button]                = kRaisedHovered;
+    c[ImGuiCol_ButtonHovered]         = kRaisedActive;
+    c[ImGuiCol_ButtonActive]          = mix(kRaisedActive, kTextHint, 0.25f);
     c[ImGuiCol_Header]                = kFieldBg;
     c[ImGuiCol_HeaderHovered]         = kRaisedBg;
     c[ImGuiCol_HeaderActive]          = kLineStrong;
@@ -120,7 +127,7 @@ void apply_style(float scale) {
     c[ImGuiCol_NavWindowingDimBg]     = ImVec4(0.0f, 0.0f, 0.0f, 0.45f);
     c[ImGuiCol_ModalWindowDimBg]      = ImVec4(0.0f, 0.0f, 0.0f, 0.55f);
     style.ScaleAllSizes(scale);
-    style.FontScaleMain = scale * appearance().text;
+    style.FontScaleMain = scale * appearance().text * kTextScale;
     detail::layout_scale() = scale;
 }
 
@@ -142,9 +149,6 @@ namespace {
 
 bool g_style_dirty = false;
 
-ImVec4 mix(ImVec4 a, ImVec4 b, float t) {
-    return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, 1.0f);
-}
 
 struct Surfaces {
     ImVec4 frame, panel, card, popup, field, raised, raised_hov, raised_act, line, line_strong,

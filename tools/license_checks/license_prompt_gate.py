@@ -216,6 +216,7 @@ def main():
         check(bool(entry), "the 360 camera preset is offered for the row")
         x0, y0, x1, y1 = entry[0]["rect"]
         ctl("click", "--at", "%d,%d" % ((x0 + x1) / 2, (y0 + y1) / 2))
+        reveal("batch_start")
         ctl("click", "batch_start")
         s = state()
         check(s["license_prompt"] == "sam2" and not s["batch_fetching"] and
@@ -228,6 +229,7 @@ def main():
         check(s["license_prompt"] == "" and not s["batch_fetching"] and s["license_notice"] and
               not accepted("sam2") and not downloaded() and s["model_download"] == "idle",
               "declining stops the batch: nothing recorded, nothing downloaded, and it says so")
+        reveal("batch_start")
         ctl("click", "batch_start")
         ctl("click", "license_accept_tick")
         ctl("click", "license_accept")
@@ -264,6 +266,7 @@ def main():
         until(lambda: state()["app_ready"], "the third window")
         ctl("click", "home_batch")
         until(lambda: state()["screen"] == "batch", "the Batch screen")
+        reveal("batch_start")
         ctl("click", "batch_start")
         s = state()
         check(s["license_prompt"] == "roma" and not s["batch_fetching"] and not roma(),
@@ -275,6 +278,7 @@ def main():
         check(s["license_prompt"] == "" and not s["batch_fetching"] and s["license_notice"] and
               not accepted("roma") and not roma(),
               "RoMa: declining stops the batch, records nothing, downloads nothing")
+        reveal("batch_start")
         ctl("click", "batch_start")
         ctl("click", "license_accept_tick")
         ctl("click", "license_accept")

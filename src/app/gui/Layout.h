@@ -145,7 +145,7 @@ private:
 
 // Panels scroll this many lines per wheel step; ImGui's own is 5. Leaves the
 // wheel itself alone, so the 3D views zoom as before. Call right after NewFrame().
-inline constexpr float kWheelScrollLines = 3.0f;
+inline constexpr float kWheelScrollLines = 2.0f;
 void damp_wheel_scroll();
 
 // A soft shadow round every popup, menu, tooltip, dialog and tool window
