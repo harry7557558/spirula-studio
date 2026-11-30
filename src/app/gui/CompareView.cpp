@@ -970,7 +970,8 @@ void CompareView::draw_toolbar() {
         ImGui::EndPopup();
     }
     ImGui::BeginDisabled(full());
-    if (ui::Button(msg::compare_add_model)) ImGui::OpenPopup("##addmodel");
+    if (ui::IconTextButton(msg::compare_add_model, Icon::Plus, ui::Tone::Ghost))
+        ImGui::OpenPopup("##addmodel");
     ImGui::EndDisabled();
     ui::help_on_hover_disabled(full() ? msg::compare_full
                                       : msg::compare_add_model_help);
@@ -1089,32 +1090,24 @@ void CompareView::draw_pane(int index, const ImVec2& size, const std::function<v
         // The way in and out of editing lives on the pane it edits: with two
         // models open, which one a toolbar button meant would be a guess.
         ImGui::SameLine();
+        // In a mode, its button is the way out of it, so it takes the accent.
         const bool on = _edit_index == index;
-        if (on) {
-            const ImVec4 c = ImGui::GetStyle().Colors[ImGuiCol_ButtonActive];
-            ImGui::PushStyleColor(ImGuiCol_Button, c);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c);
-        }
-        if (ui::Button(on ? emsg::leave_edit : emsg::enter_edit)) {
+        if (ui::IconTextButton(on ? emsg::leave_edit : emsg::enter_edit, on ? Icon::Check : Icon::Pencil,
+                               on ? ui::Tone::Primary : ui::Tone::Normal)) {
             if (on) confirm_discard_edits([this] { end_edit(); });
             else    begin_edit(index);
         }
-        if (on) ImGui::PopStyleColor(2);
         ui::help_on_hover(emsg::enter_edit_help);
         ImGui::SameLine();
         const bool rendering = _render_index == index;
-        if (rendering) {
-            const ImVec4 c = ImGui::GetStyle().Colors[ImGuiCol_ButtonActive];
-            ImGui::PushStyleColor(ImGuiCol_Button, c);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c);
-        }
         ImGui::BeginDisabled(rendering && _render.exporting());
-        if (ui::Button(rendering ? rmsg::leave_render : rmsg::enter_render)) {
+        if (ui::IconTextButton(rendering ? rmsg::leave_render : rmsg::enter_render,
+                               rendering ? Icon::Check : Icon::Film,
+                               rendering ? ui::Tone::Primary : ui::Tone::Normal)) {
             if (rendering) end_render();
             else begin_render(index);
         }
         ImGui::EndDisabled();
-        if (rendering) ImGui::PopStyleColor(2);
         ui::help_on_hover(rmsg::enter_render_help);
     }
     if (m.src.ready()) {

@@ -648,29 +648,29 @@ void GuiApp::draw_dataset_source() {
     const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
     auto same_line_if_fits = [&](const Msg& next, bool button) {
         const ImGuiStyle& st = ImGui::GetStyle();
-        const float w = ImGui::CalcTextSize(next.get()).x + (button ? st.FramePadding.x * 2 : 0);
+        const float w = button ? ui::IconTextButtonWidth(next) : ImGui::CalcTextSize(next.get()).x;
         if (ImGui::GetItemRectMax().x + st.ItemSpacing.x + w <= right) ImGui::SameLine();
     };
-    if (ui::Button(dmsg::add_video)) {
+    if (ui::IconTextButton(dmsg::add_video, Icon::Film)) {
         open_pick(PickAction::SourceVideo, msg::pick_videos.get(),
                   FileDialog::Mode::File, video_dialog_filters(), "",
                   /*multi_select=*/true);
     }
     ui::help_on_hover(dmsg::add_video_help);
     same_line_if_fits(dmsg::add_photos, true);
-    if (ui::Button(dmsg::add_photos)) {
+    if (ui::IconTextButton(dmsg::add_photos, Icon::Image)) {
         open_pick(PickAction::SourceImages, msg::pick_photo_folder.get(),
                   FileDialog::Mode::Folder);
     }
     ui::help_on_hover(dmsg::add_photos_help);
     same_line_if_fits(dmsg::add_dataset, true);
-    if (ui::Button(dmsg::add_dataset)) {
+    if (ui::IconTextButton(dmsg::add_dataset, Icon::Dataset)) {
         open_pick(PickAction::SourceDataset, msg::pick_existing_dataset.get(),
                   FileDialog::Mode::Folder);
     }
     ui::help_on_hover(dmsg::add_dataset_help);
     same_line_if_fits(ldmsg::add_scan, true);
-    if (ui::Button(ldmsg::add_scan)) {
+    if (ui::IconTextButton(ldmsg::add_scan, Icon::Points)) {
         _pick_lidar = -1;
         open_pick(PickAction::LidarSource, ldmsg::pick_scan.get(), FileDialog::Mode::File,
                   {".e57", ".las", ".ply"}, "", /*multi_select=*/true);
