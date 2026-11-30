@@ -81,8 +81,8 @@ as training spreads the sharpness depends on the version (see Speed).
 The forward runs four pixels a thread. When the tile's logits span at most
 64 (`sv_fixed_reference`), one reference, the best upper bound, stands in
 for every pixel's maximum, so the softmax is a branch-free `exp2` sum;
-otherwise it is the online softmax. It writes the colour and the per-pixel
-log-sum-exp.
+otherwise it is the online softmax. It writes the colour and, when the
+backward will read it, the per-pixel log-sum-exp.
 
 The backward stages the tile's pixels with a nonzero gradient (direction,
 -lse, dL/drgb and its dot with the pre-clamp colour) in shared memory, then
@@ -93,6 +93,53 @@ is w = exp(logit - lse), sum w*g, and with dL/dlogit = w*(g.c_k - g.rgb) the
 sums of it and of it times d; a cell's site, log sharpness and colour
 gradients follow from those three (`sv_site_grad`).
 
+Vulkan caps a grid axis at 65535 workgroups, so both kernels fold the tiles
+into two axes and take the batch on the third. Unfolded, the backward's
+32x16 tiles passed the cap at 33 MP and a 60 MP image could not train.
+
+## Memory
+
+A skybox keeps no full-resolution buffer of its own, in either format.
+
+- The forward renders it into a slice of the alias arena's tile-intersect
+  phase: the appearance chain reads it there, and the loss phase reuses
+  the bytes.
+- The backward renders it again into the image-backward phase, which the
+  bilateral grid's replay of the chain also uses; SV adds its log-sum-exp.
+  Same kernel, same inputs, so the same bits: the chain and the skybox
+  backward read what they did when the forward's image was kept.
+- Its image gradient is not stored. The chain's backward leaves
+  dL/d(pre-blend render) in `v_render`, and the blend makes the skybox's
+  `T * v_render` outside the randomized draw, which the skybox backward reads
+  in place (`kernels/background/SkyboxImageGrad.h`).
+- A draw with no mask to keep it out (the `hdr` preset's, with no masks)
+  covers every pixel: the skybox shows nowhere and its gradient is zero, so
+  it is not rendered at all.
+
+Before, the image (12 bytes a pixel), the gradient (12) and SV's
+log-sum-exp (4) were pool slots of their own: 1.6 GiB at 60 MP. At high
+resolution the loss phase sizes the arena and both phases stay well under
+it, so the slices are free. On the 60 MP set of
+[vram-high-res.md](vram-high-res.md) (`hdr` without its draw, so the skybox
+shows; no normal maps) the arena stayed at 2484 MiB, and the tile and
+image-backward phases rose from 345 MiB to 1034 MiB (`sh`) and 1263 MiB
+(`sv_1`, 256 cells). Pool + scratch, and the time of 30 steps (CUDA, mean of
+two) or the GPU time of 20 (Vulkan; 40 at 15 MP):
+
+| | before | after |
+|---|---|---|
+| 60 MP `sh`, CUDA | 7230 MiB, 26.0 s | 5849 MiB, 23.7 s |
+| 60 MP `sv_1`, CUDA | 7486 MiB, 23.8 s | 5874 MiB, 24.2 s |
+| 60 MP `sh`, Vulkan | 7227 MiB, 17.0 s | 5859 MiB, 10.1 s |
+| 60 MP `sv_1`, Vulkan | could not train | 5844 MiB, 10.6 s |
+| 15 MP (`images_2`) `sv_1`, Vulkan | 2243 MiB, 5.61 s | 1839 MiB, 5.62 s |
+
+The price is one more skybox forward a pass: 7.0 ms for `sv_1` at 60 MP with
+this set's OpenCV distortion (4.7 with the bench's pinhole rays), 4.1 ms for
+`sh`, partly paid back by what the chain's backward no longer writes. `sv_1` ends up 1.5%
+slower at 60 MP on CUDA and 0.6% at bicycle's images_4 (3000 steps, 20.4 to
+20.5 s); `sh` is 10% faster at both, from its backward (below).
+
 ## Speed
 
 RTX 5070, one image, every pixel with a gradient (`background_sv_parity
@@ -101,26 +148,34 @@ log tau by +-0.5.
 
 | resolution | skybox | CUDA fwd / bwd ms | Vulkan fwd / bwd ms |
 |---|---|---|---|
-| 1920x1080 | SH degree 4 | 0.10 / 1.64 | 0.09 / 4.49 |
-| 1920x1080 | `sv` 256 cells, seed | 0.12 / 0.36 | 0.16 / 0.36 |
-| 1920x1080 | `sv_1` 256 cells, seed | 0.12 / 0.42 | 0.16 / 0.38 |
-| 1920x1080 | `sv` 1024 cells, spread | 0.06 / 0.15 | 0.08 / 0.16 |
-| 1920x1080 | `sv_1` 1024 cells, spread | 0.16 / 0.41 | 0.20 / 0.45 |
-| 3840x2160 | SH degree 4 | 0.37 / 6.73 | 0.38 / 17.4 |
-| 3840x2160 | `sv_1` 1024 cells, seed | 0.56 / 1.58 | 0.72 / 1.81 |
+| 1920x1080 | SH degree 4 | 0.09 / 0.13 | 0.09 / 0.13 |
+| 1920x1080 | `sv` 256 cells, seed | 0.12 / 0.33 | 0.16 / 0.34 |
+| 1920x1080 | `sv_1` 256 cells, seed | 0.12 / 0.34 | 0.16 / 0.34 |
+| 1920x1080 | `sv` 1024 cells, spread | 0.06 / 0.16 | 0.08 / 0.18 |
+| 1920x1080 | `sv_1` 1024 cells, spread | 0.15 / 0.44 | 0.19 / 0.41 |
+| 3840x2160 | SH degree 4 | 0.39 / 0.42 | 0.36 / 0.44 |
+| 3840x2160 | `sv_1` 1024 cells, seed | 0.63 / 1.59 | 0.71 / 1.56 |
+| 6336x9504 | SH degree 4 | 2.77 / 2.99 | 2.61 / 3.07 |
+| 6336x9504 | `sv_1` 256 cells, seed | 3.60 / 10.1 | 4.73 / 10.7 |
 
 At the seed the two versions cost the same. Spread sharpness prunes `sv`
 (cells less sharp than their neighbours drop out of reach) but not `sv_1`,
 whose softer cells reach further.
 
-About 0.1 ms of the 1080p backward is reading 28 bytes a pixel. 64 cells cost
+About 0.1 ms of the 1080p SV backward is reading 32 bytes a pixel. 64 cells cost
 as much as 256 at the seed (tau = 8 keeps every cell in reach of every
 pixel). Past ~1024 cells the per-tile pass over every cell's bounds starts
 to show.
 
-Bicycle at images_4 (1237x822), 7k steps on Vulkan: the SH degree-4 backward
-took 2.13 ms a step, the most of any kernel in it; SV with 1024 cells took
-0.09 ms forward and 0.19 ms backward. Eval PSNR was 23.63 (`sh`), 23.71
+The SH backward sums each thread's pixels in registers
+(`sh_dir_coeffs_grad_add`) and adds them once per workgroup; it used to add
+every pixel's 75 terms through shared-memory block reductions (CUDA) or
+per-thread scratch in global memory (Vulkan), 1.64 and 4.49 ms at 1080p, and
+188 ms a pass on Vulkan at 60 MP, 40% of the step.
+
+Bicycle at images_4 (1237x822), 7k steps on Vulkan: the old SH degree-4
+backward took 2.13 ms a step, the most of any kernel in it; SV with 1024 cells
+took 0.09 ms forward and 0.19 ms backward. Eval PSNR was 23.63 (`sh`), 23.71
 (`sv`) and 23.66 (`sv_1`), within run noise -- bicycle's sky
 is a small share of its pixels -- but only `sv_1`'s skybox showed detail at
 the cell scale.
@@ -144,6 +199,10 @@ skybox through `engine_scene_set_background_sv`.
 
 `background_sv_parity check` compares both backends with a dense
 double-precision reference over pinhole and fisheye rays (1 to 4096 cells,
-uniform and spread sharpness); `dump` on CUDA and `compare` on Vulkan cover
-every camera model and distortion tier. `engine/background_checkpoint`
-covers save, resume, export and scene slots.
+uniform and spread sharpness), the gradient rebuilt from a random
+transmittance and a draw mask, and an image tall enough to fold the grid;
+`dump` on CUDA and `compare` on Vulkan cover every camera model and
+distortion tier. `appearance_parity` holds `T * v_render` to the per-stage
+blend's skybox gradient. `engine/background_checkpoint` covers save, resume,
+export and scene slots. The arena lifetimes are what `SS_POOL_ALIAS_POISON=1`
+training runs check (docs/notes/vram-splat-x-pixel.md).

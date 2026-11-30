@@ -29,19 +29,23 @@ struct SvFwdParams {
     int32_t camera_model;
     uint32_t tiles_x;
     float shift;
+    uint32_t tiles_per_row, lse_on;
 };
-static_assert(sizeof(SvFwdParams) == 7 * 8 + 6 * 4, "params layout must match the slang struct");
+static_assert(sizeof(SvFwdParams) == 7 * 8 + 8 * 4, "params layout must match the slang struct");
 
 // Mirrors SvBwdParams.
 struct SvBwdParams {
     uint64_t viewmats, intrins, dist_coeffs, sites, colors, params, out_img, out_lse,
-        v_out_img, v_params;
+        v_render, transmittance, draw_mask, v_params;
     uint32_t width, height, K;
     int32_t camera_model;
     uint32_t tiles_x;
     float shift;
+    uint32_t tiles_per_row, draw, masked;
+    int32_t mask_h, mask_w;
+    uint32_t _pad0;
 };
-static_assert(sizeof(SvBwdParams) == 10 * 8 + 6 * 4, "params layout must match the slang struct");
+static_assert(sizeof(SvBwdParams) == 12 * 8 + 12 * 4, "params layout must match the slang struct");
 
 int64_t _batch_count(const TorchTensorView& t, int64_t per_item) {
     int64_t n = 1;
@@ -72,9 +76,10 @@ uint64_t _prepare(int K, uint64_t params) {
 
 uint32_t _tiles_x(int w) { return ((uint32_t)w + kSvTileW - 1) / kSvTileW; }
 
-uint32_t _tiles(int w, int h, uint32_t per_thread) {
+// The tiles folded into (per_row, rows) workgroups under the 65535 limit.
+vkk::Fold _tiles(int w, int h, uint32_t per_thread) {
     const uint32_t tile_h = kSvThreads * per_thread / kSvTileW;
-    return _tiles_x(w) * (((uint32_t)h + tile_h - 1) / tile_h);
+    return vkk::fold_1d((int64_t)_tiles_x(w) * (((uint32_t)h + tile_h - 1) / tile_h), 1);
 }
 
 }  // namespace
@@ -99,9 +104,11 @@ void render_background_sv_forward(
     const vkk::CamDistSpec cd = vkk::cam_dist_spec(camera_model, distortion, true);
     const int64_t b = _batch_count(out_color, (int64_t)h * w * 3);
     if (b * h * w == 0) return;
+    const bool lse_on = std::get<0>(out_lse) != 0;
     if (_batch_count(viewmats, 16) != b || _batch_count(intrins, 4) != b ||
-        _batch_count(out_lse, (int64_t)h * w) != b)
+        (lse_on && _batch_count(out_lse, (int64_t)h * w) != b))
         throw std::runtime_error("render_background_sv_forward: batch dims disagree");
+    if (b > 65535) throw std::runtime_error("render_background_sv_forward: batch exceeds 65535");
 
     SvFwdParams p{};
     p.viewmats = std::get<0>(viewmats);
@@ -110,15 +117,18 @@ void render_background_sv_forward(
     p.sites = _prepare(num_cells, std::get<0>(sv_params));
     p.colors = p.sites + (uint64_t)num_cells * 4 * sizeof(float);
     p.out_img = std::get<0>(out_color);
-    p.out_lse = std::get<0>(out_lse);
+    p.out_lse = vkk::or_fallback(std::get<0>(out_lse));
+    p.lse_on = lse_on ? 1u : 0u;
     p.width = (uint32_t)w;
     p.height = (uint32_t)h;
     p.K = (uint32_t)num_cells;
     p.camera_model = (int32_t)cd.cam;
     p.tiles_x = _tiles_x(w);
     p.shift = sv_logit_shift(sv_version);
+    const vkk::Fold f = _tiles(w, h, kSvFwdPerThread);
+    p.tiles_per_row = f.per_row;
     vkk::dispatch("background_sv.background_sv_fwd", backend::vk::SpecList{cd.dist},
-                  _tiles(w, h, kSvFwdPerThread), (uint32_t)b, 1, &p, sizeof(p));
+                  f.per_row, f.rows, (uint32_t)b, &p, sizeof(p));
 }
 
 void render_background_sv_backward(
@@ -134,7 +144,7 @@ void render_background_sv_backward(
     TorchTensorView sv_params,
     TorchTensorView out_color,
     TorchTensorView out_lse,
-    TorchTensorView v_out_color,
+    const SkyboxImageGrad& grad,
     TorchTensorView v_sv_params
 ) {
     _check_params(num_cells, sv_version, sv_params, "render_background_sv_backward");
@@ -143,9 +153,11 @@ void render_background_sv_backward(
     const int64_t b = _batch_count(out_color, (int64_t)h * w * 3);
     if (b * h * w == 0) return;
     if (_batch_count(viewmats, 16) != b || _batch_count(intrins, 4) != b ||
-        _batch_count(out_lse, (int64_t)h * w) != b ||
-        _batch_count(v_out_color, (int64_t)h * w * 3) != b)
+        _batch_count(out_lse, (int64_t)h * w) != b)
         throw std::runtime_error("render_background_sv_backward: batch dims disagree");
+    if (!grad.v_render || !grad.transmittance)
+        throw std::runtime_error("render_background_sv_backward: no image gradient");
+    if (b > 65535) throw std::runtime_error("render_background_sv_backward: batch exceeds 65535");
 
     SvBwdParams p{};
     p.viewmats = std::get<0>(viewmats);
@@ -156,7 +168,13 @@ void render_background_sv_backward(
     p.colors = p.sites + (uint64_t)num_cells * 4 * sizeof(float);
     p.out_img = std::get<0>(out_color);
     p.out_lse = std::get<0>(out_lse);
-    p.v_out_img = std::get<0>(v_out_color);
+    p.v_render = (uint64_t)grad.v_render;
+    p.transmittance = (uint64_t)grad.transmittance;
+    p.draw_mask = vkk::or_fallback(grad.draw_mask);
+    p.draw = grad.draw ? 1u : 0u;
+    p.masked = grad.draw && grad.draw_mask ? 1u : 0u;
+    p.mask_h = grad.mask_h;
+    p.mask_w = grad.mask_w;
     p.v_params = std::get<0>(v_sv_params);
     p.width = (uint32_t)w;
     p.height = (uint32_t)h;
@@ -164,6 +182,8 @@ void render_background_sv_backward(
     p.camera_model = (int32_t)cd.cam;
     p.tiles_x = _tiles_x(w);
     p.shift = sv_logit_shift(sv_version);
-    vkk::dispatch("background_sv.background_sv_bwd", backend::vk::SpecList{cd.dist},
-                  _tiles(w, h, kSvBwdPerThread), (uint32_t)b, 1, &p, sizeof(p));
+    const vkk::Fold f = _tiles(w, h, kSvBwdPerThread);
+    p.tiles_per_row = f.per_row;
+    vkk::dispatch_ring("background_sv.background_sv_bwd", backend::vk::SpecList{cd.dist},
+                       f.per_row, f.rows, (uint32_t)b, &p, sizeof(p));
 }

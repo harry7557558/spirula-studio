@@ -205,7 +205,7 @@ __global__ void __launch_bounds__(kSvThreads) sv_forward_kernel(
     const float* __restrict__ viewmats, const float4* __restrict__ intrins,
     const CameraDistortionCoeffsBuffer dist_coeffs,
     const float4* __restrict__ sites, const float4* __restrict__ colors,
-    float3* __restrict__ out_img, float* __restrict__ out_lse
+    float3* __restrict__ out_img, float* __restrict__ out_lse  // lse: null = not wanted
 ) {
     constexpr int P = kSvFwdPerThread;
     constexpr int kTileH = kSvThreads * P / kSvTileW;
@@ -316,13 +316,13 @@ __global__ void __launch_bounds__(kSvThreads) sv_forward_kernel(
         const int64_t pix = ((int64_t)bi * H + py) * W + px;
         if (!valid[i] || !(z[i] > 0.0f)) {
             out_img[pix] = {0.0f, 0.0f, 0.0f};
-            out_lse[pix] = 0.0f;
+            if (out_lse) out_lse[pix] = 0.0f;
             continue;
         }
         const float inv_z = 1.0f / z[i];
         out_img[pix] = {fmaxf(acc[i].x * inv_z + 0.5f, 0.0f), fmaxf(acc[i].y * inv_z + 0.5f, 0.0f),
                         fmaxf(acc[i].z * inv_z + 0.5f, 0.0f)};
-        out_lse[pix] = ref[i] + __logf(z[i]);
+        if (out_lse) out_lse[pix] = ref[i] + __logf(z[i]);
     }
 }
 
@@ -337,7 +337,7 @@ __global__ void __launch_bounds__(kSvThreads) sv_backward_kernel(
     const float4* __restrict__ sites, const float4* __restrict__ colors,
     const float* __restrict__ params,
     const float3* __restrict__ out_img, const float* __restrict__ out_lse,
-    const float3* __restrict__ v_out_img, float* __restrict__ v_params
+    const SkyboxImageGrad grad, float* __restrict__ v_params
 ) {
     constexpr int P = kSvBwdPerThread;
     constexpr int kTileH = kSvThreads * P / kSvTileW;
@@ -369,7 +369,7 @@ __global__ void __launch_bounds__(kSvThreads) sv_backward_kernel(
         if (px < W && py < H) {
             const int64_t pix = ((int64_t)bi * H + py) * W + px;
             rgb = out_img[pix];
-            g = v_out_img[pix];
+            g = skybox_image_grad(grad, bi, px, py, W, H, pix);
             if (rgb.x == 0.0f || !isfinite(g.x)) g.x = 0.0f;
             if (rgb.y == 0.0f || !isfinite(g.y)) g.y = 0.0f;
             if (rgb.z == 0.0f || !isfinite(g.z)) g.z = 0.0f;
@@ -519,14 +519,15 @@ void render_background_sv_forward(
     TorchTensorView dist_coeffs,         // [B, 8]; null/empty -> zeros
     TorchTensorView sv_params,           // [7 * num_cells], see spherical_voronoi.slang
     TorchTensorView out_color,           // [B, H, W, 3]
-    TorchTensorView out_lse              // [B, H, W] log-sum-exp, for the backward
+    TorchTensorView out_lse              // [B, H, W] log-sum-exp for the backward, or null
 ) {
     _sv_check(num_cells, sv_params, "render_background_sv_forward");
     _sv_check_version(sv_version, "render_background_sv_forward");
     const int64_t b = _sv_batch(out_color, (int64_t)h * w * 3);
     if (b * h * w == 0) return;
+    float* lse = (float*)std::get<0>(out_lse);
     if (_sv_batch(viewmats, 16) != b || _sv_batch(intrins, 4) != b ||
-        _sv_batch(out_lse, (int64_t)h * w) != b)
+        (lse && _sv_batch(out_lse, (int64_t)h * w) != b))
         throw std::runtime_error("render_background_sv_forward: batch dims disagree");
     const int cm = _sv_camera_model(camera_model);
     const float* params = (const float*)std::get<0>(sv_params);
@@ -541,7 +542,7 @@ void render_background_sv_forward(
             img_size, cm, num_cells, sv_logit_shift(sv_version), \
             (const float*)std::get<0>(viewmats), \
             (const float4*)std::get<0>(intrins), p_dist, sites, colors, \
-            (float3*)std::get<0>(out_color), (float*)std::get<0>(out_lse))
+            (float3*)std::get<0>(out_color), lse)
     _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
     #undef LAUNCH
     CHECK_DEVICE_ERROR(cudaGetLastError());
@@ -562,7 +563,7 @@ void render_background_sv_backward(
     TorchTensorView sv_params,
     TorchTensorView out_color,           // the forward's outputs
     TorchTensorView out_lse,
-    TorchTensorView v_out_color,         // [B, H, W, 3]
+    const SkyboxImageGrad& grad,         // dL/d out_color
     TorchTensorView v_sv_params          // [7 * num_cells], accumulated into
 ) {
     _sv_check(num_cells, sv_params, "render_background_sv_backward");
@@ -571,9 +572,10 @@ void render_background_sv_backward(
     const int64_t b = _sv_batch(out_color, (int64_t)h * w * 3);
     if (b * h * w == 0) return;
     if (_sv_batch(viewmats, 16) != b || _sv_batch(intrins, 4) != b ||
-        _sv_batch(out_lse, (int64_t)h * w) != b ||
-        _sv_batch(v_out_color, (int64_t)h * w * 3) != b)
+        _sv_batch(out_lse, (int64_t)h * w) != b)
         throw std::runtime_error("render_background_sv_backward: batch dims disagree");
+    if (!grad.v_render || !grad.transmittance)
+        throw std::runtime_error("render_background_sv_backward: no image gradient");
     const int cm = _sv_camera_model(camera_model);
     const float* params = (const float*)std::get<0>(sv_params);
     float4 *sites, *colors;
@@ -587,8 +589,8 @@ void render_background_sv_backward(
             img_size, cm, num_cells, sv_logit_shift(sv_version), \
             (const float*)std::get<0>(viewmats), \
             (const float4*)std::get<0>(intrins), p_dist, sites, colors, params, \
-            (const float3*)std::get<0>(out_color), (const float*)std::get<0>(out_lse), \
-            (const float3*)std::get<0>(v_out_color), (float*)std::get<0>(v_sv_params))
+            (const float3*)std::get<0>(out_color), (const float*)std::get<0>(out_lse), grad, \
+            (float*)std::get<0>(v_sv_params))
     _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
     #undef LAUNCH
     CHECK_DEVICE_ERROR(cudaGetLastError());

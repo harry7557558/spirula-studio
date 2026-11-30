@@ -854,7 +854,7 @@ static void _avg_pool_downsample_gt_geometry(const TorchTensorView& src,
 __global__ void zero_masked_grad_kernel(
     TensorView<float, 4> grad,
     const TensorView<uint8_t, 4> mask,
-    bool ignore_only  // zero only class 0, leaving a segment its alpha grad
+    uint32_t keep  // PoolMaskClasses: the classes left untouched
 ) {
     uint32_t xid = blockIdx.x * blockDim.x + threadIdx.x;
     uint32_t yid = blockIdx.y * blockDim.y + threadIdx.y;
@@ -865,17 +865,22 @@ __global__ void zero_masked_grad_kernel(
         mask.at(bid, yid, xid, 0) :
         nearest_sample_u8(mask.data, bid, xid, yid, grad.shape[2], grad.shape[1],
                           mask.shape[2], mask.shape[1]);
-    if (ignore_only ? m != 0 : (m & 1) != 0)
+    if (m < 32 && ((keep >> m) & 1u))
         return;
     for (int c = 0; c < grad.shape[3]; ++c)
         grad.at(bid, yid, xid, c) = 0.0f;
 }
 
+// A no-op for a mask the kernel cannot sample against `grad`'s batch.
 static void _zero_masked_grad(const TorchTensorView& grad, const TorchTensorView& mask,
-                              bool ignore_only = false) {
+                              PoolMaskClasses keep = PoolMaskClasses::Rgb) {
     const auto& s = std::get<2>(grad);
+    const auto& ms = std::get<2>(mask);
+    if (!_has(grad) || !_has(mask) || ms.size() < 3 || ms[0] != s[0] || ms[1] <= 0 ||
+        ms[2] <= 0)
+        return;
     zero_masked_grad_kernel<<<_LAUNCH_ARGS_3D(s[2], s[1], s[0], 16, 16, 1)>>>(
-        _tv_view4(grad), _tv_view4_u8(mask), ignore_only);
+        _tv_view4(grad), _tv_view4_u8(mask), (uint32_t)keep);
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
@@ -1421,11 +1426,16 @@ LossValues compute_multi_scale_per_pixel_losses(
         }
 
         // Thin the finished map before the pyramid folds it in, so each
-        // scale is suppressed against its own neighbourhood.
-        if (_nms && _has(loss_map_scale))
+        // scale is suppressed against its own neighbourhood. Only kept pixels
+        // score, so a segment's value must not suppress its neighbours.
+        if (_nms && _has(loss_map_scale)) {
+            if (has_mask)
+                _zero_masked_grad(loss_map_scale, ref_alpha_s[scale],
+                                  PoolMaskClasses::Foreground);
             _loss_map_nms_inplace(loss_map_scale,
                                   "ppl.nms.s" + std::to_string(scale),
                                   nms_falloff);
+        }
 
         // Accumulate losses on device: total_losses += losses
         constexpr int N_LOSSES = (int)LossIndex::length;
@@ -1497,21 +1507,17 @@ LossValues compute_multi_scale_per_pixel_losses(
         upsample_grad(scale_grads.v_median_normal, grads_out.v_median_normal, 3);
     }
 
-    // Scale 0 leaves masked pixels zero; upsampled coarse scales need masking.
+    // Scale 0 leaves masked gradients zero; upsampled coarse scales need masking.
     // An ignore pixel takes no alpha gradient either, unlike a cut-out's empty one.
-    if (num_loss_scales > 1 && has_mask && _has(ref_alpha)) {
-        const auto& ms = std::get<2>(ref_alpha);
-        if (ms.size() >= 3 && ms[1] > 0 && ms[2] > 0) {
-            if (_has(grads_out.v_render_rgb) &&
-                std::get<2>(grads_out.v_render_rgb)[0] == ms[0])
-                _zero_masked_grad(grads_out.v_render_rgb, ref_alpha);
-            if (segment_and_ignore_mask && _has(grads_out.v_render_Ts) &&
-                std::get<2>(grads_out.v_render_Ts)[0] == ms[0])
-                _zero_masked_grad(grads_out.v_render_Ts, ref_alpha, true);
-            if (_has(loss_map_out) && std::get<2>(loss_map_out)[0] == ms[0])
-                _zero_masked_grad(loss_map_out, ref_alpha);
-        }
+    if (has_mask && num_loss_scales > 1) {
+        _zero_masked_grad(grads_out.v_render_rgb, ref_alpha);
+        if (segment_and_ignore_mask)
+            _zero_masked_grad(grads_out.v_render_Ts, ref_alpha, PoolMaskClasses::Alpha);
     }
+    // The map scores kept pixels only: a segment trains colour or alpha, never
+    // densification. A one-scale NMS map was masked before its thinning.
+    if (has_mask && (num_loss_scales > 1 || !_nms))
+        _zero_masked_grad(loss_map_out, ref_alpha, PoolMaskClasses::Foreground);
 
     // Scale total losses by 1/num_scales (device-side)
     if (num_loss_scales > 1) {

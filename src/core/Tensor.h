@@ -449,6 +449,12 @@ public:
         return _phase;
     }
 
+    // Changes at every begin_phase: a slice carved under another value is dead.
+    uint32_t phase_epoch() const {
+        std::lock_guard<std::mutex> lock(_mu);
+        return _epoch;
+    }
+
     double alloc_seconds() const {
         std::lock_guard<std::mutex> lock(_mu);
         return s_alloc_seconds;

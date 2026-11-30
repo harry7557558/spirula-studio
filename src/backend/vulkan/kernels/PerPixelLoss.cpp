@@ -103,7 +103,8 @@ struct MsZeroMaskedParams {
     uint64_t grad, mask;
     int32_t B, C, H, W;
     int32_t mH, mW;
-    int32_t ignore_only, _pad0;
+    uint32_t keep;  // PoolMaskClasses
+    int32_t _pad0;
 };
 static_assert(sizeof(MsZeroMaskedParams) == 2 * 8 + 8 * 4, "layout");
 
@@ -849,10 +850,14 @@ void avg_pool_downsample_masked_float_vk(const TorchTensorView& src,
                        &p.wgs_per_row);
 }
 
-void zero_masked_grad_vk(const TorchTensorView& grad,
-                         const TorchTensorView& mask, bool ignore_only = false) {
+// A no-op for a mask the kernel cannot sample against `grad`'s batch.
+void zero_masked_grad_vk(const TorchTensorView& grad, const TorchTensorView& mask,
+                         PoolMaskClasses keep = PoolMaskClasses::Rgb) {
     const auto& gs = std::get<2>(grad);
     const auto& ms = std::get<2>(mask);
+    if (!_has(grad) || !_has(mask) || ms.size() < 3 || ms[0] != gs[0] || ms[1] <= 0 ||
+        ms[2] <= 0)
+        return;
     MsZeroMaskedParams p{};
     p.grad = std::get<0>(grad);
     p.mask = std::get<0>(mask);
@@ -862,7 +867,7 @@ void zero_masked_grad_vk(const TorchTensorView& grad,
     p.W = (int32_t)gs[2];
     p.mH = (int32_t)ms[1];
     p.mW = (int32_t)ms[2];
-    p.ignore_only = ignore_only ? 1 : 0;
+    p.keep = (uint32_t)keep;
     dispatch_tiles("multi_scale_loss.ms_zero_masked_grad", p.W, p.H, p.B, &p,
                    sizeof(p));
 }
@@ -1346,11 +1351,16 @@ LossValues compute_multi_scale_per_pixel_losses(
         }
 
         // Thin the finished map before the pyramid folds it in, so each
-        // scale is suppressed against its own neighbourhood.
-        if (_nms && _has(loss_map_scale))
+        // scale is suppressed against its own neighbourhood. Only kept pixels
+        // score, so a segment's value must not suppress its neighbours.
+        if (_nms && _has(loss_map_scale)) {
+            if (has_mask)
+                zero_masked_grad_vk(loss_map_scale, ref_alpha_s[scale],
+                                    PoolMaskClasses::Foreground);
             loss_map_nms_inplace_vk(loss_map_scale,
                                     "ppl.nms.s" + std::to_string(scale),
                                     nms_falloff);
+        }
 
 
         vector_add_scaled_vk(total_losses_ptr, losses_ptr, 1.0f, kNL);
@@ -1405,21 +1415,17 @@ LossValues compute_multi_scale_per_pixel_losses(
         upsample_grad(scale_grads.v_median_normal, grads_out.v_median_normal, 3);
     }
 
-    // Scale 0 leaves masked pixels zero; upsampled coarse scales need masking.
+    // Scale 0 leaves masked gradients zero; upsampled coarse scales need masking.
     // An ignore pixel takes no alpha gradient either, unlike a cut-out's empty one.
-    if (num_loss_scales > 1 && has_mask && _has(ref_alpha)) {
-        const auto& ms = std::get<2>(ref_alpha);
-        if (ms.size() >= 3 && ms[1] > 0 && ms[2] > 0) {
-            if (_has(grads_out.v_render_rgb) &&
-                std::get<2>(grads_out.v_render_rgb)[0] == ms[0])
-                zero_masked_grad_vk(grads_out.v_render_rgb, ref_alpha);
-            if (segment_and_ignore_mask && _has(grads_out.v_render_Ts) &&
-                std::get<2>(grads_out.v_render_Ts)[0] == ms[0])
-                zero_masked_grad_vk(grads_out.v_render_Ts, ref_alpha, true);
-            if (_has(loss_map_out) && std::get<2>(loss_map_out)[0] == ms[0])
-                zero_masked_grad_vk(loss_map_out, ref_alpha);
-        }
+    if (has_mask && num_loss_scales > 1) {
+        zero_masked_grad_vk(grads_out.v_render_rgb, ref_alpha);
+        if (segment_and_ignore_mask)
+            zero_masked_grad_vk(grads_out.v_render_Ts, ref_alpha, PoolMaskClasses::Alpha);
     }
+    // The map scores kept pixels only: a segment trains colour or alpha, never
+    // densification. A one-scale NMS map was masked before its thinning.
+    if (has_mask && (num_loss_scales > 1 || !_nms))
+        zero_masked_grad_vk(loss_map_out, ref_alpha, PoolMaskClasses::Foreground);
 
     // Scale total losses by 1/num_scales (device-side).
     if (num_loss_scales > 1) {

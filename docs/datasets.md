@@ -223,7 +223,8 @@ more gently. The viewer has no mask: `rgb` shows the draw as flat grey, or
 The decoded mask is a byte of flags per pixel: bit 0 says the colour is
 supervised, bit 1 that the pixel is a segment. So 0 is ignored, 1 kept, 2 a
 segment and 3 a segment whose background trains. In `segment` mode a binary
-mask's 0 decodes as 2.
+mask's 0 decodes as 2. Only kept pixels feed the densification score map, so
+an ignored pixel or a segment scores zero even when its colour trains.
 
 ## Seed points
 

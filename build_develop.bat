@@ -117,6 +117,17 @@ set "CUDAARG="
 rem ---------------------------------------------------------------------------
 rem Configure + build (RAM-aware job count, mirrors build_develop.bash)
 rem ---------------------------------------------------------------------------
+rem Past the commit limit (RAM + page file) Windows refuses allocations, and
+rem cl and nvcc fail "out of heap space" with physical memory still free.
+set JOB_RAM_MB=750
+set AVAILABLE_MB=0
+for /f %%m in ('powershell -NoProfile -Command "$o=Get-CimInstance Win32_OperatingSystem; [int]([math]::Min($o.FreePhysicalMemory, $o.FreeVirtualMemory)/1024)"') do set AVAILABLE_MB=%%m
+set /a JOBS=AVAILABLE_MB/JOB_RAM_MB
+if %JOBS% gtr %NUMBER_OF_PROCESSORS% set JOBS=%NUMBER_OF_PROCESSORS%
+if %JOBS% lss 1 set JOBS=1
+rem The configure sizes its slangc pool from the same figure.
+set "SS_BUILD_FREE_MB=%AVAILABLE_MB%"
+
 rem After the default, so an explicit -DSS_WARNINGS_AS_ERRORS=OFF wins.
 cmake -G Ninja -B "%BUILDDIR%" -DCMAKE_BUILD_TYPE=Release -DSS_WARNINGS_AS_ERRORS=%WERROR% %CUDAARG% %SSARGS%
 if %ERRORLEVEL% neq 0 exit /b 1
@@ -145,14 +156,8 @@ del /q "%TEMP%\ss_ninja_deps.log" >nul 2>&1
 :deps_done
 
 echo.
-set JOB_RAM_MB=750
-set AVAILABLE_MB=0
-for /f %%m in ('powershell -NoProfile -Command "[int]((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1024)"') do set AVAILABLE_MB=%%m
-set /a JOBS=AVAILABLE_MB/JOB_RAM_MB
-if %JOBS% gtr %NUMBER_OF_PROCESSORS% set JOBS=%NUMBER_OF_PROCESSORS%
-if %JOBS% lss 1 set JOBS=1
 echo Build dir     : %BUILDDIR%
-echo Available RAM : %AVAILABLE_MB% MB
+echo Free memory   : %AVAILABLE_MB% MB (RAM or commit, whichever is less)
 echo CPU cores     : %NUMBER_OF_PROCESSORS%
 echo Using jobs    : %JOBS%
 echo.

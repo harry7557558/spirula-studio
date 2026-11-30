@@ -272,12 +272,14 @@ int main(int argc, char** argv) {
             fill(vout2, -1.f, 1.f);
             float* d_vout2 = upload(vout2);
             float* d_vsh = upload(std::vector<float>(K * 3, 0.f));
+            SkyboxImageGrad grad;
+            grad.v_render = d_vout2;
+            grad.transmittance = d_T;
             render_background_sh_backward(
                 (int)W, (int)H, "PINHOLE", dist_fixture::kTierNames[tier],
                 deg, ttv(d_vm, {B, 4, 4}),
                 ttv(d_intr, {B, 4}), dist_tv(tier),
-                ttv(d_sh, {K, 3}), ttv(d_out, {B, H, W, 3}),
-                ttv(d_vout2, {B, H, W, 3}), ttv(d_vsh, {K, 3}));
+                ttv(d_out, {B, H, W, 3}), grad, ttv(d_vsh, {K, 3}));
             backend::device_synchronize();
             readback_f(acc, d_out, PIX * 3);
             readback_f(acc, d_vsh, K * 3);

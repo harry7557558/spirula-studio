@@ -480,11 +480,8 @@ struct EngineBackground {
     // What the last forward blended with, replayed by the per-stage backward.
     AppearanceChainParams fwd_params;
 
-    // Color mode: the user's colour. `color` is what the blend wants (working
-    // space); `color_display` is what the viewer wants back, kept rather than
-    // round-tripped so a clamping transfer cannot move it.
+    // Color mode: the user's colour in the working space the blend wants.
     float3 color         = {0.0f, 0.0f, 0.0f};
-    float3 color_display = {0.0f, 0.0f, 0.0f};
 
     // SH mode config
     int  sh_degree       = 0;            // 0..4
@@ -498,18 +495,20 @@ struct EngineBackground {
     bool sh_optim_initialized = false;
 
     // Spherical Voronoi: sites [K,3], log sharpness [K], colors [K,3] in one
-    // array (shaders/spherical_voronoi.slang), its Adam moments, and the last
-    // forward's per-pixel log-sum-exp for the backward.
+    // array (shaders/spherical_voronoi.slang) and its Adam moments.
     int sv_cells = 0;
     int sv_version = 0;  // 0 `sv`, 1 `sv_1` (core/SphericalVoronoi.h)
     DeviceVector<float> sv_params, sv_g1, sv_g2;
     bool sv_optim_initialized = false;
-    DeviceVector<float> fwd_lse;
 
-    // Per-iter, resized each forward. fwd_pre_blend_rgb is kept in BOTH modes
-    // (the backward reads it); fwd_background is the skybox image.
+    // Per forward: the per-stage backward's input and the skybox image (dead
+    // at the loss). The backward's render of it and SV's log-sum-exp are
+    // valid in pool phase instance bwd_epoch.
     DeviceTensor3D<float3> fwd_pre_blend_rgb;
     DeviceTensor3D<float3> fwd_background;
+    DeviceTensor3D<float3> bwd_background;
+    DeviceVector<float> bwd_lse;
+    uint32_t bwd_epoch = 0;
 
     // Stashed at forward time so backward can reconstruct the random skybox
     // (Noise mode) and so the optim step can run after backward (both modes).

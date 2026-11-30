@@ -4,6 +4,7 @@
 // (shaders/spherical_voronoi.slang). Subgroups are 8 to 64 lanes, so per-wave
 // partials have room for 32 waves and a cell's lane group in the backward
 // never spans two waves. Buffers are flat float* or float4* (MoltenVK rule 2).
+// Tiles fold into (wg.x, wg.y) under the 65535 limit; the batch is wg.z.
 
 #define CudaDeviceExport ForceInline
 #include "int64_compat.slang"
@@ -12,6 +13,7 @@
 #undef CudaDeviceExport
 #include "atomic_float.slang"
 #include "dist_spec.slang"
+#include "skybox_grad.slang"
 
 static const uint kSvThreads = 256;
 static const uint kSvMaxWaves = 32;
@@ -120,6 +122,17 @@ float2 _sv_bounds(float4* sites, uint k, float shift, float3 axis, float cos_a, 
     return sv_logit_bounds(sites[k], shift, axis, cos_a, sin_a);
 }
 
+// This workgroup's tile of a (tiles_x, ceil(height / tile_h)) grid, or false
+// past its end.
+[ForceInline]
+bool _sv_tile(uint3 wg, uint tiles_per_row, uint tiles_x, uint height, uint tile_h,
+              out uint tx0, out uint ty0) {
+    uint tile = wg.y * tiles_per_row + wg.x;
+    tx0 = (tile % tiles_x) * kSvTileW;
+    ty0 = (tile / tiles_x) * tile_h;
+    return ty0 < height;
+}
+
 // ---------------------------------------------------------------------------
 // Per-cell rows: (tau * s_hat, tau) and (color, 1/|raw site|)
 // ---------------------------------------------------------------------------
@@ -148,20 +161,22 @@ void background_sv_prepare(uint3 gtid: SV_DispatchThreadID,
 // Forward: four pixels a thread, one tile a workgroup. Grid (tiles, B).
 // ---------------------------------------------------------------------------
 
-struct SvFwdParams {  // 80 bytes: pushed directly
+struct SvFwdParams {  // 88 bytes: pushed directly
     float* viewmats;     // [B,16] row-major world->camera
     float4* intrins;     // [B]
     float* dist_coeffs;  // [B,8] (fallback-backed)
     float4* sites;       // [K] prepared
     float4* colors;      // [K] prepared
     float* out_img;      // [B,H,W,3]
-    float* out_lse;      // [B,H,W]
+    float* out_lse;      // [B,H,W] when lse_on
     uint width;
     uint height;
     uint K;
     int camera_model;
     uint tiles_x;
     float shift;         // the version's logit shift
+    uint tiles_per_row;  // the fold
+    uint lse_on;
 };
 
 [shader("compute")]
@@ -170,8 +185,9 @@ void background_sv_fwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
                        uniform SvFwdParams p) {
     static const uint P = kSvFwdPerThread;
     static const uint kTileH = kSvThreads * P / kSvTileW;
-    uint bi = wg.y;
-    uint tx0 = (wg.x % p.tiles_x) * kSvTileW, ty0 = (wg.x / p.tiles_x) * kTileH;
+    uint bi = wg.z;
+    uint tx0, ty0;
+    if (!_sv_tile(wg, p.tiles_per_row, p.tiles_x, p.height, kTileH, tx0, ty0)) return;
 
     float3 dir[P];
     bool valid[P];
@@ -282,7 +298,7 @@ void background_sv_fwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         p.out_img[3 * pix + 0] = rgb.x;
         p.out_img[3 * pix + 1] = rgb.y;
         p.out_img[3 * pix + 2] = rgb.z;
-        p.out_lse[pix] = lse;
+        if (p.lse_on != 0) p.out_lse[pix] = lse;
     }
 }
 
@@ -291,33 +307,41 @@ void background_sv_fwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
 // lanes per cell over them. Grid (tiles, B).
 // ---------------------------------------------------------------------------
 
-struct SvBwdParams {  // 104 bytes: pushed directly
+struct SvBwdParams {  // 144 bytes: through the params ring
     float* viewmats;
     float4* intrins;
     float* dist_coeffs;
     float4* sites;
     float4* colors;
-    float* params;       // [7K], for log sharpness
-    float* out_img;      // forward outputs
+    float* params;          // [7K], for log sharpness
+    float* out_img;         // forward outputs
     float* out_lse;
-    float* v_out_img;    // [B,H,W,3]
-    float* v_params;     // [7K] accumulated
+    float* v_render;        // skybox_image_grad's inputs
+    float* transmittance;
+    uint* draw_mask;
+    float* v_params;        // [7K] accumulated
     uint width;
     uint height;
     uint K;
     int camera_model;
     uint tiles_x;
     float shift;
+    uint tiles_per_row;
+    uint draw, masked;
+    int mask_h, mask_w;
+    uint _pad0;
 };
 
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void background_sv_bwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
-                       uniform SvBwdParams p) {
+                       uniform SvBwdParams* pp) {
+    SvBwdParams p = *pp;
     static const uint P = kSvBwdPerThread;
     static const uint kTileH = kSvThreads * P / kSvTileW;
-    uint bi = wg.y;
-    uint tx0 = (wg.x % p.tiles_x) * kSvTileW, ty0 = (wg.x / p.tiles_x) * kTileH;
+    uint bi = wg.z;
+    uint tx0, ty0;
+    if (!_sv_tile(wg, p.tiles_per_row, p.tiles_x, p.height, kTileH, tx0, ty0)) return;
 
     // Stage the pixels with a gradient, compacted in pixel order.
     float3 axis = float3(0.0f);
@@ -333,7 +357,9 @@ void background_sv_bwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         if (px < p.width && py < p.height) {
             uint pix = (bi * p.height + py) * p.width + px;
             rgb = float3(p.out_img[3 * pix], p.out_img[3 * pix + 1], p.out_img[3 * pix + 2]);
-            g = float3(p.v_out_img[3 * pix], p.v_out_img[3 * pix + 1], p.v_out_img[3 * pix + 2]);
+            g = skybox_image_grad(p.v_render, p.transmittance, p.draw != 0, p.masked != 0,
+                                  p.draw_mask, p.mask_w, p.mask_h, bi, px, py, p.width,
+                                  p.height, pix);
             if (rgb.x == 0.0f || !_sv_finite(g.x)) g.x = 0.0f;
             if (rgb.y == 0.0f || !_sv_finite(g.y)) g.y = 0.0f;
             if (rgb.z == 0.0f || !_sv_finite(g.z)) g.z = 0.0f;

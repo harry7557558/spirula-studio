@@ -212,11 +212,13 @@ void _engine_background_backward_hook(
     TorchTensorView v_render_Ts,
     float overexposure_reg_weight);
 
-// The background's share of the fused appearance chain: the per-step draw
-// settings it shares with the per-stage blend, and the skybox rendered into
-// bg.fwd_background (forward) and taken back from its image gradient.
+// The background's share of the appearance chain. Its skybox image dies at
+// the loss, so a backward renders it again (_engine_background_bwd_image),
+// then takes its gradient from the v_render_rgb chain `p`'s backward left.
 void _engine_background_chain_params(AppearanceChainParams& p);
-void _engine_background_skybox_backward(const float* v_background);
+const float* _engine_background_bwd_image();
+void _engine_background_skybox_backward(const AppearanceChainParams& p,
+                                        const float* v_render_rgb);
 void _ensure_bg_skybox_optim_state();
 
 // Background blend, PPISP and the display encode in one kernel each way, from

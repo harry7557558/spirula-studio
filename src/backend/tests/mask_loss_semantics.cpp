@@ -641,7 +641,8 @@ int main() {
         bool ok = true;
         for (int i = 0; i < NP; ++i) {
             const bool valid = stripe[i % W] != 0;
-            ok &= (changed.map[i] > 0) == valid && (changed.v_render_rgb[3*i] != 0) == valid;
+            ok &= (changed.map[i] > 0) == (stripe[i % W] == 1) &&
+                  (changed.v_render_rgb[3*i] != 0) == valid;
         }
         check(ok, "upsampled loss map and RGB gradient respect the full-resolution stripes");
     }
@@ -682,6 +683,36 @@ int main() {
         check(seg_empty && seg_rgb,
               scales == 1 ? "preserved segment: alpha pushed empty, rgb still trained"
                           : "preserved segment (multiscale): rgb still trained");
+    }
+
+    // Only kept pixels score for densification: an ignored pixel, a segment and
+    // a segment that keeps its colour loss (preserve_background) all map to 0.
+    {
+        std::vector<uint8_t> classes((size_t)NP);
+        for (int64_t i = 0; i < NP; ++i) {
+            const int64_t x = i % W;
+            classes[(size_t)i] = x < W / 4 ? 0 : x < W / 2 ? 2 : x < 3 * W / 4 ? 3 : 1;
+        }
+        const std::vector<float> rgb = ramp_image(11);
+        bool all_zero = true, kept_scored = true;
+        for (auto mode : {DensifyLossMapMode::LossFull, DensifyLossMapMode::SsimContrastStruct,
+                          DensifyLossMapMode::SCielab, DensifyLossMapMode::FlipFeature,
+                          DensifyLossMapMode::EdgeAware, DensifyLossMapMode::RobustEdgeAware,
+                          DensifyLossMapMode::LossFullNms,
+                          DensifyLossMapMode::SsimContrastStructNms})
+            for (bool seg_ign : {false, true})
+                for (int scales : {1, 3}) {
+                    const Outcome o = run(classes, false, 1.0f, H, W, 0.2f, &rgb, 1.0f, -1.0f,
+                                          nullptr, 0, (int)mode, seg_ign, 0.5f, scales);
+                    float kept_max = 0.0f;
+                    for (int64_t i = 0; i < NP; ++i) {
+                        if (classes[(size_t)i] == 1) kept_max = std::max(kept_max, o.map[(size_t)i]);
+                        else all_zero &= o.map[(size_t)i] == 0.0f;
+                    }
+                    kept_scored &= kept_max > 0.0f;
+                }
+        check(all_zero, "densify map: ignored and segment pixels score zero");
+        check(kept_scored, "densify map: kept pixels still score");
     }
 
     std::printf("%s\n", g_failures ? "FAILED" : "all ok");

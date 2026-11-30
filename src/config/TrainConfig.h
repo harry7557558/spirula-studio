@@ -491,7 +491,6 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
         return true;
     }
     if (name == "in-the-wild") {
-        c.center_method = "focus";
         c.outlier_threshold = 10.0f;
         c.load_depths = true;
         c.load_normals = true;
@@ -510,7 +509,6 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
     if (name == "centered-object") {
         c.cap_max = 200000;
         c.apply_loss_for_mask = true;
-        c.center_method = "focus";
         c.background_mode = "skybox";
         c.depth_distortion_reg = 0.01f;
         // c.rgb_distortion_reg = 0.01f;
