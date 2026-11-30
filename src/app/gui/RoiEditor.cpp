@@ -2178,6 +2178,7 @@ void RoiEditor::draw_properties() {
             ImGui::BeginDisabled(n <= 3);
             if (ui::IconButtonRaw("##del", Icon::Close)) remove = (int)i;
             ImGui::EndDisabled();
+            ui::help_on_hover_disabled(rmsg::btn_delete);
             ImGui::PopID();
         }
         if (remove >= 0) {

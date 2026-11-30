@@ -12282,6 +12282,36 @@ SS_MSG(mask_subject_polarity_help,
     TR("Nesne çekiminde özneyi koruyun: çevresindeki her şey yok sayılır. Engel olan "
        "özneyse onu kaldırın."));
 
+SS_MSG(matrix_zoom_in,
+    EN("Zoom in"),
+    JA("ズームイン"),
+    ZH_HANS("放大"),
+    ZH_HANT("放大"),
+    KO("확대"),
+    DE("Vergrößern"),
+    FR("Zoom avant"),
+    ES("Acercar"),
+    PT("Aumentar o zoom"),
+    IT("Ingrandisci"),
+    NL("Inzoomen"),
+    RU("Увеличить"),
+    TR("Yakınlaştır"));
+
+SS_MSG(matrix_zoom_out,
+    EN("Zoom out"),
+    JA("ズームアウト"),
+    ZH_HANS("缩小"),
+    ZH_HANT("縮小"),
+    KO("축소"),
+    DE("Verkleinern"),
+    FR("Zoom arrière"),
+    ES("Alejar"),
+    PT("Diminuir o zoom"),
+    IT("Riduci"),
+    NL("Uitzoomen"),
+    RU("Уменьшить"),
+    TR("Uzaklaştır"));
+
 }  // namespace dataset
 }  // namespace msg
 }  // namespace i18n

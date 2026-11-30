@@ -583,6 +583,7 @@ void GuiApp::draw_batch_row_dataset(BatchRow& row, int index) {
         if (ui::InputTextRaw("##src", &row.sources[i])) batch_edited();
         ImGui::SameLine(0, px(2.0f));
         if (ui::IconButtonRaw("##rmsrc", Icon::Close)) drop = (int)i;
+        ui::help_on_hover(dmsg::remove);
         ImGui::PopID();
     }
     if (drop >= 0) {
