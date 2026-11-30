@@ -25,6 +25,14 @@ inline float ui_scale() { return ImGui::GetStyle().FontScaleMain; }
 // A hand-written pixel constant, at the current scale.
 inline float px(float unscaled) { return unscaled * ui_scale(); }
 
+// The spacing scale: gaps between blocks and insets inside them step through it.
+inline constexpr float kSpaceXs = 4.0f;
+inline constexpr float kSpaceS = 8.0f;
+inline constexpr float kSpaceM = 12.0f;
+inline constexpr float kSpaceL = 16.0f;
+inline constexpr float kSpaceXl = 24.0f;
+inline constexpr float kSpaceXxl = 32.0f;
+
 // Unscaled widths for SetNextItemWidth(px(...)). Fields in a settings form:
 inline constexpr float kFieldW = 220.0f;
 inline constexpr float kTextFieldW = 320.0f;    // free text: prompts, names
