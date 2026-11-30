@@ -1281,6 +1281,34 @@ inline bool combo_list(const char* label, int* cur, const char* const items[], i
 
 }  // namespace detail
 
+// A choice with a line under it saying what it does: the name in semibold,
+// the line dim and cut to the row, a check on the chosen one. `title` and
+// `detail` are shown as given; `id` (a "##" label) is the row's id.
+inline bool DetailSelectableRaw(const char* id, const char* title, const char* detail,
+                                bool selected) {
+    using namespace ::gui;
+    const float lh = ImGui::GetTextLineHeight(), pad = px(kSpaceXs);
+    const bool two = detail && *detail;
+    const float h = lh * (two ? 2.0f : 1.0f) + 2.0f * pad + (two ? px(2.0f) : 0.0f);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x;
+    const bool hit = ImGui::Selectable(id, selected, 0, ImVec2(w, h));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float x = p.x + px(kSpaceS);
+    const float right = p.x + w - px(kSpaceS) - (selected ? lh + px(kSpaceXs) : 0.0f);
+    PushBold();
+    dl->AddText(ImVec2(x, p.y + pad), ImGui::GetColorU32(kText),
+                detail::elide_end(title, right - x).c_str());
+    ImGui::PopFont();
+    if (two)
+        dl->AddText(ImVec2(x, p.y + pad + lh + px(2.0f)), ImGui::GetColorU32(kTextHint),
+                    detail::elide_end(detail, right - x).c_str());
+    if (selected)
+        draw_icon(dl, Icon::Check, ImVec2(p.x + w - px(kSpaceS) - lh, p.y + 0.5f * (h - lh)), lh,
+                  ImGui::GetColorU32(kAccentText));
+    return hit;
+}
+
 inline bool Combo(const Msg& m, int* cur, std::initializer_list<const Msg*> its) {
     const auto& v = detail::items(its);
     ::gui::form_label(m.get());
