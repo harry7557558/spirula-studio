@@ -69,6 +69,7 @@ void check(const char* name, const std::vector<float>& got, const std::vector<fl
     for (size_t i = 0; i < got.size(); ++i) {
         double denom = std::max(floor, (double)std::fabs(want[i]));
         double e = std::fabs((double)got[i] - (double)want[i]) / denom;
+        if (!std::isfinite(e)) e = HUGE_VAL;
         if (e > worst) { worst = e; worst_i = i; }
     }
     if (worst > tol) {
@@ -435,6 +436,136 @@ void test_gemm(vk::Arena& arena) {
         }
         set_coop_matrix_enabled(true);
     }
+}
+
+void test_small_m_gemm(vk::Arena& arena) {
+    vk::ArenaScope scope(arena);
+    const int M = 16, N = 256, K = 256;
+    // The FP32 residual of this dot product rounds to zero with FP16 operands.
+    const float delta = 1.0f / 4096.0f;
+    std::vector<float> x(M * K), w(N * K);
+    for (int m = 0; m < M; ++m) {
+        x[m * K] = 1.0f + delta;
+        x[m * K + 1] = 1.0f;
+    }
+    for (int n = 0; n < N; ++n) {
+        w[n * K] = 1.0f;
+        w[n * K + 1] = -1.0f;
+    }
+    Tensor tx = upload_f32(arena, x, M, K);
+    Tensor tw = upload_f16(arena, w, N, K);
+    Tensor out = arena_tensor(arena, DType::F32, M, N);
+    set_coop_matrix_enabled(false);
+    linear(out, tx, tw);
+    check("small-M FP32 cancellation", readback(out), std::vector<float>(M * N, delta), 0.0f);
+    set_coop_matrix_enabled(true);
+    if (coop_matrix_enabled()) {
+        linear(out, tx, tw);
+        check("small-M coop cancellation", readback(out), std::vector<float>(M * N), 0.0f);
+    }
+}
+
+void test_small_m_gemm_epilogue(vk::Arena& arena) {
+    enum class Residual { None, Separate, InPlace };
+    const struct {
+        int M, N, K;
+        Act act;
+        bool bias;
+        Residual residual;
+        bool strided_f16 = false;
+        float x_scale = 1.0f;
+        bool gather = false;
+    } cases[] = {
+        {16, 256, 256, Act::None, true, Residual::Separate},
+        {17, 144, 272, Act::None, false, Residual::Separate},
+        {32, 256, 1024, Act::GeluErf, true, Residual::None, true},
+        {33, 2048, 256, Act::Relu, true, Residual::InPlace},
+        {65, 256, 2048, Act::GeluTanh, true, Residual::Separate, false, 1.0f / 256},
+        {100, 2048, 1024, Act::Relu, true, Residual::InPlace, false, 1.0f, true},
+    };
+    const std::mt19937 rng_before = g_rng;
+    for (const auto& c : cases) {
+        vk::ArenaScope scope(arena);
+        const int M = c.M, N = c.N, K = c.K;
+        const int Ci = 32, n_in = 46, taps = K / Ci;
+        const int stride = c.strided_f16 ? K + 16 : K;
+        const bool scaled = c.x_scale != 1.0f;
+        const float alpha = scaled ? 1.0f / 32768 : 1.0f;
+        auto x = randn(c.gather ? n_in * Ci : M * stride, scaled ? 3e4f : 1.0f);
+        if (c.strided_f16) x = round_f16(x);
+        auto w = round_f16(randn(N * K, 0.05f));
+        auto bias = randn(N);
+        auto residual = randn(M * N);
+
+        Tensor tx, nbr;
+        std::vector<float> columns(M * K);
+        if (c.gather) {
+            tx = upload_f32(arena, x, n_in, Ci);
+            std::vector<int32_t> ids(M * taps);
+            std::uniform_int_distribution<int> pick(-1, n_in);
+            for (auto& id : ids) id = pick(g_rng);
+            nbr = arena_tensor(arena, DType::I32, M, taps);
+            vk::Stream::get().upload(nbr.ptr, ids.data(), ids.size() * sizeof(ids[0]));
+            for (int i = 0; i < M * taps; ++i) {
+                const int id = ids[i];
+                if (id >= 0 && id < n_in)
+                    std::copy_n(x.data() + id * Ci, Ci, columns.data() + i * Ci);
+            }
+        } else {
+            tx = c.strided_f16 ? upload_f16(arena, x, M, stride) : upload_f32(arena, x, M, K);
+            for (int m = 0; m < M; ++m)
+                std::copy_n(x.data() + m * stride, K, columns.data() + m * K);
+        }
+
+        const Tensor tw = upload_f16(arena, w, N, K);
+        LinearOpts opts;
+        opts.act = c.act;
+        opts.alpha = alpha;
+        opts.x_scale = c.x_scale;
+        opts.x_row_stride = c.strided_f16 ? stride : 0;
+        if (c.bias) opts.bias = upload_f32(arena, bias, N);
+        if (c.residual == Residual::Separate) opts.residual = upload_f32(arena, residual, M, N);
+
+        const std::vector<float> guard(15 * N, 37.0f);
+        std::vector<float> initial((M + 15) * N, 37.0f);
+        if (c.residual == Residual::InPlace)
+            std::copy(residual.begin(), residual.end(), initial.begin());
+        for (bool coop : {false, true}) {
+            set_coop_matrix_enabled(coop);
+            if (coop && !coop_matrix_enabled()) break;
+            vk::ArenaScope run_scope(arena);
+            Tensor buffer = upload_f32(arena, initial, M + 15, N);
+            Tensor out = buffer.slice0(0, M);
+            if (c.residual == Residual::InPlace) opts.residual = out;
+            if (c.gather) sparse_conv(out, tx, nbr, tw, opts);
+            else linear(out, tx, tw, opts);
+
+            auto operand = columns;
+            if (coop) {
+                for (auto& v : operand)
+                    v = half_to_float(float_to_half(v * c.x_scale)) / c.x_scale;
+            }
+            std::vector<float> want(M * N);
+            for (int m = 0; m < M; ++m)
+                for (int n = 0; n < N; ++n) {
+                    double sum = 0;
+                    for (int k = 0; k < K; ++k)
+                        sum += (double)operand[m * K + k] * w[n * K + k];
+                    float v = (float)(alpha * sum);
+                    if (c.bias) v += bias[n];
+                    if (c.residual != Residual::None) v += residual[m * N + n];
+                    want[m * N + n] = act_ref(v, c.act);
+                }
+
+            char name[64];
+            std::snprintf(name, sizeof name, "small-M %dx%dx%d %s%s", M, N, K,
+                          coop ? "coop" : "FP32", c.gather ? " gather" : "");
+            check(name, readback(out), want, 2e-4f);
+            check("small-M output guard", readback(buffer.slice0(M, 15)), guard, 0.0f);
+        }
+    }
+    set_coop_matrix_enabled(true);
+    g_rng = rng_before;
 }
 
 // ================
@@ -2466,13 +2597,16 @@ void bench(vk::Arena& arena) {
     const bool coop = vk::Context::get().hasCoopMat();
     std::printf("\nGEMM  (fp16 weights, fp32 activations)\n");
     if (coop)
-        std::printf("  %-22s %10s %10s %10s %10s\n", "shape", "fp32 ms", "TFLOP/s",
-                    "coop ms", "TFLOP/s");
+        std::printf("  %-22s %10s %10s %10s %10s %9s\n", "shape", "fp32 ms", "TFLOP/s",
+                    "coop ms", "TFLOP/s", "speedup");
     else
         std::printf("  %-22s %10s %10s   (no cooperative matrix: %s)\n", "shape", "ms",
                     "TFLOP/s", vk::Context::get().coopMatReason().c_str());
     struct G { int64_t M, N, K; const char* name; };
     const G gemms[] = {
+        {33, 256, 256, "prompt kv"},
+        {33, 2048, 256, "scoring mlp"},
+        {32, 4096, 1024, "text fc1"},
         {5184, 3072, 1024, "vit qkv"},
         {5184, 1024, 1024, "vit proj"},
         {5184, 4736, 1024, "vit mlp1"},
@@ -2488,16 +2622,17 @@ void bench(vk::Arena& arena) {
         vk::Stream::get().fill(x.ptr, 0x3f000000u, (uint64_t)g.M * g.K * 4);
         vk::Stream::get().fill(w.ptr, 0x38003800u, (uint64_t)g.N * g.K * 2);
         const double flop = 2.0 * (double)g.M * g.N * g.K;
+        const int iters = g.M < 128 ? 100 : 5;
         set_coop_matrix_enabled(false);
-        const double ms = timed(5, [&] { matmul_nt(o, x, w, 1.0f, Act::None); });
+        const double ms = timed(iters, [&] { matmul_nt(o, x, w, 1.0f, Act::None); });
         if (!coop) {
-            std::printf("  %-22s %10.2f %10.2f\n", g.name, ms, flop / (ms * 1e9));
+            std::printf("  %-22s %10.4f %10.2f\n", g.name, ms, flop / (ms * 1e9));
             continue;
         }
         set_coop_matrix_enabled(true);
-        const double cms = timed(5, [&] { matmul_nt(o, x, w, 1.0f, Act::None); });
-        std::printf("  %-22s %10.2f %10.2f %10.2f %10.2f\n", g.name, ms,
-                    flop / (ms * 1e9), cms, flop / (cms * 1e9));
+        const double cms = timed(iters, [&] { matmul_nt(o, x, w, 1.0f, Act::None); });
+        std::printf("  %-22s %10.4f %10.2f %10.4f %10.2f %8.2fx\n", g.name, ms,
+                    flop / (ms * 1e9), cms, flop / (cms * 1e9), ms / cms);
     }
     set_coop_matrix_enabled(true);
 
@@ -2780,6 +2915,8 @@ int main(int argc, char** argv) {
         std::printf("\nPointer span\n"); test_span(arena);
         test_external_handoff();
         std::printf("GEMM\n");         test_gemm(arena);
+        test_small_m_gemm(arena);
+        test_small_m_gemm_epilogue(arena);
         std::printf("Normalization\n");  test_norm(arena);
         std::printf("Attention\n");      test_attention(arena);
         std::printf("RoPE\n");           test_rope(arena);

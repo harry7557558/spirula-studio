@@ -55,6 +55,8 @@ constexpr int64_t kBigTileLimit = 128;
 // = 32 * (subgroups per workgroup / 2), which is 128 at a 32-wide subgroup and
 // 64 at 64-wide.
 constexpr int64_t kCoopTileN = 128;
+constexpr int64_t kCoopSmallTileM = 16;
+constexpr int64_t kCoopSmallTileN = 64;
 
 int64_t coop_tile_m(uint32_t subgroup) { return (int64_t)(256u / subgroup / 2u) * 32; }
 
@@ -255,17 +257,16 @@ void dispatch_gemm(const Tensor& out, const Tensor& x_in, const Tensor& w_in,
         }
     };
 
-    // Tensor cores, when the device has them and the shape is big enough to
-    // amortize a 128-wide column tile. Everything below this is the fp32 path,
-    // unchanged and still the only path on a device without the extension.
-    const vk::Context& ctx = vk::Context::get();
     // N and K multiples of 16: a cooperative-matrix load does no bounds check,
     // so a 16x16 block of W must lie wholly inside it or wholly outside. The
     // fragment load's Aligned 16 decoration is why w.ptr is checked as well.
     if (coop_matrix_enabled() && w.dtype == DType::F16 && N % 16 == 0 && K % 16 == 0 &&
-        M >= kBigTileLimit && N >= kBigTileLimit && w.ptr % 16 == 0) {
-        const int64_t tile_m = coop_tile_m(ctx.preferredSubgroupSize());
-        const uint32_t tn = (uint32_t)((N + kCoopTileN - 1) / kCoopTileN);
+        M >= kCoopSmallTileM && N >= kBigTileLimit && w.ptr % 16 == 0) {
+        const bool use_small_tile = M < kBigTileLimit;
+        const int64_t wide_m = coop_tile_m(vk::Context::get().preferredSubgroupSize());
+        const int64_t tile_m = use_small_tile ? kCoopSmallTileM : wide_m;
+        const int64_t tile_n = use_small_tile ? kCoopSmallTileN : kCoopTileN;
+        const uint32_t tn = (uint32_t)((N + tile_n - 1) / tile_n);
         if (tn <= 65535) {
             // NOTE: a different constant list from gemm.slang's -- no
             // kWeightF16 (always fp16 here), plus the subgroup-row count.
@@ -273,9 +274,10 @@ void dispatch_gemm(const Tensor& out, const Tensor& x_in, const Tensor& w_in,
                                (uint32_t)act,
                                (uint32_t)(bias.valid() ? 1 : 0),
                                (uint32_t)(residual.valid() ? 1 : 0),
-                               (uint32_t)(tile_m / 32),
+                               (uint32_t)(wide_m / 32),
                                (uint32_t)(gather ? g.ci : 0)};
-            const char* entry = "gemm_coop.gemm_nt_coop";
+            const char* entry = use_small_tile ? "gemm_coop.gemm_nt_coop_small_m"
+                                               : "gemm_coop.gemm_nt_coop";
             by_rows(tile_m, entry, cspec, [&](const GemmParams& q, int64_t rows) {
                 vk::Stream::get().dispatch(entry, cspec, tn,
                                            (uint32_t)((rows + tile_m - 1) / tile_m), 1,

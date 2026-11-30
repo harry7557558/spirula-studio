@@ -72,22 +72,22 @@ more than the arithmetic.
 
 ## Kernel selection notes
 
-- **GEMM** has four kernels, picked in `OpGemm.cpp`:
+- **GEMM** kernel selection lives in `OpGemm.cpp`:
 
   | when | kernel | tile |
   |---|---|---|
-  | cooperative matrix, fp16 weight, `M,N ≥ 128`, `N,K` ≡ 0 mod 16 | `gemm_nt_coop` | 128×128, tensor cores, fp16 operands / fp32 accumulate |
+  | cooperative matrix, 16-byte aligned fp16 weight, `M,N ≥ 128`, `N,K` ≡ 0 mod 16 | `gemm_nt_coop` | 128×128 on wave32, 64×128 on wave64 |
+  | cooperative matrix, 16-byte aligned fp16 weight, `16 ≤ M < 128`, `N ≥ 128`, `N,K` ≡ 0 mod 16 | `gemm_nt_coop_small_m` | 16×64 |
   | `M ≤ 4` | `gemm_nt_thin` | one workgroup per output element, reduce over K in registers |
   | `M ≥ 128`, `N ≥ 128`, fp16 weight | `gemm_nt_big` | 128×128, `BK`=16, 8×8 accumulators per thread |
   | otherwise | `gemm_nt` | 64×64, `BK`=16, 4×4 accumulators |
 
-  Small `M` is everywhere in this model — MLP heads run a single token, the
-  hypernetwork mask heads one each — and the big tile carries everything that
-  matters for frame time. It keeps its weight tile in shared in the fp16 the
-  checkpoint already holds, which is why it needs an fp16 weight and why an
-  fp32 second operand (a matmul against another activation) falls back.
+  Both cooperative kernels use FP16 operands and FP32 accumulation. The
+  16-row tile covers text and prompt projections and zero-pads partial rows.
+  The thin kernel covers single-token projections and mask heads.
+  `gemm_nt_big` stages FP16 weights in shared memory.
 
-  `sparse_conv` is the same four kernels with `x` read through a neighbour
+  `sparse_conv` uses the same kernels with `x` read through a neighbour
   table (`kGatherCi`, `load_x` in both GEMM modules): row m, column t·Ci + c is
   `x[nbr[m, t], c]`. It is a sparse convolution with no column matrix, which
   for MoGe-3's refiner would be 3.2 GB a convolution. Row splits move the
@@ -288,9 +288,8 @@ These are load-bearing; see `src/nn/vk/README.md` for the device baseline.
 
 1. Workgroup **X** must be a multiple of every plausible subgroup size. 2-D
    kernels use flat 64/128/256-wide X and decode `(x, y)` in-shader.
-2. Shared memory budget is **16 KiB**, the Vulkan floor. This applies to the
-   cooperative-matrix kernels too — they are 14.0 and 15.3 KiB — even though no
-   device that advertises tensor cores has less than 64.
+2. Shared memory budget is **16 KiB**, the Vulkan floor. The wide and small
+   cooperative GEMMs use 14.0 and 4.75 KiB. Cooperative attention uses 15.3 KiB.
 3. Never leave a params pointer field null if a shader may load through it —
    CPU Vulkan implementations speculate loads across branches. Use
    `vk::or_fallback()`.
