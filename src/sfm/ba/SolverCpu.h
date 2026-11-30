@@ -1509,10 +1509,9 @@ private:
     }
 
     void cgGather() {
-        const int nt = taskCount(nPts_, 1024, nthreads_);
+        const int nt = (int)ptSplit_.size() - 1;
         pool_->run(nt, nthreads_, [&](int t, int) {
-            int64_t lo, hi;
-            taskRange(nPts_, nt, t, lo, hi);
+            const uint32_t lo = ptSplit_[t], hi = ptSplit_[t + 1];
             for (int64_t p = lo; p < hi; p++) {
                 double u0 = 0, u1 = 0, u2 = 0;
                 for (uint32_t o = P_.obs_ranges[p]; o < P_.obs_ranges[p + 1]; o++) {
@@ -1686,10 +1685,9 @@ private:
     // ================
 
     void dpAccum() {
-        const int nt = taskCount(nPts_, 1024, nthreads_);
+        const int nt = (int)ptSplit_.size() - 1;
         pool_->run(nt, nthreads_, [&](int t, int) {
-            int64_t lo, hi;
-            taskRange(nPts_, nt, t, lo, hi);
+            const uint32_t lo = ptSplit_[t], hi = ptSplit_[t + 1];
             for (int64_t p = lo; p < hi; p++) {
                 double* Bp = &Bp_[3 * (size_t)p];
                 for (uint32_t o = P_.obs_ranges[p]; o < P_.obs_ranges[p + 1]; o++) {
