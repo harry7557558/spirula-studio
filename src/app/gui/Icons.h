@@ -17,7 +17,7 @@ enum class Icon {
     Info, Warning, Error, Help, Clock,
     Camera, Screenshot, Film, Image, Grid, Reset, Eye, EyeOff, Target,
     Pencil, Mask, Region, Partition, Points, Layers, Ruler, Marker, Move, Rotate, Scale,
-    Chip, Memory, Terminal, Globe, Undo, Redo, Lock, Unlock, Pin, Sparkle,
+    Chip, Memory, Terminal, Globe, Undo, Redo, Lock, Unlock, Pin, Sparkle, Bell,
     Count
 };
 

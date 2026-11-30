@@ -551,6 +551,15 @@ void GuiApp::frame() {
         if ((ph == TrainRunner::Phase::Done || ph == TrainRunner::Phase::TrainError) &&
             s && !s->stop_requested.load()) {
             std::error_code ec;
+            if (!toasts_quiet()) {
+                auto open = [this] { request_screen(Screen::Train); };
+                if (ph == TrainRunner::Phase::Done)
+                    _toasts.push(Toasts::Kind::Done, msg::training_complete.get(),
+                                 fs::absolute(s->out_dir, ec).u8string(), open);
+                else
+                    _toasts.push(Toasts::Kind::Error,
+                                 i18n::format(msg::training_failed_note, {_runner.error()}), {}, open);
+            }
             run_finish_command(
                 s->cfg.finish_command,
                 ph == TrainRunner::Phase::Done
@@ -559,6 +568,8 @@ void GuiApp::frame() {
                     : i18n::format(tmsg::finish_cmd_failed, {_runner.error()}));
         }
     }
+
+    poll_toasts();
 
     // The queue survives a restart, so it is written back once the widget
     // being edited is idle -- the same deferral the dataset options use.
@@ -699,6 +710,12 @@ void GuiApp::frame() {
     draw_shortcuts_help();
     if (_palette.active()) _palette.draw(palette_entries());
     ImGui::EndChild();
+
+    {
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        _toasts.draw(ImVec2(vp->Pos.x + vp->Size.x - px(kSpaceL),
+                            vp->Pos.y + vp->Size.y - status_bar_height() - px(kSpaceL)));
+    }
 
     ImGui::SetCursorPos(ImVec2(0.0f, ImGui::GetWindowHeight() - status_bar_height()));
     draw_status_bar();

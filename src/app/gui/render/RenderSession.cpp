@@ -2193,6 +2193,7 @@ void RenderSession::poll_export() {
             _status_err = true;
             _log.push_back(_status);
         }
+        _export_end = ExportEnd{j.ok, j.ok ? j.path : j.error};
     }
 }
 

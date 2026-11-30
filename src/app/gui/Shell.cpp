@@ -322,10 +322,30 @@ void GuiApp::draw_status_bar() {
         ui::TextDisabledRaw(SS_VERSION);
     }
 
-    // The log switch, at the right end.
+    // Activity and the log switch, at the right end.
     const float side = fh;
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - side));
+    const float gap = px(kSpaceXs);
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - 2.0f * side - gap));
     ImGui::SetCursorPosY(top);
+    const bool act_open = ImGui::IsPopupOpen("##activity");
+    if (ui::IconButton(msg::activity_title, Icon::Bell,
+                       act_open ? ui::Tone::Normal : ui::Tone::Ghost, side)) {
+        ImGui::OpenPopup("##activity");
+        _toasts.mark_seen();
+    }
+    if (_toasts.unseen() > 0) {
+        const ImVec2 q = ImGui::GetItemRectMax(), lo = ImGui::GetItemRectMin();
+        dl->AddCircleFilled(ImVec2(q.x - px(5.0f), lo.y + px(5.0f)), px(3.5f), ImGui::GetColorU32(kAccentText));
+    }
+    {
+        const ImVec2 anchor(ImGui::GetItemRectMax().x + side + gap, ImGui::GetItemRectMin().y - px(kSpaceS));
+        ImGui::SetNextWindowPos(anchor, ImGuiCond_Always, ImVec2(1.0f, 1.0f));
+        if (ImGui::BeginPopup("##activity")) {
+            draw_activity_popup();
+            ImGui::EndPopup();
+        }
+    }
+    ImGui::SameLine(0.0f, gap);
     if (ui::IconButton(msg::menu_show_log, Icon::Terminal,
                        _show_log ? ui::Tone::Normal : ui::Tone::Ghost, side)) {
         _show_log = !_show_log;

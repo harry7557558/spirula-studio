@@ -92,6 +92,7 @@ const char* const kPaths[(int)Icon::Count] = {
     /* Unlock */ "R5 11 14 9 2 M8 11V8a4 4 0 0 1 7.5-2",
     /* Pin */ "M9 4h6l-1 6 3 3H7l3-3z M12 13v7",
     /* Sparkle */ "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M19 16v4 M17 18h4",
+    /* Bell */ "M6 9a6 6 0 0 1 12 0c0 6 2.5 8 2.5 8h-17S6 15 6 9z M10 20.5a2.2 2.2 0 0 0 4 0",
 };
 
 struct Subpath {

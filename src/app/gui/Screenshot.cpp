@@ -476,9 +476,12 @@ void GuiApp::poll_screenshot_jobs() {
             continue;
         }
         try {
-            log(ui::format(msg::screenshot_saved, {f.get()}));
+            const std::string path = f.get();
+            log(ui::format(msg::screenshot_saved, {path}));
+            _toasts.push(Toasts::Kind::Done, ui::format(msg::screenshot_saved, {fs::u8path(path).filename().u8string()}), path);
         } catch (const std::exception& e) {
             log(ui::format(msg::screenshot_failed, {std::string(e.what())}));
+            _toasts.push(Toasts::Kind::Error, ui::format(msg::screenshot_failed, {std::string(e.what())}));
         }
         _shot_jobs.erase(_shot_jobs.begin() + (long)i);
     }

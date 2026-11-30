@@ -44,6 +44,7 @@
 #include "app/gui/SourcePreview.h"
 #include "app/gui/StencilRows.h"
 #include "app/gui/TelemetryProbe.h"
+#include "app/gui/Toasts.h"
 #include "app/gui/TrackView.h"
 #include "app/gui/TrainPreset.h"
 #include "app/gui/TrainRunner.h"
@@ -484,6 +485,17 @@ private:
     CommandPalette _palette;
     bool _shortcuts_open = false;
     bool _open_settings = false;   // Cmd+, before the rail has drawn
+
+    // ---- notes when work ends, and the Activity list (Activity.cpp) ----
+    // Dataset, mesh and render ends; training's is in frame(), the batch's
+    // in finish_batch(). A batch's own jobs make no notes.
+    void poll_toasts();
+    void draw_activity_popup();
+    bool toasts_quiet() const;
+    Toasts _toasts;
+    bool _toast_dataset_busy = false;
+    uint64_t _toast_mesh_run = 0;
+    double _batch_quiet_until = 0.0;
 
     // ---- screens ----
     void draw_home();

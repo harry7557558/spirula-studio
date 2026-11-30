@@ -11277,6 +11277,85 @@ SS_MSG(key_space,
     RU("Пробел"),
     TR("Boşluk"));
 
+// ===========================================================================
+// Notes when work ends, and the status bar's Activity list
+// ===========================================================================
+
+SS_MSG(activity_title,
+    EN("Activity"),
+    JA("アクティビティ"),
+    ZH_HANS("活动"),
+    ZH_HANT("活動"),
+    KO("활동"),
+    DE("Aktivität"),
+    FR("Activité"),
+    ES("Actividad"),
+    PT("Atividade"),
+    IT("Attività"),
+    NL("Activiteit"),
+    RU("Активность"),
+    TR("Etkinlik"));
+
+SS_MSG(activity_idle,
+    EN("Nothing is running."),
+    JA("実行中の処理はありません。"),
+    ZH_HANS("没有正在运行的任务。"),
+    ZH_HANT("沒有正在執行的工作。"),
+    KO("실행 중인 작업이 없습니다."),
+    DE("Es läuft nichts."),
+    FR("Rien n'est en cours."),
+    ES("No hay nada en curso."),
+    PT("Nada em execução."),
+    IT("Nessuna attività in corso."),
+    NL("Er loopt niets."),
+    RU("Ничего не выполняется."),
+    TR("Çalışan bir şey yok."));
+
+SS_MSG(activity_empty,
+    EN("Finished work and errors are listed here."),
+    JA("終わった処理とエラーがここに表示されます。"),
+    ZH_HANS("已完成的任务和错误会列在这里。"),
+    ZH_HANT("已完成的工作和錯誤會列在這裡。"),
+    KO("끝난 작업과 오류가 여기에 표시됩니다."),
+    DE("Abgeschlossene Arbeiten und Fehler erscheinen hier."),
+    FR("Les travaux terminés et les erreurs s'affichent ici."),
+    ES("Aquí aparecen los trabajos terminados y los errores."),
+    PT("Os trabalhos concluídos e os erros aparecem aqui."),
+    IT("Qui compaiono i lavori completati e gli errori."),
+    NL("Afgerond werk en fouten verschijnen hier."),
+    RU("Здесь появляются завершённые задачи и ошибки."),
+    TR("Biten işler ve hatalar burada listelenir."));
+
+SS_MSG(toast_dismiss,
+    EN("Dismiss"),
+    JA("閉じる"),
+    ZH_HANS("关闭"),
+    ZH_HANT("關閉"),
+    KO("닫기"),
+    DE("Schließen"),
+    FR("Fermer"),
+    ES("Cerrar"),
+    PT("Fechar"),
+    IT("Chiudi"),
+    NL("Sluiten"),
+    RU("Закрыть"),
+    TR("Kapat"));
+
+SS_MSG(training_failed_note,
+    EN("Training failed: {0}"),
+    JA("学習に失敗しました: {0}"),
+    ZH_HANS("训练失败：{0}"),
+    ZH_HANT("訓練失敗：{0}"),
+    KO("학습 실패: {0}"),
+    DE("Training fehlgeschlagen: {0}"),
+    FR("Échec de l'entraînement : {0}"),
+    ES("Error en el entrenamiento: {0}"),
+    PT("Falha no treinamento: {0}"),
+    IT("Addestramento non riuscito: {0}"),
+    NL("Training mislukt: {0}"),
+    RU("Сбой обучения: {0}"),
+    TR("Eğitim başarısız oldu: {0}"));
+
 }  // namespace gui
 }  // namespace msg
 }  // namespace i18n
