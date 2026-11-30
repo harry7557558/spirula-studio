@@ -450,8 +450,21 @@ private:
     void begin_batch(bool skip_invalid);
     void pump_batch_fetch();
 
-    // ---- screens ----
+    // ---- the frame around every screen (Shell.cpp) ----
     void draw_menu_bar();
+    // The workspaces down the left edge, and the settings button under them.
+    void draw_rail(float height);
+    // Where a workspace's rail button goes: its screen, or a picker first
+    // when there is nothing for it to show yet.
+    void open_workspace(Screen s);
+    bool workspace_working(Screen s) const;
+    // The window's settings, gathered from the View, language and GPU menus.
+    void draw_settings_popup();
+    // What is running and how far it has got, the GPU, and the log switch.
+    void draw_status_bar();
+    float status_bar_height() const;
+
+    // ---- screens ----
     void draw_home();
     void draw_home_banner(float avail, float indent);
     // The recent list under its tabs. `scroll`: in a scrolling child of its

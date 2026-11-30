@@ -38,6 +38,11 @@ extern const std::vector<std::string> kOpenableExtensions;
 // viewer asks it. Runs on the recent list's probe thread.
 ModelContent classify_recent_model(const std::string& path);
 
+// Shell.cpp
+
+// The application icon as a GL texture, made on first use; 0 if it failed.
+unsigned app_icon_texture();
+
 // HomeScreen.cpp
 
 // What an entry is called. A file keeps its folder in front, as the viewer's

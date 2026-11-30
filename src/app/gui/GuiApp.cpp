@@ -617,11 +617,23 @@ void GuiApp::frame() {
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
         ImGuiWindowFlags_MenuBar;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, kFrameBg);
     ImGui::Begin("##host", nullptr, flags);
-    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
 
     draw_menu_bar();
     handle_back_input();
+    // The rail, then the screen beside it; the status bar under both.
+    const float body_h = ImGui::GetContentRegionAvail().y - status_bar_height();
+    draw_rail(body_h);
+    ImGui::SameLine(0.0f, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, kPanelBg);
+    ImGui::BeginChild("##main", ImVec2(0.0f, body_h), ImGuiChildFlags_AlwaysUseWindowPadding,
+                      ImGuiWindowFlags_NoScrollbar);
+    ImGui::PopStyleColor();
     switch (_screen) {
         case Screen::Home:   draw_home();   break;
         case Screen::NewDataset: draw_new_dataset(); break;
@@ -677,7 +689,10 @@ void GuiApp::frame() {
     draw_quit_modal();
     draw_resume_error();
     draw_data_error_modal();
+    ImGui::EndChild();
 
+    ImGui::SetCursorPos(ImVec2(0.0f, ImGui::GetWindowHeight() - status_bar_height()));
+    draw_status_bar();
     ImGui::End();
 }
 
