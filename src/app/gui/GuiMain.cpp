@@ -323,7 +323,7 @@ int spirula_gui_main(int argc, char** argv) {
             int w = 0, h = 0;
             glfwGetFramebufferSize(window, &w, &h);
             glViewport(0, 0, w, h);
-            glClearColor(0.07f, 0.07f, 0.08f, 1.0f);
+            glClearColor(gui::kFrameBg.x, gui::kFrameBg.y, gui::kFrameBg.z, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
             gui::automation::end_frame(w, h);   // reads the back buffer

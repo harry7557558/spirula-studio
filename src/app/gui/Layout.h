@@ -40,15 +40,50 @@ inline constexpr float kActionButtonW = 200.0f;
 inline constexpr float kActionButtonH = 34.0f;
 inline constexpr float kBrowseButtonW = 60.0f;
 
+// The palette. Surfaces step up in lightness from the window frame to a
+// hovered field; text comes in three strengths.
+inline constexpr ImVec4 kFrameBg(0.035f, 0.043f, 0.067f, 1.0f);    // menu bar, rail, status bar
+inline constexpr ImVec4 kPanelBg(0.059f, 0.071f, 0.102f, 1.0f);    // screens
+inline constexpr ImVec4 kCardBg(0.082f, 0.098f, 0.141f, 1.0f);     // cards, popups
+inline constexpr ImVec4 kFieldBg(0.114f, 0.133f, 0.188f, 1.0f);    // fields
+inline constexpr ImVec4 kRaisedBg(0.153f, 0.176f, 0.239f, 1.0f);   // buttons, hover
+inline constexpr ImVec4 kLine(0.129f, 0.157f, 0.224f, 1.0f);
+inline constexpr ImVec4 kLineStrong(0.188f, 0.224f, 0.314f, 1.0f);
+inline constexpr ImVec4 kText(0.933f, 0.941f, 0.965f, 1.0f);
+inline constexpr ImVec4 kTextSecondary(0.667f, 0.694f, 0.769f, 1.0f);
+inline constexpr ImVec4 kTextHint(0.514f, 0.545f, 0.643f, 1.0f);
+inline constexpr ImVec4 kAccent(0.416f, 0.353f, 0.910f, 1.0f);
+inline constexpr ImVec4 kAccentHovered(0.486f, 0.427f, 0.957f, 1.0f);
+inline constexpr ImVec4 kAccentActive(0.353f, 0.290f, 0.839f, 1.0f);
+inline constexpr ImVec4 kAccentText(0.682f, 0.643f, 1.0f, 1.0f);
+inline constexpr ImVec4 kAccentSoft(0.486f, 0.427f, 0.957f, 0.16f);
+// The cool arc of the banner artwork, violet to green, for progress fills.
+inline constexpr ImVec4 kSpectrum[4] = {
+    {0.545f, 0.361f, 0.965f, 1.0f}, {0.231f, 0.616f, 1.0f, 1.0f},
+    {0.133f, 0.827f, 0.773f, 1.0f}, {0.420f, 0.910f, 0.627f, 1.0f}};
+
 // Status colours for text and marks.
-inline constexpr ImVec4 kOk(0.35f, 0.85f, 0.45f, 1.0f);
-inline constexpr ImVec4 kWarn(0.95f, 0.75f, 0.30f, 1.0f);
-inline constexpr ImVec4 kErr(1.0f, 0.42f, 0.42f, 1.0f);
-inline constexpr ImVec4 kDim(0.6f, 0.6f, 0.6f, 1.0f);
+inline constexpr ImVec4 kOk(0.239f, 0.839f, 0.549f, 1.0f);
+inline constexpr ImVec4 kWarn(0.961f, 0.722f, 0.239f, 1.0f);
+inline constexpr ImVec4 kErr(1.0f, 0.439f, 0.439f, 1.0f);
+inline constexpr ImVec4 kDim = kTextHint;
 // The button that leads on to the next stage, at rest, hovered and pressed.
-inline constexpr ImVec4 kGoButton(0.16f, 0.52f, 0.28f, 1.0f);
-inline constexpr ImVec4 kGoButtonHovered(0.20f, 0.62f, 0.34f, 1.0f);
-inline constexpr ImVec4 kGoButtonActive(0.13f, 0.44f, 0.24f, 1.0f);
+inline constexpr ImVec4 kGoButton = kAccent;
+inline constexpr ImVec4 kGoButtonHovered = kAccentHovered;
+inline constexpr ImVec4 kGoButtonActive = kAccentActive;
+
+// `c` at `alpha` times its own opacity.
+inline ImVec4 fade(ImVec4 c, float alpha) { return ImVec4(c.x, c.y, c.z, c.w * alpha); }
+
+// The spectrum at `t` in [0, 1], its stops evenly spaced.
+inline ImVec4 spectrum_at(float t) {
+    t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+    const float f = t * 3.0f;
+    const int i = f >= 3.0f ? 2 : (int)f;
+    const float u = f - (float)i;
+    const ImVec4 a = kSpectrum[i], b = kSpectrum[i + 1];
+    return ImVec4(a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, a.z + (b.z - a.z) * u, 1.0f);
+}
 
 // The DPI scale and the user's size preference, resolved into one number once
 // per frame.

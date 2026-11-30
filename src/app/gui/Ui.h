@@ -28,6 +28,7 @@
 // as you would for two identical literals.
 
 #include "app/gui/Automation.h"
+#include "app/gui/Icons.h"
 #include "app/gui/Layout.h"
 #include "i18n/Message.h"
 
@@ -338,14 +339,228 @@ inline void SetTooltipRaw(const std::string& s) { ImGui::SetTooltip("%s", s.c_st
 inline bool Button(const Msg& m, const ImVec2& size = ImVec2(0, 0)) {
     return ImGui::Button(detail::label(m), size);
 }
-// The way on to the next stage -- Done, Open in Trainer -- in green, so it is
-// found before the tools around it.
+// How a button reads: the screen's main action, an ordinary one, a quiet one
+// that only shows its face when hovered, or one that destroys something.
+enum class Tone { Primary, Normal, Ghost, Danger };
+
+namespace detail {
+// Pushes the colours for `t`; returns how many to pop.
+inline int push_tone(Tone t) {
+    using namespace ::gui;
+    switch (t) {
+        case Tone::Primary:
+            ImGui::PushStyleColor(ImGuiCol_Button, kAccent);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kAccentHovered);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, kAccentActive);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+            return 4;
+        case Tone::Ghost:
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kRaisedBg);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, kLineStrong);
+            ImGui::PushStyleColor(ImGuiCol_Text, kTextSecondary);
+            return 4;
+        case Tone::Danger:
+            ImGui::PushStyleColor(ImGuiCol_Text, kErr);
+            return 1;
+        case Tone::Normal: break;
+    }
+    return 0;
+}
+}  // namespace detail
+
+// The way on to the next stage -- Done, Open in Trainer, Start Training -- in
+// the accent colour, so it is found before the tools around it.
 inline bool GoButton(const Msg& m, const ImVec2& size = ImVec2(0, 0)) {
-    ImGui::PushStyleColor(ImGuiCol_Button, ::gui::kGoButton);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ::gui::kGoButtonHovered);
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ::gui::kGoButtonActive);
+    const int n = detail::push_tone(Tone::Primary);
     const bool r = ImGui::Button(detail::label(m), size);
-    ImGui::PopStyleColor(3);
+    ImGui::PopStyleColor(n);
+    return r;
+}
+inline bool ToneButton(const Msg& m, Tone t, const ImVec2& size = ImVec2(0, 0)) {
+    const int n = detail::push_tone(t);
+    const bool r = ImGui::Button(detail::label(m), size);
+    ImGui::PopStyleColor(n);
+    return r;
+}
+
+// The icon size that sits in a frame of height `h`.
+inline float icon_size_for(float h) { return std::round(h * 0.64f); }
+
+// A square button showing `icon`; `m` names it, as its id and its tooltip.
+inline bool IconButton(const Msg& m, ::gui::Icon icon, Tone t = Tone::Ghost, float side = 0.0f) {
+    const float h = side > 0.0f ? side : ImGui::GetFrameHeight();
+    const int n = detail::push_tone(t);
+    const bool r = ImGui::Button(detail::label("", m.id), ImVec2(h, h));
+    const ImU32 col = ImGui::GetColorU32(ImGuiCol_Text);
+    ImGui::PopStyleColor(n);
+    const ImVec2 lo = ImGui::GetItemRectMin();
+    const float s = icon_size_for(h);
+    ::gui::draw_icon(ImGui::GetWindowDrawList(), icon,
+                     ImVec2(lo.x + 0.5f * (h - s), lo.y + 0.5f * (h - s)), s, col);
+    help_on_hover_raw(m.get(), ImGuiHoveredFlags_AllowWhenDisabled);
+    return r;
+}
+
+namespace detail {
+inline bool icon_text_button(const char* text, const char* id, ::gui::Icon icon, Tone t,
+                             ImVec2 size) {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float h = ImGui::GetFrameHeight();
+    const float is = icon_size_for(h) * 0.9f;
+    const float tw = ImGui::CalcTextSize(text, nullptr, true).x;
+    const float content = is + st.ItemInnerSpacing.x + tw;
+    if (size.x == 0.0f) size.x = content + 2.0f * st.FramePadding.x;
+    else if (size.x < 0.0f) size.x = std::max(4.0f, ImGui::GetContentRegionAvail().x + size.x);
+    if (size.y <= 0.0f) size.y = h;
+    const int n = push_tone(t);
+    const bool r = ImGui::Button(label("", id), size);
+    const ImU32 col = ImGui::GetColorU32(ImGuiCol_Text);
+    ImGui::PopStyleColor(n);
+    const ImVec2 lo = ImGui::GetItemRectMin();
+    const float x = lo.x + std::max(st.FramePadding.x, 0.5f * (size.x - content));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ::gui::draw_icon(dl, icon, ImVec2(x, lo.y + 0.5f * (size.y - is)), is, col);
+    const char* end = std::strstr(text, "##");
+    if (!end) end = text + std::strlen(text);
+    dl->AddText(ImVec2(x + is + st.ItemInnerSpacing.x,
+                       lo.y + 0.5f * (size.y - ImGui::GetFontSize())),
+                col, text, end);
+    return r;
+}
+}  // namespace detail
+
+// A button with `icon` before its words.
+inline bool IconTextButton(const Msg& m, ::gui::Icon icon, Tone t = Tone::Normal,
+                           const ImVec2& size = ImVec2(0, 0)) {
+    return detail::icon_text_button(m.get(), m.id, icon, t, size);
+}
+inline bool IconTextButton(const Msg& m, std::initializer_list<Arg> a, ::gui::Icon icon,
+                           Tone t = Tone::Normal, const ImVec2& size = ImVec2(0, 0)) {
+    return detail::icon_text_button(format(m, a).c_str(), m.id, icon, t, size);
+}
+
+// ---------------------------------------------------------------------------
+// Cards and chips
+// ---------------------------------------------------------------------------
+
+// A rounded panel a step lighter than the screen, as tall as what it holds.
+// Always pair with EndCard(), whatever this returns.
+inline bool BeginCard(const char* id, float width = 0.0f) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ::gui::kCardBg);
+    ImGui::PushStyleColor(ImGuiCol_Border, ::gui::kLine);
+    const bool open = ImGui::BeginChild(
+        id, ImVec2(width, 0.0f),
+        ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders |
+            ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened,
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleColor(2);
+    return open;
+}
+inline void EndCard() { ImGui::EndChild(); }
+
+// A card's heading: brighter than its rows, with room after it on the line.
+inline void CardTitle(const Msg& m) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, ::gui::kText);
+    ImGui::TextUnformatted(m.get());
+    ImGui::PopStyleColor();
+}
+inline void CardTitle(const Msg& m, std::initializer_list<Arg> a) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, ::gui::kText);
+    ImGui::TextUnformatted(format(m, a).c_str());
+    ImGui::PopStyleColor();
+}
+
+// A small rounded tag, for a fact (200 cameras) or a state (Done), in `col`
+// on a faint wash of it.
+inline void ChipRaw(const char* text, ImVec4 col = ::gui::kTextSecondary) {
+    const float fh = ImGui::GetFrameHeight();
+    const float h = std::round(fh * 0.84f);
+    const float pad = std::round(h * 0.42f);
+    const ImVec2 ts = ImGui::CalcTextSize(text);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(ts.x + 2.0f * pad, fh));
+    const float y0 = p.y + 0.5f * (fh - h);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(ImVec2(p.x, y0), ImVec2(p.x + ts.x + 2.0f * pad, y0 + h),
+                      ImGui::GetColorU32(::gui::fade(col, 0.14f)), 0.5f * h);
+    dl->AddText(ImVec2(p.x + pad, p.y + 0.5f * (fh - ts.y)), ImGui::GetColorU32(col), text);
+}
+inline void ChipRaw(const std::string& s, ImVec4 col = ::gui::kTextSecondary) {
+    ChipRaw(s.c_str(), col);
+}
+inline void Chip(const Msg& m, ImVec4 col = ::gui::kTextSecondary) { ChipRaw(m.get(), col); }
+inline void Chip(const Msg& m, std::initializer_list<Arg> a, ImVec4 col = ::gui::kTextSecondary) {
+    ChipRaw(format(m, a), col);
+}
+
+// ---------------------------------------------------------------------------
+// The workspace rail
+// ---------------------------------------------------------------------------
+
+// The rail's word size, as a share of the body text.
+inline constexpr float kRailTextScale = 0.82f;
+
+// How wide a rail entry has to be for `m` to fit one line.
+inline float RailItemWidth(const Msg& m) {
+    const float size = ImGui::GetFontSize() * kRailTextScale;
+    return ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.0f, m.get()).x;
+}
+
+// How tall RailItem draws `m` at `width`.
+inline float RailItemHeight(const Msg& m, float width) {
+    const float fs = ImGui::GetFontSize() * kRailTextScale;
+    const float pad = ::gui::px(6.0f), is = std::round(ImGui::GetFontSize() * 1.45f);
+    const float wrap = std::max(1.0f, width - 2.0f * pad);
+    const float text_h = ImGui::GetFont()->CalcTextSizeA(fs, FLT_MAX, wrap, m.get()).y;
+    return pad + is + ::gui::px(4.0f) + text_h + pad;
+}
+
+// One workspace: its icon over its name, lit while it is on screen, with a
+// dot while it has work running. `width` is the rail's inner width.
+inline bool RailItem(const Msg& m, ::gui::Icon icon, bool active, bool working, float width) {
+    using namespace ::gui;
+    ImFont* font = ImGui::GetFont();
+    const float fs = ImGui::GetFontSize() * kRailTextScale;
+    const float pad = px(6.0f), is = std::round(ImGui::GetFontSize() * 1.45f);
+    const float wrap = std::max(1.0f, width - 2.0f * pad);
+    const char* text = m.get();
+    const char* end = text + std::strlen(text);
+    const float h = RailItemHeight(m, width);
+    const bool r = ImGui::InvisibleButton(detail::label(m), ImVec2(width, h));
+    const bool hot = ImGui::IsItemHovered();
+    const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (active || hot)
+        dl->AddRectFilled(lo, hi, ImGui::GetColorU32(active ? kRaisedBg : kCardBg), px(9.0f));
+    if (active) {
+        const float x = lo.x - px(7.0f), y0 = lo.y + px(10.0f), y1 = hi.y - px(10.0f);
+        dl->AddRectFilledMultiColor(ImVec2(x, y0), ImVec2(x + px(3.0f), y1),
+                                    ImGui::GetColorU32(kSpectrum[0]), ImGui::GetColorU32(kSpectrum[0]),
+                                    ImGui::GetColorU32(kSpectrum[2]), ImGui::GetColorU32(kSpectrum[2]));
+    }
+    const ImU32 col = ImGui::GetColorU32(active || hot ? kText : kTextHint);
+    const ImVec2 ip(lo.x + 0.5f * (width - is), lo.y + pad);
+    draw_icon(dl, icon, ip, is, col);
+    if (working) {
+        const ImVec2 c(ip.x + is + px(1.0f), ip.y + px(2.0f));
+        dl->AddCircleFilled(c, px(4.5f), ImGui::GetColorU32(kFrameBg));
+        dl->AddCircleFilled(c, px(3.2f), ImGui::GetColorU32(kOk));
+    }
+    float y = ip.y + is + px(4.0f);
+    for (const char* s = text; s < end;) {
+        const char* e = font->CalcWordWrapPosition(fs, s, end, wrap);
+        if (e == s) e = s + 1;
+        const char* t = e;
+        while (t > s && (t[-1] == ' ' || t[-1] == '\n')) t--;
+        const float w = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, s, t).x;
+        dl->AddText(font, fs, ImVec2(lo.x + 0.5f * (width - w), y), col, s, t);
+        y += fs;
+        s = e;
+        while (s < end && (*s == ' ' || *s == '\n')) s++;
+    }
     return r;
 }
 // How tall a ButtonWrapped of `m` is at `width`; a row of them takes the most.
@@ -777,15 +992,81 @@ inline void TableSetupColumnRaw(const char* s, ImGuiTableColumnFlags flags = 0,
 // Progress
 // ---------------------------------------------------------------------------
 
+namespace detail {
+
+// The fill between x0 and x1 of the bar lo..hi, coloured by where each part
+// lies on the whole bar: violet at the start, green at the end.
+inline void spectrum_fill(ImDrawList* dl, ImVec2 lo, ImVec2 hi, float x0, float x1, float r) {
+    if (x1 <= x0) return;
+    const float w = std::max(1.0f, hi.x - lo.x);
+    auto col = [&](float x) { return ImGui::GetColorU32(::gui::spectrum_at((x - lo.x) / w)); };
+    if (x1 - x0 <= 2.0f * r) {
+        dl->AddRectFilled(ImVec2(x0, lo.y), ImVec2(x1, hi.y), col(x1), r);
+        return;
+    }
+    dl->AddRectFilled(ImVec2(x0, lo.y), ImVec2(x0 + 2.0f * r, hi.y), col(x0), r,
+                      ImDrawFlags_RoundCornersLeft);
+    dl->AddRectFilled(ImVec2(x1 - 2.0f * r, lo.y), ImVec2(x1, hi.y), col(x1), r,
+                      ImDrawFlags_RoundCornersRight);
+    const float a = x0 + r, b = x1 - r;
+    constexpr int kSteps = 3;
+    for (int i = 0; i < kSteps; i++) {
+        const float s0 = lo.x + w * (float)i / kSteps, s1 = lo.x + w * (float)(i + 1) / kSteps;
+        const float u0 = std::max(a, s0), u1 = std::min(b, s1);
+        if (u1 <= u0) continue;
+        dl->AddRectFilledMultiColor(ImVec2(u0, lo.y), ImVec2(u1, hi.y), col(u0), col(u1),
+                                    col(u1), col(u0));
+    }
+}
+
+// ImGui::ProgressBar's sizing and animation, filled with the spectrum and
+// captioned in the middle.
+inline void progress_bar(float fraction, const ImVec2& size_arg, const char* overlay) {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    ImVec2 size = size_arg;
+    if (size.x == 0.0f) size.x = ImGui::CalcItemWidth();
+    else if (size.x < 0.0f) size.x = std::max(4.0f, ImGui::GetContentRegionAvail().x + size.x);
+    if (size.y <= 0.0f) size.y = ImGui::GetFontSize() + st.FramePadding.y * 2.0f;
+    const ImVec2 lo = ImGui::GetCursorScreenPos(), hi(lo.x + size.x, lo.y + size.y);
+    ImGui::Dummy(size);
+    if (!ImGui::IsItemVisible()) return;
+    float n0 = 0.0f, n1 = fraction == fraction ? std::clamp(fraction, 0.0f, 1.0f) : 0.0f;
+    if (fraction < 0.0f) {
+        const float fill = 0.2f;
+        n0 = std::fmod(-fraction, 1.0f) * (1.0f + fill) - fill;
+        n1 = std::clamp(n0 + fill, 0.0f, 1.0f);
+        n0 = std::clamp(n0, 0.0f, 1.0f);
+    }
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float r = std::min(st.FrameRounding, 0.5f * size.y);
+    dl->AddRectFilled(lo, hi, ImGui::GetColorU32(ImGuiCol_FrameBg), r);
+    spectrum_fill(dl, lo, hi, lo.x + n0 * size.x, lo.x + n1 * size.x, r);
+    char percent[16];
+    if (!overlay && fraction >= 0.0f) {
+        std::snprintf(percent, sizeof percent, "%.0f%%", n1 * 100.0f + 0.01f);
+        overlay = percent;
+    }
+    if (!overlay || !*overlay) return;
+    const ImVec2 ts = ImGui::CalcTextSize(overlay);
+    const ImVec2 at(std::max(lo.x + st.FramePadding.x, lo.x + 0.5f * (size.x - ts.x)),
+                    lo.y + 0.5f * (size.y - ts.y));
+    dl->PushClipRect(lo, hi, true);
+    dl->AddText(ImVec2(at.x, at.y + 1.0f), ImGui::GetColorU32(ImVec4(0, 0, 0, 0.55f)), overlay);
+    dl->AddText(at, ImGui::GetColorU32(ImGuiCol_Text), overlay);
+    dl->PopClipRect();
+}
+
+}  // namespace detail
+
 inline void ProgressBar(float frac, const ImVec2& size, const Msg& m) {
-    ImGui::ProgressBar(frac, size, m.get());
+    detail::progress_bar(frac, size, m.get());
 }
 inline void ProgressBar(float frac, const ImVec2& size, const Msg& m,
                         std::initializer_list<Arg> a) {
-    ImGui::ProgressBar(frac, size, format(m, a).c_str());
+    detail::progress_bar(frac, size, format(m, a).c_str());
 }
 inline void ProgressBarRaw(float frac, const ImVec2& size, const char* overlay) {
-    ImGui::ProgressBar(frac, size, overlay);
+    detail::progress_bar(frac, size, overlay);
 }
 // ImGui's PlotLines tooltips BOTH ends of the hovered segment and offers no way
 // to change that, and it spaces points by index. `xs` carries the x of each
