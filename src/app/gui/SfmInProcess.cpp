@@ -8,6 +8,7 @@
 #include "sfm/core/Events.h"
 #include "sfm/core/Log.h"
 #include "sfm/core/Progress.h"
+#include "sfm/core/WorkspaceLock.h"
 
 #include "i18n/catalog/Sfm.h"
 #else
@@ -24,7 +25,8 @@ InProcessResult run_sfm_in_process(
     const std::vector<std::string>& args,
     const std::function<void(const std::string&)>& log,
     const std::function<void(const RunStatus&)>& on_status,
-    const std::atomic<bool>& cancel) {
+    const std::atomic<bool>& cancel,
+    const sfm::resume::WorkspaceLock&) {
     (void)args; (void)log; (void)on_status; (void)cancel;
     InProcessResult out;
     out.exit_code = -1;
@@ -106,7 +108,8 @@ InProcessResult run_sfm_in_process(
     const std::vector<std::string>& args,
     const std::function<void(const std::string&)>& log,
     const std::function<void(const RunStatus&)>& on_status,
-    const std::atomic<bool>& cancel) {
+    const std::atomic<bool>& cancel,
+    const sfm::resume::WorkspaceLock& held) {
     InProcessResult out;
     sfm::AutoRequest req;
     if (std::string err = sfm::parse_auto_args(args, req); !err.empty()) {
@@ -120,26 +123,28 @@ InProcessResult run_sfm_in_process(
         return out;
     }
 
-    StatusFold fold;
-    // Restored when this returns, however it returns, so a second run starts
-    // from a clean process (sfm/Pipeline.h).
-    sfm::RunContext ctx;
-    ctx.set_progress_dir(req.progress_dir);
-    ctx.set_cancel(&cancel);
-    const LinePrinter printer;
-    if (log)
-        ctx.set_log([&](sfm::slog::Tag t, sfm::slog::Level lv, const std::string& s) {
-            log(printer.render(t, lv, s));
-        });
-    ctx.set_events([&](const sfm::Event& e) {
-        // The child writes the same snapshot from the same stream; this is
-        // that writer, for a front end reading it live instead.
-        sfm::progress::status(e);
-        if (fold.apply(e) && on_status) on_status(fold.st);
-    });
-
     try {
-        const sfm::AutoResult r = sfm::run_auto(req.cfg, req.in);
+        std::optional<sfm::resume::WorkspaceLock> alternate;
+        std::error_code ec;
+        if (req.workspace != held.workspace() &&
+            !std::filesystem::equivalent(req.workspace, held.workspace(), ec))
+            alternate.emplace(req.workspace);
+        const auto& workspace_lock = alternate ? *alternate : held;
+        StatusFold fold;
+        const LinePrinter printer;
+        // Stop progress writers before releasing the lock.
+        sfm::RunContext ctx;
+        ctx.set_progress_dir(req.progress_dir);
+        ctx.set_cancel(&cancel);
+        if (log)
+            ctx.set_log([&](sfm::slog::Tag t, sfm::slog::Level lv, const std::string& s) {
+                log(printer.render(t, lv, s));
+            });
+        ctx.set_events([&](const sfm::Event& e) {
+            sfm::progress::status(e);
+            if (fold.apply(e) && on_status) on_status(fold.st);
+        });
+        const sfm::AutoResult r = sfm::run_auto(req.cfg, req.in, workspace_lock);
         out.exit_code = r.exit_code;
     } catch (const sfm::Cancelled&) {
         out.cancelled = true;

@@ -1228,10 +1228,16 @@ std::vector<std::string> workspace_artifacts(const std::string& workspace,
     if (!is_input_folder(ws / "masks", inputs, true)) add("masks");
     for (const char* name : {kLegacyFeatureMaskDirName, "features", "sparse", "colmap",
                              "normals", "depths",
-                             ".progress", sfm::resume::kDir, "matches.bin",
+                             ".progress", "matches.bin",
                              "matches.bin.bak", "database.db", kDatasetRecordFile,
                              ".spirula-recon", ".spirula-frames"})
         add(name);
+    const fs::path resume = ws / sfm::resume::kDir;
+    for (fs::directory_iterator it(resume, ec), end; !ec && it != end; it.increment(ec)) {
+        if (it->path().filename() == sfm::resume::kRunLock) continue;
+        out.push_back(resume.string());
+        break;
+    }
     return out;
 }
 

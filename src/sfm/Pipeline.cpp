@@ -76,6 +76,7 @@
 
 #include "i18n/TimeFormat.h"
 #include "i18n/catalog/Sfm.h"
+#include "sfm/core/WorkspaceLock.h"
 
 namespace fs = std::filesystem;
 
@@ -2919,10 +2920,11 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
 // `auto`
 // ---------------------------------------------------------------------------
 
-AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in) {
+AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
+                    const resume::WorkspaceLock& workspace_lock) {
     AutoResult r;
     std::string _imagedir = in.image_dir;
-    const std::string& _workspace = in.workspace;
+    const std::string& _workspace = workspace_lock.workspace();
     const bool verbose = !cfg.quiet;
 
     // ---- where the images and masks are (D39/D40) ----
@@ -2950,8 +2952,7 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in) {
     }
     adoptFileColorSpace(cfg, _imagedir, in.explicit_flags);
 
-    fs::path ws(_workspace);
-    fs::create_directories(ws);
+    const fs::path ws(_workspace);
     const fs::path featdir = ws / "features";
     const fs::path matchpath = ws / "matches.bin";
     // COLMAP's layout: sparse/<i> per reconstruction, sparse/0 the largest.
@@ -3000,7 +3001,7 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in) {
         // The pair list and the journal index the feature files, so they go
         // wherever those go.
         reuse = false;
-        resume::clear(_workspace);
+        workspace_lock.clear();
         fs::remove_all(featdir, rm_ec);
         fs::remove(matchpath, rm_ec);
     } else if (!extract_current && fs::is_directory(featdir, rm_ec) &&
@@ -3538,7 +3539,7 @@ std::string parse_auto_args(const std::vector<std::string>& args, AutoRequest& o
     if (std::string err = cfg.resolveDevice(); !err.empty()) return err;
 
     out.in.image_dir = imagedir;
-    out.in.workspace = workspace;
+    out.workspace = std::move(workspace);
     out.in.mask_dir_explicit = maskdir_explicit;
     out.in.explicit_flags = std::move(seen);
     out.in.preset_changes = std::move(moved);

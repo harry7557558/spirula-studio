@@ -22,6 +22,7 @@
 #include "i18n/catalog/Log.h"
 #include "i18n/catalog/MaskEdit.h"
 #include "sfm/core/Exif.h"
+#include "sfm/core/Resume.h"
 
 #include <algorithm>
 #include <atomic>
@@ -377,9 +378,16 @@ void test_segment_masks_workspace() {
         stbi_write_png(p.string().c_str(), W, H, 1, px.data(), W);
     };
     png(ws / gui::kLegacyFeatureMaskDirName / "cam0" / "a.png", box(W, H, 0, 2, W, H));
+    const fs::path resume = ws / sfm::resume::kDir;
+    fs::create_directories(resume);
+    std::ofstream(resume / sfm::resume::kRunLock).close();
     const gui::WorkspaceState st = gui::probe_workspace(ws.string(), {});
     const std::vector<std::string> arts = gui::workspace_artifacts(ws.string(), {});
     check(!st.masks, "probe: a legacy feature_masks/ is not masks to resume");
+    check(!st.extracted && !st.matched && !st.matching_part,
+          "probe: a lock file is not resumable");
+    check(std::find(arts.begin(), arts.end(), resume.string()) == arts.end(),
+          "artifacts: a lock alone is not a clear target");
     check(std::find(arts.begin(), arts.end(),
                     (ws / gui::kLegacyFeatureMaskDirName).string()) != arts.end(),
           "artifacts: a legacy feature_masks/ is the run's to clear");

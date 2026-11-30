@@ -6,7 +6,7 @@
 
 #include "app/gui/SfmInProcess.h"
 
-#include "sfm/core/Resume.h"
+#include "sfm/core/WorkspaceLock.h"
 
 #include <fstream>
 
@@ -107,18 +107,25 @@ void remove_tree(const fs::path& p) {
     std::filesystem::remove_all(p, ec);
 #endif
 }
-void sweep_sfm_intermediates(const std::string& ws) {
-    if (ws.empty()) return;
-    const fs::path dir(ws);
-    remove_tree(dir / ".progress");
-    // Recursive: the feature files MIRROR the image tree, so a capture with
-    // camera folders puts them in features/cam0/... and a single-level sweep
-    // removed nothing and left the directory.
-    remove_tree(dir / "features");
-    remove_tree(dir / sfm::resume::kDir);
+std::string sweep_sfm_intermediates(const std::string& ws,
+                                    const sfm::resume::WorkspaceLock* held = nullptr) {
     std::error_code ec;
-    fs::remove(dir / "matches.bin", ec);
-    fs::remove(dir / "matches.bin.bak", ec);
+    if (ws.empty() || !fs::is_directory(ws, ec)) return {};
+    try {
+        const fs::path dir(ws);
+        std::optional<sfm::resume::WorkspaceLock> own;
+        if (!held || (held->workspace() != ws &&
+                      !fs::equivalent(held->workspace(), dir, ec)))
+            held = &own.emplace(ws);
+        remove_tree(dir / ".progress");
+        remove_tree(dir / "features");
+        held->clear();
+        fs::remove(dir / "matches.bin", ec);
+        fs::remove(dir / "matches.bin.bak", ec);
+    } catch (const sfm::resume::WorkspaceLockError& e) {
+        return e.what();
+    }
+    return {};
 }
 
 
@@ -229,7 +236,8 @@ void SfmRunner::start(const SfmJob& job, RunFilms films) {
     }
     _state = State::Running;
     _worker = std::thread([this, job, sweep = std::move(sweep)] {
-        sweep_sfm_intermediates(sweep);
+        if (const std::string err = sweep_sfm_intermediates(sweep); !err.empty())
+            log(err, false);
         run(job);
     });
 }
@@ -356,14 +364,15 @@ std::string SfmRunner::sfm_mask_dir() {
     return _sfm_mask_dir;
 }
 
-void SfmRunner::sweep_intermediates() {
+void SfmRunner::sweep_intermediates(const sfm::resume::WorkspaceLock* held) {
     if (_state.load() == State::Running) return;
     std::string ws;
     {
         std::lock_guard<std::mutex> lk(_mu);
         ws.swap(_sweep_dir);
     }
-    sweep_sfm_intermediates(ws);
+    if (const std::string err = sweep_sfm_intermediates(ws, held); !err.empty())
+        log(err, false);
 }
 void SfmRunner::keep_intermediates() {
     std::lock_guard<std::mutex> lk(_mu);
@@ -783,7 +792,9 @@ std::vector<std::string> SfmRunner::recon_args(const SfmJob& job,
 }
 
 void SfmRunner::run(SfmJob job) {
+    std::optional<sfm::resume::WorkspaceLock> workspace_lock;
     auto fail = [&](const std::string& why) {
+        workspace_lock.reset();
         _prog.finish(_cancel.load() ? StageStatus::Skipped : StageStatus::Failed);
         std::lock_guard<std::mutex> lk(_mu);
         _error = why;
@@ -799,6 +810,7 @@ void SfmRunner::run(SfmJob job) {
             return fail(fmt(lmsg::err_create_output_folder, {ws.string(), ec.message()}));
 
         if (std::string why = availability(); !why.empty()) return fail(why);
+        workspace_lock.emplace(job.prep.workspace);
 
         // What was there before this run touched anything. Not a reason to
         // refuse: neither an existing model nor the input's own images, which
@@ -917,7 +929,7 @@ void SfmRunner::run(SfmJob job) {
         // ones, and the resume signature is made of settings and cannot see it.
         if (prep.frames_rebuilt) {
             remove_tree(ws / "features");
-            remove_tree(ws / sfm::resume::kDir);
+            workspace_lock->clear();
             std::error_code fec;
             fs::remove(ws / "matches.bin", fec);
         }
@@ -1031,10 +1043,11 @@ void SfmRunner::run(SfmJob job) {
                 std::string cmd;
                 for (const auto& a : argv) cmd += (cmd.empty() ? "$ " : " ") + a;
                 log(cmd);
+                const ChildFile inherited{sfm::resume::kInheritedLockEnv, workspace_lock->native_handle()};
                 rc = run_process(argv, "", [&](const std::string& l) {
                     log(l, !child_line_is_notable(l));
                     note_line(l);
-                }, _cancel, [this] { poll_status(); });
+                }, _cancel, [this] { poll_status(); }, &inherited);
                 // The last snapshot the child wrote, which is the one carrying
                 // its verdict; the loop above may have missed it between lines.
                 _status_mtime = 0;
@@ -1049,7 +1062,7 @@ void SfmRunner::run(SfmJob job) {
                         log(l, !child_line_is_notable(l));
                         note_line(l);
                     },
-                    [this](const RunStatus& st) { apply_status(st); }, _cancel);
+                    [this](const RunStatus& st) { apply_status(st); }, _cancel, *workspace_lock);
                 note_stages();
                 rc = r.exit_code;
                 if (r.cancelled) rc = kCancelled;
@@ -1149,6 +1162,7 @@ void SfmRunner::run(SfmJob job) {
         if (reads_photos_in_place(job.prep.inputs, job.prep.photo_import))
             log(fmt(lmsg::photos_referenced_in_place, {prep.image_dir_cfg}));
 
+        workspace_lock.reset();
         set_stage(Stage::Finishing, lmsg::stage_done.get());
         _prog.finish(StageStatus::Done);
         {

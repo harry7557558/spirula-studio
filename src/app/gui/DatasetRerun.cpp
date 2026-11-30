@@ -9,6 +9,7 @@
 #include "i18n/catalog/Dense.h"
 #include "i18n/catalog/Lidar.h"
 #include "i18n/catalog/SourcePreview.h"
+#include "sfm/core/WorkspaceLock.h"
 
 #include "imgui.h"
 
@@ -174,20 +175,28 @@ void GuiApp::draw_clear_project_modal() {
     ImGui::Spacing();
 
     if (ui::Button(dmsg::clear_project_button, ImVec2(px(kModalButtonW), 0)) &&
-        !native_work_busy()) {
-        // The screen is reading several of these; it has to let go first.
-        reset_dataset_preview();
-        for (const std::string& path : _clear_targets) {
-            std::error_code ec;
-            fs::remove_all(spirula::long_path(path), ec);
-            if (ec) log(i18n::format(dmsg::clear_project_failed,
-                                     {path, ec.message()}));
+        !native_work_busy() && !_clear_targets.empty()) {
+        try {
+            const std::string workspace = fs::path(_clear_targets.front()).parent_path().string();
+            const sfm::resume::WorkspaceLock workspace_lock(workspace);
+            reset_dataset_preview(false);
+            _sfm.sweep_intermediates(&workspace_lock);
+            for (const std::string& path : _clear_targets) {
+                std::error_code ec;
+                if (fs::path(path).filename() == sfm::resume::kDir)
+                    ec = workspace_lock.clear();
+                else
+                    fs::remove_all(spirula::long_path(path), ec);
+                if (ec) log(i18n::format(dmsg::clear_project_failed, {path, ec.message()}));
+            }
+            log(i18n::format(dmsg::clear_project_done, {workspace}));
+            _clear_targets.clear();
+            _ws_state_at = -1.0;
+            _clear_shown = false;
+            ImGui::CloseCurrentPopup();
+        } catch (const sfm::resume::WorkspaceLockError& e) {
+            log(e.what());
         }
-        log(i18n::format(dmsg::clear_project_done, {_workspace}));
-        _clear_targets.clear();
-        _ws_state_at = -1.0;      // the answer changed; do not wait a second
-        _clear_shown = false;
-        ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
     if (ui::Button(dmsg::cancel, ImVec2(px(kModalButtonW), 0))) {

@@ -38,6 +38,8 @@
 #include <thread>
 #include <vector>
 
+namespace sfm::resume { class WorkspaceLock; }
+
 namespace gui {
 
 // The camera models the dataset parser and renderer can also consume,
@@ -311,7 +313,7 @@ public:
     // only copy of what it found. Call it when the screen is done with them:
     // leaving the dataset screen, or closing the app. A no-op while a run is
     // going, and for a job that asked to keep them.
-    void sweep_intermediates();
+    void sweep_intermediates(const sfm::resume::WorkspaceLock* held = nullptr);
     // Never sweeps them: the matches were edited by hand, and a run that
     // matched again would throw the edit away.
     void keep_intermediates();
