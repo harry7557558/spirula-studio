@@ -472,9 +472,8 @@ private:
         return b / (1024.0 * 1024.0);
     }
 
-    // At crossover, measured Schur + linear time fell from 4.13 to 0.48–0.74 s
-    // per step at 64 threads (7.58 to 1.28–2.29 s at 16). Short tracks in the
-    // Cafeteria slice still favor dense; track length matters, not image count.
+    // Across the baseline's n > 8192 switch, Schur + linear fell from 4.13
+    // to 0.48–0.74 s per step at 64 threads (7.58 to 1.28–2.29 s at 16).
     double denseSeconds() const {
         double t2 = 0;
         for (uint32_t p = 0; p < nPts_; p++) {
@@ -508,6 +507,7 @@ private:
                                       "[cpu] warning: no observations, falling back to dense");
                 break;
             case SolverSel::Auto:
+                // If dense fits, use CG only when it is estimated cheaper than dense.
                 useCG_ = cgOk && (n_ > kDenseMaxDim || denseMB > budget ||
                                   cgSeconds() < kAutoCgCostFactor * denseSeconds());
                 break;

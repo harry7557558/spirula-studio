@@ -736,8 +736,17 @@ void testLensPriorBuilder() {
 }
 
 void testAutoCrossover() {
-    for (uint32_t images : {16u, 24u}) {
-        BAProblem p = makeProblem(8, images, 48, images, 0.1, 29, 10);
+    struct Case {
+        uint32_t images, points;
+        int free;
+        const char* expected;
+        const char* name;
+    };
+    for (const Case& c : {Case{16, 48, 10, "dense", "Auto keeps dense when cheaper than CG"},
+                          Case{24, 48, 10, "cg", "Auto picks CG when cheaper than dense"},
+                          // All 486 tracks span 27 views, giving equal estimates at n = 378.
+                          Case{27, 486, 8, "dense", "Auto keeps dense on an exact cost tie"}}) {
+        BAProblem p = makeProblem(8, c.images, c.points, c.images, 0.1, 29, c.free);
         SolverOptions opt;
         opt.real = RealCfg::CPU;
         opt.solver = SolverSel::Auto;
@@ -746,9 +755,8 @@ void testAutoCrossover() {
         opt.verbose = false;
         bacpu::Solver solver(p, opt);
         solver.init();
-        const char* expected = images == 16 ? "dense" : "cg";
-        report(expected[0] == 'd' ? "Auto keeps cheaper dense" : "Auto picks cheaper CG",
-               std::strcmp(solver.stats().solver, expected) == 0 ? 0 : 1, 0.5);
+        report(c.name, p.num_obs == c.images * c.points &&
+                       std::strcmp(solver.stats().solver, c.expected) == 0 ? 0 : 1, 0.5);
     }
 }
 

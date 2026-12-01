@@ -484,11 +484,12 @@ block's largest diagonal and decouples it, where it used to cascade to NaN.
 `pickRealForDevice` steps down `double` -> `cpu`, and `cpu` is the same solver
 in fp64 on the host: same parameterization, same LM loop, same two linear
 solvers, and the same `BAOverBudget` contract. Host `auto` picks CG when
-its estimated iteration is cheaper than dense's; GPU `auto` requires the CG
-estimate to be less than half the dense estimate. The host also picks CG above `n_dim = 8192`
-or when dense exceeds the host memory budget. The 64-thread benchmark
-measured 4.13 s per dense Schur and linear step before the crossover and
-0.48–0.74 s per CG step just after it; the short-track Cafeteria slice
+its estimated iteration is cheaper than dense's; ties stay dense if it fits.
+GPU `auto` passes the cost test when CG costs less than half as much as dense. Both
+also pick CG when dense exceeds their dimension or memory limit.
+At the baseline's `n_dim > 8192` switch, the 64-thread benchmark measured
+4.13 s per dense Schur and linear step just before the switch and
+0.48–0.74 s per CG step just after it. The short-track Cafeteria slice
 stays on dense.
 Final costs match the fp64 GPU path to seven digits on real captures, and the
 assembled `S` and `g` match an independently written unreduced normal-equation
