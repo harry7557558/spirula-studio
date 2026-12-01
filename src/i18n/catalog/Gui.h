@@ -3896,29 +3896,40 @@ SS_MSG(viewport_nav_help,
 
 SS_MSG(viewport_speed_help,
     EN("Move speed for pan / keyboard / gamepad (log scale; the web viewer's "
-       "Move Speed slider)."),
+       "Move Speed slider). Hold a movement key and turn the wheel to change it."),
     JA("平行移動・キーボード・ゲームパッドの移動速度です（対数スケール。"
-       "ウェブビューアの Move Speed スライダーと同じ）。"),
-    ZH_HANS("平移／键盘／手柄的移动速度（对数刻度；即网页查看器的 Move Speed 滑块）。"),
-    ZH_HANT("平移／鍵盤／手把的移動速度（對數刻度；即網頁檢視器的 Move Speed 滑桿）。"),
+       "ウェブビューアの Move Speed スライダーと同じ）。移動キーを押しながら"
+       "ホイールを回すと変えられます。"),
+    ZH_HANS("平移／键盘／手柄的移动速度（对数刻度；即网页查看器的 Move Speed 滑块）。"
+            "按住移动键时，滚轮即可调速。"),
+    ZH_HANT("平移／鍵盤／手把的移動速度（對數刻度；即網頁檢視器的 Move Speed 滑桿）。"
+            "按住移動鍵時，滾輪即可調整速度。"),
     KO("이동·키보드·게임패드의 이동 속도입니다(로그 눈금, 웹 뷰어의 Move Speed "
-       "슬라이더와 같습니다)."),
+       "슬라이더와 같습니다). 이동 키를 누른 채 휠을 돌리면 바뀝니다."),
     DE("Bewegungsgeschwindigkeit für Schwenken, Tastatur und Gamepad "
-       "(logarithmisch; der Move-Speed-Regler des Web-Betrachters)."),
+       "(logarithmisch; der Move-Speed-Regler des Web-Betrachters). "
+       "Mausrad bei gedrückter Bewegungstaste."),
     FR("Vitesse de déplacement pour la translation, le clavier et la manette "
-       "(échelle logarithmique ; le curseur Move Speed de la visionneuse web)."),
+       "(échelle logarithmique ; le curseur Move Speed de la visionneuse web). "
+       "Molette : touche de déplacement tenue."),
     ES("Velocidad de desplazamiento para el paneo, el teclado y el mando "
-       "(escala logarítmica; el deslizador Move Speed del visor web)."),
+       "(escala logarítmica; el deslizador Move Speed del visor web). "
+       "Rueda con una tecla de movimiento pulsada."),
     PT("Velocidade de deslocamento para o pan, o teclado e o controle (escala "
-       "logarítmica; o controle deslizante Move Speed do visualizador web)."),
+       "logarítmica; o controle deslizante Move Speed do visualizador web). "
+       "Roda com a tecla de movimento."),
     IT("Velocità di spostamento per traslazione, tastiera e gamepad (scala "
-       "logaritmica; il cursore Move Speed del visualizzatore web)."),
+       "logaritmica; il cursore Move Speed del visualizzatore web). "
+       "Rotellina con tasto di movimento premuto."),
     NL("Bewegingssnelheid voor verschuiven, toetsenbord en gamepad "
-       "(logaritmisch; de Move Speed-schuif van de webviewer)."),
+       "(logaritmisch; de Move Speed-schuif van de webviewer). "
+       "Wiel met bewegingstoets ingedrukt."),
     RU("Скорость перемещения для сдвига, клавиатуры и геймпада "
-       "(логарифмическая шкала; ползунок Move Speed в веб-просмотрщике)."),
+       "(логарифмическая шкала; ползунок Move Speed в веб-просмотрщике). "
+       "Колесо при зажатой клавише движения."),
     TR("Kaydırma, klavye ve oyun kolu için hareket hızı (logaritmik ölçek; web "
-       "görüntüleyicisindeki Move Speed sürgüsü)."));
+       "görüntüleyicisindeki Move Speed sürgüsü). Hareket tuşu basılıyken "
+       "tekerlek."));
 
 SS_MSG(viewport_projection_help,
     EN("Projection used for the viewport (preview and training render)."),

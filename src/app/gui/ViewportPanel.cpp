@@ -1130,41 +1130,25 @@ void ViewportPanel::handle_input(float /*item_h*/) {
         }
     }
 
-    // Scroll = dolly (browser wheel deltaY is ~+-100 per notch, ImGui is
-    // +-1 with the opposite sign convention).
-    if (hovered && io.MouseWheel != 0.0f) {
-        _frame_anim = false;
-        if (_ortho) {
-            // Moving forward changes nothing about an orthographic image, so
-            // every mode zooms the way the orbiting ones do.
-            const float k = std::exp(-io.MouseWheel * 100.0f * 0.004f *
-                                     _cam.speed() * 0.2f);
-            for (int i = 0; i < 3; i++)
-                _cam.pos[i] = _cam.target[i] + (_cam.pos[i] - _cam.target[i]) * k;
-        } else {
-            _cam.dolly(-io.MouseWheel * 100.0f);
-        }
-        _dirty = true;
-    }
-
     // Keyboard: while the pointer is over the viewport or dragging, no text
     // field wants input, and no modifier is down -- Ctrl+D is "deselect", and
     // a viewport that also reads the D moves unasked.
     const bool plain = !io.KeyCtrl && !io.KeyAlt && !io.KeyShift && !io.KeySuper;
-    if ((hovered || _dragging) && !io.WantTextInput && plain) {
+    const bool nav_keys = (hovered || _dragging) && !io.WantTextInput && plain;
+    NavCamera::Keys keys;
+    if (nav_keys) {
         // A tool owns the letter keys -- they are its grammar -- so with one
         // active the camera keeps only what nothing competes for.
         const bool letters = !(_interactor && _interactor->blocks_fly_keys());
-        NavCamera::Keys k;
         auto fly = [&](char c) {
             return letters && ImGui::IsKeyDown((ImGuiKey)fly_key(c));
         };
-        k.w = fly('w');
-        k.a = fly('a');
-        k.s = fly('s');
-        k.d = fly('d');
-        k.e = fly('e');
-        k.q = fly('q');
+        keys.w = fly('w');
+        keys.a = fly('a');
+        keys.s = fly('s');
+        keys.d = fly('d');
+        keys.e = fly('e');
+        keys.q = fly('q');
         // The claim is what the Shortcut() calls are for: an unclaimed arrow is
         // ALSO read by imgui's nav, which walks the focus along the toolbar.
         // IsKeyDown still reads it -- ownership only filters the owner-aware.
@@ -1173,12 +1157,42 @@ void ViewportPanel::handle_input(float /*item_h*/) {
         const ImGuiKey arrows[] = {ImGuiKey_UpArrow, ImGuiKey_DownArrow,
                                    ImGuiKey_LeftArrow, ImGuiKey_RightArrow};
         for (ImGuiKey key : arrows) ImGui::Shortcut(key, route);
-        k.up = ImGui::IsKeyDown(ImGuiKey_UpArrow);
-        k.down = ImGui::IsKeyDown(ImGuiKey_DownArrow);
-        k.left = ImGui::IsKeyDown(ImGuiKey_LeftArrow);
-        k.right = ImGui::IsKeyDown(ImGuiKey_RightArrow);
+        keys.up = ImGui::IsKeyDown(ImGuiKey_UpArrow);
+        keys.down = ImGui::IsKeyDown(ImGuiKey_DownArrow);
+        keys.left = ImGui::IsKeyDown(ImGuiKey_LeftArrow);
+        keys.right = ImGui::IsKeyDown(ImGuiKey_RightArrow);
+    }
+
+    // Scroll = dolly (browser wheel deltaY is ~+-100 per notch, ImGui is
+    // +-1 with the opposite sign convention). With a movement key held it is
+    // the speed instead, the way a fly-through camera learns its pace.
+    if (hovered && io.MouseWheel != 0.0f) {
+        const bool moving = keys.w || keys.a || keys.s || keys.d || keys.e ||
+                            keys.q || keys.up || keys.down || keys.left ||
+                            keys.right;
+        if (moving) {
+            _cam.speed_exp = std::clamp(_cam.speed_exp + io.MouseWheel * 0.1f,
+                                        -2.0f, 2.0f);
+            _nav_edits++;
+        } else {
+            _frame_anim = false;
+            if (_ortho) {
+                // Moving forward changes nothing about an orthographic image, so
+                // every mode zooms the way the orbiting ones do.
+                const float k = std::exp(-io.MouseWheel * 100.0f * 0.004f *
+                                         _cam.speed() * 0.2f);
+                for (int i = 0; i < 3; i++)
+                    _cam.pos[i] = _cam.target[i] + (_cam.pos[i] - _cam.target[i]) * k;
+            } else {
+                _cam.dolly(-io.MouseWheel * 100.0f);
+            }
+            _dirty = true;
+        }
+    }
+
+    if (nav_keys) {
         float dt = std::min(io.DeltaTime, 0.1f);
-        if (_cam.keyboard_tick(dt, k)) _dirty = true, _frame_anim = false;
+        if (_cam.keyboard_tick(dt, keys)) _dirty = true, _frame_anim = false;
     }
     // The numeric-pad views every 3D package shares: 1 front, 3 right, 7 top,
     // Ctrl for the far side, 5 for perspective / orthographic.
