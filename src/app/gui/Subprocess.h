@@ -9,6 +9,7 @@
 // open_url is detached. The CLI decoder links this GUI-free implementation too.
 
 #include <cstddef>
+#include <cstdint>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -21,6 +22,11 @@ namespace gui {
 constexpr int kSpawnFailed = -1;   // executable not found / spawn error
 constexpr int kCancelled   = -2;   // cancel flag was set; process killed
 
+struct ChildFile {
+    const char* env_key;  // Child-only environment entry for the inherited handle number.
+    std::uintptr_t handle;
+};
+
 // Blocking; call from a worker. Empty cwd inherits; stderr is merged into stdout.
 // on_line receives complete lines without newlines. Cancellation is polled ~10 Hz.
 // on_poll runs on the same worker even while the child produces no output.
@@ -28,7 +34,8 @@ int run_process(const std::vector<std::string>& argv,
                 const std::string& cwd,
                 const std::function<void(const std::string&)>& on_line,
                 const std::atomic<bool>& cancel,
-                const std::function<void()>& on_poll = {});
+                const std::function<void()>& on_poll = {},
+                const ChildFile* file = nullptr);
 
 // A child whose STDIN this process writes -- raw frames into an encoder.
 // Its merged stdout and stderr still arrive line by line, on a thread of the

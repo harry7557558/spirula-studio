@@ -322,6 +322,11 @@ package version. A usage error names the flag, says what was wrong with it and
 points at `--help`; it always exits 1, because `auto` spends exit codes 2 and 3
 on *the reconstruction* being absent or partial.
 
+`auto` locks `.resume/run.lock` for extraction, matching and mapping. Another
+`auto` for the same workspace fails immediately; the OS releases the lock
+when the run exits or crashes. Leave the empty lock file in place. Standalone
+subcommands can target arbitrary paths; do not point them at a live workspace.
+
 A manifest camera can provide complete calibrated intrinsics in `params`, using
 the named model's COLMAP parameter order and the original image's pixel units:
 

@@ -2,9 +2,14 @@
 // quality and frontend, which overrides reach a run, and that every detector,
 // matcher and mapper row is filed where the panel will find it.
 
+#include "app/gui/SfmInProcess.h"
 #include "app/gui/SfmOptions.h"
+#include "app/gui/Subprocess.h"
+#include "i18n/Locale.h"
 #include "sfm/SfmConfig.h"
+#include "sfm/core/WorkspaceLock.h"
 
+#include <chrono>
 #include <cstdio>
 #include <iterator>
 #include <set>
@@ -26,9 +31,49 @@ bool has(const std::vector<std::string>& argv, const std::string& a, const std::
     return false;
 }
 
+void test_lock_transports(const char* cli) {
+    namespace fs = std::filesystem;
+    namespace M = spirula::i18n::msg::sfm;
+    const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path ws = fs::temp_directory_path() / ("spirula_sfm_transport_" + std::to_string(tick));
+    if (!fs::create_directory(ws)) throw std::runtime_error("cannot create isolated workspace");
+    {
+        const sfm::resume::WorkspaceLock held(ws.string());
+        const std::string missing = (ws / "no-images").string();
+        const std::string expected = spirula::i18n::format(M::run_not_a_directory, {missing});
+        const std::atomic<bool> cancel{false};
+        const std::vector<std::string> settings{missing, "-o", held.workspace()};
+        bool reached = false;
+        const auto r = run_sfm_in_process(settings, [&](const std::string& line) {
+            reached |= line.find(expected) != std::string::npos;
+        }, {}, cancel, held);
+        expect(reached && r.exit_code == 1 && r.error.empty(), "in-process auto borrows the GUI lock");
+
+        std::vector<std::string> argv{cli, "--lang", spirula::i18n::code(spirula::i18n::current()),
+                                     "sfm", "auto"};
+        argv.insert(argv.end(), settings.begin(), settings.end());
+        auto child_says = [&](const ChildFile* file, const std::string& message) {
+            bool seen = false;
+            const int rc = run_process(argv, "", [&](const std::string& line) {
+                seen |= line.find(message) != std::string::npos;
+            }, cancel, {}, file);
+            return rc == 1 && seen;
+        };
+        const ChildFile inherited{sfm::resume::kInheritedLockEnv, held.native_handle()};
+        expect(child_says(&inherited, expected), "owned SfM child inherits the GUI lock");
+        const auto busy = spirula::i18n::format(M::run_workspace_busy, {held.workspace()});
+        expect(child_says(nullptr, busy), "ordinary CLI still cannot enter the GUI workspace");
+        const spirula::FileLock foreign(ws / "foreign.lock");
+        const ChildFile wrong{sfm::resume::kInheritedLockEnv, foreign.native_handle()};
+        expect(child_says(&wrong, busy), "a handle to another file cannot bypass the workspace lock");
+    }
+    fs::remove_all(ws);
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 2) test_lock_transports(argv[1]);
     // ---- the boxes show what the quality preset picked ----------------------
     {
         SfmReconSettings s;

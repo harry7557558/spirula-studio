@@ -643,11 +643,12 @@ if(SS_BUILD_GUI)
         # The option table as the dataset panel reads it, against the real one.
         add_executable(sfm_options_test
             ${SS_SRC}/app/gui/tests/sfm_options_test.cpp
+            ${SS_SRC}/app/gui/SfmInProcess.cpp
             ${SS_SRC}/app/gui/SfmOptions.cpp)
         ss_configure_app(sfm_options_test)
         target_link_libraries(sfm_options_test PRIVATE ss_sfm)
         target_compile_definitions(sfm_options_test PRIVATE SS_TOOL_SFM=1)
-        add_test(NAME sfm_options_test COMMAND sfm_options_test)
+        add_test(NAME sfm_options_test COMMAND sfm_options_test $<TARGET_FILE:spirula>)
         set_tests_properties(sfm_options_test PROPERTIES LABELS "cpu;headless" TIMEOUT 30)
     endif()
 

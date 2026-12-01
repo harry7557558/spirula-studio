@@ -309,6 +309,8 @@ bool holdsImagesOutside(const std::filesystem::path& root,
 // Seconds on a steady clock; the one place a stage times itself.
 double now();
 
+namespace resume { class WorkspaceLock; }
+
 // ---------------------------------------------------------------------------
 // `auto`
 // ---------------------------------------------------------------------------
@@ -331,7 +333,6 @@ public:
 
 struct AutoInputs {
     std::string image_dir;
-    std::string workspace;
     // The front end said where the masks are; do not look for a sibling.
     bool mask_dir_explicit = false;
     // Flags the front end set by hand, so preset fan-out and the EXR colour
@@ -352,14 +353,15 @@ struct AutoResult {
     std::filesystem::path sparse_dir;
 };
 
-// Every stage, in order, from a finalized config. Throws `Cancelled` when the
-// run was stopped; other failures come back in `exit_code`.
-AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in);
+// Run every stage with the workspace locked. Throws `Cancelled` when stopped.
+AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
+                    const resume::WorkspaceLock& workspace_lock);
 
 // What a run was asked for: a finalized config and the inputs beside it.
 struct AutoRequest {
     SfmConfig cfg;
     AutoInputs in;
+    std::string workspace;
     // Where snapshots go; the caller installs it, since a front end running
     // the pipeline in its own process routes them differently.
     std::string progress_dir;
