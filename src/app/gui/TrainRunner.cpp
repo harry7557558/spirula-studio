@@ -121,6 +121,16 @@ void TrainRunner::get_metrics(std::vector<MetricPoint>& out) {
     out = _metrics;
 }
 
+TrainRunner::ValStatus TrainRunner::latest_validation() {
+    std::lock_guard<std::mutex> lk(_mu);
+    return _val;
+}
+
+void TrainRunner::get_validation(std::vector<ValPoint>& out) {
+    std::lock_guard<std::mutex> lk(_mu);
+    out = _val_points;
+}
+
 void TrainRunner::join_worker() {
     if (_worker.joinable()) _worker.join();
 }
@@ -190,6 +200,8 @@ void TrainRunner::start_training(const TrainConfig& cfg, const std::string& pres
         _eval = {};
         _latencies.clear();
         _metrics.clear();
+        _val = {};
+        _val_points.clear();
     }
     _session.reset(new TrainerSession());
     _session->cfg = cfg;
@@ -238,6 +250,18 @@ void TrainRunner::start_training(const TrainConfig& cfg, const std::string& pres
             cb.on_step = [this, metrics_ready = false](const spirula::TrainerProgress& p) mutable {
                 std::lock_guard<std::mutex> lk(_mu);
                 _latest = p;
+                if (p.has_validation) {
+                    _val.has = true;
+                    _val.step = p.step + 1;
+                    _val.psnr = p.val_psnr;
+                    _val.ssim = p.val_ssim;
+                    _val.best_psnr = p.best_val_psnr;
+                    _val.best_step = p.best_val_step;
+                    _val.has_best = p.val_has_best;
+                    _val.stale_checks = p.val_stale_checks;
+                    _val.early_stopped = _val.early_stopped || p.early_stopped;
+                    _val_points.push_back({p.step, p.val_psnr, p.val_ssim});
+                }
                 _latencies.push_back(p.step_latency);
                 if (_latencies.size() > 100) _latencies.pop_front();
                 // Scalar readbacks lag one step; the first callback has no metrics yet.

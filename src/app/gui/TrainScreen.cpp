@@ -855,16 +855,22 @@ void GuiApp::draw_train_hud() {
     const int fits = (int)((iw - 2.0f * margin + gap) / (tw + gap));
     if (fits < 1 || ih < th * 3.0f) return;
 
+    static std::vector<TrainRunner::ValPoint> val_pts;
+    _runner.get_validation(val_pts);
+    const TrainRunner::ValStatus val = _runner.latest_validation();
     struct Tile {
         const char* label;
         float (*get)(const TrainRunner::MetricPoint&);
         int digits;
+        float (*val)(const TrainRunner::ValPoint&);   // the held-out score, if any
     };
     static const Tile tiles[] = {
-        {"PSNR", [](const TrainRunner::MetricPoint& p) { return p.psnr; }, 2},
-        {"SSIM", [](const TrainRunner::MetricPoint& p) { return p.ssim; }, 3},
-        {nullptr, [](const TrainRunner::MetricPoint& p) { return p.rgb_loss; }, 4},
-        {nullptr, [](const TrainRunner::MetricPoint& p) { return p.num_splats; }, -1},
+        {"PSNR", [](const TrainRunner::MetricPoint& p) { return p.psnr; }, 2,
+         [](const TrainRunner::ValPoint& v) { return v.psnr; }},
+        {"SSIM", [](const TrainRunner::MetricPoint& p) { return p.ssim; }, 3,
+         [](const TrainRunner::ValPoint& v) { return v.ssim; }},
+        {nullptr, [](const TrainRunner::MetricPoint& p) { return p.rgb_loss; }, 4, nullptr},
+        {nullptr, [](const TrainRunner::MetricPoint& p) { return p.num_splats; }, -1, nullptr},
     };
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const size_t stride = std::max<size_t>(1, pts.size() / 96);
@@ -897,6 +903,12 @@ void GuiApp::draw_train_hud() {
         }
         lo = std::min(lo, last);
         hi = std::max(hi, last);
+        if (tile.val)
+            for (const auto& vp : val_pts)
+                if (std::isfinite(tile.val(vp))) {
+                    lo = std::min(lo, tile.val(vp));
+                    hi = std::max(hi, tile.val(vp));
+                }
         const float sx0 = x + px(10.0f), sx1 = q.x - px(10.0f);
         const float sy0 = q.y - px(20.0f), sy1 = q.y - px(7.0f);
         std::vector<ImVec2> line;
@@ -907,6 +919,19 @@ void GuiApp::draw_train_hud() {
             line.push_back(ImVec2(sx0 + u * (sx1 - sx0), sy1 - val * (sy1 - sy0)));
         }
         ui::StrokeCurve(dl, line.data(), (int)line.size(), ImGui::GetColorU32(kAccentText), px(1.4f));
+        // Validation as draw_metrics shows it, placed by step.
+        const float s0 = (float)pts.front().step, s1 = (float)pts.back().step;
+        if (tile.val && s1 > s0)
+            for (const auto& vp : val_pts) {
+                const float u = std::clamp(((float)vp.step - s0) / (s1 - s0), 0.0f, 1.0f);
+                const float v = hi > lo ? (tile.val(vp) - lo) / (hi - lo) : 0.5f;
+                if (!std::isfinite(v)) continue;
+                const ImVec2 c(sx0 + u * (sx1 - sx0), sy1 - v * (sy1 - sy0));
+                if (val.has_best && vp.step + 1 == val.best_step)
+                    ui::DrawCross(dl, c, px(3.0f), ImGui::GetColorU32(kWarn), px(1.4f));
+                else
+                    dl->AddCircleFilled(c, px(1.5f), ImGui::GetColorU32(kWarn));
+            }
         x += tw + gap;
     }
 }
@@ -939,8 +964,25 @@ void GuiApp::draw_metrics() {
     // leaves the curve ending before the score printed beside it.
     if (last_i != pts.size() - 1) take(pts.size() - 1);
     const auto& last = pts.back();
+    // Validation scores the same PSNR and SSIM on held-out views; the cross is
+    // the best check under early_stop_metric, the model a restore would keep.
+    const TrainRunner::ValStatus val = _runner.latest_validation();
+    static std::vector<TrainRunner::ValPoint> val_pts;
+    static std::vector<float> val_steps, val_values;
+    _runner.get_validation(val_pts);
+    val_steps.clear();
+    val_values.clear();
+    int marked = -1;
+    if (_plot_metric == PlotMetric::Psnr || _plot_metric == PlotMetric::Ssim)
+        for (const auto& v : val_pts) {
+            if (val.has_best && v.step + 1 == val.best_step) marked = (int)val_steps.size();
+            val_steps.push_back((float)v.step);
+            val_values.push_back(_plot_metric == PlotMetric::Psnr ? v.psnr : v.ssim);
+        }
+    ui::PlotOverlay overlay{val_steps.data(), val_values.data(), (int)val_values.size(),
+                            ImGui::GetColorU32(kWarn), marked};
     ui::PlotLinesRaw(steps.data(), values.data(), (int)values.size(),
-                     ImVec2(-8, px(64.0f)), _plot_metric == PlotMetric::LogLoss);
+                     ImVec2(-8, px(64.0f)), _plot_metric == PlotMetric::LogLoss, overlay);
     {
         char v[128];
         const char* label = _plot_metric == PlotMetric::Psnr ? "PSNR"
@@ -977,6 +1019,16 @@ void GuiApp::draw_metrics() {
     std::snprintf(loss, sizeof loss, "%.4f", last.rgb_loss);
     ui::TextWrapped(msg::status_metrics,
                     {format_count(last.num_splats), psnr, ssim, loss});
+    if (val.has) {
+        char vp[32], vs[32], bp[32];
+        std::snprintf(vp, sizeof vp, "%.2f", val.psnr);
+        std::snprintf(vs, sizeof vs, "%.3f", val.ssim);
+        std::snprintf(bp, sizeof bp, "%.2f", val.best_psnr);
+        // In the overlay's colour, as its legend.
+        ui::TextColoredWrapped(kWarn, msg::status_val_metrics, {vp, vs, bp, val.best_step});
+        if (val.early_stopped)
+            ui::TextDisabled(msg::status_early_stopped, {val.step, val.best_step});
+    }
 }
 
 // Active training time excludes pauses, including when used as the clock's time base.

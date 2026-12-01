@@ -83,6 +83,7 @@ int main(int argc, char** argv) {
         if (t.wall >= 0.0) tc.add_step(t.sample.step, t.wall, t.splats, t.gpu, t.sample.resolution_divisor);
         tc.add_breakdown(t.sample);
         if (t.sample.save_s > 0.0) tc.add_save(t.sample.save_s, t.splats);
+        if (t.sample.val_s > 0.0) tc.add_validation(t.sample.val_s, t.splats);
         if ((t.sample.step + 1) % every != 0 || i + 1 >= tr.steps.size()) continue;
         const EtaForecast e = tc.eta(t.sample.step + 1, tr.steps[i + 1].splats);
         if (e.seconds < 0.0) continue;

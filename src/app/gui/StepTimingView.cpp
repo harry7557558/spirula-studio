@@ -52,6 +52,7 @@ const Msg& part_label(StepPart p) {
         case StepPart::Unclassified: return msg::timing_part_unclassified;
         case StepPart::Loading:      return msg::timing_part_loading;
         case StepPart::Saving:       return msg::timing_part_saving;
+        case StepPart::Validation:   return msg::timing_part_validation;
         default:                     return msg::vram_cat_other;
     }
 }

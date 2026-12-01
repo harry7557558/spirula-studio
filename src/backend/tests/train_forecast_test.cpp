@@ -623,6 +623,62 @@ static void eta_counts_regularizer() {
     }
 }
 
+// Held-out checks every 500 steps and once after the last, costing more as the
+// splats grow: in the ETA, and as the breakdown's validation row.
+static void eta_counts_validation() {
+    const int T = 20200, every = 500;
+    const SplatSchedule sch(densify(500, 15000, 100, 1.05f), T, 2000000);
+    ForecastSetup fs;
+    fs.schedule = sch;
+    fs.validation_every = every;
+    TrainForecast fc;
+    fc.reset(fs);
+    std::mt19937 rng(5);
+    std::normal_distribution<double> noise(1.0, 0.05);
+    const double a = 0.010, b = 0.020, v0 = 0.4, v1 = 1.5;
+    std::vector<int64_t> n_at(T);
+    sch.segments(0, 300000, [&](int f, int e, int64_t n) {
+        for (int s = f; s < e; ++s) n_at[s] = n;
+    });
+    auto step_cost = [&](int s) { return a + b * (double)n_at[s] / 1e6; };
+    auto check_cost = [&](int s) {
+        const bool due = (s + 1) % every == 0 || (s + 1 == T && T % every != 0);
+        return due ? v0 + v1 * (double)n_at[s] / 1e6 : 0.0;
+    };
+    double elapsed = 0.0, val_elapsed = 0.0;
+    for (int s = 0; s < T; ++s) {
+        const double m = (double)n_at[s] / 1e6;
+        const double wall = step_cost(s) * noise(rng), val = check_cost(s) * noise(rng);
+        fc.add_step(s, wall, n_at[s], -1.0);
+        StepSample ss;
+        ss.step = s;
+        ss.wall_s = wall + val;
+        ss.val_s = val;
+        ss.timed = s % 10 == 0;
+        ss.gpu.at(StepPart::Render, StepScale::Splats) = b * m;
+        ss.gpu.at(StepPart::Loss, StepScale::Fixed) = a;
+        fc.add_breakdown(ss);
+        if (val > 0.0) fc.add_validation(val, n_at[s]);
+        elapsed += wall + val;
+        val_elapsed += val;
+        if (s != 2999 && s != 9999 && s != 17999) continue;
+        double truth = 0.0, val_truth = 0.0;
+        for (int t = s + 1; t < T; ++t) truth += step_cost(t) + check_cost(t), val_truth += check_cost(t);
+        const EtaForecast e = fc.eta(s + 1, n_at[s + 1]);
+        const TimeBreakdown run = fc.time_forecast(s + 1, n_at[s + 1]);
+        const double val_run = run.cells.part(StepPart::Validation);
+        std::printf("  eta @%d: %.0f s (truth %.0f s), validation over the run %.0f s (truth %.0f s)\n",
+                    s + 1, e.seconds, truth, val_run, val_elapsed + val_truth);
+        CHECK(std::fabs(e.seconds / truth - 1.0) < 0.08, "eta off by %.1f%% at %d",
+              100.0 * (e.seconds / truth - 1.0), s + 1);
+        CHECK(std::fabs(val_run / (val_elapsed + val_truth) - 1.0) < 0.1,
+              "validation row off by %.1f%% at %d",
+              100.0 * (val_run / (val_elapsed + val_truth) - 1.0), s + 1);
+        CHECK(std::fabs(run.total() - (elapsed + e.seconds)) < 1e-6 * run.total(),
+              "run %.3f s vs elapsed + eta %.3f s", run.total(), elapsed + e.seconds);
+    }
+}
+
 int main() {
     schedule_matches_engine_rule();
     eta_tracks_growth();
@@ -632,6 +688,7 @@ int main() {
     breakdown_adds_up();
     eta_follows_resolution();
     eta_counts_regularizer();
+    eta_counts_validation();
     vram_resolution_boundaries();
     timing_fallback_stays_in_its_resolution();
     vram_sh_warmup_keeps_view_horizon();
