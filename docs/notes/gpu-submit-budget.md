@@ -23,6 +23,7 @@ bit-identical except where noted below).
 | SIFT orient / descriptor | keypoints | keypoint ranges | 392 / 222 ms, one dispatch each |
 | inference stream (`nn/vk/Stream.cpp`) | FLOPs, per-op estimate, a rate per pipeline | submits by cost; GEMM rows and attention queries/batches past the cap | SAM 3 memory attention ~190 GFLOP in one dispatch |
 | meshing cull / occupancy / bisection / color | pairs or points | launch ranges, capped at the old sizes | cull: 0.11 s per launch on an RTX 5070 |
+| meshing's per-camera samplers, Vulkan (`backend/vulkan/kernels/Meshing.cpp`) | query points | the launch's longest grid axis into ranges, as training's launches below | none: one launch covers every point of a loop over the cameras, which holds as many as the device has room for |
 | GPU bundle adjustment (`sfm/ba/Solver.h`) | ~ns of RTX 5070 fp64, per-kernel weights rescaled by a first timed launch | LM iteration at barriers; per-obs, per-chunk and Cholesky-tile launches into ranges | one LM iteration of a 6946-image rig capture: 2.4 s on the RTX 5070 itself |
 | training, Vulkan (`backend/vulkan/DispatchBudget.cpp`) | per launch: splat-tile pairs x 4^macro_log2 + pixels for the rasterizer, pixels x levels for the bilateral grid, workgroups otherwise | the launch's longest grid axis into ranges, each its own submit | bilateral-grid backward 5.4 s, raster backward 1.6 s, one dispatch each (4946x3286, 753K splats, Intel UHD) |
 
@@ -135,6 +136,24 @@ Not covered: the CUDA backend, and the per-splat kernels (projection, sort,
 optimizer, densify). Those are linear in splat count and have no hotspot; the
 largest, the fused projection backward + optimizer, took 45 ms at 753K splats
 on that iGPU, so about 300 ms at 5M.
+
+## Meshing
+
+A loop over the cameras renders one camera and samples every query point of
+its batch against that render in one launch: `mesh_sample_occ`,
+`mesh_sample_color` or `mesh_sample_view_density`. The batch is as large as
+the device has room for (`camera_loop_points`,
+[mesh-field.md](mesh-field.md)), so on Vulkan those launches go through
+`dispatch_budgeted` like training's, counted in points; the render before
+them is not split. Each point reads and writes its own sums, so ranges change
+no result: `meshing_parity` under `SS_SUBMIT_BUDGET_MS=0.01` matches a dump
+made before the change bit for bit, with all three samplers on their
+dispatch-base pipelines, and a whole mesh (448K splats, 185 cameras, vertex
+colour and a 4096^2 texture, M3 Pro) is the same bytes at
+`SS_SUBMIT_BUDGET_MS=5`. A whole run is no place for 0.01: under about a
+millisecond the submit latency reads as the launch's rate and the ranges
+shrink to nothing, 4 s a camera at 0.5 ms. The CUDA launchers send a
+camera's points whole, as before.
 
 ## macOS
 

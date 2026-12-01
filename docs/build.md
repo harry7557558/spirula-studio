@@ -58,15 +58,20 @@ build into the tree `SS_BACKEND` names: `build_cuda/` or `build_vulkan/`.
 macOS has one backend and uses a single `build/`. The scripts pick the
 directory themselves — a `-B` of your own reaches CMake but not the build step
 that follows, so select the tree with `SS_BACKEND`, not with `-B`.
-`build_develop.bash` additionally caps the job count by available RAM
-(~750 MB/job).
+Both scripts cap the job count by free memory (~750 MB/job): on Linux the
+tighter of `MemAvailable` and any cgroup limit, on Windows the tighter of free
+RAM and free commit, since cl and nvcc fail "out of heap space" at the commit
+limit with RAM still free. They pass that figure to the configure as
+`SS_BUILD_FREE_MB`, which sizes the slangc pool (~3.5 GB/job).
 
 Compiler warnings are errors (`SS_WARNINGS_AS_ERRORS`, on in a plain CMake
 build too). If your compiler raises a warning ours do not and stops the build,
 `--allow-warnings` builds anyway and only prints it (plain CMake:
 `-DSS_WARNINGS_AS_ERRORS=OFF`); please report the warning. CI passes
 `--warnings-at-end` instead: the build compiles everything, prints the
-distinct warnings, then fails. That flag runs the build through
+distinct warnings, then fails. It also fails on a note that follows no
+warning or error, such as GCC's `-Wpsabi` or `#pragma message`, which
+`-Werror` lets through. That flag runs the build through
 `tools/check_build_warnings.py`, so it needs Python. Switching between these
 modes recompiles everything once.
 

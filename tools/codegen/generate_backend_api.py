@@ -60,8 +60,10 @@ MODULES = {
         " local-PCA neighbourhood regularizer.",
     ),
     "Background.h": (
-        ["kernels/background/BackgroundSphericalHarmonics.cuh"],
-        "Background spherical-harmonics render forward/backward.",
+        ["kernels/background/BackgroundSphericalHarmonics.cuh",
+         "kernels/background/BackgroundSphericalVoronoi.cuh"],
+        "Background skybox render forward/backward: spherical harmonics and"
+        " spherical Voronoi.",
     ),
     "Bilagrid.h": (
         ["kernels/bilagrid/BilagridUtils.cuh", "kernels/bilagrid/BilagridBindings.h"],

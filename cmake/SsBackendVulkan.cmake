@@ -55,7 +55,7 @@ set(SS_SPIRV_DIR ${CMAKE_CURRENT_BINARY_DIR}/spirv)
 set(SS_SPIRV_EMBED ${CMAKE_CURRENT_BINARY_DIR}/vk_shaders_embedded.cpp)
 include(${SS_VK_SHADERS}/SpirvShaders.cmake)
 ss_setup_spirv(${SS_SHADERS} ${SS_VK_SHADERS} ${SS_SLANGC_EXE}
-    ${SS_SPIRV_DIR} ${SS_SPIRV_EMBED} ${SS_DEBUG_SYMBOLS})
+    ${SS_SPIRV_DIR} ${SS_SPIRV_EMBED} SS_SPIRV_EMBED_SOURCES ${SS_DEBUG_SYMBOLS})
 
 # ---------------------------------------------------------------------------
 # Vulkan backend runtime (device context, memory, streams, events) + kernels
@@ -63,7 +63,7 @@ ss_setup_spirv(${SS_SHADERS} ${SS_VK_SHADERS} ${SS_SLANGC_EXE}
 file(GLOB SS_VULKAN_SOURCES CONFIGURE_DEPENDS
     ${SS_SRC}/backend/vulkan/*.cpp
     ${SS_SRC}/backend/vulkan/kernels/*.cpp)
-list(APPEND SS_VULKAN_SOURCES ${SS_SPIRV_EMBED})
+list(APPEND SS_VULKAN_SOURCES ${SS_SPIRV_EMBED_SOURCES})
 
 add_library(ss_backend_vulkan STATIC ${SS_VULKAN_SOURCES})
 target_compile_options(ss_backend_vulkan PRIVATE

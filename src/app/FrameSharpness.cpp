@@ -4,6 +4,7 @@
 
 #include "blur/EdgeWidth.h"
 #include "core/Env.h"
+#include "nn/core/Parallel.h"
 #ifdef SS_HAVE_BLUR_GPU
 #include "blur/EdgeWidthGpu.h"
 #else
@@ -27,8 +28,9 @@ double rgb_sample(const uint8_t* p) {
 }
 
 template <int Bytes>
-void box_grey_samples(const uint8_t* img, int W, int rows, int ow, int oh, float* out) {
-    for (int y = 0; y < oh; y++) {
+void box_grey_rows(const uint8_t* img, int W, int rows, int ow, int oh, int y_first,
+                   int y_end, float* out) {
+    for (int y = y_first; y < y_end; y++) {
         int y0 = (int)((int64_t)y * rows / oh), y1 = (int)((int64_t)(y + 1) * rows / oh);
         if (y1 <= y0) y1 = y0 + 1;
         for (int x = 0; x < ow; x++) {
@@ -48,12 +50,29 @@ void box_grey_samples(const uint8_t* img, int W, int rows, int ow, int oh, float
     }
 }
 
+// A cell is summed by one thread in the order one thread alone would, so the
+// rows can be shared out without moving a bit of the result.
+template <int Bytes>
+void box_grey_samples(const uint8_t* img, int W, int rows, int ow, int oh, float* out,
+                      unsigned threads = 1) {
+    if (threads <= 1) {
+        box_grey_rows<Bytes>(img, W, rows, ow, oh, 0, oh, out);
+        return;
+    }
+    nn::parallel_for(
+        oh,
+        [&](int64_t first, int64_t end) {
+            box_grey_rows<Bytes>(img, W, rows, ow, oh, (int)first, (int)end, out);
+        },
+        (oh + (int64_t)threads - 1) / (int64_t)threads);
+}
+
 template <int Bytes>
 double sharpness_samples(const uint8_t* rgb, int width, int height,
-                          std::vector<float>& gray) {
+                          std::vector<float>& gray, unsigned threads) {
     constexpr int S = 512;
     gray.resize((size_t)S * S);
-    box_grey_samples<Bytes>(rgb, width, height, S, S, gray.data());
+    box_grey_samples<Bytes>(rgb, width, height, S, S, gray.data(), threads);
     double mean = 0.0;
     for (float v : gray) mean += v;
     mean /= (double)gray.size();
@@ -84,13 +103,13 @@ double sharpness_score(const uint8_t* rgb, int width, int height) {
 }
 
 double sharpness_score(const uint8_t* rgb, int width, int height,
-                       std::vector<float>& scratch) {
-    return sharpness_samples<1>(rgb, width, height, scratch);
+                       std::vector<float>& scratch, unsigned threads) {
+    return sharpness_samples<1>(rgb, width, height, scratch, threads);
 }
 
 double sharpness_score_rgb48be(const uint8_t* rgb, int width, int height,
-                               std::vector<float>& scratch) {
-    return sharpness_samples<2>(rgb, width, height, scratch);
+                               std::vector<float>& scratch, unsigned threads) {
+    return sharpness_samples<2>(rgb, width, height, scratch, threads);
 }
 
 // ---------------------------------------------------------------------------

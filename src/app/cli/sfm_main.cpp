@@ -68,6 +68,7 @@
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/SfmHelp.h"
 #include "i18n/TimeFormat.h"
+#include "sfm/core/WorkspaceLock.h"
 
 // `spirula-sfm ba`, in sfm_ba.cpp. It prints its own help.
 int cmdBa(int argc, char** argv);
@@ -949,11 +950,16 @@ static int cmdMap(int argc, char** argv) {
         cfg.sensor_map && !priors ? makeExifGpsPriors(cfg, cfg.image_dir, db, cs, opt.verbose)
                                   : nullptr;
     PriorSource* mapped = priors ? static_cast<PriorSource*>(priors.get()) : exif_priors.get();
+    // A camera track answers for that source too, and seeds the models.
+    const std::vector<TrackFile> tracks = loadTracks(cfg);
+    std::unique_ptr<TrackPriors> track_priors =
+        cfg.sensor_map ? makeTrackPriors(tracks, db, mapped, opt.verbose) : nullptr;
+    if (track_priors) mapped = track_priors.get();
     Mapper mapper(db, feats, opt, cs.ids, &rigs, &seqs, mapped);
     std::vector<Reconstruction> models;
     AssembleStats ast;
     if (cfg.resume.empty()) {
-        models = runMapper(mapper, db, feats, cfg, ast);
+        models = runMapper(mapper, db, feats, cfg, ast, cfg.track_seed ? track_priors.get() : nullptr);
     } else {
         // Adopt what a previous run wrote and work on it instead. The models
         // must come from this database (image ids are positions in it); adopt()
@@ -1245,7 +1251,9 @@ static int cmdAuto(int argc, char** argv) {
     using spirula::i18n::format;
     AutoResult result;
     try {
-        if (!req.progress_dir.empty()) sfm::progress::set_dir(req.progress_dir);
+        const resume::WorkspaceLock workspace_lock(req.workspace, resume::inherited_workspace_lock());
+        sfm::RunContext ctx;
+        if (!req.progress_dir.empty()) ctx.set_progress_dir(req.progress_dir);
         spirula::RunReporter memory(req.progress_dir, [](spirula::RunReporter::Device& d) {
             const sfm::DeviceMemoryTally& t = sfm::DeviceMemoryTally::get();
             d.capacity = t.capacity.load();
@@ -1254,9 +1262,14 @@ static int cmdAuto(int argc, char** argv) {
             return d.capacity > 0;
         });
         installEventPrinter(req.cfg);
-        result = run_auto(req.cfg, req.in);
+        result = run_auto(req.cfg, req.in, workspace_lock);
     } catch (const sfm::Cancelled&) {
         throw;
+    } catch (const resume::WorkspaceLockError& e) {
+        L::err_raw(Tag::Run, e.what());
+        spirula::cli::run_finish_command(command, format(D::finish_cmd_failed, {e.what()}),
+                                         g_interrupted);
+        return 1;
     } catch (const std::exception& e) {
         spirula::cli::run_finish_command(command, format(D::finish_cmd_failed, {e.what()}),
                                          g_interrupted);
@@ -1265,7 +1278,7 @@ static int cmdAuto(int argc, char** argv) {
     if (!command.empty() && !g_interrupted.load()) {
         const int code = result.exit_code;
         const std::string message = code == 0 || code == 3 || code == 4
-            ? format(D::finish_cmd_ready, {req.in.workspace})
+            ? format(D::finish_cmd_ready, {req.workspace})
             : format(D::finish_cmd_failed, {(code == 2 ? H::exit_2 : H::exit_1).get()});
         spirula::cli::run_finish_command(command, message, g_interrupted);
     }

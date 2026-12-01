@@ -30,6 +30,8 @@ struct ViewportOverlay {
     // draws the grid itself (draws_world_grid).
     bool grid = false;
     float grid_cell = 1.0f;
+    // The image under the overlay is white (the light theme's GL views).
+    bool light = false;
 };
 
 // An interaction that owns the viewport's LEFT button while it is installed;

@@ -40,6 +40,9 @@ struct ManifestCapture {
     double fps = 0;
     double time_offset = 0;   // seconds added to every frame time
     bool imu = true, gps = true;   // false: that half of the file is ignored
+    // The camera track extraction wrote for these frames; with one, `telemetry`
+    // may be empty (a video that carries none).
+    std::string track;
 };
 
 // What the images under `prefix` record about themselves that may be read:

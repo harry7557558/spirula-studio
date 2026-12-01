@@ -2,7 +2,9 @@
 // whose timing is known.
 
 #include "app/gui/ProgressClock.h"
+#include "i18n/TimeFormat.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -92,6 +94,29 @@ int main() {
         c.finish(20.0);
         expect(c.fraction() == 1.0f && c.remaining(30.0) == 0.0 && close_to(c.elapsed(99.0), 20.0, 1e-9),
                "finished is full, nothing left, and the clock stops");
+    }
+
+    {
+        // Dense matching: 2,761 pairs at 3 s each, after 40 that took 1 s while nothing was
+        // being refined yet. The early change of pace must not be extrapolated over the run.
+        ProgressClock c;
+        c.start(0.0);
+        const int total = 2761;
+        double t = 0.0, worst = 0.0;
+        for (int k = 1; k <= 700; ++k) {
+            t += k <= 40 ? 1.0 : 3.0;
+            c.work(t, (double)k / total);
+            if (k > 45) worst = std::max(worst, c.remaining(t) / ((total - k) * 3.0));
+        }
+        expect(worst < 2.0, "a fast start does not multiply the time left of a steady job");
+    }
+    {
+        using spirula::i18n::format_duration_coarse;
+        expect(format_duration_coarse(176 * 60.0) == "02:56:00", "176 minutes read as hours:minutes:seconds");
+        expect(format_duration_coarse(176 * 3600.0) == "176:00:00", "176 hours keep every hour digit");
+        expect(format_duration_coarse(59.6) == "00:01:00" && format_duration_coarse(3599.4) == "00:59:59",
+               "seconds round to the nearest and carry");
+        expect(format_duration_coarse(-1.0) == "--:--:--", "an unknown time left keeps the same shape");
     }
 
     std::printf(g_failures ? "FAIL %d\n" : "PASS progress clock\n", g_failures);

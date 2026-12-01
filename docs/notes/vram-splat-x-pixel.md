@@ -305,7 +305,7 @@ above, and as large as the intersect phase at tens of millions.
 
 So an opener that knows its size says so: `pool_begin_phase(p, bytes)` grows
 the arena to `bytes` plus what that phase has carved past its reservation
-before (the tile phase's appearance image), while nothing is live. The raster
+before (the tile phase's appearance and skybox images), while nothing is live. The raster
 backward reserves `v_screen`, every densify launcher its lists. The tile
 intersector learns `n_isects` only after its count pass; when that does not
 fit (`phase_reserve`) it reopens the phase reserved and counts again -- one

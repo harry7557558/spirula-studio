@@ -10,6 +10,7 @@
 //
 // Frames are printed as `module+0xRVA`, which addr2line or a matching PDB
 // resolves; names and file:line appear too when the build carries symbols.
+// After a signal, `pc:` is the interrupted instruction itself.
 
 #include <string>
 

@@ -140,8 +140,9 @@ there were 11-13M, and a tenth of the parts):
 
 - **Sealing** is a lock-free union-find over the vertices: 0.1 s for 47M
   tetrahedra.
-- **The merge's thickness probes**, eight per vertex, go 16.7M to a loop over
-  the cameras; all at once they were bicycle's VRAM peak (1.4 GB of 1.9).
+- **The merge's thickness probes**, eight per vertex, go to a loop over the
+  cameras as many as half of the free VRAM holds, 16.7M at least; all at once
+  they were bicycle's VRAM peak (1.4 GB of 1.9).
 - **Ear clipping** keeps a queue of candidate ears and tests one when it comes
   up; scanning the loop for the best ear each time took 42 s on one loop of the
   bicycle TSDF mesh.

@@ -1,5 +1,8 @@
 // ScenePartition.cpp -- see ScenePartition.h and docs/notes/scene-partition.md.
 
+#include "core/AtomicFile.h"
+#include "core/OwnedDirectory.h"
+#include "core/Sha256.h"
 #include "data/FileBytes.h"
 #include "data/ScenePartition.h"
 
@@ -13,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1363,6 +1367,8 @@ struct RegionHull {
     }
 };
 
+constexpr int kHullCells = 64;
+
 }  // namespace
 
 std::vector<std::string> write_region_masks(const ParsedDataset& ds, const double* xyz, int64_t n_pts,
@@ -1374,7 +1380,7 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
     // pixel_ray is a Newton solve under a lens, so rays are exact every
     // kRayStride cells and interpolated between.
     constexpr int kRayStride = 8;
-    const RegionHull hull = region ? RegionHull(*region, 64) : RegionHull();
+    const RegionHull hull = region ? RegionHull(*region, kHullCells) : RegionHull();
     const int64_t n_cam = ds.num_cameras;
     std::vector<std::string> out((size_t)n_cam);
     std::error_code ec;
@@ -1401,6 +1407,26 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
             spacing = nn[nn.size() / 2] / std::cbrt((double)step);
         }
     }
+    // A box around each run of consecutive points. A fused cloud is ordered by voxel, so a run is
+    // a thin column and a camera drops most of them with one test instead of one per point; in
+    // any other order the boxes are large and only cost that test.
+    constexpr int64_t kRun = 64;
+    struct Box { double c[3], h[3]; };
+    std::vector<Box> boxes((size_t)((n_pts + kRun - 1) / kRun));
+#pragma omp parallel for schedule(static)
+    for (int64_t b = 0; b < (int64_t)boxes.size(); b++) {
+        const int64_t first = b * kRun, last = std::min(n_pts, first + kRun);
+        double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+        for (int64_t p = first; p < last; p++)
+            for (int r = 0; r < 3; r++) {
+                lo[r] = std::min(lo[r], xyz[(size_t)p * 3 + r]);
+                hi[r] = std::max(hi[r], xyz[(size_t)p * 3 + r]);
+            }
+        for (int r = 0; r < 3; r++) {
+            boxes[(size_t)b].c[r] = 0.5 * (lo[r] + hi[r]);
+            boxes[(size_t)b].h[r] = 0.5 * (hi[r] - lo[r]);
+        }
+    }
 #pragma omp parallel for schedule(dynamic, 4) reduction(+ : masked, total)
     for (int64_t i = 0; i < n_cam; i++) {
         const FrameView f = frame_view(ds, i);
@@ -1409,7 +1435,32 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
         // Nearest point per cell over its footprint: -1 none, 0 out, 1 in.
         std::vector<float> depth((size_t)gw * gh, 3.0e38f);
         std::vector<int8_t> cell((size_t)gw * gh, -1);
+        const double cone_tan = f.cos_max > 0 ? std::sqrt(1.0 - f.cos_max * f.cos_max) / f.cos_max : 0.0;
         for (int64_t p = 0; p < n_pts; p++) {
+            if (p % kRun == 0 && f.cos_max > 0) {
+                // The cone test below passes only inside the pyramid |x|, |y| <= z tan(half angle)
+                // around the cone. A box wholly outside one of its four planes holds no such point;
+                // the slack covers a pose stored in float, orthonormal to about 1e-7.
+                const Box& box = boxes[(size_t)(p / kRun)];
+                const double c[3] = {box.c[0] - f.t[0], box.c[1] - f.t[1], box.c[2] - f.t[2]};
+                const double slack = 1e-5 * (std::fabs(c[0]) + std::fabs(c[1]) + std::fabs(c[2]) + box.h[0] + box.h[1] + box.h[2]);
+                bool outside = false;
+                for (int side = 0; side < 4 && !outside; side++) {
+                    const double* axis = &f.R[side < 2 ? 0 : 3];
+                    const double sign = side % 2 ? -1.0 : 1.0;
+                    double centre = 0, reach = 0;
+                    for (int r = 0; r < 3; r++) {
+                        const double n = sign * axis[r] - cone_tan * f.R[6 + r];
+                        centre += n * c[r];
+                        reach += std::fabs(n) * box.h[r];
+                    }
+                    outside = centre - reach > slack;
+                }
+                if (outside) {
+                    p += kRun - 1;
+                    continue;
+                }
+            }
             const double* q = &xyz[(size_t)p * 3];
             const double d[3] = {q[0] - f.t[0], q[1] - f.t[1], q[2] - f.t[2]};
             double ray[3];
@@ -1536,6 +1587,175 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
         stbi_write_png(out[(size_t)i].c_str(), gw, gh, 1, keep.data(), gw);
     }
     if (masked_share) *masked_share = total > 0 ? masked / total : 0.0;
+    return out;
+}
+
+namespace {
+
+// Part of every key: raise it when write_region_masks would give other masks for the same inputs.
+constexpr int kRegionMaskRevision = 1;
+constexpr size_t kRegionMaskSets = 8;
+constexpr const char* kRegionMaskManifest = "masks.json";
+
+std::string mask_name(int64_t i) {
+    char name[32];
+    std::snprintf(name, sizeof name, "%06lld.png", (long long)i);
+    return name;
+}
+
+bool hex_name(const std::string& name) {
+    return name.size() == 64 && name.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+// Everything write_region_masks reads, as it reads it: each frame's view rather than the dataset's
+// arrays, and the region's occupancy grid rather than its description, so two spellings of the
+// same input share a key and a region kind that carries its data elsewhere cannot go stale.
+std::string region_mask_key(const ParsedDataset& ds, const double* xyz, int64_t n_pts, const uint8_t* point_inside,
+                            bool flip_existing, const RegionHull& hull, const Sim3& to_region) {
+    Sha256 sha;
+    auto bytes = [&](const void* p, size_t n) { sha.update(static_cast<const uint8_t*>(p), n); };
+    auto number = [&](int64_t v) { bytes(&v, sizeof v); };
+    bytes("spirula region masks", 20);
+    number(kRegionMaskRevision); number(ds.num_cameras); number(n_pts); number(flip_existing);
+    for (int64_t i = 0; i < ds.num_cameras; i++) {
+        const FrameView f = frame_view(ds, i);
+        bytes(f.R, sizeof f.R); bytes(f.t, sizeof f.t);
+        number(f.cam.model); number(f.cam.tier); number(f.cam.width); number(f.cam.height);
+        const double k[4] = {f.cam.fx, f.cam.fy, f.cam.cx, f.cam.cy};
+        bytes(k, sizeof k); bytes(f.cam.dist, sizeof f.cam.dist);
+    }
+    // The cloud can be gigabytes, so its blocks are hashed side by side and the key takes their digests.
+    constexpr int64_t kBlock = 1 << 18;
+    std::vector<std::string> blocks((size_t)((n_pts + kBlock - 1) / kBlock));
+#pragma omp parallel for schedule(dynamic)
+    for (int64_t b = 0; b < (int64_t)blocks.size(); b++) {
+        const int64_t first = b * kBlock, count = std::min(kBlock, n_pts - first);
+        Sha256 block;
+        block.update(reinterpret_cast<const uint8_t*>(xyz + first * 3), (size_t)count * 3 * sizeof(double));
+        block.update(point_inside + first, (size_t)count);
+        blocks[(size_t)b] = block.hex();
+    }
+    for (const std::string& digest : blocks) bytes(digest.data(), digest.size());
+    number(hull.ok());
+    if (hull.ok()) {
+        bytes(hull.lo, sizeof hull.lo); bytes(hull.h, sizeof hull.h); number(hull.n);
+        bytes(hull.occ.data(), hull.occ.size());
+        bytes(&to_region.s, sizeof to_region.s); bytes(to_region.R, sizeof to_region.R); bytes(to_region.t, sizeof to_region.t);
+    }
+    // A mask the loader cannot read is skipped by write_region_masks too; its empty digest says so.
+    std::vector<std::string> masks((size_t)ds.num_cameras);
+#pragma omp parallel for schedule(dynamic, 16)
+    for (int64_t i = 0; i < ds.num_cameras; i++)
+        if (i < (int64_t)ds.mask_filenames.size() && !ds.mask_filenames[(size_t)i].empty())
+            masks[(size_t)i] = "1" + sha256_file(ds.mask_filenames[(size_t)i]);
+    for (const std::string& digest : masks) { number((int64_t)digest.size()); bytes(digest.data(), digest.size()); }
+    return sha.hex();
+}
+
+// Copies a kept set to `dir` if it is the one for `key` and every file has its recorded size.
+bool reuse_region_masks(const fs::path& entry, const std::string& key, int64_t n_cam, const std::string& dir,
+                        std::vector<std::string>& out, double* masked_share) {
+    try {
+        std::error_code ec;
+        const fs::path manifest = entry / kRegionMaskManifest;
+        if (!fs::is_regular_file(manifest, ec)) return false;
+        const JsonValue m = json_parse_file(manifest.string());
+        const JsonValue* revision = m.find("revision"), *name = m.find("key"), *sizes = m.find("bytes"), *share = m.find("masked_share");
+        if (!revision || !name || !sizes || !share || revision->as_double(-1) != kRegionMaskRevision || name->str != key ||
+            !sizes->is_array() || (int64_t)sizes->arr.size() != n_cam) return false;
+        for (int64_t i = 0; i < n_cam; i++) {
+            const auto size = fs::file_size(entry / mask_name(i), ec);
+            if (ec || (double)size != sizes->arr[(size_t)i].as_double(-1)) return false;
+        }
+        fs::create_directories(dir, ec);
+        for (int64_t i = 0; i < n_cam; i++) {
+            const fs::path to = fs::path(dir) / mask_name(i);
+            fs::copy_file(entry / mask_name(i), to, fs::copy_options::overwrite_existing, ec);
+            if (ec) return false;
+            out[(size_t)i] = to.string();
+        }
+        if (masked_share) *masked_share = share->as_double(0);
+        // Its time of last use, which decides what is dropped when the cache is full.
+        fs::last_write_time(manifest, fs::file_time_type::clock::now(), ec);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+// Publishes `files` as the set for `key` by renaming a finished folder into place, then drops
+// the sets used longest ago and any folder an interrupted run left half written.
+void keep_region_masks(const fs::path& cache_root, const std::string& key, const std::vector<std::string>& files,
+                       double masked_share) {
+    fs::path staging;
+    std::error_code ec;
+    try {
+        fs::create_directories(cache_root);
+        // The cache itself may be reached through a link (a ~/.cache on another disk); what is
+        // removed below must then lie directly inside the folder that link leads to.
+        const fs::path root = fs::canonical(cache_root);
+        const fs::path entry = root / key;
+        staging = reserve_file_directory(entry);
+        JsonWriter w;
+        w.object().field("revision", kRegionMaskRevision).field("key", key).field("frames", (long long)files.size());
+        w.field_raw("masked_share", json_number_exact(masked_share)).key("bytes").array();
+        for (size_t i = 0; i < files.size(); i++) {
+            const fs::path to = staging / mask_name((int64_t)i);
+            fs::copy_file(files[i], to);
+            w.value((long long)fs::file_size(to));
+        }
+        w.end().end();
+        const std::string manifest = w.str();
+        if (!write_file_atomic(staging / kRegionMaskManifest, manifest.data(), manifest.size()))
+            throw std::runtime_error("cannot write the region mask manifest");
+        // One that failed its check above, or that another run finished first: either way this one is whole.
+        if (fs::exists(entry, ec)) remove_owned_directory(entry, root, key);
+        fs::rename(staging, entry);
+        staging.clear();
+        struct Kept { fs::file_time_type used; std::string name; };
+        std::vector<Kept> sets;
+        const auto stale = fs::file_time_type::clock::now() - std::chrono::hours(24);
+        for (const auto& item : fs::directory_iterator(root)) {
+            const std::string name = item.path().filename().string();
+            if (item.is_symlink() || !item.is_directory()) continue;
+            if (hex_name(name)) {
+                const auto used = fs::last_write_time(item.path() / kRegionMaskManifest, ec);
+                sets.push_back({ec ? fs::file_time_type::min() : used, name});
+            } else if (name.size() > 73 && hex_name(name.substr(0, 64)) && name.compare(64, 9, ".partial-") == 0 &&
+                       fs::last_write_time(item.path(), ec) < stale && !ec) {
+                remove_owned_directory(item.path(), root, name);
+            }
+        }
+        std::sort(sets.begin(), sets.end(), [](const Kept& a, const Kept& b) { return a.used > b.used; });
+        for (size_t i = kRegionMaskSets; i < sets.size(); i++)
+            if (sets[i].name != key) remove_owned_directory(root / sets[i].name, root, sets[i].name);
+    } catch (const std::exception&) {
+        if (!staging.empty()) fs::remove_all(staging, ec);
+    }
+}
+
+}  // namespace
+
+std::vector<std::string> cached_region_masks(const ParsedDataset& ds, const double* xyz, int64_t n_pts,
+                                             const uint8_t* point_inside, const std::string& dir,
+                                             bool flip_existing, const std::string& cache_root,
+                                             double* masked_share, const Region* region, const Sim3& to_region,
+                                             bool* reused) {
+    if (reused) *reused = false;
+    if (cache_root.empty())
+        return write_region_masks(ds, xyz, n_pts, point_inside, dir, flip_existing, masked_share, region, to_region);
+    const RegionHull hull = region ? RegionHull(*region, kHullCells) : RegionHull();
+    const std::string key = region_mask_key(ds, xyz, n_pts, point_inside, flip_existing, hull, to_region);
+    const fs::path root = fs::path(cache_root);
+    std::vector<std::string> out((size_t)ds.num_cameras);
+    if (reuse_region_masks(root / key, key, ds.num_cameras, dir, out, masked_share)) {
+        if (reused) *reused = true;
+        return out;
+    }
+    double share = 0;
+    out = write_region_masks(ds, xyz, n_pts, point_inside, dir, flip_existing, &share, region, to_region);
+    if (masked_share) *masked_share = share;
+    keep_region_masks(root, key, out, share);
     return out;
 }
 

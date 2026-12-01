@@ -17,13 +17,15 @@ namespace app {
 // on its top row.
 void box_grey(const uint8_t* rgb, int width, int rows, int ow, int oh, float* out);
 
-// 512x512 grey, mean subtracted, variance of the 3x3 Laplacian.
+// 512x512 grey, mean subtracted, variance of the 3x3 Laplacian. `threads`
+// shares the grey reduction's rows out; the score is the same to the last bit
+// on any number of them. One, for a caller that already scores a frame a thread.
 double sharpness_score(const uint8_t* rgb, int width, int height);
 double sharpness_score(const uint8_t* rgb, int width, int height,
-                       std::vector<float>& scratch);
+                       std::vector<float>& scratch, unsigned threads = 1);
 // Big-endian RGB16 samples, scored in the same 0..255 units as RGB8.
 double sharpness_score_rgb48be(const uint8_t* rgb, int width, int height,
-                               std::vector<float>& scratch);
+                               std::vector<float>& scratch, unsigned threads = 1);
 
 // How wide the sharpest of the frame's strong edges are, in its own pixels;
 // the wider of across-x and across-y, since motion smears one. A length, so it

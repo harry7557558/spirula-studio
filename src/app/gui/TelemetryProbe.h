@@ -24,6 +24,7 @@ struct TelemetryInfo {
     // A video's streams, and the carrier they came in ("" when none did).
     bool gyro = false, accel = false, attitude = false, gps = false;
     std::string carrier;
+    int lenses = 0;         // lenses the file states a calibration for
     // A photo folder: files carrying a position, and an attitude, out of
     // those read.
     int with_gps = 0, with_attitude = 0, photos = 0;

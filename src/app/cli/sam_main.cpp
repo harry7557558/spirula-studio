@@ -706,6 +706,11 @@ int cmd_mask(const Options& o) {
     sinks.resolved = [&](const std::string& rel, const app::FrameMask& fm,
                          const app::BorderDetect& d) {
         const std::string name = rel.empty() ? o.frames : rel;
+        // The fitted circle leads, as it once led the list.
+        std::vector<app::MaskShape> all;
+        if (fm.border) all.push_back(*fm.border);
+        all.insert(all.end(), fm.shapes.begin(), fm.shapes.end());
+        const std::string spelled = app::format_mask_shapes(all);
         if (run.stencil.detect_border && !d.found) {
             std::fprintf(stderr, "%s\n",
                          format(cmsg::sam_mask_no_border, {name}).c_str());
@@ -713,13 +718,11 @@ int cmd_mask(const Options& o) {
             char pct[16];
             std::snprintf(pct, sizeof pct, "%.1f", 100.0f * d.kept_fraction);
             std::fprintf(stderr, "%s\n",
-                         format(cmsg::sam_mask_found,
-                                {app::format_mask_shapes(fm.shapes), pct}).c_str());
+                         format(cmsg::sam_mask_found, {spelled, pct}).c_str());
         }
         // Machine-readable, so a script can feed it back through --shape.
         if (o.print_only) {
-            std::printf("%s\t%s\n", name.c_str(),
-                        app::format_mask_shapes(fm.shapes).c_str());
+            std::printf("%s\t%s\n", name.c_str(), spelled.c_str());
             return;
         }
         if (!preview_left.empty() && !fm.empty()) {

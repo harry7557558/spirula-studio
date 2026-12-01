@@ -945,19 +945,18 @@ unsigned FrameRenderer::sky_of(int source) {
     s.sky_for = key;
     // The checkpoint's own colour metadata is ignored: the splats beside it
     // are drawn in the viewer's colour space, and so is the viewer's sky.
-    int deg = 0, file_transfer = 0;
+    int file_transfer = 0;
     bool file_linear = false;
-    std::vector<float3> coeffs;
-    if (!ckpt::load_background_sh(std::filesystem::path(v.file).parent_path(), deg, coeffs,
-                                  file_transfer, file_linear))
+    ckpt::Skybox sky;
+    if (!ckpt::load_skybox(std::filesystem::path(v.file).parent_path(), sky, file_transfer,
+                           file_linear))
         return 0;
     const bool convert = v.linear || v.transfer != (int)colorspace::Transfer::Srgb ||
                          !v.gamut.empty();
     const colorspace::Mat3 m = colorspace::gamut_to_rec709(v.gamut);
     std::vector<uint8_t> rgb;
-    if (!ckpt::render_background_sh_equirectangular(coeffs.data(), deg, kSkyW, kSkyH, rgb,
-                                                    v.transfer, v.linear,
-                                                    convert ? m.data() : nullptr))
+    if (!ckpt::render_skybox_equirectangular(sky, kSkyW, kSkyH, rgb, v.transfer, v.linear,
+                                             convert ? m.data() : nullptr))
         return 0;
     GLuint t = 0;
     glGenTextures(1, &t);

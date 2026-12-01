@@ -8,6 +8,7 @@
 #include "config/TrainConfig.h"
 #include "app/gui/BatchProcess.h"
 #include "app/gui/ColmapRunner.h"
+#include "app/gui/CommandPalette.h"
 #include "app/gui/CommandRunner.h"
 #include "app/gui/CompareView.h"
 #include "app/gui/Fonts.h"
@@ -43,6 +44,8 @@
 #include "app/gui/SourcePreview.h"
 #include "app/gui/StencilRows.h"
 #include "app/gui/TelemetryProbe.h"
+#include "app/gui/Toasts.h"
+#include "app/gui/TrackView.h"
 #include "app/gui/TrainPreset.h"
 #include "app/gui/TrainRunner.h"
 #include "app/gui/ViewportPanel.h"
@@ -257,8 +260,8 @@ private:
     // What quitting would stop, besides training.
     std::vector<const spirula::i18n::Msg*> running_work() const;
     // ---- the header row and the modals behind it (NavHeader.cpp) ----
-    // Back, home, the screen's name, then `links` to where its work goes
-    // next. The caller continues the row with its own controls.
+    // Back, the screen's name, then `links` to where its work goes next.
+    // The caller continues the row with its own controls.
     void draw_screen_header(const spirula::i18n::Msg* title,
                             const std::function<void()>& links = {},
                             bool enabled = true);
@@ -449,8 +452,57 @@ private:
     void begin_batch(bool skip_invalid);
     void pump_batch_fetch();
 
-    // ---- screens ----
+    // ---- the frame around every screen (Shell.cpp) ----
     void draw_menu_bar();
+    // The workspaces down the left edge, and the settings button under them.
+    void draw_rail(float height);
+    // Where a workspace's rail button goes: its screen, or a picker first
+    // when there is nothing for it to show yet.
+    void open_workspace(Screen s);
+    bool workspace_working(Screen s) const;
+    // A run that holds the device cannot be joined by a new dataset run, and a
+    // run being prepared cannot be left.
+    bool workspace_blocked(Screen s) const;
+    // The workspaces in rail order, for the rail, the palette and Cmd+1..6.
+    struct WorkspaceDef {
+        Screen screen;
+        const spirula::i18n::Msg* name;
+        Icon icon;
+    };
+    static const std::vector<WorkspaceDef>& workspaces();
+    // The Settings window (SettingsWindow.cpp): the View, language and GPU
+    // menus' choices, and the interface's look.
+    void draw_settings_window();
+    int _settings_section = 0;
+    bool _settings_shown = false;
+    // What is running and how far it has got, the GPU, and the log switch.
+    void draw_status_bar();
+    float status_bar_height() const;
+
+    // ---- the command palette and keyboard shortcuts (Commands.cpp) ----
+    // The window-wide keys; none of them while a popup or dialog is up.
+    void handle_shortcuts();
+    std::vector<PaletteEntry> palette_entries();
+    void draw_shortcuts_help();
+    void draw_shortcut_table();
+    // The panels back to their first sizes, both shown.
+    void reset_panel_sizes();
+    CommandPalette _palette;
+    bool _shortcuts_open = false;
+    bool _open_settings = false;   // asked for this frame; opened by draw_settings_window
+
+    // ---- notes when work ends, and the Activity list (Activity.cpp) ----
+    // Dataset, mesh and render ends; training's is in frame(), the batch's
+    // in finish_batch(). A batch's own jobs make no notes.
+    void poll_toasts();
+    void draw_activity_popup();
+    bool toasts_quiet() const;
+    Toasts _toasts;
+    bool _toast_dataset_busy = false;
+    uint64_t _toast_mesh_run = 0;
+    double _batch_quiet_until = 0.0;
+
+    // ---- screens ----
     void draw_home();
     void draw_home_banner(float avail, float indent);
     // The recent list under its tabs. `scroll`: in a scrolling child of its
@@ -461,6 +513,17 @@ private:
     void draw_recent_menu(const RecentItem& item, int tab_kind);
     // An entry's own action. By value: every one of them reorders the list.
     void open_recent(RecentItem item);
+    // A workspace with nothing in it: what belongs here, the `ways` to fill
+    // it (the first leads), and the recent items of `kinds`, which open there.
+    struct EmptyWay {
+        const spirula::i18n::Msg* label;
+        Icon icon;
+        std::function<void()> go;
+        bool disabled = false;
+    };
+    void draw_empty_workspace(Icon icon, const spirula::i18n::Msg& title,
+                              const spirula::i18n::Msg& body, const std::vector<EmptyWay>& ways,
+                              std::initializer_list<RecentKind> kinds);
     // A reconstruction while something else holds the device -- unless it is
     // the one running, whose screen it already is.
     bool recent_blocked(const RecentItem& item) const;
@@ -605,6 +668,7 @@ private:
     void draw_tool_locations();
     void draw_license_modal();
     void draw_language_menu();       // the picker, and the CJK font prompt
+    void draw_font_offer(float wrap);   // that prompt, wrapped at `wrap` (0: the window)
     void draw_train();
     void draw_viewer();
     void draw_mesh();
@@ -719,6 +783,7 @@ private:
     void draw_basic_options();
     void draw_train_controls();
     void draw_metrics();
+    void draw_train_hud();
     void draw_status_strip();
     // Right-aligned VRAM readout on the status strip; x0/avail describe the
     // strip's content region (window-local left edge and width).
@@ -768,6 +833,11 @@ private:
     void clear_log();
 
     Screen _screen = Screen::Home;
+    // A new screen fades in; the rail's highlight slides to it (pixels from
+    // the rail's top, -1 before the first frame).
+    Screen _shown_screen = Screen::Home;
+    float _screen_fade = 1.0f;
+    float _rail_mark_y = -1.0f, _rail_mark_h = 0.0f;
     // The way back: the screens that led here, the most recent last.
     std::vector<Screen> _nav_back;
     // What the viewer was opened into; Back steps out of anything deeper.
@@ -997,6 +1067,7 @@ private:
     // Every frame a run chose and what the rule made of it (the Sharpness view).
     PickSheet _picks;
     PickSheetView _picks_view;
+    TrackViews _track_views;   // each video's camera-tracking pass, as it runs
     bool _picks_pictures = false;
     std::string _picks_workspace;    // the output folder _picks was measured for
     float _picks_size = 48.0f;       // a thumbnail's width, unscaled
@@ -1081,7 +1152,7 @@ private:
     SfmOptionFilter _detector_filter, _matcher_filter, _mapper_filter;
     // What each input's IMU / GPS holds, read on its own thread and keyed by
     // path, so re-choosing a file already read costs nothing.
-    TelemetryProbe _telemetry;
+    mutable TelemetryProbe _telemetry;   // a cache: asking queues the read
     // The input the right-hand column previews: a row of _sources, or of
     // _lidar when `_source_sel_scan`. Kept by path, so a row removed or moved
     // above it does not move the selection onto another file.
@@ -1303,6 +1374,8 @@ private:
     // input_pixel_size()'s cache, keyed by input path. A zero pair is a
     // remembered "could not tell", so nothing is probed twice.
     std::map<std::string, std::pair<int, int>> _input_size;
+    // Each probed video's camera; one not here is still being read.
+    std::map<std::string, LensCamera> _input_lens;
 
     // The dataset run's checkpoint and the mask editor's (clicks, so the fast
     // one). Not persisted, like every masking setting: a fresh session never
@@ -1377,6 +1450,7 @@ private:
 
     // Settings (persisted).
     RecentList _recent;
+    std::string _recent_filter;   // the home screen's search over it
     double _recent_probed_at = -1.0;
     // Last frame's phase: a run is recorded, and its --finish-command started,
     // as it ends.
@@ -1405,6 +1479,8 @@ private:
     bool _log_details = false;
     size_t _log_dropped = 0;
     bool _log_follow = true;
+    bool _log_unfollow = false;   // the Follow button turned off: step off the bottom
+    std::string _log_filter;
     // Set from the jump button and the context menu, which are both drawn in
     // windows of their own -- ImGui's scroll calls act on the current window,
     // so neither can move the panel directly.
@@ -1429,6 +1505,7 @@ private:
     float _edit_panel_w = kEditPanelW;
     bool _show_settings = true;
     bool _layout_dirty = false;      // a splitter moved -> persist once idle
+    float _train_footer_h = 0.0f;    // the Train screen's run card, as tall as last frame
     // The New Dataset screen's run/status band, measured last frame: the form
     // above it is sized against this, and how tall it is depends on what the
     // run is saying.

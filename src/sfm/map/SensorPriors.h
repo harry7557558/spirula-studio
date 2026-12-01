@@ -285,7 +285,7 @@ public:
             if (best < 0 || idx < 0) continue;
             const SensorCapture& cap = caps_[(size_t)best];
             cap_[i] = best;
-            t_[i] = idx / cap.fps + 0.5 * cap.readout + cap.time_offset;
+            t_[i] = cap.frameTime(idx);
             const uint32_t cam = i < camera_ids.size() ? camera_ids[i] : 1;
             auto it = groups.find({best, cam});
             if (it == groups.end()) {

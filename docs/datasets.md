@@ -207,9 +207,11 @@ datasets may carry a `feature_masks/` that nothing reads.
 A segment is trained as empty space, and what shows through it is the
 background (`background_mode`: `black`, `color` or `skybox`).
 `preserve_background` decides whether its colour is supervised too, which is
-what trains a skybox on the sky; left unset it is on for `segment_and_ignore`,
-and for `segment` only with a skybox under a transparency draw (where the
-skybox shows nowhere else). It does nothing in `ignore` mode. Ground-truth depth
+what trains a skybox on the sky. Left unset it is on only with a skybox, and
+for `segment` only under a transparency draw too (where the skybox shows
+nowhere else). `black` and `color` cannot learn, so forcing it on there only
+pulls splats into the segment against its empty target; with it off, masked
+eval leaves segments out. It does nothing in `ignore` mode. Ground-truth depth
 and normals are never read on a segment.
 `background_transparency_suppression` (`noise`, `pseudorandom`, `random`) draws
 a background that changes every step behind everything else -- kept and
@@ -221,7 +223,8 @@ more gently. The viewer has no mask: `rgb` shows the draw as flat grey, or
 The decoded mask is a byte of flags per pixel: bit 0 says the colour is
 supervised, bit 1 that the pixel is a segment. So 0 is ignored, 1 kept, 2 a
 segment and 3 a segment whose background trains. In `segment` mode a binary
-mask's 0 decodes as 2.
+mask's 0 decodes as 2. Only kept pixels feed the densification score map, so
+an ignored pixel or a segment scores zero even when its colour trains.
 
 ## Seed points
 
@@ -743,6 +746,54 @@ that file is never overwritten. Masks, depths and normals are not affected:
 they load at their own size whatever the divisor. On 60 MP JPEGs at divisor 8,
 500 steps took 49 s uncached, 10 s on the run that writes the cache, 5 s after.
 
+`max_resolution` on its own, or a divisor that is not a whole number, has no
+such folder, and a file larger than its camera is decoded at full size and
+filtered down on every load. The same setting covers that with a fitted copy:
+the first load of a JPEG or PNG writes the pixels it produced, and every later
+load, in this run or the next, decodes that file instead.
+
+- **When.** The file has at least twice its camera's pixels, and no
+  whole-divisor cache applies. Below that the copy saves little for its size.
+- **Where.** `.spirula-progressive/<image-folder>/<width>x<height>-fit/`
+  beside the image folder, a lossless 8- or 16-bit RGB PNG per image.
+  `-r<quarter turns>` is added for an image loaded turned and `-bg<colour>`
+  for one composited onto a background. Image discovery skips the folder.
+- **Pixels.** The copy holds the image as it loads: turned, alpha composited
+  or dropped, at the camera's size. A run trains on the same bytes without
+  the copy, while writing it and when reading it back.
+- **Disk.** About 2 bytes a pixel for photographs, two thirds of the
+  uncompressed image: 20 MB for a 10 MP camera, 38 GB for 1,900 of them.
+  Writing stops with a warning once the volume would be left with less than
+  the larger of 4 GiB and 5% of its size; loads then decode the originals.
+- **Reuse.** A copy is named after the original's file name, size and
+  modification time, so an edited original gets a new one and the old one
+  stays until the folder is deleted, which is always safe. On a machine
+  whose disk does not persist, keep the folder with the dataset, or the
+  first pass over the images pays for the full decode and the write again.
+- **Not covered.** EXR and TIFF, and a whole divisor used together with a
+  cap: there the `<image_dir>_<d>/` file is filtered to the cap on each load.
+
+Writing a copy costs about one more load, so the first pass over the images is
+slower than without it and each later one faster. On an M3 Pro while other
+jobs used the CPU, one thread, per image:
+
+| File, camera | Pixel ratio | Direct load | Load that writes | Load from the copy |
+|---|---:|---:|---:|---:|
+| 43 MP JPEG, 1600 × 1036 | 26 | 565 ms | 685 ms | 44 ms |
+| 43 MP JPEG, 4096 × 2654 | 4 | 917 ms | 1769 ms | 175 ms |
+| 43 MP JPEG, 5187 × 3361 | 2.5 | 1009 ms | 2295 ms | 376 ms |
+| 1.1 MP JPEG, 648 × 419 | 4 | 19 ms | 36 ms | 9 ms |
+| 1.1 MP JPEG, 899 × 582 | 2.1 | 23 ms | 49 ms | 13 ms |
+
+Whether that changes the step rate depends on whether the run was waiting for
+images (`--log-performance true` reports the share). The same machine, 185
+JPEGs of 43 MP at 0.43 bytes a pixel: at `max_resolution 1600` steps waited
+for data 24-49% of the time and ran at 7-10 a second without copies, 20% and
+10 a second on the run that wrote them, and 0% and 12-20 a second after; at
+`max_resolution 800`, 56-63% and 7 a second before, 0% and 29 a second after.
+With files that decode faster (17 MP at 0.2 bytes a pixel) it waited 0-16%
+and was bound by the GPU, where the copies only save CPU.
+
 A caller with no image decoders leaves `probe_image_size` null and gets the
 reconstruction's resolution unchanged; the WebAssembly viewer does exactly that.
 
@@ -1068,6 +1119,29 @@ Apple Log and Samsung Log require a supplied `.cube`; neither has a built-in
 LUT. Insta360 X6 I-Log can use `insta360-ilog`, selected explicitly rather
 than inferred from BT.709/BT.2020 tags. See docs/notes/log-luts.md.
 
+### Tracking the camera
+
+`--slam` (the GUI: "Track the camera (SLAM)") goes further than spacing by
+motion: it follows the camera through the whole video first and keeps frames
+by **overlap**, one number between 0 and 1 (`--slam-overlap`, 0.8): the share
+of its view each kept frame has in common with the next. A frame is kept once
+the camera has moved `1 - overlap` of the distance to what is near it, or --
+for a lens that does not see the whole sphere -- turned that share of its
+field of view. No
+rate is read; standing still keeps nothing, and a stretch that could not be
+followed falls back to two frames a second.
+
+The pass costs about four times the motion pass and leaves a camera track
+beside the frames (`tracks/<folder>.track`, `--track-file`), which the
+reconstruction starts from: `src/sfm/README.md`, "Camera tracks", and
+`docs/notes/slam-pass.md` for how it works and what it measured. A file's own
+lens calibration and IMU are used where it carries them (Insta360 `.insv`
+and its `.lrv`/`.prx` proxies, DJI `.OSV`, GoPro `.360`, which is followed as
+the sphere it packs); any other video is tracked through a lens the pass works
+out for itself. Where the accelerometer gives no scale, the file's GPS may
+(`docs/notes/slam-pass.md`, "Which cameras"). On the dataset screen the pass
+is drawn as it runs, in the "Camera track" view.
+
 ### Adaptive spacing
 
 `--adaptive` (the GUI: "Adapt the rate to the motion") spaces the kept frames
@@ -1164,6 +1238,15 @@ pooled motion budgets, 360 views, masking and source frame indices remain
 available. No candidate JPEG directory or per-track remux is needed.
 Its software motion pass reads each frame's Y plane and uses the same
 thumbnail reduction as the native path.
+
+Only the frames a sharpness window covers cross the pipe: FFmpeg's `select`
+filter drops the rest before the colour conversion. A fixed rate is arithmetic
+on the frame number. An adaptive plan is a list of windows, too long for a
+command line, so it goes in a filter script file in the temporary folder
+(`-/filter:v`, or `-filter_script:v` before FFmpeg 7.0), removed when the
+decode ends. An FFmpeg that fails before its first picture is started again
+without the script and every frame is read, which the log says: the frames
+kept are the same either way.
 
 Only GUI builds without `SS_BUILD_SAM` retain disk candidates at
 `fps x max(window, range)` (`gui/FrameSelect.h`). That route plans one input

@@ -31,7 +31,9 @@ fails with `LNK1104`. The portable tests need no GPU or model:
 dense_geometry_test  dense_reconstruction_test  dense_panorama_test
 dense_config_test    dense_pair_selection_test  dense_fusion_test
 dense_artifact_test  dense_spill_test           dense_memory_plan_test
-dense_filter_test    dense_visibility_test
+dense_filter_test    dense_visibility_test      dense_disk_array_test
+dense_worker_pool_test                          dense_resume_test
+dense_disk_plan_test
 ```
 
 `dense_camera_test`, `dense_field_compare_test` and `dense_live_preview_test`
@@ -79,10 +81,12 @@ message in `i18n/catalog/Dense.h`, a round trip in
 | `src/dense/Visibility.h/.cpp` | Which surface samples each view sees, by projection with a coarse depth test; the input to automatic pairing. |
 | `src/dense/Fusion.h/.cpp` | Disk-partitioned neighbouring-cell fusion with deterministic boundary ownership. |
 | `src/dense/Filters.h/.cpp` | Two-image admission and its free-space grid, the depth-precision bar, far isolated points, the baseline limit, the written-cloud reprojection summary. |
-| `src/dense/DiskArray.h`, `DiskTable.h`, `ExternalSort.h` | Spill-to-disk arrays, a paged read-only table, stable external merge sort. |
+| `src/dense/DiskArray.h`, `DiskTable.h`, `ExternalSort.h` | Spill-to-disk arrays (block cache and append tail inside the array's own budget), a paged read-only table, stable external merge sort (block I/O; optional sorting threads and k-way merge, which fusion uses). |
+| `src/dense/WorkerPool.h` | The step's CPU threads: queued reference tasks and row-parallel pair work. |
 | `src/dense/DenseConfig.h/.cpp`, `ConfigFields.h` | The one settings struct, presets, the source-workflow setup, and the field table. |
 | `src/dense/Artifact.h`, `Clouds.h` | Freshness probes and input verification; finding, publishing, editing and deleting cloud versions under `dense/`. |
 | `src/dense/MemoryPlan.h/.cpp` | The host memory the run's budgets allow: the peak its memory report plans for. |
+| `src/dense/DiskPlan.h/.cpp` | The disk a run is expected to hold at its worst, from the pair plan; fusion's exact need. |
 | `src/app/DenseProcessing.cpp` | `run_dense`: parsing, view preparation, decoding, pair jobs, RoMa inference, caches, live snapshot, memory reporter, publication. |
 | `src/app/cli/dense_main.cpp` | `spirula dense`. The GUI runs this same command as a child process. |
 | `src/app/gui/DensePanel.cpp` | Dense settings and their tooltips; live-preview polling. |
@@ -164,6 +168,28 @@ by matcher pixel. On completion the reference is processed alone, so a
 published point has already seen every planned neighbour. References run on a
 worker pool sized from CPU count and memory, and they publish in submission
 order, so output is deterministic.
+
+**Threads.** One `WorkerPool` holds `cpu_workers - 1` threads (default: every
+hardware thread). `add_pair` splits a pair into rows, matches them on the
+consumer thread and whichever pool threads are idle, and appends them in row
+order, so tiles do not depend on the thread count. Completed references queue
+on the same pool, so the two never add up to more than `cpu_workers`.
+`reference_workers` and memory bound the references being refined. Each is
+granted `reference_budget` for its arrays plus twice the bytes of its largest
+tile, and references start while their grants fit a quarter of the host
+budget. One whose largest tile cannot fit is granted half its budget again
+and sorts through files, as every reference once did. Results publish in
+submission order, so those that finish behind a slow one wait as files, up to
+four times the workers, rather than holding a worker idle.
+
+**Reading a reference.** A tile is read once into two buffers the reference
+maps for its largest tile, sorted there and removed; the sort is the one the
+external sort gives a run, so the order is the same. A tile larger than the
+grant is sorted through files four runs at a time. In `source` matching the
+sorted tile is written once for the refinement pass that follows the
+selection. Accepted points are in pixel order, so the normals pass reads them
+with one scan and one forward cursor per grid neighbour. Per-pixel working
+arrays (`RefineScratch`) are allocated once per reference.
 
 ---
 
@@ -283,6 +309,40 @@ diameter, which prevents chains. Partitions carry one-cell halos. Each
 boundary pair belongs to the lower cell key, so nothing merges twice or
 duplicates across a boundary.
 
+After the sort, the two heavy steps (compacting each cell, then finding
+candidate pairs between neighbouring cells) run one thread per CPU worker
+over partitions of the sorted cloud. A partition is a quarter of a worker's
+share, `ceil(records / (4 · workers))`, so an expensive partition does not
+leave threads idle, and at most `budget / (8 · sizeof(Cluster))` records,
+which is what bounds it when the cloud is large against the budget. The
+workers divide half the budget (`budget / 2 / workers` each, for tables and
+stream buffers), so more workers means smaller tables each, never more
+memory. A worker's cell-index table holds at least `4 / workers` of a
+partition's records and its cluster table `2 / workers`: exactly that for a
+cloud that is large against the budget, and more where the first term
+decides, so the added workers page no more than workers already did.
+
+A cell looks only upward for its neighbours: the 14 of its 27 keys that are
+not below its own, because the lower cell of a pair owns it. The cell index
+is sorted and a partition walks it in order, so for each of those offsets
+the key only grows, and the offset keeps a cursor on the first cell that is
+not below its last key. The next key is searched from the cursor, by
+doubling steps and then a bisection of the last step: a read or two when the
+neighbour is a few cells on, and at most about twice a bisection of the
+whole index, which is what a partition's first cell or a new row can cost.
+The cursors find the cells a bisection per key finds, in the same order, so
+the candidate files hold the same bytes. On 13.2M garden surfaces a
+bisection per key cost 50 CPU-seconds of fusion's 62, nearly all of it page
+lookups in the cell-index table; the cursors cost 6. A paged table also
+returns the page it was asked for last without searching for it, which is
+most of what the cursors and the cluster reads ask for: 5.
+
+Partition size cannot reach the cloud: a partition of surfaces ends on a
+cell boundary and a cluster never leaves its cell, each partition writes its
+own file and the files are joined in partition order, and candidate pairs
+are unique and sorted before the merge. Gathering the clusters, joining the
+candidate files and the merge itself are serial.
+
 ---
 
 ## Memory model
@@ -298,10 +358,11 @@ During matching, these coexist:
 | Queued predictions awaiting reconstruction | B/4 |
 | Warp plans (rectified only) | B/4 |
 | Pending observation tiles | B/8 |
+| Pair rows awaiting their append | B/32 |
 | Reference workers, together | B/4 |
 | Paged job table | B/32 |
 
-`planned_host_bytes(B, rectified)` is that sum: `1.156·B`, or `1.406·B`
+`planned_host_bytes(B, rectified)` is that sum: `1.188·B`, or `1.438·B`
 rectified. The reporter adds the process size at start, giving the **planned
 host ceiling**. On the device, RoMa preflights `weights + planned scratch`
 against 80% of VRAM and lets its feature cache grow to a limit inside the
@@ -326,6 +387,28 @@ as every other memory forecast (docs/notes/memory-forecast.md).
 `VK_EXT_memory_budget` reports *this process's* heap usage, so "other programs"
 on the device is device size minus our budget, not usage minus ours.
 
+## Disk model
+
+`plan_disk` (`DiskPlan.h`) estimates the worst moment from the pair plan:
+predictions still to cache, tiles of the references open together (the job
+order is walked as the run will walk it, plus the references being refined),
+surfaces, kept references, and fusion's sort. `run_dense` reports it against
+the free space of the cache folder's volume once (`progress("disk", need,
+free)`, which the CLI prints and the GUI shows as a note) and records it in the
+manifest as `planned_disk`. Predictions and kept references are written only
+while the volume has `DiskPlan::required()` to spare, so the restart caches
+never take the run's own room. `Reconstruction::fuse` checks
+`fusion_disk_bytes(surfaces.bin)` before it starts. A reference's tile is
+replaced by its sorted copy, and fusion's sort consumes `surfaces.bin`, so
+neither is ever held twice.
+
+Every write goes through `write_disk_record`, `flush_disk_output` or
+`throw_write_failure` (`ExternalSort.h`), which read `errno` first and name the
+file (`BufferedFileStream::path`), the bytes, the bytes already written and the
+room left. `temp_dir` moves the cache folder to `scratch_root()`; the run lock
+stays in the dataset and guards it. A run that fails after matching started
+keeps its `run-*` folder until the next run sweeps it.
+
 ---
 
 ## Caches and publication
@@ -341,12 +424,27 @@ reused only when it exists; a forward field is never inverted. The cache only
 resumes an interrupted run: a successful one deletes all of `.work/cache`
 unless `keep_cache`.
 
+Refined references are kept too, in `.work/cache/<views>/refined-v1-<identity>/`:
+`reference-N.bin`, `tracks-N.bin`, then `done-N.bin` with their sizes and the
+reference's counters, each renamed into place, and `pairs.log` with every
+finished pair's counters. A restarted run publishes a kept reference in its
+usual turn and skips a pair whose two references are kept (`pair_restored`):
+no decode, no prediction, no rows. A pair with one kept reference only builds
+the other's rows. `<identity>` (`refinement_identity`) digests the settings
+less budgets, threads, device and the fusion and export settings, the inputs'
+content stamp, the sorted job list and the filter plan, so a change to any of
+them starts over and `cleanup_stale_refinements` removes the old folder.
+Observation tiles are not kept: they are appended to while their reference is
+open, so an interrupted one is rebuilt from its pairs. Bump the `v1` in the
+folder name when `RefinedSurface`, `TrackObservation` or the two headers change.
+
 The final PLY moves to `dense/<date>_<preset>.ply` after its `.json` manifest.
 There is no current-version record: `clouds()` lists every plausible PLY under
 `dense/` (dot folders skipped) newest first, and the first is the default.
 Output contents and recorded byte counts never gate a cloud. A writer lock
 serializes runs. At startup, under that lock, `cleanup_abandoned_runs` deletes
-`run-*` work folders left by cancelled (force-killed) or crashed runs. Cleanup only touches validated, application-owned
+`run-*` work folders left by cancelled (force-killed) or crashed runs; the
+`refined-*` folder beside them stays until the run succeeds or its settings change. Cleanup only touches validated, application-owned
 directories. Before publishing, every input is re-hashed. An edit that kept
 sizes and timestamps still fails the run.
 
@@ -367,10 +465,13 @@ file holds the final cloud.
 | `dense_config_test` | Defaults, presets, source-workflow setup, validation. |
 | `dense_pair_selection_test` | Ranking, bounded degree, sequences, explicit/exhaustive modes, cancellation. |
 | `dense_visibility_test` | Occlusion, samples without points, ten times the views not ten times the pairs, wide views needing fewer pairs than narrow ones. |
-| `dense_fusion_test` | Cell and partition boundaries, normals, depth layers, chain bounds, parallel/spilled equality. |
+| `dense_fusion_test` | Cell and partition boundaries, normals, depth layers, chain bounds; the same records byte for byte at small, spilling and roomy budgets with 1, 2, 4 and all threads; threads that follow the worker count when the budget would hold the cloud in one partition; the candidate pairs of scattered cells against a count of every pair, with partitions that start inside rows. |
 | `dense_artifact_test` | Locking, cleanup, named publication, newest default, older layouts, implausible and scratch PLYs, seed resolution. |
-| `dense_spill_test` | Spill arrays, external merge, sampler equivalence. |
+| `dense_resume_test` | Interrupted, damaged and fully kept runs publish the uninterrupted run's PLY and counters byte for byte, at one thread and at eight; so does a run at the default budget and at 1 MiB with 1, 4 and all threads. |
+| `dense_spill_test` | Spill arrays, external merge (the bytes of `std::stable_sort` at any budget, thread count and fan-in), sampler equivalence. |
+| `dense_disk_array_test` | Spill arrays against an in-memory model at budgets from one record up, and readers on several threads. |
 | `dense_memory_plan_test` | The host plan adds the matching budgets. The report and the risk rule are `resource_forecast_test`'s. |
+| `dense_disk_plan_test` | The disk plan against the capture it was calibrated on, the per-dataset scratch folder, a sort that consumes its source, and the text of a failed write. |
 | `dense_filter_test` | Each point filter on inputs whose answer is known, then end to end through `Reconstruction`; each test names the wrong implementation it catches. |
 
 ---

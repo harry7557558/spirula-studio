@@ -146,6 +146,22 @@ struct Result {
     std::vector<float> out, v_raw, v_T, v_bg, v_params;
 };
 
+// Per pixel: whether the draw replaced the base.
+std::vector<uint8_t> drawn_pixels(const Case& c, const Inputs& in) {
+    std::vector<uint8_t> drawn(PIX, 0);
+    for (int64_t b = 0; b < B; b++)
+        for (int64_t y = 0; y < H; y++)
+            for (int64_t x = 0; x < W; x++) {
+                const float u = ((float)x + 0.5f) * MW / W - 0.5f;
+                const float v = ((float)y + 0.5f) * MH / H - 0.5f;
+                const int mx = std::max(0, std::min(MW - 1, (int)std::floor(u + 0.5f)));
+                const int my = std::max(0, std::min(MH - 1, (int)std::floor(v + 0.5f)));
+                const bool seg = c.masked && (in.mask_host[(b * MH + my) * MW + mx] & 2);
+                drawn[(b * H + y) * W + x] = c.noise && !seg;
+            }
+    return drawn;
+}
+
 Result run_fused(const Case& c, const Inputs& in) {
     AppearanceChainParams p = params_for(c, in);
     const int np = c.ppisp != AppearancePpisp::Off
@@ -155,15 +171,22 @@ Result run_fused(const Case& c, const Inputs& in) {
                              ttv(out, {B, H, W, 3}), ttv_null());
     float* v = upload(read(in.v_out, PIX * 3));
     float* v_T = upload(read(in.T, PIX));  // added into, so start non-zero
-    float* v_bg = zeros(PIX * 3);
     float* v_params = zeros(std::max<int64_t>(N_CAM * np, 1));
-    p.v_bg_image = v_bg;
     p.v_ppisp_params = v_params;
     appearance_chain_backward(p, ttv(in.raw, {B, H, W, 3}), t1(in.T), t3(v), t1(v_T));
     backend::device_synchronize();
-    Result r{read(out, PIX * 3), read(v, PIX * 3), read(v_T, PIX),
-             read(v_bg, PIX * 3), read(v_params, N_CAM * np)};
-    for (float* d : {out, v, v_T, v_bg, v_params}) backend::device_free(d);
+    Result r{read(out, PIX * 3), read(v, PIX * 3), read(v_T, PIX), {},
+             read(v_params, N_CAM * np)};
+    // What a skybox backward rebuilds its image gradient from
+    // (kernels/background/SkyboxImageGrad.h).
+    r.v_bg.assign(PIX * 3, 0.0f);
+    if (c.bg == AppearanceBg::Image) {
+        const std::vector<float> T = read(in.T, PIX);
+        const std::vector<uint8_t> drawn = drawn_pixels(c, in);
+        for (int64_t i = 0; i < PIX; i++)
+            for (int k = 0; k < 3 && !drawn[i]; k++) r.v_bg[3 * i + k] = T[i] * r.v_raw[3 * i + k];
+    }
+    for (float* d : {out, v, v_T, v_params}) backend::device_free(d);
     return r;
 }
 
@@ -182,17 +205,7 @@ Result run_stages(const Case& c, const Inputs& in) {
     const bool has_bg = c.noise || c.bg != AppearanceBg::None;
     const float3 base_color = c.bg == AppearanceBg::Color
         ? make_float3(0.2f, 0.65f, 0.9f) : make_float3(0.0f, 0.0f, 0.0f);
-    std::vector<uint8_t> drawn(PIX, 0);
-    for (int64_t b = 0; b < B; b++)
-        for (int64_t y = 0; y < H; y++)
-            for (int64_t x = 0; x < W; x++) {
-                const float u = ((float)x + 0.5f) * MW / W - 0.5f;
-                const float v = ((float)y + 0.5f) * MH / H - 0.5f;
-                const int mx = std::max(0, std::min(MW - 1, (int)std::floor(u + 0.5f)));
-                const int my = std::max(0, std::min(MH - 1, (int)std::floor(v + 0.5f)));
-                const bool seg = c.masked && (in.mask_host[(b * MH + my) * MW + mx] & 2);
-                drawn[(b * H + y) * W + x] = c.noise && !seg;
-            }
+    const std::vector<uint8_t> drawn = drawn_pixels(c, in);
     auto pick = [&](const std::vector<float>& base, const std::vector<float>& draw,
                     int ch) {
         std::vector<float> out = base;

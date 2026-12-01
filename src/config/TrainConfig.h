@@ -195,6 +195,8 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(TrainVec3f, background_color, train_v3f(0.0f, 0.0f, 0.0f), "splats", "basic", "") \
     X(std::string, background_transparency_suppression, "none", "splats", "basic", "none|noise|pseudorandom|random") \
     X(int, background_sh_degree, 4, "splats", "advanced", "")                \
+    X(std::string, background_skybox_format, "sv_1", "splats", "advanced", "sh|sv|sv_1") \
+    X(int, background_sv_cells, 256, "splats", "advanced", "")               \
     X(int, background_export_height, 512, "splats", "basic", "")          \
     X(int, background_noise_warmup, 2000, "splats", "expert", "")            \
     X(float, background_noise_pre_warmup, 0.25f, "splats", "expert", "")     \
@@ -415,6 +417,9 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, features_sb_lr, 0.0025f, "rates", "basic", "")                  \
     X(float, background_dc_lr, 0.0025f, "rates", "advanced", "")             \
     X(float, background_sh_lr, 0.0005f, "rates", "advanced", "")             \
+    X(float, background_sv_color_lr, 0.001f, "rates", "expert", "")          \
+    X(float, background_sv_site_lr, 0.002f, "rates", "expert", "")           \
+    X(float, background_sv_sharpness_lr, 0.006f, "rates", "expert", "")      \
     X(std::optional<int>, max_steps, std::nullopt, "rates", "advanced", "")  \
     X(bool, use_scale_agnostic_mean, true, "rates", "expert", "")            \
     X(bool, use_per_splat_bias_correction, true, "rates", "expert", "")      \
@@ -490,7 +495,6 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
         return true;
     }
     if (name == "in-the-wild") {
-        c.center_method = "focus";
         c.outlier_threshold = 10.0f;
         c.load_depths = true;
         c.load_normals = true;
@@ -509,7 +513,6 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
     if (name == "centered-object") {
         c.cap_max = 200000;
         c.apply_loss_for_mask = true;
-        c.center_method = "focus";
         c.background_mode = "skybox";
         c.depth_distortion_reg = 0.01f;
         // c.rgb_distortion_reg = 0.01f;
@@ -727,14 +730,14 @@ inline bool train_mask_is_segment_and_ignore(const TrainConfig& c) {
 }
 
 // Whether segmented pixels keep their RGB loss, so the background trains there.
-// A skybox under a transparency draw shows only on segments: without this it
-// would never train, so `segment` defaults on for it.
+// Unset, on only for a skybox: a fixed colour can't learn, so splats would fill
+// in. `segment` also needs a draw, under which the skybox shows nowhere else.
 inline bool train_mask_preserves_background(const TrainConfig& c) {
+    const bool skybox = c.background_mode == "skybox";
     switch (resolve_train_mask_mode(c)) {
     case ResolvedMaskMode::Segment:
-        return c.preserve_background.value_or(c.background_mode == "skybox" &&
-                                              c.background_transparency_suppression != "none");
-    case ResolvedMaskMode::SegmentAndIgnore: return c.preserve_background.value_or(true);
+    case ResolvedMaskMode::SegmentAndIgnore:
+        return c.preserve_background.value_or(skybox);
     default: return false;
     }
 }

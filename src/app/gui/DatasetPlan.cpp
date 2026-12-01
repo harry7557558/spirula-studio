@@ -502,6 +502,8 @@ bool apply_legacy_frames(const std::vector<std::string>& a, const PrepJob& now,
         if (flag == "--fps") j.video_fps = to_float(v);
         else if (flag == "--adaptive") j.adaptive_fps = v == "1";
         else if (flag == "--range") j.adaptive_range = to_float(v);
+        else if (flag == "--track") j.track_camera = v == "1";
+        else if (flag == "--overlap") j.track_overlap = to_float(v);
         else if (flag == "--sharp") j.sharp_window = (int)to_float(v);
         else if (flag == "--sync") j.sync_tracks = v == "1";
         else if (flag == "--max-frames")
@@ -773,8 +775,14 @@ StepFields frames_fields(const PrepJob& job) {
     add(f, "auto_rotate", "", onoff(job.auto_rotate));
     if (rate) {
         add(f, "sharp_window", "", num(job.sharp_window));
-        add(f, "adaptive_fps", "", onoff(job.adaptive_fps));
-        if (job.adaptive_fps) add(f, "adaptive_range", "", num(job.adaptive_range));
+        // Listed only when on, so a record from before tracking compares equal.
+        if (job.track_camera) {
+            add(f, "track_camera", "", "on");
+            add(f, "track_overlap", "", num(job.track_overlap));
+        } else {
+            add(f, "adaptive_fps", "", onoff(job.adaptive_fps));
+            if (job.adaptive_fps) add(f, "adaptive_range", "", num(job.adaptive_range));
+        }
     }
     rule();
     if (multi) add(f, "sync_tracks", "", onoff(job.sync_tracks));
@@ -989,7 +997,7 @@ StepFields dense_fields(const DenseJob& job) {
     const auto object = json_parse(spirula::dense::config_json(job.config));
     for (const auto& [key, value] : object.obj) {
         if (key == "image_colors" || key == "preset" || key == "device" || key == "memory_budget_bytes" || key == "image_cache_bytes" ||
-            key == "cpu_workers" || key == "resume" || key == "rebuild" || key == "keep_cache") continue;
+            key == "cpu_workers" || key == "resume" || key == "rebuild" || key == "keep_cache" || key == "temp_dir") continue;
         // A record from before reference spacing existed means 0, so such a cloud stays fresh.
         if (key == "reference_coverage" && value.num == 0) continue;
         JsonWriter writer; json_write(writer, value);

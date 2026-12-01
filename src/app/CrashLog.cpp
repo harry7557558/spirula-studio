@@ -237,26 +237,51 @@ void put_modules() {
 
 #else
 
-void put_stack_here() {
+// The instruction a signal interrupted, from its handler's third argument.
+const void* fault_pc(void* context) {
+    const ucontext_t* uc = static_cast<const ucontext_t*>(context);
+    if (!uc) return nullptr;
+#if defined(__APPLE__) && defined(__aarch64__)
+    return (const void*)(uintptr_t)__darwin_arm_thread_state64_get_pc(uc->uc_mcontext->__ss);
+#elif defined(__APPLE__) && defined(__x86_64__)
+    return (const void*)(uintptr_t)uc->uc_mcontext->__ss.__rip;
+#elif defined(__linux__) && defined(__x86_64__) && defined(REG_RIP)
+    return (const void*)(uintptr_t)uc->uc_mcontext.gregs[REG_RIP];
+#elif defined(__linux__) && defined(__aarch64__)
+    return (const void*)(uintptr_t)uc->uc_mcontext.pc;
+#else
+    return nullptr;
+#endif
+}
+
+// `module+0xOFF  name`. A return address is the instruction after its call:
+// the next function when that call never returns. So it is named by the byte
+// before it, and only an interrupted instruction (`exact`) by itself.
+void put_frame(const void* at, bool exact) {
+    const uintptr_t named = (uintptr_t)at - (exact || !at ? 0 : 1);
+    Dl_info info;
+    if (dladdr((const void*)named, &info) && info.dli_fname && info.dli_fbase) {
+        put(basename_of(info.dli_fname));
+        put_ch('+');
+        put_hex((unsigned long long)((const char*)at - (const char*)info.dli_fbase));
+        if (info.dli_sname) {
+            put("  ");
+            put(info.dli_sname);
+        }
+    } else {
+        put_hex((unsigned long long)(uintptr_t)at);
+    }
+}
+
+// `fault` is the interrupted instruction, which some unwinders list as a frame.
+void put_stack_here(const void* fault = nullptr) {
     void* frames[kMaxFrames];
     const int n = backtrace(frames, kMaxFrames);
     for (int i = 0; i < n; i++) {
         put("  #");
         put_dec(i);
         put_ch(' ');
-        Dl_info info;
-        if (dladdr(frames[i], &info) && info.dli_fname && info.dli_fbase) {
-            put(basename_of(info.dli_fname));
-            put_ch('+');
-            put_hex((unsigned long long)((const char*)frames[i] -
-                                         (const char*)info.dli_fbase));
-            if (info.dli_sname) {
-                put("  ");
-                put(info.dli_sname);
-            }
-        } else {
-            put_hex((unsigned long long)(uintptr_t)frames[i]);
-        }
+        put_frame(frames[i], frames[i] == fault);
         put_ch('\n');
     }
 }
@@ -477,8 +502,9 @@ const char* signal_name(int sig) {
     }
 }
 
-void on_signal(int sig, siginfo_t* info, void*) {
+void on_signal(int sig, siginfo_t* info, void* context) {
     if (claim()) {
+        const void* pc = fault_pc(context);
         begin_report();
         put("cause:   ");
         put(signal_name(sig));
@@ -486,8 +512,13 @@ void on_signal(int sig, siginfo_t* info, void*) {
             put(" at ");
             put_hex((unsigned long long)(uintptr_t)info->si_addr);
         }
+        // Its own line: macOS lists the caller's return address in its place.
+        if (pc) {
+            put("\npc:      ");
+            put_frame(pc, true);
+        }
         put("\nstack:\n");
-        put_stack_here();
+        put_stack_here(pc);
         end_report();
     }
     // Back to the default disposition so the shell still sees a crash and a

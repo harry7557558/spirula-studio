@@ -769,7 +769,7 @@ struct MsZeroMaskedParams {
     uint* mask;
     int B, C, H, W;
     int mH, mW;
-    int ignore_only;  // zero only class 0, leaving a segment its alpha grad
+    uint keep;  // PoolMaskClasses: the classes left untouched
     int _pad0;
 };
 
@@ -786,7 +786,7 @@ void ms_zero_masked_grad(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         ? u8_load(p.mask, (uint)i)
         : _ms_nearest_u8(p.mask, int(bid), int(xid), int(yid),
                          p.W, p.H, p.mW, p.mH);
-    if (p.ignore_only != 0 ? m != 0u : (m & 1u) != 0u) return;
+    if (m < 32u && ((p.keep >> m) & 1u) != 0u) return;
     for (int c = 0; c < p.C; c++)
         p.grad[i * p.C + c] = 0.0f;
 }

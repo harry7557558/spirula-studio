@@ -281,12 +281,17 @@ enum class SaveClass : uint8_t {
   X(EngBgSkyShCoeffs               , "eng.bg_sky.sh_coeffs",              Appearance, Always) \
   X(EngBgSkyG1                     , "eng.bg_sky.g1",                     Appearance, Resume) \
   X(EngBgSkyG2                     , "eng.bg_sky.g2",                     Appearance, Resume) \
-  X(EngBgSkyImage                  , "eng.bg_sky.image",                  Appearance, Never) \
+  X(EngBgSkyImage                  , "eng.bg_sky.image",                  Image    , Never) \
+  X(EngBgSkyImageBwd               , "eng.bg_sky.image_bwd",              Image    , Never) \
   X(EngBgSkyRgbPost                , "eng.bg_sky.rgb_post",               Appearance, Never) \
-  X(EngBgSkyVTsScratch             , "eng.bg_sky.v_Ts_scratch",           Appearance, Never) \
   X(EngBgExponentByCam             , "eng.bg.exponent_by_cam",            Appearance, Never) \
-  X(EngBgSkyVBg                    , "eng.bg_sky.v_bg",                   Appearance, Never) \
   X(EngBgSkyVSh                    , "eng.bg_sky.v_sh",                   Appearance, Never) \
+  /* ---- background spherical Voronoi ---- */ \
+  X(EngBgSkySvParams               , "eng.bg_sky.sv_params",              Appearance, Always) \
+  X(EngBgSkySvG1                   , "eng.bg_sky.sv_g1",                  Appearance, Resume) \
+  X(EngBgSkySvG2                   , "eng.bg_sky.sv_g2",                  Appearance, Resume) \
+  X(EngBgSkySvLse                  , "eng.bg_sky.sv_lse",                 Image    , Never) \
+  X(EngBgSkyVSv                    , "eng.bg_sky.v_sv",                   Appearance, Never) \
   /* ---- PPISP ---- */ \
   X(EngPpispParams                 , "eng.ppisp.params",                  Appearance, Always) \
   X(EngPpispGrads                  , "eng.ppisp.grads",                   Appearance, Never) \
@@ -310,7 +315,6 @@ enum class SaveClass : uint8_t {
   X(EngAppearancePost              , "eng.appearance.post",               Image    , Never) \
   X(EngAppearanceLinear            , "eng.appearance.linear",             Image    , Never) \
   X(EngAppearanceRaw16             , "eng.appearance.raw16",              Image    , Never) \
-  X(ColorSpaceBgSrgb               , "color_space.bg_srgb",               Image    , Never) \
   /* ---- ground-truth staging ---- */ \
   X(GtRgb                          , "gt.rgb",                            Image    , Never) \
   X(GtDepth                        , "gt.depth",                          Image    , Never) \
@@ -492,7 +496,7 @@ constexpr const char* to_string(SaveClass s) {
 // a row is a lifetime claim -- docs/notes/vram-splat-x-pixel.md says how to test it.
 enum class PoolPhase : uint8_t {
     None = 0,   // owns its allocation -- every slot not listed below
-    TileIsect,  // scratch that dies inside do_intersect_tile_generic
+    TileIsect,  // the intersector's scratch, then forward images dead at the loss
     Loss,       // the loss pyramid and its scratch, dead once the loss returns
     ImageBwd,   // what the image stages' backward rebuilds after the loss
     RasterBwd,  // raster backward -> projection backward / fused optim step
@@ -533,6 +537,11 @@ enum class PoolPhase : uint8_t {
   X(SsimBlurGrad       , Loss) \
   X(ScielabMaskWeight  , Loss) \
   X(FlipMaskWeight     , Loss) \
+  /* The skybox image is read by the forward's appearance chain, then \
+     rendered again for the backward (engine/EngineBackground.cpp). */ \
+  X(EngBgSkyImage      , TileIsect) \
+  X(EngBgSkyImageBwd   , ImageBwd) \
+  X(EngBgSkySvLse      , ImageBwd) \
   /* Each relocate / add / score-clip launcher opens its own instance: the \
      draw's sort and the relocation lists never leave the call. */ \
   X(DensifyScoreGather             , Densify) \

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/Pano360.h"
+#include "app/gui/DatasetPrep.h"
 #include "data/ImageColors.h"
 
 #include <atomic>
@@ -23,6 +24,7 @@ struct SourceProbeInfo {
     bool pano360_unsupported = false;
     bool unstitched = false;   // app::kandao_unstitched
     std::string lut;   // app::detect_log_lut
+    LensCamera lens;   // of a file that may hold two lenses
     spirula::ImageColor color;
 };
 

@@ -8,6 +8,7 @@
 #include "core/Env.h"
 #include "core/HardwareThreads.h"
 #include "core/SphericalBeta.h"
+#include "core/SphericalVoronoi.h"
 #include "core/Tensor.h"
 #include "data/SceneTransform.h"
 #include "app/EvalMetrics.h"
@@ -920,6 +921,9 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     if (c.background_mode == "skybox") {
         cfg.background.lr_dc = scheduled_lr(step, max_steps_lr, c.background_dc_lr);
         cfg.background.lr_sh = scheduled_lr(step, max_steps_lr, c.background_sh_lr);
+        cfg.background.lr_sv_color = c.background_sv_color_lr;
+        cfg.background.lr_sv_site = c.background_sv_site_lr;
+        cfg.background.lr_sv_sharpness = c.background_sv_sharpness_lr;
     }
     cfg.background.seed = (uint32_t)(step & 0x7FFFFFFF);
 
@@ -1063,6 +1067,9 @@ std::string train_config_error(const TrainConfig& c) {
     if (c.background_export_height < 1 || c.background_export_height > 8192)
         return lfmt(lmsg::err_bad_flag_value,
                     {"--background-export-height", std::to_string(c.background_export_height)});
+    if (c.background_sv_cells < 1 || c.background_sv_cells > kSvMaxCells)
+        return lfmt(lmsg::err_bad_flag_value,
+                    {"--background-sv-cells", std::to_string(c.background_sv_cells)});
     if (c.quantization_level != 0 && c.quantization_level != 1)
         return lmsg::bad_quantization_level.get();
     if (c.sb_lobes < 0 || c.sb_lobes > ColorBasis::kMaxSbLobes)
@@ -1243,6 +1250,7 @@ void TrainerSession::set_mask_classes(DataManagerConfig& dm) const {
 
 void TrainerSession::set_downscale_cache(DataManagerConfig& dm) const {
     dm.cache_progressive_images = cfg.cache_downscaled_images && cfg.progressive_resolution;
+    dm.cache_fitted_images = cfg.cache_downscaled_images;
     dm.image_dir = (fs::path(cfg.data) / cfg.image_dir).lexically_normal().string();
     const float d = cfg.train_resolution_divisor;
     if (!cfg.cache_downscaled_images || !(d >= 2.0f) || d != std::floor(d)) return;
@@ -1691,13 +1699,14 @@ void TrainerSession::setup_engine_steps() {
         Sim3 to_region;
         to_region.s = 1.0 / rs;
         for (int r = 0; r < 3; r++) to_region.t[r] = ds.center[(size_t)r];
-        ds.mask_filenames = write_region_masks(ds, xyz.data(), (int64_t)inside.size(), inside.data(),
-                                               (out_dir / "roi_masks").string(), cfg.flip_mask, &share,
-                                               roi.get(), to_region);
+        bool reused = false;
+        ds.mask_filenames = cached_region_masks(ds, xyz.data(), (int64_t)inside.size(), inside.data(),
+                                                (out_dir / "roi_masks").string(), cfg.flip_mask, roi_mask_cache,
+                                                &share, roi.get(), to_region, &reused);
         has_mask = true;
         char pct[16];
         std::snprintf(pct, sizeof pct, "%.0f", 100.0 * share);
-        log(lfmt(lmsg::region_masks, {(long long)ds.num_cameras, pct}));
+        log(lfmt(reused ? lmsg::region_masks_reused : lmsg::region_masks, {(long long)ds.num_cameras, pct}));
     }
 
     // Background blending.
@@ -1705,6 +1714,10 @@ void TrainerSession::setup_engine_steps() {
         engine_init_background_color(cfg.background_color.data(),
                                      (int)color.splat_transfer,
                                      color.splat_linear);
+    else if (cfg.background_mode == "skybox" && sv_version_of(cfg.background_skybox_format) >= 0)
+        engine_init_background_sv(cfg.background_sv_cells,
+                                  sv_version_of(cfg.background_skybox_format),
+                                  (int)color.splat_transfer, color.splat_linear);
     else if (cfg.background_mode == "skybox")
         engine_init_background_sh(cfg.background_sh_degree,
                                   (int)color.splat_transfer,
@@ -1997,10 +2010,15 @@ void TrainerSession::restore_checkpoint() {
     ckpt::ResolvedCheckpoint r = ckpt::resolve_checkpoint(cfg.resume);
     start_step = restore_checkpoint_from(
         r.tar_path, out_dir / ".resume_adapt", /*quiet=*/false, /*lock_engine=*/false);
-    int bg_deg = 0;
+    int bg_deg = 0, bg_cells = 0, bg_version = 0;
     if (engine_has_background_sh(&bg_deg)) {
         cfg.background_mode = "skybox";
+        cfg.background_skybox_format = "sh";
         cfg.background_sh_degree = bg_deg;
+    } else if (engine_has_background_sv(&bg_cells, &bg_version)) {
+        cfg.background_mode = "skybox";
+        cfg.background_skybox_format = sv_format_name(bg_version);
+        cfg.background_sv_cells = bg_cells;
     }
     log(lfmt(lmsg::resumed_from, {r.tar_path.string(), (long long)start_step}));
 }
@@ -2630,9 +2648,6 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
                     best_val_ssim = val_tracker.best_ssim;
                     best_val_step = val_tracker.best_step;
                 }
-                if (std::isfinite(val_m.psnr)) losses["val_psnr"] = val_m.psnr;
-                losses["val_ssim"] = val_m.ssim;
-
                 char vp[32], vs[32], bp[32];
                 std::snprintf(vp, sizeof vp, "%.2f", val_m.psnr);
                 std::snprintf(vs, sizeof vs, "%.4f", val_m.ssim);
@@ -2723,12 +2738,16 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
     }
     engine_profile_capture_vram();
 
-    if ((early_stopped.load() || !stop_requested.load()) &&
+    // Only a final model that was scored, and scored below the best: best moves
+    // only on a min_delta gain. Negated so a NaN final score restores.
+    int save_step = step;
+    if ((early_stopped.load() || !stop_requested.load()) && last_val_step == step &&
         cfg.early_stop_restore_best && has_best_ckpt &&
         val_tracker.has_best && val_tracker.best_step < step &&
+        !(val_tracker.last_psnr >= val_tracker.best_psnr) &&
         fs::is_regular_file(best_dir / "best.tar")) {
-        restore_checkpoint_from(best_dir / "best.tar", out_dir / ".best_adapt",
-                                /*quiet=*/true, /*lock_engine=*/true);
+        save_step = restore_checkpoint_from(best_dir / "best.tar", out_dir / ".best_adapt",
+                                            /*quiet=*/true, /*lock_engine=*/true);
         _live_splats = engine_get_cur_num_splats();
         char bp[32];
         std::snprintf(bp, sizeof bp, "%.2f", val_tracker.best_psnr);
@@ -2737,7 +2756,7 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
 
     if (cfg.steps_per_save != 0 && save_on_stop.load()) {
         // A run stopped short is one to continue later, so its save must be resumable.
-        save_checkpoint(step, cfg.save_full_checkpoint || step < cfg.num_iterations);
+        save_checkpoint(save_step, cfg.save_full_checkpoint || step < cfg.num_iterations);
         _final_saved = true;
         log(lfmt(lmsg::checkpoint_saved, {fs::absolute(out_dir).string()}));
     }

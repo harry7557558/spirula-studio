@@ -144,7 +144,7 @@ void MeshMonitor::draw(const std::string& source, const std::string& dir, const 
         _poll_at = 0;
     }
     if (source.empty() && dir.empty()) {
-        ui::CenteredText(msg::mesh_no_model);
+        ui::EmptyState(Icon::Mesh, msg::mesh_no_model, &msg::mesh_drop_hint);
         return;
     }
     if (ImGui::GetTime() >= _budget_at) {

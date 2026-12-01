@@ -248,6 +248,9 @@ public:
     void save_view(int slot);
     void go_to_view(int slot);
     static const char* camera_model_label(int model);
+    // A viewport with saved views was under the pointer last frame: Ctrl+1..5
+    // save a view there, rather than change workspace.
+    static bool view_keys_live();
     // The pose in the saved-views frame (set = false without one), and the
     // saved view it sits on, -1 when none.
     ViewBookmark current_pose() const;
@@ -280,6 +283,9 @@ private:
     NavCamera _glide_from, _glide_to, _glide_last;
 
     enum class Mode { None, Preview, Engine, Hardware };
+    // The image behind the overlays is white: the light theme, and a GL view.
+    // The compute render stays black, since a backdrop would cost it VRAM.
+    bool light_backdrop() const;
 
     void compute_framing(const spirula::TrainerSession& session);
     // The client-frame default pose (web viewer cam.reset() + orbit(0,-250)),
@@ -354,7 +360,7 @@ private:
     float _last_avail_w = 0.0f, _last_avail_h = 0.0f;
     unsigned _preview_tex = 0;
     int _preview_limit = 0, _preview_max_side = 0, _preview_display_w = 0, _preview_display_h = 0;
-    bool _preview_grid = false;   // what _preview_tex was drawn with
+    bool _preview_grid = false, _preview_light = false;   // what _preview_tex was drawn with
 
     Mode _mode = Mode::None;
     HardwareSplatRenderer _hardware;

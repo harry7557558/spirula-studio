@@ -221,7 +221,7 @@ in every `SpecList`.** Spec-constant IDs are assigned by declaration order
 within a module and the host passes `SpecList` by index, so a constant
 inserted mid-module silently renumbers every axis after it (the class of bug
 the densify copy kernel hit — see "Spec IDs follow declaration order" below).
-The resulting IDs: warp 0; background_sh / pixel_wise_{render,train} /
+The resulting IDs: warp / background_sv 0; background_sh / pixel_wise_{render,train} /
 meshing_raster / visualizer 1; rasterize_moments 3; rasterize_fwd 5;
 projection_fwd 6; rasterize_bwd 7; projection_bwd 7; projection_qgrad 9;
 fpbo 12 (13 axes, still under `SpecList::kMax` = 16).
@@ -260,8 +260,11 @@ compiled once via `try_compile`, driven by `shaders/SpirvShaders.cmake` —
 transitive #include closure), and CMake emits one slangc `-target spirv`
 custom command per blob so the build's `-j` bounds how many run at once
 (each blob is a normal Ninja edge, printed `[n/m] SPIR-V <name>`, and only
-stale blobs recompile). The same tool then `embed`s the blobs into one
-generated TU (byte arrays + name registry), so binaries are self-contained.
+stale blobs recompile). The same tool then `embed`s the blobs, so binaries are
+self-contained: one pack of the distinct blobs, which a small generated TU
+(the name registry) pulls in with the assembler's `.incbin`, or on MSVC an
+object file the tool writes. As C++ array literals the same 225 MB cost g++
+6.7 GB and 40 s in one compile.
 The embed also fails on an entry with no row in `engine/StepTimingTable.h`,
 the step-time breakdown's table, and on a row that names no entry.
 CMake locates slangc in PATH / `-DSS_SLANGC=`, checks
@@ -462,8 +465,7 @@ Vulkan.
 - `kernels/BackgroundShFwd.cpp` + `backend/vulkan/shaders/background_sh.slang`:
   per-pixel skybox via the same `generate_ray` / `transform_ray_d` /
   `sh{N}_to_color_dir` exports the CUDA kernel wraps. SH degree is a spec
-  constant; camera model is a runtime int (as in CUDA). The backward throws
-  until the training phase (`TODO` in the file).
+  constant; camera model is a runtime int (as in CUDA).
 - `kernels/IntersectTile.cpp` + `backend/vulkan/shaders/intersect_tile.slang`:
   `do_intersect_tile_generic` = count -> `backend::inclusive_sum<int32>` ->
   4-byte n_isects readback -> key write -> `backend::sort_pairs<int64,int32>`
@@ -589,12 +591,10 @@ the engine level.
   `atomic_float.slang` provides the portable float atomic add: a
   compare-exchange loop over the u32 bit image (no VK_EXT_shader_atomic_float
   dependency; same nondeterministic ordering as CUDA atomicAdd).
-  render_background_sh_backward replaces CUDA's warp==32 block-atomic SH
-  reduction (`sh_block_atomic_add_f3_512`) with an atomics-free design: a
-  fixed grid of 16384 grid-striding threads each accumulates a private
-  float3 scratch slice through the plain `sh{N}_to_color_dir_vjp_inplace`
-  exports, then a single-workgroup deterministic reduce folds slices into
-  v_sh_coeffs. `pwtrain_parity` covers all of it (incl. bg SH fwd+bwd at
+  render_background_sh_backward sums each thread's pixels in registers
+  (`sh_dir_coeffs_grad_add`, shared with CUDA), writes one row of partials
+  per workgroup, and a reduce pass folds the rows into v_sh_coeffs: no
+  atomics, and deterministic. `pwtrain_parity` covers all of it (incl. bg SH fwd+bwd at
   degrees 1/3): 221k floats, <=0.003% violations x 3 devices (the outliers
   are fisheye-boundary pixels of the undistort iteration).
 - **Rasterization backward (phase 5, third slice)**: `kernels/RasterizeBwd.cpp`

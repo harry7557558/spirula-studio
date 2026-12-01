@@ -4,7 +4,7 @@
 # spirv_tool.cpp (next to this file) is compiled once (via try_compile, using the project
 # toolchain, so it is portable across Windows/Linux/macOS) and used to:
 #   1. discover -- scan the compute shaders and enumerate every SPIR-V blob;
-#   2. embed    -- gather the compiled .spv blobs into one C++ TU.
+#   2. embed    -- gather the compiled .spv blobs into one pack and its C++ TU.
 #
 # Each blob becomes its own slangc custom command (one build-graph edge), so the
 # build's -j governs how many slangc run concurrently -- bounding peak RAM the
@@ -15,11 +15,10 @@
 # below, CMAKE_CURRENT_LIST_DIR is the *caller's* directory, not this one.
 set(SS_SPIRV_LIST_DIR ${CMAKE_CURRENT_LIST_DIR})
 #
-# ss_setup_spirv(<shared_dir> <vk_dir> <slangc> <spirv_dir> <embed_cpp> <debug>)
-# defines the custom commands producing <embed_cpp>.
-#   <shared_dir> = src/shaders            device math shared with the CUDA build
-#   <vk_dir>     = src/backend/vulkan/shaders   Vulkan-only compute entry points
-function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp debug)
+# ss_setup_spirv(<shared_dir> <vk_dir> <slangc> <spirv_dir> <embed_cpp> <out_sources> <debug>)
+# <shared_dir> is src/shaders (device math shared with CUDA), <vk_dir> the Vulkan
+# entry points; <out_sources> gets the embed's sources for ss_backend_vulkan.
+function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp out_sources debug)
     # The host tool is shared with the SfM module (cmake/SsSfm.cmake), so
     # it is built by SsSlang.cmake rather than here.
     ss_build_spirv_tool(tool_exe)
@@ -61,7 +60,7 @@ function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp debug)
     # slangc is memory-hungry on the big shaders and can crash. Cap the whole set by
     # memory instead. Serializing outright would cost the better part of an
     # hour for 680 blobs; SlangcRetry.cmake mops up whatever still slips through.
-    cmake_host_system_information(RESULT _ss_ram QUERY AVAILABLE_PHYSICAL_MEMORY)
+    ss_build_free_mb(_ss_ram)
     cmake_host_system_information(RESULT _ss_cores QUERY NUMBER_OF_LOGICAL_CORES)
     math(EXPR _ss_spirv_jobs "${_ss_ram} / 3500")
     if(_ss_spirv_jobs GREATER _ss_cores)
@@ -117,7 +116,8 @@ function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp debug)
 
     # The embed fails on a kernel with no row in the step-timing table.
     set(_timing_table ${SS_SRC}/engine/StepTimingTable.h)
-    ss_embed_spirv(${embed_cpp} ${spirv_dir}/blobs.txt
+    ss_embed_spirv(_embed_sources ${embed_cpp} ${spirv_dir}/blobs.txt
         "Embedding SPIR-V (${blob_count} blobs)" BLOBS ${blob_outputs}
         FLAGS --timing-table ${_timing_table} DEPENDS ${_timing_table})
+    set(${out_sources} ${_embed_sources} PARENT_SCOPE)
 endfunction()

@@ -5,15 +5,25 @@ GUI could not draw a German umlaut, a French accent, a Turkish dotless i or a
 single Cyrillic letter — which was already wrong, independently of
 localization, for anyone whose dataset path was not pure ASCII.
 
-Five faces are committed here and **all five are embedded** in the executable,
-3.3 MB together. Nothing has to be downloaded for the interface to render in
+Seven faces are committed here and **all seven are embedded** in the executable,
+3.5 MB together. Nothing has to be downloaded for the interface to render in
 any of the thirteen languages in `src/i18n/Languages.h`, and nothing has to be
 downloaded for an ordinary file name to render either.
 
 | | file | size | from |
 |---|---|---|---|
 | Latin / Greek / Cyrillic | `SpirulaUI-Regular.ttf` | 159 KB | Source Sans 3 |
+| the same, semibold: titles and headings | `SpirulaUI-Semibold.ttf` | 159 KB | Source Sans 3 Semibold |
+| monospace: the log | `SpirulaMono-Regular.ttf` | 31 KB | Source Code Pro (`OFL-SourceCodePro.txt`) |
 | CJK, per region | `SpirulaCJK-{JP,SC,TC,KR}.otf` | 3.2 MB | Noto Sans CJK |
+
+The semibold and monospace faces cover less than the regular one needs to
+(the log face only Latin, punctuation and box drawing); the atlas merges the
+regular face and the CJK subsets behind each of them, so nothing they lack
+is a `?` (`src/app/gui/Fonts.cpp`). They were built with fontTools 4.69,
+which subsets Source Sans 3 Regular to different bytes than the committed
+file, so `--check` reports that file until it is rebuilt with the same
+version.
 
 The full CJK faces — 4–8 MB each — are still **fetched at runtime** or bundled
 by a regional build, but for a much smaller job than they used to do: see

@@ -293,6 +293,12 @@ void engine_init_background_color(const float color[3], int splat_transfer,
 void engine_init_background_sh(
     int sh_degree, int splat_transfer, bool splat_is_linear);
 bool engine_has_background_sh(int* out_degree = nullptr);
+// Skybox = a spherical Voronoi softmax over `cells` cells, seeded mid-grey on a
+// Fibonacci sphere; Adam updates sites, sharpness and colors at their own rates.
+// `version` picks the logit (sv_version_of in core/SphericalVoronoi.h).
+void engine_init_background_sv(int cells, int version, int splat_transfer,
+                               bool splat_is_linear);
+bool engine_has_background_sv(int* out_cells = nullptr, int* out_version = nullptr);
 
 // Per-iter values for the next forward_3dgs blend. The loss scale pair is the
 // LossConfig's, because the randomized backgrounds size their cells over the
@@ -305,14 +311,8 @@ void engine_set_background_step_params(uint32_t seed, float randomize_weight,
 // step's draw with `show_draw`.
 void engine_background_view(bool active, bool show_draw, bool show_base = false);
 
-// Adam step over the SH coefficient table. No-op for Noise mode or when SH
-// training was not enabled at init.
+// Adam step over the skybox parameters; a no-op without a skybox.
 void engine_background_optim_step(int step, const BackgroundStepConfig& cfg);
-
-// Copy the engine's background for the current cameras into a host
-// (..., H, W, 3) float buffer: SH gives the last forward's skybox, Color and
-// the randomized modes a flat fill. 0 when no background is active.
-int engine_copy_background_to_host(TorchTensorView out_image);
 
 // --- Linear / wide-gamut color space ---
 //
@@ -738,6 +738,9 @@ void engine_scene_set_color_space(int slot, bool enabled, int transfer,
 void engine_scene_set_background_sh(int slot, int sh_degree,
                                    TorchTensorView coeffs, int transfer = 0,
                                    bool is_linear = false);
+// `params` is [7 * cells] floats (core/SphericalVoronoi.h); null clears it.
+void engine_scene_set_background_sv(int slot, int cells, int version, TorchTensorView params,
+                                   int transfer = 0, bool is_linear = false);
 
 // Overwrite one attribute array of a loaded slot in place, at the shape
 // engine_scene_set_data_3dgs uploaded it with. `field` names one of means /

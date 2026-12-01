@@ -9,6 +9,7 @@
 #include "i18n/catalog/Dense.h"
 #include "i18n/catalog/Lidar.h"
 #include "i18n/catalog/SourcePreview.h"
+#include "sfm/core/WorkspaceLock.h"
 
 #include "imgui.h"
 
@@ -174,20 +175,28 @@ void GuiApp::draw_clear_project_modal() {
     ImGui::Spacing();
 
     if (ui::Button(dmsg::clear_project_button, ImVec2(px(kModalButtonW), 0)) &&
-        !native_work_busy()) {
-        // The screen is reading several of these; it has to let go first.
-        reset_dataset_preview();
-        for (const std::string& path : _clear_targets) {
-            std::error_code ec;
-            fs::remove_all(spirula::long_path(path), ec);
-            if (ec) log(i18n::format(dmsg::clear_project_failed,
-                                     {path, ec.message()}));
+        !native_work_busy() && !_clear_targets.empty()) {
+        try {
+            const std::string workspace = fs::path(_clear_targets.front()).parent_path().string();
+            const sfm::resume::WorkspaceLock workspace_lock(workspace);
+            reset_dataset_preview(false);
+            _sfm.sweep_intermediates(&workspace_lock);
+            for (const std::string& path : _clear_targets) {
+                std::error_code ec;
+                if (fs::path(path).filename() == sfm::resume::kDir)
+                    ec = workspace_lock.clear();
+                else
+                    fs::remove_all(spirula::long_path(path), ec);
+                if (ec) log(i18n::format(dmsg::clear_project_failed, {path, ec.message()}));
+            }
+            log(i18n::format(dmsg::clear_project_done, {workspace}));
+            _clear_targets.clear();
+            _ws_state_at = -1.0;
+            _clear_shown = false;
+            ImGui::CloseCurrentPopup();
+        } catch (const sfm::resume::WorkspaceLockError& e) {
+            log(e.what());
         }
-        log(i18n::format(dmsg::clear_project_done, {_workspace}));
-        _clear_targets.clear();
-        _ws_state_at = -1.0;      // the answer changed; do not wait a second
-        _clear_shown = false;
-        ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
     if (ui::Button(dmsg::cancel, ImVec2(px(kModalButtonW), 0))) {
@@ -346,6 +355,7 @@ std::string plan_key_label(const std::string& key) {
         {"decoder", &dmsg::use_ffmpeg}, {"adaptive_fps", &dmsg::adaptive_fps},
         {"own_motion_budget", &dmsg::adaptive_fps},
         {"adaptive_range", &dmsg::adaptive_range},
+        {"track_camera", &dmsg::track_camera}, {"track_overlap", &dmsg::track_overlap},
         {"sharp_window", &dmsg::sharpness_window}, {"sync_tracks", &dmsg::sync_lenses},
         {"skip_blurry", &dmsg::skip_blurry}, {"blur_px", &dmsg::blur_px},
         {"blur_neighbour", &dmsg::blur_neighbour},
@@ -402,7 +412,8 @@ bool GuiApp::draw_plan_rows(const DatasetPlan& plan, bool interactive) {
     for (int k = 0; parts && k < kNumModelParts; k++)
         label_w = std::max(label_w, indent + box + ImGui::CalcTextSize(
                                                        plan_part_name((ModelPart)k).get()).x);
-    const float state_x = ImGui::GetCursorPosX() + label_w + spacing * 2.0f;
+    const float state_x = ImGui::GetCursorPosX() + std::round(ImGui::GetFontSize() * 0.95f) + spacing +
+                          label_w + spacing * 2.0f;
     bool differs = false;
     auto state = [&](const Msg& text, const StepPlan& sp, bool first_change) {
         ImGui::SameLine(state_x);
@@ -448,6 +459,15 @@ bool GuiApp::draw_plan_rows(const DatasetPlan& plan, bool interactive) {
         if (sp.act == Act::None) continue;
         // Split, each stage names the settings that reach it instead.
         const bool split = step == Step::Model && parts;
+        // A mark before the name: it runs, or what is there is kept.
+        {
+            const float is = std::round(ImGui::GetFontSize() * 0.95f);
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            draw_icon(ImGui::GetWindowDrawList(), makes(sp.act) ? Icon::Resume : Icon::Check,
+                      ImVec2(at.x, at.y + 0.5f * (ImGui::GetTextLineHeight() - is)), is,
+                      ImGui::GetColorU32(makes(sp.act) ? kAccentText : kOk));
+            ImGui::SetCursorScreenPos(ImVec2(at.x + is + spacing, at.y));
+        }
         ui::TextDisabled(plan_step_name(step));
         state(plan_state(sp), sp, !split || !makes(sp.act));
         for (int q = 0; split && q < kNumModelParts; q++)
@@ -462,7 +482,7 @@ void GuiApp::draw_dataset_plan(const DatasetPlan& plan) {
     bg.w *= 0.5f;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, bg);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(10.0f), px(6.0f)));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, px(4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, corner_px(4.0f));
     ImGui::BeginChild("##dsplan", ImVec2(0, 0),
                       ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding,
                       ImGuiWindowFlags_NoScrollbar);

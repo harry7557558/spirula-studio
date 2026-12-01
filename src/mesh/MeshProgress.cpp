@@ -5,6 +5,7 @@
 #include "backend/api/BackendRuntime.h"
 #include "core/HostMemory.h"
 #include "mesh/Delaunay3D.h"
+#include "mesh/MeshStages.h"
 #include "mesh/Meshing.h"
 
 #include <algorithm>
@@ -40,7 +41,11 @@ constexpr double kShrink[3] = {0.88, 0.62, 1.0};
 // and 1.15 GB baking; on the device, the occupancy renders, the culling BVH, the bake.
 constexpr double kHostDelaunay = delaunay3d::kHostBytesPerPoint, kHostMerge = 130.0;   // per point, per raw face
 constexpr double kHostTexel = 12.0, kHostFace = 50.0;
-constexpr double kDeviceOccupancy = 45.0, kDeviceCull = 100.0, kDeviceTexel = 12.0;
+constexpr double kDeviceOccupancy = 45.0, kDeviceCull = 100.0;
+// What the larger loops over the cameras hold (Meshing.h): the merge 8 probes a
+// vertex beside 44 bytes of its own, at half a vertex a face; the bake a
+// coloured point for each covered texel, a third of the atlas (27% and 33% of two).
+constexpr double kProbesPerFace = 4.0, kProbeVertexPerFace = 22.0, kAtlasCoverage = 0.35;
 // One run measured: a third of each predicted rise either way.
 constexpr double kMemorySpread = 0.3;
 constexpr int kAutoTextureMax = 8192;
@@ -48,6 +53,12 @@ constexpr int kAutoTextureMax = 8192;
 double device_bytes() {
     const backend::MemoryUsage m = backend::memory_usage();
     return m.has_process ? (double)m.process_bytes : 0.0;
+}
+
+// Device bytes of a loop over the cameras that wants `points` at `bytes` each:
+// all of them where the device has the room, as OccupancyEvaluator sizes it.
+double loop_bytes(double points, size_t bytes, int least) {
+    return (double)bytes * std::min(points, (double)camera_loop_points(bytes, 0, least));
 }
 
 }  // namespace
@@ -146,11 +157,29 @@ void MeshProgress::report() {
             case MeshPhase::Fuse:      host = std::max(host, kHostTsdf * F[0]); break;
             case MeshPhase::Delaunay:  host = std::max(host, kHostDelaunay * _points); break;
             case MeshPhase::Occupancy: device = std::max(device, kDeviceOccupancy * _points); break;
+            case MeshPhase::Bisection: {
+                // 2^steps - 1 points an edge, for the steps bisect_edges fits in a loop
+                const double room = (double)camera_loop_points(kOccPointBytes, 0, (int64_t)E);
+                int steps = 1;
+                while (steps < std::min(_bisection_iters, kBisectionStepsPerLoop) &&
+                       ((2 << steps) - 1) * E <= room)
+                    ++steps;
+                device = std::max(device, (double)kOccPointBytes * ((1 << steps) - 1) * E);
+                break;
+            }
             case MeshPhase::Merge:     host = std::max(host, kHostMerge * F[0]); break;
-            case MeshPhase::Pass1:     device = std::max(device, kDeviceCull * F[1]); break;
+            case MeshPhase::Pass1:
+            case MeshPhase::Pass2: {
+                const double f = F[i == (int)MeshPhase::Pass1 ? 1 : 2];
+                const double probes = kProbeVertexPerFace * f +
+                                      loop_bytes(kProbesPerFace * f, kOccPointBytes, kProbesPerLoop);
+                device = std::max({device, kDeviceCull * f, probes});
+                break;
+            }
             case MeshPhase::Bake:
                 host = std::max(host, kHostTexel * _texels + kHostFace * F[3]);
-                device = std::max(device, kDeviceTexel * _texels);
+                device = std::max(device, loop_bytes(kAtlasCoverage * _texels, kColorPointBytes,
+                                                     kColorsPerLoop));
                 break;
             default: break;
         }

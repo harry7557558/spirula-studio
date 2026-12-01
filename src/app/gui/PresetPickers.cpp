@@ -477,10 +477,10 @@ void GuiApp::draw_dataset_preset_picker() {
             apply_dataset_builtin(picked.builtin);
     }
 
-    if (ui::Button(msg::preset_save)) open_preset_save(PresetKind::Dataset);
+    if (ui::IconTextButton(msg::preset_save, Icon::Save)) open_preset_save(PresetKind::Dataset);
     ui::help_on_hover(msg::preset_save_help);
     ImGui::SameLine();
-    if (ui::Button(msg::preset_load))
+    if (ui::IconTextButton(msg::preset_load, Icon::Folder))
         open_pick(PickAction::DatasetPresetFile, msg::preset_pick_file.get(),
                   FileDialog::Mode::File, {".json"});
     ui::help_on_hover(msg::preset_load_help_plain);
@@ -519,10 +519,10 @@ void GuiApp::draw_mesh_preset_picker() {
         }
     }
 
-    if (ui::Button(msg::preset_save)) open_preset_save(PresetKind::Mesh);
+    if (ui::IconTextButton(msg::preset_save, Icon::Save)) open_preset_save(PresetKind::Mesh);
     ui::help_on_hover(msg::preset_save_help);
     ImGui::SameLine();
-    if (ui::Button(msg::preset_load))
+    if (ui::IconTextButton(msg::preset_load, Icon::Folder))
         open_pick(PickAction::MeshPresetFile, msg::preset_pick_file.get(),
                   FileDialog::Mode::File, {".json"});
     ui::help_on_hover(msg::preset_load_help_plain);
@@ -555,7 +555,7 @@ bool GuiApp::draw_preset_picker() {
     const std::string preview =
         _train_presets.file.empty() ? preset_label(_preset) : _train_presets.display;
     ImGui::SetNextItemWidth(px(-8.0f));
-    const bool combo_open = ui::BeginComboRaw("##preset", preview.c_str());
+    const bool combo_open = ui::BeginComboRaw("##preset", preview.c_str(), ImGuiComboFlags_HeightLarge);
     // On the closed combo too: two saved presets can share a name, and this
     // is where the one in use says which file it is.
     preset_hover(_train_presets.file.empty() ? preset_help(_preset) : _train_presets.desc,
@@ -565,7 +565,9 @@ bool GuiApp::draw_preset_picker() {
         ui::SeparatorText(msg::preset_builtin_group);
         for (const auto& p : kTrainPresets) {
             bool sel = _train_presets.file.empty() && _preset == p.name;
-            if (ui::SelectableRaw(preset_label(p.name), sel)) {
+            const std::string label = preset_label(p.name);
+            if (ui::DetailSelectableRaw(("##" + label).c_str(), label.c_str(),
+                                        preset_help(p.name).c_str(), sel)) {
                 apply_preset(p.name);
                 applied = true;
             }
@@ -577,7 +579,8 @@ bool GuiApp::draw_preset_picker() {
         for (const auto& p : _train_presets.items) {
             ImGui::PushID(p.path.c_str());
             bool sel = _train_presets.file == p.path;
-            if (ui::SelectableRaw(p.name, sel)) {
+            if (ui::DetailSelectableRaw(("##" + p.name).c_str(), p.name.c_str(),
+                                        p.description.c_str(), sel)) {
                 apply_user_preset(p);
                 applied = true;
             }
@@ -590,10 +593,10 @@ bool GuiApp::draw_preset_picker() {
     ui::TextColoredWrappedRaw(
         kDim, _train_presets.file.empty() ? preset_help(_preset) : _train_presets.desc);
 
-    if (ui::Button(msg::preset_save)) open_preset_save(PresetKind::Train);
+    if (ui::IconTextButton(msg::preset_save, Icon::Save)) open_preset_save(PresetKind::Train);
     ui::help_on_hover(msg::preset_save_help);
     ImGui::SameLine();
-    if (ui::Button(msg::preset_load)) {
+    if (ui::IconTextButton(msg::preset_load, Icon::Folder)) {
         open_pick(PickAction::PresetFile, msg::preset_pick_file.get(),
                   FileDialog::Mode::File, {".json"});
     }

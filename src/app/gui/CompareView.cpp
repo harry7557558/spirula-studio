@@ -8,6 +8,7 @@
 #include "app/gui/edit/MeshDoc.h"
 #include "app/gui/edit/PointsDoc.h"
 #include "app/gui/edit/SplatDoc.h"
+#include "app/gui/render/ModelSource.h"
 #include "checkpoint/SplatPly.h"
 #include "core/Camera.h"
 #include "core/HostMemory.h"
@@ -767,20 +768,10 @@ void CompareView::feed_render() {
         si.uid = m.uid;
         si.pane = i;
         si.name = display_name(m.src.file().empty() ? m.path : m.src.file());
+        si.view = render::source_view_of(m.src);
         render::SourceView& v = si.view;
-        v.key = m.src.scene_key();
-        spirula::Sim3 file_to_norm;
-        switch (m.src.kind()) {
-            case SplatViewer::Kind::Points: {
-                v.kind = render::SourceView::Points;
-                v.ds = &m.src.points();
-                v.post = &m.src.post();
-                double T[16], A[16];
-                for (int k = 0; k < 16; k++) T[k] = v.ds->train_to_normalized[k];
-                dsparse::invert_affine4x4(T, A);
-                double a[12];
-                for (int k = 0; k < 12; k++) a[k] = A[k];
-                file_to_norm = spirula::Sim3::from_3x4(a);
+        switch (v.kind) {
+            case render::SourceView::Points: {
                 // Up as the pane shows it: the parsers' guess while it levels
                 // the cameras, else the file's own +Z, which a measured or
                 // hand-placed frame is known to have.
@@ -790,25 +781,10 @@ void CompareView::feed_render() {
                     si.up[k] = level ? v.ds->normalized_rotation[6 + k] : (k == 2 ? 1.0 : 0.0);
                 break;
             }
-            case SplatViewer::Kind::Mesh:
-                v.kind = render::SourceView::Mesh;
-                v.mesh = &m.src.mesh();
+            case render::SourceView::Mesh:
                 si.dataset = run_dataset(m.src.file());
-                for (int k = 0; k < 12; k++) v.mesh_t2n[k] = m.src.mesh_to_normalized()[k];
-                file_to_norm = spirula::Sim3::from_3x4(m.src.mesh_to_normalized());
                 break;
-            default: {
-                v.kind = render::SourceView::Splats;
-                float t[12];
-                m.src.to_view_frame(t);
-                file_to_norm = spirula::Sim3::from_3x4(t);
-                v.cfg = m.src.render_config();
-                v.hooks = m.src.make_hooks();
-                v.file = m.src.file();
-                v.sh_max = m.src.sh_degree();
-                v.gamut = m.src.gamut();
-                v.transfer = m.src.transfer();
-                v.linear = m.src.linear_color();
+            default:
                 si.dataset = run_dataset(v.file);
                 // Splats deleted in the editor stay deleted in the render,
                 // even while an effect rewrites the others.
@@ -822,12 +798,10 @@ void CompareView::feed_render() {
                     v.alive = _alive;
                 }
                 break;
-            }
         }
-        v.file_to_norm = file_to_norm;
         float e[12];
         m.panel.edit_transform(e);
-        v.norm_to_world = file_to_norm.inverse() * spirula::Sim3::from_3x4(e);
+        v.norm_to_world = v.norm_to_world * spirula::Sim3::from_3x4(e);
         out.push_back(std::move(si));
     }
     for (render::SourceInfo& si : out) {
@@ -996,7 +970,8 @@ void CompareView::draw_toolbar() {
         ImGui::EndPopup();
     }
     ImGui::BeginDisabled(full());
-    if (ui::Button(msg::compare_add_model)) ImGui::OpenPopup("##addmodel");
+    if (ui::IconTextButton(msg::compare_add_model, Icon::Plus, ui::Tone::Ghost))
+        ImGui::OpenPopup("##addmodel");
     ImGui::EndDisabled();
     ui::help_on_hover_disabled(full() ? msg::compare_full
                                       : msg::compare_add_model_help);
@@ -1039,7 +1014,7 @@ void CompareView::draw_placement_popup(int index) {
     ui::SliderFloat3(msg::compare_rotation, m.euler, -180.0f, 180.0f, "%.1f");
     ImGui::SetNextItemWidth(w);
     ui::SliderFloat(msg::compare_size, &m.scale, 0.1f, 10.0f, "%.3f");
-    if (ui::Button(msg::compare_reset_placement)) {
+    if (ui::IconTextButton(msg::compare_reset_placement, Icon::Reset)) {
         for (int i = 0; i < 3; i++) m.offset[i] = m.euler[i] = 0.0f;
         m.scale = 1.0f;
         m.align = true;
@@ -1048,7 +1023,7 @@ void CompareView::draw_placement_popup(int index) {
     // Deferred to the next poll(): this popup lives inside the pane it is
     // about to move or delete.
     ImGui::BeginDisabled(index == 0);
-    if (ui::Button(msg::compare_move_left)) {
+    if (ui::IconTextButton(msg::compare_move_left, Icon::ChevronLeft)) {
         _pending_move_index = index;
         _pending_move = -1;
         ImGui::CloseCurrentPopup();
@@ -1056,14 +1031,14 @@ void CompareView::draw_placement_popup(int index) {
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(index + 1 >= count());
-    if (ui::Button(msg::compare_move_right)) {
+    if (ui::IconTextButton(msg::compare_move_right, Icon::ChevronRight)) {
         _pending_move_index = index;
         _pending_move = 1;
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ui::Button(msg::compare_remove)) {
+    if (ui::IconTextButton(msg::compare_remove, Icon::Trash)) {
         _pending_remove = index;
         ImGui::CloseCurrentPopup();
     }
@@ -1115,32 +1090,24 @@ void CompareView::draw_pane(int index, const ImVec2& size, const std::function<v
         // The way in and out of editing lives on the pane it edits: with two
         // models open, which one a toolbar button meant would be a guess.
         ImGui::SameLine();
+        // In a mode, its button is the way out of it, so it takes the accent.
         const bool on = _edit_index == index;
-        if (on) {
-            const ImVec4 c = ImGui::GetStyle().Colors[ImGuiCol_ButtonActive];
-            ImGui::PushStyleColor(ImGuiCol_Button, c);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c);
-        }
-        if (ui::Button(on ? emsg::leave_edit : emsg::enter_edit)) {
+        if (ui::IconTextButton(on ? emsg::leave_edit : emsg::enter_edit, on ? Icon::Check : Icon::Pencil,
+                               on ? ui::Tone::Primary : ui::Tone::Normal)) {
             if (on) confirm_discard_edits([this] { end_edit(); });
             else    begin_edit(index);
         }
-        if (on) ImGui::PopStyleColor(2);
         ui::help_on_hover(emsg::enter_edit_help);
         ImGui::SameLine();
         const bool rendering = _render_index == index;
-        if (rendering) {
-            const ImVec4 c = ImGui::GetStyle().Colors[ImGuiCol_ButtonActive];
-            ImGui::PushStyleColor(ImGuiCol_Button, c);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c);
-        }
         ImGui::BeginDisabled(rendering && _render.exporting());
-        if (ui::Button(rendering ? rmsg::leave_render : rmsg::enter_render)) {
+        if (ui::IconTextButton(rendering ? rmsg::leave_render : rmsg::enter_render,
+                               rendering ? Icon::Check : Icon::Film,
+                               rendering ? ui::Tone::Primary : ui::Tone::Normal)) {
             if (rendering) end_render();
             else begin_render(index);
         }
         ImGui::EndDisabled();
-        if (rendering) ImGui::PopStyleColor(2);
         ui::help_on_hover(rmsg::enter_render_help);
     }
     if (m.src.ready()) {
@@ -1172,7 +1139,7 @@ void CompareView::draw_pane(int index, const ImVec2& size, const std::function<v
             ui::TextDisabled(msg::viewer_loading);
             break;
         case SplatViewer::State::Failed:
-            ui::TextColored(ImVec4(1, 0.5f, 0.5f, 1), msg::viewer_failed);
+            ui::TextColored(kErr, msg::viewer_failed);
             ui::TextDisabledRaw(m.src.error());
             break;
         case SplatViewer::State::Ready:

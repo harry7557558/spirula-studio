@@ -536,12 +536,88 @@ bool read_timing_table(const std::string& path, std::set<std::string>& out) {
     return true;
 }
 
+uint64_t fnv1a64(const std::string& s) {
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned char c : s) h = (h ^ c) * 1099511628211ull;
+    return h;
+}
+
+void put16(std::string& s, uint16_t v) {
+    s += char(v & 0xff);
+    s += char(v >> 8);
+}
+void put32(std::string& s, uint32_t v) {
+    put16(s, uint16_t(v & 0xffff));
+    put16(s, uint16_t(v >> 16));
+}
+
+// One 18-byte COFF symbol record; a name over 8 bytes goes to the string table.
+void coff_symbol(std::string& tab, std::string& strtab, const std::string& name,
+                 int16_t section, uint8_t storage_class, uint8_t aux_count) {
+    if (name.size() <= 8) {
+        tab += name;
+        tab.append(8 - name.size(), '\0');
+    } else {
+        put32(tab, 0);
+        put32(tab, uint32_t(4 + strtab.size()));
+        strtab += name;
+        strtab += '\0';
+    }
+    put32(tab, 0);  // value: offset in the section
+    put16(tab, uint16_t(section));
+    put16(tab, 0);  // type
+    tab += char(storage_class);
+    tab += char(aux_count);
+}
+
+// A COFF object with `data` in one read-only section, exported as `sym`: what
+// MSVC links in place of the .incbin the other compilers assemble.
+std::string coff_object(const std::string& data, const std::string& sym, uint16_t machine) {
+    std::string symtab, strtab;
+    coff_symbol(symtab, strtab, ".rdata", 1, 3 /* static */, 1);
+    put32(symtab, uint32_t(data.size()));  // aux: section length, then 14 zero bytes
+    symtab.append(14, '\0');
+    coff_symbol(symtab, strtab, sym, 1, 2 /* external */, 0);
+
+    std::string o;
+    put16(o, machine);
+    put16(o, 1);                                // sections
+    put32(o, 0);                                // timestamp, 0 keeps the file reproducible
+    put32(o, uint32_t(20 + 40 + data.size()));  // symbol table offset
+    put32(o, 3);                                // symbol records, aux included
+    put16(o, 0);                                // optional header size
+    put16(o, 0);                                // characteristics
+    o.append(".rdata\0\0", 8);
+    put32(o, 0);                                // virtual size and address
+    put32(o, 0);
+    put32(o, uint32_t(data.size()));
+    put32(o, data.empty() ? 0 : 60);            // raw data offset
+    put32(o, 0);                                // relocations, line numbers
+    put32(o, 0);
+    put32(o, 0);
+    put32(o, 0x40000040u | 0x00500000u);        // initialized data, read-only, 16-byte aligned
+    o += data;
+    o += symtab;
+    put32(o, uint32_t(4 + strtab.size()));
+    o += strtab;
+    return o;
+}
+
+bool write_binary(const std::string& path, const std::string& bytes) {
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    f.write(bytes.data(), std::streamsize(bytes.size()));
+    f.close();
+    if (f.fail()) std::fprintf(stderr, "embed: cannot write %s\n", path.c_str());
+    return !f.fail();
+}
+
 int run_embed(const std::vector<std::string>& args) {
-    std::string out_cpp, listfile, nn_tag, timing_table;
+    std::string out_cpp, listfile, nn_tag, timing_table, coff_arch;
     bool sfm = false, nn = false;
     for (size_t i = 0; i < args.size(); i++) {
         if (args[i] == "--list" && i + 1 < args.size()) listfile = args[++i];
         else if (args[i] == "--timing-table" && i + 1 < args.size()) timing_table = args[++i];
+        else if (args[i] == "--coff" && i + 1 < args.size()) coff_arch = args[++i];
         else if (args[i] == "--sfm") sfm = true;
         else if (args[i] == "--nn" && i + 1 < args.size()) {
             nn = true;
@@ -550,6 +626,12 @@ int run_embed(const std::vector<std::string>& args) {
     }
     if (out_cpp.empty() || listfile.empty()) {
         std::fprintf(stderr, "embed: usage: embed <out.cpp> --list <file>\n");
+        return 2;
+    }
+    const uint16_t coff_machine = coff_arch == "x64" ? 0x8664
+                                : coff_arch == "arm64" ? 0xaa64 : 0;
+    if (!coff_arch.empty() && !coff_machine) {
+        std::fprintf(stderr, "embed: --coff takes x64 or arm64, not %s\n", coff_arch.c_str());
         return 2;
     }
     // The two module-registry flavours skip the engine's variant gate and
@@ -662,45 +744,97 @@ int run_embed(const std::vector<std::string>& args) {
     }
     if (failed) return 1;
 
-    // Emit the translation unit.
+    // Identical blobs (a variant whose feature its entry never uses) share one
+    // copy. SPIR-V is whole words, so every offset stays word-aligned.
+    std::string pack;
+    std::map<uint64_t, std::vector<size_t>> at_hash;  // content hash -> byte offsets
+    std::vector<std::string> refs(kept.size());
+    std::vector<size_t> words(kept.size());
+    const std::string base = out_cpp.size() > 4 &&
+        out_cpp.compare(out_cpp.size() - 4, 4, ".cpp") == 0
+        ? out_cpp.substr(0, out_cpp.size() - 4) : out_cpp;
+    std::string sym = "ss_spirv_" + basename_of(base);
+    for (char& c : sym)
+        if (!is_ident(c)) c = '_';
+    for (size_t i = 0; i < kept.size(); i++) {
+        const std::string& data = blob_bytes[kept[i]];
+        if (data.size() % 4) {
+            std::fprintf(stderr, "embed: %s is not whole 32-bit words\n", kept[i].c_str());
+            return 1;
+        }
+        std::vector<size_t>& same = at_hash[fnv1a64(data)];
+        size_t at = pack.size();
+        for (size_t s : same)
+            if (pack.compare(s, data.size(), data) == 0) at = s;
+        if (at == pack.size()) {
+            same.push_back(at);
+            pack += data;
+        }
+        refs[i] = sym + " + " + std::to_string(at / 4);
+        words[i] = data.size() / 4;
+    }
+    if (pack.size() > 0xf0000000u) {
+        std::fprintf(stderr, "embed: %zu bytes of SPIR-V do not fit one object\n", pack.size());
+        return 1;
+    }
+
+    // Emit the translation unit: the name table, and the pack's symbol.
     std::ostringstream o;
     o << "// GENERATED by shaders/spirv_tool.cpp -- DO NOT EDIT.\n"
          "#include <cstddef>\n#include <cstdint>\n";
     if (sfm)
-        o << "#include <cstring>\n\nnamespace sfm {\n\n";
+        o << "#include <cstring>\n";
     else if (nn)
-        o << "#include \"nn/vk/EmbeddedSpirv.h\"\n\n"
-             "namespace nn {\nnamespace vk {\n\n";
+        o << "#include \"nn/vk/EmbeddedSpirv.h\"\n";
+    // A compiler cache keys on this text, which the pack's bytes do not reach.
+    char hash[24];
+    std::snprintf(hash, sizeof(hash), "%016llx", (unsigned long long)fnv1a64(pack));
+    o << "\nstatic_assert(sizeof(uint32_t) == 4, \"pack " << hash << "\");\n";
+    // With its length, `sym + offset` is an address constant: no table needs
+    // a dynamic initializer.
+    const std::string decl = "const uint32_t " + sym + "[" +
+                             std::to_string(std::max<size_t>(pack.size() / 4, 1)) + "]";
+    std::string pack_file;
+    if (coff_machine) {
+        pack_file = base + ".obj";
+        o << "extern \"C\" " << decl << ";  // in " << basename_of(pack_file) << "\n";
+    } else {
+        pack_file = base + ".bin";
+        std::string path = pack_file;
+        std::replace(path.begin(), path.end(), '\\', '/');
+        if (path.find_first_of("\"\n") != std::string::npos) {
+            std::fprintf(stderr, "embed: cannot .incbin %s\n", path.c_str());
+            return 1;
+        }
+        auto emit_asm = [&](const std::vector<std::string>& lines) {
+            o << "__asm__(";
+            for (const std::string& l : lines) o << "\n    \"" << l << "\\n\"";
+            o << ");\n";
+        };
+        const std::string incbin = ".incbin \\\"" + path + "\\\"";
+        o << "extern \"C\" __attribute__((visibility(\"hidden\"))) " << decl
+          << ";\n#if defined(__APPLE__)\n";
+        emit_asm({".section __TEXT,__const", ".balign 16", ".globl _" + sym,
+                  ".private_extern _" + sym, "_" + sym + ":", incbin, ".text"});
+        o << "#else\n";
+        emit_asm({".pushsection .rodata", ".balign 16", ".globl " + sym,
+                  ".hidden " + sym, sym + ":", incbin, ".popsection"});
+        o << "#endif\n";
+    }
+    if (sfm)
+        o << "\nnamespace sfm {\n\n";
+    else if (nn)
+        o << "\nnamespace nn {\nnamespace vk {\n\n";
     else
         o << "\nnamespace backend {\nnamespace vk {\n\n"
              "struct SpirvBlob { const char* name; const uint32_t* data;"
              " size_t size_bytes; };\n\n";
-    for (size_t i = 0; i < kept.size(); i++) {
-        const std::string& data = blob_bytes[kept[i]];
-        o << "static const uint32_t _blob" << i << "[] = {\n";
-        size_t words = data.size() / 4;
-        char buf[16];
-        for (size_t wi = 0; wi < words; wi += 8) {
-            o << "   ";
-            for (size_t j = wi; j < wi + 8 && j < words; j++) {
-                uint32_t v = (uint32_t)(uint8_t)data[j * 4] |
-                             ((uint32_t)(uint8_t)data[j * 4 + 1] << 8) |
-                             ((uint32_t)(uint8_t)data[j * 4 + 2] << 16) |
-                             ((uint32_t)(uint8_t)data[j * 4 + 3] << 24);
-                std::snprintf(buf, sizeof(buf), " 0x%08xu,", v);
-                o << buf;
-            }
-            o << "\n";
-        }
-        o << "};\n";
-    }
     if (sfm) {
-        o << "\nstruct SpirvBlob { const char* name; const uint32_t* code;"
+        o << "struct SpirvBlob { const char* name; const uint32_t* code;"
              " size_t words; };\n"
              "static const SpirvBlob kBlobs[] = {\n";
         for (size_t i = 0; i < kept.size(); i++)
-            o << "    {\"" << kept[i] << "\", _blob" << i << ", sizeof(_blob" << i
-              << ") / 4},\n";
+            o << "    {\"" << kept[i] << "\", " << refs[i] << ", " << words[i] << "},\n";
         if (kept.empty())
             o << "    {nullptr, nullptr, 0},  // keep the array non-empty\n";
         o << "};\n\n"
@@ -720,11 +854,10 @@ int run_embed(const std::vector<std::string>& args) {
         // One table per library; the library registers it itself, so the names
         // have external linkage and the tag keeps two generated TUs in the
         // same binary apart. See nn/vk/EmbeddedSpirv.h.
-        o << "\nextern const EmbeddedModule kEmbeddedModules_" << nn_tag << "[];\n"
+        o << "extern const EmbeddedModule kEmbeddedModules_" << nn_tag << "[];\n"
              "const EmbeddedModule kEmbeddedModules_" << nn_tag << "[] = {\n";
         for (size_t i = 0; i < kept.size(); i++)
-            o << "    {\"" << kept[i] << "\", _blob" << i << ", sizeof(_blob" << i
-              << ") / 4},\n";
+            o << "    {\"" << kept[i] << "\", " << refs[i] << ", " << words[i] << "},\n";
         if (kept.empty())
             o << "    {nullptr, nullptr, 0},  // keep the array non-empty\n";
         o << "};\n"
@@ -733,12 +866,11 @@ int run_embed(const std::vector<std::string>& args) {
           << kept.size() << ";\n\n"
              "}  // namespace vk\n}  // namespace nn\n";
     } else {
-        o << "\nextern const SpirvBlob g_spirv_blobs[];\n"
+        o << "extern const SpirvBlob g_spirv_blobs[];\n"
              "extern const size_t g_spirv_blob_count;\n"
              "const SpirvBlob g_spirv_blobs[] = {\n";
         for (size_t i = 0; i < kept.size(); i++)
-            o << "    {\"" << kept[i] << "\", _blob" << i << ", "
-              << blob_bytes[kept[i]].size() << "},\n";
+            o << "    {\"" << kept[i] << "\", " << refs[i] << ", " << words[i] * 4 << "},\n";
         if (kept.empty())
             o << "    {nullptr, nullptr, 0},  // keep the array non-empty\n";
         o << "};\nconst size_t g_spirv_blob_count = " << kept.size() << ";\n\n"
@@ -746,15 +878,10 @@ int run_embed(const std::vector<std::string>& args) {
     }
 
     // Always (re)write: the embed edge only runs when a .spv changed, so the
-    // fresh mtime is what keeps Ninja's output-newer-than-inputs check happy.
-    std::string text = o.str();
-    std::ofstream f(out_cpp, std::ios::binary | std::ios::trunc);
-    if (!f) {
-        std::fprintf(stderr, "embed: cannot write %s\n", out_cpp.c_str());
-        return 1;
-    }
-    f << text;
-    return 0;
+    // fresh mtimes are what keep Ninja's output-newer-than-inputs check happy.
+    const std::string pack_bytes =
+        coff_machine ? coff_object(pack, sym, coff_machine) : std::move(pack);
+    return write_binary(pack_file, pack_bytes) && write_binary(out_cpp, o.str()) ? 0 : 1;
 }
 
 }  // namespace

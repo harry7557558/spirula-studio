@@ -18,6 +18,8 @@
 #include <string>
 #include <vector>
 
+namespace sfm::resume { class WorkspaceLock; }
+
 namespace gui {
 
 struct InProcessResult {
@@ -36,7 +38,8 @@ InProcessResult run_sfm_in_process(
     const std::vector<std::string>& args,
     const std::function<void(const std::string&)>& log,
     const std::function<void(const RunStatus&)>& on_status,
-    const std::atomic<bool>& cancel);
+    const std::atomic<bool>& cancel,
+    const sfm::resume::WorkspaceLock& held);
 
 // What the module's devices hold in this process, false without the module or
 // before its first device buffer.

@@ -134,6 +134,8 @@ void GuiApp::sync_dataset_jobs() {
     prep.video_fps = _sfm_job.prep.video_fps;
     prep.adaptive_fps = _sfm_job.prep.adaptive_fps;
     prep.adaptive_range = _sfm_job.prep.adaptive_range;
+    prep.track_camera = _sfm_job.prep.track_camera;
+    prep.track_overlap = _sfm_job.prep.track_overlap;
     prep.sharp_window = _sfm_job.prep.sharp_window;
     prep.skip_blurry = _sfm_job.prep.skip_blurry;
     prep.blur_px = _sfm_job.prep.blur_px;
@@ -407,7 +409,7 @@ bool GuiApp::launch_dataset_job() {
     // The preview holds a multi-gigabyte backbone; the run about to start
     // wants that VRAM for reconstruction.
     reset_dataset_preview(effective_engine() != Engine::BuiltIn);
-    const RunFilms films{&_film_frames, &_film_masks, &_film_geometry, &_picks};
+    const RunFilms films{&_film_frames, &_film_masks, &_film_geometry, &_picks, &_track_views.set()};
     // An earlier run's picks would otherwise be the only view with anything in
     // it for the first moments of this one, and the screen would open on them.
     // A run that keeps this folder's frames keeps what was measured on them.

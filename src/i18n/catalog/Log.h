@@ -566,6 +566,126 @@ SS_MSG(scanning_motion,
     RU("Изучается движение: {0} из {1} кадров файла {2}"),
     TR("Hareket inceleniyor: {2} dosyasının {1} karesinden {0} tanesi"));
 
+SS_MSG(track_summary,
+    EN("Camera tracking: {0} of {1} frames posed in {2} chunk(s), {3} s."),
+    JA("カメラ追跡: {1} フレーム中 {0} フレームの姿勢を {2} 区間で求めました（{3} 秒）。"),
+    ZH_HANS("相机跟踪：{1} 帧中有 {0} 帧得到位姿，分为 {2} 段，用时 {3} 秒。"),
+    ZH_HANT("相機追蹤：{1} 影格中有 {0} 影格得到位姿，分為 {2} 段，用時 {3} 秒。"),
+    KO("카메라 추적: {1}개 프레임 중 {0}개의 자세를 {2}개 구간으로 구했습니다({3}초)."),
+    DE("Kameraverfolgung: {0} von {1} Bildern in {2} Abschnitt(en) verortet, {3} s."),
+    FR("Suivi de caméra : {0} images sur {1} positionnées en {2} segment(s), {3} s."),
+    ES("Seguimiento de cámara: {0} de {1} fotogramas con pose en {2} tramo(s), {3} s."),
+    PT("Rastreio da câmera: {0} de {1} quadros com pose em {2} trecho(s), {3} s."),
+    IT("Tracciamento camera: {0} fotogrammi su {1} con posa in {2} tratto/i, {3} s."),
+    NL("Camera volgen: {0} van {1} beelden geplaatst in {2} stuk(ken), {3} s."),
+    RU("Отслеживание камеры: позы для {0} из {1} кадров, участков: {2}, {3} с."),
+    TR("Kamera izleme: {1} kareden {0} tanesi {2} parçada konumlandı, {3} sn."));
+
+SS_MSG(track_poses,
+    EN("Camera track: {0} of {1} posed frames are in metres through the file's lens calibration; their poses start the reconstruction."),
+    JA("カメラ軌跡: 姿勢のある {1} フレーム中 {0} フレームは、ファイルのレンズ校正によりメートル単位です。その姿勢から再構成を始めます。"),
+    ZH_HANS("相机轨迹：{1} 个有位姿的帧中有 {0} 帧通过文件的镜头标定得到米制尺度；重建从这些位姿开始。"),
+    ZH_HANT("相機軌跡：{1} 個有位姿的影格中有 {0} 個透過檔案的鏡頭校正得到公尺尺度；重建從這些位姿開始。"),
+    KO("카메라 궤적: 자세가 있는 {1}개 프레임 중 {0}개가 파일의 렌즈 보정으로 미터 단위입니다. 이 자세에서 재구성을 시작합니다."),
+    DE("Kamerabahn: {0} von {1} verorteten Bildern liegen über die Linsenkalibrierung der Datei in Metern vor; ihre Posen starten die Rekonstruktion."),
+    FR("Trajectoire de caméra : {0} des {1} images positionnées sont en mètres grâce à l’étalonnage d’objectif du fichier ; leurs poses lancent la reconstruction."),
+    ES("Trayectoria de cámara: {0} de {1} fotogramas con pose están en metros gracias a la calibración de lente del archivo; sus poses inician la reconstrucción."),
+    PT("Trajetória da câmera: {0} de {1} quadros com pose estão em metros pela calibração de lente do arquivo; suas poses iniciam a reconstrução."),
+    IT("Traiettoria camera: {0} dei {1} fotogrammi con posa sono in metri grazie alla calibrazione dell’obiettivo nel file; le loro pose avviano la ricostruzione."),
+    NL("Camerabaan: {0} van {1} geplaatste beelden staan in meters via de lenskalibratie van het bestand; hun poses starten de reconstructie."),
+    RU("Траектория камеры: {0} из {1} кадров с позой заданы в метрах по калибровке объектива из файла; с их поз начинается реконструкция."),
+    TR("Kamera izi: konumu olan {1} kareden {0} tanesi dosyanın mercek kalibrasyonu sayesinde metre cinsinden; yeniden yapılandırma bu konumlardan başlar."));
+
+SS_MSG(track_pairs_no_lens,
+    EN("Camera track: the file states no lens calibration, so the track only suggests which frames to match."),
+    JA("カメラ軌跡: ファイルにレンズ校正がないため、軌跡は照合するフレームの候補を示すだけです。"),
+    ZH_HANS("相机轨迹：文件没有镜头标定，因此轨迹只用于建议要匹配的帧。"),
+    ZH_HANT("相機軌跡：檔案沒有鏡頭校正，因此軌跡只用於建議要比對的影格。"),
+    KO("카메라 궤적: 파일에 렌즈 보정이 없어 궤적은 매칭할 프레임만 제안합니다."),
+    DE("Kamerabahn: Die Datei enthält keine Linsenkalibrierung, die Bahn schlägt daher nur vor, welche Bilder abzugleichen sind."),
+    FR("Trajectoire de caméra : le fichier ne donne pas d’étalonnage d’objectif ; elle ne sert donc qu’à proposer les images à apparier."),
+    ES("Trayectoria de cámara: el archivo no indica calibración de lente, así que solo sugiere qué fotogramas emparejar."),
+    PT("Trajetória da câmera: o arquivo não traz calibração de lente, então ela só sugere quais quadros corresponder."),
+    IT("Traiettoria camera: il file non indica la calibrazione dell’obiettivo, quindi suggerisce soltanto quali fotogrammi abbinare."),
+    NL("Camerabaan: het bestand bevat geen lenskalibratie, dus de baan stelt alleen voor welke beelden te matchen."),
+    RU("Траектория камеры: в файле нет калибровки объектива, поэтому траектория лишь подсказывает, какие кадры сопоставлять."),
+    TR("Kamera izi: dosyada mercek kalibrasyonu yok, bu yüzden iz yalnızca hangi karelerin eşleştirileceğini önerir."));
+
+SS_MSG(track_pairs_no_scale,
+    EN("Camera track: neither the accelerometer nor GPS gave a scale in metres, so the track only suggests which frames to match."),
+    JA("カメラ軌跡: 加速度計からも GPS からもメートル単位のスケールが得られなかったため、軌跡は照合するフレームの候補を示すだけです。"),
+    ZH_HANS("相机轨迹：加速度计和 GPS 都没有给出米制尺度，因此轨迹只用于建议要匹配的帧。"),
+    ZH_HANT("相機軌跡：加速度計和 GPS 都沒有給出公尺尺度，因此軌跡只用於建議要比對的影格。"),
+    KO("카메라 궤적: 가속도계와 GPS 모두 미터 단위 스케일을 주지 못해 궤적은 매칭할 프레임만 제안합니다."),
+    DE("Kamerabahn: Weder Beschleunigungssensor noch GPS lieferten einen Maßstab in Metern, die Bahn schlägt daher nur vor, welche Bilder abzugleichen sind."),
+    FR("Trajectoire de caméra : ni l’accéléromètre ni le GPS n’ont donné d’échelle en mètres ; elle ne sert donc qu’à proposer les images à apparier."),
+    ES("Trayectoria de cámara: ni el acelerómetro ni el GPS dieron una escala en metros, así que solo sugiere qué fotogramas emparejar."),
+    PT("Trajetória da câmera: nem o acelerômetro nem o GPS deram uma escala em metros, então ela só sugere quais quadros corresponder."),
+    IT("Traiettoria camera: né l’accelerometro né il GPS hanno dato una scala in metri, quindi suggerisce soltanto quali fotogrammi abbinare."),
+    NL("Camerabaan: versnellingsmeter noch GPS gaf een schaal in meters, dus de baan stelt alleen voor welke beelden te matchen."),
+    RU("Траектория камеры: ни акселерометр, ни GPS не дали масштаб в метрах, поэтому траектория лишь подсказывает, какие кадры сопоставлять."),
+    TR("Kamera izi: ne ivmeölçer ne de GPS metre cinsinden ölçek verdi, bu yüzden iz yalnızca hangi karelerin eşleştirileceğini önerir."));
+
+SS_MSG(track_pairs_turned,
+    EN("Camera track: the frames are rotated before they are written, so the track only suggests which frames to match."),
+    JA("カメラ軌跡: フレームは回転して書き出されるため、軌跡は照合するフレームの候補を示すだけです。"),
+    ZH_HANS("相机轨迹：帧在写出前被旋转，因此轨迹只用于建议要匹配的帧。"),
+    ZH_HANT("相機軌跡：影格在寫出前被旋轉，因此軌跡只用於建議要比對的影格。"),
+    KO("카메라 궤적: 프레임이 회전된 뒤 기록되므로 궤적은 매칭할 프레임만 제안합니다."),
+    DE("Kamerabahn: Die Bilder werden vor dem Schreiben gedreht, die Bahn schlägt daher nur vor, welche Bilder abzugleichen sind."),
+    FR("Trajectoire de caméra : les images sont tournées avant d’être écrites ; elle ne sert donc qu’à proposer les images à apparier."),
+    ES("Trayectoria de cámara: los fotogramas se giran antes de escribirse, así que solo sugiere qué fotogramas emparejar."),
+    PT("Trajetória da câmera: os quadros são girados antes de serem gravados, então ela só sugere quais quadros corresponder."),
+    IT("Traiettoria camera: i fotogrammi vengono ruotati prima di essere scritti, quindi suggerisce soltanto quali fotogrammi abbinare."),
+    NL("Camerabaan: de beelden worden gedraaid voordat ze worden geschreven, dus de baan stelt alleen voor welke beelden te matchen."),
+    RU("Траектория камеры: кадры поворачиваются перед записью, поэтому траектория лишь подсказывает, какие кадры сопоставлять."),
+    TR("Kamera izi: kareler yazılmadan önce döndürülüyor, bu yüzden iz yalnızca hangi karelerin eşleştirileceğini önerir."));
+
+SS_MSG(tracking_camera,
+    EN("Following the camera: {0} of {1} frames of {2}"),
+    JA("カメラを追跡中: {2} の {1} フレーム中 {0} フレーム"),
+    ZH_HANS("正在跟踪相机：{2} 的 {1} 帧中的第 {0} 帧"),
+    ZH_HANT("正在追蹤相機：{2} 的 {1} 個影格中的第 {0} 個"),
+    KO("카메라 추적 중: {2}의 {1}개 프레임 중 {0}개"),
+    DE("Kamera wird verfolgt: {0} von {1} Bildern von {2}"),
+    FR("Suivi de la caméra : {0} images sur {1} de {2}"),
+    ES("Siguiendo la cámara: {0} de {1} fotogramas de {2}"),
+    PT("Seguindo a câmera: {0} de {1} quadros de {2}"),
+    IT("Tracciamento della camera: {0} fotogrammi su {1} di {2}"),
+    NL("Camera volgen: {0} van {1} beelden van {2}"),
+    RU("Отслеживание камеры: {0} из {1} кадров файла {2}"),
+    TR("Kamera izleniyor: {2} dosyasının {1} karesinden {0} tanesi"));
+
+SS_MSG(track_unwritable,
+    EN("The camera track could not be written to {0}; reconstruction will start without it."),
+    JA("カメラ軌跡を {0} に書き込めませんでした。復元は軌跡なしで開始します。"),
+    ZH_HANS("无法将相机轨迹写入 {0}；重建将在没有轨迹的情况下开始。"),
+    ZH_HANT("無法將相機軌跡寫入 {0}；重建將在沒有軌跡的情況下開始。"),
+    KO("카메라 궤적을 {0}에 쓸 수 없습니다. 궤적 없이 복원을 시작합니다."),
+    DE("Die Kamerabahn konnte nicht nach {0} geschrieben werden; die Rekonstruktion startet ohne sie."),
+    FR("La trajectoire de caméra n’a pas pu être écrite dans {0} ; la reconstruction démarrera sans elle."),
+    ES("No se pudo escribir la trayectoria de cámara en {0}; la reconstrucción empezará sin ella."),
+    PT("Não foi possível gravar a trajetória da câmera em {0}; a reconstrução começará sem ela."),
+    IT("Impossibile scrivere la traiettoria della camera in {0}; la ricostruzione partirà senza."),
+    NL("Het camerapad kon niet naar {0} worden geschreven; de reconstructie start zonder."),
+    RU("Не удалось записать траекторию камеры в {0}; реконструкция начнётся без неё."),
+    TR("Kamera izi {0} konumuna yazılamadı; yeniden yapılandırma onsuz başlayacak."));
+
+SS_MSG(track_plan,
+    EN("Frame plan from the camera track: {0} frames, between {1} and {2} per second."),
+    JA("カメラ軌跡によるフレーム計画: {0} フレーム（毎秒 {1}〜{2} フレーム）。"),
+    ZH_HANS("按相机轨迹的取帧计划：{0} 帧，每秒 {1} 到 {2} 帧。"),
+    ZH_HANT("按相機軌跡的取影格計畫：{0} 影格，每秒 {1} 到 {2} 影格。"),
+    KO("카메라 궤적에 따른 프레임 계획: {0}개 프레임, 초당 {1}~{2}장."),
+    DE("Bildplan aus der Kamerabahn: {0} Einzelbilder, zwischen {1} und {2} pro Sekunde."),
+    FR("Plan d’images d’après la trajectoire : {0} images, entre {1} et {2} par seconde."),
+    ES("Plan de fotogramas según la trayectoria: {0} fotogramas, entre {1} y {2} por segundo."),
+    PT("Plano de quadros pela trajetória da câmera: {0} quadros, entre {1} e {2} por segundo."),
+    IT("Piano dei fotogrammi dalla traiettoria: {0} fotogrammi, tra {1} e {2} al secondo."),
+    NL("Beeldplan uit de camerabaan: {0} beelden, tussen {1} en {2} per seconde."),
+    RU("План кадров по траектории камеры: {0} кадров, от {1} до {2} в секунду."),
+    TR("Kamera izine göre kare planı: {0} kare, saniyede {1} ile {2} arasında."));
+
 SS_MSG(motion_plan,
     EN("Motion analysis: {0} frames planned, between {1} and {2} per second."),
     JA("動き解析: {0} フレームを予定しました（毎秒 {1}〜{2} フレーム）。"),
@@ -755,6 +875,33 @@ SS_MSG(decode_fallback_ffmpeg,
     RU("Встроенный декодер не справился с этим файлом ({0}); переходим на "
        "ffmpeg"),
     TR("Yerleşik çözücü bu dosyayla baş edemedi ({0}); ffmpeg'e geçiliyor"));
+
+// {0} ffmpeg's own message, English.
+SS_MSG(video_select_refused,
+    EN("ffmpeg would not take the list of frames to read ({0}); reading every "
+       "frame instead, which is slower"),
+    JA("ffmpeg が読み込むフレームの一覧を受け付けませんでした（{0}）。代わりに"
+       "すべてのフレームを読み込むため、遅くなります"),
+    ZH_HANS("ffmpeg 没有接受要读取的帧列表（{0}），改为读取每一帧，速度较慢"),
+    ZH_HANT("ffmpeg 沒有接受要讀取的影格清單（{0}），改為讀取每一個影格，速度較慢"),
+    KO("ffmpeg이 읽을 프레임 목록을 받아들이지 않았습니다({0}). 대신 모든 "
+       "프레임을 읽으므로 더 느립니다"),
+    DE("ffmpeg hat die Liste der zu lesenden Einzelbilder nicht angenommen "
+       "({0}); stattdessen wird jedes Einzelbild gelesen, was langsamer ist"),
+    FR("ffmpeg n'a pas accepté la liste des images à lire ({0}) ; toutes les "
+       "images sont lues à la place, ce qui est plus lent"),
+    ES("ffmpeg no aceptó la lista de fotogramas que leer ({0}); se leen todos "
+       "los fotogramas, lo que es más lento"),
+    PT("O ffmpeg não aceitou a lista de quadros a ler ({0}); todos os quadros "
+       "são lidos, o que é mais lento"),
+    IT("ffmpeg non ha accettato l'elenco dei fotogrammi da leggere ({0}); "
+       "vengono letti tutti i fotogrammi, il che è più lento"),
+    NL("ffmpeg nam de lijst met te lezen beelden niet aan ({0}); in plaats "
+       "daarvan wordt elk beeld gelezen, wat langzamer is"),
+    RU("ffmpeg не принял список кадров для чтения ({0}); вместо этого читается "
+       "каждый кадр, что медленнее"),
+    TR("ffmpeg okunacak karelerin listesini kabul etmedi ({0}); bunun yerine "
+       "her kare okunuyor, bu daha yavaş"));
 
 SS_MSG(kept_frames,
     EN("Kept {0} frames -> {1}"),
@@ -2221,6 +2368,21 @@ SS_MSG(region_masks,
     NL("Interessegebied: {0} beelden gemaskeerd tot wat ze ervan tonen; {1}% van de pixels weggelaten"),
     RU("Область интереса: {0} изображений ограничены тем, что они из неё показывают; исключено {1}% пикселей"),
     TR("İlgi bölgesi: {0} görüntü bölgeden gösterdikleriyle maskelendi; piksellerin %{1}'i dışarıda"));
+
+SS_MSG(region_masks_reused,
+    EN("Region of interest: reused an earlier run's masks for {0} images; {1}% of pixels left out"),
+    JA("関心領域: 以前の実行のマスクを {0} 枚の画像に再利用しました。画素の {1}% を除外"),
+    ZH_HANS("感兴趣区域：{0} 张图像沿用了之前运行的蒙版；排除了 {1}% 的像素"),
+    ZH_HANT("感興趣區域：{0} 張影像沿用了之前執行的遮罩；排除了 {1}% 的像素"),
+    KO("관심 영역: 이미지 {0}장에 이전 실행의 마스크를 다시 사용했습니다. 픽셀의 {1}%를 제외"),
+    DE("Interessenbereich: Masken eines früheren Laufs für {0} Bilder wiederverwendet; {1}% der Pixel ausgelassen"),
+    FR("Région d'intérêt : masques d'une exécution précédente réutilisés pour {0} images ; {1} % des pixels écartés"),
+    ES("Región de interés: máscaras de una ejecución anterior reutilizadas para {0} imágenes; {1}% de píxeles fuera"),
+    PT("Região de interesse: máscaras de uma execução anterior reutilizadas para {0} imagens; {1}% dos píxeis de fora"),
+    IT("Regione di interesse: maschere di un'esecuzione precedente riutilizzate per {0} immagini; {1}% dei pixel esclusi"),
+    NL("Interessegebied: maskers van een eerdere run hergebruikt voor {0} beelden; {1}% van de pixels weggelaten"),
+    RU("Область интереса: для {0} изображений повторно использованы маски прошлого запуска; исключено {1}% пикселей"),
+    TR("İlgi bölgesi: {0} görüntü için önceki çalıştırmanın maskeleri yeniden kullanıldı; piksellerin %{1}'i dışarıda"));
 
 SS_MSG(err_partition_part,
     EN("--partition needs --partition-part between 0 and {0}"),

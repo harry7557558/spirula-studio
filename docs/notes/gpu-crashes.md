@@ -7,7 +7,9 @@ program does about each and what the crash report says.
 
 ## What crash.log records
 
-`app/CrashLog.cpp` writes a stack of `module+RVA` frames. It also writes the
+`app/CrashLog.cpp` writes a stack of `module+RVA` frames. Each is a return
+address and is named by the call before it, so a function that ends in a call
+that never returns (a `throw`, `abort`) keeps its own name. It also writes the
 lines that make a report from another machine readable without a reply:
 
 | line | written by | holds |
@@ -15,6 +17,7 @@ lines that make a report from another machine readable without a reply:
 | `vulkan:` | `app/VulkanLayers.cpp` at startup | `vulkan-1.dll`'s file version, and any loader variable that changes which layers or drivers load. Path variables are only said to be set, because their values name user folders. |
 | `vk layers:` | the same | each implicit layer registered under `SOFTWARE\Khronos\Vulkan\ImplicitLayers` (HKLM, then HKCU) and turned on there, with its DLL, and `(off)` when it is disabled |
 | `gpu (inference)`, `gpu (training)`, `gpu (sfm)` | each Vulkan runtime when it picks its device | model, driver name and version as the driver reports them, Vulkan version |
+| `pc:` | the handler, after a signal (not Windows) | the interrupted instruction. On macOS the stack below it starts at a return address instead, so a fault in a function that calls nothing appears only here |
 | `modules:` | the handler, at crash time (Windows) | file names of loaded DLLs outside the Windows folder: overlays, hooks, capture layers, antivirus |
 
 The notes live in `core/CrashNotes.h`. It is header-only because nn, sfm and

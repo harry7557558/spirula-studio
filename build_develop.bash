@@ -115,31 +115,6 @@ if [ "$(uname)" = "Darwin" ]; then
     esac
 fi
 
-# After the default, so an explicit -DSS_WARNINGS_AS_ERRORS=OFF wins.
-cmake -G Ninja -B "$build_dir" -DSS_WARNINGS_AS_ERRORS=$ss_werror "$@" || exit $?
-
-# Repair the ninja dependency log.
-if [ -f "$build_dir/.ninja_deps" ]; then
-    ss_deps_broken() {
-        case "$1" in
-            *"premature end of file"*|*"bad deps log signature"*|\
-            *"bad deps log version"*) return 0 ;;
-        esac
-        return 1
-    }
-    if ss_deps_broken "$(cmake --build "$build_dir" -- -t recompact 2>&1)"; then
-        # The rewrite is what heals it, so a second pass is what confirms it.
-        if ss_deps_broken "$(cmake --build "$build_dir" -- -t recompact 2>&1)"; then
-            echo "$build_dir/.ninja_deps did not survive a recompact -- removing it"
-            rm -f "$build_dir/.ninja_deps"
-        else
-            echo "repaired a corrupt $build_dir/.ninja_deps (this build recompiles everything once)"
-        fi
-    fi
-fi
-
-echo ""
-
 JOB_RAM_MB=750   # 750MB per job
 if [ "$(uname)" = "Darwin" ]; then
     # macOS has no MemAvailable; approximate with free+inactive pages.
@@ -178,6 +153,34 @@ fi
 MAX_JOBS_FROM_RAM=$(( AVAILABLE_MB / JOB_RAM_MB ))
 JOBS=$(( MAX_JOBS_FROM_RAM < CPU_CORES ? MAX_JOBS_FROM_RAM : CPU_CORES ))
 [ "$JOBS" -lt 1 ] && JOBS=1
+# The configure sizes its slangc pool from the same figure.
+export SS_BUILD_FREE_MB=$AVAILABLE_MB
+
+# After the default, so an explicit -DSS_WARNINGS_AS_ERRORS=OFF wins.
+cmake -G Ninja -B "$build_dir" -DSS_WARNINGS_AS_ERRORS=$ss_werror "$@" || exit $?
+
+# Repair the ninja dependency log.
+if [ -f "$build_dir/.ninja_deps" ]; then
+    ss_deps_broken() {
+        case "$1" in
+            *"premature end of file"*|*"bad deps log signature"*|\
+            *"bad deps log version"*) return 0 ;;
+        esac
+        return 1
+    }
+    if ss_deps_broken "$(cmake --build "$build_dir" -- -t recompact 2>&1)"; then
+        # The rewrite is what heals it, so a second pass is what confirms it.
+        if ss_deps_broken "$(cmake --build "$build_dir" -- -t recompact 2>&1)"; then
+            echo "$build_dir/.ninja_deps did not survive a recompact -- removing it"
+            rm -f "$build_dir/.ninja_deps"
+        else
+            echo "repaired a corrupt $build_dir/.ninja_deps (this build recompiles everything once)"
+        fi
+    fi
+fi
+
+echo ""
+
 echo "Build dir     : ${build_dir}"
 echo "Available RAM : ${AVAILABLE_MB} MB"
 echo "CPU cores     : ${CPU_CORES}"

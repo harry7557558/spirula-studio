@@ -88,6 +88,9 @@ struct LevelFrame {
     bool ok = false;
     Vec3 up_w{0, 0, 1};
     double tol_deg = 0;   // tilt past which a registration is refused
+    // Each up was measured (gravity along a camera track), not declared by the
+    // image: however many registrations it refuses, it is not what is wrong.
+    bool measured = false;
 };
 
 // Image indices are whatever the holder says: the mapper fills them with

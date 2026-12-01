@@ -38,9 +38,11 @@ void GuiApp::draw_dataset_form(float height, bool running) {
 
     // The action band's height is measured from the last frame, because how
     // tall it is depends on what it is saying.
-    ImGui::BeginChild("##dsform", ImVec2(0, height - _ds_action_h));
+    ImGui::BeginChild("##dsform", ImVec2(0, height - _ds_action_h), ImGuiChildFlags_NavFlattened);
 
     // Step settings stay editable until the runner consumes them; inputs and engine stay fixed.
+    ui::BeginCard("##dscard_sources");
+    ui::CardTitle(msg::batch_row_inputs);
     ImGui::BeginDisabled(native_work_busy());
     draw_dataset_source();
 
@@ -50,6 +52,7 @@ void GuiApp::draw_dataset_form(float height, bool running) {
     if (builtin_sfm_available() && colmap_available()) {
         ImGui::Spacing();
         int eng = _engine == Engine::BuiltIn ? 0 : 1;
+        ImGui::AlignTextToFramePadding();
         ui::Text(dmsg::reconstruction);
         ImGui::SameLine();
         if (ui::RadioButton(dmsg::engine_builtin, eng == 0)) eng = 0;
@@ -63,9 +66,10 @@ void GuiApp::draw_dataset_form(float height, bool running) {
         }
     }
     ImGui::EndDisabled();
+    ui::EndCard();
 
-    ImGui::Spacing();
-    ui::SeparatorText(msg::section_preset);
+    ui::BeginCard("##dscard_preset");
+    ui::CardTitle(msg::section_preset);
     // A batch owns these settings while it runs -- each row's come from its
     // own preset -- so what the running row IS building goes here instead.
     if (_batch_active) {
@@ -75,9 +79,10 @@ void GuiApp::draw_dataset_form(float height, bool running) {
         draw_dataset_preset_picker();
         ImGui::EndDisabled();
     }
+    ui::EndCard();
 
-    ImGui::Spacing();
-    ui::SeparatorText(dmsg::section_settings);
+    ui::BeginCard("##dscard_settings");
+    ui::CardTitle(dmsg::section_settings);
     // The GPU choice sits at the top of the settings it constrains: a preview,
     // a masking step and the reconstruction all run on it, so it is offered
     // before any of them can be started.
@@ -91,22 +96,32 @@ void GuiApp::draw_dataset_form(float height, bool running) {
     ImGui::Spacing();
 #endif
     draw_dataset_basics();
-    ImGui::Spacing();
+    ui::EndCard();
+
+    ui::BeginCard("##dscard_masks");
+    ui::CardTitle(dmsg::step_masks);
     ImGui::BeginDisabled(dataset_locked(Stage::Masks));
     draw_masking_options(dataset_masking_panel());
     ImGui::EndDisabled();
-    ImGui::Spacing();
+    ui::EndCard();
 
     // A laser scan gives the run its depth and normals.
+    ui::BeginCard("##dscard_geometry");
+    ui::CardTitle(msg::timing_part_geometry);
     ImGui::BeginDisabled(dataset_locked(Stage::Geometry) || !_lidar.empty());
     draw_geometry_options();
     ImGui::EndDisabled();
+    ui::EndCard();
+    ui::BeginCard("##dscard_dense");
+    ui::CardTitle(spirula::i18n::msg::dense::title);
     ImGui::BeginDisabled(dataset_locked(Stage::Dense));
     draw_dense_options();
     ImGui::EndDisabled();
-    ImGui::Spacing();
+    ui::EndCard();
 
     if (!_batch_active) {
+        ui::BeginCard("##dscard_train");
+        ui::CardTitle(msg::screen_training);
         ImGui::PushID("dataset_training");
         ImGui::BeginDisabled(running || native_work_busy());
         if (ui::Checkbox(dmsg::train_after_creation, &_dataset_training.enabled))
@@ -119,15 +134,17 @@ void GuiApp::draw_dataset_form(float height, bool running) {
         }
         ImGui::EndDisabled();
         ImGui::PopID();
-        ImGui::Spacing();
+        ui::EndCard();
     }
 
+    ui::BeginCard("##dscard_advanced");
     ImGui::BeginDisabled(dataset_locked(Stage::Features));
     if (effective_engine() == Engine::BuiltIn) draw_sfm_advanced();
     else                                       draw_colmap_options();
     ImGui::EndDisabled();
     // Tool locations are settings of the application, not of the run.
     draw_tool_locations();
+    ui::EndCard();
 
     ImGui::EndChild();
 
@@ -153,8 +170,8 @@ void GuiApp::draw_dataset_form(float height, bool running) {
         const bool adding = workspace_state().model && !_redo_model;
         ImGui::BeginDisabled(!ready || need_model || native_work_busy() ||
                              _batch_active);
-        if (ui::Button(adding ? dmsg::update_dataset : dmsg::create_dataset,
-                       ImVec2(px(kActionButtonW), px(kActionButtonH))))
+        if (ui::IconTextButton(adding ? dmsg::update_dataset : dmsg::create_dataset, Icon::Play,
+                               ui::Tone::Primary, ImVec2(px(kActionButtonW), px(kActionButtonH))))
             start_dataset_job();
         ImGui::EndDisabled();
         if (input_missing) {
@@ -192,12 +209,15 @@ void GuiApp::draw_dataset_form(float height, bool running) {
         }
     } else {
         if (_sfm.reviewing()) {
-            if (ui::Button(dmsg::review_continue, ImVec2(px(kActionButtonW), px(kActionButtonH))))
+            if (ui::IconTextButton(dmsg::review_continue, Icon::Forward, ui::Tone::Primary,
+                                   ImVec2(px(kActionButtonW), px(kActionButtonH))))
                 continue_frame_review();
             ui::help_on_hover(dmsg::review_hint);
             ImGui::SameLine();
         }
-        if (ui::Button(dmsg::cancel, ImVec2(px(kActionButtonW), px(kActionButtonH)))) cancel_dataset_job();
+        if (ui::IconTextButton(dmsg::cancel, Icon::Stop, ui::Tone::Normal,
+                               ImVec2(px(kActionButtonW), px(kActionButtonH))))
+            cancel_dataset_job();
     }
 
     // Both runners report through the same three states.
@@ -342,7 +362,7 @@ void GuiApp::draw_new_dataset() {
         if (!running && !source_preview_available() && !run_preview_available()) {
             _source_view.pause();
             ImGui::BeginChild("##dsEmptyPreview", ImVec2(0, col_h));
-            ui::CenteredText(dmsg::preview_choose_source);
+            ui::EmptyState(Icon::Image, dmsg::preview_choose_source);
             ImGui::EndChild();
         } else draw_dataset_right(ImGui::GetContentRegionAvail().y);
         ImGui::EndGroup();

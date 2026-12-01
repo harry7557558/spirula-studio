@@ -29,6 +29,8 @@ namespace gui {
 
 namespace {
 
+int g_view_keys_frame = -2;   // the last frame a viewport with saved views was hovered
+
 // Camera models offered by the web client (viewer.html #camera-model), with
 // per-model FOV ranges (viewer.html FOV_RANGE; EQUIRECTANGULAR is a fixed
 // full-sphere view with no FOV).
@@ -118,6 +120,10 @@ bool same_pose(const NavCamera& a, const NavCamera& b) {
 // ---------------------------------------------------------------------------
 // Framing + camera math
 // ---------------------------------------------------------------------------
+
+bool ViewportPanel::view_keys_live() {
+    return g_view_keys_frame >= ImGui::GetFrameCount() - 1;
+}
 
 void ViewportPanel::reset_pose(float radius) {
     // The web viewer's cam.reset() about the chosen centre: target = centre,
@@ -1195,7 +1201,10 @@ void ViewportPanel::handle_input(float /*item_h*/) {
             frame_view(cf, (float)r);
         }
     }
-    if (hovered && !io.WantTextInput) handle_view_keys();
+    if (hovered && !io.WantTextInput) {
+        if (_views) g_view_keys_frame = ImGui::GetFrameCount();
+        handle_view_keys();
+    }
 
     // Gamepad: always active, like the browser's gamepadTick loop.
     {
@@ -1345,8 +1354,10 @@ void ViewportPanel::draw_gizmo() const {
     const GizmoLayout g = gizmo_layout(_img_x, _img_y, _img_w, _img_h);
     if (!g.shown) return;
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    const bool light = light_backdrop();
     if (_giz_hover || (_giz_down && _giz_button == 0))
-        dl->AddCircleFilled(g.c, g.R + px(4.0f), IM_COL32(255, 255, 255, 38), 48);
+        dl->AddCircleFilled(g.c, g.R + px(4.0f), light ? IM_COL32(0, 0, 0, 22)
+                                                       : IM_COL32(255, 255, 255, 38), 48);
 
     int order[6] = {0, 1, 2, 3, 4, 5};
     float z[6];
@@ -1386,8 +1397,8 @@ void ViewportPanel::draw_gizmo() const {
     for (int i = 0; i < 3; i++) {
         const bool hot = _giz_hot == 6 + i || (_giz_down && _giz_button == i + 1);
         const ImVec2 c = g.btn[i];
-        dl->AddCircleFilled(c, g.rb, hot ? IM_COL32(255, 255, 255, 70)
-                                         : IM_COL32(20, 22, 26, 170), 24);
+        const ImU32 hot_fill = light ? IM_COL32(20, 22, 26, 225) : IM_COL32(255, 255, 255, 70);
+        dl->AddCircleFilled(c, g.rb, hot ? hot_fill : IM_COL32(20, 22, 26, 170), 24);
         const ImU32 ink = IM_COL32(235, 235, 235, 235);
         const float u = g.rb * 0.5f, t = px(1.6f);
         if (i == 0) {
@@ -1461,6 +1472,7 @@ void ViewportPanel::draw_overlays() {
         return std::isfinite(pixel.x) && std::isfinite(pixel.y);
     };
     ImDrawList* dl = ImGui::GetWindowDrawList();
+    const bool light = light_backdrop();
     dl->PushClipRect(ImVec2(_img_x, _img_y), ImVec2(_img_x+_img_w, _img_y+_img_h), true);
     if ((_cam.mode == NavCamera::Turntable || _cam.mode == NavCamera::Trackball)
         && ImGui::GetTime() < _focus_until) {
@@ -1498,7 +1510,8 @@ void ViewportPanel::draw_overlays() {
                 ImVec2 pa, pb;
                 if (project(mapped(a).data(), pa) && project(mapped(b).data(), pb)
                     && std::abs(pa.x-pb.x) < _img_w/2 && std::abs(pa.y-pb.y) < _img_h/2)
-                    dl->AddLine(pa, pb, IM_COL32(180, 125, 255, 230), 1.5f);
+                    dl->AddLine(pa, pb, light ? IM_COL32(118, 70, 214, 230)
+                                              : IM_COL32(180, 125, 255, 230), 1.5f);
             };
             for (const auto& l : shape.lines) {
                 for (size_t i = 1; i < l.pts.size(); i++) line(l.pts[i-1], l.pts[i]);
@@ -1517,6 +1530,7 @@ void ViewportPanel::draw_overlays() {
         ov.h = _img_h;
         ov.grid = _show_grid && external_grid();
         ov.grid_cell = world_grid_cell();
+        ov.light = light;
         ov.dl->PushClipRect(ImVec2(_img_x, _img_y),
                             ImVec2(_img_x + _img_w, _img_y + _img_h), true);
         _interactor->draw_viewport_overlay(ov);
@@ -1552,11 +1566,11 @@ constexpr int kOverlayColors = 3;
 
 // A child's background, drawn in its own draw list: imgui puts a child's
 // decorations in its parent's, under the image submitted after it.
-void overlay_backdrop(ImU32 fill, bool border) {
+void overlay_backdrop(ImU32 fill, bool border, float r = -1.0f) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetWindowPos();
     const ImVec2 q(p.x + ImGui::GetWindowWidth(), p.y + ImGui::GetWindowHeight());
-    const float r = ImGui::GetStyle().ChildRounding;
+    if (r < 0.0f) r = ImGui::GetStyle().ChildRounding;
     dl->AddRectFilled(p, q, fill, r);
     if (border) dl->AddRect(p, q, ImGui::GetColorU32(ImGuiCol_Border), r);
 }
@@ -1605,11 +1619,21 @@ void ViewportPanel::draw_controls(bool engine, const ImVec2& avail) {
     const ImGuiWindowFlags overlay = ImGuiWindowFlags_NoScrollbar |
         ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings |
         ImGuiWindowFlags_NoBackground;
+    // A strip of frosted glass: the controls float over the picture rather
+    // than sitting in boxes of their own.
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(kSpaceXs), px(kSpaceXs)));
     ImGui::BeginChild("##vpcontrols", ImVec2(0.0f, 0.0f),
-                      ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY, overlay);
+                      ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY |
+                          ImGuiChildFlags_AlwaysUseWindowPadding,
+                      overlay);
+    ImGui::PopStyleVar();
+    overlay_backdrop(ImGui::GetColorU32(fade(kFrameBg, 0.7f)), false, corner_px(10.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, fade(kText, 0.10f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, fade(kText, 0.16f));
     place(text_w(msg::viewport_options.get()) + 2.0f * st.FramePadding.x);
     const bool was_open = _options_open;
-    if (was_open) ImGui::PushStyleColor(ImGuiCol_Button, st.Colors[ImGuiCol_ButtonActive]);
+    if (was_open) ImGui::PushStyleColor(ImGuiCol_Button, fade(kText, 0.16f));
     if (ui::Button(msg::viewport_options)) _options_open = !_options_open;
     if (was_open) ImGui::PopStyleColor();
     _options_button_hovered = ImGui::IsItemHovered();
@@ -1642,6 +1666,7 @@ void ViewportPanel::draw_controls(bool engine, const ImVec2& avail) {
                  : spirula::i18n::format(msg::overlay_points, {(long long)_preview.num_points()}));
     const std::string legend = grid_legend();
     if (!legend.empty()) note(legend);
+    ImGui::PopStyleColor(3);
     ImGui::EndChild();
 
     if (_options_open) {
@@ -1939,6 +1964,10 @@ void ViewportPanel::draw(bool training, int step) {
     else                        draw_engine(training, avail, step);
 }
 
+bool ViewportPanel::light_backdrop() const {
+    return light_theme() && (_mode == Mode::Preview || _mode == Mode::Hardware);
+}
+
 unsigned ViewportPanel::pump_hardware(int W, int H) {
     if (!_hardware.loaded()) _hardware.load(_hardware_path, _hardware_center, _hardware_unit);
     float view[16], fx, fy;
@@ -1947,6 +1976,7 @@ unsigned ViewportPanel::pump_hardware(int W, int H) {
     auto gamut = spirula::gamut_to_rec709(kViewerGamuts[_gamut_idx]);
     HardwareSplatRenderer::Buffer buffer = HardwareSplatRenderer::Buffer::Rgb;
     if (!_buffer_keys.empty()) HardwareSplatRenderer::buffer(_buffer_keys[_buffer_idx], buffer);
+    _hardware.set_light(light_backdrop());
     _hardware_tex = _hardware.render(W, H, view, _cam_model, fx, fy,
         _primitive_idx, _sh_degree, gamut.data(), _transfer_idx, _linear_color, buffer);
     _refining = _hardware.refining();
@@ -1981,12 +2011,14 @@ unsigned ViewportPanel::pump_preview(const ImVec2& avail, int& W, int& H) {
     // kept the GPU busy whenever the pointer moved. A tool taking over the grid
     // does not set _dirty, so the flag is compared.
     const bool grid = _show_grid && !external_grid();
+    const bool light = light_backdrop();
     if (_preview_tex && !_dirty && !_moved_last_draw && grid == _preview_grid &&
-        W == _preview_display_w && H == _preview_display_h)
+        light == _preview_light && W == _preview_display_w && H == _preview_display_h)
         return _preview_tex;
     _preview_display_w = W;
     _preview_display_h = H;
     _preview_grid = grid;
+    _preview_light = light;
     _dirty = false;
     const float scale = preview_scale(W, H);
     float view[16];
@@ -1999,6 +2031,7 @@ unsigned ViewportPanel::pump_preview(const ImVec2& avail, int& W, int& H) {
     // Every switch the Options panel sets is read here, at the render that
     // clears _dirty: one handed over earlier would be a click behind.
     _preview.set_mesh_display(_mesh_shade, _mesh_flat, _mesh_color_on);
+    _preview.set_light(light);
     _preview.set_overlay(_roi_preview, _show_roi);
     _preview.dim_points_outside(_roi_points_inside, _show_roi);
     PreviewStyle style;
@@ -2327,17 +2360,26 @@ void ViewportPanel::draw_wipe(const ImVec2& tl, const ImVec2& size) const {
                           IM_COL32(0, 0, 0, 160), p);
         dl->AddText(at, IM_COL32(255, 255, 255, 255), label.c_str());
     }
-    const ImU32 line = IM_COL32(255, 255, 255, 220);
+    // White edged in black, so it shows over a white backdrop as over a black one.
+    const ImU32 edge = IM_COL32(0, 0, 0, 110), line = IM_COL32(255, 255, 255, 220);
+    auto rule = [&](ImVec2 a, ImVec2 b) {
+        dl->AddLine(a, b, edge, px(4.0f));
+        dl->AddLine(a, b, line, px(2.0f));
+    };
+    auto knob = [&](ImVec2 c) {
+        dl->AddCircleFilled(c, px(9.0f), edge, 24);
+        dl->AddCircleFilled(c, px(8.0f), line, 24);
+    };
     if (grid) {
         const ImVec2 cross(tl.x + (*_wipe_splits)[0] * size.x, tl.y + (*_wipe_splits)[1] * size.y);
-        dl->AddLine(ImVec2(cross.x, tl.y), ImVec2(cross.x, br.y), line, px(2.0f));
-        dl->AddLine(ImVec2(tl.x, cross.y), ImVec2(br.x, cross.y), line, px(2.0f));
-        dl->AddCircleFilled(cross, px(8.0f), line, 24);
+        rule(ImVec2(cross.x, tl.y), ImVec2(cross.x, br.y));
+        rule(ImVec2(tl.x, cross.y), ImVec2(br.x, cross.y));
+        knob(cross);
     } else {
         for (float split : *_wipe_splits) {
             const float x = tl.x + split * size.x;
-            dl->AddLine(ImVec2(x, tl.y), ImVec2(x, br.y), line, px(2.0f));
-            dl->AddCircleFilled(ImVec2(x, tl.y + size.y * 0.5f), px(8.0f), line, 24);
+            rule(ImVec2(x, tl.y), ImVec2(x, br.y));
+            knob(ImVec2(x, tl.y + size.y * 0.5f));
         }
     }
     dl->PopClipRect();
@@ -2410,7 +2452,7 @@ void ViewportPanel::draw_engine(bool training, const ImVec2& avail, int step) {
         ui::TextDisabledRaw(line);
     }
     if (!_last_error.empty() && _tex)
-        ui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), msg::viewport_render_error,
+        ui::TextColored(kErr, msg::viewport_render_error,
                         {_last_error});
 }
 

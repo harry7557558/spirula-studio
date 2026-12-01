@@ -192,6 +192,30 @@ void test_sharpness_precision() {
            "sharpness: sub-RGB8 contrast is measured before LUT grading and rounding");
 }
 
+// A near tie between two frames of a window must not turn on how many cores
+// scored them: the threaded score is the serial one to the last bit.
+void test_sharpness_threads() {
+    const int W = 1999, H = 1123;
+    std::vector<uint8_t> rgb8((size_t)W * H * 3), rgb48(rgb8.size() * 2);
+    uint32_t seed = 2463534242u;
+    for (size_t i = 0; i < rgb8.size(); i++) {
+        seed = seed * 1664525u + 1013904223u;
+        rgb8[i] = (uint8_t)(seed >> 24);
+        rgb48[i * 2] = rgb8[i];
+        rgb48[i * 2 + 1] = (uint8_t)(seed >> 16);
+    }
+    std::vector<float> one8, one48, many8, many48;
+    const double s8 = app::sharpness_score(rgb8.data(), W, H, one8);
+    const double s48 = app::sharpness_score_rgb48be(rgb48.data(), W, H, one48);
+    bool same = s8 > 0.0 && s48 > 0.0;
+    for (unsigned threads : {2u, 3u, 7u, 600u}) {
+        same = same && app::sharpness_score(rgb8.data(), W, H, many8, threads) == s8 &&
+               app::sharpness_score_rgb48be(rgb48.data(), W, H, many48, threads) == s48 &&
+               many8 == one8 && many48 == one48;
+    }
+    expect(same, "sharpness: the same bits on 1, 2, 3, 7 and 600 threads, RGB8 and RGB16");
+}
+
 void test_edge_width() {
     const int W = 640, H = 480;
     const float sharp = app::edge_width_px(squares(W, H, 1, false).data(), W, H);
@@ -233,6 +257,7 @@ int main() {
     test_similar();
     test_hash();
     test_sharpness_precision();
+    test_sharpness_threads();
     test_edge_width();
     std::printf("%s\n", g_failures ? "FAILED" : "PASSED");
     return g_failures;

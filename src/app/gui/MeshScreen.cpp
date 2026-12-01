@@ -131,7 +131,8 @@ void GuiApp::draw_mesh() {
         if (running || _mesh.state() != MeshRunner::State::Done || _mesh.output_path().empty())
             return;
         ImGui::SameLine(0.0f, px(18.0f));
-        if (ui::Button(msg::mesh_view_result)) open_mesh_preview();
+        if (ui::IconTextButton(msg::mesh_view_result, Icon::Viewer, ui::Tone::Ghost))
+            open_mesh_preview();
         ui::help_on_hover(msg::mesh_view_result_help);
     });
 
@@ -153,20 +154,27 @@ void GuiApp::draw_mesh() {
         ImGui::Spacing();
     }
     const float footer = px(kActionButtonH) + ImGui::GetTextLineHeightWithSpacing() * 2;
-    ImGui::BeginChild("##meshfields", ImVec2(0, -footer));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, kCardBg);
+    ImGui::BeginChild("##meshfields", ImVec2(0, -footer),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding |
+                          ImGuiChildFlags_NavFlattened);
+    ImGui::PopStyleColor();
     draw_mesh_options();
     ImGui::EndChild();
 
     ImGui::Spacing();
     if (running) {
-        if (ui::Button(msg::mesh_cancel, ImVec2(px(kActionButtonW), px(kActionButtonH)))) {
+        if (ui::IconTextButton(msg::mesh_cancel, Icon::Stop, ui::Tone::Normal,
+                               ImVec2(px(kActionButtonW), px(kActionButtonH)))) {
             if (_batch_active) _batch_stop_after = _batch_stop_now = true;
             _mesh.cancel();
         }
     } else {
         ImGui::BeginDisabled(_mesh_job.checkpoint.empty() || _batch_active ||
                              mesh_job_writes_nothing(_mesh_job));
-        if (ui::Button(msg::mesh_start, ImVec2(px(kActionButtonW), px(kActionButtonH)))) start_meshing();
+        if (ui::IconTextButton(msg::mesh_start, Icon::Mesh, ui::Tone::Primary,
+                               ImVec2(px(kActionButtonW), px(kActionButtonH))))
+            start_meshing();
         ImGui::EndDisabled();
         if (mesh_job_writes_nothing(_mesh_job)) ui::TextColoredWrapped(kErr, msg::mesh_no_output_warn);
         else if (!wide && _mesh_job.checkpoint.empty()) {
@@ -174,7 +182,7 @@ void GuiApp::draw_mesh() {
             ui::TextColored(kDim, msg::mesh_no_model);
         }
         if (_mesh.state() == MeshRunner::State::Failed) {
-            ui::TextColored(ImVec4(1, 0.5f, 0.5f, 1), msg::mesh_failed);
+            ui::TextColored(kErr, msg::mesh_failed);
             ui::TextDisabledRaw(_mesh.error());
         } else if (_mesh.state() == MeshRunner::State::Cancelled) {
             ui::TextColored(kDim, dmsg::cancelled);
