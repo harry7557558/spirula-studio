@@ -477,7 +477,13 @@ struct BundleRun {
 inline BundleRun solveBundle(BAProblem& P, SolverOptions sopt, VkContext* shared,
                              const std::function<BAProblem()>& rebuild = {}) {
     BundleRun r;
-    if (!P.intrinsics_priors.empty() || P.num_obs >= baHostObsThreshold().load()) sopt.real = RealCfg::CPU;
+    if (P.num_obs >= baHostObsThreshold().load()) sopt.real = RealCfg::CPU;
+    if (!P.intrinsics_priors.empty() && sopt.real != RealCfg::CPU) {
+        static std::atomic_flag reported = ATOMIC_FLAG_INIT;
+        if (!reported.test_and_set(std::memory_order_relaxed))
+            slog::diag(slog::Tag::Map, "[lens prior] using CPU bundle adjustment to apply the fisheye prior");
+        sopt.real = RealCfg::CPU;
+    }
     SolverCheckpoint ck;
     sopt.checkpoint = &ck;
     bool released = false;

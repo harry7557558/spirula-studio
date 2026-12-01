@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -667,6 +668,69 @@ void testIntrinsicsPrior() {
     }
 }
 
+void testLensPriorBuilder() {
+    auto build = [](uint32_t rays, double cx, double weight, bool rig, uint32_t free) {
+        sfm::Camera camera;
+        camera.id = 1;
+        camera.width = 640;
+        camera.height = 480;
+        camera.model = sfm::CamModel::OpenCVFisheye;
+        camera.fx = camera.fy = 280;
+        camera.cx = cx;
+        camera.cy = 240;
+        const std::map<uint32_t, sfm::Camera> defaults{{camera.id, camera}};
+        sfm::Image image;
+        image.camera_id = camera.id;
+        image.pose = {sfm::mat3Identity(), {0, 0, 0}};
+        BAProblem problem;
+        problem.num_frames = problem.num_images = 1;
+        problem.num_obs = rays;
+        problem.groups.push_back({0, 6, free, 6});
+        problem.image_group = {0};
+        problem.image_frame = {0};
+        problem.image_member = {rig ? 0u : kNoMember};
+        problem.obs_image.assign(rays, 0);
+        problem.obs_point.assign(rays, 0);
+        if (rig) {
+            problem.poses = {0, 0, M_PI / 2, 0, 0.25, 0};
+            problem.exts = {0, 0, 0, 0.5, -0.25, 0};
+            problem.members.push_back({});
+            problem.points = {0, -1, 1};
+        } else {
+            problem.poses = {0, 0, 0, 1.5, 0, 0};
+            problem.points = {0, 0, 1};
+        }
+        sfm::PerImageLensPrior prior(weight, defaults);
+        prior.record(0, camera);
+        prior.addTo(problem, {&image});
+        return problem.intrinsics_priors;
+    };
+    const auto empty = build(0, 320, 10, false, 2);
+    const auto data = build(64, 320, 10, false, 2);
+    const auto rig = build(64, 320, 10, true, 2);
+    const auto entered = build(0, 600, 10, false, 2);
+    const auto missed = build(0, 10000, 10, false, 2);
+    const bool exists = empty.size() == 1 && data.size() == 1 && rig.size() == 1 && entered.size() == 1;
+    report("lens prior on free focal prefix and circle entry",
+           exists && entered[0].count == 2 && entered[0].precision[0] > 0 && missed.empty() ? 0 : 1, 0.5);
+    if (exists) {
+        const auto& c = empty[0].precision;
+        const auto& x = data[0].precision;
+        report("lens prior zero rays retain weight", c[0] > 0 && std::fabs(c[0] - c[2]) < 1e-10 ? 0 : 1, 0.5);
+        report("linked rays reduce support penalty only along their axis",
+               x[0] < c[0] / 2 && std::fabs(x[2] - c[2]) < 1e-10 ? 0 : 1, 0.5);
+        report("lens prior uses packed rig frame and member",
+               relMax(x.data(), rig[0].precision.data(), 3), 1e-12);
+    }
+    bool rejected = false;
+    try {
+        build(0, 320, std::numeric_limits<double>::max(), false, 6);
+    } catch (const std::overflow_error&) {
+        rejected = true;
+    }
+    report("lens prior rejects overflowing weight", rejected ? 0 : 1, 0.5);
+}
+
 // A full solve has to descend, and the two linear solvers have to agree on
 // where it lands.
 void testFullSolve(uint32_t model, uint32_t groups, uint32_t rig = 0) {
@@ -786,6 +850,7 @@ int run(int argc, char** argv) {
     }
     testDenseSchurDeterminism();
     testIntrinsicsPrior();
+    testLensPriorBuilder();
 
     if (!quick)
         for (uint32_t model : {3u, 6u, 7u, 8u})
