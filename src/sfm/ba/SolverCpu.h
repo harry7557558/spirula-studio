@@ -776,6 +776,11 @@ private:
     // points, so App/Bp need no atomics (observations are stored point-major).
     void jacobianPass() {
         auto tp = Clock::now();
+        frameRot_.resize(P_.num_frames);
+        for (uint32_t f = 0; f < P_.num_frames; f++) axisTable(&P_.poses[6 * (size_t)f], frameRot_[f]);
+        memberRot_.resize(P_.members.size());
+        for (size_t m = 0; m < P_.members.size(); m++)
+            axisTable(&P_.exts[P_.members[m].ext_offset], memberRot_[m]);
         withLoss(opt_.loss, [&](auto L) {
             using LT = decltype(L);
             const int nt = (int)ptSplit_.size() - 1;
@@ -793,7 +798,8 @@ private:
                         const uint32_t emask = emask_[img];
                         double* jc = jac32_ ? jcl : &Jc_[P_.jc_off[o]];
                         double* jp = jac32_ ? jpl : &Jp_[6 * (size_t)o];
-                        const double* pose = &P_.poses[6 * (size_t)frame_[img]];
+                        const uint32_t f = frame_[img];
+                        const double* pose = &P_.poses[6 * (size_t)f];
                         withModel(model_[img], [&](auto M) {
                             using MT = decltype(M);
                             // The evaluated block is [6 | NE | kNumIntr]; the
@@ -802,12 +808,14 @@ private:
                             const int NE = rig ? 6 : 0;
                             const int DOF = 6 + NE + MT::kNumIntr;
                             if (rig)
-                                jacobianRig<MT>(pose, &P_.exts[eoff_[img]], &P_.intr[ioff_[img]],
+                                jacobianRig<MT>(frameRot_[f], pose + 3, memberRot_[P_.image_member[img]],
+                                                &P_.exts[eoff_[img] + 3], &P_.intr[ioff_[img]],
                                                 &P_.points[3 * (size_t)p], &P_.obs_xy[2 * (size_t)o],
                                                 r, jcf, jpf);
                             else
-                                jacobian<MT>(pose, &P_.intr[ioff_[img]], &P_.points[3 * (size_t)p],
-                                             &P_.obs_xy[2 * (size_t)o], r, jcf, jpf);
+                                jacobian<MT>(frameRot_[f], pose + 3, &P_.intr[ioff_[img]],
+                                             &P_.points[3 * (size_t)p], &P_.obs_xy[2 * (size_t)o], r, jcf,
+                                             jpf);
                             const double sw =
                                 std::sqrt(LT::weight(r[0] * r[0] + r[1] * r[1], lossParam_));
                             for (int row = 0; row < 2; row++) {
@@ -1843,6 +1851,7 @@ private:
         maxSum += mx;
         count += (uint32_t)taskSec_.size();
     }
+    std::vector<AxisTable> frameRot_, memberRot_;  // rebuilt by every jacobianPass()
     std::unique_ptr<double[]> camRows_;  // the pass's rows in camera order (camRows32_ when jac32_)
     std::unique_ptr<float[]> camRows32_;
     std::vector<uint64_t> camRowOff_;  // per image, where its rows start
