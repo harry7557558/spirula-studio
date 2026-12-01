@@ -395,6 +395,15 @@ constexpr int M_PINHOLE = 0;
 // each, all of them filled a 16 GB card. A regular stride keeps the preview under this.
 constexpr int64_t kMaxPreviewPoints = 10'000'000;
 
+// A line colour chosen for the dark backdrop, made to read on the white one:
+// deepened, and a dim line faded toward the white instead of darkened.
+void line_ink(bool light, const float in[3], bool dim, float out[3]) {
+    for (int j = 0; j < 3; j++) {
+        const float deep = light ? 0.72f * in[j] : in[j];
+        out[j] = !dim ? deep : light ? 1.0f - 0.42f * (1.0f - deep) : 0.5f * in[j];
+    }
+}
+
 }  // namespace
 
 bool PreviewRenderer::ensure_program() {
@@ -544,16 +553,27 @@ void PreviewRenderer::ensure_grid(float scene_radius, float view_dist,
     // pans don't rebuild the VBO every frame.
     bool recenter = std::abs(tx - _grid_center[0]) > 0.25f * half * s ||
                     std::abs(ty - _grid_center[1]) > 0.25f * half * s;
-    if (_vao_grid && s == _grid_spacing && half == _grid_half && !recenter)
+    if (_vao_grid && s == _grid_spacing && half == _grid_half && !recenter &&
+        _grid_light == _light)
         return;
     const long gx0 = std::lround(tx / s), gy0 = std::lround(ty / s);
     const float cx = gx0 * s, cy = gy0 * s;
     constexpr int kSub = 4;                // sub-segments per cell edge
-    const float kMinor[3] = {0.28f, 0.30f, 0.33f};
-    const float kMajor[3] = {0.45f, 0.47f, 0.50f};
-    const float kAxis[3][3] = {{0.98f, 0.20f, 0.31f},    // +X
-                               {0.55f, 0.86f, 0.00f},    // +Y
-                               {0.16f, 0.55f, 0.98f}};   // +Z
+    static const float kDark[5][3] = {{0.28f, 0.30f, 0.33f},    // minor
+                                      {0.45f, 0.47f, 0.50f},    // major
+                                      {0.98f, 0.20f, 0.31f},    // +X
+                                      {0.55f, 0.86f, 0.00f},    // +Y
+                                      {0.16f, 0.55f, 0.98f}};   // +Z
+    static const float kLight[5][3] = {{0.84f, 0.85f, 0.87f},
+                                       {0.66f, 0.68f, 0.72f},
+                                       {0.85f, 0.11f, 0.22f},
+                                       {0.30f, 0.62f, 0.00f},
+                                       {0.08f, 0.42f, 0.86f}};
+    const float(*ink)[3] = _light ? kLight : kDark;
+    const float* kMinor = ink[0];
+    const float* kMajor = ink[1];
+    const float* kAxis[3] = {ink[2], ink[3], ink[4]};
+    _grid_light = _light;
     std::vector<VL> g;
     g.reserve(((size_t)(4*half + 2) * 2*half + 3*half) * 2 * kSub);
     auto vert = [&](float x, float y, float z, const float c[3]) {
@@ -809,11 +829,11 @@ bool PreviewRenderer::build(const ParsedDataset& ds, const PostSplitCameras& pos
     // ---- camera frusta: frustum_template per distinct intrinsics, rotated --
     // Laid out selected, bright (border + anchors), dim (gridlines), then one
     // group per colour, so render() draws each range in its colour.
-    auto color_key = [](const float* c, float mul) {
+    auto color_key = [](const float* c, bool dim) {
         uint32_t k = 0;
         for (int j = 0; j < 3; j++)
-            k = (k << 8) | (uint32_t)std::lround(std::clamp(c[j] * mul, 0.0f, 1.0f) * 255.0f);
-        return k;
+            k = (k << 8) | (uint32_t)std::lround(std::clamp(c[j], 0.0f, 1.0f) * 255.0f);
+        return k << 1 | (dim ? 1u : 0u);
     };
     // Groups 0..2 are selected / bright / dim; 3 + k is color_order[k].
     enum { kHot, kBright, kDim, kColor0 };
@@ -854,8 +874,8 @@ bool PreviewRenderer::build(const ParsedDataset& ds, const PostSplitCameras& pos
         const bool selected = cam_selected && cam_selected[i];
         const float validation_color[3] = {1.0f, 0.35f, 0.65f};
         const float* rgb = cam_rgb ? &cam_rgb[i*3] : held_out[i] && !selected ? validation_color : nullptr;
-        const uint32_t key_bright = rgb ? color_key(rgb, 1.0f) : 0;
-        const uint32_t key_dim = rgb ? color_key(rgb, 0.5f) : 0;
+        const uint32_t key_bright = rgb ? color_key(rgb, false) : 0;
+        const uint32_t key_dim = rgb ? color_key(rgb, true) : 0;
         const float* M = &ds.c2w[i*12];
         float t[3] = {M[3], M[7], M[11]};
         map_pt(t, cp.c);
@@ -967,7 +987,8 @@ bool PreviewRenderer::build(const ParsedDataset& ds, const PostSplitCameras& pos
         CamGroup g;
         g.first = group_first[kColor0 + k];
         g.count = group_size[kColor0 + k];
-        for (int j = 0; j < 3; j++) g.rgb[j] = ((color_order[k] >> (8 * (2 - j))) & 255) / 255.0f;
+        for (int j = 0; j < 3; j++) g.rgb[j] = ((color_order[k] >> (8 * (2 - j) + 1)) & 255) / 255.0f;
+        g.dim = color_order[k] & 1u;
         _cam_groups.push_back(g);
     }
     _num_cam_verts = n_cam_verts;
@@ -1093,6 +1114,7 @@ unsigned PreviewRenderer::render(int W, int H, const float view[16],
     glx::BindFramebuffer(GL_FRAMEBUFFER, (GLuint)_fbo);
     glViewport(0, 0, W, H);
     if (st.transparent) glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    else if (_light) glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
     else glClearColor(0.05f, 0.055f, 0.065f, 1.0f);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -1190,24 +1212,30 @@ unsigned PreviewRenderer::render(int W, int H, const float view[16],
         glx::Uniform1f(_u_scale, fs);
         glx::Uniform1f(_u_dscale, fs);
         glx::BindVertexArray(_vao_cam);
+        auto colour = [&](const float rgb[3], bool dim) {
+            float c[3];
+            line_ink(_light, rgb, dim, c);
+            glx::Uniform4f(_u_color, c[0], c[1], c[2], 1.0f);
+        };
         // Selected first, in a colour the frusta are not already drawn in:
         // theirs is orange, which is what a selected POINT is tinted.
+        const float hot[3] = {0.25f, 0.92f, 1.0f}, orange[3] = {1.0f, 0.62f, 0.25f};
         if (_num_cam_sel > 0) {
-            glx::Uniform4f(_u_color, 0.25f, 0.92f, 1.0f, 1.0f);
+            colour(hot, false);
             glDrawArrays(GL_LINES, 0, (GLsizei)_num_cam_sel);
         }
-        glx::Uniform4f(_u_color, 1.0f, 0.62f, 0.25f, 1.0f);
+        colour(orange, false);
         glDrawArrays(GL_LINES, (GLint)_num_cam_sel, (GLsizei)_num_cam_bright);
         int64_t grouped = 0;
         for (const CamGroup& g : _cam_groups) grouped += g.count;
         const int64_t rest = _num_cam_verts - _num_cam_sel - _num_cam_bright - grouped;
         if (rest > 0) {
-            glx::Uniform4f(_u_color, 0.5f, 0.31f, 0.125f, 1.0f);
+            colour(orange, true);
             glDrawArrays(GL_LINES, (GLint)(_num_cam_sel + _num_cam_bright),
                          (GLsizei)rest);
         }
         for (const CamGroup& g : _cam_groups) {
-            glx::Uniform4f(_u_color, g.rgb[0], g.rgb[1], g.rgb[2], 1.0f);
+            colour(g.rgb, g.dim);
             glDrawArrays(GL_LINES, (GLint)g.first, (GLsizei)g.count);
         }
     }
@@ -1247,7 +1275,7 @@ void PreviewRenderer::set_overlay(std::shared_ptr<const spirula::RegionOverlay> 
 void PreviewRenderer::dim_points_outside(std::shared_ptr<const std::vector<uint8_t>> flags, bool on) {
     on = on && flags;
     if (!_vbo_pts || _pts_rgb.empty() || (!on && !_pts_tinted) ||
-        (on && _pts_tinted && flags == _tint_flags))
+        (on && _pts_tinted && flags == _tint_flags && _tint_light == _light))
         return;
     static const std::vector<uint8_t> none;
     const std::vector<uint8_t>& inside = flags ? *flags : none;
@@ -1260,7 +1288,9 @@ void PreviewRenderer::dim_points_outside(std::shared_ptr<const std::vector<uint8
         float c[3] = {_pts_rgb[i * 3], _pts_rgb[i * 3 + 1], _pts_rgb[i * 3 + 2]};
         const size_t src = i * (size_t)_pts_stride;
         if (on && src < inside.size() && !inside[src]) {
-            const float g = 0.3f * (0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2]);
+            // A faint grey: dark on the dark backdrop, pale on the white one.
+            const float l = 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2];
+            const float g = _light ? 1.0f - 0.3f * (1.0f - l) : 0.3f * l;
             for (float& x : c) x = 0.15f * x + 0.85f * g;
         }
         v.ax = c[0];
@@ -1272,6 +1302,7 @@ void PreviewRenderer::dim_points_outside(std::shared_ptr<const std::vector<uint8
     glx::BindBuffer(GL_ARRAY_BUFFER, 0);
     _pts_tinted = on;
     _tint_flags = on ? flags : nullptr;
+    _tint_light = _light;
 }
 
 void PreviewRenderer::destroy_overlay_gl() {
@@ -1351,8 +1382,13 @@ void PreviewRenderer::draw_overlay(const float view[16], bool orthographic) {
     const std::vector<spirula::RegionOverlay::Layer>& layers = _ov_local->layers;
     const float fill = layers.size() > 1 ? 0.12f : 0.2f;
     glx::BindVertexArray(_vao_ov);
+    auto colour = [&](size_t k) {
+        float c[3];
+        line_ink(_light, layers[k].rgb, false, c);
+        glx::Uniform4f(_u_color, c[0], c[1], c[2], 1.0f);
+    };
     for (size_t k = 0; k < layers.size(); k++) {
-        glx::Uniform4f(_u_color, layers[k].rgb[0], layers[k].rgb[1], layers[k].rgb[2], 1.0f);
+        colour(k);
         glx::Uniform1f(_u_alpha, fill);
         glDrawArrays(GL_TRIANGLES, (GLint)_ov_first[k], (GLsizei)(_ov_first[k + 1] - _ov_first[k]));
     }
@@ -1380,7 +1416,7 @@ void PreviewRenderer::draw_overlay(const float view[16], bool orthographic) {
     glx::BindBuffer(GL_ARRAY_BUFFER, (GLuint)_vbo_ovl);
     glx::BufferData(GL_ARRAY_BUFFER, (glx::glSizeiptr)(lines.size() * sizeof(VL)), lines.data(), GL_STREAM_DRAW);
     for (size_t k = 0; k < layers.size(); k++) {
-        glx::Uniform4f(_u_color, layers[k].rgb[0], layers[k].rgb[1], layers[k].rgb[2], 1.0f);
+        colour(k);
         glx::Uniform1f(_u_alpha, 0.95f);
         glx::Uniform1f(_u_dash, _ov_dash[k]);
         glDrawArrays(GL_LINES, (GLint)first[k], (GLsizei)(first[k + 1] - first[k]));

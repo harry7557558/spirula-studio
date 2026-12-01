@@ -151,9 +151,9 @@ const ImVec4 kAccents[kAccentCount] = {
 
 void fill_stops(int fill, ImVec4 out[4]) {
     static const ImVec4 fixed[kFillCount][4] = {
+        {},                                                         // the accent's
         {{0.545f, 0.361f, 0.965f, 1}, {0.231f, 0.616f, 1.000f, 1},
          {0.133f, 0.827f, 0.773f, 1}, {0.420f, 0.910f, 0.627f, 1}},   // spectrum
-        {},                                                         // the accent's
         {{0.165f, 0.333f, 0.890f, 1}, {0.169f, 0.514f, 0.973f, 1},
          {0.122f, 0.698f, 0.910f, 1}, {0.200f, 0.839f, 0.851f, 1}},   // ocean
         {{0.855f, 0.243f, 0.471f, 1}, {0.937f, 0.384f, 0.337f, 1},
@@ -162,7 +162,7 @@ void fill_stops(int fill, ImVec4 out[4]) {
          {0.380f, 0.776f, 0.341f, 1}, {0.663f, 0.855f, 0.271f, 1}},   // forest
     };
     fill = std::clamp(fill, 0, kFillCount - 1);
-    if (fill == 1) {
+    if (fill == 0) {
         const ImVec4 c = kAccents[std::clamp(appearance().accent, 0, kAccentCount - 1)];
         out[0] = mix(c, ImVec4(0, 0, 0, 1), 0.12f);
         out[1] = c;
@@ -288,11 +288,15 @@ void damp_wheel_scroll() {
     ImGuiContext& g = *GImGui;
     ImGuiWindow* w = g.WheelingWindow;
     if (!w || g.WheelingWindowScrolledFrame != g.FrameCount) return;
+    // Vertical only: ImGui's horizontal step is already 2 lines.
     const float k = kWheelScrollLines / 5.0f;
-    for (int axis = 0; axis < 2; axis++) {
-        float& target = w->ScrollTarget[axis];
-        if (target != FLT_MAX) target = w->Scroll[axis] + (target - w->Scroll[axis]) * k;
-    }
+    float& target = w->ScrollTarget[ImGuiAxis_Y];
+    if (target != FLT_MAX) target = w->Scroll[ImGuiAxis_Y] + (target - w->Scroll[ImGuiAxis_Y]) * k;
+}
+
+bool window_overflows(const char* title) {
+    const ImGuiWindow* w = ImGui::FindWindowByName(title);
+    return w && w->ScrollMax.y > px(kSpaceXs);
 }
 
 // Into the window's own draw list, after its contents: the shadow lies wholly
@@ -330,6 +334,25 @@ void shadow_floating_windows() {
                         ImGuiWindowFlags_NoBackground)))
             draw_shadow(w, 1.4f);
     }
+}
+
+namespace {
+// The last form label drawn: its window and frame, where its field starts.
+struct LabelHit {
+    ImGuiID window = 0;
+    int frame = -1;
+    ImVec2 field;
+    bool hovered = false;
+} g_label;
+}  // namespace
+
+bool last_item_label_hovered(bool allow_disabled) {
+    const ImGuiContext& g = *GImGui;
+    const ImVec2 at = g.LastItemData.Rect.Min;
+    if (!allow_disabled && (g.LastItemData.ItemFlags & ImGuiItemFlags_Disabled)) return false;
+    return g_label.hovered && g_label.frame == g.FrameCount &&
+           g.CurrentWindow && g_label.window == g.CurrentWindow->ID &&
+           std::fabs(at.x - g_label.field.x) < 1.0f && std::fabs(at.y - g_label.field.y) < 1.0f;
 }
 
 bool form_label(const char* text, const ImVec4* colour) {
@@ -376,7 +399,9 @@ bool form_label(const char* text, const ImVec4* colour) {
             ImGui::SetNextItemWidth(fill(avail));
         }
     }
-    return ImGui::IsMouseHoveringRect(lo, hi) && ImGui::IsWindowHovered();
+    const bool hovered = ImGui::IsMouseHoveringRect(lo, hi) && ImGui::IsWindowHovered();
+    g_label = {w->ID, g.FrameCount, ImGui::GetCursorScreenPos(), hovered};
+    return hovered;
 }
 
 // ---------------------------------------------------------------------------

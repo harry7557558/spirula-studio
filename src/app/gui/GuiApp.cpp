@@ -250,6 +250,7 @@ void GuiApp::load_settings() {
     std::string saved_lang;
     std::ifstream f(settings_path());
     if (!f) {
+        apply_appearance();
         spirula::i18n::init(spirula::i18n::lang_arg(), nullptr);
         return;
     }
@@ -285,7 +286,10 @@ void GuiApp::load_settings() {
                                                     : v == "pearl"  ? Appearance::Theme::Pearl
                                                                     : Appearance::Theme::Abyss;
         else if (k == "accent") appearance().accent = std::clamp(atoi(v.c_str()), 0, kAccentCount - 1);
-        else if (k == "progress_fill") appearance().fill = std::clamp(atoi(v.c_str()), 0, kFillCount - 1);
+        else if (k == "progress_fill") {
+            for (int i = 0; i < kFillCount; i++)
+                if (v == kFillKeys[i]) appearance().fill = i;
+        }
         else if (k == "density") appearance().compact = v != "comfortable";
         else if (k == "text_size") appearance().text = std::clamp((float)atof(v.c_str()), 0.8f, 1.3f);
         else if (k == "corners") appearance().corners = std::clamp((float)atof(v.c_str()), 0.0f, 1.0f);
@@ -349,7 +353,7 @@ void GuiApp::save_settings() {
                                   : theme == Appearance::Theme::Pearl  ? "pearl"
                                                                        : "abyss");
     std::fprintf(f, "accent=%d\n", appearance().accent);
-    std::fprintf(f, "progress_fill=%d\n", appearance().fill);
+    std::fprintf(f, "progress_fill=%s\n", kFillKeys[std::clamp(appearance().fill, 0, kFillCount - 1)]);
     std::fprintf(f, "density=%s\n", appearance().compact ? "compact" : "comfortable");
     std::fprintf(f, "text_size=%.2f\n", appearance().text);
     std::fprintf(f, "corners=%.2f\n", appearance().corners);
@@ -657,6 +661,9 @@ void GuiApp::frame() {
     draw_menu_bar();
     handle_back_input();
     handle_shortcuts();
+    // The status bar and Activity show both runs' progress from any screen.
+    tick_train_clock(_runner.phase(), _runner.latest_progress());
+    _mesh.poll();
     // The rail, then the screen beside it; the status bar under both.
     const float body_h = ImGui::GetContentRegionAvail().y - status_bar_height();
     draw_rail(body_h);

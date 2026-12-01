@@ -275,7 +275,7 @@ void EditSession::draw_viewport_overlay(const ViewportOverlay& v) {
         float target[3] = {0, 0, 0};
         if (_panel) _panel->nav_target(target);
         const double focus[3] = {target[0], target[1], target[2]};
-        draw_world_grid(v.dl, origin, f.cam, saved_to_shared(), v.grid_cell, focus);
+        draw_world_grid(v.dl, origin, f.cam, saved_to_shared(), v.grid_cell, focus, v.light);
     }
     if (have && _dist_scale.active()) {
         _dist_scale.draw_overlay(v.dl, v, f.cam,

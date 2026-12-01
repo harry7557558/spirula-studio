@@ -66,26 +66,31 @@ double ceiling(const ResourceForecast& f) {
 }
 
 // Stacked from the left: this job solid, its growth to the projected peak
-// faint, then other programs grey. Whole pixels, one rounded outline.
+// faint, then other programs grey. Whole pixels, one rounded outline; each
+// part is the whole rounded bar cut to its span, so the ends follow the corners.
 void stacked_bar(float width, const ResourceForecast& f, ImVec4 color) {
     const float h = std::floor(ImGui::GetTextLineHeight());
     const ImVec2 cursor = ImGui::GetCursorScreenPos();
     const ImVec2 p(std::floor(cursor.x), std::floor(cursor.y));
     const float w = std::floor(width);
+    const ImVec2 q(p.x + w, p.y + h);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float r = ImGui::GetStyle().FrameRounding;
+    const float r = std::min(ImGui::GetStyle().FrameRounding, 0.5f * h);
     auto x = [&](double bytes) {
         return p.x + std::round(w * (float)std::clamp(bytes / f.capacity, 0.0, 1.0));
     };
+    auto part = [&](float x0, float x1, ImU32 col) {
+        if (x1 <= x0) return;
+        dl->PushClipRect(ImVec2(x0, p.y), ImVec2(x1, q.y), true);
+        dl->AddRectFilled(p, q, col, r);
+        dl->PopClipRect();
+    };
     const double grown = f.projected ? std::max(f.peak_mean, f.ours) : f.ours;
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(ImGuiCol_FrameBg), r);
-    dl->PushClipRect(p, ImVec2(p.x + w, p.y + h), true);
-    dl->AddRectFilled(ImVec2(x(grown), p.y), ImVec2(x(grown + f.others), p.y + h),
-                      with_alpha(kOthers, 0.45f));
-    dl->AddRectFilled(ImVec2(x(f.ours), p.y), ImVec2(x(grown), p.y + h), with_alpha(color, 0.3f));
-    dl->AddRectFilled(p, ImVec2(x(f.ours), p.y + h), ImGui::GetColorU32(color));
-    dl->PopClipRect();
-    dl->AddRect(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(ImGuiCol_Border), r);
+    dl->AddRectFilled(p, q, ImGui::GetColorU32(ImGuiCol_FrameBg), r);
+    part(x(grown), x(grown + f.others), with_alpha(kOthers, 0.45f));
+    part(x(f.ours), x(grown), with_alpha(color, 0.3f));
+    part(p.x, x(f.ours), ImGui::GetColorU32(color));
+    dl->AddRect(p, q, ImGui::GetColorU32(ImGuiCol_Border), r);
 }
 
 }  // namespace

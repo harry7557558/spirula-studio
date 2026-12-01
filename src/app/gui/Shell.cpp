@@ -98,7 +98,10 @@ const std::vector<GuiApp::WorkspaceDef>& GuiApp::workspaces() {
 }
 
 bool GuiApp::workspace_blocked(Screen s) const {
-    return s != _screen && s == Screen::NewDataset && native_work_busy() && !dataset_busy();
+    if (s == _screen) return false;
+    // As the Train header: a run being prepared has no clean point to leave at.
+    if (_screen == Screen::Train && _runner.phase() == TrainRunner::Phase::Preparing) return true;
+    return s == Screen::NewDataset && native_work_busy() && !dataset_busy();
 }
 
 void GuiApp::draw_rail(float height) {

@@ -160,30 +160,36 @@ void GuiApp::draw_language_menu() {
         }
     }
 
-    if (const CjkFace* f = _fonts.optional_face()) {
+    if (_fonts.optional_face()) {
         ImGui::Separator();
-        ImGui::PushTextWrapPos(px(360.0f));
-        // The language's own name, not CjkFace::label -- that one is English
-        // ("Korean"), which is the one word in this sentence a reader of a
-        // Korean UI did not ask for.
-        ui::TextDisabled(msg::font_needed,
-                         {i18n::native_name(before), human_bytes(f->bytes)});
-        ImGui::PopTextWrapPos();
-        if (!FontSet::fetch_enabled()) {
-            ui::TextDisabled(msg::font_no_fetch);
-        } else if (_font_download.state() == FileDownload::State::Running) {
-            download_bar(_font_download, msg::font_downloading.get());
-        } else {
-            if (ui::Button(msg::font_download, ImVec2(px(340.0f), 0))) {
-                _font_fetching = f;
-                _font_download.start(PendingDownload{f->url, cjk_face_download_path(*f), f->bytes});
-            }
-            if (_font_download.state() == FileDownload::State::Failed)
-                ui::TextColoredWrapped(kErr, msg::font_failed,
-                                       {_font_download.status()});
-        }
+        draw_font_offer(px(360.0f));
     }
     ImGui::EndMenu();
+}
+
+void GuiApp::draw_font_offer(float wrap) {
+    const CjkFace* f = _fonts.optional_face();
+    if (!f) return;
+    ImGui::PushTextWrapPos(wrap);
+    // The language's own name, not CjkFace::label -- that one is English
+    // ("Korean"), which is the one word in this sentence a reader of a
+    // Korean UI did not ask for.
+    ui::TextDisabled(msg::font_needed,
+                     {i18n::native_name(i18n::current()), human_bytes(f->bytes)});
+    ImGui::PopTextWrapPos();
+    if (!FontSet::fetch_enabled()) {
+        ui::TextDisabled(msg::font_no_fetch);
+    } else if (_font_download.state() == FileDownload::State::Running) {
+        download_bar(_font_download, msg::font_downloading.get());
+    } else {
+        if (ui::Button(msg::font_download, ImVec2(px(340.0f), 0))) {
+            _font_fetching = f;
+            _font_download.start(PendingDownload{f->url, cjk_face_download_path(*f), f->bytes});
+        }
+        if (_font_download.state() == FileDownload::State::Failed)
+            ui::TextColoredWrapped(kErr, msg::font_failed,
+                                   {_font_download.status()});
+    }
 }
 
 }  // namespace gui

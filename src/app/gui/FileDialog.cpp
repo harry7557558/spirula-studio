@@ -39,16 +39,17 @@ std::string lower(std::string s) {
     return s;
 }
 
-// Where a pick usually starts: home, the folders under it that exist, and
-// the root. Their names are the folders' own, as on disk.
+// Where a pick usually starts: home (an empty name, for the current language's
+// word), the folders under it that exist, and the root. Looked up once: a
+// redirected Documents can be a slow network path.
 struct Place {
     std::string path, name;
     Icon icon;
 };
-std::vector<Place> places() {
+std::vector<Place> find_places() {
     std::vector<Place> out;
     const std::string home = home_dir();
-    out.push_back({home, msg::fd_home.get(), Icon::Home});
+    out.push_back({home, "", Icon::Home});
     std::error_code ec;
     const struct { const char* dir; Icon icon; } subs[] = {
         {"Desktop", Icon::Grid},    {"Documents", Icon::File}, {"Downloads", Icon::Download},
@@ -62,6 +63,10 @@ std::vector<Place> places() {
     out.push_back({"/", "/", Icon::Chip});
 #endif
     return out;
+}
+const std::vector<Place>& places() {
+    static const std::vector<Place> found = find_places();
+    return found;
 }
 
 // A row: its icon, then `label` as a selectable indented past it.
@@ -294,7 +299,7 @@ bool FileDialog::draw() {
                               ImGuiChildFlags_AlwaysUseWindowPadding)) {
             for (const Place& pl : places()) {
                 const bool here = fs::path(_cwd) == fs::path(pl.path);
-                if (icon_row(pl.icon, pl.name, here,
+                if (icon_row(pl.icon, pl.name.empty() ? msg::fd_home.get() : pl.name, here,
                              ImGui::GetColorU32(here ? kAccentText : kTextSecondary)) && !here) {
                     _cwd = pl.path;
                     _selected.clear();

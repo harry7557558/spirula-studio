@@ -37,14 +37,21 @@ std::string english(const i18n::Msg& m) { return m.in(i18n::Lang::en); }
 
 void GuiApp::handle_shortcuts() {
     if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return;
+    // A field being typed in applies its text only when it lets go, which a
+    // screen change would skip; a native picker's answer is for its own pick.
+    if (ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() || _dialog.is_open()) return;
     const ImGuiInputFlags g = ImGuiInputFlags_RouteGlobal;
     if (ImGui::Shortcut(kPalette, g)) _palette.open();
     if (ImGui::Shortcut(kSettings, g)) _open_settings = true;
     const std::vector<WorkspaceDef>& ws = workspaces();
+    // Over a viewport with saved views, Ctrl+1..5 are its own.
+    const bool view_keys = ViewportPanel::view_keys_live();
     for (size_t i = 0; i < ws.size(); i++)
-        if (ImGui::Shortcut(workspace_chord(i), g) && !workspace_blocked(ws[i].screen))
+        if (!(view_keys && (int)i < kNumViews) && ImGui::Shortcut(workspace_chord(i), g) &&
+            !workspace_blocked(ws[i].screen))
             open_workspace(ws[i].screen);
-    if (ImGui::Shortcut(kNewDataset, g)) request_screen(Screen::NewDataset);
+    if (ImGui::Shortcut(kNewDataset, g) && !workspace_blocked(Screen::NewDataset))
+        request_screen(Screen::NewDataset);
     if (ImGui::Shortcut(kOpenDataset, g))
         open_pick(PickAction::OpenDataset, msg::menu_open_dataset.get(), FileDialog::Mode::Folder);
     if (ImGui::Shortcut(kOpenModel, g))
@@ -54,13 +61,13 @@ void GuiApp::handle_shortcuts() {
         _layout_dirty = true;
     }
 
-    // Bare keys, and never into a text field.
+    // Bare keys. The mask editors pan with Space held.
     const ImGuiIO& io = ImGui::GetIO();
-    if (io.WantTextInput) return;
     bool help = ImGui::Shortcut(ImGuiKey_F1, g);
     for (ImWchar c : io.InputQueueCharacters) help |= c == '?';
     if (help) _shortcuts_open = true;
-    if (_runner.phase() == TrainRunner::Phase::Training && ImGui::Shortcut(ImGuiKey_Space, g))
+    if (_runner.phase() == TrainRunner::Phase::Training && !_mask_editor.is_open() &&
+        !_segment.is_open() && ImGui::Shortcut(ImGuiKey_Space, g))
         _runner.set_paused(!_runner.paused());
 }
 

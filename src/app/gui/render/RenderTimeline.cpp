@@ -224,12 +224,12 @@ void RenderSession::draw_timeline() {
     if (_project.fade_in.colour != FadeColour::None) {
         const float x1 = x_of(first + _project.fade_in.seconds);
         dl->AddTriangleFilled(ImVec2(x_of(first), ruler_y + px(2.0f)), ImVec2(x_of(first), lane0),
-                              ImVec2(x1, lane0), IM_COL32(255, 255, 255, 40));
+                              ImVec2(x1, lane0), ImGui::GetColorU32(fade(kText, 0.16f)));
     }
     if (_project.fade_out.colour != FadeColour::None) {
         const float x0 = x_of(T - _project.fade_out.seconds);
         dl->AddTriangleFilled(ImVec2(x_of(T), ruler_y + px(2.0f)), ImVec2(x_of(T), lane0),
-                              ImVec2(x0, lane0), IM_COL32(255, 255, 255, 40));
+                              ImVec2(x0, lane0), ImGui::GetColorU32(fade(kText, 0.16f)));
     }
 
     // Keys.
@@ -255,7 +255,7 @@ void RenderSession::draw_timeline() {
         const float x = x_of(T), r = px(6.0f);
         const ImVec2 pts[4] = {ImVec2(x, key_y - r), ImVec2(x + r, key_y),
                                ImVec2(x, key_y + r), ImVec2(x - r, key_y)};
-        dl->AddPolyline(pts, 4, IM_COL32(220, 220, 220, 200), ImDrawFlags_Closed, px(1.5f));
+        dl->AddPolyline(pts, 4, ImGui::GetColorU32(kTextSecondary), px(1.5f), ImDrawFlags_Closed);
     }
 
     // The playhead.

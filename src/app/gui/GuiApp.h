@@ -460,7 +460,8 @@ private:
     // when there is nothing for it to show yet.
     void open_workspace(Screen s);
     bool workspace_working(Screen s) const;
-    // A run that holds the device cannot be joined by a new dataset run.
+    // A run that holds the device cannot be joined by a new dataset run, and a
+    // run being prepared cannot be left.
     bool workspace_blocked(Screen s) const;
     // The workspaces in rail order, for the rail, the palette and Cmd+1..6.
     struct WorkspaceDef {
@@ -667,6 +668,7 @@ private:
     void draw_tool_locations();
     void draw_license_modal();
     void draw_language_menu();       // the picker, and the CJK font prompt
+    void draw_font_offer(float wrap);   // that prompt, wrapped at `wrap` (0: the window)
     void draw_train();
     void draw_viewer();
     void draw_mesh();

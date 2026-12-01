@@ -906,7 +906,7 @@ void GuiApp::draw_train_hud() {
             const float val = hi > lo ? (tile.get(pts[i]) - lo) / (hi - lo) : 0.5f;
             line.push_back(ImVec2(sx0 + u * (sx1 - sx0), sy1 - val * (sy1 - sy0)));
         }
-        dl->AddPolyline(line.data(), (int)line.size(), ImGui::GetColorU32(kAccentText), 0, px(1.4f));
+        ui::StrokeCurve(dl, line.data(), (int)line.size(), ImGui::GetColorU32(kAccentText), px(1.4f));
         x += tw + gap;
     }
 }

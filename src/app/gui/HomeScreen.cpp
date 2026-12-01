@@ -302,9 +302,11 @@ void GuiApp::draw_home() {
     for (size_t i = 0; i < ways.size(); i++) {
         const Way& w = ways[i];
         if (i % 2) ImGui::SameLine();
+        // As tall as the taller of the row's two.
+        const size_t partner = i % 2 ? i - 1 : i + 1;
         const float h = std::max(ui::TileHeight(*w.title, nullptr, half, tile_h),
-                                 i + 1 < ways.size() && i % 2 == 0
-                                     ? ui::TileHeight(*ways[i + 1].title, nullptr, half, tile_h)
+                                 partner < ways.size()
+                                     ? ui::TileHeight(*ways[partner].title, nullptr, half, tile_h)
                                      : 0.0f);
         ImGui::BeginDisabled(w.disabled);
         const bool hit = ui::Tile(*w.title, w.icon, ImVec2(half, h));

@@ -75,8 +75,8 @@ inline ImVec4 kAccentHovered(0.486f, 0.427f, 0.957f, 1.0f);
 inline ImVec4 kAccentActive(0.353f, 0.290f, 0.839f, 1.0f);
 inline ImVec4 kAccentText(0.682f, 0.643f, 1.0f, 1.0f);
 inline ImVec4 kAccentSoft(0.486f, 0.427f, 0.957f, 0.16f);
-// The progress fill's four stops, from Appearance::fill; by default the cool
-// arc of the banner artwork, violet to green.
+// The progress fill's four stops, as apply_appearance() sets them from
+// Appearance::fill.
 inline ImVec4 kSpectrum[4] = {
     {0.545f, 0.361f, 0.965f, 1.0f}, {0.231f, 0.616f, 1.0f, 1.0f},
     {0.133f, 0.827f, 0.773f, 1.0f}, {0.420f, 0.910f, 0.627f, 1.0f}};
@@ -97,7 +97,7 @@ struct Appearance {
     Theme theme = Theme::Abyss;
     int accent = 0;          // into kAccents
     int fill = 0;            // the progress fill, as for fill_stops()
-    float corners = 1.0f;    // the share of each corner's radius kept: 0 is square
+    float corners = 0.5f;    // the share of each corner's radius kept: 0 is square
     bool compact = true;     // the earlier interface's padding, gaps and text
     float text = 1.0f;       // the text's share of the interface size
 };
@@ -116,8 +116,11 @@ void theme_preview(Appearance::Theme t, ImVec4 out[4]);
 // The accent choices; the first is the default.
 inline constexpr int kAccentCount = 6;
 extern const ImVec4 kAccents[kAccentCount];
-// The progress fills: the spectrum, the accent's own, and three more.
+// The progress fills: the accent's own, the spectrum, and three more. Saved
+// by name, as kFillKeys.
 inline constexpr int kFillCount = 5;
+inline constexpr const char* kFillKeys[kFillCount] = {"accent", "spectrum", "ocean", "sunset",
+                                                      "forest"};
 void fill_stops(int fill, ImVec4 out[4]);
 
 // `c` at `alpha` times its own opacity.
@@ -161,6 +164,10 @@ private:
 inline constexpr float kWheelScrollLines = 2.0f;
 void damp_wheel_scroll();
 
+// Whether the window `title` held more than it showed last frame, beyond a
+// pixel or two of rounding.
+bool window_overflows(const char* title);
+
 // A soft shadow round every popup, menu, tooltip, dialog and tool window
 // drawn this frame. Call after the last window, before Render().
 void shadow_floating_windows();
@@ -169,6 +176,9 @@ void shadow_floating_windows();
 // width then fitted to the row; just before it after SameLine or in a table.
 // Submits no item. True while the label is under the mouse.
 bool form_label(const char* text, const ImVec4* colour = nullptr);
+// True when the pointer is on the form label of the item just submitted, so
+// its hover help shows over the label as over the field.
+bool last_item_label_hovered(bool allow_disabled = false);
 
 // The gap a splitter occupies between two panes, including the spacing ImGui
 // puts after it.

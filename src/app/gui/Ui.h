@@ -112,7 +112,9 @@ inline std::string elide_end(const char* s, float w) {
     std::string out(s);
     if (ImGui::CalcTextSize(s).x <= w) return out;
     while (!out.empty()) {
-        do out.pop_back(); while (!out.empty() && (out.back() & 0xC0) == 0x80);
+        // The last character: its continuation bytes, then its lead byte.
+        while (!out.empty() && (out.back() & 0xC0) == 0x80) out.pop_back();
+        if (!out.empty()) out.pop_back();
         if (ImGui::CalcTextSize((out + "...").c_str()).x <= w) break;
     }
     return out + "...";
@@ -413,8 +415,11 @@ inline void help_on_hover_raw(const char* text,
         if (muted == id) return;
     }
     // NoSharedDelay: walking a toolbar should not pop one tooltip per item.
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort |
-                             ImGuiHoveredFlags_NoSharedDelay | extra) &&
+    // A form label is drawn outside its field, so it is asked separately.
+    const bool on_label =
+        gui::last_item_label_hovered((extra & ImGuiHoveredFlags_AllowWhenDisabled) != 0);
+    if ((ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort |
+                              ImGuiHoveredFlags_NoSharedDelay | extra) || on_label) &&
         ImGui::BeginTooltip()) {
         ImGui::PushTextWrapPos(gui::px(gui::kTooltipWrapW));
         ImGui::TextUnformatted(text);
@@ -612,9 +617,17 @@ inline bool icon_text_button(const char* text, const char* id, ::gui::Icon icon,
     ::gui::draw_icon(dl, icon, ImVec2(x, lo.y + 0.5f * (size.y - is)), is, col);
     const char* end = std::strstr(text, "##");
     if (!end) end = text + std::strlen(text);
-    dl->AddText(ImVec2(x + is + st.ItemInnerSpacing.x,
-                       lo.y + 0.5f * (size.y - ImGui::GetFontSize())),
-                col, text, end);
+    // A fixed width too narrow for a translation: cut, the whole on hover.
+    const float tx = x + is + st.ItemInnerSpacing.x;
+    const float room = lo.x + size.x - st.FramePadding.x - tx;
+    std::string cut;
+    if (tw > room) {
+        cut = elide_end(std::string(text, end).c_str(), room);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%.*s", (int)(end - text), text);
+        text = cut.c_str();
+        end = text + cut.size();
+    }
+    dl->AddText(ImVec2(tx, lo.y + 0.5f * (size.y - ImGui::GetFontSize())), col, text, end);
     if (t == Tone::Primary) ImGui::PopFont();
     return r;
 }
@@ -1110,7 +1123,16 @@ inline bool Checkbox(const Msg& m, std::initializer_list<Arg> a, bool* v) {
 }
 // One of a list, or a cell of a table: a box with a tick.
 inline bool CheckboxRaw(const char* id, bool* v) {
-    return ImGui::Checkbox(id, v);
+    // ImGui swaps a ticked box's accent for the field's hover colour, where a
+    // white tick vanishes on the light theme; a ticked box stays in the accent.
+    const bool on = v && *v;
+    if (on) {
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ::gui::kAccentHovered);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ::gui::kAccentActive);
+    }
+    const bool changed = ImGui::Checkbox(id, v);
+    if (on) ImGui::PopStyleColor(2);
+    return changed;
 }
 namespace detail {
 // One of a few choices as a rounded chip: tinted with the accent while it
@@ -1234,12 +1256,14 @@ namespace detail {
 inline bool begin_dialog(const char* title, bool* open, ImGuiWindowFlags flags) {
     using namespace ::gui;
     if (flags & ImGuiWindowFlags_NoTitleBar) return ImGui::BeginPopupModal(title, open, flags);
-    // Sized to fit, it has nothing to scroll; the taller title can leave a
-    // pixel or two over, which would otherwise show a scrollbar.
-    if (flags & ImGuiWindowFlags_AlwaysAutoResize) flags |= ImGuiWindowFlags_NoScrollbar;
+    // Sized to fit, the taller title can leave a pixel or two over, which would
+    // show a scrollbar; one clamped to the screen keeps it, to reach its end.
+    if ((flags & ImGuiWindowFlags_AlwaysAutoResize) && !window_overflows(title))
+        flags |= ImGuiWindowFlags_NoScrollbar;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(kSpaceXl - kSpaceXs), px(kSpaceL)));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(kSpaceL), px(kSpaceM)));
-    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, ::gui::corner_px(14.0f));
+    // A modal takes WindowRounding, not PopupRounding.
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ::gui::corner_px(14.0f));
     ImGui::PushStyleColor(ImGuiCol_TitleBg, kPopupBg);
     ImGui::PushStyleColor(ImGuiCol_TitleBgActive, kPopupBg);
     ImGui::PushFont(BoldFont(), ImGui::GetStyle().FontSizeBase * 1.08f);
@@ -1426,7 +1450,7 @@ inline bool ComboWithHelpRaw(const char* widget, int* value, const Msg& help,
 inline bool ComboWithHelp(const Msg& label, int* value, const Msg& help,
                           std::initializer_list<ComboChoice> choices,
                           const char* automatic_preview = nullptr) {
-    if (::gui::form_label(label.get())) SetTooltipWrapped(help);
+    ::gui::form_label(label.get());
     return ComboWithHelpRaw(detail::label("", label.id), value, help, choices, automatic_preview);
 }
 
@@ -1669,7 +1693,10 @@ inline void spectrum_fill(ImDrawList* dl, ImVec2 lo, ImVec2 hi, float x0, float 
     const float w = std::max(1.0f, hi.x - lo.x);
     auto col = [&](float x) { return ImGui::GetColorU32(::gui::spectrum_at((x - lo.x) / w, stops)); };
     if (x1 - x0 <= 2.0f * r) {
-        dl->AddRectFilled(ImVec2(x0, lo.y), ImVec2(x1, hi.y), col(x1), r);
+        // Too thin for its own corners: the start cap, cut at x1, keeps the track's curve.
+        dl->PushClipRect(ImVec2(x0, lo.y), ImVec2(x1, hi.y), true);
+        dl->AddRectFilled(ImVec2(x0, lo.y), ImVec2(x0 + 2.0f * r, hi.y), col(x1), r);
+        dl->PopClipRect();
         return;
     }
     dl->AddRectFilled(ImVec2(x0, lo.y), ImVec2(x0 + 2.0f * r, hi.y), col(x0), r,
@@ -1737,6 +1764,12 @@ inline void ProgressBar(float frac, const ImVec2& size, const Msg& m,
 inline void ProgressBarRaw(float frac, const ImVec2& size, const char* overlay) {
     detail::progress_bar(frac, size, overlay);
 }
+// A curve with round joins. AddPolyline mitres every join, which on a noisy
+// curve throws spikes up to ten line widths past a sharp turn. For an opaque `col`.
+inline void StrokeCurve(ImDrawList* dl, const ImVec2* pts, int count, ImU32 col, float th) {
+    for (int i = 1; i < count; i++) dl->AddPolyline(&pts[i - 1], 2, col, th);
+    for (int i = 1; i + 1 < count; i++) dl->AddCircleFilled(pts[i], th * 0.5f, col);
+}
 // ImGui's PlotLines tooltips BOTH ends of the hovered segment and offers no way
 // to change that, and it spaces points by index. `xs` carries the x of each
 // sample -- the training step -- so the axis means elapsed training, not order.
@@ -1795,11 +1828,7 @@ inline void PlotLinesRaw(const float* xs, const float* ys, int count,
     for (int i = 0; i < count; i++) pts.push_back(point_at(i));
     const ImU32 col = ImGui::GetColorU32(ImGuiCol_PlotLines);
     const float th = gui::px(1.5f);
-    dl->AddPolyline(pts.data(), count, col, ImDrawFlags_None, th);
-    // AddPolyline butts its segments together, which notches every corner the
-    // curve turns; a dot on each interior vertex is the round join it lacks.
-    for (int i = 1; i + 1 < count; i++)
-        dl->AddCircleFilled(pts[(size_t)i], th * 0.5f, col);
+    StrokeCurve(dl, pts.data(), count, col, th);
 
     if (!ImGui::IsItemHovered()) return;
     const float mx = ImGui::GetIO().MousePos.x;

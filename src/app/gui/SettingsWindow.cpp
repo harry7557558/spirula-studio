@@ -95,7 +95,7 @@ const i18n::Msg* const kAccentNames[kAccentCount] = {
 };
 
 const i18n::Msg* const kFillNames[kFillCount] = {
-    &msg::fill_spectrum, &msg::fill_accent, &msg::fill_ocean, &msg::fill_sunset, &msg::fill_forest,
+    &msg::fill_accent, &msg::fill_spectrum, &msg::fill_ocean, &msg::fill_sunset, &msg::fill_forest,
 };
 
 }  // namespace
@@ -162,6 +162,7 @@ void GuiApp::draw_settings_window() {
                 }
                 ImGui::EndCombo();
             }
+            draw_font_offer(0.0f);
 #if defined(SS_BUILD_SAM) || defined(SS_TOOL_SFM) || defined(SS_BACKEND_VULKAN)
             draw_device_picker();
 #endif
@@ -339,9 +340,13 @@ void GuiApp::draw_settings_window() {
     }
     ImGui::EndChild();
 
-    if (!open || (ImGui::IsKeyPressed(ImGuiKey_Escape, false) &&
+    // ImGui closes an open dropdown on Escape before this runs; that press
+    // is the dropdown's, not also the window's.
+    static bool dropdown_was_open = false;
+    if (!open || (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !dropdown_was_open &&
                   ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)))
         ImGui::CloseCurrentPopup();
+    dropdown_was_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
     ImGui::EndPopup();
 }
 

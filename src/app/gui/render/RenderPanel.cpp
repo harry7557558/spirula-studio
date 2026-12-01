@@ -1062,11 +1062,11 @@ void RenderSession::draw_effects_section(float full) {
                 project_changed();
             }
             ImGui::SetNextItemWidth(w);
+            ::gui::form_label(msg::point_size.get());
             if (y.point_style == PointStyle::Sphere) {
                 if (ui::SliderFloatRaw("##pr", &y.sphere_radius, 0.0005f, 0.05f, "%.4f",
                                        ImGuiSliderFlags_Logarithmic))
                     project_changed();
-            ::gui::form_label(msg::point_size.get());
             } else if (ui::SliderFloatRaw("##px", &y.point_px, 1.0f, 24.0f, "%.1f px")) {
                 project_changed();
             }

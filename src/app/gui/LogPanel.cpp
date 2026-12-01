@@ -13,6 +13,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cstring>
 #include <fstream>
 
 namespace i18n = spirula::i18n;
@@ -235,16 +236,24 @@ float GuiApp::body_height(float log_h) {
 namespace {
 
 // The time stamp dimmed, and a line that reports a failure or a warning in
-// its colour. The engine's own words are English, so that is what is read.
+// its colour. The engine's own words are English, so that is what is read:
+// an error leads with the word, as "mean error: 0.4 px" does not.
 void draw_log_line(const std::string& text) {
     size_t body = 0;
     if (!text.empty() && text[0] == '[') {
         const size_t end = text.find("] ");
         if (end != std::string::npos) body = end + 2;
     }
+    size_t lead = body;   // past any "[tool] " tags
+    while (lead < text.size() && text[lead] == '[') {
+        const size_t end = text.find("] ", lead);
+        if (end == std::string::npos) break;
+        lead = end + 2;
+    }
     auto has = [&](const char* w) { return text.find(w, body) != std::string::npos; };
-    const bool err = has("error") || has("Error") || has("ERROR") || has("failed") ||
-                     has("Failed") || has("FAIL");
+    auto leads = [&](const char* w) { return text.compare(lead, std::strlen(w), w) == 0; };
+    const bool err = leads("error") || leads("Error") || leads("fatal") || leads("Fatal") ||
+                     has("ERROR") || has("FATAL") || has("failed") || has("Failed") || has("FAIL");
     const bool warn = !err && (has("warning") || has("Warning") || has("WARNING"));
     if (body) {
         ui::TextDisabledRaw(text.substr(0, body));
