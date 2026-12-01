@@ -374,6 +374,9 @@ public:
     // and resize training would apply. Synchronous; leaves the sampling cursors
     // and prefetch queues alone. Final eval and the GUI's ground-truth view.
     void fetch_one(int32_t index, DecodedBatch& out);
+    // Starts decoding `index` on a thread of its own, for the fetch_one of it
+    // that follows: an eval decodes the next view while this one renders.
+    void prefetch_one(int32_t index);
 
     // ---- Decode faults ----------------------------------------------------
 

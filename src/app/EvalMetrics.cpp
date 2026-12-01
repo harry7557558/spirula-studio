@@ -1,5 +1,7 @@
 #include "app/EvalMetrics.h"
 
+#include "core/ColorFit.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -270,40 +272,10 @@ float image_ssim(const float* a, const float* b, int H, int W, int C, const uint
 
 namespace {
 
-constexpr int kCols = 10;
-constexpr int kMonos = 35;
+using colorfit::kCols;
+using colorfit::kMonos;
 constexpr int kBlock = 128;   // pixels gathered before their sums
 constexpr int kLanes = 4;
-
-struct MonoTable {
-    int id[kCols][kCols];        // r_i r_j -> its monomial
-    int a[kMonos], b[kMonos];    // one (i, j) per monomial
-};
-
-const MonoTable& mono_table() {
-    static const MonoTable table = [] {
-        static const int e[kCols][3] = {{2, 0, 0}, {1, 1, 0}, {1, 0, 1}, {0, 2, 0}, {0, 1, 1},
-                                        {0, 0, 2}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0}};
-        MonoTable m{};
-        int keys[kMonos], n = 0;
-        for (int i = 0; i < kCols; i++)
-            for (int j = 0; j <= i; j++) {
-                const int key = (e[i][0] + e[j][0]) * 25 + (e[i][1] + e[j][1]) * 5 +
-                                (e[i][2] + e[j][2]);
-                int k = 0;
-                while (k < n && keys[k] != key) k++;
-                if (k == n) {
-                    keys[n] = key;
-                    m.a[n] = i;
-                    m.b[n] = j;
-                    n++;
-                }
-                m.id[i][j] = m.id[j][i] = k;
-            }
-        return m;
-    }();
-    return table;
-}
 
 void design_row(const float* px, double* r) {
     const double x = px[0], y = px[1], z = px[2];
@@ -325,45 +297,12 @@ struct CcSums {
     double part[3][kMonos];
 };
 
-// Solve (A^T A) w = A^T b for a symmetric positive-(semi)definite normal
-// matrix; false when singular. The pivot test is relative to the diagonal:
-// an absolute one flips with the summation order, i.e. the thread count.
-bool solve_spd(std::vector<double>& M, std::vector<double>& v, int n) {
-    std::vector<double> tol((size_t)n);
-    for (int i = 0; i < n; i++) tol[(size_t)i] = 1e-12 * M[(size_t)i * n + i];
-
-    for (int i = 0; i < n; i++) {
-        for (int j = 0; j <= i; j++) {
-            double s = M[(size_t)i * n + j];
-            for (int k = 0; k < j; k++)
-                s -= M[(size_t)i * n + k] * M[(size_t)j * n + k];
-            if (i == j) {
-                if (!(s > tol[(size_t)i])) return false;   // also catches NaN
-                M[(size_t)i * n + j] = std::sqrt(s);
-            } else {
-                M[(size_t)i * n + j] = s / M[(size_t)j * n + j];
-            }
-        }
-    }
-    for (int i = 0; i < n; i++) {                     // forward
-        double s = v[i];
-        for (int k = 0; k < i; k++) s -= M[(size_t)i * n + k] * v[k];
-        v[i] = s / M[(size_t)i * n + i];
-    }
-    for (int i = n - 1; i >= 0; i--) {                // back
-        double s = v[i];
-        for (int k = i + 1; k < n; k++) s -= M[(size_t)k * n + i] * v[k];
-        v[i] = s / M[(size_t)i * n + i];
-    }
-    return true;
-}
-
 // One pass over `cur`: the previous iteration's `warp` applied in place, then,
 // with `sums`, the new rows added up per thread.
 void cc_pass(float* cur, const float* img, const float* ref, int64_t num_pixels,
              const uint8_t* valid, double lo, double hi, const double* warp,
              std::vector<CcSums>* sums) {
-    const MonoTable& mt = mono_table();
+    constexpr colorfit::Monomials mt = colorfit::monomials();
     const int64_t blocks = (num_pixels + kBlock - 1) / kBlock;
     auto unclipped = [&](double z) { return z >= lo && z <= hi; };
 #pragma omp parallel
@@ -435,19 +374,18 @@ void color_correct_into(const float* img, const float* ref,
                         int64_t num_pixels, int C, std::vector<float>& out,
                         int num_iters, float eps, const uint8_t* valid_mask) {
     if (C != 3) throw std::invalid_argument("color_correct: RGB images only");
-    const MonoTable& mt = mono_table();
     const size_t nv = (size_t)num_pixels * 3;
     out.resize(nv);
     std::memcpy(out.data(), img, nv * sizeof(float));
     const double lo = (double)eps, hi = 1.0 - (double)eps;
 
     std::vector<CcSums> sums((size_t)max_threads());
-    std::vector<double> warp((size_t)kCols * 3), M((size_t)kCols * kCols), v((size_t)kCols);
+    std::vector<double> warp((size_t)kCols * 3);
     for (int it = 0; it < num_iters; it++) {
         cc_pass(out.data(), img, ref, num_pixels, valid_mask, lo, hi,
                 it == 0 ? nullptr : warp.data(), &sums);
         for (int c = 0; c < 3; c++) {
-            double all[kMonos] = {}, vc[kCols] = {};
+            double all[kMonos] = {}, vc[kCols] = {}, w[kCols];
             for (const CcSums& s : sums) {             // thread order: reproducible
                 for (int m = 0; m < kMonos; m++) {
                     for (int l = 0; l < kLanes; l++) all[m] += s.all[m][l];
@@ -456,16 +394,8 @@ void color_correct_into(const float* img, const float* ref,
                 for (int i = 0; i < kCols; i++)
                     for (int l = 0; l < kLanes; l++) vc[i] += s.v[c][i][l];
             }
-            for (int i = 0; i < kCols; i++) {
-                for (int j = 0; j < kCols; j++) M[(size_t)i * kCols + j] = all[mt.id[i][j]];
-                v[(size_t)i] = vc[i];
-            }
-            if (!solve_spd(M, v, kCols)) {
-                // Degenerate channel: leave it untouched (identity warp).
-                std::fill(v.begin(), v.end(), 0.0);
-                v[(size_t)(6 + c)] = 1.0;
-            }
-            for (int i = 0; i < kCols; i++) warp[(size_t)i * 3 + c] = v[(size_t)i];
+            if (!colorfit::solve_channel(all, vc, w)) colorfit::identity(c, 0.0, w);
+            for (int i = 0; i < kCols; i++) warp[(size_t)i * 3 + c] = w[i];
         }
     }
     if (num_iters > 0)

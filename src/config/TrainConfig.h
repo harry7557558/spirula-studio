@@ -169,6 +169,8 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, train_split_fraction, 0.9f, "dataset", "advanced", "")          \
     X(float, validation_fraction, 0.0f, "dataset", "expert", "")             \
     X(int, validation_every, 500, "dataset", "expert", "")                   \
+    X(std::optional<bool>, validation_color_correct, std::nullopt, "dataset", "expert", "") \
+    X(std::optional<bool>, validation_align, std::nullopt, "dataset", "expert", "") \
     X(int, early_stop_patience, 5, "dataset", "expert", "")                  \
     X(std::string, early_stop_metric, "psnr", "dataset", "expert", "psnr|ssim|both|either") \
     X(float, early_stop_min_delta, 0.01f, "dataset", "expert", "")           \
@@ -743,6 +745,15 @@ inline bool train_mask_preserves_background(const TrainConfig& c) {
         return c.preserve_background.value_or(skybox);
     default: return false;
     }
+}
+
+// What validation scores, by metrics.json's prefix. Unset, colour correction
+// follows an RGB bilateral grid or PPISP, whose per-image colours a held-out
+// view cannot have, and alignment follows the calibration warp.
+inline std::string validation_variant(const TrainConfig& c) {
+    const bool cc = c.validation_color_correct.value_or(c.use_bilateral_grid || c.use_ppisp);
+    const bool al = c.validation_align.value_or(c.use_calib_warp);
+    return al ? (cc ? "alcc_" : "al_") : (cc ? "cc_" : "");
 }
 
 // background_mode once also held the suppression draws, and `sh` for skybox.

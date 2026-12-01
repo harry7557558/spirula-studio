@@ -612,6 +612,15 @@ int engine_eval_forward(int index, std::string primitive, int sh_degree, bool pa
     return _score_forward(b, std::move(primitive), sh_degree, packed, 0);
 }
 
+void engine_prefetch_eval_view(int index) {
+    if (engine().dm) engine().dm->prefetch_one(index);
+}
+
+void engine_prefetch_val_view(int index) {
+    DataManager* dm = engine().val_dm ? engine().val_dm.get() : engine().dm.get();
+    if (dm) dm->prefetch_one(index);
+}
+
 void engine_set_val_data_manager(std::unique_ptr<DataManager> dm) {
     _val_fetched_index = -1;
     engine().val_dm = std::move(dm);

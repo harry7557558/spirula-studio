@@ -276,6 +276,13 @@ void _engine_calib_warp_after_loss(TorchTensorView v_render_rgb);
 void _engine_calib_warp_restore_gt();
 // The compare view's: gt.rgb as the loss would read it for the installed view.
 void _engine_calib_warp_preview();
+// eval_align on device views (est, src [1,H,W,3] f32, gt any format, mask
+// [1,H,W,1] bit 0 or null, intrinsics [1,4]); `out` may alias `est`. Its
+// pyramid and tables, _engine_calib_align_scratch bytes, come from the open Loss phase.
+void _engine_calib_align_device(TorchTensorView est, TorchTensorView gt, TorchTensorView src,
+                                TorchTensorView mask, TorchTensorView intr, int H, int W,
+                                TorchTensorView out);
+size_t _engine_calib_align_scratch(int64_t H, int64_t W);
 
 // Force-allocate splat optimizer state to a given quant layout (checkpoint
 // loader; no training step). Defined in EngineOptim.cpp.

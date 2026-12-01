@@ -413,6 +413,12 @@ validation renders in too (`_score_forward`): the base background fill, no
 suppression draw and no depth. A run that draws a random background therefore
 scores the same view the same way in and out of the training process.
 
+**Validation** scores one variant, by `validation_variant`: `alcc_` with
+alignment and colour correction, `al_` or `cc_` with one, plain without.
+`validation_color_correct` unset follows an RGB bilateral grid or PPISP, whose
+per-image colours a held-out view cannot have, and `validation_align` the
+calibration warp; L1, PSNR and SSIM only, masked where the view has a mask.
+
 **What is scored.** A fisheye or panorama the run splits into pinhole faces is
 rendered and scored as its original image, so scores compare across split
 settings and against unsplit runs; `--eval-on-faces 1` scores the faces
@@ -438,22 +444,30 @@ averages over the **full** H×W, cropping the border back off only on its
 `return_contrast_sensitivity` path. A valid-interior SSIM is ~0.5% different,
 which is enough to change a benchmark comparison.
 
-**How.** Rendering is serial (one process-global engine), so the render thread
-only renders and copies a view out; a small pool of workers does everything
-else, and each score lands in a slot indexed by view, so `metrics.json` does
-not depend on who finished first. A worker fits the colour correction, takes
-the engine lock for the GPU half of `--eval-align` (`engine_calib_warp_align`,
-whose scratch is the `Loss` phase's slice of the arena rather than buffers of
-its own), and scores every variant. The flow is fitted on the same
-colour-corrected render the `cc_` metrics use, so the fit runs once. SSIM
-scores every variant against the ground truth in one pass over row bands
-(`image_ssim` with several predictions), with per-row rather than per-pixel
-scratch; the colour fit shares one normal matrix between the three channels
-wherever all three are live and folds each apply into the next iteration's
-sums. Both agree with the previous per-pixel implementations to float
-precision (`masked_eval_metrics`). The pool is capped by cores and by half
-the memory `HostMemory.h` reports available, at 12 bytes per pixel for each
-image a worker holds; one view waits for the workers at a time.
+**How.** Rendering is serial (one process-global engine), and a view is
+scored where VRAM allows on the GPU, right after its forward
+(`engine_score_views`, engine/EngineEvalScore.cpp): the colour fits, the
+alignment and L1 / PSNR / SSIM all run on the device, so only scalars come
+back, and the data manager decodes the next view meanwhile (`prefetch_one`).
+The fits sum their normal equations on the device in float, with rows
+centred on 0.5, and solve the 10x10 systems on the host in double; a solve
+too ill-conditioned for float sums (`kFloatConditioning`), or a view of fewer
+than 16384 pixels, sums that iteration on the host instead. Against the host
+path, the raw metrics agree to the digits `metrics.json` prints and the `cc_`,
+`al_` and `alcc_` ones to 2e-3 dB / 1e-3 SSIM a view, 1e-4 dB on average
+(`eval_score_parity` checks the kernels). The scratch, ~70 bytes a pixel, is
+the arena's `Loss` phase; `scores_on_device` falls back to the host when what
+it would add to the arena does not fit beside the process and, mid-run,
+beside the forecast peak. `SS_EVAL_ON_HOST=1` forces the fallback.
+
+On the host, a small pool of workers fits, aligns (taking the engine lock for
+the GPU half, `engine_calib_warp_align`) and scores, with each score in a slot
+indexed by view, so `metrics.json` does not depend on who finished first. SSIM
+scores every variant in one pass over row bands (`image_ssim` with several
+predictions); the colour fit shares one normal matrix between the channels
+wherever all three are live. The pool is capped by cores and by half the
+memory `HostMemory.h` reports available. On the device path the workers only
+take the views LPIPS or `--save-eval-images` needs copies of.
 
 Eval wall time and the process's peak RSS, `gardenspheres`, 3000 steps (19
 views of 988×742) and 600 steps at full size (7 views of 3950×2968), RTX 5070,
@@ -461,15 +475,17 @@ views of 988×742) and 600 steps at full size (7 views of 3950×2968), RTX 5070,
 
 | | 0.73 MP | 0.73 MP, align | 11.7 MP | 11.7 MP, align |
 |---|---|---|---|---|
-| before | 1.56 s, 0.75 GB | 3.85 s, 0.83 GB | 9.8 s, 5.9 GB | 22.6 s, 7.0 GB |
-| after | 0.57 s, 0.52 GB | 1.10 s, 0.56 GB | 3.2 s, 1.9 GB | 7.0 s, 2.4 GB |
+| before | 1.56 s, 0.75 GB | 3.87 s, 0.79 GB | 9.6 s, 5.9 GB | 22.7 s, 7.0 GB |
+| host path | 0.57 s, 0.52 GB | 1.05 s, 0.56 GB | 3.2 s, 1.9 GB | 6.7 s, 2.4 GB |
+| GPU | 0.33 s, 0.46 GB | 0.33 s, 0.46 GB | 0.76 s, 0.59 GB | 0.81 s, 0.67 GB |
 
-A pinhole and fisheye capture trained split (67 eval images, 215 faces),
-align on: 22.6 s on faces before, 5.8 s on faces and 5.7 s on whole images
-after. A validation check of 18 views of 988×742 went from 0.42 to 0.29 s.
-LPIPS is now most of an eval that has it: 9.6 s of which ~8.5 s at 0.73 MP
-with align (11.2 s before), the network forwards of four predictions and
-their reference per view.
+On the GPU a 0.73 MP colour fit takes 0.8 ms and L1 / PSNR / SSIM 0.3 ms;
+11.7 MP 14 ms and 5 ms. A pinhole and fisheye capture trained split (67 eval
+images, 215 faces), align on: 22.6 s on faces before, 0.6 s on whole images
+now. A validation check of 18 views of 988×742 went from 0.42 s (raw) to 0.26
+s, or 0.26 s with `alcc_` (0.64 s on the host). LPIPS is now nearly all of an
+eval that has it: ~9 s of 9.6 at 0.73 MP with align, the network forwards of
+four predictions and their reference per view.
 
 LPIPS (`lpips_alex`, `lpips_vgg` and their `cc_` variants) is native where the
 build has the inference layer: `src/lpips/`, reached through `LpipsHooks`,

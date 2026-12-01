@@ -156,6 +156,7 @@ HEADER_SOURCES["kernels/pixelwise/PixelWise"] = [
     "kernels/ppisp/Ppisp.cu",                 # per-pixel image signal processing
 ]
 HEADER_SOURCES["kernels/pixelwise/CalibWarp"] = ["kernels/pixelwise/CalibWarp.cu"]
+HEADER_SOURCES["kernels/pixelwise/EvalScore"] = ["kernels/pixelwise/EvalScore.cu"]
 
 
 def generate_headers():

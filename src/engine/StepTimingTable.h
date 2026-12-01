@@ -79,6 +79,12 @@
   X("densify.normalize_clip_map",                    Densify,     Pixels) \
   X("densify.visit_camera_stats",                    Densify,     Splats) \
   X("densify.visit_camera_stats_zero",               Densify,     Fixed) \
+  X("eval_score.eval_cc_apply",                      Scope,       Pixels) \
+  X("eval_score.eval_cc_sums",                       Scope,       Pixels) \
+  X("eval_score.eval_clamp",                         Scope,       Pixels) \
+  X("eval_score.eval_diff_sums",                     Scope,       Pixels) \
+  X("eval_score.eval_mask_bit0",                     Scope,       Pixels) \
+  X("eval_score.eval_ssim",                          Scope,       Pixels) \
   X("fpbo.fpbo",                                     Optimizer,   Splats) \
   X("fused_ssim.flip_bwd_inplace",                   Loss,        Pixels) \
   X("fused_ssim.flip_mask_cov",                      Loss,        Pixels) \

@@ -708,7 +708,10 @@ own up.
 
 `validation_fraction` additionally holds out a linspace-spread slice, scored
 like the eval split every `validation_every` steps (masked PSNR/SSIM when the
-view has a mask). Both score a fisheye or panorama that training splits into
+view has a mask), after colour correction and alignment like eval's `cc_`,
+`al_` or `alcc_` metrics: `validation_color_correct` and `validation_align`,
+unset, turn them on with an RGB bilateral grid or PPISP and with the
+calibration warp. Both score a fisheye or panorama that training splits into
 faces as its original image, so scores compare across split settings;
 `eval_on_faces` scores the faces instead. A view's mask is the pixels whose
 colour trains, region masks (`roi_mask_pixels`) included. `early_stop_patience` checks without a gain stop the run; a

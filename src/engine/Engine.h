@@ -280,6 +280,41 @@ void engine_calib_warp_align(const float* gt, const float* est, const float* src
                              const uint8_t* mask, const float intrins[4], int H, int W,
                              float* out);
 
+// --- Held-out view scoring on the device (EngineEvalScore.cpp) ---
+// Images are [H, W, 3]: f32, or a reference in any pixel format; masks [H, W]
+// bytes, bit 0, or null. Sums come back as per-workgroup partials added in double.
+
+// What color_correct_into computes, in float with centred rows (core/ColorFit.h),
+// the 10x10 solves on the host.
+void engine_color_correct_device(TorchTensorView img, TorchTensorView ref, TorchTensorView mask,
+                                 TorchTensorView out, int iters = 5, float eps = 0.5f / 255.0f);
+struct EngineImageScores { float l1 = 0.0f, psnr = 0.0f, ssim = 0.0f; };
+// L1, PSNR and SSIM of `pred` against `ref`, over the mask's pixels when there is one.
+EngineImageScores engine_image_scores_device(TorchTensorView ref, TorchTensorView pred,
+                                             TorchTensorView mask);
+
+struct EngineScoreConfig {
+    // Which of "", "cc_", "al_", "alcc_" to score, by metrics.json prefix.
+    std::vector<std::string> variants{""};
+    bool images = false;   // host copies of gt, pred, al and the mask, for LPIPS and PNGs
+};
+struct EngineScoredView {
+    bool skip = false;        // its mask keeps no pixel
+    bool full_mask = false;   // its mask keeps every pixel, so it is scored whole
+    bool masked = false;      // a partial mask: each variant's `masked` is filled
+    struct Variant { std::string prefix; EngineImageScores whole, masked; };
+    std::vector<Variant> variants;
+    int H = 0, W = 0;
+    std::vector<float> gt, pred, al;   // with `images`: [H, W, 3], clamped; al with alignment
+    std::vector<uint8_t> mask;         // with `images` and a mask: [H, W], 1 where scored
+};
+// Every view of the batch the last engine_eval_forward / engine_val_forward
+// staged, scored as render_and_score scores it on the host. Clamps the render
+// in place; its scratch is the Loss phase's slice of the arena.
+std::vector<EngineScoredView> engine_score_views(const EngineScoreConfig& cfg);
+// Device bytes engine_score_views needs for views of `pixels`, beyond the arena already held.
+size_t engine_score_extra_bytes(int64_t pixels, bool mask, const EngineScoreConfig& cfg);
+
 // --- Background blending (applied BEFORE bilagrid/PPISP) ---
 // A base fill (black, a color or an SH skybox) plus an optional randomized draw
 // against translucency, which a bound batch mask keeps off its segments.
@@ -511,6 +546,10 @@ int engine_val_forward(int index, std::string primitive, int sh_degree,
 // A manager over the validation views alone that engine_val_forward reads
 // instead, `index` then counting its images; null goes back to the training one.
 void engine_set_val_data_manager(std::unique_ptr<DataManager> dm);
+// Starts decoding the view a later engine_eval_forward / engine_val_forward of
+// `index` will fetch, so it decodes while the current one renders and scores.
+void engine_prefetch_eval_view(int index);
+void engine_prefetch_val_view(int index);
 
 // Same, for ONE image (the GUI's compare view), one pass of its faces as step `cfg`
 // renders it: returns its views, `out_passes` the image's count. `apply_calib_warp`

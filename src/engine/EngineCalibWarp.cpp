@@ -268,57 +268,58 @@ void _engine_calib_warp_restore_gt() {
     cw.swapped = false;
 }
 
-void engine_calib_warp_align(const float* gt, const float* est, const float* src,
-                             const uint8_t* mask, const float intrins[4], int H, int W,
-                             float* out) {
-    // Down to 1/8, while the short side keeps 48 pixels: the fit starts where a
-    // few pixels of test-view misalignment are inside the linearization.
+namespace {
+
+// The align's pyramid, down to 1/8 while the short side keeps 48 pixels: the
+// fit starts where a few pixels of test-view misalignment are inside the
+// linearization.
+std::vector<std::pair<int64_t, int64_t>> align_levels(int64_t H, int64_t W) {
     std::vector<std::pair<int64_t, int64_t>> dims{{H, W}};
     while (dims.size() < 4 && std::min(dims.back().first, dims.back().second) / 2 >= 48)
         dims.push_back({(dims.back().first + 1) / 2, (dims.back().second + 1) / 2});
-    constexpr int n = 16;
-    auto bytes = [](int64_t h, int64_t w) { return (size_t)(h * w * 3) * sizeof(float); };
-    const size_t table = (size_t)n * n * sizeof(float);
-    // Loss-phase scratch: no step is live between steps or after training, so
-    // it shares the arena the steps sized rather than adding to the pool.
-    size_t reserve = DevicePool::arena_span({bytes(H, W), bytes(H, W), bytes(H, W),
-                                             (size_t)H * W, sizeof(float4), 2 * table,
-                                             2 * table, 3 * table});
+    return dims;
+}
+
+constexpr int kAlignGrid = 16;
+size_t align_image_bytes(int64_t h, int64_t w) { return (size_t)(h * w * 3) * sizeof(float); }
+size_t align_table_bytes() { return (size_t)kAlignGrid * kAlignGrid * sizeof(float); }
+
+}  // namespace
+
+size_t _engine_calib_align_scratch(int64_t H, int64_t W) {
+    const size_t t = align_table_bytes();
+    size_t bytes = DevicePool::arena_span({2 * t, 2 * t, 3 * t});
+    const auto dims = align_levels(H, W);
     for (size_t l = 1; l < dims.size(); ++l)
-        reserve += 2 * DevicePool::arena_span({bytes(dims[l].first, dims[l].second)});
+        bytes += 2 * DevicePool::arena_span({align_image_bytes(dims[l].first, dims[l].second)});
+    return bytes;
+}
+
+void _engine_calib_align_device(TorchTensorView est, TorchTensorView gt, TorchTensorView src,
+                                TorchTensorView mask, TorchTensorView intr, int H, int W,
+                                TorchTensorView out) {
     DevicePool& pool = DevicePool::global();
-    pool.begin_phase(PoolPhase::Loss, reserve);
     auto buffer = [&](const std::string& key, size_t size) {
         return (uint64_t)pool.acquire_dynamic(VramCategory::Image, "eng.calib_align." + key, size,
                                               PoolPhase::Loss);
     };
-    auto image = [&](const std::string& key, int64_t h, int64_t w) {
-        return TorchTensorView(buffer(key, bytes(h, w)), 4, {1, h, w, 3});
-    };
-    auto upload = [](const TorchTensorView& t, const void* host, size_t size) {
-        backend::memcpy_sync((void*)std::get<0>(t), host, size, backend::MemcpyKind::HostToDevice);
-    };
-    std::vector<TorchTensorView> est_l{image("est0", H, W)}, gt_l{image("gt0", H, W)};
-    const TorchTensorView src_tv = image("src", H, W);
-    const TorchTensorView intr(buffer("intrins", sizeof(float4)), 4, {1, 4});
-    const TorchTensorView valid = mask ? TorchTensorView(buffer("mask", (size_t)H * W), 1,
-                                                         {1, (int64_t)H, (int64_t)W, 1})
-                                       : _tv_null();
-    upload(est_l[0], est, bytes(H, W));
-    upload(gt_l[0], gt, bytes(H, W));
-    upload(src_tv, src, bytes(H, W));
-    upload(intr, intrins, sizeof(float4));
-    if (mask) upload(valid, mask, (size_t)H * W);
+    const auto dims = align_levels(H, W);
+    std::vector<TorchTensorView> est_l{est}, gt_l{gt};
     for (size_t l = 1; l < dims.size(); ++l) {
         const std::string k = std::to_string(l);
-        est_l.push_back(image("est" + k, dims[l].first, dims[l].second));
-        gt_l.push_back(image("gt" + k, dims[l].first, dims[l].second));
+        const int64_t h = dims[l].first, w = dims[l].second;
+        est_l.emplace_back(buffer("est" + k, align_image_bytes(h, w)), 4,
+                           std::vector<int64_t>{1, h, w, 3});
+        gt_l.emplace_back(buffer("gt" + k, align_image_bytes(h, w)), 4,
+                          std::vector<int64_t>{1, h, w, 3});
         calib_warp_downsample2(est_l[l - 1], est_l[l]);
         calib_warp_downsample2(gt_l[l - 1], gt_l[l]);
     }
 
+    constexpr int n = kAlignGrid;
     constexpr float kStep = 1.0f, kDamp = 0.1f, kSmooth = 0.02f, kMaxStep = 1.5f, kEps = 0.03f;
     constexpr int iters = 10;   // per pyramid level
+    const size_t table = align_table_bytes();
     const TorchTensorView params(buffer("params", 2 * table), 4, {1, n * n * 2});
     const TorchTensorView grad(buffer("grad", 2 * table), 4, {1, n * n * 2});
     const TorchTensorView hess(buffer("hess", 3 * table), 4, {1, n * n * 3});
@@ -329,16 +330,45 @@ void engine_calib_warp_align(const float* gt, const float* est, const float* src
         const float fs = (float)dims[(size_t)l].second / (float)W;
         for (int it = 0; it < iters; ++it) {
             calib_warp_accumulate(est_l[(size_t)l], gt_l[(size_t)l], _tv_null(), _tv_null(),
-                                  _tv_null(), 0.0f, params, intr, _tv_null(), valid, n, 2, kEps,
+                                  _tv_null(), 0.0f, params, intr, _tv_null(), mask, n, 2, kEps,
                                   fs, false, grad, hess);
             calib_warp_update(params, grad, hess, _tv_null(), intr, fs, 1, n, 2, kStep, kDamp,
                               kSmooth, 0.0f, kMaxStep);
         }
     }
-    // Into the fitted estimate's buffer, which nothing reads any more.
-    const TorchTensorView out_tv = est_l[0];
-    calib_warp_gt_forward(src_tv, gt_l[0], _tv_null(), _tv_null(), params, intr, _tv_null(), n,
-                          2, out_tv, valid);
-    backend::memcpy_sync(out, (void*)std::get<0>(out_tv), bytes(H, W),
-                         backend::MemcpyKind::DeviceToHost);
+    calib_warp_gt_forward(src, gt, _tv_null(), _tv_null(), params, intr, _tv_null(), n, 2, out,
+                          mask);
+}
+
+void engine_calib_warp_align(const float* gt, const float* est, const float* src,
+                             const uint8_t* mask, const float intrins[4], int H, int W,
+                             float* out) {
+    const size_t img = align_image_bytes(H, W);
+    // Loss-phase scratch: no step is live between steps or after training, so
+    // it shares the arena the steps sized rather than adding to the pool.
+    DevicePool& pool = DevicePool::global();
+    pool.begin_phase(PoolPhase::Loss,
+                     DevicePool::arena_span({img, img, img, (size_t)H * W, sizeof(float4)}) +
+                         _engine_calib_align_scratch(H, W));
+    auto buffer = [&](const std::string& key, size_t size) {
+        return (uint64_t)pool.acquire_dynamic(VramCategory::Image, "eng.calib_align." + key, size,
+                                              PoolPhase::Loss);
+    };
+    auto upload = [](const TorchTensorView& t, const void* host, size_t size) {
+        backend::memcpy_sync((void*)std::get<0>(t), host, size, backend::MemcpyKind::HostToDevice);
+    };
+    const std::vector<int64_t> shape{1, H, W, 3};
+    const TorchTensorView est_tv(buffer("est0", img), 4, shape), gt_tv(buffer("gt0", img), 4, shape),
+        src_tv(buffer("src", img), 4, shape), intr(buffer("intrins", sizeof(float4)), 4, {1, 4});
+    const TorchTensorView valid = mask ? TorchTensorView(buffer("mask", (size_t)H * W), 1,
+                                                         {1, (int64_t)H, (int64_t)W, 1})
+                                       : _tv_null();
+    upload(est_tv, est, img);
+    upload(gt_tv, gt, img);
+    upload(src_tv, src, img);
+    upload(intr, intrins, sizeof(float4));
+    if (mask) upload(valid, mask, (size_t)H * W);
+    // Into the estimate's buffer: the warp reads only src and gt.
+    _engine_calib_align_device(est_tv, gt_tv, src_tv, valid, intr, H, W, est_tv);
+    backend::memcpy_sync(out, (void*)std::get<0>(est_tv), img, backend::MemcpyKind::DeviceToHost);
 }
