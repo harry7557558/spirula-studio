@@ -282,7 +282,7 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(int, alpha_reg_warmup, 12000, "geometry", "advanced", "")              \
     X(std::string, alpha_reg_warmup_schedule, "linear", "geometry", "advanced", "linear|cosine|quadratic|quartic|step") \
     X(float, depth_supervision_weight, 0.0f, "geometry", "basic", "")        \
-    X(float, lidar_depth_weight, 0.1f, "geometry", "basic", "")              \
+    X(float, lidar_depth_weight, 0.0f, "geometry", "basic", "")              \
     X(float, normal_supervision_weight, 0.01f, "geometry", "basic", "")      \
     X(std::optional<bool>, input_depth_is_ray_depth, std::nullopt, "geometry", "basic", "") \
     X(float, mean_median_depth_weight, 0.0f, "geometry", "advanced", "")     \

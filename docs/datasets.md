@@ -1246,8 +1246,11 @@ uses them as measurements, but only while the model still has those poses:
   still fit.
 
 - **Depth.** When `lidar/depths/` exists, the trainer reads it in place of
-  `depths/` and runs `lidar_depth_weight` (default 0.1): a Cauchy loss on
-  the log ratio of rendered to scan depth, scale 3 %. The log makes the same
+  `depths/`. Set `lidar_depth_weight` (default 0, the GUI's "Use LiDAR depth
+  maps" sets 0.1) to train on it: a Cauchy loss on the log ratio of rendered
+  to scan depth, scale 3 %. On handheld PortalCam captures, 0.1 lowers the
+  depth error and costs held-out photos 0.04 to 0.10 dB PSNR. 1.0 about
+  halves the floaters and costs 0.6 to 1.2 dB. The log makes the same
   relative error cost the same at 2 m and at 20 m. The Cauchy pull fades for
   large errors, because a scan map draws thin near objects (twigs, a sapling)
   wider than they are. The Pearson term of `depth_supervision_weight` stays
@@ -1287,7 +1290,7 @@ frames of a fourth camera that never trains, aligned and colour corrected:
 | depth 0.1 | 0.1397 | 21.01 / 0.356 | 1.9 %, 66 % | 26,007 |
 | seed opacity 0.8 | 0.1350 | 21.20 / 0.349 | 2.0 %, 64 % | 19,130 |
 | depth 0.3 | 0.1454 | 20.76 / 0.357 | 1.6 %, 72 % | 29,182 |
-| both (the defaults) | 0.1366 | 21.07 / 0.348 | 1.8 %, 67 % | 21,986 |
+| seed opacity 0.5 and depth 0.1 | 0.1366 | 21.07 / 0.348 | 1.8 %, 67 % | 21,986 |
 
 Depth error is the splat centres against the scan on the held-out frames.
 Floaters are splats in front of a scan surface in two or more of 60 photos.
@@ -1408,8 +1411,8 @@ size and batches without the trainer resampling across the holes. Depth is
 "no ground truth" sentinels `spirula geometry` writes. Pinhole maps hold depth
 along the optical axis and panoramas depth along the ray, and a dataset that
 mixes them follows the trainer's own majority vote (`resolve_ray_depth`). The
-normals are used by default (`normal_supervision_weight` 0.01), and so is
-the depth: `lidar_depth_weight` holds the splats to the laser's metres
+normals are used by default (`normal_supervision_weight` 0.01). The depth
+is opt-in: `lidar_depth_weight` holds the splats to the laser's metres
 ([LiDAR data](#lidar-data-in-lidar)). `scan_depth_test`
 checks a plane, a sparse patch in front of it and a sphere around a panorama.
 

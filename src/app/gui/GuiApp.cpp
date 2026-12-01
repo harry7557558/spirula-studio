@@ -12239,6 +12239,9 @@ void GuiApp::draw_dataset_aux(float width) {
     // Unmeasured: the Pearson term is per image and stays well under 1, so it
     // gets five times the per-pixel normal default.
     constexpr float kDatasetDepthWeight = 0.05f;
+    // On handheld captures, the metric term makes held-out photos a little
+    // worse, so it is off by default. A low weight keeps that loss small.
+    constexpr float kScanDepthWeight = 0.1f;
     const TrainRunner::Phase ph = _runner.phase();
     auto* s = _runner.session();
     if (!s || ph == TrainRunner::Phase::Loading || ph == TrainRunner::Phase::LoadError ||
@@ -12257,7 +12260,7 @@ void GuiApp::draw_dataset_aux(float width) {
             _cfg.load_depths = _cfg.load_depths || on;
             weight = !on ? 0.0f
                 : preset > 0.0f ? preset
-                : scan ? TrainConfig{}.lidar_depth_weight : kDatasetDepthWeight;
+                : scan ? kScanDepthWeight : kDatasetDepthWeight;
             _cfg_ui.touched.insert("load_depths");
             _cfg_ui.touched.insert(scan ? "lidar_depth_weight" : "depth_supervision_weight");
         }
