@@ -724,11 +724,11 @@ void testLensPriorBuilder() {
     }
     bool rejected = false;
     try {
-        build(0, 320, std::numeric_limits<double>::max(), false, 6);
+        build(0, 320, 1'000'001, false, 6);
     } catch (const std::overflow_error&) {
         rejected = true;
     }
-    report("lens prior rejects overflowing weight", rejected ? 0 : 1, 0.5);
+    report("lens prior rejects weight just above the supported maximum", rejected ? 0 : 1, 0.5);
 }
 
 // A full solve has to descend, and the two linear solvers have to agree on

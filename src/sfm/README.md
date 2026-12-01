@@ -1208,7 +1208,9 @@ it.
   round; principal point is not part of the prior. The full prior weighs ten
   equivalent observations at the reference lens circle. This solve uses the
   host when it carries a prior; `--ba-solver` still selects the linear solver.
-  `SS_SFM_LENS_PRIOR=<weight>` overrides the observation count; `0` disables the prior.
+  `SS_SFM_LENS_PRIOR=<weight>` overrides the observation count; `0` disables
+  the prior. A weight above 1,000,000 aborts this pass and keeps the shared
+  intrinsics.
 
 The last assembly pass, before those, is the seam weld (`--seam-weld`, 0.25). Two
 registration fronts that meet on thin support leave every point there twice, metres

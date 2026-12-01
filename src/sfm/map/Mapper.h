@@ -1697,8 +1697,8 @@ public:
         resetModel();
         adopt(m);
         rebuildScores();
-        PerImageLensPrior lens_prior(lensPriorWeight(), default_cams_);
         try {
+            PerImageLensPrior lens_prior(lensPriorWeight(), default_cams_);
             if (!splitCamerasPerImage(lens_prior)) return m;
             final_.extra = free_extra;
             final_.no_sanitize = true;
@@ -1711,9 +1711,7 @@ public:
             throw;
         } catch (const std::exception& e) {
             final_ = FinalRelease{};
-            slog::err_raw(slog::Tag::Map,
-                          "[map] per-image intrinsics refinement failed: " + std::string(e.what()) +
-                          "; keeping shared intrinsics model");
+            slog::err(slog::Tag::Map, spirula::i18n::msg::sfm::map_per_image_failed, {e.what()});
             return m;
         }
         final_ = FinalRelease{};

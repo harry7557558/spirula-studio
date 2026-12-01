@@ -481,7 +481,7 @@ inline BundleRun solveBundle(BAProblem& P, SolverOptions sopt, VkContext* shared
     if (!P.intrinsics_priors.empty() && sopt.real != RealCfg::CPU) {
         static std::atomic_flag reported = ATOMIC_FLAG_INIT;
         if (!reported.test_and_set(std::memory_order_relaxed))
-            slog::diag(slog::Tag::Map, "[lens prior] using CPU bundle adjustment to apply the fisheye prior");
+            slog::out(slog::Tag::Map, spirula::i18n::msg::sfm::lens_prior_cpu, {"CPU"});
         sopt.real = RealCfg::CPU;
     }
     SolverCheckpoint ck;

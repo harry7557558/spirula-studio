@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "i18n/catalog/Sfm.h"
 #include "sfm/ba/CpuCamera.h"
 #include "sfm/ba/Problem.h"
 #include "sfm/core/Log.h"
@@ -25,7 +26,9 @@ class PerImageLensPrior {
 
 public:
     PerImageLensPrior(double observations, const std::map<uint32_t, Camera>& defaults)
-        : observations_(observations), defaults_(defaults) {}
+        : observations_(observations), defaults_(defaults) {
+        if (observations_ > kMaxObservations) throwWeightError();
+    }
 
     void record(uint32_t shared_id, const Camera& split) {
         if (observations_ == 0 || !split.isFisheye()) return;
@@ -38,7 +41,7 @@ public:
                 std::all_of(gram.begin(), gram.end(), [](double v) { return std::isfinite(v); });
             it->second = {split.id, gram, usable};
             if (!usable)
-                slog::diag(slog::Tag::Map, "[lens prior] shared camera %u has no usable circle samples", shared_id);
+                slog::warn(slog::Tag::Map, spirula::i18n::msg::sfm::lens_prior_no_samples, {shared_id});
         }
         if (it->second.usable) by_camera_.emplace(split.id, &it->second);
     }
@@ -100,7 +103,7 @@ public:
         }
         for (const Work& w : work) {
             if (w.camera && !precision(*w.circle, *w.prior)) {
-                slog::diag(slog::Tag::Map, "[lens prior] skipping camera %u: singular circle metric", w.camera->id);
+                slog::warn(slog::Tag::Map, spirula::i18n::msg::sfm::lens_prior_singular, {w.camera->id});
                 w.prior->count = 0;
             }
         }
@@ -223,13 +226,20 @@ private:
             for (size_t b = 0; b <= a; ++b) {
                 double x = 0;
                 for (size_t k = 0; k < n; ++k) x += Y[k][a] * Y[k][b];
-                const double weighted = observations_ * x;
                 if (!std::isfinite(x)) return false;
-                if (!std::isfinite(weighted))
-                    throw std::overflow_error("SS_SFM_LENS_PRIOR overflows the fisheye prior precision; lower its weight");
+                const double weighted = observations_ * x;
+                // Leave room for LM damping and squared terms in the solve.
+                if (std::abs(weighted) > 1e100) throwWeightError();
                 prior.precision[lower(a, b)] = weighted;
             }
         return true;
+    }
+
+    static constexpr int kMaxObservations = 1'000'000;
+
+    [[noreturn]] static void throwWeightError() {
+        throw std::overflow_error(spirula::i18n::format(spirula::i18n::msg::sfm::lens_prior_weight,
+                                                       {"SS_SFM_LENS_PRIOR", kMaxObservations}));
     }
 
     double observations_;
