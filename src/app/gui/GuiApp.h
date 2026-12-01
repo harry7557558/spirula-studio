@@ -138,7 +138,7 @@ private:
         BatchMeshPresetFile, BatchSourceImages, BatchSourceVideo, BatchModel,
         MeshSource, MeshPhotos, MeshOutput, AddSplatFile, SplatFolder,
         EditSaveFile, EditSaveFolder, RenderProjectSave, RenderProjectOpen,
-        RenderOutput, RenderAddModel, StencilFile, SeedPointcloud,
+        RenderOutput, RenderAddModel, RenderBackground, StencilFile, SeedPointcloud,
         ConfigPath, LidarSource, ResumeRun, SourceLut
     };
     // Which reconstruction back end the New Dataset screen runs.

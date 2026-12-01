@@ -207,12 +207,21 @@ struct Fade {
     double seconds = 1.0;
 };
 
+// What sits behind the models: the sky the model was trained with (what
+// `background.webp` beside it shows), or a flat colour. An image file named in
+// `background_image` stands in for the sky when there is one to show instead.
+enum class Backdrop { Sky = 0, Colour };
+constexpr int kNumBackdrops = 2;
+
 struct RenderProject {
     std::vector<Keyframe> keys;         // kept sorted by time
     Output output;
     Motion motion;
     Fade fade_in, fade_out;
     float background[3] = {0, 0, 0};
+    int backdrop = (int)Backdrop::Sky;
+    // Image: the file the frame draws behind the models, equirectangular.
+    std::string background_image;
     // Which way is up, for an aimed key: +Z of the frame the model was
     // opened in, as the viewport shows it.
     double up[3] = {0, 0, 1};

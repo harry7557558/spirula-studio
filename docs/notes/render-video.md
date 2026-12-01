@@ -447,7 +447,9 @@ x right, y up, looking down -z.
 | `format` | (required) | `"spirula-render"` |
 | `version` | `1` | |
 | `up` | `[0, 0, 1]` | Which way is up for `look_at` keys and the 3D transitions |
-| `background` | `[0, 0, 0]` | RGB, 0..1 |
+| `background` | `[0, 0, 0]` | RGB, 0..1: the colour, when the backdrop is one |
+| `backdrop` | `"image"` | `"image"` or `"colour"` |
+| `background_image` | none | The image backdrop's file: an equirectangular PNG, JPEG, HDR or EXR. Empty draws the model's own sky, the picture `background.webp` holds |
 | `end` | `0` | A loop's end, in seconds; 0 is one average key spacing after the last key |
 | `placement` | identity | Row-major 3x4 `[sR\|t]`: the editor placement the keys were laid out against |
 | `keyframes` | `[]` | The camera's path (below) |

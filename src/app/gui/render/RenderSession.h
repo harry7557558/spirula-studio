@@ -76,7 +76,7 @@ public:
 
     // Where file pickers come from: the owner has the dialog. `kind` is
     // what the answer is for (Pick).
-    enum class Pick { SaveProject = 0, OpenProject, Output, AddModel };
+    enum class Pick { SaveProject = 0, OpenProject, Output, AddModel, Background };
     void set_pick(std::function<void(Pick, const std::string& start,
                                      const std::string& suggested)> f) {
         _pick = std::move(f);

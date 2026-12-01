@@ -1,6 +1,7 @@
 // RenderPanel.cpp -- the render mode's panel, and the keys that drive it, for
 // the session in RenderSession.h.
 
+#include "checkpoint/BackgroundExport.h"
 #include "app/gui/render/RenderSession.h"
 
 #include "app/gui/ProgressView.h"
@@ -981,9 +982,85 @@ void RenderSession::draw_effects_section(float full) {
     // could not become one stays editable here until it is set to none.
     if (_project.fade_in.colour != FadeColour::None) fade(msg::fade_in, _project.fade_in, "fi", true);
     if (_project.fade_out.colour != FadeColour::None) fade(msg::fade_out, _project.fade_out, "fo", false);
-    ::gui::form_label(msg::background.get());
-    if (ui::ColorEdit3Raw("##bg", _project.background, ImGuiColorEditFlags_NoInputs))
-        project_changed();
+    // Backdrop: the title, then the choice with both of its controls -- the
+    // one the choice does not use is disabled -- and a line under them that
+    // never goes away, so the panel keeps its height.
+    ui::Text(msg::background);
+    {
+        static const Msg* kBackdrops[] = {&msg::background_image, &msg::background_colour};
+        int bd = std::clamp(_project.backdrop, 0, kNumBackdrops - 1);
+        ImGui::SetNextItemWidth(px(160.0f));
+        if (combo_msgs("##backdrop", &bd, kBackdrops, kNumBackdrops)) {
+            _project.backdrop = bd;
+            project_changed();
+        }
+        ui::help_on_hover(msg::background_help);
+        const bool image = _project.backdrop == (int)Backdrop::Sky;
+        const std::string& img = _project.background_image;
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!image);
+        if (ui::IconButtonRaw("##bgbrowse", Icon::Folder) && _pick) {
+            const std::string start = img.empty()
+                ? (_sources.empty() ? std::string()
+                                    : fs::u8path(_sources[0].path).parent_path().string())
+                : fs::u8path(img).parent_path().string();
+            _pick(Pick::Background, start, "");
+        }
+        ImGui::EndDisabled();
+        ui::help_on_hover(msg::pick_background);
+        if (image && !img.empty()) {
+            ImGui::SameLine();
+            if (ui::IconButtonRaw("##bgclear", Icon::Close)) {
+                _project.background_image.clear();
+                project_changed();
+            }
+        }
+        if (!image) {
+            ImGui::SameLine();
+            if (ui::ColorEdit3Raw("##bg", _project.background, ImGuiColorEditFlags_NoInputs))
+                project_changed();
+        }
+    }
+    {
+        // One line either way: what the sky came to, or the colour and its
+        // value, so switching the choice moves nothing.
+        std::string line;
+        if (_project.backdrop == (int)Backdrop::Sky) {
+            std::string found;
+            if (!_sources.empty() && !_sources[0].path.empty()) {
+                // A source is either the model file or the run folder holding
+                // it and its checkpoint; a project may record it relative to
+                // itself.
+                std::error_code ec;
+                fs::path p = fs::u8path(_sources[0].path);
+                if (p.is_relative() && !_project_path.empty())
+                    p = fs::u8path(_project_path).parent_path() / p;
+                const fs::path dir = fs::is_directory(p, ec) ? p : p.parent_path();
+                ckpt::Skybox sky;
+                int transfer = 0;
+                bool linear = false;
+                if (ckpt::load_skybox(dir, sky, transfer, linear)) {
+                    found = sky.format == ckpt::Skybox::Format::Sh
+                                ? format(msg::background_sky_sh, {sky.size})
+                                : format(msg::background_sky_sv, {sky.size});
+                }
+            }
+            if (!_project.background_image.empty()) line = _project.background_image;
+            else if (!found.empty()) line = found;
+            else line = msg::background_sky_missing.get();
+        } else {
+            const float* c = _project.background;
+            const int r = (int)std::lround(std::clamp(c[0], 0.0f, 1.0f) * 255.0f);
+            const int g = (int)std::lround(std::clamp(c[1], 0.0f, 1.0f) * 255.0f);
+            const int b = (int)std::lround(std::clamp(c[2], 0.0f, 1.0f) * 255.0f);
+            char hex[8];
+            std::snprintf(hex, sizeof hex, "#%02X%02X%02X", r, g, b);
+            line = format(msg::background_colour_info, {r, g, b, std::string(hex)});
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", line.c_str());
+        ImGui::PopStyleColor();
+    }
 
     // The models, and how each is drawn.
     ui::SeparatorText(msg::sec_models);

@@ -7,7 +7,9 @@
 #include "app/gui/GlLoader.h"
 #include "checkpoint/BackgroundExport.h"
 #include "checkpoint/SplatPly.h"
+#include "external/stb_image.h"
 #include "core/ColorSpace.h"
+#include "core/ExrImage.h"
 #include "data/CameraMath.h"
 #include "engine/Engine.h"
 
@@ -18,6 +20,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 
 namespace gui::render {
 
@@ -973,8 +976,69 @@ unsigned FrameRenderer::sky_of(int source) {
     return s.sky_tex;
 }
 
-void FrameRenderer::ensure_sky_rays() {
-    const Lens& lens = _spec.cam.lens;
+// An image backdrop is read once per path: an equirectangular panorama, drawn
+// with the same ray lookup the model's sky uses.
+unsigned FrameRenderer::image_of(const std::string& path) {
+    if (path == _image_for) return _image_tex;
+    if (_image_tex) {
+        glDeleteTextures(1, &_image_tex);
+        _image_tex = 0;
+    }
+    _image_for = path;
+    if (path.empty()) return 0;
+    std::vector<unsigned char> bytes;
+    {
+        std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+        if (!in) return 0;
+        bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    if (bytes.empty()) return 0;
+    int w = 0, h = 0, comp = 0;
+    std::vector<uint8_t> rgb;
+    // EXR through the project's own reader (it tone maps and converts), HDR
+    // through stb's float path, everything else as 8-bit.
+    std::string ext = std::filesystem::u8path(path).extension().string();
+    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
+    if (ext == ".exr") {
+        exr::Options opt;
+        exr::Info info;
+        std::string err = exr::decode_srgb8(path, opt, info, rgb);
+        if (!err.empty()) return 0;
+        w = info.width;
+        h = info.height;
+    } else if (stbi_is_hdr_from_memory(bytes.data(), (int)bytes.size())) {
+        float* fp = stbi_loadf_from_memory(bytes.data(), (int)bytes.size(), &w, &h, &comp, 3);
+        if (!fp) return 0;
+        rgb.resize((size_t)w * (size_t)h * 3);
+        for (size_t i = 0; i < rgb.size(); i++) {
+            // Film-like shoulder: 1.0 lands at 0.63, the sun clips gently.
+            const float v = 1.0f - std::exp(-std::max(0.0f, fp[i]));
+            const float e = v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+            rgb[i] = (uint8_t)std::lround(std::clamp(e, 0.0f, 1.0f) * 255.0f);
+        }
+        stbi_image_free(fp);
+    } else {
+        unsigned char* px = stbi_load_from_memory(bytes.data(), (int)bytes.size(), &w, &h, &comp, 3);
+        if (!px) return 0;
+        rgb.assign(px, px + (size_t)w * (size_t)h * 3);
+        stbi_image_free(px);
+    }
+    if (w <= 0 || h <= 0) return 0;
+    const unsigned char* px_data = rgb.data();
+    glGenTextures(1, &_image_tex);
+    glBindTexture(GL_TEXTURE_2D, _image_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, px_data);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return _image_tex;
+}
+
+void FrameRenderer::ensure_sky_rays() {    const Lens& lens = _spec.cam.lens;
     const int W = _spec.width, H = _spec.height;
     if (_ray_tex && lens == _ray_lens && W == _ray_w && H == _ray_h) return;
     const int gw = (W + kSkyGridPx - 1) / kSkyGridPx + 1;
@@ -1053,12 +1117,14 @@ void FrameRenderer::composite() {
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glx::UseProgram(_prog);
-    // A model's sky stands in for a black background.
-    const bool black = _spec.background[0] == 0.0f && _spec.background[1] == 0.0f &&
-                       _spec.background[2] == 0.0f;
+    // The backdrop: the project's own image if it names one, else the model's
+    // sky (what background.webp beside it shows), else the flat colour.
+    const bool sky_backdrop = _spec.backdrop == (int)Backdrop::Sky;
+    const unsigned backdrop_image = sky_backdrop ? image_of(_spec.image) : 0u;
     glx::ActiveTexture(GL_TEXTURE0);
-    const unsigned sky[2] = {black ? sky_of(_spec.a.source) : 0u,
-                             black ? sky_of(_spec.b.source) : 0u};
+    const unsigned sky[2] = {
+        !sky_backdrop ? 0u : (backdrop_image ? backdrop_image : sky_of(_spec.a.source)),
+        !sky_backdrop ? 0u : (backdrop_image ? backdrop_image : sky_of(_spec.b.source))};
     if (sky[0] || sky[1]) ensure_sky_rays();
     for (int i = 0; i < 2; i++) {
         glx::ActiveTexture(GL_TEXTURE0 + i);
@@ -1070,7 +1136,10 @@ void FrameRenderer::composite() {
         float q[12] = {};
         if (sky[i]) {
             const LayerSpec& l = i ? _spec.b : _spec.a;
-            camera_in(_spec.cam, _slots[(size_t)l.source]->view.norm_to_world, q);
+            // A background-only layer has no source: the image backdrop still
+            // stands behind it, and its sky rows stay identity.
+            if (l.source >= 0 && l.source < (int)_slots.size())
+                camera_in(_spec.cam, _slots[(size_t)l.source]->view.norm_to_world, q);
         }
         for (int r = 0; r < 3; r++)
             glx::Uniform3f(_u[26 + 3 * i + r], q[r * 4], q[r * 4 + 1], q[r * 4 + 2]);

@@ -123,6 +123,10 @@ GuiApp::GuiApp() {
                     open_pick(PickAction::RenderAddModel, msg::viewer_pick_file.get(),
                               FileDialog::Mode::FileOrFolder, kOpenableExtensions);
                     break;
+                case RPick::Background:
+                    open_pick(PickAction::RenderBackground, rmsg::pick_background.get(),
+                              FileDialog::Mode::File, {".png", ".jpg", ".jpeg", ".hdr", ".exr", ".webp"});
+                    break;
             }
         });
 }

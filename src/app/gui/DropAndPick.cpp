@@ -480,6 +480,9 @@ void GuiApp::handle_dialog_result(const std::vector<std::string>& paths) {
         case PickAction::RenderAddModel:
             add_splat(path);
             break;
+        case PickAction::RenderBackground:
+            _compare.render().picked(gui::render::RenderSession::Pick::Background, path);
+            break;
         case PickAction::MeshSource:
             set_mesh_source(path);
             break;

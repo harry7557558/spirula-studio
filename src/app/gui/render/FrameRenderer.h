@@ -126,6 +126,8 @@ struct FrameSpec {
     // Two tints over everything: a dip, then a fade; rgb + amount.
     float tint[2][4] = {};
     float background[3] = {0, 0, 0};
+    int backdrop = 0;                   // Backdrop: Sky, Colour or Image
+    std::string image;                  // Image: the panorama to draw
     bool transparent = false;
 };
 
@@ -193,6 +195,8 @@ private:
     void blend(unsigned a, bool flip_a, unsigned b, bool flip_b, float w, unsigned dst);
     unsigned target(int index);
     unsigned sky_of(int source);
+    // Image backdrop: the file's pixels, as an equirectangular texture.
+    unsigned image_of(const std::string& path);
     void ensure_sky_rays();
     void composite();
 
@@ -206,6 +210,8 @@ private:
     std::string _error;
 
     unsigned _prog = 0, _vao = 0, _fbo = 0, _out_tex = 0;
+    unsigned _image_tex = 0;
+    std::string _image_for;
     int _out_w = 0, _out_h = 0;
     int _u[34] = {};
     // Camera-space rays over the frame, for the skies; remade when the lens is.

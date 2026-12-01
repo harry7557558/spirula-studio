@@ -356,7 +356,8 @@ const Msg* RenderSession::change_label(const std::string& before, const std::str
     }
     if (a.fade_in.colour != b.fade_in.colour || a.fade_in.seconds != b.fade_in.seconds ||
         a.fade_out.colour != b.fade_out.colour || a.fade_out.seconds != b.fade_out.seconds ||
-        std::memcmp(a.background, b.background, sizeof a.background) != 0)
+        std::memcmp(a.background, b.background, sizeof a.background) != 0 ||
+        a.backdrop != b.backdrop || a.background_image != b.background_image)
         return &msg::hist_fades;
     const Output& oa = a.output;
     const Output& ob = b.output;
@@ -537,6 +538,11 @@ void RenderSession::picked(Pick kind, const std::string& path) {
                 _export_after_pick = false;
                 start_export();
             }
+            break;
+        case Pick::Background:
+            _project.background_image = path;
+            _project.backdrop = (int)Backdrop::Sky;
+            project_changed();
             break;
         case Pick::AddModel: break;
     }
