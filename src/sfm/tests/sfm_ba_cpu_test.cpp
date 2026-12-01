@@ -21,6 +21,7 @@
 #include "sfm/ba/Problem.h"
 #include "sfm/ba/SolverCpu.h"
 #include "sfm/core/Pose.h"
+#include "sfm/map/Bundle.h"
 #include "sfm/tests/SyntheticBA.h"
 #include "sfm/tests/TestMain.h"
 
@@ -347,6 +348,19 @@ Reference referenceSolve(const BAProblem& P, double lambda, double lossParam,
         }
     });
 
+    for (const auto& p : P.intrinsics_priors) {
+        const auto& group = P.groups[p.group];
+        const uint32_t col = group.intr_col + p.first;
+        const uint32_t off = group.intr_offset + p.first;
+        for (uint32_t a = 0; a < p.count; ++a)
+            for (uint32_t b = 0; b < p.count; ++b) {
+                const uint32_t row = std::max(a, b);
+                const double h = p.precision[row * (row + 1) / 2 + std::min(a, b)];
+                R.S[(size_t)(col + a) * n + col + b] += h;
+                R.g[col + a] += h * (P.intr[off + b] - p.reference[b]);
+            }
+    }
+
     for (uint32_t i = 0; i < n; i++) R.S[(size_t)i * n + i] *= 1.0 + lambda;
     R.dP.assign(3 * (size_t)P.num_points, 0.0);
     std::vector<double> Vi(9 * (size_t)P.num_points);
@@ -563,6 +577,96 @@ void testAgainstReference(uint32_t model, uint32_t groups, const char* loss, boo
     report(name, pmax / std::max(psc, 1e-300), cg ? 1e-6 : 1e-9);
 }
 
+void testIntrinsicsPrior() {
+    constexpr double lambda = 1e-2;
+    auto identical = [](const std::vector<double>& a, const std::vector<double>& b) {
+        return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0;
+    };
+    for (bool rig : {false, true}) {
+        BAProblem base = makeProblem(8, 4, 90, rig ? 1 : 4, 0.1, 23, 10, rig ? 2 : 0);
+        const uint32_t group = rig ? 0 : 2;
+        const auto& gr = base.groups[group];
+        const uint32_t off = gr.intr_offset + 6, col = gr.intr_col + 6;
+        BAProblem::IntrinsicsPrior prior;
+        prior.group = group;
+        prior.first = 6;
+        prior.count = 2;
+        prior.reference = {base.intr[off] + 0.02, base.intr[off + 1] - 0.01};
+        prior.precision = {750, -90, 620};
+        BAProblem dense = base;
+        dense.intrinsics_priors.push_back(prior);
+        BAProblem cg = dense, empty = dense;
+        empty.intrinsics_priors.clear();
+
+        SolverOptions opt;
+        opt.real = RealCfg::CPU;
+        opt.solver = SolverSel::Dense;
+        opt.max_iters = 1;
+        opt.init_damping = lambda;
+        opt.cg_fallback = CgFallback::Off;
+        opt.cg_tol = 1e-12;
+        opt.cg_model_tol = 0;
+        opt.cg_max_iters = 4000;
+        opt.verbose = false;
+        opt.threads = 2;
+
+        bacpu::Solver stock(base, opt), cleared(empty, opt), solver(dense, opt);
+        stock.init();
+        cleared.init();
+        solver.init();
+        stock.assembleOnly(lambda);
+        cleared.assembleOnly(lambda);
+        report("empty intrinsics prior bit identity",
+               identical(stock.packedS(), cleared.packedS()) &&
+               identical(stock.gradient(), cleared.gradient()) ? 0 : 1, 0.5);
+
+        const Reference want = referenceSolve(dense, lambda, opt.loss_param, opt.loss);
+        solver.assembleOnly(lambda);
+        const auto S = solver.packedS();
+        double err = 0;
+        for (uint32_t i = 0; i < dense.n_dim; ++i)
+            for (uint32_t j = 0; j <= i; ++j) {
+                const double value = want.S[(size_t)i * dense.n_dim + j];
+                err = std::max(err, std::fabs(S[(size_t)i * (i + 1) / 2 + j] - value) /
+                                    std::max(1.0, std::fabs(value)));
+            }
+        report("intrinsics prior Schur S", err, 1e-8);
+        report("intrinsics prior Schur g", relMax(solver.gradient().data(), want.g.data(), want.g.size()), 1e-10);
+        const double data_cost = stock.computeCost();
+        solver.solve();
+        report("intrinsics prior quadratic cost",
+               std::fabs(solver.stats().initial_cost - data_cost - 0.199), 1e-9);
+        report("intrinsics prior dense reference step",
+               std::fabs(dense.intr[off] - (base.intr[off] - want.dU[col])), 1e-9);
+        opt.real = RealCfg::F64;
+        opt.solver = SolverSel::CG;
+        const auto run = sfm::solveBundle(cg, opt, nullptr);
+        report("intrinsics prior selects CPU", run.real == RealCfg::CPU ? 0 : 1, 0.5);
+        report("intrinsics prior Dense/CG agreement",
+               std::max({relMax(dense.intr.data(), cg.intr.data(), dense.intr.size()),
+                         relMax(dense.points.data(), cg.points.data(), dense.points.size()),
+                         relMax(dense.poses.data(), cg.poses.data(), dense.poses.size())}), 1e-7);
+
+        if (rig) continue;
+        BAProblem scalar = base;
+        prior.count = 1;
+        prior.precision[0] = 10;
+        scalar.intrinsics_priors.push_back(prior);
+        opt.real = RealCfg::CPU;
+        opt.solver = SolverSel::Dense;
+        bacpu::Solver one(scalar, opt);
+        one.init();
+        stock.assembleOnly(0);
+        one.assembleOnly(0);
+        const size_t diagonal = (size_t)col * (col + 1) / 2 + col;
+        const double eta = stock.packedS()[diagonal];
+        const double data = base.intr[off] - stock.gradient()[col] / eta;
+        const double posterior = (eta * data + 10 * prior.reference[0]) / (eta + 10);
+        const double got = base.intr[off] - one.gradient()[col] / one.packedS()[diagonal];
+        report("intrinsics prior observation weight", std::fabs(got - posterior), 1e-9);
+    }
+}
+
 // A full solve has to descend, and the two linear solvers have to agree on
 // where it lands.
 void testFullSolve(uint32_t model, uint32_t groups, uint32_t rig = 0) {
@@ -681,6 +785,7 @@ int run(int argc, char** argv) {
         testAgainstReference(3, 1, "huber", true, 7, 6, rig, true, 0x20);
     }
     testDenseSchurDeterminism();
+    testIntrinsicsPrior();
 
     if (!quick)
         for (uint32_t model : {3u, 6u, 7u, 8u})

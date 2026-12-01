@@ -58,6 +58,10 @@ public:
         buildImageTables();
         decidePaths();
         allocate();
+        if (useCG_ && !P_.intrinsics_priors.empty()) {
+            priorImage_.resize(P_.groups.size());
+            for (uint32_t i = 0; i < nImg_; ++i) priorImage_[P_.image_group[i]] = i;
+        }
         hasPriors_ = P_.priors && !P_.priors->empty();
         if (hasPriors_) {
             prior_.init(P_);
@@ -105,7 +109,8 @@ public:
         });
         for (double v : part_) total += v;
         lastPrior_ = hasPriors_ ? prior_.cost(P_, P_.poses.data(), P_.exts.data()) : 0.0;
-        return total + lastPrior_;
+        const double cost = total + lastPrior_;
+        return P_.intrinsics_priors.empty() ? cost : cost + intrinsicsPriorCost();
     }
 
     void solve() {
@@ -312,6 +317,7 @@ public:
         pointPrep(damping);
         schurAssemble(damping);
         if (hasPriors_) addPriorDense();
+        addIntrinsicsTerms(damping, false);
     }
     std::vector<double> packedS() const { return S_.data(); }
     std::vector<double> gradient() const { return g_; }
@@ -324,11 +330,13 @@ public:
         pointPrep(damping);
         cgCamDiag(damping);
         if (hasPriors_) addPriorCg();
+        addIntrinsicsTerms(damping, true);
         cgPrecFactor();
         cgIters_ = runPCG((uint32_t)opt_.cg_max_iters);
         std::vector<double> xcg = g_;
         schurAssemble(damping);
         if (hasPriors_) addPriorDense();
+        addIntrinsicsTerms(damping, false);
         S_.factorSolve(g_.data(), *pool_, nthreads_);
         double dmax = 0, xmax = 0;
         for (uint32_t i = 0; i < n_; i++) {
@@ -730,6 +738,7 @@ private:
             cgCamDiag(damping);
             prof_.cdiag += lapSince(tc);
             if (hasPriors_) addPriorCg();
+            addIntrinsicsTerms(damping, true);
             prof_.cprior += lapSince(tc);
             cgPrecFactor();
             prof_.cpfac += lapSince(tc);
@@ -741,6 +750,7 @@ private:
             prof_.schur += lap();
             auto t = Clock::now();
             if (hasPriors_) addPriorDense();
+            addIntrinsicsTerms(damping, false);
             prof_.dprior += lapSince(t);
             S_.factor(*pool_, nthreads_);
             prof_.dfactor += lapSince(t);
@@ -778,6 +788,10 @@ private:
         }
         if (hasPriors_)
             for (uint32_t i = 0; i < poseDim_; i++) gfull_[i] += prior_.gradient()[i];
+        for (const auto& p : P_.intrinsics_priors) {
+            const auto& group = P_.groups[p.group];
+            addIntrinsicsGradient(p, group, gfull_.data());
+        }
         gptMax_ = 0;
         for (double v : Bp_) gptMax_ = std::max(gptMax_, std::isfinite(v) ? std::fabs(v) : INFINITY);
         const double gn = sfm::gradientNormParts(P_, P_.poses.data(), P_.exts.data(), gfull_.data(),
@@ -1156,6 +1170,63 @@ private:
     // priors (sfm/ba/Priors.h): the assembled frame blocks into whichever
     // system this iteration builds
     // ================
+
+    double intrinsicsPriorCost() const {
+        double cost = 0;
+        for (const auto& p : P_.intrinsics_priors) {
+            const double* x = &P_.intr[P_.groups[p.group].intr_offset + p.first];
+            for (uint32_t a = 0; a < p.count; ++a) {
+                const double da = x[a] - p.reference[a];
+                cost += 0.5 * p.precision[pidx(a, a)] * da * da;
+                for (uint32_t b = 0; b < a; ++b)
+                    cost += p.precision[pidx(a, b)] * da * (x[b] - p.reference[b]);
+            }
+        }
+        return cost;
+    }
+
+    void addIntrinsicsGradient(const BAProblem::IntrinsicsPrior& p, const BAProblem::Group& group,
+                               double* gradient) const {
+        const double* x = &P_.intr[group.intr_offset + p.first];
+        double* g = gradient + group.intr_col + p.first;
+        for (uint32_t a = 0; a < p.count; ++a) {
+            const double da = x[a] - p.reference[a];
+            g[a] += p.precision[pidx(a, a)] * da;
+            for (uint32_t b = 0; b < a; ++b) {
+                const double h = p.precision[pidx(a, b)];
+                g[a] += h * (x[b] - p.reference[b]);
+                g[b] += h * da;
+            }
+        }
+    }
+
+    void addIntrinsicsTerms(double damping, bool cg) {
+        for (const auto& p : P_.intrinsics_priors) {
+            const auto& group = P_.groups[p.group];
+            const uint32_t col = group.intr_col + p.first;
+            addIntrinsicsGradient(p, group, g_.data());
+            if (cg) {
+                // B participates in the implicit product; add the factor only once per group.
+                const uint32_t img = priorImage_[p.group];
+                const uint32_t off = 6 + efree_[img] + p.first;
+                const uint32_t block = exclusive_ ? img : P_.num_frames +
+                    (uint32_t)P_.members.size() + p.group;
+                double* B = &cgB_[(size_t)kCamBlk * img];
+                double* M = &cgM_[(size_t)kCamBlk * block];
+                const uint32_t moff = exclusive_ ? off : p.first;
+                for (uint32_t a = 0; a < p.count; ++a)
+                    for (uint32_t b = 0; b <= a; ++b) {
+                        const double h = p.precision[pidx(a, b)] * (a == b ? 1 + damping : 1);
+                        B[pidx(off + a, off + b)] += h;
+                        M[pidx(moff + a, moff + b)] += h;
+                    }
+            } else {
+                for (uint32_t a = 0; a < p.count; ++a)
+                    for (uint32_t b = 0; b <= a; ++b)
+                        S_.row(col + a)[col + b] += p.precision[pidx(a, b)] * (a == b ? 1 + damping : 1);
+            }
+        }
+    }
 
     void addPriorDense() {
         const std::vector<uint32_t>& cols = prior_.cols();
@@ -1799,6 +1870,7 @@ private:
     uint32_t n_ = 0, poseDim_ = 0, tail_ = 0, nImg_ = 0, nPts_ = 0, nObs_ = 0;
     std::vector<uint8_t> dof_, gz_, model_, efree_, emask_;
     std::vector<uint32_t> icol_, ioff_, frame_, eoff_;  // eoff_: into exts, or kNoSlot
+    std::vector<uint32_t> priorImage_;  // representative image of each CG prior group
     std::vector<std::array<uint32_t, kMaxCamDof>> cols_;
     bool exclusive_ = true;
 

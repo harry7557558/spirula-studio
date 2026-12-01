@@ -1200,16 +1200,15 @@ it.
   model's own order (`opencv`: `k1,k2,p1,p2`; `radial`: `k1,k2`). It takes
   `PREFIX=k1,k2,...` for one group, as `--camera-model` and `--focal` do, and it
   travels to `map` inside `matches.bin` with the rest of the camera setup.
-- `--final-per-image-intrinsics` (off) adds one pass after those, in which every
-  registered image gets its own camera copied from the group it was in (D73).
-  Sharing a camera is what makes a focal observable while the model is being
-  built; a finished model can afford to let each frame depart from the group,
-  which is what follows a lens that drifted — a zoom that crept, a focus that
-  breathed. `sanitizeCameras` deliberately does *not* run here: it clamps a
-  camera back towards its group's default, and a camera of one image has no
-  group left to be clamped to. The solve is much larger — every image owns up to
-  twelve intrinsics columns of the reduced system — so on anything but a small
-  capture `--ba-solver auto` lands on CG.
+- `--final-per-image-intrinsics` (off) gives each registered image a copy of
+  its shared camera, then refines those copies. Stills can still adjust all
+  their free terms without a prior. For a fisheye, a soft prior pulls the focal
+  and distortion back towards the lens before the split, mainly where the
+  image's tracks don't constrain it. The same reference is used in every
+  round; principal point is not part of the prior. The full prior weighs ten
+  equivalent observations at the reference lens circle. This solve uses the
+  host when it carries a prior; `--ba-solver` still selects the linear solver.
+  `SS_SFM_LENS_PRIOR=<weight>` overrides the observation count; `0` disables the prior.
 
 The last assembly pass, before those, is the seam weld (`--seam-weld`, 0.25). Two
 registration fronts that meet on thin support leave every point there twice, metres

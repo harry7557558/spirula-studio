@@ -24,6 +24,7 @@
 #include "sfm/ba/Problem.h"
 #include "sfm/ba/Solver.h"
 #include "sfm/core/Model.h"
+#include "sfm/map/LensPrior.h"
 #include "sfm/map/Profile.h"
 #include "sfm/core/Log.h"
 
@@ -115,6 +116,7 @@ struct BundleOptions {
     // Pose priors on the reconstruction's image ids (sfm/ba/Priors.h);
     // factors naming an image the problem lacks are dropped.
     const PosePriors* priors = nullptr;
+    const PerImageLensPrior* lens_prior = nullptr;
 };
 
 // The problem built from a reconstruction, plus what writing the solution back
@@ -367,6 +369,7 @@ inline BundleLayout buildBundle(Reconstruction& rec, const BundleOptions& bopt) 
     for (auto& m : P.members) m.ext_col += P.pose_dim;
     for (auto& g : P.groups) g.intr_col += P.pose_dim + P.ext_dim;
     finalizeTables(P);
+    if (bopt.lens_prior) bopt.lens_prior->addTo(P, imgOf);
 
     // Priors onto BA indices. One rotation factor per frame pair: a rig's
     // lenses each carry the chain, and both name the same two pose blocks.
@@ -474,7 +477,7 @@ struct BundleRun {
 inline BundleRun solveBundle(BAProblem& P, SolverOptions sopt, VkContext* shared,
                              const std::function<BAProblem()>& rebuild = {}) {
     BundleRun r;
-    if (P.num_obs >= baHostObsThreshold().load()) sopt.real = RealCfg::CPU;
+    if (!P.intrinsics_priors.empty() || P.num_obs >= baHostObsThreshold().load()) sopt.real = RealCfg::CPU;
     SolverCheckpoint ck;
     sopt.checkpoint = &ck;
     bool released = false;

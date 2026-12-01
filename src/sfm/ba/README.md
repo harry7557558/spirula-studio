@@ -90,6 +90,13 @@ the host every LM iteration at the accepted parameters: `prior_add_s` /
 the priors at the trial poses the iteration reads back. `BAProblem::priors`
 null leaves everything as it was.
 
+### Intrinsics priors
+
+The per-image fisheye pass can attach a quadratic on a group's free intrinsics
+in pixel-squared units, without robust loss. Its reference and precision are
+fixed during a solve. `solveBundle` routes any such problem to the host:
+both dense and CG include the same gradient and precision in their steps.
+
 ### Parameterization & camera groups
 
 Each *frame* has a 6-DOF pose (angle-axis + translation); an image is a frame
