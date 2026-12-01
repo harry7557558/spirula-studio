@@ -256,29 +256,47 @@ public:
                             prof_.scatter, prof_.priorMv, prof_.prec, prof_.coarse, vec,
                             prof_.dsolves, prof_.dprior, prof_.dfactor, prof_.dtri,
                             stats_.cg_fallbacks, prof_.fallback);
-            uint32_t extImg = 0, intrImg = 0;
+            uint32_t extImg = 0, intrImg = 0, dofMax = 0;
             uint64_t extObs = 0, intrObs = 0;
             for (uint32_t img = 0; img < nImg_; img++) {
+                dofMax = std::max(dofMax, (uint32_t)dof_[img]);
                 const uint32_t nobs = P_.cam_obs_ranges[img + 1] - P_.cam_obs_ranges[img];
                 if (eoff_[img] != kNoSlot && efree_[img] < 6) extImg++, extObs += nobs;
                 withModel(model_[img], [&](auto M) {
                     if (gz_[img] < decltype(M)::kNumIntr) intrImg++, intrObs += nobs;
                 });
             }
+            const auto estimateStart = Clock::now();
+            uint32_t coarseK = tcK_, coarseDim = tcN_;
+            uint64_t coarseEntries = tcEntries_;
+            // Price CG even when dense was selected; do not install a coarse plan.
+            if (!useCG_ && !haveFallback_ && nObs_)
+                planCoarse(P_, kTcMaxDim, coarseK, coarseDim, coarseEntries);
+            const double dsec = denseSeconds(), csec = cgSeconds();
+            const double denseMB = estimateMB(true, false, false, 0, 0);
+            const double cgMB = estimateMB(false, true, false, coarseDim, coarseEntries);
+            const double bothMB = estimateMB(true, true, false, coarseDim, coarseEntries);
+            const double budget = opt_.vram_budget_mb > 0 ? opt_.vram_budget_mb : defaultBudgetMB();
+            const double estimateSecs =
+                std::chrono::duration<double>(Clock::now() - estimateStart).count();
             sfm::slog::diag(sfm::slog::Tag::Map,
                             "[prof]   cpu ba schur-jac: threads %d n %u shared %u passes %u "
                             "jbackup %.3f jpass %.3f jtask_max %.3f jtask_sum %.3f jtasks %u "
                             "jprior %.3f asms %u szero %.3f spair %.3f stask_max %.3f "
                             "stask_sum %.3f stasks %u sfold %.3f pairs %llu cdiag %.3f cprior %.3f "
                             "cpfac %.3f cbuilds %u cbasis %.3f casm %.3f cfac %.3f centries %llu "
-                            "ext_img %u ext_obs %llu intr_img %u intr_obs %llu",
+                            "ext_img %u ext_obs %llu intr_img %u intr_obs %llu "
+                            "dsec %.17g csec %.17g dofmax %u dense_mb %.17g cg_mb %.17g "
+                            "both_mb %.17g budget_mb %.17g fallback_kept %d estimate_s %.6f",
                             nthreads_, n_, m_, prof_.passes, prof_.jbackup, prof_.jpass,
                             prof_.jtaskMax, prof_.jtaskSum, prof_.jtasks, prof_.jprior, prof_.asms,
                             prof_.szero, prof_.spair, prof_.staskMax, prof_.staskSum, prof_.stasks,
                             prof_.sfold, (unsigned long long)prof_.pairs, prof_.cdiag, prof_.cprior,
                             prof_.cpfac, prof_.cbuilds, prof_.cbasis, prof_.casm, prof_.cfac,
                             (unsigned long long)prof_.centries, extImg,
-                            (unsigned long long)extObs, intrImg, (unsigned long long)intrObs);
+                            (unsigned long long)extObs, intrImg, (unsigned long long)intrObs,
+                            dsec, csec, dofMax, denseMB, cgMB, bothMB, budget,
+                            haveFallback_, estimateSecs);
         }
     }
 
@@ -415,9 +433,14 @@ private:
     }
 
     double estimateMB(bool withDense, bool withCG) const {
+        return estimateMB(withDense, withCG, jac32_, tcN_, tcEntries_);
+    }
+
+    double estimateMB(bool withDense, bool withCG, bool jac32, uint32_t coarseDim,
+                      uint64_t coarseEntries) const {
         const double no = (double)nObs_, np = (double)nPts_, ni = (double)nImg_, n = (double)n_;
         double b = 0;
-        b += ((double)P_.jc_total + 6 * no) * (jac32_ ? 4 : 8) + 2 * no * 8;  // Jc, Jp, res
+        b += ((double)P_.jc_total + 6 * no) * (jac32 ? 4 : 8) + 2 * no * 8;  // Jc, Jp, res
         b += (9 + 9 + 3 + 3) * np * 8;                        // App, W, Bp, Bp0
         b += (P_.pose_dim + P_.exts.size() + P_.total_intr + 3 * np) * 8;  // parameter backups
         b += 4 * no + 4 * (ni + 1) + 12 * (no / 1024 + ni);   // obs-by-image CSR + chunks
@@ -426,9 +449,9 @@ private:
             b += (double)DenseSpd::elems(n_) * 8 + 2.0 * n * DenseSpd::kBlock * 8;
             b += (double)nthreads_ * m_ * n * 8;
         }
-        if (withCG && tcN_)
-            b += ((double)DenseSpd::elems(tcN_) + 2.0 * tcN_ * DenseSpd::kBlock +
-                  42.0 * P_.num_frames + tcN_) * 8 + 8.0 * tcEntries_;
+        if (withCG && coarseDim)
+            b += ((double)DenseSpd::elems(coarseDim) + 2.0 * coarseDim * DenseSpd::kBlock +
+                  42.0 * P_.num_frames + coarseDim) * 8 + 8.0 * coarseEntries;
         if (withCG) {
             const double nblk = exclusive_ ? ni : (double)P_.num_frames + nSharedBlk_;
             b += (4 * n + 3 * np) * 8 + (double)kCamBlk * (ni + nblk) * 8 +
