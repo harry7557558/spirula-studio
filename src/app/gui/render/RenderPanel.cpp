@@ -1003,13 +1003,22 @@ void RenderSession::draw_effects_section(float full) {
         const Msg& kind = s.view.kind == SourceView::Points ? msg::model_points
                           : s.view.kind == SourceView::Mesh ? msg::model_mesh
                                                             : msg::model_splats;
-        ui::TextRaw(format(msg::model_line, {(long long)(i + 1), kind.get(), s.name}));
-        if (ImGui::IsItemHovered()) ui::SetTooltipRaw(s.path);
-        // Shown in the viewport, edited there, or closed.
+        // The buttons keep their width; a long name is elided to sit beside
+        // them, and the whole one is in the tooltip.
         const ImGuiStyle& gst = ImGui::GetStyle();
-        auto bw = [&](const Msg& m) { return ImGui::CalcTextSize(m.get()).x + 2.0f * gst.FramePadding.x; };
         const float xw = px(24.0f);
-        const float row = bw(msg::model_view) + bw(msg::model_edit) + xw + 2.0f * gst.ItemSpacing.x;
+        const float row = ui::IconTextButtonWidth(msg::model_view) +
+                          ui::IconTextButtonWidth(msg::model_edit) + xw +
+                          2.0f * gst.ItemSpacing.x;
+        const std::string line = format(msg::model_line, {(long long)(i + 1), kind.get(), s.name});
+        const std::string shown =
+            elide_middle(line, std::max(px(8.0f), full - row - gst.ItemSpacing.x));
+        ui::TextRaw(shown);
+        if (ImGui::IsItemHovered()) {
+            const std::string tip = shown == line ? s.path : line + "\n" + s.path;
+            ui::SetTooltipRaw(tip.c_str());
+        }
+        // Shown in the viewport, edited there, or closed.
         ImGui::SameLine(std::max(ImGui::GetCursorPosX(), full - row));
         ImGui::BeginDisabled(r == 0);
         if (ui::IconTextButton(msg::model_view, Icon::Eye)) view = i;
@@ -1101,10 +1110,12 @@ void RenderSession::draw_effects_section(float full) {
             if (s.view.sh_max > 0) {
                 int sh = y.sh_degree < 0 ? s.view.sh_max : y.sh_degree;
                 ImGui::SetNextItemWidth(w);
+                ::gui::form_label(spirula::i18n::msg::gui::viewport_sh_degree.get());
                 if (ui::SliderIntRaw("##sh", &sh, 0, s.view.sh_max, "SH %d")) {
                     y.sh_degree = sh == s.view.sh_max ? -1 : sh;
                     project_changed();
                 }
+                ui::help_on_hover(spirula::i18n::msg::gui::viewport_sh_degree_help);
             }
         }
         ImGui::Unindent();
