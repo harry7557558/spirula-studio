@@ -405,10 +405,26 @@ Runs after training when `eval_mode != "all"` and the eval split is non-empty.
 The dataset is re-parsed with `split = "eval"` (the parser computes the split
 over all frames, so this is the exact complement of what training saw) and the
 engine's DataManager is replaced with one over it — which is why eval is last
-and nothing may train afterwards. Each view goes through `engine_eval_forward`:
-the same decode, mask and fisheye/equirect warp path training uses, then a
-forward with no loss or backward. Eval GT is therefore the warped GT, not a
-host-side reconstruction of it.
+and nothing may train afterwards. That manager is `fetch_only`: nothing is
+preloaded or prefetched, each view is decoded once when it is rendered. Each
+view goes through `engine_eval_forward`: the same decode, mask and warp path
+training uses, then a forward with no loss or backward, in the state
+validation renders in too (`_score_forward`): the base background fill, no
+suppression draw and no depth. A run that draws a random background therefore
+scores the same view the same way in and out of the training process.
+
+**What is scored.** A fisheye or panorama the run splits into pinhole faces is
+rendered and scored as its original image, so scores compare across split
+settings and against unsplit runs; `--eval-on-faces 1` scores the faces
+(uniform ones, one pass per image) as before. Validation follows the same
+setting: `setup_val_views` gives split validation views a `fetch_only` manager
+of their own over the unsplit cameras. A view's mask is bit 0 of the decoded
+byte — the pixels whose colour trains — in every mask mode, so a `segment`
+run's `masked_*` leave segments out unless `preserve_background` trains them
+(and a split face's out-of-lens corners, which `segment` used to score). A run
+with `--roi-region` masks its eval views to the region the way it masked its
+training images (`apply_region_masks`, `roi_masks_eval/` in the run folder).
+A mask that keeps every pixel writes `masked_*` equal to the unmasked values.
 
 `src/app/EvalMetrics.{h,cpp}` scores each view: `l1`, `psnr`, `ssim`, and the
 `cc_` variants on the colour-corrected render. Results go to `metrics.json` as
@@ -422,17 +438,38 @@ averages over the **full** H×W, cropping the border back off only on its
 `return_contrast_sensitivity` path. A valid-interior SSIM is ~0.5% different,
 which is enough to change a benchmark comparison.
 
-Rendering is serial (one process-global engine), but scoring a view is pure
-host work, so it runs on a small pool while the GPU gets on with the next view
-— results land in a slot indexed by view, so `metrics.json` does not depend on
-who finished first. The pool is capped by cores *and* by a memory budget: at
-4K each worker holds ~725 MB of image and SSIM scratch. Reusing that scratch
-across views avoids page faults that cost more than the arithmetic at 4K.
+**How.** Rendering is serial (one process-global engine), so the render thread
+only renders and copies a view out; a small pool of workers does everything
+else, and each score lands in a slot indexed by view, so `metrics.json` does
+not depend on who finished first. A worker fits the colour correction, takes
+the engine lock for the GPU half of `--eval-align` (`engine_calib_warp_align`,
+whose scratch is the `Loss` phase's slice of the arena rather than buffers of
+its own), and scores every variant. The flow is fitted on the same
+colour-corrected render the `cc_` metrics use, so the fit runs once. SSIM
+scores every variant against the ground truth in one pass over row bands
+(`image_ssim` with several predictions), with per-row rather than per-pixel
+scratch; the colour fit shares one normal matrix between the three channels
+wherever all three are live and folds each apply into the next iteration's
+sums. Both agree with the previous per-pixel implementations to float
+precision (`masked_eval_metrics`). The pool is capped by cores and by half
+the memory `HostMemory.h` reports available, at 12 bytes per pixel for each
+image a worker holds; one view waits for the workers at a time.
 
-The metrics themselves are memory-bandwidth-bound at 4K, so the pool mostly
-buys overlap with PNG encoding rather than raw metric throughput — 30 views of
-a 3115×2076 scene take ~90 s of scoring however the threads are arranged, and
-`--save-eval-images` adds ~35 s on top instead of ~115 s.
+Eval wall time and the process's peak RSS, `gardenspheres`, 3000 steps (19
+views of 988×742) and 600 steps at full size (7 views of 3950×2968), RTX 5070,
+8 CPU threads, LPIPS off, each binary warmed up first:
+
+| | 0.73 MP | 0.73 MP, align | 11.7 MP | 11.7 MP, align |
+|---|---|---|---|---|
+| before | 1.56 s, 0.75 GB | 3.85 s, 0.83 GB | 9.8 s, 5.9 GB | 22.6 s, 7.0 GB |
+| after | 0.57 s, 0.52 GB | 1.10 s, 0.56 GB | 3.2 s, 1.9 GB | 7.0 s, 2.4 GB |
+
+A pinhole and fisheye capture trained split (67 eval images, 215 faces),
+align on: 22.6 s on faces before, 5.8 s on faces and 5.7 s on whole images
+after. A validation check of 18 views of 988×742 went from 0.42 to 0.29 s.
+LPIPS is now most of an eval that has it: 9.6 s of which ~8.5 s at 0.73 MP
+with align (11.2 s before), the network forwards of four predictions and
+their reference per view.
 
 LPIPS (`lpips_alex`, `lpips_vgg` and their `cc_` variants) is native where the
 build has the inference layer: `src/lpips/`, reached through `LpipsHooks`,

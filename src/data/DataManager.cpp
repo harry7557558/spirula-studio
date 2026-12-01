@@ -1312,6 +1312,7 @@ DataManagerImpl::DataManagerImpl(
         build_train_schedule_locked();
     }
 
+    if (_cfg.fetch_only) return;
     if (_cfg.cache_mode == CacheMode::CPU) {
         preload_cpu_cache();
     } else {
@@ -2523,6 +2524,8 @@ void DataManagerImpl::enqueue_step(const StepSpec& spec) {
 // CPU vs DISK dispatch — public-facing fetch
 // ===========================================================================
 const TrainStep& DataManagerImpl::next_train_step() {
+    if (_cfg.fetch_only)
+        throw std::logic_error("DataManager: a fetch_only manager hands out no training steps");
     if (_cfg.cache_mode == CacheMode::CPU) {
         return next_step_cpu();
     }
@@ -2561,7 +2564,7 @@ void DataManagerImpl::fetch_one(int32_t index, DecodedBatch& out) {
     std::vector<IndexGroup> g = build_index_groups_member(one);
     allocate_batch(out, g.front(), one);
 
-    if (_cfg.cache_mode == CacheMode::CPU) {
+    if (_cfg.cache_mode == CacheMode::CPU && !_cfg.fetch_only) {
         fill_batch_from_cache(out);
     } else {
         decode_rgb_of(index, out.input_height, out.input_width, out.rgb_dtype,

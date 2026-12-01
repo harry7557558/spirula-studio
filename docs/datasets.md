@@ -708,7 +708,10 @@ own up.
 
 `validation_fraction` additionally holds out a linspace-spread slice, scored
 like the eval split every `validation_every` steps (masked PSNR/SSIM when the
-view has a mask). `early_stop_patience` checks without a gain stop the run; a
+view has a mask). Both score a fisheye or panorama that training splits into
+faces as its original image, so scores compare across split settings;
+`eval_on_faces` scores the faces instead. A view's mask is the pixels whose
+colour trains, region masks (`roi_mask_pixels`) included. `early_stop_patience` checks without a gain stop the run; a
 gain is `early_stop_min_delta` dB of PSNR and/or `early_stop_min_delta_ssim`
 of SSIM, as `early_stop_metric` combines them. `early_stop_restore_best` keeps
 the best model in host memory (a file in the run folder when RAM is short) and

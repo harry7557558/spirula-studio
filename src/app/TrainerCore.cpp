@@ -1251,6 +1251,83 @@ void TrainerSession::set_mask_classes(DataManagerConfig& dm) const {
     dm.segment_rgb = train_mask_preserves_background(cfg);
 }
 
+bool TrainerSession::apply_region_masks(ParsedDataset& d, bool own_masks,
+                                        const fs::path& dir) {
+    if (!roi || !cfg.roi_mask_pixels) return false;
+    // The partition's own labels over its whole cloud when there is one;
+    // otherwise the region asked about the part's seed points.
+    const double rs = cfg.relative_scale.value_or(1.0f);
+    std::vector<double> xyz = roi_cloud.empty() ? ds.points.xyz : roi_cloud;
+    std::vector<uint8_t> inside = roi_cloud_inside;
+    if (roi_cloud.empty()) {
+        std::vector<double> world(xyz.size());
+        for (size_t k = 0; k < world.size(); k++) world[k] = xyz[k] / rs + ds.center[k % 3];
+        inside.resize(xyz.size() / 3);
+        roi->contains_many(world.data(), (int64_t)inside.size(), inside.data());
+    } else {
+        for (double& v : xyz) v *= rs;
+    }
+    if (!own_masks) d.mask_filenames.clear();
+    double share = 0;
+    Sim3 to_region;
+    to_region.s = 1.0 / rs;
+    for (int r = 0; r < 3; r++) to_region.t[r] = ds.center[(size_t)r];
+    bool reused = false;
+    d.mask_filenames = cached_region_masks(d, xyz.data(), (int64_t)inside.size(), inside.data(),
+                                           dir.string(), cfg.flip_mask, roi_mask_cache,
+                                           &share, roi.get(), to_region, &reused);
+    char pct[16];
+    std::snprintf(pct, sizeof pct, "%.0f", 100.0 * share);
+    log(lfmt(reused ? lmsg::region_masks_reused : lmsg::region_masks, {(long long)d.num_cameras, pct}));
+    return true;
+}
+
+DataManagerConfig TrainerSession::scoring_dm_config(bool masks,
+                                                    const std::vector<uint8_t>& alpha,
+                                                    const std::vector<uint8_t>& turns) const {
+    DataManagerConfig dm;
+    dm.cache_mode = (cfg.cache_images == "disk") ? CacheMode::DISK : CacheMode::CPU;
+    dm.fetch_only = true;
+    dm.load_masks = masks;
+    set_mask_classes(dm);
+    set_alpha_config(dm, alpha);
+    dm.load_depths = false;
+    dm.load_normals = false;
+    dm.train_batch_size = 1;
+    dm.flip_mask = cfg.flip_mask;
+    dm.mask_boundary_offset = cfg.mask_boundary_offset;
+    dm.exif_quarter_turns = turns;
+    set_downscale_cache(dm);
+    return dm;
+}
+
+void TrainerSession::setup_val_views() {
+    _val_views = ds.val_indices;
+    if (cfg.eval_on_faces || !post.any_warp) return;
+    std::vector<uint8_t> keep((size_t)ds.num_cameras, 0);
+    bool split = false;
+    for (int32_t i : ds.val_indices) {
+        keep[(size_t)i] = 1;
+        split |= post.K_per_camera[(size_t)i] > 1;
+    }
+    if (!split) return;
+    ParsedDataset v;
+    keep_frames(ds, keep, v);
+    std::vector<uint8_t> alpha;
+    for (size_t i = 0; i < alpha_images.size(); i++)
+        if (keep[i]) alpha.push_back(alpha_images[i]);
+    const PostSplitCameras vp = bake_post_split(v, false, false, WarpFaceFit::Uniform, false);
+    engine_set_val_data_manager(std::make_unique<DataManager>(
+        scoring_dm_config(has_mask, alpha, v.exif_quarter_turns), v.camera_models,
+        v.camera_distortions, v.image_filenames,
+        has_mask ? v.mask_filenames : std::vector<std::string>{}, std::vector<std::string>{},
+        std::vector<std::string>{}, v.widths, v.heights, std::vector<int32_t>{},
+        std::vector<int32_t>{}, vp.viewmats, vp.intrins, vp.dist_coeffs, std::vector<int32_t>{},
+        std::vector<int32_t>{}, std::vector<float>{}, vp.input_intrins, vp.input_dist_coeffs,
+        vp.redistort_models, vp.redistort_params, std::vector<int32_t>{}, v.val_indices));
+    _val_views = v.val_indices;
+}
+
 void TrainerSession::set_downscale_cache(DataManagerConfig& dm) const {
     dm.cache_progressive_images = cfg.cache_downscaled_images && cfg.progressive_resolution;
     dm.cache_fitted_images = cfg.cache_downscaled_images;
@@ -1683,34 +1760,7 @@ void TrainerSession::setup_engine_steps() {
     setup_region();
     // Pixels showing only what lies outside the region train nothing the
     // merge keeps, and pull splats in front of the camera to explain them.
-    if (roi && cfg.roi_mask_pixels) {
-        // The partition's own labels over its whole cloud when there is one;
-        // otherwise the region asked about the part's seed points.
-        const double rs = cfg.relative_scale.value_or(1.0f);
-        std::vector<double> xyz = roi_cloud.empty() ? ds.points.xyz : roi_cloud;
-        std::vector<uint8_t> inside = roi_cloud_inside;
-        if (roi_cloud.empty()) {
-            std::vector<double> world(xyz.size());
-            for (size_t k = 0; k < world.size(); k++) world[k] = xyz[k] / rs + ds.center[k % 3];
-            inside.resize(xyz.size() / 3);
-            roi->contains_many(world.data(), (int64_t)inside.size(), inside.data());
-        } else {
-            for (double& v : xyz) v *= rs;
-        }
-        if (!has_mask) ds.mask_filenames.clear();
-        double share = 0;
-        Sim3 to_region;
-        to_region.s = 1.0 / rs;
-        for (int r = 0; r < 3; r++) to_region.t[r] = ds.center[(size_t)r];
-        bool reused = false;
-        ds.mask_filenames = cached_region_masks(ds, xyz.data(), (int64_t)inside.size(), inside.data(),
-                                                (out_dir / "roi_masks").string(), cfg.flip_mask, roi_mask_cache,
-                                                &share, roi.get(), to_region, &reused);
-        has_mask = true;
-        char pct[16];
-        std::snprintf(pct, sizeof pct, "%.0f", 100.0 * share);
-        log(lfmt(reused ? lmsg::region_masks_reused : lmsg::region_masks, {(long long)ds.num_cameras, pct}));
-    }
+    if (apply_region_masks(ds, has_mask, out_dir / "roi_masks")) has_mask = true;
 
     // Background blending.
     if (cfg.background_mode == "color")
@@ -1821,6 +1871,7 @@ void TrainerSession::setup_engine_steps() {
         post.redistort_models, post.redistort_params,
         ds.train_indices, ds.val_indices);
     engine_set_view_stats(dm.deficit_sampling);
+    setup_val_views();
 
     // ---- Bilagrid / PPISP init -----------------------------------------
     // Enablement conditions are static here (dataset modalities known up
@@ -2233,21 +2284,17 @@ void TrainerSession::train(const TrainerCallbacks& cb) {
 struct EvalViewJob {
     int64_t index = 0;
     int H = 0, W = 0, C = 0;
-    std::vector<float> gt, pred;
-    std::vector<float> aligned;   // pred warped onto gt (eval_align), or empty
-    std::vector<uint8_t> mask;
+    float intrins[4] = {};            // the view's camera, for eval_align
+    std::vector<float> gt, pred;      // pred clamped to [0, 1]
+    std::vector<uint8_t> mask;        // 1 where scored; empty without a mask
+    bool full_mask = false;           // a mask that keeps every pixel
 };
 
+// One view's metrics.json values: l1 / psnr / ssim and the LPIPS names, each
+// behind cc_, al_, alcc_ and masked_ as they apply.
 struct EvalViewScore {
-    bool  filled = false;
-    float l1 = 0, psnr = 0, ssim = 0, cc_l1 = 0, cc_psnr = 0, cc_ssim = 0;
-    std::vector<float> aligned;   // al_ l1/psnr/ssim, then alcc_ l1/psnr/ssim
-    std::vector<float> al_lpips, alcc_lpips;
-    std::vector<float> masked_aligned;   // the same six over the mask
-    std::vector<float> masked_al_lpips, masked_alcc_lpips;
-    std::vector<float> masked;           // l1/psnr/ssim, then cc_ ones with color_correct
-    std::vector<float> masked_lpips, masked_cc_lpips;
-    std::vector<float> lpips, cc_lpips;   // one per LpipsScorer::names() entry
+    bool filled = false;
+    std::map<std::string, float> metrics;
 };
 
 // What render_and_score computes beyond L1/PSNR/SSIM and their masked forms.
@@ -2256,7 +2303,7 @@ struct ViewScoring {
     bool align = false;              // eval_align: needs the calibration warp
     LpipsScorer* lpips = nullptr;
     bool save_images = false;        // eval-*.png in out_dir
-    int64_t view_pixels = 1 << 20;   // sizes the worker pool against host RAM
+    int64_t view_pixels = 1 << 20;   // the largest view: sizes the workers against host RAM
     std::function<void()> on_view;   // from the workers, once per scored view
 };
 
@@ -2283,19 +2330,20 @@ ValidationMetrics TrainerSession::evaluate_validation(int completed_step) {
                                    (int64_t)ds.widths[(size_t)i] * ds.heights[(size_t)i]);
     ViewScores scored;
     render_and_score((int64_t)idx.size(), [&](int64_t i, int pass, int* passes) {
-        return engine_val_forward(idx[(size_t)i], cfg.primitive, sh_deg, cfg.packed, pass, passes);
+        return engine_val_forward(_val_views[(size_t)i], cfg.primitive, sh_deg, cfg.packed,
+                                  pass, passes);
     }, how, scored);
 
     double psnr = 0.0, ssim = 0.0, l1 = 0.0;
     int finite_psnr = 0, inf_psnr = 0;
     for (const EvalViewScore& v : scored.views) {
         if (!v.filled) continue;
-        const bool m = !v.masked.empty();
-        const float p = m ? v.masked[1] : v.psnr;
+        const std::string pre = v.metrics.count("masked_psnr") ? "masked_" : "";
+        const float p = v.metrics.at(pre + "psnr");
         if (std::isfinite(p)) psnr += p, ++finite_psnr;
         else if (p > 0.0f) ++inf_psnr;
-        ssim += m ? v.masked[2] : v.ssim;
-        l1 += m ? v.masked[0] : v.l1;
+        ssim += v.metrics.at(pre + "ssim");
+        l1 += v.metrics.at(pre + "l1");
         ++vm.views;
     }
     if (vm.views == 0) return vm;
@@ -2846,21 +2894,26 @@ void quantize_8bit(std::vector<float>& rgb) {
 
 }  // namespace
 
-// The engine renders one view at a time; colour correction, metrics and PNGs
-// are host work on a pool meanwhile. Each score lands in its view's slot, so
-// metrics.json's per-image lists do not depend on who finished first.
+// The engine renders one view at a time; colour correction, alignment, metrics
+// and PNGs are the workers' meanwhile, each taking the engine only for the GPU
+// half of an alignment. A score lands in its view's slot, in render order.
 void TrainerSession::render_and_score(int64_t sources, const ViewForward& forward,
                                       const ViewScoring& how, ViewScores& out) {
     using ViewJob = EvalViewJob;
+    constexpr float kCcEps = 0.5f / 255.0f;
     std::mutex lpips_mu;
     std::atomic<bool> lpips_ok{how.lpips != nullptr};
+    const std::vector<std::string> lpips_names =
+        how.lpips ? how.lpips->names() : std::vector<std::string>{};
 
-    // Bound simultaneous RGB buffers and SSIM scratch so scoring fits host RAM.
-    const int64_t bytes_per_view = how.view_pixels * (5 * 3 * 4 + 12 * 8 + 1);
-    const int64_t kBudget = (int64_t)4 << 30;
+    // A worker holds its view and up to 7 more RGB images (colour corrected,
+    // aligned, and the copies LPIPS scores), beside the view waiting for it.
+    const int images = 2 + (how.color_correct ? 2 : 0) + (how.align ? 3 : 0) + (how.lpips ? 2 : 0);
+    const int64_t per_worker = how.view_pixels * (int64_t)(12 * images + 12 * 2 + 2);
+    const size_t avail = spirula::availableCommitBytes();
+    const int64_t budget = avail ? (int64_t)(avail / 2) : ((int64_t)4 << 30);
     int n_workers = (int)std::max(1u, spirula::hardware_threads() / 4u);
-    n_workers = (int)std::min<int64_t>(n_workers,
-                                       std::max<int64_t>(1, kBudget / std::max<int64_t>(bytes_per_view, 1)));
+    n_workers = (int)std::min<int64_t>(n_workers, std::max<int64_t>(1, budget / per_worker));
     n_workers = std::min<int>(n_workers, 8);
 
     std::deque<ViewJob> queue;
@@ -2873,118 +2926,114 @@ void TrainerSession::render_and_score(int64_t sources, const ViewForward& forwar
     std::exception_ptr worker_error, render_error;
 
     auto score_view = [&](ViewJob& j) {
-        const int64_t view_px = (int64_t)j.H * j.W * j.C;
+        const int64_t px = (int64_t)j.H * j.W, n = px * j.C;
         const float* g = j.gt.data();
-        thread_local std::vector<float> cc;   // reused across this worker's views
+        const uint8_t* m = j.mask.empty() || j.full_mask ? nullptr : j.mask.data();
+        const bool cc_on = how.color_correct && j.C == 3, al_on = how.align && j.C == 3;
+        // Reused across this worker's views; freed with it.
+        thread_local std::vector<float> cc, cc_m, al, alcc, alcc_m, valid_pred, valid_al;
+        // A variant is scored over the view, and over the mask from `img_m`.
+        struct Variant { const char* prefix; const float* img; const float* img_m; };
+        std::vector<Variant> vars{{"", j.pred.data(), j.pred.data()}};
+        // The alignment's flow is fitted on the colour-corrected render, the
+        // fit that leaves the mask out when the view has one.
+        if (cc_on || (al_on && !m)) color_correct_into(j.pred.data(), g, px, 3, cc);
+        if (m && (cc_on || al_on)) color_correct_into(j.pred.data(), g, px, 3, cc_m, 5, kCcEps, m);
+        if (cc_on) vars.push_back({"cc_", cc.data(), m ? cc_m.data() : nullptr});
+        if (al_on) {
+            al.resize((size_t)n);
+#ifndef SS_BACKEND_VULKAN
+            // CUDA's current device is per thread, and this is a worker's.
+            if (!backend::device_bind())
+                throw std::runtime_error("eval: the selected GPU is not usable on a scoring thread");
+#endif
+            {
+                std::lock_guard<std::mutex> lk(engine_mutex);
+                engine_calib_warp_align(g, (m ? cc_m : cc).data(), j.pred.data(), m, j.intrins,
+                                        j.H, j.W, al.data());
+                if (const char* err = backend::last_error())
+                    throw std::runtime_error(std::string("GPU backend error: ") + err);
+            }
+            for (float& x : al) x = std::min(std::max(x, 0.0f), 1.0f);
+            color_correct_into(al.data(), g, px, 3, alcc);
+            if (m) color_correct_into(al.data(), g, px, 3, alcc_m, 5, kCcEps, m);
+            vars.push_back({"al_", al.data(), al.data()});
+            vars.push_back({"alcc_", alcc.data(), m ? alcc_m.data() : nullptr});
+        }
+
         EvalViewScore s;
-        s.filled  = true;
-        s.l1      = image_l1(g, j.pred.data(), view_px);
-        s.psnr    = image_psnr(g, j.pred.data(), view_px);
-        s.ssim    = image_ssim(g, j.pred.data(), j.H, j.W, j.C);
-        if (how.color_correct) {
-            color_correct_into(j.pred.data(), g, (int64_t)j.H * j.W, j.C, cc);
-            s.cc_l1   = image_l1(g, cc.data(), view_px);
-            s.cc_psnr = image_psnr(g, cc.data(), view_px);
-            s.cc_ssim = image_ssim(g, cc.data(), j.H, j.W, j.C);
-        }
-        thread_local std::vector<float> alcc, alcc_m;
-        if (!j.aligned.empty()) {
-            const float* a = j.aligned.data();
-            color_correct_into(a, g, (int64_t)j.H * j.W, j.C, alcc);
-            s.aligned = {image_l1(g, a, view_px), image_psnr(g, a, view_px),
-                         image_ssim(g, a, j.H, j.W, j.C),
-                         image_l1(g, alcc.data(), view_px), image_psnr(g, alcc.data(), view_px),
-                         image_ssim(g, alcc.data(), j.H, j.W, j.C)};
-            if (!j.mask.empty()) {
-                const uint8_t* m = j.mask.data();
-                color_correct_into(a, g, (int64_t)j.H * j.W, j.C, alcc_m, 5, 0.5f / 255.0f, m);
-                s.masked_aligned = {image_l1(g, a, view_px, m, j.C),
-                    image_psnr(g, a, view_px, m, j.C), image_ssim(g, a, j.H, j.W, j.C, m),
-                    image_l1(g, alcc_m.data(), view_px, m, j.C),
-                    image_psnr(g, alcc_m.data(), view_px, m, j.C),
-                    image_ssim(g, alcc_m.data(), j.H, j.W, j.C, m)};
+        s.filled = true;
+        auto score_all = [&](const std::string& masked, const uint8_t* mask) {
+            std::vector<const float*> imgs;
+            for (const Variant& v : vars) imgs.push_back(mask ? v.img_m : v.img);
+            const std::vector<float> ssim = image_ssim(g, imgs, j.H, j.W, j.C, mask);
+            for (size_t k = 0; k < vars.size(); ++k) {
+                const std::string key = masked + vars[k].prefix;
+                s.metrics[key + "l1"] = image_l1(g, imgs[k], n, mask, j.C);
+                s.metrics[key + "psnr"] = image_psnr(g, imgs[k], n, mask, j.C);
+                s.metrics[key + "ssim"] = ssim[k];
             }
-        }
-        if (!j.mask.empty()) {
-            const uint8_t* m = j.mask.data();
-            s.masked = {image_l1(g, j.pred.data(), view_px, m, j.C),
-                image_psnr(g, j.pred.data(), view_px, m, j.C),
-                image_ssim(g, j.pred.data(), j.H, j.W, j.C, m)};
-            if (how.color_correct) {
-                color_correct_into(j.pred.data(), g, (int64_t)j.H * j.W, j.C, cc,
-                                   5, 0.5f / 255.0f, m);
-                s.masked.insert(s.masked.end(), {image_l1(g, cc.data(), view_px, m, j.C),
-                    image_psnr(g, cc.data(), view_px, m, j.C),
-                    image_ssim(g, cc.data(), j.H, j.W, j.C, m)});
-            }
-        }
+        };
+        score_all("", nullptr);
+        if (m) score_all("masked_", m);
+
         if (lpips_ok.load()) {
             // On the 8-bit images, as eval_lpips.py and 3DGS's metrics.py score
             // them: bonsai's float renders averaged 1.8% (alex) / 0.9% (vgg)
             // higher, the size of what LPIPS gets compared on. PNGs are unchanged.
             quantize_8bit(j.gt);
             quantize_8bit(j.pred);
-            color_correct_into(j.pred.data(), g, (int64_t)j.H * j.W, j.C, cc);
             try {
                 if (j.C != 3) throw std::runtime_error("LPIPS needs RGB views");
-                std::vector<const float*> predictions{j.pred.data(),cc.data()};
-                const size_t n_base = j.mask.empty() ? 2 : 4;
-                thread_local std::vector<float> valid_al, valid_alcc;
-                if (!j.aligned.empty()) {
-                    quantize_8bit(j.aligned);
-                    color_correct_into(j.aligned.data(), g, (int64_t)j.H * j.W, j.C, alcc);
-                    if (!j.mask.empty()) {
-                        valid_al = j.aligned;
-                        color_correct_into(j.aligned.data(), g, (int64_t)j.H * j.W, j.C,
-                                           valid_alcc, 5, 0.5f / 255.0f, j.mask.data());
-                        for (size_t p = 0; p < valid_al.size(); ++p)
-                            if (!j.mask[p / j.C]) valid_al[p] = valid_alcc[p] = g[p];
-                    }
+                // Colour corrected anew from the 8-bit render, as eval_lpips.py
+                // does; a masked copy takes the GT where the mask clears.
+                auto masked_copy = [&](std::vector<float>& dst, const float* src) {
+                    if (dst.data() != src) dst.assign(src, src + n);
+                    for (int64_t p = 0; p < px; ++p)
+                        if (!m[p]) std::copy(g + p * 3, g + p * 3 + 3, dst.data() + p * 3);
+                };
+                color_correct_into(j.pred.data(), g, px, 3, cc);
+                std::vector<const float*> preds{j.pred.data(), cc.data()};
+                std::vector<std::string> keys{"", "cc_"};
+                if (m) {
+                    masked_copy(valid_pred, j.pred.data());
+                    color_correct_into(j.pred.data(), g, px, 3, cc_m, 5, kCcEps, m);
+                    masked_copy(cc_m, cc_m.data());
+                    preds.insert(preds.end(), {valid_pred.data(), cc_m.data()});
+                    keys.insert(keys.end(), {"masked_", "masked_cc_"});
                 }
-                thread_local std::vector<float> valid_pred, valid_cc;
-                if (!j.mask.empty()) {
-                    valid_pred = j.pred;
-                    color_correct_into(j.pred.data(),g,(int64_t)j.H*j.W,j.C,valid_cc,
-                                       5,0.5f/255.0f,j.mask.data());
-                    for (size_t p = 0; p < valid_pred.size(); ++p)
-                        if (!j.mask[p/j.C]) valid_pred[p] = valid_cc[p] = g[p];
-                    predictions.push_back(valid_pred.data());
-                    predictions.push_back(valid_cc.data());
-                }
-                if (!j.aligned.empty()) {
-                    predictions.push_back(j.aligned.data());
-                    predictions.push_back(alcc.data());
-                    if (!j.mask.empty()) {
-                        predictions.push_back(valid_al.data());
-                        predictions.push_back(valid_alcc.data());
+                if (al_on) {
+                    quantize_8bit(al);
+                    color_correct_into(al.data(), g, px, 3, alcc);
+                    preds.insert(preds.end(), {al.data(), alcc.data()});
+                    keys.insert(keys.end(), {"al_", "alcc_"});
+                    if (m) {
+                        masked_copy(valid_al, al.data());
+                        color_correct_into(al.data(), g, px, 3, alcc_m, 5, kCcEps, m);
+                        masked_copy(alcc_m, alcc_m.data());
+                        preds.insert(preds.end(), {valid_al.data(), alcc_m.data()});
+                        keys.insert(keys.end(), {"masked_al_", "masked_alcc_"});
                     }
                 }
                 std::lock_guard<std::mutex> lk(lpips_mu);
-                for (const std::vector<float>& m : how.lpips->score(g,predictions,j.W,j.H)) {
-                    s.lpips.push_back(m[0]);
-                    s.cc_lpips.push_back(m[1]);
-                    if (!j.mask.empty()) {
-                        s.masked_lpips.push_back(m[2]);
-                        s.masked_cc_lpips.push_back(m[3]);
-                    }
-                    if (!j.aligned.empty()) {
-                        s.al_lpips.push_back(m[n_base]);
-                        s.alcc_lpips.push_back(m[n_base + 1]);
-                        if (!j.mask.empty()) {
-                            s.masked_al_lpips.push_back(m[n_base + 2]);
-                            s.masked_alcc_lpips.push_back(m[n_base + 3]);
-                        }
-                    }
-                }
+                const std::vector<std::vector<float>> got = how.lpips->score(g, preds, j.W, j.H);
+                for (size_t a = 0; a < got.size() && a < lpips_names.size(); ++a)
+                    for (size_t k = 0; k < keys.size(); ++k)
+                        s.metrics[keys[k] + lpips_names[a]] = got[a][k];
             } catch (const std::exception& e) {
                 if (lpips_ok.exchange(false))
                     log(lfmt(lmsg::eval_lpips_failed, {std::string(e.what())}));
             }
         }
+        // A mask that keeps every pixel scores as the view does.
+        if (j.full_mask) {
+            const std::map<std::string, float> whole = s.metrics;
+            for (const auto& [k, v] : whole) s.metrics["masked_" + k] = v;
+        }
         {
             std::lock_guard<std::mutex> lk(smu);
             if ((size_t)j.index >= scores.size()) scores.resize((size_t)j.index + 1);
-            scores[(size_t)j.index] = s;
+            scores[(size_t)j.index] = std::move(s);
         }
         if (how.save_images) {
             char nm[64];
@@ -3044,8 +3093,6 @@ void TrainerSession::render_and_score(int64_t sources, const ViewForward& forwar
         });
     }
 
-    // A segment mask whose pixels the alpha loss trains scores the whole image.
-    const bool use_masks = !train_mask_applies_alpha_loss(cfg) || train_mask_is_segment_and_ignore(cfg);
     int64_t next_slot = 0;
     bool stopped = false;
 
@@ -3056,7 +3103,7 @@ void TrainerSession::render_and_score(int64_t sources, const ViewForward& forwar
         while (i < sources && !stopped) {
             if (stop_requested.load() || worker_failed.load()) break;
             int64_t H = 0, W = 0, B = 0, Cc = 0;
-            std::vector<float> gt, render, aligned;
+            std::vector<float> gt, render, intrins;
             std::vector<uint8_t> mask;
             {
                 std::lock_guard<std::mutex> lk(engine_mutex);
@@ -3076,43 +3123,25 @@ void TrainerSession::render_and_score(int64_t sources, const ViewForward& forwar
                     TorchTensorView{0, 0, {}}, TorchTensorView{0, 0, {}});
                 engine_copy_gt_rgb_to_host(
                     TorchTensorView{(uint64_t)(uintptr_t)gt.data(), 4, {B, H, W, Cc}});
-                if (use_masks) {
-                    auto ms = engine_get_gt_alpha_shape();
-                    const int64_t mh = std::get<1>(ms), mw = std::get<2>(ms);
-                    if (std::get<0>(ms) == B && mh > 0 && mw > 0) {
-                        std::vector<uint8_t> source((size_t)(B * mh * mw));
-                        engine_copy_gt_alpha_to_host(TorchTensorView{
-                            (uint64_t)(uintptr_t)source.data(), 1, {B, mh, mw, 1}});
-                        mask.resize((size_t)(B * H * W));
-                        for (int64_t b = 0; b < B; ++b)
-                            for (int64_t y = 0; y < H; ++y)
-                                for (int64_t x = 0; x < W; ++x) {
-                                    int64_t sy = std::min((int64_t)((y + 0.5) * mh / H), mh - 1);
-                                    int64_t sx = std::min((int64_t)((x + 0.5) * mw / W), mw - 1);
-                                    mask[(b*H+y)*W+x] = source[(b*mh+sy)*mw+sx] & 1;
-                                }
-                    }
+                // Bit 0 of the decoded mask: the pixels whose colour trains.
+                auto ms = engine_get_gt_alpha_shape();
+                const int64_t mh = std::get<1>(ms), mw = std::get<2>(ms);
+                if (std::get<0>(ms) == B && mh > 0 && mw > 0) {
+                    std::vector<uint8_t> source((size_t)(B * mh * mw));
+                    engine_copy_gt_alpha_to_host(TorchTensorView{
+                        (uint64_t)(uintptr_t)source.data(), 1, {B, mh, mw, 1}});
+                    mask.resize((size_t)(B * H * W));
+                    for (int64_t b = 0; b < B; ++b)
+                        for (int64_t y = 0; y < H; ++y)
+                            for (int64_t x = 0; x < W; ++x) {
+                                int64_t sy = std::min((int64_t)((y + 0.5) * mh / H), mh - 1);
+                                int64_t sx = std::min((int64_t)((x + 0.5) * mw / W), mw - 1);
+                                mask[(b*H+y)*W+x] = source[(b*mh+sy)*mw+sx] & 1;
+                            }
                 }
-                // eval_align: the same views warped onto their ground truth, the
-                // flow fitted on the colour-corrected render (docs/notes/calib-warp.md).
-                // Under the lock that staged the view, so the camera table is still its.
-                if (how.align && Cc == 3) {
-                    const int64_t vp = H * W * Cc;
-                    std::vector<float> est((size_t)(B * vp)), clamped = render, cc_v;
-                    for (float& x : clamped) x = std::min(std::max(x, 0.0f), 1.0f);
-                    for (int64_t v = 0; v < B; ++v) {
-                        if (mask.empty())
-                            color_correct_into(clamped.data() + v * vp, gt.data() + v * vp, H * W,
-                                               (int)Cc, cc_v);
-                        else
-                            color_correct_into(clamped.data() + v * vp, gt.data() + v * vp, H * W,
-                                               (int)Cc, cc_v, 5, 0.5f / 255.0f,
-                                               mask.data() + v * H * W);
-                        std::copy(cc_v.begin(), cc_v.end(), est.begin() + v * vp);
-                    }
-                    aligned.resize(clamped.size());
-                    engine_calib_warp_align_to_gt(est.data(), clamped.data(), aligned.data(),
-                                                  !mask.empty());
+                if (how.align) {
+                    intrins.resize((size_t)B * 4);
+                    engine_copy_camera_intrins_to_host(intrins.data());
                 }
             }
 
@@ -3122,27 +3151,32 @@ void TrainerSession::render_and_score(int64_t sources, const ViewForward& forwar
                 ViewJob job;
                 job.index = next_slot++;
                 job.H = (int)H; job.W = (int)W; job.C = (int)Cc;
-                job.gt.assign(gt.begin() + (size_t)(v * view_px),
-                              gt.begin() + (size_t)((v + 1) * view_px));
-                job.pred.assign(render.begin() + (size_t)(v * view_px),
-                                render.begin() + (size_t)((v + 1) * view_px));
-                if (!mask.empty()) {
-                    job.mask.assign(mask.begin() + (size_t)(v * H * W),
-                                    mask.begin() + (size_t)((v + 1) * H * W));
-                    if (std::none_of(job.mask.begin(), job.mask.end(), [](uint8_t x) { return x != 0; }))
-                        continue;
+                if (B == 1) {
+                    job.gt = std::move(gt);
+                    job.pred = std::move(render);
+                    job.mask = std::move(mask);
+                } else {
+                    job.gt.assign(gt.begin() + (size_t)(v * view_px),
+                                  gt.begin() + (size_t)((v + 1) * view_px));
+                    job.pred.assign(render.begin() + (size_t)(v * view_px),
+                                    render.begin() + (size_t)((v + 1) * view_px));
+                    if (!mask.empty())
+                        job.mask.assign(mask.begin() + (size_t)(v * H * W),
+                                        mask.begin() + (size_t)((v + 1) * H * W));
+                }
+                if (!job.mask.empty()) {
+                    const int64_t kept = std::count(job.mask.begin(), job.mask.end(), (uint8_t)1);
+                    if (kept == 0) continue;
+                    job.full_mask = kept == H * W;
                 }
                 for (float& x : job.pred) x = std::min(std::max(x, 0.0f), 1.0f);
-                if (!aligned.empty()) {
-                    job.aligned.assign(aligned.begin() + (size_t)(v * view_px),
-                                       aligned.begin() + (size_t)((v + 1) * view_px));
-                    for (float& x : job.aligned) x = std::min(std::max(x, 0.0f), 1.0f);
-                }
+                if (!intrins.empty()) std::copy_n(&intrins[(size_t)v * 4], 4, job.intrins);
                 {
                     std::unique_lock<std::mutex> lk(qmu);
+                    // One view waiting is enough to keep the workers fed; more
+                    // would only hold their images.
                     spacecv.wait(lk, [&] {
-                        return (int)queue.size() < n_workers || worker_failed.load() ||
-                               stop_requested.load();
+                        return queue.empty() || worker_failed.load() || stop_requested.load();
                     });
                     if (worker_failed.load() || stop_requested.load()) {
                         stopped = true;
@@ -3215,30 +3249,21 @@ void TrainerSession::eval(const std::function<void(const EvalProgress&)>& on_pro
         for (int64_t i = 0; i < eds.num_cameras; i++)
             for (int r = 0; r < 3; r++) eds.c2w[i*12 + r*4 + 3] *= rs;
     }
-    // Uniform whatever the run trains with: eval renders one pass per image,
-    // and its metrics stay comparable between the two fits.
+    // A split view scores as its whole image unless eval_on_faces, so scores
+    // compare across split settings. Faces are uniform whatever the run trains
+    // with: eval renders one pass per image.
     PostSplitCameras epost = bake_post_split(
-        eds, cfg.warp_to_pinhole, cfg.warp_spherical_to_pinhole,
+        eds, cfg.eval_on_faces && cfg.warp_to_pinhole,
+        cfg.eval_on_faces && cfg.warp_spherical_to_pinhole,
         WarpFaceFit::Uniform, cfg.warp_back_face);
 
-    // One image per step: metrics are per-image, and the batch scheduler would
-    // otherwise pack several resolutions into one step.
-    DataManagerConfig dm;
-    dm.cache_mode  = (cfg.cache_images == "disk") ? CacheMode::DISK : CacheMode::CPU;
-    dm.seed = (uint64_t)std::max(cfg.sampling_seed,0);
     const std::vector<uint8_t> eval_alpha = probe_alpha_masks(eds.image_filenames);
-    const bool eval_masks =
+    bool eval_masks =
         (!eds.mask_filenames.empty() || !eval_alpha.empty()) && train_mask_enabled(cfg);
-    dm.load_masks  = eval_masks || epost.any_fov_mask;
-    set_mask_classes(dm);
-    set_alpha_config(dm, eval_alpha);
-    dm.load_depths = false;
-    dm.load_normals = false;
-    dm.train_batch_size = 1;
-    dm.flip_mask = cfg.flip_mask;
-    dm.mask_boundary_offset = cfg.mask_boundary_offset;
-    dm.exif_quarter_turns = eds.exif_quarter_turns;
-    set_downscale_cache(dm);
+    // Outside the region nothing trained, as in training's own masks.
+    if (apply_region_masks(eds, eval_masks, out_dir / "roi_masks_eval")) eval_masks = true;
+    const DataManagerConfig dm = scoring_dm_config(eval_masks || epost.any_fov_mask, eval_alpha,
+                                                   eds.exif_quarter_turns);
     std::vector<int32_t> all_idx((size_t)eds.num_cameras);
     std::iota(all_idx.begin(), all_idx.end(), 0);
 
@@ -3266,11 +3291,9 @@ void TrainerSession::eval(const std::function<void(const EvalProgress&)>& on_pro
     // On the inference layer's device, which takes one view at a time. A
     // failure drops LPIPS from metrics.json and keeps everything else.
     std::unique_ptr<LpipsScorer> lpips;
-    std::vector<std::string> lpips_names;
     if (lpips_wanted(cfg) && lpips_hooks().open) {
         try {
             lpips = lpips_hooks().open(cfg);
-            lpips_names = lpips->names();
         } catch (const std::exception& e) {
             lpips.reset();
             log(lfmt(lmsg::eval_lpips_failed, {std::string(e.what())}));
@@ -3281,7 +3304,10 @@ void TrainerSession::eval(const std::function<void(const EvalProgress&)>& on_pro
     how.align = cfg.eval_align.value_or(cfg.use_calib_warp);
     how.lpips = lpips.get();
     how.save_images = cfg.save_eval_images;
-    if (!eds.widths.empty()) how.view_pixels = (int64_t)eds.widths[0] * eds.heights[0];
+    how.view_pixels = 1;
+    for (int64_t i = 0; i < epost.n_post; i++)
+        how.view_pixels = std::max(how.view_pixels, (int64_t)epost.post_widths[(size_t)i] *
+                                                        epost.post_heights[(size_t)i]);
     int64_t completed = 0;
     std::mutex progress_mu;
     how.on_view = [&] {
@@ -3296,48 +3322,12 @@ void TrainerSession::eval(const std::function<void(const EvalProgress&)>& on_pro
         return engine_eval_forward((int)i, cfg.primitive, sh_deg, cfg.packed);
     }, how, scored);
     lpips.reset();
-    const std::vector<EvalViewScore>& scores = scored.views;
-
-    bool with_lpips = scored.lpips_ok;
-    for (const EvalViewScore& s : scores)
-        with_lpips = with_lpips && (!s.filled || s.lpips.size() == lpips_names.size());
+    // LPIPS that failed on a view is dropped from every view.
     std::map<std::string, std::vector<float>> per_image;
-    for (const EvalViewScore& s : scores) {
-        if (!s.filled) continue;
-        per_image["l1"].push_back(s.l1);
-        per_image["psnr"].push_back(s.psnr);
-        per_image["ssim"].push_back(s.ssim);
-        per_image["cc_l1"].push_back(s.cc_l1);
-        per_image["cc_psnr"].push_back(s.cc_psnr);
-        per_image["cc_ssim"].push_back(s.cc_ssim);
-        constexpr const char* aligned_keys[] = {"al_l1", "al_psnr", "al_ssim",
-            "alcc_l1", "alcc_psnr", "alcc_ssim"};
-        for (size_t m = 0; m < s.aligned.size(); ++m)
-            per_image[aligned_keys[m]].push_back(s.aligned[m]);
-        constexpr const char* masked_aligned_keys[] = {"masked_al_l1", "masked_al_psnr",
-            "masked_al_ssim", "masked_alcc_l1", "masked_alcc_psnr", "masked_alcc_ssim"};
-        for (size_t m = 0; m < s.masked_aligned.size(); ++m)
-            per_image[masked_aligned_keys[m]].push_back(s.masked_aligned[m]);
-        constexpr const char* masked_keys[] = {"masked_l1", "masked_psnr", "masked_ssim",
-            "masked_cc_l1", "masked_cc_psnr", "masked_cc_ssim"};
-        for (size_t m = 0; m < s.masked.size(); ++m)
-            per_image[masked_keys[m]].push_back(s.masked[m]);
-        for (size_t m = 0; with_lpips && m < lpips_names.size(); ++m) {
-            per_image[lpips_names[m]].push_back(s.lpips[m]);
-            per_image["cc_" + lpips_names[m]].push_back(s.cc_lpips[m]);
-            if (!s.al_lpips.empty()) {
-                per_image["al_" + lpips_names[m]].push_back(s.al_lpips[m]);
-                per_image["alcc_" + lpips_names[m]].push_back(s.alcc_lpips[m]);
-            }
-            if (!s.masked_al_lpips.empty()) {
-                per_image["masked_al_" + lpips_names[m]].push_back(s.masked_al_lpips[m]);
-                per_image["masked_alcc_" + lpips_names[m]].push_back(s.masked_alcc_lpips[m]);
-            }
-            if (!s.masked_lpips.empty()) {
-                per_image["masked_" + lpips_names[m]].push_back(s.masked_lpips[m]);
-                per_image["masked_cc_" + lpips_names[m]].push_back(s.masked_cc_lpips[m]);
-            }
-        }
+    for (const EvalViewScore& v : scored.views) {
+        if (!v.filled) continue;
+        for (const auto& [k, x] : v.metrics)
+            if (scored.lpips_ok || k.find("lpips") == std::string::npos) per_image[k].push_back(x);
     }
 
     if (per_image.empty()) {

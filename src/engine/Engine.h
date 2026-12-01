@@ -273,11 +273,12 @@ void engine_ppisp_optim_step(int step, const PpispStepConfig& cfg);
 // one table row per post camera, none when n_cams is 0.
 void engine_init_calib_warp(int n_cams, const CalibWarpConfig& cfg);
 bool engine_calib_warp_wants_depth();
-// After engine_eval_forward: `src` (the view's render, host [C,H,W,3]) warped onto
-// the staged GT into `out`, by a flow fitted on `est` (it colour-corrected), the
-// staged mask's pixels left out with `use_mask`; outside pixels take the GT.
-void engine_calib_warp_align_to_gt(const float* est, const float* src, float* out,
-                                   bool use_mask);
+// eval_align: `src`, one render [H, W, 3] on the host, warped onto `gt` into `out`
+// by a flow fitted on `est`, its colour-corrected copy. Pixels the mask clears
+// (bit 0) are left out of the fit; they and those sampled off the image take the GT.
+void engine_calib_warp_align(const float* gt, const float* est, const float* src,
+                             const uint8_t* mask, const float intrins[4], int H, int W,
+                             float* out);
 
 // --- Background blending (applied BEFORE bilagrid/PPISP) ---
 // A base fill (black, a color or an SH skybox) plus an optional randomized draw
@@ -503,10 +504,13 @@ void engine_resolve_data_error(bool retry);
 // The installed GT remains available to the host-copy functions. Returns face count.
 int engine_eval_forward(int index, std::string primitive, int sh_degree, bool packed);
 
-// Render one held-out validation pass during training, keeping base background
-// and full-Gaussian evaluation without suppression draws or stale step flags.
+// Render one held-out validation pass during training. Both forwards score: the
+// base background, no suppression draw, no depth, no stale step flags.
 int engine_val_forward(int index, std::string primitive, int sh_degree,
                        bool packed, int pass = 0, int* out_passes = nullptr);
+// A manager over the validation views alone that engine_val_forward reads
+// instead, `index` then counting its images; null goes back to the training one.
+void engine_set_val_data_manager(std::unique_ptr<DataManager> dm);
 
 // Same, for ONE image (the GUI's compare view), one pass of its faces as step `cfg`
 // renders it: returns its views, `out_passes` the image's count. `apply_calib_warp`
@@ -550,6 +554,7 @@ std::tuple<int64_t, int64_t, int64_t, int64_t> engine_get_gt_alpha_shape();
 std::tuple<int64_t, int64_t, int64_t, int64_t> engine_get_render_rgb_shape();
 void engine_copy_gt_rgb_to_host(TorchTensorView out);   // float [B, H, W, 3]
 void engine_copy_gt_alpha_to_host(TorchTensorView out); // bool  [B, H, W, 1]
+void engine_copy_camera_intrins_to_host(float* out);    // [B, 4]: fx, fy, cx, cy
 
 // The supervision modalities, at whatever resolution the files are -- the
 // loss samples them rather than resizing them, so these need not be the

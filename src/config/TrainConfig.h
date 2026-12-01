@@ -116,6 +116,7 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(bool, save_eval_images, false, "run", "advanced", "")                  \
     X(bool, eval_lpips, true, "run", "advanced", "")                         \
     X(std::optional<bool>, eval_align, std::nullopt, "run", "advanced", "")  \
+    X(bool, eval_on_faces, false, "run", "advanced", "")                     \
     X(std::string, lpips_checkpoints, "", "run", "advanced", "<folder>")     \
     X(bool, log_performance, false, "run", "advanced", "")                   \
     X(int, viewer_port, 7007, "run", "advanced", "")                         \

@@ -46,6 +46,7 @@ void engine_setup_data_manager(
     // Drop the existing manager first so its scheduler / worker threads are
     // joined before we begin spinning up new ones.
     _val_fetched_index = -1;
+    engine().val_dm.reset();
     engine().dm.reset();
     engine().gt_mean_luma.clear();
     engine().visit.num_post = (int32_t)(viewmats.size() / 16);
@@ -557,54 +558,17 @@ static void _install_batch(const DecodedBatch& b, bool with_geometry,
     }
 }
 
-// Install a decoded batch and run the forward pass alone, for eval.
-static int _install_and_forward(const DecodedBatch& b, std::string primitive,
-                                int sh_degree, bool packed) {
-    _install_batch(b, /*with_geometry=*/false, true, 0);
-    forward_3dgs(std::move(primitive), sh_degree, packed,
-                 /*output_median=*/false, 0);
-    return _batch_views(b, 0);
-}
-
-int engine_eval_forward(int index, std::string primitive, int sh_degree, bool packed) {
-    if (!engine().dm)
-        throw std::runtime_error(
-            "engine_eval_forward: DataManager not configured -- call "
-            "engine_setup_data_manager(...) with the eval split first.");
-
-    static DecodedBatch b;
-    engine().dm->fetch_one(index, b);
-    if (b.face_passes.size() > 1)
-        throw std::runtime_error(
-            "engine_eval_forward: the eval split must be baked with uniform "
-            "faces, which is what TrainerCore does");
-    return _install_and_forward(b, std::move(primitive), sh_degree, packed);
-}
-
-int engine_val_forward(int index, std::string primitive, int sh_degree,
-                       bool packed, int pass, int* out_passes) {
-    if (!engine().dm)
-        throw std::runtime_error(
-            "engine_val_forward: DataManager not configured -- call "
-            "engine_setup_data_manager(...) first.");
-
-    // Static storage keeps batch host views live across the forward pass while
-    // running sequentially under TrainerSession::engine_mutex.
-    static DecodedBatch b;
-    if (pass <= 0 || _val_fetched_index != index) {
-        engine().dm->fetch_one((int32_t)index, b);
-        _val_fetched_index = index;
-    }
-    const int passes = std::max<int>(1, (int)b.face_passes.size());
-    if (out_passes) *out_passes = passes;
-    pass = std::min(std::max(pass, 0), passes - 1);
-
+// One pass of a decoded batch, rendered to be scored: the base background
+// without the suppression draw or a step's armed flags, every Gaussian kept,
+// no depth. The engine state it touches is put back after.
+static int _score_forward(const DecodedBatch& b, std::string primitive, int sh_degree,
+                          bool packed, int pass) {
     auto& st = engine();
-    struct ValStateGuard {
+    struct StateGuard {
         EngineState& s;
         bool view_active, view_draw, view_base, appearance_allow;
         float kernel_cut;
-        ~ValStateGuard() {
+        ~StateGuard() {
             s.background.view_active = view_active;
             s.background.view_draw = view_draw;
             s.background.view_base = view_base;
@@ -631,6 +595,47 @@ int engine_val_forward(int index, std::string primitive, int sh_degree,
     forward_3dgs(std::move(primitive), sh_degree, packed,
                  /*output_median=*/false, 0);
     return _batch_views(b, pass);
+}
+
+int engine_eval_forward(int index, std::string primitive, int sh_degree, bool packed) {
+    if (!engine().dm)
+        throw std::runtime_error(
+            "engine_eval_forward: DataManager not configured -- call "
+            "engine_setup_data_manager(...) with the eval split first.");
+
+    static DecodedBatch b;
+    engine().dm->fetch_one(index, b);
+    if (b.face_passes.size() > 1)
+        throw std::runtime_error(
+            "engine_eval_forward: the eval split must be baked with uniform "
+            "faces, which is what TrainerCore does");
+    return _score_forward(b, std::move(primitive), sh_degree, packed, 0);
+}
+
+void engine_set_val_data_manager(std::unique_ptr<DataManager> dm) {
+    _val_fetched_index = -1;
+    engine().val_dm = std::move(dm);
+}
+
+int engine_val_forward(int index, std::string primitive, int sh_degree,
+                       bool packed, int pass, int* out_passes) {
+    DataManager* dm = engine().val_dm ? engine().val_dm.get() : engine().dm.get();
+    if (!dm)
+        throw std::runtime_error(
+            "engine_val_forward: DataManager not configured -- call "
+            "engine_setup_data_manager(...) first.");
+
+    // Static storage keeps batch host views live across the forward pass while
+    // running sequentially under TrainerSession::engine_mutex.
+    static DecodedBatch b;
+    if (pass <= 0 || _val_fetched_index != index) {
+        dm->fetch_one((int32_t)index, b);
+        _val_fetched_index = index;
+    }
+    const int passes = std::max<int>(1, (int)b.face_passes.size());
+    if (out_passes) *out_passes = passes;
+    return _score_forward(b, std::move(primitive), sh_degree, packed,
+                          std::min(std::max(pass, 0), passes - 1));
 }
 
 int engine_preview_forward(int index, std::string primitive, int sh_degree,

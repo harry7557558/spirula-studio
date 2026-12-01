@@ -92,7 +92,10 @@ colour, for every run alike, warp or not:
 - `--eval-align` does the same inside the trainer's eval and writes `al_*` /
   `alcc_*` into `metrics.json`, plus `masked_al_*` / `masked_alcc_*` when the
   views have masks, the way `masked_cc_*` sit beside `cc_*`; the fit and its
-  colour correction leave masked pixels out. It runs the training kernels with
+  colour correction leave masked pixels out. `engine_calib_warp_align` takes
+  one view from the host, so an eval worker runs it with the engine lock held
+  only for the GPU work; its ~45 bytes a pixel are a slice of the training
+  arena's `Loss` phase, not buffers of their own. It runs the training kernels with
   the roles swapped (the render is warped onto the ground truth), 16 x 16
   points, 1/8 to full resolution, Catmull-Rom for the final resample. On one
   capture A run it read alcc PSNR 28.65 / LPIPS-A 0.1857 against the

@@ -129,6 +129,17 @@ void keep_rows(std::vector<T>& v, int64_t n, int stride, const uint8_t* keep) {
     v.resize((size_t)(w * stride));
 }
 
+// The rows `keep` marks of `src` into `dst`, or in place when they are one.
+template <class T>
+void keep_rows(const std::vector<T>& src, std::vector<T>& dst, int64_t n, int stride,
+               const uint8_t* keep) {
+    if (&src == &dst) return keep_rows(dst, n, stride, keep);
+    dst.clear();
+    if (src.empty()) return;
+    for (int64_t i = 0; i < n; i++)
+        if (keep[i]) dst.insert(dst.end(), src.begin() + i * stride, src.begin() + (i + 1) * stride);
+}
+
 // Camera-to-world of frame i as CV world-to-camera: ray = R_cv (p - t).
 struct FrameView {
     double R[9];   // rows: the CV camera axes in world
@@ -1960,6 +1971,37 @@ ScenePartition read_partition(const std::string& json_path, std::string* dataset
 // Applying one part to a parsed dataset
 // ===========================================================================
 
+void keep_frames(const ParsedDataset& src, const std::vector<uint8_t>& keep, ParsedDataset& dst) {
+    const int64_t n = src.num_cameras;
+    const uint8_t* k = keep.data();
+    keep_rows(src.camera_models, dst.camera_models, n, 1, k);
+    keep_rows(src.camera_distortions, dst.camera_distortions, n, 1, k);
+    keep_rows(src.image_filenames, dst.image_filenames, n, 1, k);
+    keep_rows(src.mask_filenames, dst.mask_filenames, n, 1, k);
+    keep_rows(src.depth_filenames, dst.depth_filenames, n, 1, k);
+    keep_rows(src.normal_filenames, dst.normal_filenames, n, 1, k);
+    keep_rows(src.widths, dst.widths, n, 1, k);
+    keep_rows(src.heights, dst.heights, n, 1, k);
+    keep_rows(src.c2w, dst.c2w, n, 12, k);
+    keep_rows(src.intrins, dst.intrins, n, 4, k);
+    keep_rows(src.dist_coeffs, dst.dist_coeffs, n, 8, k);
+    keep_rows(src.redistort, dst.redistort, n, 1, k);
+    keep_rows(src.exif_quarter_turns, dst.exif_quarter_turns, n, 1, k);
+    std::vector<int32_t> new_index((size_t)n, -1);
+    int32_t w = 0;
+    for (int64_t i = 0; i < n; i++)
+        if (keep[(size_t)i]) new_index[(size_t)i] = w++;
+    auto remap = [&](const std::vector<int32_t>& v) {
+        std::vector<int32_t> o;
+        for (int32_t i : v)
+            if (i >= 0 && i < n && new_index[(size_t)i] >= 0) o.push_back(new_index[(size_t)i]);
+        return o;
+    };
+    dst.train_indices = remap(src.train_indices);
+    dst.val_indices = remap(src.val_indices);
+    dst.num_cameras = w;
+}
+
 bool apply_partition(ParsedDataset& ds, const ScenePartition& p, int part,
                      PartitionApplied& out) {
     if (part < 0 || part >= p.num_parts) return false;
@@ -1981,33 +2023,8 @@ bool apply_partition(ParsedDataset& ds, const ScenePartition& p, int part,
         else out.ring++;
     }
 
-    keep_rows(ds.camera_models, n, 1, keep.data());
-    keep_rows(ds.camera_distortions, n, 1, keep.data());
-    keep_rows(ds.image_filenames, n, 1, keep.data());
-    keep_rows(ds.mask_filenames, n, 1, keep.data());
-    keep_rows(ds.depth_filenames, n, 1, keep.data());
-    keep_rows(ds.normal_filenames, n, 1, keep.data());
-    keep_rows(ds.widths, n, 1, keep.data());
-    keep_rows(ds.heights, n, 1, keep.data());
-    keep_rows(ds.c2w, n, 12, keep.data());
-    keep_rows(ds.intrins, n, 4, keep.data());
-    keep_rows(ds.dist_coeffs, n, 8, keep.data());
-    keep_rows(ds.redistort, n, 1, keep.data());
-    keep_rows(ds.exif_quarter_turns, n, 1, keep.data());
-    std::vector<int32_t> new_index((size_t)n, -1);
-    int32_t w = 0;
-    for (int64_t i = 0; i < n; i++)
-        if (keep[(size_t)i]) new_index[(size_t)i] = w++;
-    auto remap = [&](std::vector<int32_t>& v) {
-        std::vector<int32_t> o;
-        for (int32_t i : v)
-            if (i >= 0 && i < n && new_index[(size_t)i] >= 0) o.push_back(new_index[(size_t)i]);
-        v.swap(o);
-    };
-    remap(ds.train_indices);
-    remap(ds.val_indices);
-    ds.num_cameras = w;
-    out.frames_after = w;
+    keep_frames(ds, keep, ds);
+    out.frames_after = ds.num_cameras;
 
     const int64_t n_pts = ds.points.num();
     if (n_pts > 0 && (int64_t)p.point_label.size() == n_pts) {

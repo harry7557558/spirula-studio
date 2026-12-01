@@ -143,6 +143,11 @@ struct PartitionApplied {
     int64_t missing = 0;
 };
 
+// The frames `keep` marks ([src.num_cameras]) into `dst`, which may be `src`:
+// their per-frame fields in order, the train/val indices renumbered. Nothing
+// else of `dst` changes, its points included.
+void keep_frames(const ParsedDataset& src, const std::vector<uint8_t>& keep, ParsedDataset& dst);
+
 // Keeps only part `part`'s frames and seed points in `ds`, matched by image
 // leaf; train/val indices follow. False when `part` is out of range.
 bool apply_partition(ParsedDataset& ds, const ScenePartition& p, int part,

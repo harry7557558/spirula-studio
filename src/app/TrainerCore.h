@@ -392,6 +392,16 @@ private:
     void set_downscale_cache(DataManagerConfig& dm) const;
     void set_alpha_config(DataManagerConfig& dm,
                           const std::vector<uint8_t>& alpha) const;
+    // Swaps d's masks for what it shows of `roi`, ANDed with its own when
+    // `own_masks`, written under `dir`. False, d untouched, without a region.
+    bool apply_region_masks(ParsedDataset& d, bool own_masks, const std::filesystem::path& dir);
+    // What eval and the unsplit validation views decode with: one image at a time.
+    DataManagerConfig scoring_dm_config(bool masks, const std::vector<uint8_t>& alpha,
+                                        const std::vector<uint8_t>& turns) const;
+    // Split cameras' validation views get a manager of their own that renders
+    // them unsplit, unless eval_on_faces. After the training DataManager.
+    void setup_val_views();
+    std::vector<int32_t> _val_views;   // engine_val_forward's index per ds.val_indices entry
 
     // Bracket the train loop's pause gate so paused time stays out of
     // elapsed_seconds().

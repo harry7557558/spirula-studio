@@ -47,6 +47,9 @@ enum class CacheMode {
 
 struct DataManagerConfig {
     CacheMode cache_mode = CacheMode::CPU;
+    // fetch_one only: nothing preloaded or prefetched, each image decoded when
+    // asked for. Eval and validation views, which a pass reads once each.
+    bool fetch_only = false;
 
     // Decoded mask bytes are flags: bit 0 = RGB supervised, bit 1 = segment
     // (alpha target 0, background_mode drawn there). 0 ignore, 1 keep.
