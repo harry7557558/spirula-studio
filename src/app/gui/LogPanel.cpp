@@ -232,6 +232,32 @@ float GuiApp::body_height(float log_h) {
     return -(log_h + splitter_extent() + ImGui::GetStyle().ItemSpacing.y);
 }
 
+namespace {
+
+// The time stamp dimmed, and a line that reports a failure or a warning in
+// its colour. The engine's own words are English, so that is what is read.
+void draw_log_line(const std::string& text) {
+    size_t body = 0;
+    if (!text.empty() && text[0] == '[') {
+        const size_t end = text.find("] ");
+        if (end != std::string::npos) body = end + 2;
+    }
+    auto has = [&](const char* w) { return text.find(w, body) != std::string::npos; };
+    const bool err = has("error") || has("Error") || has("ERROR") || has("failed") ||
+                     has("Failed") || has("FAIL");
+    const bool warn = !err && (has("warning") || has("Warning") || has("WARNING"));
+    if (body) {
+        ui::TextDisabledRaw(text.substr(0, body));
+        ImGui::SameLine(0.0f, 0.0f);
+    }
+    const std::string rest = text.substr(body);
+    if (err) ui::TextColoredRaw(kErr, rest);
+    else if (warn) ui::TextColoredRaw(kWarn, rest);
+    else ui::TextRaw(rest);
+}
+
+}  // namespace
+
 void GuiApp::draw_log_panel(float height) {
     if (height <= 0.0f) return;
 
@@ -246,8 +272,50 @@ void GuiApp::draw_log_panel(float height) {
         }
     }
 
+    // A filter, then what the panel's context menu offers, as icon buttons.
+    {
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float side = ImGui::GetFrameHeight();
+        const float x0 = ImGui::GetCursorPosX();
+        const float row_w = ImGui::GetContentRegionAvail().x;
+        ImGui::SetNextItemWidth(std::min(px(280.0f), row_w * 0.45f));
+        if (ui::InputTextWithHintRaw("##logfilter", msg::log_filter_hint, &_log_filter)) {
+            _log_shown_dirty = true;
+            _log_scroll_end = true;
+        }
+        // SetCursorPosX, not SameLine(x): inside a group SameLine counts from the group's edge.
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + st.ItemSpacing.x,
+                                      x0 + row_w - 4.0f * side - 3.0f * px(kSpaceXs)));
+        auto toggle = [&](const spirula::i18n::Msg& m, Icon icon, bool on) {
+            return ui::IconButton(m, icon, on ? ui::Tone::Normal : ui::Tone::Ghost, side);
+        };
+        if (toggle(msg::log_follow, Icon::Down, _log_follow)) {
+            if (_log_follow) _log_unfollow = true;
+            else _log_scroll_end = true;
+        }
+        ImGui::SameLine(0.0f, px(kSpaceXs));
+        if (toggle(msg::log_details, Icon::Layers, _log_details)) {
+            _log_details = !_log_details;
+            _log_shown_dirty = true;
+            _log_scroll_end = true;
+            save_settings();
+        }
+        ImGui::SameLine(0.0f, px(kSpaceXs));
+        if (ui::IconButton(msg::log_copy, Icon::Copy, ui::Tone::Ghost, side)) {
+            std::string all;
+            for (const auto& e : _log) { all += e.text; all += '\n'; }
+            ImGui::SetClipboardText(all.c_str());
+        }
+        ImGui::SameLine(0.0f, px(kSpaceXs));
+        if (ui::IconButton(msg::log_clear, Icon::Trash, ui::Tone::Ghost, side)) clear_log();
+        height = std::max(side, height - side - st.ItemSpacing.y);
+    }
+
     ImGui::BeginChild("##log", ImVec2(0, height), ImGuiChildFlags_Borders,
                       ImGuiWindowFlags_HorizontalScrollbar);
+    // Monospace, a touch under the body size: columns of numbers line up.
+    ImGui::PushFont(ui::MonoFont(), ImGui::GetStyle().FontSizeBase * 0.9f);
 
     // Reading back where the view sits is the whole state: pinned to the
     // bottom means "follow", and a wheel-up on the previous frame has already
@@ -256,6 +324,11 @@ void GuiApp::draw_log_panel(float height) {
     if (_log_scroll_end) {
         _log_scroll_end = false;
         _log_follow = true;
+    }
+    if (_log_unfollow) {
+        _log_unfollow = false;
+        _log_follow = false;
+        ImGui::SetScrollY(std::max(0.0f, ImGui::GetScrollMaxY() - ImGui::GetTextLineHeightWithSpacing()));
     }
     if (_log_dropped) {
         if (!_log_follow)
@@ -270,8 +343,17 @@ void GuiApp::draw_log_panel(float height) {
     // where a bug report is copied from.
     if (_log_shown_dirty) {
         _log_shown.clear();
+        // Case-insensitive in ASCII, which covers paths, numbers and flags.
+        auto fold = [](std::string t) {
+            for (char& c : t)
+                if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+            return t;
+        };
+        const std::string want = fold(_log_filter);
         for (size_t i = 0; i < _log.size(); i++)
-            if (_log_details || !_log[i].detail) _log_shown.push_back(i);
+            if ((_log_details || !_log[i].detail) &&
+                (want.empty() || fold(_log[i].text).find(want) != std::string::npos))
+                _log_shown.push_back(i);
         _log_shown_dirty = false;
     }
 
@@ -282,9 +364,10 @@ void GuiApp::draw_log_panel(float height) {
     clip.Begin((int)_log_shown.size());
     while (clip.Step())
         for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++)
-            ui::TextRaw(_log[_log_shown[(size_t)i]].text);
+            draw_log_line(_log[_log_shown[(size_t)i]].text);
     clip.End();
     if (_log_follow) ImGui::SetScrollHereY(1.0f);
+    ImGui::PopFont();
 
     if (ImGui::BeginPopupContextWindow()) {
         if (ui::MenuItem(msg::log_follow, nullptr, _log_follow))

@@ -12,6 +12,8 @@
 
 #include "i18n/Message.h"
 
+#include "imgui.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -72,6 +74,8 @@ public:
 
 private:
     void rebuild();
+    void add_face(ImFontAtlas* atlas, const unsigned char* data, size_t size, const char* name,
+                  const unsigned char* fallback, size_t fallback_size);
 
     std::string _loaded_cjk;              // full face id currently in the atlas
     std::string _lead_cjk;                // region whose subset is merged first

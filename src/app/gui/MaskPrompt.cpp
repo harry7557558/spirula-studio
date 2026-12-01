@@ -335,15 +335,17 @@ void draw_mask_model_picker(std::string& model_id, std::string* detector_id,
     const bool downloading = download.state() == FileDownload::State::Running;
     switch (mask_picker_row(entry != nullptr, cached, downloading)) {
         case PickerRow::GetModel:
-            if (ui::Button(dmsg::mask_get_model)) request_download();
+            ui::BeginCallout("##maskdl");
+            if (ui::DownloadButton(dmsg::mask_get_model)) request_download();
             ImGui::SameLine();
             ui::TextDisabled(dmsg::mask_one_time_download);
+            ui::EndCallout();
             break;
         case PickerRow::Downloading:
             // The overlay is a byte count from curl, not a sentence.
             download_bar(download, download.status());
             ImGui::SameLine();
-            if (ui::Button(dmsg::stop)) download.cancel();
+            if (ui::IconTextButton(dmsg::stop, Icon::Stop)) download.cancel();
             break;
         case PickerRow::Ready:
             ui::TextColored(kOk, dmsg::mask_model_ready);

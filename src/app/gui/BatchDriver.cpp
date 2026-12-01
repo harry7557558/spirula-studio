@@ -620,6 +620,10 @@ void GuiApp::finish_batch() {
                                (long long)other});
     _batch_msg_err = failed > 0;
     log(_batch_msg);
+    _toasts.push(failed > 0 ? Toasts::Kind::Error : Toasts::Kind::Done, _batch_msg, {},
+                 [this] { request_screen(Screen::Batch); });
+    // The last job's own end can land a frame after this one.
+    _batch_quiet_until = ImGui::GetTime() + 2.0;
     if (_batch_save.dirty()) save_batch();
     run_batch_command(i18n::format(msg::batch_cmd_message,
                                    {(long long)done, (long long)failed,

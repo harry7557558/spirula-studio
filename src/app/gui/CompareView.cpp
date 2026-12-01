@@ -970,7 +970,8 @@ void CompareView::draw_toolbar() {
         ImGui::EndPopup();
     }
     ImGui::BeginDisabled(full());
-    if (ui::Button(msg::compare_add_model)) ImGui::OpenPopup("##addmodel");
+    if (ui::IconTextButton(msg::compare_add_model, Icon::Plus, ui::Tone::Ghost))
+        ImGui::OpenPopup("##addmodel");
     ImGui::EndDisabled();
     ui::help_on_hover_disabled(full() ? msg::compare_full
                                       : msg::compare_add_model_help);
@@ -1013,7 +1014,7 @@ void CompareView::draw_placement_popup(int index) {
     ui::SliderFloat3(msg::compare_rotation, m.euler, -180.0f, 180.0f, "%.1f");
     ImGui::SetNextItemWidth(w);
     ui::SliderFloat(msg::compare_size, &m.scale, 0.1f, 10.0f, "%.3f");
-    if (ui::Button(msg::compare_reset_placement)) {
+    if (ui::IconTextButton(msg::compare_reset_placement, Icon::Reset)) {
         for (int i = 0; i < 3; i++) m.offset[i] = m.euler[i] = 0.0f;
         m.scale = 1.0f;
         m.align = true;
@@ -1022,7 +1023,7 @@ void CompareView::draw_placement_popup(int index) {
     // Deferred to the next poll(): this popup lives inside the pane it is
     // about to move or delete.
     ImGui::BeginDisabled(index == 0);
-    if (ui::Button(msg::compare_move_left)) {
+    if (ui::IconTextButton(msg::compare_move_left, Icon::ChevronLeft)) {
         _pending_move_index = index;
         _pending_move = -1;
         ImGui::CloseCurrentPopup();
@@ -1030,14 +1031,14 @@ void CompareView::draw_placement_popup(int index) {
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(index + 1 >= count());
-    if (ui::Button(msg::compare_move_right)) {
+    if (ui::IconTextButton(msg::compare_move_right, Icon::ChevronRight)) {
         _pending_move_index = index;
         _pending_move = 1;
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ui::Button(msg::compare_remove)) {
+    if (ui::IconTextButton(msg::compare_remove, Icon::Trash)) {
         _pending_remove = index;
         ImGui::CloseCurrentPopup();
     }
@@ -1089,32 +1090,24 @@ void CompareView::draw_pane(int index, const ImVec2& size, const std::function<v
         // The way in and out of editing lives on the pane it edits: with two
         // models open, which one a toolbar button meant would be a guess.
         ImGui::SameLine();
+        // In a mode, its button is the way out of it, so it takes the accent.
         const bool on = _edit_index == index;
-        if (on) {
-            const ImVec4 c = ImGui::GetStyle().Colors[ImGuiCol_ButtonActive];
-            ImGui::PushStyleColor(ImGuiCol_Button, c);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c);
-        }
-        if (ui::Button(on ? emsg::leave_edit : emsg::enter_edit)) {
+        if (ui::IconTextButton(on ? emsg::leave_edit : emsg::enter_edit, on ? Icon::Check : Icon::Pencil,
+                               on ? ui::Tone::Primary : ui::Tone::Normal)) {
             if (on) confirm_discard_edits([this] { end_edit(); });
             else    begin_edit(index);
         }
-        if (on) ImGui::PopStyleColor(2);
         ui::help_on_hover(emsg::enter_edit_help);
         ImGui::SameLine();
         const bool rendering = _render_index == index;
-        if (rendering) {
-            const ImVec4 c = ImGui::GetStyle().Colors[ImGuiCol_ButtonActive];
-            ImGui::PushStyleColor(ImGuiCol_Button, c);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c);
-        }
         ImGui::BeginDisabled(rendering && _render.exporting());
-        if (ui::Button(rendering ? rmsg::leave_render : rmsg::enter_render)) {
+        if (ui::IconTextButton(rendering ? rmsg::leave_render : rmsg::enter_render,
+                               rendering ? Icon::Check : Icon::Film,
+                               rendering ? ui::Tone::Primary : ui::Tone::Normal)) {
             if (rendering) end_render();
             else begin_render(index);
         }
         ImGui::EndDisabled();
-        if (rendering) ImGui::PopStyleColor(2);
         ui::help_on_hover(rmsg::enter_render_help);
     }
     if (m.src.ready()) {
@@ -1146,7 +1139,7 @@ void CompareView::draw_pane(int index, const ImVec2& size, const std::function<v
             ui::TextDisabled(msg::viewer_loading);
             break;
         case SplatViewer::State::Failed:
-            ui::TextColored(ImVec4(1, 0.5f, 0.5f, 1), msg::viewer_failed);
+            ui::TextColored(kErr, msg::viewer_failed);
             ui::TextDisabledRaw(m.src.error());
             break;
         case SplatViewer::State::Ready:

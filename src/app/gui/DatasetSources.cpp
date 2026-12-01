@@ -507,7 +507,8 @@ void GuiApp::draw_dataset_source() {
         if (ImGui::IsItemDeactivatedAfterEdit() && path_edit != s.path)
             replace_source(i, path_edit);
         ImGui::SameLine();
-        if (ui::Button(dmsg::browse)) {
+        // Icons, named on hover: a row of a list keeps its room for the path.
+        if (ui::IconButton(dmsg::browse, Icon::Folder, ui::Tone::Normal)) {
             _pick_source = (int)i;
             if (s.is_video)
                 open_pick(PickAction::SourceReplace, msg::pick_video_file.get(),
@@ -518,7 +519,7 @@ void GuiApp::draw_dataset_source() {
                           FileDialog::Mode::Folder);
         }
         ImGui::SameLine();
-        if (ui::Button(dmsg::remove)) remove = (int)i;
+        if (ui::IconButton(dmsg::remove, Icon::Trash, ui::Tone::Normal)) remove = (int)i;
         {
             // The rate lives beside the video it describes rather than in the
             // settings below, so a list of clips reads as the one decision it
@@ -648,29 +649,29 @@ void GuiApp::draw_dataset_source() {
     const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
     auto same_line_if_fits = [&](const Msg& next, bool button) {
         const ImGuiStyle& st = ImGui::GetStyle();
-        const float w = ImGui::CalcTextSize(next.get()).x + (button ? st.FramePadding.x * 2 : 0);
+        const float w = button ? ui::IconTextButtonWidth(next) : ImGui::CalcTextSize(next.get()).x;
         if (ImGui::GetItemRectMax().x + st.ItemSpacing.x + w <= right) ImGui::SameLine();
     };
-    if (ui::Button(dmsg::add_video)) {
+    if (ui::IconTextButton(dmsg::add_video, Icon::Film)) {
         open_pick(PickAction::SourceVideo, msg::pick_videos.get(),
                   FileDialog::Mode::File, video_dialog_filters(), "",
                   /*multi_select=*/true);
     }
     ui::help_on_hover(dmsg::add_video_help);
     same_line_if_fits(dmsg::add_photos, true);
-    if (ui::Button(dmsg::add_photos)) {
+    if (ui::IconTextButton(dmsg::add_photos, Icon::Image)) {
         open_pick(PickAction::SourceImages, msg::pick_photo_folder.get(),
                   FileDialog::Mode::Folder);
     }
     ui::help_on_hover(dmsg::add_photos_help);
     same_line_if_fits(dmsg::add_dataset, true);
-    if (ui::Button(dmsg::add_dataset)) {
+    if (ui::IconTextButton(dmsg::add_dataset, Icon::Dataset)) {
         open_pick(PickAction::SourceDataset, msg::pick_existing_dataset.get(),
                   FileDialog::Mode::Folder);
     }
     ui::help_on_hover(dmsg::add_dataset_help);
     same_line_if_fits(ldmsg::add_scan, true);
-    if (ui::Button(ldmsg::add_scan)) {
+    if (ui::IconTextButton(ldmsg::add_scan, Icon::Points)) {
         _pick_lidar = -1;
         open_pick(PickAction::LidarSource, ldmsg::pick_scan.get(), FileDialog::Mode::File,
                   {".e57", ".las", ".ply"}, "", /*multi_select=*/true);
@@ -707,19 +708,23 @@ void GuiApp::draw_dataset_source() {
                                (!_lidar.empty() && !_lidar_in_frame));
     }
 
-    ImGui::SetNextItemWidth(px(-220.0f));
+    form_label(dmsg::output_folder.get());
+    {
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float browse = ui::IconTextButtonWidth(dmsg::browse);
+        ImGui::SetNextItemWidth(
+            std::max(1.0f, ImGui::GetContentRegionAvail().x - browse - st.ItemSpacing.x));
+    }
     ui::InputTextRaw("##ws", &_workspace);
     ImGui::SameLine();
     // Two "Browse..." buttons in one scope: the message supplies the ID, so
     // they need distinguishing exactly as two identical literals would.
     ImGui::PushID("ws");
-    if (ui::Button(dmsg::browse)) {
+    if (ui::IconTextButton(dmsg::browse, Icon::Folder)) {
         open_pick(PickAction::Workspace, msg::pick_output_folder.get(),
                   FileDialog::Mode::Folder);
     }
     ImGui::PopID();
-    ImGui::SameLine();
-    ui::Text(dmsg::output_folder);
 
     // What is there already: what a run can pick up and what it would write
     // over. The output is often the input folder (images/ + masks/), so the

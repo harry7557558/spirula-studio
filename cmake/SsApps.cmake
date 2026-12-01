@@ -282,6 +282,14 @@ if(SS_BUILD_GUI)
         ${SS_ROOT}/assets/fonts/SpirulaUI-Regular.ttf
         ${CMAKE_BINARY_DIR}/app_generated/ui_font.h
         UiFont)
+    ss_embed_file(
+        ${SS_ROOT}/assets/fonts/SpirulaUI-Semibold.ttf
+        ${CMAKE_BINARY_DIR}/app_generated/ui_font_bold.h
+        UiFontBold)
+    ss_embed_file(
+        ${SS_ROOT}/assets/fonts/SpirulaMono-Regular.ttf
+        ${CMAKE_BINARY_DIR}/app_generated/ui_font_mono.h
+        UiFontMono)
     ss_cjk_faces()
 
     # The window icon X11 wants handed to it (GuiMain.cpp) and the one the
@@ -685,6 +693,8 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/edit/EditDoc.cpp
         ${SS_SRC}/app/gui/edit/ElementGrid.cpp
         ${SS_SRC}/app/gui/edit/Selection.cpp
+        ${SS_SRC}/app/gui/Layout.cpp
+        ${SS_SRC}/app/gui/Icons.cpp
         ${SS_SRC}/app/gui/Automation.cpp
         ${SS_SRC}/app/AppPaths.cpp)
     ss_configure_app(distance_scale_test)
@@ -723,6 +733,7 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/SfmProgress.cpp
         ${SS_SRC}/app/gui/GlLoader.cpp
         ${SS_SRC}/app/gui/Layout.cpp
+        ${SS_SRC}/app/gui/Icons.cpp
         ${SS_SRC}/app/gui/Automation.cpp
         ${SS_SRC}/app/AppPaths.cpp
         ${SS_SRC}/app/FrameMask.cpp

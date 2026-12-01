@@ -1817,19 +1817,19 @@ SS_MSG(existing_masks_tooltip,
     TR("Bölütleme yapmadan mevcut maskeleri kullanır: {0}"));
 
 SS_MSG(output_folder,
-    EN("output dataset folder"),
+    EN("Output dataset folder"),
     JA("出力先のデータセットフォルダ"),
     ZH_HANS("输出数据集文件夹"),
     ZH_HANT("輸出資料集資料夾"),
     KO("출력 데이터셋 폴더"),
     DE("Ausgabeordner des Datensatzes"),
-    FR("dossier du jeu de données de sortie"),
-    ES("carpeta del conjunto de datos de salida"),
-    PT("pasta do conjunto de dados de saída"),
-    IT("cartella del set di dati in uscita"),
-    NL("uitvoermap van de dataset"),
-    RU("папка выходного набора данных"),
-    TR("çıktı veri kümesi klasörü"));
+    FR("Dossier du jeu de données de sortie"),
+    ES("Carpeta del conjunto de datos de salida"),
+    PT("Pasta do conjunto de dados de saída"),
+    IT("Cartella del set di dati in uscita"),
+    NL("Uitvoermap van de dataset"),
+    RU("Папка выходного набора данных"),
+    TR("Çıktı veri kümesi klasörü"));
 
 SS_MSG(resume_previous,
     EN("Resume previous run"),
@@ -12281,6 +12281,36 @@ SS_MSG(mask_subject_polarity_help,
        "Уберите его, когда мешает он сам."),
     TR("Nesne çekiminde özneyi koruyun: çevresindeki her şey yok sayılır. Engel olan "
        "özneyse onu kaldırın."));
+
+SS_MSG(matrix_zoom_in,
+    EN("Zoom in"),
+    JA("ズームイン"),
+    ZH_HANS("放大"),
+    ZH_HANT("放大"),
+    KO("확대"),
+    DE("Vergrößern"),
+    FR("Zoom avant"),
+    ES("Acercar"),
+    PT("Aumentar o zoom"),
+    IT("Ingrandisci"),
+    NL("Inzoomen"),
+    RU("Увеличить"),
+    TR("Yakınlaştır"));
+
+SS_MSG(matrix_zoom_out,
+    EN("Zoom out"),
+    JA("ズームアウト"),
+    ZH_HANS("缩小"),
+    ZH_HANT("縮小"),
+    KO("축소"),
+    DE("Verkleinern"),
+    FR("Zoom arrière"),
+    ES("Alejar"),
+    PT("Diminuir o zoom"),
+    IT("Riduci"),
+    NL("Uitzoomen"),
+    RU("Уменьшить"),
+    TR("Uzaklaştır"));
 
 }  // namespace dataset
 }  // namespace msg

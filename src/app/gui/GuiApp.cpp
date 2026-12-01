@@ -281,6 +281,14 @@ void GuiApp::load_settings() {
         else if (k == "preview_h") _preview_h = (float)atof(v.c_str());
         else if (k == "show_settings") _show_settings = v != "0";
         else if (k == "native_dialogs") _dialog.use_native(v != "0");
+        else if (k == "theme") appearance().theme = v == "graphite" ? Appearance::Theme::Graphite
+                                                    : v == "pearl"  ? Appearance::Theme::Pearl
+                                                                    : Appearance::Theme::Abyss;
+        else if (k == "accent") appearance().accent = std::clamp(atoi(v.c_str()), 0, kAccentCount - 1);
+        else if (k == "progress_fill") appearance().fill = std::clamp(atoi(v.c_str()), 0, kFillCount - 1);
+        else if (k == "density") appearance().compact = v != "comfortable";
+        else if (k == "text_size") appearance().text = std::clamp((float)atof(v.c_str()), 0.8f, 1.3f);
+        else if (k == "corners") appearance().corners = std::clamp((float)atof(v.c_str()), 0.0f, 1.0f);
         // Absent -- an upgrade from a build that did not write it -- leaves the
         // default, which is ON: the files are what makes a run resumable.
         else if (k == "keep_intermediate") _sfm_job.keep_intermediate = v != "0";
@@ -297,6 +305,7 @@ void GuiApp::load_settings() {
     _ds_panel_w = std::clamp(_ds_panel_w, 320.0f, 1200.0f);
     _mesh_panel_w = std::max(320.0f, _mesh_panel_w);
     _edit_panel_w = std::clamp(_edit_panel_w, 220.0f, 900.0f);
+    apply_appearance();
 
     // The settings file is the third step of the chain and loses to both
     // --lang and SS_LANG, so the whole chain is re-run rather than the stored
@@ -335,6 +344,15 @@ void GuiApp::save_settings() {
     std::fprintf(f, "preview_h=%.1f\n", _preview_h);
     std::fprintf(f, "show_settings=%d\n", _show_settings ? 1 : 0);
     std::fprintf(f, "native_dialogs=%d\n", _dialog.native_enabled() ? 1 : 0);
+    const Appearance::Theme theme = appearance().theme;
+    std::fprintf(f, "theme=%s\n", theme == Appearance::Theme::Graphite ? "graphite"
+                                  : theme == Appearance::Theme::Pearl  ? "pearl"
+                                                                       : "abyss");
+    std::fprintf(f, "accent=%d\n", appearance().accent);
+    std::fprintf(f, "progress_fill=%d\n", appearance().fill);
+    std::fprintf(f, "density=%s\n", appearance().compact ? "compact" : "comfortable");
+    std::fprintf(f, "text_size=%.2f\n", appearance().text);
+    std::fprintf(f, "corners=%.2f\n", appearance().corners);
     std::fprintf(f, "keep_intermediate=%d\n", _sfm_job.keep_intermediate ? 1 : 0);
     std::fprintf(f, "save_full_checkpoint=%d\n", _keep_full_ckpt ? 1 : 0);
     for (const auto& [key, dir] : _dialog_dirs)
@@ -551,6 +569,16 @@ void GuiApp::frame() {
         if ((ph == TrainRunner::Phase::Done || ph == TrainRunner::Phase::TrainError) &&
             s && !s->stop_requested.load()) {
             std::error_code ec;
+            if (!toasts_quiet()) {
+                auto open = [this] { request_screen(Screen::Train); };
+                if (ph == TrainRunner::Phase::Done)
+                    _toasts.push(Toasts::Kind::Done, msg::training_complete.get(),
+                                 fs::absolute(s->out_dir, ec).u8string(), open,
+                                 fs::absolute(s->out_dir, ec).u8string());
+                else
+                    _toasts.push(Toasts::Kind::Error,
+                                 i18n::format(msg::training_failed_note, {_runner.error()}), {}, open);
+            }
             run_finish_command(
                 s->cfg.finish_command,
                 ph == TrainRunner::Phase::Done
@@ -559,6 +587,8 @@ void GuiApp::frame() {
                     : i18n::format(tmsg::finish_cmd_failed, {_runner.error()}));
         }
     }
+
+    poll_toasts();
 
     // The queue survives a restart, so it is written back once the widget
     // being edited is idle -- the same deferral the dataset options use.
@@ -617,11 +647,29 @@ void GuiApp::frame() {
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
         ImGuiWindowFlags_MenuBar;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, kFrameBg);
     ImGui::Begin("##host", nullptr, flags);
-    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
 
     draw_menu_bar();
     handle_back_input();
+    handle_shortcuts();
+    // The rail, then the screen beside it; the status bar under both.
+    const float body_h = ImGui::GetContentRegionAvail().y - status_bar_height();
+    draw_rail(body_h);
+    ImGui::SameLine(0.0f, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, kPanelBg);
+    ImGui::BeginChild("##main", ImVec2(0.0f, body_h), ImGuiChildFlags_AlwaysUseWindowPadding,
+                      ImGuiWindowFlags_NoScrollbar);
+    ImGui::PopStyleColor();
+    if (_shown_screen != _screen) {
+        _shown_screen = _screen;
+        _screen_fade = 0.3f;
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ui::Approach(_screen_fade, 1.0f, 16.0f, 0.01f));
     switch (_screen) {
         case Screen::Home:   draw_home();   break;
         case Screen::NewDataset: draw_new_dataset(); break;
@@ -630,6 +678,7 @@ void GuiApp::frame() {
         case Screen::Batch:  draw_batch();  break;
         case Screen::Mesh:   draw_mesh();   break;
     }
+    ImGui::PopStyleVar();
     // The tool windows a dataset link opens, over whichever screen opened them.
     if (_roi_editor.is_open()) _roi_editor.draw();
     if (_partition_panel.is_open()) _partition_panel.draw();
@@ -677,7 +726,19 @@ void GuiApp::frame() {
     draw_quit_modal();
     draw_resume_error();
     draw_data_error_modal();
+    draw_shortcuts_help();
+    draw_settings_window();
+    if (_palette.active()) _palette.draw(palette_entries());
+    ImGui::EndChild();
 
+    {
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        _toasts.draw(ImVec2(vp->Pos.x + vp->Size.x - px(kSpaceL),
+                            vp->Pos.y + vp->Size.y - status_bar_height() - px(kSpaceL)));
+    }
+
+    ImGui::SetCursorPos(ImVec2(0.0f, ImGui::GetWindowHeight() - status_bar_height()));
+    draw_status_bar();
     ImGui::End();
 }
 
@@ -712,7 +773,7 @@ void GuiApp::draw_data_error_modal() {
         ImGui::CloseCurrentPopup();
     };
     const float bw = px(190.0f);
-    if (ui::Button(msg::data_error_retry, ImVec2(bw, 0))) answer(true);
+    if (ui::ToneButton(msg::data_error_retry, ui::Tone::Primary, ImVec2(bw, 0))) answer(true);
     ui::help_on_hover(msg::data_error_retry_help);
     ImGui::SameLine();
     if (ui::Button(msg::stop_and_save, ImVec2(bw, 0))) answer(false);
@@ -884,10 +945,10 @@ void GuiApp::draw_confirm_modal() {
             ImGui::CloseCurrentPopup();
         };
         const float bw = px(190.0f);
-        if (ui::Button(msg::stop_and_save, ImVec2(bw, 0))) stop(true);
+        if (ui::ToneButton(msg::stop_and_save, ui::Tone::Primary, ImVec2(bw, 0))) stop(true);
         ui::help_on_hover(msg::stop_and_save_help);
         ImGui::SameLine();
-        if (ui::Button(msg::stop_without_saving, ImVec2(bw, 0))) stop(false);
+        if (ui::ToneButton(msg::stop_without_saving, ui::Tone::Danger, ImVec2(bw, 0))) stop(false);
         ui::help_on_hover(msg::stop_without_saving_help);
         ImGui::SameLine();
         if (ui::Button(msg::keep_training, ImVec2(bw, 0))) {
