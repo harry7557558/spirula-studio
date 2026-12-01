@@ -165,6 +165,11 @@ inline std::string format_duration(double seconds) {
 }
 
 struct ValidationMetrics;
+struct ViewScoring;
+struct ViewScores;
+// Renders one pass of `source` under the engine lock: the views rendered, and
+// how many passes the source takes.
+using ViewForward = std::function<int(int64_t source, int pass, int* passes)>;
 
 struct TrainerProgress {
     int step = 0;              // 0-based step that just finished
@@ -179,6 +184,7 @@ struct TrainerProgress {
     float val_ssim = 0.0f;
     float best_val_psnr = 0.0f;
     int   best_val_step = 0;
+    bool  val_has_best = false;   // false in a coarse stage: best_val_* are this check's
     int   val_stale_checks = 0;
     bool  early_stopped = false;
 };
@@ -405,12 +411,8 @@ private:
     bool _diverged_loss_reported = false;
 
     std::future<void> write_checkpoint(int step, bool full, bool periodic);
-    std::future<void> write_checkpoint_to(const std::filesystem::path& dir,
-                                          const std::string& basename,
-                                          int step, bool full, bool async_ok);
-    int restore_checkpoint_from(const std::filesystem::path& src_ckpt,
-                                const std::filesystem::path& adapt_tmp,
-                                bool quiet, bool lock_engine);
+    void render_and_score(int64_t sources, const ViewForward& forward,
+                          const ViewScoring& how, ViewScores& out);
     ValidationMetrics evaluate_validation(int completed_step);
     void prune_checkpoints();
 

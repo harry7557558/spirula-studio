@@ -1705,13 +1705,35 @@ SS_MSG(early_stop_patience_help,
     RU("Число проверок подряд без роста PSNR до остановки. 0 сохраняет журнал проверок без ранней остановки."),
     TR("PSNR artışı olmadan erken durdurma öncesi beklenecek kontrol sayısı. 0 yalnızca ölçer, eğitimi durdurmaz."));
 
+SS_MSG(early_stop_metric,
+    EN("Early stop metric"), JA("早期終了の指標"), ZH_HANS("早停指标"),
+    ZH_HANT("早停指標"), KO("조기 종료 지표"),
+    DE("Metrik für Frühstopp"), FR("Métrique d'arrêt anticipé"),
+    ES("Métrica de parada temprana"), PT("Métrica de parada antecipada"),
+    IT("Metrica di arresto anticipato"), NL("Maatstaf voor vroeg stoppen"),
+    RU("Метрика ранней остановки"), TR("Erken durdurma ölçütü"));
+SS_MSG(early_stop_metric_help,
+    EN("Which validation scores must stall for a check to count as no gain.\n- psnr or ssim — that score alone.\n- both — only when both stall. Trains longer.\n- either — when either stalls. Stops sooner."),
+    JA("検証のどのスコアが伸びないと「改善なし」と数えるかです。\n- psnr / ssim — そのスコアだけで判定します。\n- both — 両方が伸びないときだけ。長く学習します。\n- either — どちらかが伸びないとき。早く止まります。"),
+    ZH_HANS("哪些验证分数停滞时，本次检查才算未提升。\n- psnr 或 ssim — 只看该分数。\n- both — 两者都停滞才算，训练更久。\n- either — 任一停滞即算，停得更早。"),
+    ZH_HANT("哪些驗證分數停滯時，本次檢查才算未提升。\n- psnr 或 ssim — 只看該分數。\n- both — 兩者都停滯才算，訓練更久。\n- either — 任一停滯即算，停得更早。"),
+    KO("어떤 검증 점수가 정체되어야 무향상으로 셀지 정합니다.\n- psnr 또는 ssim — 그 점수만 봅니다.\n- both — 둘 다 정체될 때만. 더 오래 학습합니다.\n- either — 하나라도 정체되면. 더 일찍 멈춥니다."),
+    DE("Welche Validierungswerte stagnieren müssen, damit eine Prüfung als ohne Gewinn zählt.\n- psnr oder ssim — nur dieser Wert.\n- both — nur wenn beide stagnieren. Trainiert länger.\n- either — wenn einer stagniert. Stoppt früher."),
+    FR("Quels scores de validation doivent stagner pour qu'un contrôle compte sans gain.\n- psnr ou ssim — ce score seul.\n- both — seulement si les deux stagnent. Entraîne plus longtemps.\n- either — si l'un stagne. S'arrête plus tôt."),
+    ES("Qué puntuaciones de validación deben estancarse para que una prueba cuente sin mejora.\n- psnr o ssim — solo esa puntuación.\n- both — solo si ambas se estancan. Entrena más.\n- either — si alguna se estanca. Para antes."),
+    PT("Quais pontuações de validação devem estagnar para uma checagem contar sem ganho.\n- psnr ou ssim — só essa pontuação.\n- both — só quando ambas estagnam. Treina mais.\n- either — quando qualquer uma estagna. Para mais cedo."),
+    IT("Quali punteggi di validazione devono fermarsi perché un controllo conti senza guadagno.\n- psnr o ssim — solo quel punteggio.\n- both — solo se entrambi si fermano. Addestra più a lungo.\n- either — se uno dei due si ferma. Si arresta prima."),
+    NL("Welke validatiescores moeten stilstaan voordat een controle als geen winst telt.\n- psnr of ssim — alleen die score.\n- both — alleen als beide stilstaan. Traint langer.\n- either — als een van beide stilstaat. Stopt eerder."),
+    RU("Какие оценки проверки должны застыть, чтобы проверка считалась без роста.\n- psnr или ssim — только эта оценка.\n- both — только когда застыли обе. Обучение дольше.\n- either — когда застыла любая. Остановка раньше."),
+    TR("Bir kontrolün artışsız sayılması için hangi doğrulama skorlarının durması gerektiği.\n- psnr veya ssim — yalnızca o skor.\n- both — yalnızca ikisi de durunca. Daha uzun eğitir.\n- either — biri durunca. Daha erken durur."));
+
 SS_MSG(early_stop_min_delta,
-    EN("Early stop min gain"), JA("改善とみなす最小 PSNR 差"), ZH_HANS("早停最小增益"),
-    ZH_HANT("早停最小增益"), KO("조기 종료 최소 향상폭"),
-    DE("Mindestgewinn für Frühstopp"), FR("Gain minimal d'arrêt anticipé"),
-    ES("Mejora mínima de parada"), PT("Ganho mínimo de parada"),
-    IT("Incremento minimo stop"), NL("Minimale winst vroeg stoppen"),
-    RU("Мин. прирост для остановки"), TR("Erken durdurma min artış"));
+    EN("Early stop min PSNR gain"), JA("改善とみなす最小 PSNR 差"), ZH_HANS("早停最小 PSNR 增益"),
+    ZH_HANT("早停最小 PSNR 增益"), KO("조기 종료 최소 PSNR 향상폭"),
+    DE("Mindest-PSNR-Gewinn für Frühstopp"), FR("Gain PSNR minimal d'arrêt anticipé"),
+    ES("Mejora mínima de PSNR"), PT("Ganho mínimo de PSNR"),
+    IT("Incremento minimo PSNR"), NL("Minimale PSNR-winst"),
+    RU("Мин. прирост PSNR"), TR("Erken durdurma min PSNR artışı"));
 SS_MSG(early_stop_min_delta_help,
     EN("Minimum validation PSNR increase in dB needed to reset patience and update the best checkpoint."),
     JA("改善とみなして猶予回数をリセットし、最良チェックポイントを更新するのに必要な最小の PSNR 上昇幅（dB）です。"),
@@ -1727,6 +1749,28 @@ SS_MSG(early_stop_min_delta_help,
     RU("Минимальный рост PSNR на проверке (в дБ) для сброса счётчика терпения и обновления лучшей модели."),
     TR("Sabır sayacını sıfırlamak ve en iyi denetim noktasını güncellemek için gereken minimum dB cinsinden PSNR artışı."));
 
+SS_MSG(early_stop_min_delta_ssim,
+    EN("Early stop min SSIM gain"), JA("改善とみなす最小 SSIM 差"), ZH_HANS("早停最小 SSIM 增益"),
+    ZH_HANT("早停最小 SSIM 增益"), KO("조기 종료 최소 SSIM 향상폭"),
+    DE("Mindest-SSIM-Gewinn für Frühstopp"), FR("Gain SSIM minimal d'arrêt anticipé"),
+    ES("Mejora mínima de SSIM"), PT("Ganho mínimo de SSIM"),
+    IT("Incremento minimo SSIM"), NL("Minimale SSIM-winst"),
+    RU("Мин. прирост SSIM"), TR("Erken durdurma min SSIM artışı"));
+SS_MSG(early_stop_min_delta_ssim_help,
+    EN("Minimum rise in validation SSIM (0 to 1 scale) that counts as a gain when the early stop metric uses SSIM."),
+    JA("早期終了の指標に SSIM を使うとき、改善とみなす検証 SSIM の最小上昇幅（0〜1 の尺度）です。"),
+    ZH_HANS("早停指标用到 SSIM 时，算作提升所需的最小验证 SSIM 增量（0 到 1 的尺度）。"),
+    ZH_HANT("早停指標用到 SSIM 時，算作提升所需的最小驗證 SSIM 增量（0 到 1 的尺度）。"),
+    KO("조기 종료 지표가 SSIM을 쓸 때 향상으로 보는 검증 SSIM의 최소 상승폭(0~1 척도)입니다."),
+    DE("Minimaler Anstieg des Validierungs-SSIM (Skala 0 bis 1), der als Gewinn zählt, wenn die Frühstopp-Metrik SSIM nutzt."),
+    FR("Hausse minimale du SSIM de validation (échelle 0 à 1) comptée comme gain quand la métrique d'arrêt utilise le SSIM."),
+    ES("Subida mínima del SSIM de validación (escala de 0 a 1) que cuenta como mejora si la métrica de parada usa SSIM."),
+    PT("Aumento mínimo do SSIM de validação (escala de 0 a 1) que conta como ganho quando a métrica de parada usa SSIM."),
+    IT("Aumento minimo dello SSIM di validazione (scala da 0 a 1) che conta come guadagno se la metrica di arresto usa SSIM."),
+    NL("Minimale stijging van validatie-SSIM (schaal 0 tot 1) die als winst telt als de stopmaatstaf SSIM gebruikt."),
+    RU("Минимальный рост SSIM на проверке (шкала от 0 до 1), который считается приростом, если метрика остановки использует SSIM."),
+    TR("Erken durdurma ölçütü SSIM kullandığında artış sayılan en küçük doğrulama SSIM yükselişi (0-1 ölçeği)."));
+
 SS_MSG(early_stop_restore_best,
     EN("Restore best validation model"), JA("最良の検証モデルを復元"),
     ZH_HANS("恢复最佳验证模型"), ZH_HANT("還原最佳驗證模型"),
@@ -1736,19 +1780,19 @@ SS_MSG(early_stop_restore_best,
     NL("Beste validatiemodel herstellen"), RU("Восстановить лучшую модель"),
     TR("En iyi doğrulama modelini yükle"));
 SS_MSG(early_stop_restore_best_help,
-    EN("Snapshot the best validation checkpoint and restore it before saving at run end. Ignored when saving is off."),
-    JA("最良の検証チェックポイントを保存しておき、終了時に復元してから書き出します。保存無効時は無視されます。"),
-    ZH_HANS("在验证刷新最佳值时保留快照，并在早停或结束时先恢复再保存最终模型。禁用保存时忽略。"),
-    ZH_HANT("在驗證刷新最佳值時保留快照，並在早停或結束時先還原再儲存最終模型。停用儲存時忽略。"),
-    KO("최고 검증 체크포인트를 임시 보관했다가 종료 시 복원한 뒤 최종 저장합니다. 저장이 꺼져 있으면 무시됩니다."),
-    DE("Bestes Validierungsmodell sichern und beim Stopp vor dem Speichern laden. Ohne Checkpoints ignoriert."),
-    FR("Conserve le meilleur point de validation et le restaure avant la sauvegarde finale. Ignoré si l'enregistrement est coupé."),
-    ES("Guarda el mejor punto de validación y lo restaura antes del guardado final. Se ignora si el guardado está apagado."),
-    PT("Salva o melhor estado de validação e o restaura antes de gravar o resultado final. Ignorado se os salvamentos estiverem desligados."),
-    IT("Salva lo stato con la validazione migliore e lo ripristina prima del salvataggio finale. Ignorato a salvataggio spento."),
-    NL("Maakt een momentopname van het beste validatiemodel en herstelt die voor de laatste opslag. Genegeerd zonder opslag."),
-    RU("Сохраняет снимок лучшей по проверке модели и восстанавливает его перед финальной записью. Без сохранения игнорируется."),
-    TR("En iyi doğrulama denetim noktasını saklar ve bitişte kaydetmeden önce geri yükler. Kayıt kapalıysa yok sayılır."));
+    EN("Keep a copy of the best validation model and restore it at the end, unless the final model scores at least as well."),
+    JA("検証で最良のモデルの写しを保持し、最後に戻します。最終モデルが同等以上なら最終モデルを残します。"),
+    ZH_HANS("保留验证最佳模型的副本，结束时恢复；若最终模型不差于它，则保留最终模型。"),
+    ZH_HANT("保留驗證最佳模型的副本，結束時還原；若最終模型不差於它，則保留最終模型。"),
+    KO("검증 최고 모델의 사본을 두었다가 끝에 복원합니다. 최종 모델이 그만큼 좋으면 최종 모델을 남깁니다."),
+    DE("Behält eine Kopie des besten Validierungsmodells und stellt sie am Ende wieder her, außer das Endmodell schneidet mindestens gleich gut ab."),
+    FR("Garde une copie du meilleur modèle de validation et la restaure à la fin, sauf si le modèle final fait au moins aussi bien."),
+    ES("Guarda una copia del mejor modelo de validación y la restaura al final, salvo que el modelo final puntúe igual o mejor."),
+    PT("Guarda uma cópia do melhor modelo de validação e a restaura no fim, a menos que o modelo final pontue igual ou melhor."),
+    IT("Conserva una copia del miglior modello di validazione e la ripristina alla fine, salvo che il modello finale sia almeno pari."),
+    NL("Bewaart een kopie van het beste validatiemodel en zet die aan het eind terug, tenzij het eindmodel minstens even goed scoort."),
+    RU("Хранит копию лучшей по проверке модели и восстанавливает её в конце, если итоговая модель оценивается хуже."),
+    TR("En iyi doğrulama modelinin bir kopyasını tutar ve sonda geri yükler; son model en az onun kadar iyiyse son model kalır."));
 
 SS_MSG(warp_to_pinhole,
     EN("Split fisheye into perspective views"),
@@ -9384,6 +9428,17 @@ SS_MSG(choice_always,
     RU("всегда"),
     TR("her zaman"));
 
+SS_MSG(choice_both_stall,
+    EN("both stall"), JA("両方が停滞"), ZH_HANS("两者都停滞"), ZH_HANT("兩者都停滯"),
+    KO("둘 다 정체"), DE("beide stagnieren"), FR("les deux stagnent"),
+    ES("ambas se estancan"), PT("ambas estagnam"), IT("entrambi fermi"),
+    NL("beide staan stil"), RU("обе застыли"), TR("ikisi de durur"));
+SS_MSG(choice_either_stalls,
+    EN("either stalls"), JA("どちらかが停滞"), ZH_HANS("任一停滞"), ZH_HANT("任一停滯"),
+    KO("하나라도 정체"), DE("einer stagniert"), FR("l'un stagne"),
+    ES("alguna se estanca"), PT("qualquer uma estagna"), IT("uno dei due fermo"),
+    NL("een van beide staat stil"), RU("любая застыла"), TR("biri durur"));
+
 SS_MSG(choice_isotropic_gaussian,
     EN("isotropic Gaussian"),
     JA("等方ガウス分布"),
@@ -9555,6 +9610,9 @@ inline constexpr ChoiceText kChoiceText[] = {
 
     {"random_init_spread", "median", &choice_median},
     {"random_init_spread", "mean",   &choice_mean},
+
+    {"early_stop_metric", "both",   &choice_both_stall},
+    {"early_stop_metric", "either", &choice_either_stalls},
 };
 inline constexpr size_t kNumChoiceText =
     sizeof(kChoiceText) / sizeof(kChoiceText[0]);

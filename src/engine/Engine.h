@@ -30,6 +30,7 @@
 #include "engine/StepTiming.h"
 
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -818,3 +819,21 @@ CheckpointSubmission engine_try_save_checkpoint_async(
 
 // Requires seeded world buffers and initialized appearance channels; returns the saved step.
 int engine_load_checkpoint(std::string input_dir, bool restore_projective_depth = true);
+
+// The model a non-full checkpoint holds (the PLY's splats and the appearance
+// state), copied off the device without the optimizer, to put back later.
+struct EngineModelSnapshot {
+    int step = -1;               // -1: nothing captured
+    int64_t splats = 0;
+    std::vector<size_t> ranges;  // bytes per copied buffer, to check the layout on restore
+    std::unique_ptr<char[]> host;
+    size_t host_bytes = 0;       // capacity of `host`, reused across captures
+    std::string file;            // when spilled: the copy is here instead
+};
+
+// Under engine_mutex. In host memory when its headroom allows (as the async
+// checkpoint snapshot judges it), else streamed to `spill_path`.
+void engine_capture_model(EngineModelSnapshot& snap, int step, const std::string& spill_path,
+                          double projected_device_peak);
+// Under engine_mutex. Throws when the buffers no longer match what was captured.
+void engine_restore_model(const EngineModelSnapshot& snap);

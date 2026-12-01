@@ -94,6 +94,11 @@ The checkpoint saves still to come, at the seconds per million splats the
 saves so far took; a save is excluded from its step's wall time for that
 reason.
 
+The validation checks still to come (`validation_every`, and one after the
+last step), each at `a + b * msplats` seconds fitted by least squares to the
+checks so far: rendering the held-out views follows the splats, scoring them
+does not. A check is also left out of its step's wall time.
+
 On a 6,000-step bicycle replay (3M cap, SH3, loaded at half size, progressive
 switches at steps 1,014 and 2,535), mean absolute ETA error over the five
 1,000-step checkpoints fell from 9.4% to 6.8% of whole-run time. At step 2,000

@@ -239,7 +239,8 @@ static void step_config_loss_map_gating() {
 static void validation_and_early_stop_options() {
     TrainConfig cfg;
     check(cfg.validation_fraction == 0.0f && cfg.validation_every == 500 &&
-              cfg.early_stop_patience == 5 && cfg.early_stop_min_delta == 0.01f &&
+              cfg.early_stop_patience == 5 && cfg.early_stop_metric == "psnr" &&
+              cfg.early_stop_min_delta == 0.01f && cfg.early_stop_min_delta_ssim == 0.0003f &&
               cfg.early_stop_restore_best,
           "validation and early stopping defaults match expected values");
 
@@ -247,11 +248,14 @@ static void validation_and_early_stop_options() {
         "validation_fraction": 0.125,
         "validation_every": 250,
         "early_stop_patience": 3,
+        "early_stop_metric": "either",
         "early_stop_min_delta": 0.05,
+        "early_stop_min_delta_ssim": 0.001,
         "early_stop_restore_best": false
     })"), cfg);
     check(spirula::train_config_error(cfg).empty(), "valid validation config accepted");
     check(cfg.validation_every == 250 && cfg.early_stop_patience == 3 &&
+              cfg.early_stop_metric == "either" && cfg.early_stop_min_delta_ssim == 0.001f &&
               !cfg.early_stop_restore_best,
           "validation settings survive JSON load");
 
@@ -281,6 +285,16 @@ static void validation_and_early_stop_options() {
     cfg.early_stop_min_delta = -0.01f;
     check(spirula::train_config_error(cfg).find("--early-stop-min-delta") != std::string::npos,
           "negative early_stop_min_delta rejected");
+    cfg.early_stop_min_delta = 0.01f;
+
+    cfg.early_stop_min_delta_ssim = -0.001f;
+    check(spirula::train_config_error(cfg).find("--early-stop-min-delta-ssim") != std::string::npos,
+          "negative early_stop_min_delta_ssim rejected");
+    cfg.early_stop_min_delta_ssim = 0.0003f;
+
+    cfg.early_stop_metric = "lpips";
+    check(spirula::train_config_error(cfg).find("--early-stop-metric") != std::string::npos,
+          "unknown early_stop_metric rejected");
 }
 
 int main() {

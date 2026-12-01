@@ -1,11 +1,13 @@
-// early_stopping_test.cpp -- CPU unit tests for ValidationTracker and mask alignment.
+// early_stopping_test.cpp -- CPU unit tests for ValidationTracker.
 
 #include "app/EarlyStopping.h"
 
 #include <cmath>
 #include <cstdio>
 #include <limits>
-#include <vector>
+
+using spirula::EarlyStopMetric;
+using spirula::ValidationTracker;
 
 static int failures = 0;
 
@@ -16,7 +18,7 @@ static void check(bool ok, const char* what) {
 }
 
 static void test_monitor_only_never_stops() {
-    spirula::ValidationTracker t(/*patience=*/0, /*min_delta=*/0.05f);
+    ValidationTracker t(/*patience=*/0, /*psnr_delta=*/0.05f);
     check(!t.observe(500, 24.0f, 0.80f).should_stop, "first check never stops");
     check(t.has_best && t.best_step == 500 && t.best_psnr == 24.0f, "records best");
     for (int step = 1000; step <= 4000; step += 500) {
@@ -27,7 +29,7 @@ static void test_monitor_only_never_stops() {
 }
 
 static void test_patience_and_min_delta() {
-    spirula::ValidationTracker t(/*patience=*/3, /*min_delta=*/0.05f);
+    ValidationTracker t(/*patience=*/3, /*psnr_delta=*/0.05f);
     auto u = t.observe(500, 25.00f, 0.82f);
     check(u.tracked && u.improved && !u.should_stop, "initial check sets best");
 
@@ -35,7 +37,6 @@ static void test_patience_and_min_delta() {
     u = t.observe(1000, 25.04f, 0.83f);
     check(!u.improved && !u.should_stop && t.stale_checks == 1, "sub-delta gain stale 1");
 
-    // Gains >= min_delta reset patience and advance best_step.
     u = t.observe(1500, 25.06f, 0.84f);
     check(u.improved && !u.should_stop && t.stale_checks == 0 && t.best_step == 1500,
           "delta >= min_delta resets patience");
@@ -50,7 +51,7 @@ static void test_patience_and_min_delta() {
 }
 
 static void test_progressive_resolution_coarse_reset() {
-    spirula::ValidationTracker t(/*patience=*/2, /*min_delta=*/0.01f);
+    ValidationTracker t(/*patience=*/2, /*psnr_delta=*/0.01f);
     for (int step = 500; step <= 2500; step += 500) {
         const auto u = t.observe(step, 20.0f, 0.70f, /*divisor=*/4);
         check(!u.tracked && !u.improved && !u.should_stop,
@@ -67,7 +68,7 @@ static void test_progressive_resolution_coarse_reset() {
 static void test_non_finite_values() {
     const float inf = std::numeric_limits<float>::infinity();
     const float nan = std::numeric_limits<float>::quiet_NaN();
-    spirula::ValidationTracker t(/*patience=*/2, /*min_delta=*/0.01f);
+    ValidationTracker t(/*patience=*/2, /*psnr_delta=*/0.01f);
 
     auto u = t.observe(500, inf, 1.0f);
     check(u.improved && std::isinf(t.best_psnr), "first +inf becomes best");
@@ -77,32 +78,45 @@ static void test_non_finite_values() {
     u = t.observe(1500, nan, 0.5f);
     check(!u.improved && u.should_stop && std::isinf(t.best_psnr),
           "NaN counts as stale without corrupting best_psnr");
+    check(!t.holds_up(nan, 1.0f), "a NaN final score is restored over");
 }
 
-static void test_mask_preparation() {
-    std::vector<uint8_t> resized;
-    bool all_masked = false;
+// psnr gains alone, ssim gains alone, then neither, under each rule.
+static void test_metric_rules() {
+    struct Case { EarlyStopMetric m; bool p_only, s_only; } cases[] = {
+        {EarlyStopMetric::Psnr,   true,  false},
+        {EarlyStopMetric::Ssim,   false, true},
+        {EarlyStopMetric::Both,   true,  true},
+        {EarlyStopMetric::Either, false, false},
+    };
+    for (const Case& c : cases) {
+        ValidationTracker t(/*patience=*/5, 0.01f, 0.001f, c.m);
+        check(t.observe(500, 25.0f, 0.80f).improved, "first check sets best");
+        check(t.observe(1000, 25.5f, 0.80f).improved == c.p_only, "a PSNR-only gain");
+        const float p = t.best_psnr;
+        check(t.observe(1500, p, t.best_ssim + 0.01f).improved == c.s_only, "an SSIM-only gain");
+        check(t.observe(2000, t.best_psnr + 1.0f, t.best_ssim + 0.01f).improved,
+              "both gaining always counts");
+    }
+    ValidationTracker t(/*patience=*/5, 0.0f, 0.001f, EarlyStopMetric::Ssim);
+    t.observe(500, 25.0f, 0.800f);
+    check(!t.observe(1000, 30.0f, 0.8005f).improved, "SSIM below its own delta stalls");
+}
 
-    const uint8_t zero1x1 = 0;
-    check(spirula::prepare_validation_mask(&zero1x1, 1, 1, 8, 8, resized, &all_masked) == nullptr &&
-              all_masked,
-          "1x1 zero mask skips view");
+static void test_final_model_kept_or_restored() {
+    ValidationTracker t(/*patience=*/2, /*psnr_delta=*/0.3f);
+    t.observe(1000, 22.59f, 0.528f);
+    t.observe(1200, 22.75f, 0.555f);   // a gain under min_delta: best stays at 1000
+    check(t.best_step == 1000 && t.holds_up(22.72f, 0.57f),
+          "a final model above the best is kept even when best did not move");
+    check(!t.holds_up(22.40f, 0.57f), "a final model below the best is restored over");
 
-    const uint8_t one1x1 = 1;
-    check(spirula::prepare_validation_mask(&one1x1, 1, 1, 8, 8, resized, &all_masked) == nullptr &&
-              !all_masked,
-          "1x1 non-zero mask treats all pixels valid");
-
-    const uint8_t grid[4] = {0, 1, 2, 0};
-    const uint8_t* out = spirula::prepare_validation_mask(grid, 2, 2, 4, 4, resized, &all_masked);
-    check(out == resized.data() && !all_masked && resized.size() == 16,
-          "mismatched mask resizes cleanly");
-    check(resized[0] == 0 && resized[3] == 1 && resized[12] == 2 && resized[15] == 0,
-          "nearest-neighbor mask corners preserved");
-
-    const uint8_t zeros[4] = {0, 0, 0, 0};
-    spirula::prepare_validation_mask(zeros, 2, 2, 4, 4, resized, &all_masked);
-    check(all_masked, "all-zero resized mask marks view masked out");
+    ValidationTracker e(/*patience=*/2, 0.0f, 0.0f, EarlyStopMetric::Either);
+    e.observe(1000, 23.0f, 0.60f);
+    check(!e.holds_up(23.5f, 0.59f), "either: one worse score restores the best");
+    ValidationTracker b(/*patience=*/2, 0.0f, 0.0f, EarlyStopMetric::Both);
+    b.observe(1000, 23.0f, 0.60f);
+    check(b.holds_up(23.5f, 0.59f), "both: one score holding keeps the final model");
 }
 
 int main() {
@@ -110,7 +124,8 @@ int main() {
     test_patience_and_min_delta();
     test_progressive_resolution_coarse_reset();
     test_non_finite_values();
-    test_mask_preparation();
+    test_metric_rules();
+    test_final_model_kept_or_restored();
     if (failures) return 1;
     std::puts("early_stopping_test: OK");
     return 0;

@@ -7,6 +7,7 @@
 
 #include "app/TrainForecast.h"
 
+#include <algorithm>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
@@ -18,16 +19,17 @@ namespace spirula {
 
 inline void forecast_trace_setup(std::FILE* f, const ForecastSetup& s) {
     const DensifyConfig& d = s.schedule.densify();
+    // The field after growth_factor is unused; the next is the step parts per GPU row.
     std::fprintf(f, "setup %d %" PRId64 " %d %d %d %d %d %d %d %d %d %.9g %" PRIu64 " %d",
                  s.schedule.total_steps(), s.schedule.cap(), s.start_step, s.steps_per_save,
                  s.distinct_batches, s.sh_degree, s.sh_degree_every, d.refine_every,
                  d.refine_start_iter, d.refine_stop_iter, d.refine_stop_num_iter,
-                 (double)d.growth_factor, (uint64_t)0, 0);  // two fields no longer used
+                 (double)d.growth_factor, (uint64_t)0, kStepParts);
     std::fprintf(f, " %zu", d.growth_caps.size());
     for (const auto& [first, n] : d.growth_caps) std::fprintf(f, " %d %" PRId64, first, (int64_t)n);
     std::fprintf(f, " %zu", s.resolution_stages.size());
     for (const auto& [first, div] : s.resolution_stages) std::fprintf(f, " %d %d", first, div);
-    std::fprintf(f, "\nreg %d\n", s.reg_start_step);
+    std::fprintf(f, "\nreg %d %d\n", s.reg_start_step, s.validation_every);
 }
 
 inline void forecast_trace_sample(std::FILE* f, const MemorySample& m) {
@@ -63,11 +65,13 @@ inline void forecast_trace_step(std::FILE* f, const ForecastTraceStep& t) {
     if (s.timed)
         for (const auto& row : s.gpu.s)
             for (double v : row) std::fprintf(f, " %.6g", v);
-    std::fprintf(f, " %" PRId64 " %d\n", t.reg_splats, s.resolution_divisor);
+    std::fprintf(f, " %" PRId64 " %d %.9g\n", t.reg_splats, s.resolution_divisor, s.val_s);
 }
 
 struct ForecastTrace {
     ForecastSetup setup;
+    // Step parts per GPU row; traces from before Validation existed say 0.
+    int step_parts = (int)StepPart::Validation;
     std::vector<MemorySample> samples;
     std::vector<ForecastTraceStep> steps;
 };
@@ -114,7 +118,8 @@ inline bool forecast_trace_read(const std::string& path, ForecastTrace& out) {
             d.refine_stop_num_iter = (int)std::strtol(l.at, const_cast<char**>(&l.at), 10);
             d.growth_factor = (float)l.real();
             l.next();
-            l.next();
+            if (const int parts = (int)l.next(); parts > 0)
+                out.step_parts = std::min(parts, kStepParts);
             for (size_t n = (size_t)l.next(); n > 0; --n) {
                 const int first = (int)l.next();
                 d.growth_caps.push_back({first, (int64_t)l.next()});
@@ -153,7 +158,9 @@ inline bool forecast_trace_read(const std::string& path, ForecastTrace& out) {
             m.resolution_divisor = (int)l.next();
             out.samples.push_back(m);
         } else if (!std::strncmp(buf.data(), "reg ", 4)) {
-            out.setup.reg_start_step = std::atoi(buf.data() + 4);
+            char* end = nullptr;
+            out.setup.reg_start_step = (int)std::strtol(buf.data() + 4, &end, 10);
+            out.setup.validation_every = (int)std::strtol(end, nullptr, 10);
         } else if (!std::strncmp(buf.data(), "t ", 2)) {
             ForecastTraceLine l{buf.data() + 2};
             ForecastTraceStep t;
@@ -170,10 +177,11 @@ inline bool forecast_trace_read(const std::string& path, ForecastTrace& out) {
             ss.densify = l.real() != 0.0;
             ss.timed = l.real() != 0.0;
             if (ss.timed)
-                for (auto& row : ss.gpu.s)
-                    for (double& v : row) v = l.real();
+                for (int p = 0; p < out.step_parts; ++p)
+                    for (double& v : ss.gpu.s[p]) v = l.real();
             t.reg_splats = (int64_t)l.real();
             ss.resolution_divisor = (int)l.next();
+            ss.val_s = l.real();
             if (t.reg_splats <= 0) t.reg_splats = t.splats;
             out.steps.push_back(t);
         }

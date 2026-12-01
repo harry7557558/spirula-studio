@@ -324,9 +324,9 @@ agree. Only the C++ exists now, so the table said nothing the code does not.
 
 1. ~~Validation during training~~ DONE — periodic `fetch_one` validation
    (`validation_every`), PSNR/SSIM tracking, patience-based early stopping
-   (`early_stop_patience`, `early_stop_min_delta`), and optional best-checkpoint
-   restoration (`early_stop_restore_best`) via `ValidationTracker` +
-   `engine_val_forward`.
+   (`early_stop_patience`, `early_stop_metric`), and optional best-model
+   restoration from a host copy (`early_stop_restore_best`) via
+   `ValidationTracker`, `engine_val_forward` and `engine_capture_model`.
 2. **Resume** — `engine_load_checkpoint` after skeleton setup; config.json
    round-trip.
 3. ~~ImGui native viewport (Phase 2)~~ DONE 2026-07-12 (the GUI, see

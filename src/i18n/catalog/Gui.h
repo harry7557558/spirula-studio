@@ -2991,6 +2991,21 @@ SS_MSG(timing_part_saving,
     RU("Контрольные точки"),
     TR("Kontrol noktaları"));
 
+SS_MSG(timing_part_validation,
+    EN("Validation"),
+    JA("検証"),
+    ZH_HANS("验证"),
+    ZH_HANT("驗證"),
+    KO("검증"),
+    DE("Validierung"),
+    FR("Validation"),
+    ES("Validación"),
+    PT("Validação"),
+    IT("Validazione"),
+    NL("Validatie"),
+    RU("Проверка"),
+    TR("Doğrulama"));
+
 SS_MSG(timing_unaccounted,
     EN("Unaccounted"),
     JA("未計上"),

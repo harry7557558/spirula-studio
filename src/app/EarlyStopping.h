@@ -1,16 +1,25 @@
 #pragma once
 
-// ValidationTracker -- tracks held-out validation PSNR/SSIM and early-stop state.
-// Stays pure CPU so host unit tests can exercise patience, min-delta, coarse
-// progressive-resolution resets, and non-finite inputs without a GPU device.
+// ValidationTracker -- held-out validation scores and early-stop state. Pure CPU
+// so host tests can exercise patience, the gain rule, coarse progressive
+// resolution stages and non-finite scores without a GPU.
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
 #include <limits>
-#include <vector>
+#include <string>
 
 namespace spirula {
+
+// Which scores must stall for a check to count as no gain.
+enum class EarlyStopMetric { Psnr, Ssim, Both, Either };
+
+inline EarlyStopMetric early_stop_metric_of(const std::string& name) {
+    if (name == "ssim") return EarlyStopMetric::Ssim;
+    if (name == "both") return EarlyStopMetric::Both;
+    if (name == "either") return EarlyStopMetric::Either;
+    return EarlyStopMetric::Psnr;
+}
 
 struct ValidationMetrics {
     int   step = 0;
@@ -21,138 +30,89 @@ struct ValidationMetrics {
 };
 
 struct ValidationUpdate {
-    bool tracked = false;
+    bool tracked = false;      // at full resolution, so compared with the best
     bool improved = false;
     bool should_stop = false;
     bool coarse_reset = false;
 };
 
-// Track best full-resolution validation PSNR and patience-based early stopping.
 class ValidationTracker {
 public:
-    ValidationTracker(int patience = 0, float min_delta = 0.0f) {
-        reset(patience, min_delta);
-    }
-
-    void reset(int patience, float min_delta) {
-        _patience = std::max(0, patience);
-        _min_delta = (std::isfinite(min_delta) && min_delta > 0.0f) ? min_delta : 0.0f;
-        has_best = false;
-        best_step = 0;
-        best_psnr = -std::numeric_limits<float>::infinity();
-        best_ssim = 0.0f;
-        stale_checks = 0;
-        stopped = false;
-        last_divisor = 0;
-        last_psnr = 0.0f;
-        last_ssim = 0.0f;
-        has_last = false;
-    }
+    ValidationTracker(int patience = 0, float psnr_delta = 0.0f, float ssim_delta = 0.0f,
+                      EarlyStopMetric metric = EarlyStopMetric::Psnr)
+        : _patience(std::max(0, patience)), _psnr_delta(clean_delta(psnr_delta)),
+          _ssim_delta(clean_delta(ssim_delta)), _metric(metric) {}
 
     int patience() const { return _patience; }
-    float min_delta() const { return _min_delta; }
 
     ValidationUpdate observe(int step, float psnr, float ssim, int divisor = 1) {
         ValidationUpdate u;
         last_psnr = psnr;
         last_ssim = ssim;
-        has_last = true;
-
-        // Progressive resolution scales training images down early; only compare
-        // and count patience once training reaches full resolution (divisor <= 1).
+        // Progressive resolution trains on smaller images first; patience
+        // counts only once training reaches full resolution.
         if (divisor > 1) {
             stale_checks = 0;
             last_divisor = divisor;
             return u;
         }
-        if (last_divisor > 1) {
-            stale_checks = 0;
-            u.coarse_reset = true;
-        }
+        u.coarse_reset = last_divisor > 1;
+        if (u.coarse_reset) stale_checks = 0;
         last_divisor = divisor;
         u.tracked = true;
 
-        bool improved = false;
-        if (!std::isnan(psnr)) {
-            if (!has_best) {
-                improved = true;
-            } else if (std::isinf(psnr)) {
-                improved = (psnr > 0.0f) && !std::isinf(best_psnr);
-            } else if (!std::isinf(best_psnr)) {
-                improved = _min_delta <= 0.0f
-                    ? (psnr > best_psnr)
-                    : (psnr - best_psnr >= _min_delta);
-            }
-        }
-
-        if (improved) {
+        if (combine(gains(psnr, best_psnr, _psnr_delta), gains(ssim, best_ssim, _ssim_delta))) {
             has_best = true;
             best_step = step;
             best_psnr = psnr;
-            best_ssim = std::isnan(ssim) ? 0.0f : ssim;
+            best_ssim = ssim;
             stale_checks = 0;
             u.improved = true;
             return u;
         }
-
-        if (_patience > 0) {
-            ++stale_checks;
-            if (stale_checks >= _patience) {
-                stopped = true;
-                u.should_stop = true;
-            }
+        ++stale_checks;
+        if (_patience > 0 && stale_checks >= _patience) {
+            stopped = true;
+            u.should_stop = true;
         }
         return u;
+    }
+
+    // Whether scores at least match the best under the same rule, so a final
+    // model that does is kept rather than replaced by the best one. NaN fails.
+    bool holds_up(float psnr, float ssim) const {
+        return !has_best || combine(psnr >= best_psnr, ssim >= best_ssim);
     }
 
     bool  has_best = false;
     int   best_step = 0;
     float best_psnr = -std::numeric_limits<float>::infinity();
-    float best_ssim = 0.0f;
+    float best_ssim = -std::numeric_limits<float>::infinity();
     int   stale_checks = 0;
     bool  stopped = false;
     int   last_divisor = 0;
     float last_psnr = 0.0f;
     float last_ssim = 0.0f;
-    bool  has_last = false;
 
 private:
-    int   _patience = 0;
-    float _min_delta = 0.0f;
-};
-
-// Map an engine GT alpha slice [mH, mW] onto [rH, rW] for validation metrics.
-// Sets *all_masked_out = true when every pixel is excluded.
-inline const uint8_t* prepare_validation_mask(
-    const uint8_t* src, int mH, int mW, int rH, int rW,
-    std::vector<uint8_t>& resized, bool* all_masked_out = nullptr)
-{
-    if (all_masked_out) *all_masked_out = false;
-    if (!src || mH <= 0 || mW <= 0 || rH <= 0 || rW <= 0) return nullptr;
-    if (mH == 1 && mW == 1) {
-        if (src[0] == 0 && all_masked_out) *all_masked_out = true;
-        return nullptr;
+    static float clean_delta(float d) { return std::isfinite(d) && d > 0.0f ? d : 0.0f; }
+    // At least `delta` up, or any rise at 0; NaN and inf - inf never gain.
+    static bool gains(float now, float best, float delta) {
+        return delta > 0.0f ? now - best >= delta : now > best;
     }
-    const uint8_t* mask = src;
-    if (mH != rH || mW != rW) {
-        resized.resize((size_t)rH * (size_t)rW);
-        for (int y = 0; y < rH; ++y) {
-            const int sy = (int)(((int64_t)y * mH) / rH);
-            for (int x = 0; x < rW; ++x) {
-                const int sx = (int)(((int64_t)x * mW) / rW);
-                resized[(size_t)y * (size_t)rW + (size_t)x] =
-                    src[(size_t)sy * (size_t)mW + (size_t)sx];
-            }
+    bool combine(bool psnr, bool ssim) const {
+        switch (_metric) {
+            case EarlyStopMetric::Ssim:   return ssim;
+            case EarlyStopMetric::Both:   return psnr || ssim;   // no gain: both stall
+            case EarlyStopMetric::Either: return psnr && ssim;   // no gain: either stalls
+            default:                      return psnr;
         }
-        mask = resized.data();
     }
-    const size_t n = (size_t)rH * (size_t)rW;
-    bool any = false;
-    for (size_t i = 0; i < n; ++i) {
-        if (mask[i] != 0) { any = true; break; }
-    }
-    if (!any && all_masked_out) *all_masked_out = true;
-    return mask;
-}
+
+    int   _patience = 0;
+    float _psnr_delta = 0.0f;
+    float _ssim_delta = 0.0f;
+    EarlyStopMetric _metric = EarlyStopMetric::Psnr;
+};
 
 }  // namespace spirula
