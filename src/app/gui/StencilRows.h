@@ -69,8 +69,12 @@ void share_border(const StencilOwners& in, const std::vector<StencilRow>& rows, 
 std::vector<size_t> border_sharers(const StencilOwners& in, const std::vector<StencilRow>& rows,
                                    size_t r);
 
-// Each row gets the set's list for its camera; a lens a per-camera set does
-// not name gets the first camera's. Rows following it get it too.
+// What `camera` gets from `set`, here and in Try the mask: a lens a per-camera
+// set does not name takes its first camera's list, as one camera's lenses
+// usually share theirs.
+const std::vector<app::MaskShape>& row_list(const app::MaskSet& set, const std::string& camera);
+// Each row gets the set's list for its camera (row_list). Rows following it
+// get it too.
 void set_row_areas(const StencilOwners& in, const std::vector<StencilRow>& rows, size_t r,
                    const app::MaskSet& set);
 // "(same as above)": takes the row above's areas and follows them from now on.
@@ -89,7 +93,7 @@ void adopt_rows_above(const StencilOwners& in, const std::vector<StencilRow>& ro
                       size_t first, const std::vector<bool>& fisheye);
 
 // The first of `sets` whose list for the row's camera is the row's drawn
-// areas, or -1. Nothing drawn matches none.
+// areas, to the digits a saved set keeps, or -1. Nothing drawn matches none.
 int row_set(const std::vector<app::MaskSet>& sets, const StencilRow& row,
             const app::CameraStencil& cs);
 // The set every row draws -- the row's camera's list, empty ones included --

@@ -6,6 +6,7 @@
 #include "app/gui/Layout.h"
 #include "app/gui/MaskPrompt.h"
 #include "app/gui/MaskTint.h"
+#include "app/gui/StencilRows.h"
 #include "app/gui/Ui.h"
 #include "core/PolygonFill.h"
 
@@ -1713,9 +1714,10 @@ void SegmentPanel::draw_tools(MaskSettings& settings, app::FrameStencil& stencil
         _brush_pct = std::min(25.0f, _brush_pct * 1.25f);
 }
 
-// One list goes where the tools draw; a per-camera set goes on the cameras it
-// names, with separate areas turned on, and refuses an input that has none.
-bool SegmentPanel::load_file(app::FrameStencil& s, const std::string& path) {
+// One list goes where the tools draw. A per-camera set naming the shown camera
+// restores the cameras it names; else the shown one gets row_list's. It refuses
+// an input with none of its cameras.
+bool SegmentPanel::load_file(app::FrameStencil& s, const std::string& path, bool whole) {
     app::MaskSet set;
     std::string err;
     if (!load_stencil_preset(path, set, err)) {
@@ -1738,11 +1740,18 @@ bool SegmentPanel::load_file(app::FrameStencil& s, const std::string& path) {
     }
     bool edited = false;
     change_shapes(s, edited);
-    if (set.per_camera()) {
-        if (!s.per_camera() && _cameras.size() > 1) set_per_camera(s, true);
+    const std::string shown = shown_camera();
+    const bool restore = set.per_camera() && (whole || set.cameras.count(shown));
+    if (restore && !s.per_camera() && _cameras.size() > 1) set_per_camera(s, true);
+    if (whole && restore) {
         app::apply_mask_set(s, set);
     } else {
-        scope(s).mask.shapes = std::move(set.shapes);
+        // Cameras the set does not name keep their own areas.
+        if (restore)
+            for (auto& [camera, cs] : s.cameras)
+                if (const auto it = set.cameras.find(camera); it != set.cameras.end())
+                    cs.mask.shapes = it->second;
+        scope(s).mask.shapes = row_list(set, shown);
     }
     _shape_sel.clear();
     _drag_handle = -1;
@@ -1753,7 +1762,12 @@ bool SegmentPanel::load_file(app::FrameStencil& s, const std::string& path) {
 }
 
 void SegmentPanel::start_editing(app::FrameStencil& s, const StencilPreset& set) {
-    if (!load_file(s, set.path)) return;
+    // As saved, so Save changes writes back the same set; shown where it draws.
+    if (!load_file(s, set.path, /*whole=*/true)) return;
+    if (!set.cameras.empty() &&
+        std::find(set.cameras.begin(), set.cameras.end(), shown_camera()) == set.cameras.end())
+        for (const std::string& camera : set.cameras)
+            if (show_camera(camera)) break;
     _editing = set;
     _save_name = set.name;
 }
@@ -1796,6 +1810,23 @@ void SegmentPanel::draw_saved_areas(app::FrameStencil& s) {
     }
     std::optional<StencilPreset> edit;
     if (ImGui::BeginPopup("##stencilload")) {
+        // With separate areas, what another camera has drawn, saved or not.
+        const std::string shown = shown_camera();
+        for (const std::string& camera : s.per_camera() ? _cameras : std::vector<std::string>{}) {
+            const std::vector<app::MaskShape>& from = s.for_camera(camera).mask.shapes;
+            if (camera == shown || from.empty()) continue;
+            const std::string label = spirula::i18n::format(dmsg::stencil_same_as_camera, {camera});
+            if (ui::SelectableRaw(label + "##cam" + camera, false)) {
+                bool edited = false;
+                change_shapes(s, edited);
+                scope(s).mask.shapes = from;
+                _shape_sel.clear();
+                _drag_handle = -1;
+                _editing.reset();
+                _needs_run = true;
+            }
+            ui::help_on_hover(dmsg::stencil_same_as_camera_help, {camera});
+        }
         auto list = [&](const std::vector<StencilPreset>& sets, const char* id) {
             for (const StencilPreset& p : sets) {
                 if (ui::SelectableRaw(stencil_preset_label(p) + id + p.path, false))
@@ -1831,7 +1862,8 @@ void SegmentPanel::draw_saved_areas(app::FrameStencil& s) {
     ImGui::EndDisabled();
     ui::help_on_hover_disabled(dmsg::stencil_save_help);
     if (ImGui::BeginPopup("##stencilsave")) {
-        ImGui::SetNextItemWidth(px(260.0f));
+        next_label_inline();
+        ImGui::SetNextItemWidth(px(kTextFieldW));
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         const bool enter = ui::InputTextWithHint(gmsg::preset_name, gmsg::preset_name_hint,
                                                  &_save_name,

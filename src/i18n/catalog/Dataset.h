@@ -5904,6 +5904,27 @@ SS_MSG(stencil_load,
     ES("Cargar..."),     PT("Carregar..."),   IT("Carica..."),
     NL("Laden..."),      RU("Загрузить..."),  TR("Yükle..."));
 
+SS_MSG(stencil_same_as_camera,
+    EN("Same as {0}"),   JA("{0} と同じ"),    ZH_HANS("与 {0} 相同"), ZH_HANT("與 {0} 相同"),
+    KO("{0}과(와) 같게"), DE("Wie {0}"),      FR("Comme {0}"),
+    ES("Igual que {0}"), PT("Igual a {0}"),   IT("Come {0}"),
+    NL("Zelfde als {0}"), RU("Как на {0}"),   TR("{0} ile aynı"));
+
+SS_MSG(stencil_same_as_camera_help,
+    EN("Copy the areas drawn on {0} to this camera, replacing its own."),
+    JA("{0} に描いた範囲をこのカメラにコピーし、今の範囲と置き換えます。"),
+    ZH_HANS("把 {0} 上画的区域复制到这台相机，替换它现有的区域。"),
+    ZH_HANT("把 {0} 上畫的區域複製到這台相機，取代它現有的區域。"),
+    KO("{0}에 그린 영역을 이 카메라에 복사해 지금 영역을 바꿉니다."),
+    DE("Die auf {0} gezeichneten Bereiche auf diese Kamera kopieren; ihre eigenen werden ersetzt."),
+    FR("Copier les zones dessinées sur {0} vers cette caméra, à la place des siennes."),
+    ES("Copiar las zonas dibujadas en {0} a esta cámara, en lugar de las suyas."),
+    PT("Copiar as áreas desenhadas em {0} para esta câmera, no lugar das dela."),
+    IT("Copiare le aree disegnate su {0} su questa fotocamera, al posto delle sue."),
+    NL("De op {0} getekende gebieden naar deze camera kopiëren, in plaats van de eigen."),
+    RU("Скопировать области, нарисованные на {0}, на эту камеру вместо её собственных."),
+    TR("{0} üzerine çizilen alanları bu kameraya kopyala; kendi alanlarının yerini alır."));
+
 SS_MSG(stencil_save,
     EN("Save..."),       JA("保存..."),       ZH_HANS("保存..."),   ZH_HANT("儲存..."),
     KO("저장..."),        DE("Speichern..."),  FR("Enregistrer..."),

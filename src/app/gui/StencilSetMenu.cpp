@@ -78,6 +78,7 @@ std::optional<StencilSetMenu::Change> StencilSetMenu::draw_rename(std::string& m
     if (!ui::BeginPopupModal(dmsg::stencil_rename_title, nullptr,
                              ImGuiWindowFlags_AlwaysAutoResize))
         return std::nullopt;
+    next_label_inline();
     ImGui::SetNextItemWidth(px(kTextFieldW));
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     const bool enter = ui::InputTextWithHint(gmsg::preset_name, gmsg::preset_name_hint, &_name,
