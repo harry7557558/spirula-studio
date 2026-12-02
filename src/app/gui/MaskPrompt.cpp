@@ -220,7 +220,8 @@ unsigned int mask_object_color(int object) {
 }
 
 void draw_mask_objects(MaskSettings& settings, long long frame, const std::string& camera,
-                       const std::string& source, bool& edited) {
+                       const std::string& source, bool& edited,
+                       const std::function<void()>& before_clear) {
     ui::Text(dmsg::objects_to_click);
     ui::help_on_hover(dmsg::objects_to_click_help);
 
@@ -249,6 +250,7 @@ void draw_mask_objects(MaskSettings& settings, long long frame, const std::strin
         if (here || elsewhere) {
             ImGui::SameLine();
             if (ui::SmallButton(dmsg::object_clear)) {
+                if (before_clear) before_clear();
                 auto& v = settings.clicks;
                 v.erase(std::remove_if(v.begin(), v.end(),
                                        [&](const MaskClick& c) {
@@ -268,6 +270,7 @@ void draw_mask_objects(MaskSettings& settings, long long frame, const std::strin
     if (settings.object_count > 1) {
         ImGui::SameLine();
         if (ui::SmallButton(dmsg::object_clear_all)) {
+            if (before_clear) before_clear();
             auto& v = settings.clicks;
             v.erase(std::remove_if(v.begin(), v.end(),
                                    [&](const MaskClick& c) { return c.source == source; }),

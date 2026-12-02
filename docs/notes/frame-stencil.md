@@ -59,14 +59,42 @@ the table below) get the same ellipse and stop fitting too.
 ## Tools
 
 `SegmentPanel` (Try the mask...) has the mask editor's tool row over the
-picture: Select `V`, Points `A`, Box `B`, Ellipse `E`, Lasso `L`, Pen `P`,
+picture: Select `V`, Points `G`, Box `B`, Ellipse `E`, Lasso `L`, Pen `P`,
 Brush `C`, Eraser `X`, Path `I`, and Add / Subtract. A plain stroke adds to
 what is removed; Subtract, the eraser and Ctrl each flip that to keep, so Ctrl
 with the eraser removes again, as in the mask editor. Undo and redo (Ctrl+Z,
 Ctrl+Shift+Z, Ctrl+Y) cover every change to the stencil, including moves,
-flips, loads, the border conversion and the per-camera switch. Under Select,
-clicks on the picture still prompt the model; pick a shape in the list to move
-or resize it.
+flips, loads, the border conversion and the per-camera switch, and to the
+model's clicks: placing, dragging and deleting them, and the object list's
+Clear and Clear all. A step holds whole snapshots (`SnapshotHistory` in
+`StencilEdit.h`), the clicks only when it changed them, so undoing a shape
+step leaves the clicks alone.
+
+**Points** (`G`, the mask editor's key for its click tool, and the tool the
+panel opens on) prompts the model: left click on the object, right click on
+what is not it. A click already placed can be dragged; the model reruns on
+release. Points is greyed out for a model that takes no clicks.
+
+**Select** picks shapes and model clicks, vector-editor style. A press on a
+click picks it even where a shape covers it (the shape it marks usually does);
+otherwise it picks the topmost shape under the pointer. The same press drags
+everything picked, clicks with shapes; Shift or Ctrl+click adds or drops one,
+and a press on a pick among several picks it alone if it never moves. A drag on
+empty canvas draws a box that picks the shapes it fully encloses and the clicks
+inside it (Shift adds, Ctrl toggles); enclosing rather than touching, because a
+lens circle under everything would be touched by any box. In the list,
+Ctrl+click toggles a row and Shift+click picks a range.
+
+A lone picked shape shows its controls under every tool but Points: a box's or
+an ellipse's white dots, a pen shape's anchors and handles. Every drawing tool
+leaves the shape it just drew picked, so it can be adjusted before the next
+one; a press on a control drags it, anywhere else the tool draws. The pen keeps
+its own grammar on anchors (a click deletes one) and drags their handles.
+
+Delete or Backspace removes what is picked, Ctrl+A picks everything, Ctrl+I
+inverts, Ctrl+D or Esc clears: the clicks on the shown frame under Points, the
+shapes under the drawing tools, both under Select. Esc from a drawing tool with
+nothing picked goes back to Points, or Select where Points is greyed out.
 
 The canvas navigates as the mask editor's does (`mask::View`): wheel zooms,
 Alt+wheel sizes the brush, middle drag or Space+drag pans. The drawing tools
@@ -110,12 +138,11 @@ an anchor makes it a corner, or Alt+drag pulls new symmetric handles out of it.
 where the closed path is flattened and painted. Its points are kept in frame
 pixels through `PathSpace`, as the livewire path's are.
 
-**Points** (`A`, direct selection) shows a pen shape's anchors as squares and
-handles as circles. Drag either; a handle of a smooth anchor swings the other
-to stay opposite at its own length, and Alt+drag moves it alone. Shift keeps
-45-degree steps. Delete or Backspace removes the picked anchor (never below
-two). A click inside another shape picks it; other kinds move and resize as
-under Select.
+Select on a lone pen shape is also direct selection, with anchors as squares
+and handles as circles. Drag either; a handle of a smooth anchor swings
+the other to stay opposite at its own length, and Alt+drag moves it alone.
+Shift keeps 45-degree steps. Delete or Backspace removes the anchor last
+clicked (never below two), and the shape once no anchor is.
 
 ## The file: SVG in normalized coordinates
 
@@ -154,7 +181,7 @@ The reader also takes hand-made SVG: `rect`, `circle`, `ellipse`, `polygon`,
 attributes, inherited through `<g>`, and any `viewBox` (pixel coordinates are
 fine). A filled subpath with a curve (`C`, `S`, `Q`, `T`; quadratics raised to
 cubics) and no arc becomes a `Bezier`, so a shape drawn in Inkscape or
-Illustrator stays editable with Points; one with an arc is flattened to 24
+Illustrator stays editable with Select; one with an arc is flattened to 24
 segments per curve. A path's subpaths become one shape each, so a hole is a
 later keep shape rather than an even-odd subpath. `transform`, `<use>` and
 `<image>` are refused by name rather than misplaced.

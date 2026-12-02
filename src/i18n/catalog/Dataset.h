@@ -5805,32 +5805,19 @@ SS_MSG(stencil_tool_select,
     NL("Selecteren"),    RU("Выбор"),         TR("Seç"));
 
 SS_MSG(stencil_tool_select_help,
-    EN("Clicks on the picture prompt the model, as without a tool. Pick a shape "
-       "in the list to move or resize it."),
-    JA("画像のクリックはツールなしのときと同じくモデルへの指示になります。一覧で図形を"
-       "選ぶと、移動や大きさの変更ができます。"),
-    ZH_HANS("在图片上单击会像不用工具时一样提示模型。在列表中选中一个图形即可移动或"
-            "改变大小。"),
-    ZH_HANT("在圖片上點一下會像不用工具時一樣提示模型。在清單中選取一個圖形即可移動或"
-            "改變大小。"),
-    KO("사진을 클릭하면 도구가 없을 때처럼 모델에 지시합니다. 목록에서 도형을 고르면 "
-       "옮기거나 크기를 바꿀 수 있습니다."),
-    DE("Klicks ins Bild geben dem Modell Hinweise, wie ohne Werkzeug. Eine Form in "
-       "der Liste wählen, um sie zu verschieben oder ihre Größe zu ändern."),
-    FR("Les clics sur l'image guident le modèle, comme sans outil. Choisissez une "
-       "forme dans la liste pour la déplacer ou la redimensionner."),
-    ES("Los clics en la imagen guían al modelo, como sin herramienta. Elija una "
-       "forma en la lista para moverla o cambiar su tamaño."),
-    PT("Os cliques na imagem orientam o modelo, como sem ferramenta. Escolha uma "
-       "forma na lista para movê-la ou redimensioná-la."),
-    IT("I clic sull'immagine guidano il modello, come senza strumento. Scegli una "
-       "forma nell'elenco per spostarla o ridimensionarla."),
-    NL("Klikken op de afbeelding sturen het model, zoals zonder gereedschap. Kies "
-       "een vorm in de lijst om hem te verplaatsen of te vergroten."),
-    RU("Щелчки по картинке подсказывают модели, как и без инструмента. Выберите "
-       "фигуру в списке, чтобы сдвинуть её или изменить размер."),
-    TR("Resme tıklamak, araç yokken olduğu gibi modele ipucu verir. Taşımak veya "
-       "boyutlandırmak için listeden bir biçim seçin."));
+    EN("Click a shape or a point to select it, drag to move it, or drag a shape's white dots to resize.\n- Shift or Ctrl+click adds or drops one; dragging on empty space box-selects.\n- Ctrl+A: all. Ctrl+I: invert. Ctrl+D or Esc: none. Delete: remove.\n- A lone pen shape shows its anchors and handles to drag."),
+    JA("図形かポイントをクリックで選択、ドラッグで移動、図形の白い点のドラッグで大きさを変えます。\n- Shift か Ctrl+クリックで追加・解除、空いた所のドラッグで囲んで選択します。\n- Ctrl+A: すべて。Ctrl+I: 反転。Ctrl+D か Esc: 解除。Delete: 削除。\n- ペン図形を一つだけ選ぶと、点とハンドルをドラッグできます。"),
+    ZH_HANS("单击图形或提示点即可选中，拖动可移动，拖动图形的白点可改变大小。\n- Shift 或 Ctrl+单击可加选或取消；在空白处拖动可框选。\n- Ctrl+A：全选。Ctrl+I：反选。Ctrl+D 或 Esc：取消。Delete：删除。\n- 只选中一个钢笔形状时，可拖动其锚点和手柄。"),
+    ZH_HANT("點一下圖形或提示點即可選取，拖曳可移動，拖曳圖形的白點可改變大小。\n- Shift 或 Ctrl+點擊可加選或取消；在空白處拖曳可框選。\n- Ctrl+A：全選。Ctrl+I：反選。Ctrl+D 或 Esc：取消。Delete：刪除。\n- 只選取一個鋼筆形狀時，可拖曳其錨點和控制把手。"),
+    KO("도형이나 포인트를 클릭하면 선택되고, 끌면 옮겨지며, 도형의 흰 점을 끌면 크기가 바뀝니다.\n- Shift나 Ctrl+클릭으로 더하거나 빼고, 빈 곳을 끌면 상자로 선택합니다.\n- Ctrl+A: 모두. Ctrl+I: 반전. Ctrl+D나 Esc: 해제. Delete: 삭제.\n- 펜 도형 하나만 고르면 앵커와 핸들을 끌 수 있습니다."),
+    DE("Klick wählt eine Form oder einen Punkt, Ziehen verschiebt; weiße Punkte einer Form ändern die Größe.\n- Umschalt- oder Strg+Klick nimmt eine hinzu oder heraus; Ziehen auf freier Fläche wählt per Rahmen.\n- Strg+A: alle. Strg+I: umkehren. Strg+D oder Esc: keine. Entf: löschen.\n- Eine einzelne Zeichenstift-Form zeigt ihre Anker und Griffe zum Ziehen."),
+    FR("Un clic choisit une forme ou un point, un glissé le déplace, les points blancs d'une forme la redimensionnent.\n- Maj ou Ctrl+clic en ajoute ou en retire une ; glisser sur le vide sélectionne par cadre.\n- Ctrl+A : tout. Ctrl+I : inverser. Ctrl+D ou Échap : rien. Suppr : supprimer.\n- Une forme à la plume seule montre ses ancres et poignées à faire glisser."),
+    ES("Un clic elige una forma o un punto; arrastrar lo mueve y los puntos blancos de una forma cambian su tamaño.\n- Mayús o Ctrl+clic añade o quita una; arrastrar en un hueco selecciona con un recuadro.\n- Ctrl+A: todo. Ctrl+I: invertir. Ctrl+D o Esc: nada. Supr: borrar.\n- Una forma de pluma sola muestra sus anclas y tiradores para arrastrar."),
+    PT("Um clique escolhe uma forma ou um ponto; arrastar o move e os pontos brancos de uma forma mudam o tamanho.\n- Shift ou Ctrl+clique adiciona ou tira uma; arrastar no vazio seleciona com um retângulo.\n- Ctrl+A: tudo. Ctrl+I: inverter. Ctrl+D ou Esc: nada. Delete: apagar.\n- Uma forma da caneta sozinha mostra suas âncoras e alças para arrastar."),
+    IT("Un clic sceglie una forma o un punto; trascinare lo sposta e i punti bianchi di una forma la ridimensionano.\n- Maiusc o Ctrl+clic ne aggiunge o toglie una; trascinare nel vuoto seleziona con un riquadro.\n- Ctrl+A: tutto. Ctrl+I: inverti. Ctrl+D o Esc: niente. Canc: elimina.\n- Una forma a penna da sola mostra ancoraggi e maniglie da trascinare."),
+    NL("Een klik kiest een vorm of een punt; slepen verplaatst het en de witte stippen van een vorm schalen hem.\n- Shift of Ctrl+klik voegt toe of haalt weg; slepen op een lege plek selecteert met een kader.\n- Ctrl+A: alles. Ctrl+I: omkeren. Ctrl+D of Esc: niets. Delete: verwijderen.\n- Eén losse penvorm toont zijn ankers en grepen om te slepen."),
+    RU("Щелчок выбирает фигуру или точку, перетаскивание двигает, белые точки фигуры меняют её размер.\n- Shift или Ctrl+щелчок добавляет или убирает фигуру; протяжка по пустому месту выделяет рамкой.\n- Ctrl+A: все. Ctrl+I: обратить. Ctrl+D или Esc: снять. Delete: удалить.\n- У одной фигуры пером видны опорные точки и ручки для перетаскивания."),
+    TR("Tıklamak bir şekli ya da noktayı seçer, sürüklemek taşır, bir şeklin beyaz noktaları boyutlandırır.\n- Shift veya Ctrl+tık bir şekil ekler ya da çıkarır; boş yerde sürüklemek çerçeveyle seçer.\n- Ctrl+A: tümü. Ctrl+I: tersine çevir. Ctrl+D veya Esc: hiçbiri. Delete: sil.\n- Tek başına seçili bir kalem şekli, sürüklenecek çapalarını ve tutamaçlarını gösterir."));
 
 SS_MSG(stencil_brush_size,
     EN("Brush: {0}%"),   JA("ブラシ: {0}%"),  ZH_HANS("笔刷：{0}%"), ZH_HANT("筆刷：{0}%"),
@@ -6382,6 +6369,37 @@ SS_MSG(stencil_drag_hint,
     TR("Taşımak için resimde sürükleyin, boyutlandırmak için beyaz noktalarını "
        "sürükleyin."));
 
+SS_MSG(stencil_drag_hint_many,
+    EN("Drag one on the picture to move them all. Delete removes them."),
+    JA("一つを画像上でドラッグするとすべて動きます。Delete で削除します。"),
+    ZH_HANS("在图上拖动其中一个即可全部移动。Delete 删除它们。"),
+    ZH_HANT("在圖上拖曳其中一個即可全部移動。Delete 刪除它們。"),
+    KO("사진 위에서 하나를 끌면 모두 옮겨집니다. Delete는 모두 지웁니다."),
+    DE("Eine davon im Bild ziehen verschiebt alle. Entf löscht sie."),
+    FR("Faites-en glisser une sur l'image pour toutes les déplacer. Suppr les retire."),
+    ES("Arrastre una sobre la imagen para moverlas todas. Supr las quita."),
+    PT("Arraste uma na imagem para mover todas. Delete as remove."),
+    IT("Ne trascini una sull'immagine per spostarle tutte. Canc le toglie."),
+    NL("Sleep er één op het beeld om ze allemaal te verplaatsen. Delete verwijdert ze."),
+    RU("Перетащите одну на снимке, чтобы сдвинуть все. Delete удаляет их."),
+    TR("Hepsini taşımak için birini resimde sürükleyin. Delete onları siler."));
+
+// Shapes picked while a drawing tool is armed: it draws, it does not move them.
+SS_MSG(stencil_selected_hint,
+    EN("Delete removes the selection; Select (V) moves or resizes it."),
+    JA("Delete で選んだ図形を削除し、「選択」（V）で移動や大きさの変更ができます。"),
+    ZH_HANS("Delete 删除选中的形状；用“选择”（V）可移动或改变大小。"),
+    ZH_HANT("Delete 刪除選取的形狀；用「選取」（V）可移動或改變大小。"),
+    KO("Delete는 고른 도형을 지우고, 선택(V)으로 옮기거나 크기를 바꿉니다."),
+    DE("Entf löscht die Auswahl; Auswahl (V) verschiebt sie oder ändert ihre Größe."),
+    FR("Suppr retire la sélection ; Sélection (V) la déplace ou la redimensionne."),
+    ES("Supr quita la selección; Seleccionar (V) la mueve o cambia su tamaño."),
+    PT("Delete remove a seleção; Selecionar (V) a move ou redimensiona."),
+    IT("Canc toglie la selezione; Seleziona (V) la sposta o ridimensiona."),
+    NL("Delete verwijdert de selectie; Selecteren (V) verplaatst of schaalt hem."),
+    RU("Delete удаляет выделенное; «Выбор» (V) двигает его или меняет размер."),
+    TR("Delete seçimi siler; Seç (V) onu taşır veya boyutlandırır."));
+
 SS_MSG(stencil_shape_curve,
     EN("Pen shape {0}"),  JA("ペン図形 {0}"),   ZH_HANS("钢笔形状 {0}"), ZH_HANT("鋼筆形狀 {0}"),
     KO("펜 도형 {0}"),     DE("Zeichenstift-Form {0}"), FR("Forme à la plume {0}"),
@@ -6389,25 +6407,25 @@ SS_MSG(stencil_shape_curve,
     NL("Penvorm {0}"),    RU("Фигура пером {0}"), TR("Kalem şekli {0}"));
 
 SS_MSG(stencil_tool_points,
-    EN("Points"),        JA("ポイント"),      ZH_HANS("锚点"),     ZH_HANT("錨點"),
+    EN("Points"),        JA("ポイント"),      ZH_HANS("提示点"),   ZH_HANT("提示點"),
     KO("포인트"),         DE("Punkte"),        FR("Points"),
     ES("Puntos"),        PT("Pontos"),        IT("Punti"),
     NL("Punten"),        RU("Точки"),         TR("Noktalar"));
 
 SS_MSG(stencil_tool_points_help,
-    EN("Direct selection: drag a pen shape's anchors (squares) and handles (circles).\n- A handle of a smooth anchor turns the other with it;\n- Alt+drag moves it alone, Shift keeps 45-degree steps, Delete removes the picked anchor.\n- Click inside a shape to pick it; other shapes move and resize as under Select."),
-    JA("ダイレクト選択: ペン図形の点（四角）とハンドル（丸）をドラッグします。\n- なめらかな点のハンドルは反対側も一緒に回り、Alt+ドラッグで片方だけ、Shift で 45 度刻みになります。\n- Delete で選んだ点を削除します。 図形の内側をクリックすると選べます。\n- ほかの図形は「選択」と同じく移動と大きさの変更ができます。"),
-    ZH_HANS("直接选择：拖动钢笔形状的锚点（方块）和手柄（圆点）。\n- 平滑锚点的一侧手柄会带着另一侧转动； Alt+拖动只移动一侧，Shift 以 45 度为步长，Delete 删除选中的锚点。\n- 在形状内部单击即可选中； 其他形状与“选择”一样可移动和改变大小。"),
-    ZH_HANT("直接選取：拖曳鋼筆形狀的錨點（方塊）和控制把手（圓點）。\n- 平滑錨點的一側把手會帶著另一側轉動； Alt+拖曳只移動一側，Shift 以 45 度為步長，Delete 刪除選取的錨點。\n- 在形狀內部點一下即可選取； 其他形狀與「選取」一樣可移動和改變大小。"),
-    KO("직접 선택: 펜 도형의 앵커(네모)와 핸들(동그라미)을 드래그합니다.\n- 부드러운 앵커의 핸들은 반대쪽도 함께 돌고, Alt+드래그는 한쪽만 옮기며, Shift는 45도 단위로 맞춥니다.\n- Delete는 고른 앵커를 지웁니다.\n- 도형 안쪽을 클릭하면 고를 수 있고, 다른 도형은 선택 도구처럼 옮기거나 크기를 바꿉니다."),
-    DE("Direktauswahl: die Anker (Quadrate) und Griffe (Kreise) einer Zeichenstift-Form ziehen.\n- Der Griff eines glatten Ankers dreht den anderen mit;\n- Alt+Ziehen bewegt ihn allein, Umschalt rastet in 45-Grad-Schritten ein, Entf löscht den gewählten Anker.\n- Ein Klick in eine Form wählt sie; andere Formen werden wie unter Auswählen verschoben und skaliert."),
-    FR("Sélection directe : faites glisser les ancres (carrés) et poignées (cercles) d'une forme à la plume.\n- La poignée d'une ancre lisse fait tourner l'autre ;\n- Alt+glisser la déplace seule, Maj force des pas de 45 degrés, Suppr retire l'ancre choisie.\n- Un clic dans une forme la choisit ; les autres formes se déplacent et se redimensionnent comme avec Sélectionner."),
-    ES("Selección directa: arrastre las anclas (cuadrados) y tiradores (círculos) de una forma de pluma.\n- El tirador de un ancla suave gira el otro con él;\n- Alt+arrastrar lo mueve solo, Mayús fija pasos de 45 grados y Supr quita el ancla elegida.\n- Un clic dentro de una forma la elige; las demás se mueven y redimensionan como con Seleccionar."),
-    PT("Seleção direta: arraste as âncoras (quadrados) e alças (círculos) de uma forma da caneta.\n- A alça de uma âncora suave gira a outra junto;\n- Alt+arrastar a move sozinha, Shift fixa passos de 45 graus e Delete remove a âncora escolhida.\n- Um clique dentro de uma forma a escolhe; as outras se movem e redimensionam como em Selecionar."),
-    IT("Selezione diretta: trascini gli ancoraggi (quadrati) e le maniglie (cerchi) di una forma a penna.\n- La maniglia di un ancoraggio morbido fa ruotare l'altra;\n- Alt+trascina la sposta da sola, Maiusc blocca a passi di 45 gradi, Canc toglie l'ancoraggio scelto.\n- Un clic dentro una forma la sceglie; le altre si spostano e ridimensionano come con Seleziona."),
-    NL("Directe selectie: sleep de ankers (vierkantjes) en grepen (rondjes) van een penvorm.\n- De greep van een glad anker draait de andere mee;\n- Alt+slepen beweegt hem alleen, Shift houdt stappen van 45 graden aan, Delete verwijdert het gekozen anker.\n- Klik in een vorm om hem te kiezen; andere vormen verschuiven en schalen zoals bij Selecteren."),
-    RU("Прямое выделение: перетаскивайте опорные точки (квадраты) и ручки (кружки) фигуры, нарисованной пером.\n- Ручка гладкой точки поворачивает и вторую;\n- Alt+перетаскивание двигает её одну, Shift держит шаг 45 градусов, Delete удаляет выбранную точку.\n- Щелчок внутри фигуры выбирает её; остальные фигуры двигаются и меняют размер, как в «Выделении»."),
-    TR("Doğrudan seçim: bir kalem şeklinin çapalarını (kareler) ve tutamaçlarını (daireler) sürükleyin.\n- Düzgün bir çapanın tutamacı diğerini de döndürür;\n- Alt+sürükleme onu tek başına taşır, Shift 45 derecelik adımlar tutar, Delete seçilen çapayı siler.\n- Bir şeklin içine tıklamak onu seçer; diğer şekiller Seç aracındaki gibi taşınır ve boyutlanır."));
+    EN("Click the picture to show the model an object: left click on it, right click on what is not it.\n- Drag a point to move it; the model reruns on release.\n- Shift or Ctrl+click selects more points. Delete removes the selected ones.\n- Ctrl+A: this frame's points. Ctrl+I: invert. Ctrl+D or Esc: none."),
+    JA("画像をクリックしてモデルに物体を示します。物体は左クリック、物体でないところは右クリックです。\n- 点をドラッグで移動し、離すとモデルが再実行されます。\n- Shift か Ctrl+クリックで点を追加選択、Delete で選んだ点を削除します。\n- Ctrl+A: このフレームの点すべて。Ctrl+I: 反転。Ctrl+D か Esc: 解除。"),
+    ZH_HANS("单击图片为模型指出物体：左键点物体，右键点不属于它的地方。\n- 拖动一个点即可移动它，松开后模型重新运行。\n- Shift 或 Ctrl+单击可多选点，Delete 删除选中的点。\n- Ctrl+A：本帧所有点。Ctrl+I：反选。Ctrl+D 或 Esc：取消。"),
+    ZH_HANT("點擊圖片為模型指出物體：左鍵點物體，右鍵點不屬於它的地方。\n- 拖曳一個點即可移動它，放開後模型重新執行。\n- Shift 或 Ctrl+點擊可多選點，Delete 刪除選取的點。\n- Ctrl+A：本影格所有點。Ctrl+I：反選。Ctrl+D 或 Esc：取消。"),
+    KO("사진을 클릭해 모델에 물체를 알려 줍니다. 물체는 왼쪽 클릭, 아닌 곳은 오른쪽 클릭입니다.\n- 점을 끌면 옮겨지고, 놓으면 모델이 다시 실행됩니다.\n- Shift나 Ctrl+클릭으로 점을 더 고르고, Delete로 고른 점을 지웁니다.\n- Ctrl+A: 이 프레임의 모든 점. Ctrl+I: 반전. Ctrl+D나 Esc: 해제."),
+    DE("Klicks ins Bild zeigen dem Modell ein Objekt: Linksklick darauf, Rechtsklick auf das, was nicht dazugehört.\n- Einen Punkt ziehen verschiebt ihn; beim Loslassen rechnet das Modell neu.\n- Umschalt- oder Strg+Klick wählt weitere Punkte. Entf löscht die gewählten.\n- Strg+A: alle Punkte dieses Bildes. Strg+I: umkehren. Strg+D oder Esc: keine."),
+    FR("Cliquez l'image pour désigner un objet au modèle : clic gauche dessus, clic droit sur ce qui n'en est pas.\n- Faites glisser un point pour le déplacer ; le modèle repart au relâchement.\n- Maj ou Ctrl+clic sélectionne d'autres points. Suppr retire les points choisis.\n- Ctrl+A : les points de cette image. Ctrl+I : inverser. Ctrl+D ou Échap : aucun."),
+    ES("Haga clic en la imagen para señalar un objeto: clic izquierdo sobre él, derecho sobre lo que no lo es.\n- Arrastre un punto para moverlo; el modelo vuelve a calcular al soltar.\n- Mayús o Ctrl+clic selecciona más puntos. Supr quita los seleccionados.\n- Ctrl+A: los puntos de este fotograma. Ctrl+I: invertir. Ctrl+D o Esc: ninguno."),
+    PT("Clique na imagem para apontar um objeto: clique esquerdo nele, direito no que não é ele.\n- Arraste um ponto para movê-lo; o modelo recalcula ao soltar.\n- Shift ou Ctrl+clique seleciona mais pontos. Delete remove os selecionados.\n- Ctrl+A: os pontos deste fotograma. Ctrl+I: inverter. Ctrl+D ou Esc: nenhum."),
+    IT("Clicchi sull'immagine per indicare un oggetto: clic sinistro sull'oggetto, destro su ciò che non lo è.\n- Trascini un punto per spostarlo; il modello ricalcola al rilascio.\n- Maiusc o Ctrl+clic seleziona altri punti. Canc toglie quelli selezionati.\n- Ctrl+A: i punti di questo fotogramma. Ctrl+I: inverti. Ctrl+D o Esc: nessuno."),
+    NL("Klik in het beeld om het model een object te tonen: linksklik erop, rechtsklik op wat er niet bij hoort.\n- Sleep een punt om het te verplaatsen; bij loslaten rekent het model opnieuw.\n- Shift of Ctrl+klik selecteert meer punten. Delete verwijdert de gekozen.\n- Ctrl+A: de punten van dit beeld. Ctrl+I: omkeren. Ctrl+D of Esc: geen."),
+    RU("Щелчок по изображению указывает модели объект: левой кнопкой — объект, правой — то, что им не является.\n- Перетащите точку, чтобы сдвинуть; при отпускании модель пересчитает.\n- Shift или Ctrl+щелчок выделяет ещё точки. Delete удаляет выделенные.\n- Ctrl+A: все точки этого кадра. Ctrl+I: обратить. Ctrl+D или Esc: снять."),
+    TR("Modele bir nesneyi göstermek için resme tıklayın: nesneye sol tık, ona ait olmayana sağ tık.\n- Bir noktayı taşımak için sürükleyin; bırakınca model yeniden çalışır.\n- Shift veya Ctrl+tık daha fazla nokta seçer. Delete seçilenleri siler.\n- Ctrl+A: bu karenin noktaları. Ctrl+I: tersine çevir. Ctrl+D veya Esc: hiçbiri."));
 
 SS_MSG(stencil_tool_pen_help,
     EN("Click for a corner or drag for a curve.\n- Shift snaps to 45°. Alt moves one handle. Space moves the anchor. Ctrl+drag moves an existing point.\n- Close with the first anchor, Enter or right-click. Backspace or Ctrl+Z undoes an anchor. Esc cancels.\n- On a selected shape, click the outline to add an anchor or click an anchor to delete it.\n- Alt+click makes an anchor a corner. Alt+drag pulls out new handles."),
@@ -6469,51 +6487,33 @@ SS_MSG(stencil_per_camera_editing,
     RU("Редактируемая камера: {0}"),
     TR("Düzenlenen kamera: {0}"));
 
-SS_MSG(stencil_drag_hint_pen,
-    EN("Drag it on the picture to move it; Points (A) edits its anchors and handles."),
-    JA("画像上でドラッグすると移動します。点とハンドルは「ポイント」（A）で編集します。"),
-    ZH_HANS("在图片上拖动即可移动；锚点和手柄用“锚点”（A）编辑。"),
-    ZH_HANT("在圖片上拖曳即可移動；錨點和控制把手用「錨點」（A）編輯。"),
-    KO("사진 위에서 드래그하면 옮겨집니다. 앵커와 핸들은 포인트(A)로 편집합니다."),
-    DE("Auf dem Bild ziehen, um sie zu verschieben; Punkte (A) bearbeitet Anker und Griffe."),
-    FR("Faites-la glisser sur l'image pour la déplacer ; Points (A) modifie ses ancres et "
-       "poignées."),
-    ES("Arrástrela sobre la imagen para moverla; Puntos (A) edita sus anclas y tiradores."),
-    PT("Arraste-a sobre a imagem para movê-la; Pontos (A) edita suas âncoras e alças."),
-    IT("La trascini sull'immagine per spostarla; Punti (A) ne modifica ancoraggi e maniglie."),
-    NL("Sleep hem op de afbeelding om hem te verplaatsen; Punten (A) bewerkt ankers en grepen."),
-    RU("Перетащите её на изображении, чтобы сдвинуть; «Точки» (A) правят опорные точки и "
-       "ручки."),
-    TR("Taşımak için resim üzerinde sürükleyin; çapaları ve tutamaçları Noktalar (A) "
-       "düzenler."));
-
 SS_MSG(stencil_points_hint,
-    EN("Drag its squares (anchors) and circles (handles); Alt+drag a handle to move it "
-       "alone. Delete removes the picked anchor."),
-    JA("四角（点）と丸（ハンドル）をドラッグします。Alt+ドラッグでハンドルを片方だけ動かし、"
-       "Delete で選んだ点を削除します。"),
-    ZH_HANS("拖动方块（锚点）和圆点（手柄）；Alt+拖动手柄只移动这一侧。Delete 删除选中的"
-            "锚点。"),
-    ZH_HANT("拖曳方塊（錨點）和圓點（控制把手）；Alt+拖曳把手只移動這一側。Delete 刪除選取"
-            "的錨點。"),
-    KO("네모(앵커)와 동그라미(핸들)를 드래그하세요. 핸들을 Alt+드래그하면 그쪽만 옮겨지고, "
-       "Delete는 고른 앵커를 지웁니다."),
+    EN("Drag its squares (anchors) and circles (handles); Alt+drag moves a handle alone. "
+       "Delete removes the anchor last clicked, else the shape."),
+    JA("四角（点）と丸（ハンドル）をドラッグします。Alt+ドラッグでハンドルを片方だけ動かします。"
+       "Delete は最後にクリックした点を、なければ図形を削除します。"),
+    ZH_HANS("拖动方块（锚点）和圆点（手柄）；Alt+拖动只移动一侧手柄。Delete 删除最后点击的"
+            "锚点，没有则删除整个形状。"),
+    ZH_HANT("拖曳方塊（錨點）和圓點（控制把手）；Alt+拖曳只移動一側把手。Delete 刪除最後點擊"
+            "的錨點，沒有則刪除整個形狀。"),
+    KO("네모(앵커)와 동그라미(핸들)를 드래그하세요. 핸들을 Alt+드래그하면 그쪽만 옮겨집니다. "
+       "Delete는 마지막으로 클릭한 앵커를, 없으면 도형을 지웁니다."),
     DE("Quadrate (Anker) und Kreise (Griffe) ziehen; Alt+Ziehen bewegt einen Griff allein. "
-       "Entf löscht den gewählten Anker."),
+       "Entf löscht den zuletzt geklickten Anker, sonst die Form."),
     FR("Faites glisser ses carrés (ancres) et cercles (poignées) ; Alt+glisser déplace une "
-       "poignée seule. Suppr retire l'ancre choisie."),
+       "poignée seule. Suppr retire la dernière ancre cliquée, sinon la forme."),
     ES("Arrastre sus cuadrados (anclas) y círculos (tiradores); Alt+arrastrar mueve un "
-       "tirador solo. Supr quita el ancla elegida."),
+       "tirador solo. Supr quita la última ancla pulsada o, si no, la forma."),
     PT("Arraste seus quadrados (âncoras) e círculos (alças); Alt+arrastar move uma alça "
-       "sozinha. Delete remove a âncora escolhida."),
+       "sozinha. Delete remove a última âncora clicada ou, senão, a forma."),
     IT("Trascini i quadrati (ancoraggi) e i cerchi (maniglie); Alt+trascina sposta una "
-       "maniglia da sola. Canc toglie l'ancoraggio scelto."),
+       "maniglia da sola. Canc toglie l'ultimo ancoraggio cliccato, altrimenti la forma."),
     NL("Sleep de vierkantjes (ankers) en rondjes (grepen); Alt+slepen beweegt één greep "
-       "alleen. Delete verwijdert het gekozen anker."),
+       "alleen. Delete verwijdert het laatst geklikte anker, anders de vorm."),
     RU("Перетаскивайте квадраты (опорные точки) и кружки (ручки); Alt+перетаскивание "
-       "двигает одну ручку. Delete удаляет выбранную точку."),
+       "двигает одну ручку. Delete удаляет последнюю нажатую точку, иначе фигуру."),
     TR("Karelerini (çapalar) ve dairelerini (tutamaçlar) sürükleyin; Alt+sürükleme bir "
-       "tutamacı tek başına taşır. Delete seçilen çapayı siler."));
+       "tutamacı tek başına taşır. Delete son tıklanan çapayı, yoksa şekli siler."));
 
 SS_MSG(mask_border_enable,
     EN("Remove fixed areas of the frame"),
@@ -6590,6 +6590,22 @@ SS_MSG(click_tooltip,
     NL("Linkerklik: dit is object {0}.  Rechterklik: dit niet."),
     RU("Левый щелчок: это объект {0}.  Правый щелчок: это не он."),
     TR("Sol tık: bu, nesne {0}.  Sağ tık: bu değil."));
+
+// Over a click already placed, under Points.
+SS_MSG(click_drag_tooltip,
+    EN("Drag to move. Delete removes the selected points."),
+    JA("ドラッグで移動。Delete で選んだ点を削除します。"),
+    ZH_HANS("拖动以移动。Delete 删除选中的点。"),
+    ZH_HANT("拖曳以移動。Delete 刪除選取的點。"),
+    KO("끌어서 옮깁니다. Delete는 고른 점을 지웁니다."),
+    DE("Ziehen verschiebt. Entf löscht die gewählten Punkte."),
+    FR("Glisser pour déplacer. Suppr retire les points choisis."),
+    ES("Arrastre para mover. Supr quita los puntos seleccionados."),
+    PT("Arraste para mover. Delete remove os pontos selecionados."),
+    IT("Trascini per spostare. Canc toglie i punti selezionati."),
+    NL("Sleep om te verplaatsen. Delete verwijdert de gekozen punten."),
+    RU("Тяните, чтобы сдвинуть. Delete удаляет выделенные точки."),
+    TR("Taşımak için sürükleyin. Delete seçili noktaları siler."));
 
 // Progress inside the preview panel, in the order they appear.
 

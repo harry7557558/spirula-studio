@@ -8,6 +8,7 @@
 #include "app/FrameMask.h"
 #include "app/gui/edit/SelectShape.h"
 
+#include <utility>
 #include <vector>
 
 namespace gui {
@@ -26,6 +27,10 @@ bool stencil_shape_from_pen(const std::vector<float>& anchors, float cw, float c
 // rest resize it. Paths, strokes and pen shapes have only the first.
 int stencil_handles(const app::MaskShape& s, float u[3], float v[3]);
 bool stencil_contains(const app::MaskShape& s, float u, float v);
+// The topmost shape containing (u, v), or -1.
+int stencil_topmost(const std::vector<app::MaskShape>& shapes, float u, float v);
+// Its extent in normalized coordinates, a brush stroke's width included.
+void stencil_bounds(const app::MaskShape& s, float& u0, float& v0, float& u1, float& v1);
 void stencil_move(app::MaskShape& s, float du, float dv);
 void stencil_move_handle(app::MaskShape& s, int handle, float u, float v);
 // `s` with the frame's (u0, v0)-(u1, v1) stretched over the unit square: what
@@ -55,19 +60,74 @@ int pen_insert(app::MaskShape& s, int segment, float t);
 bool pen_delete(app::MaskShape& s, int anchor);
 void pen_make_corner(app::MaskShape& s, int anchor);
 
-// Snapshots of the whole stencil: a handful of shapes, per camera at most.
-class StencilHistory {
+// Which items of a list are picked, by index, kept ascending. click() is a
+// list row's grammar: plain picks one, Ctrl toggles, Shift extends a range
+// from the last plain or Ctrl click.
+class ListSelection {
 public:
-    // Call with the stencil as it was BEFORE the change.
-    void push(const app::FrameStencil& before);
-    bool undo(app::FrameStencil& stencil);
-    bool redo(app::FrameStencil& stencil);
-    bool can_undo() const { return !_undo.empty(); }
-    bool can_redo() const { return !_redo.empty(); }
+    bool has(int i) const;
+    bool empty() const { return _items.empty(); }
+    size_t size() const { return _items.size(); }
+    int single() const { return _items.size() == 1 ? _items[0] : -1; }
+    const std::vector<int>& items() const { return _items; }
+
     void clear();
+    void set(int i);
+    void add(int i);
+    void toggle(int i);
+    void all(int n);
+    void invert(int n);
+    void click(int i, bool shift, bool ctrl);
+    // After the list shrank to `n`.
+    void clamp(int n);
+    // After item `i` was erased: the ones past it move down one.
+    void erase(int i);
 
 private:
-    std::vector<app::FrameStencil> _undo, _redo;
+    std::vector<int> _items;
+    int _anchor = -1;
 };
+
+// Erases the picked shapes; the selection is left empty.
+void stencil_erase(std::vector<app::MaskShape>& shapes, ListSelection& sel);
+
+// Undo as whole snapshots: what the panel edits is small (a handful of
+// shapes per camera, a few dozen clicks), so copies beat recorded edits.
+template <class T>
+class SnapshotHistory {
+public:
+    static constexpr size_t kMaxSteps = 64;
+    // Call with the state as it was BEFORE the change.
+    void push(T before) {
+        _undo.push_back(std::move(before));
+        if (_undo.size() > kMaxSteps) _undo.erase(_undo.begin());
+        _redo.clear();
+    }
+    // The snapshot undo() or redo() would restore next; null when there is none.
+    const T* peek(bool redo) const {
+        const std::vector<T>& v = redo ? _redo : _undo;
+        return v.empty() ? nullptr : &v.back();
+    }
+    // Trade `state` for the next snapshot; `state` goes to the other stack.
+    bool undo(T& state) { return trade(_undo, _redo, state); }
+    bool redo(T& state) { return trade(_redo, _undo, state); }
+    bool can_undo() const { return !_undo.empty(); }
+    bool can_redo() const { return !_redo.empty(); }
+    void clear() {
+        _undo.clear();
+        _redo.clear();
+    }
+
+private:
+    static bool trade(std::vector<T>& from, std::vector<T>& to, T& state) {
+        if (from.empty()) return false;
+        to.push_back(std::move(state));
+        state = std::move(from.back());
+        from.pop_back();
+        return true;
+    }
+    std::vector<T> _undo, _redo;
+};
+using StencilHistory = SnapshotHistory<app::FrameStencil>;
 
 }  // namespace gui

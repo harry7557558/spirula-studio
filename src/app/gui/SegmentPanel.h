@@ -82,6 +82,16 @@ public:
 private:
     struct Rgb;
     struct Job;
+    // Select picks shapes; Points drops the model's clicks.
+    enum class DrawTool { Select, Points, Shape, Eraser, Path, Pen };
+    // One undo step. Clicks only where the step changed them: a stencil
+    // converts on its own, and undoing it leaves the clicks as they are.
+    struct CanvasStep {
+        CanvasStep(app::FrameStencil s, std::optional<std::vector<MaskClick>> c = std::nullopt)
+            : stencil(std::move(s)), clicks(std::move(c)) {}
+        app::FrameStencil stencil;
+        std::optional<std::vector<MaskClick>> clicks;   // every input's: settings.clicks
+    };
 
     void start_job(const MaskSettings& s, const app::FrameMask& stencil);
     void start_detect();
@@ -96,23 +106,48 @@ private:
     void upload_stencil(const app::FrameMask& stencil, const float win[4], int w, int h);
     void draw_image(MaskSettings& settings, app::FrameStencil& stencil,
                     bool& edited);
-    void draw_objects(MaskSettings& settings, bool& edited);
+    void draw_objects(MaskSettings& settings, const app::FrameStencil& stencil, bool& edited);
     void draw_stencil(app::FrameStencil& stencil, bool& edited);
-    void draw_tools(app::FrameStencil& stencil, bool& edited);
+    void draw_tools(MaskSettings& settings, app::FrameStencil& stencil, bool& edited);
     void draw_saved_areas(app::FrameStencil& stencil);
     void start_editing(app::FrameStencil& stencil, const StencilPreset& set);
     bool show_camera(const std::string& camera);
-    // A pen shape's anchors and handles under Points, or the pen with Ctrl:
+    // A pen shape's anchors and handles under Select, or the pen with Ctrl:
     // hover, grab, drag, and the history step on release. True: the pointer
     // is on one of them, so the click is not the canvas's.
     bool edit_points(app::FrameStencil& stencil, app::MaskShape& shape, float mu, float mv,
                      float cw, float ch, bool hovered, bool& edited);
+    // A lone pick's handles; with `select`, picking, moving and box-selecting
+    // shapes and clicks too. (mu, mv) is the pointer, normalized, on a canvas
+    // of cw x ch pixels. True while the pointer is theirs.
+    bool select_on_canvas(MaskSettings& settings, app::FrameStencil& stencil, float mu, float mv,
+                          float cw, float ch, bool pointer, bool select, bool& edited);
+    // Points: grab and drag the model's clicks on this frame. True while the
+    // pointer is on one or moving them.
+    bool drag_clicks(MaskSettings& settings, const app::FrameStencil& stencil, float mu,
+                     float mv, float cw, float ch, bool pointer, bool& edited);
+    // The shown click under the pointer, as a settings.clicks index, or -1.
+    int click_at(const MaskSettings& settings, float mu, float mv, float cw, float ch) const;
+    // Moves the picked clicks by a normalized step, kept on the picture.
+    void move_clicks(MaskSettings& settings, float du, float dv);
+    // Delete (when `erase`), Ctrl+A, Ctrl+I and Ctrl+D on what the tool
+    // picks: clicks under Points, shapes under the drawing tools, both under Select.
+    void selection_keys(MaskSettings& settings, app::FrameStencil& stencil, bool erase,
+                        bool& edited);
+    // The model's clicks on the shown frame and camera, as settings.clicks indices.
+    std::vector<int> clicks_here(const MaskSettings& settings) const;
+    // Points needs a model that takes clicks.
+    bool clicks_ok() const;
+    DrawTool default_tool() const;
     // The pen over the selected pen shape: add, delete or convert an anchor.
     bool pen_on_shape(app::FrameStencil& stencil, app::MaskShape& shape, float mu, float mv,
                       float cw, float ch, bool hovered, bool& edited);
     // Every change to the stencil goes through here, for undo.
     void change_shapes(app::FrameStencil& stencil, bool& edited);
-    void undo_shapes(app::FrameStencil& stencil, bool redo, bool& edited);
+    // Before a step that changes the model's clicks, with or without shapes.
+    void change_clicks(const app::FrameStencil& stencil, const MaskSettings& settings,
+                       bool& edited);
+    void undo_step(MaskSettings& settings, app::FrameStencil& stencil, bool redo, bool& edited);
     // A plain stroke removes; Subtract, the eraser and Ctrl each flip it.
     bool stroke_removes(bool ctrl) const;
 
@@ -175,14 +210,31 @@ private:
     bool _border_ready = false;         // guarded by _mu
     std::atomic<bool> _detecting{false};
     bool _detect_asked = false;         // a fit has been asked for at least once
-    int  _shape_sel = -1;               // which shape carries handles
-    // Which of its handles is being dragged, kDragBody for the whole shape,
+    // Picked shapes of scope(); a lone one carries handles. _sel_camera is
+    // the camera scope() edited when they were picked: another clears them.
+    ListSelection _shape_sel;
+    std::string _sel_camera;
+    // Which of its handles is being dragged, kDragBody for every picked shape,
     // -1 for none. The body drag is relative, so it also remembers where the
     // pointer was last frame.
     static constexpr int kDragBody = -2;
     int   _drag_handle = -1;
     float _drag_from_u = 0.0f, _drag_from_v = 0.0f;
-    // A pen shape's point being dragged (Points, or the pen with Ctrl or
+    int   _drag_pick = -1;              // a press on a picked shape: picked alone if it never moves
+    // Select's box drag, normalized: where it started, and what was picked
+    // before it (Shift adds to that, Ctrl toggles).
+    bool  _marquee = false;
+    float _marquee_from[2] = {0.0f, 0.0f};
+    ListSelection _marquee_base, _marquee_click_base;
+    bool  _marquee_toggle = false;
+    // The model's clicks on this frame under Select and Points, as
+    // settings.clicks indices. A kDragBody drag moves them with the shapes.
+    ListSelection _click_sel;
+    bool  _click_drag = false;          // Points' drag
+    bool  _click_moved = false;
+    float _click_from[2] = {0.0f, 0.0f};    // pointer last frame, normalized
+    int   _click_pick = -1;             // as _drag_pick
+    // A pen shape's point being dragged (Select, or the pen with Ctrl or
     // Alt), relative like the body: where it and the pointer were at the grab.
     PenPart _pt_part = PenPart::None;
     int   _pt_anchor = -1;              // also the picked anchor Delete removes
@@ -201,13 +253,15 @@ private:
     bool _panning = false;
 
     // ---- the drawing tools ----
-    enum class DrawTool { Select, Points, Shape, Eraser, Path, Pen };
-    DrawTool _draw = DrawTool::Select;
+    DrawTool _draw = DrawTool::Points;
     EditTool _tool;                     // Box to Brush, for Shape and Eraser
     bool _subtract = false;
     float _brush_pct = 2.0f;            // radius, % of the picture's shorter side
-    StencilHistory _history;
+    SnapshotHistory<CanvasStep> _history;
     app::FrameStencil _drag_before;     // the stencil as a drag found it
+    // And the clicks, when it may move them; empty after a click placed by the
+    // same press, whose step is already taken.
+    std::optional<std::vector<MaskClick>> _drag_clicks;
     std::string _drag_before_key;       // and its edited shapes, spelled
     bool _shapes_edited = false;
     std::vector<StencilPreset> _saved;  // refreshed when the load popup opens
