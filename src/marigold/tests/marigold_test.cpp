@@ -350,7 +350,7 @@ bool row_sums_match(const std::vector<float>& v, const std::vector<double>& want
             sum += v[k];
             mag += std::fabs(v[k]);
         }
-        if (!(std::fabs(sum - want[i]) <= 1e-4 * mag + 1e-6)) return false;
+        if (!std::isfinite(mag) || !(std::fabs(sum - want[i]) <= 1e-4 * mag + 1e-6)) return false;
     }
     return true;
 }
