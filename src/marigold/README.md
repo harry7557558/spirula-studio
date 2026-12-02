@@ -114,9 +114,12 @@ reference sets `allow_bf16_reduced_precision_reduction = False` to match.
   per-subpixel bias goes on as a 2x2 tile.
 
 `model/Vae.cpp`: the mid-block attention has one 384-wide head, past the fused
-kernel's 256, so it is chunked GEMMs and a row softmax. The decoder's
-upsample-and-conv runs in bands of rows; its full-size input would be the
-largest buffer in the VAE. The posterior mean is used where Marigold samples:
+kernel's 256, so it is chunked GEMMs and a row softmax; `x` normalized and fp16
+`k` and `v^T` are whole, the rest is a block of rows at a time. Every other
+layer is local, so each pass streams the levels above the 1/8 map: each block
+holds a band of rows and its halo, with zero rows at the image's edges, and
+pulls the rows it needs from the block before. Each convolution sums the inputs
+it sums over the whole map. The posterior mean is used where Marigold samples:
 its std is ~2e-4 against unit latents.
 
 ## Memory: RAM, VRAM and PCIe
@@ -133,7 +136,8 @@ The weights are read from the file every pass and never held in process
 memory: the OS page cache keeps what fits, so host RSS stays near 1 GB.
 `SS_MARIGOLD_VRAM_MB` caps what Marigold plans for (tests, a shared GPU).
 
-RTX 5070 (12 GB), both maps, 2048x1360 photo at 3626 tokens:
+RTX 5070 (12 GB), both maps, 2048x1360 photo at 3626 tokens, measured before
+the VAE was streamed:
 
 | VRAM plan | blocks resident | seconds an image | peak VRAM |
 |---|---|---|---|
@@ -144,6 +148,12 @@ RTX 5070 (12 GB), both maps, 2048x1360 photo at 3626 tokens:
 The streaming hides completely. A depth pass at that size is 5.2 s: MLPs 2.1 s
 and q/k/v 0.9 s (GEMMs at 16–17 TFLOP/s), attention 2.0 s (fp32, 5.8 TFLOP/s),
 output projections 0.25 s.
+
+GTX 1660 SUPER (6 GB), depth, 1168x784 at 3577 tokens: 27 blocks resident,
+33.1 s an image; before the VAE was streamed, 18 blocks and 32.9 s. The VAE's
+working memory is 0.33 GB there and 0.42 GB at 2048x1536, against 1.42 and
+4.79 GB before. 2352x1568 at 14406 tokens takes 225 s; before, its 5.8 GB
+arena did not fit.
 
 **Batching.** Images of one size share a pass (`Predictor::batchCapacity`,
 from the VRAM plan): the expansions and the streamed weights are spent once
@@ -210,6 +220,3 @@ Normals, default path: 1.0e-3 on the decoded image.
   `Q K^T` on tensor cores would keep the accuracy at a fraction of the time.
 - **The text stream costs 340 tokens a face.** Small split faces pay it each;
   nothing in the model shares it.
-- **No tiling in the VAE.** The working memory is the VAE's, 1.5 KB a pixel:
-  1.45 GB at the default ~1 MP, 3.2 GB at 2 MP. Banding the full-resolution
-  blocks as the upsample is banded would bound it.
