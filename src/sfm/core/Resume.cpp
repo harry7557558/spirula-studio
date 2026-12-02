@@ -82,12 +82,6 @@ void forget(const fs::path& file) {
     fs::remove(file, ec);
 }
 
-void clear(const std::string& workspace) {
-    if (workspace.empty()) return;
-    std::error_code ec;
-    fs::remove_all(dir(workspace), ec);
-}
-
 // ---------------------------------------------------------------------------
 // The pair list
 // ---------------------------------------------------------------------------

@@ -53,17 +53,9 @@ const Msg& step_name(Stage s) {
     return dmsg::step_frames;
 }
 
-ImVec4 step_color(StageStatus st) {
-    switch (st) {
-        case StageStatus::Running: return kOk;
-        case StageStatus::Failed:  return kErr;
-        case StageStatus::Done:    return ImGui::GetStyle().Colors[ImGuiCol_Text];
-        default:                   return kDim;
-    }
-}
-
-// A run's steps as a row, in the order it takes them, the running one with its
-// own bar under it. This is what the log used to be the only view of.
+// A run's steps as a stepper, in the order it takes them: a mark for each (a
+// tick when done, a ring while running, a cross when it failed), joined, and
+// the running one's bar under them. Wraps when the row is too narrow.
 struct RunStep {
     Stage stage;
     const Msg* name;
@@ -72,19 +64,62 @@ struct RunStep {
 void draw_run_steps(const RunProgress& prog, const std::vector<RunStep>& steps) {
     Stage running = Stage::Frames;
     bool any = false;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float d = std::round(ImGui::GetFontSize() * 1.15f), gap = px(kSpaceS);
+    const float link = px(20.0f), lh = ImGui::GetFrameHeight(), fs = ImGui::GetFontSize();
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float right = origin.x + ImGui::GetContentRegionAvail().x;
+    float x = origin.x, y = origin.y;
+    bool prev_done = false;
     for (size_t i = 0; i < steps.size(); i++) {
         const StageProgress p = prog.stage(steps[i].stage);
-        if (i) {
-            ImGui::SameLine(0.0f, px(6.0f));
-            ui::TextDisabledRaw(">");
-            ImGui::SameLine(0.0f, px(6.0f));
+        const char* name = steps[i].name->get();
+        const bool live = p.status == StageStatus::Running;
+        if (live) ui::PushBold();
+        const float w = d + gap + ImGui::CalcTextSize(name).x;
+        if (i && x + link + w > right) {
+            x = origin.x;
+            y += lh + px(kSpaceXs);
+        } else if (i) {
+            dl->AddLine(ImVec2(x + px(5.0f), y + 0.5f * lh), ImVec2(x + link - px(5.0f), y + 0.5f * lh),
+                        ImGui::GetColorU32(prev_done ? fade(kOk, 0.6f) : kLineStrong), px(1.5f));
+            x += link;
         }
-        ui::TextColored(step_color(p.status), *steps[i].name);
-        if (p.status == StageStatus::Running) {
+        const ImVec2 c(x + 0.5f * d, y + 0.5f * lh);
+        const float r = 0.5f * d, is = std::round(d * 0.62f);
+        const ImVec2 ip(c.x - 0.5f * is, c.y - 0.5f * is);
+        ImVec4 ink = kTextHint;
+        switch (p.status) {
+            case StageStatus::Done:
+                dl->AddCircleFilled(c, r, ImGui::GetColorU32(fade(kOk, 0.18f)));
+                draw_icon(dl, Icon::Check, ip, is, ImGui::GetColorU32(kOk));
+                ink = kTextSecondary;
+                break;
+            case StageStatus::Running:
+                dl->AddCircleFilled(c, r, ImGui::GetColorU32(kAccentSoft));
+                dl->AddCircle(c, r - px(0.5f), ImGui::GetColorU32(kAccentText), 0, px(1.5f));
+                dl->AddCircleFilled(c, r * 0.36f, ImGui::GetColorU32(kAccentText));
+                ink = kText;
+                break;
+            case StageStatus::Failed:
+                dl->AddCircleFilled(c, r, ImGui::GetColorU32(fade(kErr, 0.2f)));
+                draw_icon(dl, Icon::Close, ip, is, ImGui::GetColorU32(kErr));
+                ink = kErr;
+                break;
+            default:
+                dl->AddCircle(c, r - px(0.5f), ImGui::GetColorU32(kLineStrong), 0, px(1.2f));
+                break;
+        }
+        dl->AddText(ImVec2(x + d + gap, y + 0.5f * (lh - fs)), ImGui::GetColorU32(ink), name);
+        if (live) ImGui::PopFont();
+        x += w;
+        prev_done = p.status == StageStatus::Done;
+        if (live) {
             running = steps[i].stage;
             any = true;
         }
     }
+    ImGui::Dummy(ImVec2(std::max(1.0f, right - origin.x), y + lh - origin.y));
 
     // A step that can say how far through it is gets a bar; one that cannot
     // gets its own sentence. Either way the time it has taken is shown.

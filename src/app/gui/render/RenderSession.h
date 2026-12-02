@@ -26,6 +26,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -127,6 +128,18 @@ public:
     std::string suggested_output_name() const;
     // Rendering: the owner keeps the pane's model where it is meanwhile.
     bool exporting() const { return _job.state != Job::Idle; }
+    // The export that ended since the last call: whether it was written, and
+    // its path or the error. Cancelled ones are not reported.
+    struct ExportEnd {
+        bool ok = false;
+        std::string text;
+    };
+    bool take_export_end(ExportEnd& out) {
+        if (!_export_end) return false;
+        out = std::move(*_export_end);
+        _export_end.reset();
+        return true;
+    }
     // Playing back or exporting: the window keeps drawing.
     bool animating() const;
 
@@ -434,6 +447,7 @@ private:
     std::vector<std::string> _log;
     std::string _status;
     bool _status_err = false, _status_done = false;
+    std::optional<ExportEnd> _export_end;
 };
 
 }  // namespace render

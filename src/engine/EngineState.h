@@ -871,6 +871,9 @@ struct EngineState {
     // batching). Set by engine_setup_data_manager(); when present, the new
     // engine_train_step_managed() entrypoint pulls per-step inputs from it.
     std::unique_ptr<DataManager> dm;
+    // The validation views alone, unsplit (engine_set_val_data_manager); null
+    // when engine_val_forward reads them from `dm`.
+    std::unique_ptr<DataManager> val_dm;
     // Seconds managed steps spent blocked on dm->next_train_step(), since last taken.
     double data_wait_seconds = 0.0;
 

@@ -60,7 +60,10 @@ capacity, release on disable, and enabled/disabled checkpoint restoration.
 `projective_resume` checks that full checkpoints retain their anchors, moments,
 and information. `eval_views_once` checks exact indexed traversal with CPU and
 disk caches, and `masked_eval_metrics` checks valid-pixel normalization, SSIM
-support, and masked color fitting. See
+support, masked color fitting, several predictions' SSIM in one pass against
+each alone, and the color fit against plain per-pixel normal equations.
+`eval_score_parity` holds the device scoring (the color fit, L1 / PSNR / SSIM,
+masked and not, the mask resample) to that host reference; `bench W H` times it. See
 [projective depth optimization](notes/projective-depth.md) for the update and
 evaluation definitions.
 

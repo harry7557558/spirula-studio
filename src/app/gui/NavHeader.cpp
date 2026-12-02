@@ -1,5 +1,5 @@
-// The row every screen but Home starts with -- the way back, the way home and
-// the links to where a dataset's work goes next -- and the two questions
+// The row every screen but Home starts with -- the way back, the screen's
+// name and the links to where a dataset's work goes next -- and the two questions
 // asked before running work is stopped: leaving its screen, and quitting.
 
 #include "app/gui/GuiApp.h"
@@ -42,19 +42,18 @@ bool same_folder(const std::string& a, const std::string& b) {
 void GuiApp::draw_screen_header(const i18n::Msg* title, const std::function<void()>& links,
                                 bool enabled) {
     ImGui::BeginDisabled(!enabled);
-    // Home first, where it always is; one button does both when Back leads there.
-    const bool deeper = _screen == Screen::Viewer && viewer_mode() > _viewer_base_mode;
-    if (back_target() != Screen::Home || deeper) {
-        if (ui::Button(msg::screen_home)) request_go_home();
-        ui::help_on_hover(msg::nav_home_help);
-        ImGui::SameLine();
+    // Back as an arrow; where it leads is in its tooltip. Home is on the rail.
+    if (ui::IconButtonRaw("###nav_back", Icon::Back, ui::Tone::Ghost))
+        request_back();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled) &&
+        ImGui::BeginTooltip()) {
+        ui::Text(msg::nav_back, {back_name().get()});
+        ui::TextDisabled(msg::nav_back_help);
+        ImGui::EndTooltip();
     }
-    if (ui::Button(msg::nav_back, {back_name().get()})) request_back();
-    ui::help_on_hover(msg::nav_back_help);
     if (title) {
-        ImGui::SameLine(0.0f, px(14.0f));
-        ImGui::AlignTextToFramePadding();
-        ui::Text(*title);
+        ImGui::SameLine(0.0f, px(10.0f));
+        ui::ScreenTitle(*title);
     }
     if (links) links();
     ImGui::EndDisabled();
@@ -71,7 +70,9 @@ void GuiApp::draw_dataset_links(const DatasetFolders& f, unsigned links, float r
     bool first = true;
     // A link that would run into what the row keeps on its right starts a new line.
     auto next = [&](const i18n::Msg& m) {
-        const float w = ImGui::CalcTextSize(m.get()).x + 2.0f * ImGui::GetStyle().FramePadding.x;
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float w = ImGui::CalcTextSize(m.get()).x + 2.0f * st.FramePadding.x +
+                        ui::icon_size_for(ImGui::GetFrameHeight()) * 0.9f + st.ItemInnerSpacing.x;
         ImGui::SameLine(0.0f, first ? px(18.0f) : -1.0f);
         if (ImGui::GetContentRegionAvail().x - reserve < w) ImGui::NewLine();
         first = false;
@@ -82,7 +83,7 @@ void GuiApp::draw_dataset_links(const DatasetFolders& f, unsigned links, float r
     ImGui::BeginDisabled(busy);
     if (links & kLinkMesh) {
         next(msg::link_mesh);
-        if (ui::Button(msg::link_mesh)) {
+        if (ui::IconTextButton(msg::link_mesh, Icon::Mesh, ui::Tone::Ghost)) {
             const std::string path = model;
             request_leave(Screen::Mesh, [this, path] {
                 set_mesh_source(path);
@@ -93,7 +94,7 @@ void GuiApp::draw_dataset_links(const DatasetFolders& f, unsigned links, float r
     }
     if (links & kLinkDataset) {
         next(msg::link_dataset);
-        if (ui::Button(msg::link_dataset)) {
+        if (ui::IconTextButton(msg::link_dataset, Icon::Dataset, ui::Tone::Ghost)) {
             const std::string dir = f.dir;
             request_leave(Screen::NewDataset, [this, dir] { open_dataset_screen(dir); });
         }
@@ -101,17 +102,18 @@ void GuiApp::draw_dataset_links(const DatasetFolders& f, unsigned links, float r
     }
     if (links & kLinkTrain) {
         next(dmsg::open_in_trainer);
-        // Green where it is the screen's next step. A reconstruction's build
+        // The accent where it is the screen's next step. A reconstruction's build
         // log is the first thing to read if training on it goes wrong, so the
         // handoff keeps it.
         const bool from_dataset = _screen == Screen::NewDataset;
-        if (from_dataset ? ui::GoButton(dmsg::open_in_trainer) : ui::Button(dmsg::open_in_trainer))
+        if (ui::IconTextButton(dmsg::open_in_trainer, Icon::Train,
+                               from_dataset ? ui::Tone::Primary : ui::Tone::Ghost))
             request_open_dataset(f, /*keep_log=*/from_dataset);
         ui::help_on_hover_disabled(msg::link_train_help);
     }
     if (links & kLinkEdit) {
         next(emsg::sparse_edit);
-        if (ui::Button(emsg::sparse_edit)) {
+        if (ui::IconTextButton(emsg::sparse_edit, Icon::Pencil, ui::Tone::Ghost)) {
             _edit_after_open = true;
             _sparse_edit_src = f;
             request_open_splat(f.dir);
@@ -120,12 +122,12 @@ void GuiApp::draw_dataset_links(const DatasetFolders& f, unsigned links, float r
     }
     if (links & kLinkDense) {
         next(dense::edit_cloud);
-        if (ui::Button(dense::edit_cloud)) edit_dense_cloud(f);
+        if (ui::IconTextButton(dense::edit_cloud, Icon::Points, ui::Tone::Ghost)) edit_dense_cloud(f);
         ui::help_on_hover_disabled(dense::edit_cloud_help);
     }
     if (links & kLinkMasks) {
         next(mmsg::correct_masks);
-        if (ui::Button(mmsg::correct_masks)) {
+        if (ui::IconTextButton(mmsg::correct_masks, Icon::Mask, ui::Tone::Ghost)) {
             // Folders as a run's config spells them: relative to the dataset,
             // empty for the parser's default.
             const TrainConfig stock;
@@ -139,7 +141,7 @@ void GuiApp::draw_dataset_links(const DatasetFolders& f, unsigned links, float r
     }
     if (links & kLinkRegion) {
         next(roi::editor_button);
-        if (ui::Button(roi::editor_button)) {
+        if (ui::IconTextButton(roi::editor_button, Icon::Region, ui::Tone::Ghost)) {
             const spirula::RoiChoice now = spirula::resolve_roi_setting(_cfg.roi_region, f.dir);
             open_roi_editor(f.dir, same_folder(f.dir, _cfg.data) && !now.off ? now.path : std::string());
         }
@@ -147,7 +149,7 @@ void GuiApp::draw_dataset_links(const DatasetFolders& f, unsigned links, float r
     }
     if (links & kLinkPartition) {
         next(part::open_button);
-        if (ui::Button(part::open_button)) open_partition_panel(f);
+        if (ui::IconTextButton(part::open_button, Icon::Partition, ui::Tone::Ghost)) open_partition_panel(f);
         ui::help_on_hover_disabled(part::open_button_help);
     }
     ImGui::EndDisabled();
@@ -248,7 +250,7 @@ void GuiApp::draw_leave_modal() {
     }
     ui::TextWrapped(*t.body);
     ImGui::Spacing();
-    if (ui::Button(msg::leave_stop, ImVec2(px(kModalButtonW), 0.0f))) {
+    if (ui::ToneButton(msg::leave_stop, ui::Tone::Danger, ImVec2(px(kModalButtonW), 0.0f))) {
         stop_work(_leave_ask.work);
         _pending = Pending::Leave;
         _pending_then = std::move(_leave_ask.go);
@@ -283,7 +285,7 @@ void GuiApp::draw_quit_modal() {
         ui::Text(*w);
     }
     ImGui::Spacing();
-    if (ui::Button(msg::quit_anyway, ImVec2(px(kModalButtonW), 0.0f))) {
+    if (ui::ToneButton(msg::quit_anyway, ui::Tone::Danger, ImVec2(px(kModalButtonW), 0.0f))) {
         _quit = true;
         _quit_shown = false;
         ImGui::CloseCurrentPopup();

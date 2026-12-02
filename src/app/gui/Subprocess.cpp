@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <thread>
 #include <mutex>
@@ -92,7 +93,8 @@ std::string quote_arg(const std::string& a) {
 // The job is assigned atomically at creation: even death during launch cannot
 // strand a suspended child. Only this owner holds its non-inheritable handle.
 bool create_owned_process(char* command, const char* cwd, STARTUPINFOA& startup,
-                          DWORD flags, PROCESS_INFORMATION& process, HANDLE& job) {
+                          DWORD flags, PROCESS_INFORMATION& process, HANDLE& job,
+                          const ChildFile* file = nullptr) {
     job = CreateJobObjectA(nullptr, nullptr);
     if (!job) return false;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
@@ -103,12 +105,34 @@ bool create_owned_process(char* command, const char* cwd, STARTUPINFOA& startup,
         job = nullptr;
         return false;
     }
-    HANDLE inherited[3];
+    HANDLE inherited[4];
     size_t count = 0;
     for (HANDLE h : {startup.hStdInput, startup.hStdOutput, startup.hStdError}) {
         if (!h || h == INVALID_HANDLE_VALUE) continue;
         if (std::find(inherited, inherited + count, h) == inherited + count)
             inherited[count++] = h;
+    }
+    HANDLE duplicate = nullptr;
+    std::wstring environment;
+    if (file) {
+        const auto source = GetEnvironmentStringsW();
+        if (!source || !DuplicateHandle(GetCurrentProcess(), reinterpret_cast<HANDLE>(file->handle),
+                GetCurrentProcess(), &duplicate, 0, TRUE, DUPLICATE_SAME_ACCESS)) {
+            if (source) FreeEnvironmentStringsW(source);
+            CloseHandle(job);
+            job = nullptr;
+            return false;
+        }
+        inherited[count++] = duplicate;
+        std::wstring key(file->env_key, file->env_key + std::strlen(file->env_key));
+        key += L'=';
+        for (const wchar_t* e = source; *e; e += std::wcslen(e) + 1)
+            if (_wcsnicmp(e, key.c_str(), key.size()) != 0)
+                environment.append(e, std::wcslen(e) + 1);
+        FreeEnvironmentStringsW(source);
+        environment += key + std::to_wstring(reinterpret_cast<std::uintptr_t>(duplicate));
+        environment.push_back(L'\0');
+        flags |= CREATE_UNICODE_ENVIRONMENT;
     }
     SIZE_T bytes = 0;
     InitializeProcThreadAttributeList(nullptr, 2, 0, &bytes);
@@ -125,8 +149,9 @@ bool create_owned_process(char* command, const char* cwd, STARTUPINFOA& startup,
         UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
                                   &job, sizeof job, nullptr, nullptr) &&
         CreateProcessA(nullptr, command, nullptr, nullptr, TRUE,
-                       flags | EXTENDED_STARTUPINFO_PRESENT, nullptr, cwd,
+                       flags | EXTENDED_STARTUPINFO_PRESENT, file ? environment.data() : nullptr, cwd,
                        &extended.StartupInfo, &process);
+    if (duplicate) CloseHandle(duplicate);
     if (initialized) DeleteProcThreadAttributeList(attributes);
     if (!ok) {
         CloseHandle(job);
@@ -252,7 +277,8 @@ int run_process(const std::vector<std::string>& argv,
                 const std::string& cwd,
                 const std::function<void(const std::string&)>& on_line,
                 const std::atomic<bool>& cancel,
-                const std::function<void()>& on_poll) {
+                const std::function<void()>& on_poll,
+                const ChildFile* file) {
     if (argv.empty()) return kSpawnFailed;
     std::string cmdline;
     for (size_t i = 0; i < argv.size(); i++)
@@ -277,7 +303,7 @@ int run_process(const std::vector<std::string>& argv,
     OwnedJob job;
     BOOL ok = create_owned_process(cmd.data(),
                                    cwd.empty() ? nullptr : cwd.c_str(),
-                                   si, CREATE_NO_WINDOW, pi, job.handle);
+                                   si, CREATE_NO_WINDOW, pi, job.handle, file);
     CloseHandle(wr);
     if (!ok) { CloseHandle(rd); return kSpawnFailed; }
     CloseHandle(pi.hThread);
@@ -690,7 +716,7 @@ struct ExecArgs {
     std::vector<char*> args, environment, shell;
     std::vector<std::string> paths;
     std::vector<int> ancestors = inherited_completions();
-    std::string metadata;
+    std::string metadata, file_metadata;
 
     explicit ExecArgs(const std::vector<std::string>& argv) {
         args.reserve(argv.size() + 1);
@@ -726,14 +752,18 @@ struct ExecArgs {
         }
     }
 
-    void prepare(int completion) {
+    void prepare(int completion, const ChildFile* file) {
         metadata = completion_key;
         for (int fd : ancestors) metadata += std::to_string(fd) + ",";
         metadata += std::to_string(completion);
+        const std::string key = file ? std::string(file->env_key) + '=' : "";
+        if (file) file_metadata = key + std::to_string(file->handle);
         for (char** entry = environ; entry && *entry; ++entry)
-            if (std::strncmp(*entry, completion_key, sizeof completion_key - 1) != 0)
+            if (std::strncmp(*entry, completion_key, sizeof completion_key - 1) != 0 &&
+                (!file || std::strncmp(*entry, key.c_str(), key.size()) != 0))
                 environment.push_back(*entry);
         environment.push_back(metadata.data());
+        if (file) environment.push_back(file_metadata.data());
         environment.push_back(nullptr);
     }
 
@@ -863,7 +893,7 @@ bool group_settled(pid_t worker) {
 
 // A guardian outside the work group owns its lifetime. EOF is also delivered
 // on SIGKILL of the caller, unlike a signal handler or atexit cleanup.
-pid_t fork_owned(OwnedChild& child, ExecArgs& exec) {
+pid_t fork_owned(OwnedChild& child, ExecArgs& exec, const ChildFile* file = nullptr) {
     std::unique_lock<std::mutex> lock(spawn_mutex);
     int owner[2], status[2], completion[2];
     if (pipe(owner) != 0) return -1;
@@ -888,7 +918,7 @@ pid_t fork_owned(OwnedChild& child, ExecArgs& exec) {
             return -1;
         }
     }
-    exec.prepare(completion[1]);
+    exec.prepare(completion[1], file);
     std::vector<int> keep = exec.ancestors;
     keep.insert(keep.end(), {owner[0], status[1], completion[0]});
     std::sort(keep.begin(), keep.end());
@@ -1003,14 +1033,16 @@ int run_process(const std::vector<std::string>& argv,
                 const std::string& cwd,
                 const std::function<void(const std::string&)>& on_line,
                 const std::atomic<bool>& cancel,
-                const std::function<void()>& on_poll) {
+                const std::function<void()>& on_poll,
+                const ChildFile* file) {
     if (argv.empty()) return kSpawnFailed;
+    if (file && (file->handle < 3 || file->handle > INT_MAX)) return kSpawnFailed;
     ExecArgs exec(argv);
     int fds[2];
     if (!owned_pipe(fds)) return kSpawnFailed;
 
     OwnedChild child;
-    pid_t pid = fork_owned(child, exec);
+    pid_t pid = fork_owned(child, exec, file);
     if (pid < 0) { close(fds[0]); close(fds[1]); return kSpawnFailed; }
     if (pid == 0) {
         dup2(fds[1], STDOUT_FILENO);
@@ -1018,6 +1050,7 @@ int run_process(const std::vector<std::string>& argv,
         close(fds[0]);
         close(fds[1]);
         if (!cwd.empty() && chdir(cwd.c_str()) != 0) _exit(127);
+        if (file && fcntl(static_cast<int>(file->handle), F_SETFD, 0) != 0) _exit(127);
         exec.execute();
     }
     close(fds[1]);
@@ -1433,6 +1466,12 @@ bool open_url(const std::string& url) {
 }
 
 #endif
+
+bool show_in_folder(const std::string& path) {
+    std::error_code ec;
+    const fs::path p = fs::u8path(path);
+    return open_url((fs::is_directory(p, ec) ? p : p.parent_path()).u8string());
+}
 
 ProcessPipe::ProcessPipe() : _impl(new Impl) {}
 ProcessReader::ProcessReader() : _impl(new Impl) {}

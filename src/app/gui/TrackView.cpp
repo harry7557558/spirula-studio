@@ -15,6 +15,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 
 namespace gui {
 
@@ -23,15 +24,27 @@ namespace gmsg = spirula::i18n::msg::gui;
 
 namespace {
 
-// One colour a chunk, so a break in the path is seen as one.
-const ImU32 kChunkColours[] = {
-    IM_COL32(96, 196, 255, 255), IM_COL32(255, 176, 84, 255), IM_COL32(140, 226, 130, 255),
-    IM_COL32(240, 130, 190, 255), IM_COL32(190, 160, 255, 255), IM_COL32(240, 220, 110, 255)};
+// The view's colours on black, and on the light theme's white. One colour a
+// chunk, so a break in the path is seen as one.
+struct Inks {
+    ImU32 bg, chunk[6], kept, kept_guess, at, rig, axis[3];
+};
+const Inks kInks[2] = {
+    {IM_COL32(22, 24, 28, 255),
+     {IM_COL32(96, 196, 255, 255), IM_COL32(255, 176, 84, 255), IM_COL32(140, 226, 130, 255),
+      IM_COL32(240, 130, 190, 255), IM_COL32(190, 160, 255, 255), IM_COL32(240, 220, 110, 255)},
+     IM_COL32(255, 255, 255, 230), IM_COL32(200, 200, 200, 140), IM_COL32(40, 255, 255, 255),
+     IM_COL32(255, 255, 255, 255),
+     {IM_COL32(255, 96, 96, 255), IM_COL32(96, 255, 96, 255), IM_COL32(110, 150, 255, 255)}},
+    {IM_COL32(255, 255, 255, 255),
+     {IM_COL32(20, 130, 210, 255), IM_COL32(220, 115, 20, 255), IM_COL32(45, 150, 50, 255),
+      IM_COL32(200, 60, 140, 255), IM_COL32(120, 80, 220, 255), IM_COL32(175, 145, 0, 255)},
+     IM_COL32(24, 26, 32, 230), IM_COL32(90, 96, 110, 140), IM_COL32(0, 150, 170, 255),
+     IM_COL32(24, 26, 32, 255),
+     {IM_COL32(210, 40, 40, 255), IM_COL32(30, 150, 30, 255), IM_COL32(40, 80, 220, 255)}},
+};
 // What is being solved for now: a colour no scene has much of.
 const ImU32 kActive = IM_COL32(255, 40, 220, 255);
-const ImU32 kKept = IM_COL32(255, 255, 255, 230), kKeptGuess = IM_COL32(200, 200, 200, 140);
-const ImU32 kAt = IM_COL32(40, 255, 255, 255);
-const ImU32 kRig = IM_COL32(255, 255, 255, 255);
 const size_t kDrawnPoints = 80000;
 // Before px(): a line's width, the camera's dot, a kept frame's mark, the
 // margin of what sits over the view, the least the view is tall.
@@ -241,7 +254,7 @@ void TrackViews::draw_picture(Shown& p, const ImVec2& at, const ImVec2& size) {
     const ImVec2 max(min.x + w, min.y + hh);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddImage(_tex.id(), min, max);
-    dl->AddRect(min, max, kAt, 0.0f, 0, px(1.0f));
+    dl->AddRect(min, max, kInks[light_theme() ? 1 : 0].at, 0.0f, 0, px(1.0f));
 }
 
 void TrackViews::paint(const Shown& p, const ImVec2& at, const ImVec2& size, int64_t frame) {
@@ -256,8 +269,9 @@ void TrackViews::paint(const Shown& p, const ImVec2& at, const ImVec2& size, int
     const ImGuiIO& io = ImGui::GetIO();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 br(at.x + size.x, at.y + size.y);
+    const Inks& ink = kInks[light_theme() ? 1 : 0];
     dl->PushClipRect(at, br, true);
-    dl->AddRectFilled(at, br, IM_COL32(22, 24, 28, 255));
+    dl->AddRectFilled(at, br, ink.bg);
 
     // Each chunk is in a frame of its own: one that is upright has +Z up, one
     // that is not has the first camera's axes, y down. Laid out in a row.
@@ -395,7 +409,7 @@ void TrackViews::paint(const Shown& p, const ImVec2& at, const ImVec2& size, int
         const size_t n = path.size() / 3;
         if (n < 2) continue;
         const size_t every = std::max<size_t>(1, n / 20000);
-        const ImU32 col = kChunkColours[k % (sizeof kChunkColours / sizeof kChunkColours[0])];
+        const ImU32 col = ink.chunk[k % std::size(ink.chunk)];
         ImVec2 prev;
         bool have = false;
         for (size_t i = 0; i < n; i += every) {
@@ -408,7 +422,7 @@ void TrackViews::paint(const Shown& p, const ImVec2& at, const ImVec2& size, int
     }
     // The frames the run keeps: a guess while the pass runs, then the plan.
     if (_show_kept) {
-        const ImU32 col = p.view.plan_final ? kKept : kKeptGuess;
+        const ImU32 col = p.view.plan_final ? ink.kept : ink.kept_guess;
         for (size_t k = 0; k < chunks.size(); k++) {
             const std::vector<int64_t>& fr = chunks[k].frame;
             if (fr.empty()) continue;
@@ -425,8 +439,8 @@ void TrackViews::paint(const Shown& p, const ImVec2& at, const ImVec2& size, int
     // Where the slider stands, or the camera now and which way it looks.
     if (at_chunk < chunks.size()) {
         if (project(world(at_chunk, &chunks[at_chunk].path[3 * at_i]), sp)) {
-            dl->AddCircle(sp, px(kRigDot) + px(kMark), kAt, 0, px(kStroke));
-            dl->AddCircleFilled(sp, px(kRigDot), kAt);
+            dl->AddCircle(sp, px(kRigDot) + px(kMark), ink.at, 0, px(kStroke));
+            dl->AddCircleFilled(sp, px(kRigDot), ink.at);
         }
     } else if (_show_camera && !s.done && s.following && s.open == (int)last) {
         const app::TrackLiveChunk& c = chunks[last];
@@ -434,16 +448,14 @@ void TrackViews::paint(const Shown& p, const ImVec2& at, const ImVec2& size, int
         const float o[3] = {s.rig[9], s.rig[10], s.rig[11]};
         ImVec2 centre;
         if (project(world(last, o), centre)) {
-            dl->AddCircleFilled(centre, px(kRigDot), kRig);
+            dl->AddCircleFilled(centre, px(kRigDot), ink.rig);
             // Columns of world <- rig: the rig's x, y and z axes.
-            const ImU32 axis[3] = {IM_COL32(255, 96, 96, 255), IM_COL32(96, 255, 96, 255),
-                                   IM_COL32(110, 150, 255, 255)};
             const V3 base = world(last, o);
             for (int a = 0; a < 3; a++) {
                 const V3 dir = shown(c, std::array<float, 3>{s.rig[a], s.rig[3 + a], s.rig[6 + a]}.data());
                 ImVec2 tip;
                 if (project({base.x + dir.x * len, base.y + dir.y * len, base.z + dir.z * len}, tip))
-                    dl->AddLine(centre, tip, axis[a], px(kStroke));
+                    dl->AddLine(centre, tip, ink.axis[a], px(kStroke));
             }
         }
     }
@@ -455,11 +467,11 @@ void TrackViews::paint(const Shown& p, const ImVec2& at, const ImVec2& size, int
             if (m / per_px <= 0.3f * size.x) metres = m;
         const float w = metres / per_px;
         const ImVec2 a(at.x + px(kMargin), br.y - px(kMargin));
-        dl->AddLine(a, ImVec2(a.x + w, a.y), kRig, px(kStroke));
+        dl->AddLine(a, ImVec2(a.x + w, a.y), ink.rig, px(kStroke));
         char num[32];
         std::snprintf(num, sizeof num, "%g", metres);
         const std::string label = spirula::i18n::format(dmsg::track_live_bar, {num});
-        dl->AddText(ImVec2(a.x, a.y - ImGui::GetTextLineHeight() - px(kStroke)), kRig, label.c_str());
+        dl->AddText(ImVec2(a.x, a.y - ImGui::GetTextLineHeight() - px(kStroke)), ink.rig, label.c_str());
     }
     dl->PopClipRect();
 }

@@ -193,8 +193,8 @@ for its alpha.
 
 A dataset the GUI built writes `masks/` in the `segment_and_ignore`
 convention: 0 for what the mask prompt matched, 128 for what its "Hide from
-the reconstruction only" prompt matched (the 360-camera preset's `sky; cloud;
-water; wave`), 255 elsewhere. SfM, COLMAP (through a binary copy) and dense
+the reconstruction only" prompt matched (the 360-camera preset's `sky;
+cloud`), 255 elsewhere. SfM, COLMAP (through a binary copy) and dense
 matching drop the 128 band whatever else they keep; `spirula sfm
 --mask-segment-only` drops nothing else. Training reads 128 as keep, and so
 still learns the sky, unless `--mask-mode segment_and_ignore` trains it as
@@ -706,8 +706,20 @@ own up.
 - `interval` — index `% eval_interval == 0` is eval, rest train.
 - `filename` — basename contains `train` / `eval`.
 
-`validation_fraction` additionally holds out a linspace-spread slice for
-validation. Frames whose camera position exceeds `outlier_threshold` MADs from
+`validation_fraction` additionally holds out a linspace-spread slice, scored
+like the eval split every `validation_every` steps (masked PSNR/SSIM when the
+view has a mask), after colour correction and alignment like eval's `cc_`,
+`al_` or `alcc_` metrics: `validation_color_correct` and `validation_align`,
+unset, turn them on with an RGB bilateral grid or PPISP and with the
+calibration warp. Both score a fisheye or panorama that training splits into
+faces as its original image, so scores compare across split settings;
+`eval_on_faces` scores the faces instead. A view's mask is the pixels whose
+colour trains, region masks (`roi_mask_pixels`) included. `early_stop_patience` checks without a gain stop the run; a
+gain is `early_stop_min_delta` dB of PSNR and/or `early_stop_min_delta_ssim`
+of SSIM, as `early_stop_metric` combines them. `early_stop_restore_best` keeps
+the best model in host memory (a file in the run folder when RAM is short) and
+restores it at the end unless the final model scores at least as well.
+Frames whose camera position exceeds `outlier_threshold` MADs from
 the geometric median of all camera positions are rejected (default: off).
 
 `require_image_files=false` keeps frames whose image file is missing — the

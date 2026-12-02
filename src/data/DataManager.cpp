@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <functional>
 #include <limits>
@@ -33,6 +34,7 @@
 #include <numeric>
 #include <random>
 #include <stdexcept>
+#include <thread>
 #include <set>
 #include <unordered_map>
 
@@ -896,6 +898,7 @@ public:
     const TrainStep&    next_train_step();
     const DecodedBatch& next_train_batch();
     void                fetch_one(int32_t index, DecodedBatch& out);
+    void                prefetch_one(int32_t index);
 
     std::string data_error() const;
     void        resolve_data_error(bool retry);
@@ -1044,6 +1047,14 @@ private:
     };
 
     bool _disk_started = false;
+
+    // prefetch_one: the image decoded ahead on a thread of its own, which the
+    // next fetch_one of that index takes instead of decoding it again.
+    std::thread        _ahead;
+    int32_t            _ahead_index = -1;
+    DecodedBatch       _ahead_batch;
+    std::exception_ptr _ahead_error;
+    void               fetch_now(int32_t index, DecodedBatch& out);
 
     std::unique_ptr<BoundedQueue<DecodeJob>> _q_rgb;
     std::unique_ptr<BoundedQueue<DecodeJob>> _q_mask;
@@ -1312,6 +1323,7 @@ DataManagerImpl::DataManagerImpl(
         build_train_schedule_locked();
     }
 
+    if (_cfg.fetch_only) return;
     if (_cfg.cache_mode == CacheMode::CPU) {
         preload_cpu_cache();
     } else {
@@ -1320,6 +1332,7 @@ DataManagerImpl::DataManagerImpl(
 }
 
 DataManagerImpl::~DataManagerImpl() {
+    if (_ahead.joinable()) _ahead.join();
     if (_disk_started) stop_disk_pipeline();
 }
 
@@ -2523,6 +2536,8 @@ void DataManagerImpl::enqueue_step(const StepSpec& spec) {
 // CPU vs DISK dispatch — public-facing fetch
 // ===========================================================================
 const TrainStep& DataManagerImpl::next_train_step() {
+    if (_cfg.fetch_only)
+        throw std::logic_error("DataManager: a fetch_only manager hands out no training steps");
     if (_cfg.cache_mode == CacheMode::CPU) {
         return next_step_cpu();
     }
@@ -2550,6 +2565,31 @@ const DecodedBatch& DataManagerImpl::next_train_batch() {
 }
 
 void DataManagerImpl::fetch_one(int32_t index, DecodedBatch& out) {
+    if (_ahead.joinable()) _ahead.join();
+    const bool ready = _ahead_index == index && !_ahead_error;
+    _ahead_index = -1;
+    _ahead_error = nullptr;
+    if (!ready) return fetch_now(index, out);
+    std::swap(out, _ahead_batch);
+    out.build_views();
+}
+
+void DataManagerImpl::prefetch_one(int32_t index) {
+    if (_ahead.joinable()) _ahead.join();
+    if (index < 0 || (size_t)index >= _image_filenames.size()) return;
+    _ahead_index = index;
+    _ahead_error = nullptr;
+    // A failure resurfaces from fetch_one, which decodes the image again.
+    _ahead = std::thread([this, index] {
+        try {
+            fetch_now(index, _ahead_batch);
+        } catch (...) {
+            _ahead_error = std::current_exception();
+        }
+    });
+}
+
+void DataManagerImpl::fetch_now(int32_t index, DecodedBatch& out) {
     const int64_t N = (int64_t)_image_filenames.size();
     if (index < 0 || (int64_t)index >= N)
         throw std::runtime_error("DataManager::fetch_one: index out of range");
@@ -2561,7 +2601,7 @@ void DataManagerImpl::fetch_one(int32_t index, DecodedBatch& out) {
     std::vector<IndexGroup> g = build_index_groups_member(one);
     allocate_batch(out, g.front(), one);
 
-    if (_cfg.cache_mode == CacheMode::CPU) {
+    if (_cfg.cache_mode == CacheMode::CPU && !_cfg.fetch_only) {
         fill_batch_from_cache(out);
     } else {
         decode_rgb_of(index, out.input_height, out.input_width, out.rgb_dtype,
@@ -2631,6 +2671,7 @@ DataManager::~DataManager() = default;
 const TrainStep&    DataManager::next_train_step()         { return _impl->next_train_step(); }
 const DecodedBatch& DataManager::next_train_batch()        { return _impl->next_train_batch(); }
 void      DataManager::fetch_one(int32_t i, DecodedBatch& o) { _impl->fetch_one(i, o); }
+void      DataManager::prefetch_one(int32_t i) { _impl->prefetch_one(i); }
 std::string DataManager::data_error() const { return _impl->data_error(); }
 void      DataManager::resolve_data_error(bool r) { _impl->resolve_data_error(r); }
 int64_t   DataManager::num_train()      const              { return _impl->num_train(); }

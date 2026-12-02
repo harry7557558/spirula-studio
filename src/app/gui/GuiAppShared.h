@@ -38,12 +38,18 @@ extern const std::vector<std::string> kOpenableExtensions;
 // viewer asks it. Runs on the recent list's probe thread.
 ModelContent classify_recent_model(const std::string& path);
 
+// Shell.cpp
+
+// The icon chosen in Settings as a GL texture, made on first use; 0 if it failed.
+unsigned app_icon_texture();
+
 // HomeScreen.cpp
 
 // What an entry is called. A file keeps its folder in front, as the viewer's
 // panes do: "splat.ply" alone would name every checkpoint there is.
 std::string recent_name(const RecentItem& it);
 const spirula::i18n::Msg& recent_badge(const RecentItem& it);
+Icon recent_icon(const RecentItem& it);
 // What the viewer's "add a model" menu offers: models and finished runs.
 std::vector<std::string> recent_models(const RecentList& r);
 

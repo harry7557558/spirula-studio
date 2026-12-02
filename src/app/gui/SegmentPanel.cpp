@@ -87,10 +87,13 @@ void SegmentPanel::open(const PreviewSource& src, const MaskModelFiles& model,
     _border = app::BorderDetect{};
     _border_camera.clear();
     _detect_asked = false;
-    _shape_sel = -1;
+    _shape_sel.clear();
+    _click_sel.clear();
+    _marquee = false;
+    _click_drag = false;
     _drag_handle = -1;
     _stencil_key.clear();
-    _draw = DrawTool::Select;
+    _draw = default_tool();
     _tool.cancel();
     _history.clear();
     _saved_msg.clear();
@@ -206,7 +209,7 @@ void SegmentPanel::close() {
     _cancel = false;
     _listing = false;
     _livewiring = false;
-    _draw = DrawTool::Select;
+    _draw = DrawTool::Points;
     _tool.cancel();
     _path.cancel();
     _pen.cancel();
@@ -333,7 +336,7 @@ void SegmentPanel::set_per_camera(app::FrameStencil& s, bool on) {
         s.cameras.clear();
         static_cast<app::CameraStencil&>(s) = shown;
     }
-    _shape_sel = -1;
+    _shape_sel.clear();
     _drag_handle = -1;
     _pt_part = PenPart::None;
     _stencil_key.clear();
@@ -775,7 +778,8 @@ void SegmentPanel::draw_image(MaskSettings& settings, app::FrameStencil& stencil
     const bool brush = _draw == DrawTool::Eraser ||
                        (_draw == DrawTool::Shape && _tool.id() == ToolId::Brush);
     // Not mid-stroke or mid-drag: those hold canvas pixels, which a new view would move.
-    if (!_tool.in_progress() && _drag_handle == -1 && _pt_part == PenPart::None) {
+    if (!_tool.in_progress() && _drag_handle == -1 && _pt_part == PenPart::None &&
+        !_click_drag) {
         const mask::Mapping m0 = mask::mapping(_view, _tex_w, _tex_h, pane.x, pane.y);
         if (hovered && io.MouseWheel != 0.0f) {
             if (!io.KeyAlt)
@@ -830,7 +834,25 @@ void SegmentPanel::draw_image(MaskSettings& settings, app::FrameStencil& stencil
     const PreviewFrame frame =
         _frames.empty() ? PreviewFrame{} : _frames[(size_t)_frame_idx];
     std::vector<app::MaskShape>& shapes = scope(stencil).mask.shapes;
-    if (_shape_sel >= (int)shapes.size()) _shape_sel = -1;
+    const std::string sel_camera = stencil.per_camera() ? shown_camera() : std::string();
+    if (sel_camera != _sel_camera) {
+        _shape_sel.clear();
+        _sel_camera = sel_camera;
+    }
+    _shape_sel.clamp((int)shapes.size());
+    if (_draw == DrawTool::Points && !clicks_ok()) _draw = DrawTool::Select;
+    // What Delete acts on: clicks under Points, shapes under the drawing
+    // tools, both under Select.
+    if (_draw == DrawTool::Points) _shape_sel.clear();
+    else if (_draw != DrawTool::Select) _click_sel.clear();
+    if (!_click_drag) {
+        // A picked click on another frame would be deleted unseen.
+        ListSelection shown_clicks;
+        const std::vector<int> here = clicks_here(settings);
+        for (int k : _click_sel.items())
+            if (std::binary_search(here.begin(), here.end(), k)) shown_clicks.add(k);
+        _click_sel = shown_clicks;
+    }
 
     // The edge map belongs to one frame; a frame change drops it, and the
     // armed livewire path asks for this frame's.
@@ -845,13 +867,14 @@ void SegmentPanel::draw_image(MaskSettings& settings, app::FrameStencil& stencil
     const bool pen_mode = _draw == DrawTool::Pen;
     if (path_mode && !_livewire && !_livewiring.load()) start_livewire();
 
-    // The selected shape owns the mouse over its handles and body (Points: a pen
-    // shape's anchors and handles too); under Select every other click prompts
-    // the model, so an unselected shape (the fisheye circle, usually) eats none.
+    // Who gets a press: under Select a click, though a shape covers it, then a
+    // lone shape's controls (under the drawing tools too, so a new shape is
+    // adjustable at once), then any shape's body. Points: clicks only.
     const ImVec2 mouse = ImGui::GetMousePos();
     const float mu = (mouse.x - origin.x) / size.x;
     const float mv = (mouse.y - origin.y) / size.y;
-    app::MaskShape* sel = _shape_sel >= 0 ? &shapes[(size_t)_shape_sel] : nullptr;
+    const bool select_mode = _draw == DrawTool::Select;
+    app::MaskShape* sel = _shape_sel.single() >= 0 ? &shapes[(size_t)_shape_sel.single()] : nullptr;
     bool pen_sel = sel && sel->kind == app::MaskShape::Kind::Bezier;
     // Whatever changed the list under a point drag (undo, the list) ended it.
     if (!pen_sel || _pt_anchor >= (int)(sel->pts.size() / 6)) {
@@ -859,86 +882,56 @@ void SegmentPanel::draw_image(MaskSettings& settings, app::FrameStencil& stencil
         _pt_pull = false;
         _pt_anchor = -1;
     }
-    const bool selecting = _draw == DrawTool::Select || _draw == DrawTool::Points;
-    // Ctrl is the vector editors' "direct selection for now" under the pen.
+    const bool shape_tool = _draw != DrawTool::Points;
+    const bool drawing = _tool.in_progress() || _path.in_progress() || _pen.in_progress();
+    const bool dragging = _drag_handle != -1 || _marquee || _pt_part != PenPart::None;
+    const int click_hit =
+        select_mode && pointer && !dragging ? click_at(settings, mu, mv, size.x, size.y) : -1;
+    // The pen deletes an anchor it clicks, so it leaves those to Ctrl, but
+    // the handles it shows drag as they are.
+    bool pen_handle = false;
+    if (pen_mode && pen_sel && pointer && !drawing) {
+        const PenPart part = pen_hit(*sel, mu, mv, size.x, size.y, 6.0f, true).part;
+        pen_handle = part == PenPart::In || part == PenPart::Out;
+    }
     const bool points_now =
-        pen_sel && (_draw == DrawTool::Points ||
-                    (pen_mode && !_pen.in_progress() && (io.KeyCtrl || _pt_part != PenPart::None)));
+        pen_sel && shape_tool && !drawing && click_hit < 0 && _drag_handle == -1 && !_marquee &&
+        (!pen_mode || io.KeyCtrl || pen_handle || _pt_part != PenPart::None);
     bool on_shape = false;
-    auto grab = [&](int handle) {
-        _drag_handle = handle;
-        _drag_before = stencil;
-        _drag_before_key = app::format_mask_shapes(shapes);
-    };
     if (points_now) on_shape = edit_points(stencil, *sel, mu, mv, size.x, size.y, pointer, edited);
     else if (pen_mode && pen_sel && !_pen.in_progress())
         on_shape = pen_on_shape(stencil, *sel, mu, mv, size.x, size.y, pointer, edited);
-    if (selecting && sel && _pt_part == PenPart::None) {
-        app::MaskShape& s = *sel;
+    if (shape_tool && !drawing && _pt_part == PenPart::None)
+        on_shape = select_on_canvas(settings, stencil, mu, mv, size.x, size.y, pointer && !on_shape,
+                                    select_mode, edited) ||
+                   on_shape;
+    sel = _shape_sel.single() >= 0 ? &shapes[(size_t)_shape_sel.single()] : nullptr;
+    if (shape_tool && sel && _pt_part == PenPart::None) {
         float hu[3], hv[3];
-        const int n = stencil_handles(s, hu, hv);
+        const int n = stencil_handles(*sel, hu, hv);
         for (int i = 0; i < n; i++) {
             const ImVec2 p = to_screen(hu[i], hv[i]);
-            // `near` is a macro in the Windows headers; do not name it that.
-            const bool hit = std::fabs(mouse.x - p.x) < 9.0f &&
-                             std::fabs(mouse.y - p.y) < 9.0f;
-            on_shape |= hit && pointer;
             dl->AddCircleFilled(p, 6.0f, IM_COL32(255, 255, 255, 230));
             dl->AddCircle(p, 6.0f, IM_COL32(30, 30, 30, 220), 0, 1.5f);
-            if (hit && pointer && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) grab(i);
-        }
-        if (pointer && !on_shape && stencil_contains(s, mu, mv)) {
-            on_shape = true;
-            if (_drag_handle == -1 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                grab(kDragBody);
-                _drag_from_u = mu;
-                _drag_from_v = mv;
-            }
         }
     }
-    // Points picks what it clicks, the topmost shape first, and lets go on
-    // empty picture; the press that picks also starts moving it.
-    if (_draw == DrawTool::Points && pointer && !on_shape && _drag_handle == -1 &&
-        _pt_part == PenPart::None && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        _shape_sel = -1;
-        _pt_anchor = -1;
-        for (int k = (int)shapes.size() - 1; k >= 0; k--)
-            if (stencil_contains(shapes[(size_t)k], mu, mv)) {
-                _shape_sel = k;
-                grab(kDragBody);
-                _drag_from_u = mu;
-                _drag_from_v = mv;
-                on_shape = true;
-                break;
-            }
+    if (_marquee) {
+        const ImVec2 a = to_screen(_marquee_from[0], _marquee_from[1]);
+        const ImVec2 lo(std::min(a.x, mouse.x), std::min(a.y, mouse.y));
+        const ImVec2 hi(std::max(a.x, mouse.x), std::max(a.y, mouse.y));
+        dl->AddRectFilled(lo, hi, IM_COL32(120, 170, 255, 40));
+        dl->AddRect(lo, hi, IM_COL32(150, 190, 255, 220), 0.0f, 0, 1.0f);
     }
-    if (_drag_handle != -1 && _shape_sel >= 0) {
-        app::MaskShape& s = shapes[(size_t)_shape_sel];
-        if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            if (_drag_handle == kDragBody) {
-                stencil_move(s, mu - _drag_from_u, mv - _drag_from_v);
-                _drag_from_u = mu;
-                _drag_from_v = mv;
-            } else {
-                stencil_move_handle(s, _drag_handle, mu, mv);
-            }
-            on_shape = true;
-        } else {
-            _drag_handle = -1;
-            // A click that moved nothing is not a step to undo.
-            if (_drag_before_key != app::format_mask_shapes(shapes)) {
-                _history.push(_drag_before);
-                _shapes_edited = true;
-                edited = true;      // rerun once, on release
-            }
-        }
-    }
+    const bool on_click = (_draw == DrawTool::Points && clicks_ok() &&
+                           drag_clicks(settings, stencil, mu, mv, size.x, size.y, pointer, edited)) ||
+                          click_hit >= 0;
 
-    // What any tool finishes becomes one shape at the end of the list.
+    // What any tool finishes becomes one shape at the end of the list, picked.
     auto add_shape = [&](const app::MaskShape& n) {
         change_shapes(stencil, edited);
         shapes.push_back(n);
-        _shape_sel = -1;
+        _shape_sel.set((int)shapes.size() - 1);
+        _pt_anchor = -1;
         _drag_handle = -1;
     };
     ViewportInput in;
@@ -998,12 +991,8 @@ void SegmentPanel::draw_image(MaskSettings& settings, app::FrameStencil& stencil
         if (enter && !closed) closed = _pen.commit_pending(anchors);
         app::MaskShape n;
         if (closed && stencil_shape_from_pen(anchors, size.x, size.y,
-                                             stroke_removes(_pen.mode_ctrl()), n)) {
+                                             stroke_removes(_pen.mode_ctrl()), n))
             add_shape(n);
-            // Kept picked, as a vector editor keeps the path it just drew.
-            _shape_sel = (int)shapes.size() - 1;
-            _pt_anchor = -1;
-        }
         mask::draw_pen_overlay(dl, origin, _pen);
     } else if (_draw == DrawTool::Shape || _draw == DrawTool::Eraser) {
         _tool.set_brush_radius(_brush_pct * 0.01f * std::min(size.x, size.y));
@@ -1019,15 +1008,25 @@ void SegmentPanel::draw_image(MaskSettings& settings, app::FrameStencil& stencil
     // Undo replaces the stencil, and `shapes` with it: it runs after drawing.
     // A new shape may have moved the list, so the pick is looked up again.
     int undo_request = 0;   // 1 undo, 2 redo
-    sel = _shape_sel >= 0 && _shape_sel < (int)shapes.size() ? &shapes[(size_t)_shape_sel] : nullptr;
+    sel = _shape_sel.single() >= 0 ? &shapes[(size_t)_shape_sel.single()] : nullptr;
     pen_sel = sel && sel->kind == app::MaskShape::Kind::Bezier;
     if (focused) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            const bool picked = !_shape_sel.empty() || !_click_sel.empty();
             if (_pen.in_progress()) _pen.cancel();
             else if (_path.in_progress()) _path.cancel();
             else if (_tool.in_progress()) _tool.cancel();
-            else if ((pen_mode || _draw == DrawTool::Points) && _shape_sel >= 0) _shape_sel = -1;
-            else _draw = DrawTool::Select;
+            else if (_marquee) {
+                _marquee = false;
+                _shape_sel = _marquee_base;
+                _click_sel = _marquee_click_base;
+            } else if (picked && _drag_handle == -1 && !_click_drag) {
+                _shape_sel.clear();
+                _click_sel.clear();
+                _pt_anchor = -1;
+            } else if (!select_mode && _draw != DrawTool::Points) {
+                _draw = default_tool();
+            }
         }
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
             // A half-drawn polygon or path gives back its last point first.
@@ -1038,30 +1037,33 @@ void SegmentPanel::draw_image(MaskSettings& settings, app::FrameStencil& stencil
             else undo_request = io.KeyShift ? 2 : 1;
         }
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Y, false)) undo_request = 2;
-        const bool erase_key = ImGui::IsKeyPressed(ImGuiKey_Backspace, false) ||
-                               ImGui::IsKeyPressed(ImGuiKey_Delete, false);
+        bool erase_key = ImGui::IsKeyPressed(ImGuiKey_Backspace, false) ||
+                         ImGui::IsKeyPressed(ImGuiKey_Delete, false);
         if (erase_key && pen_mode && _pen.in_progress()) {
             _pen.pop_anchor();
-        } else if (erase_key && _draw == DrawTool::Points && pen_sel && _pt_anchor >= 0 &&
+            erase_key = false;
+        } else if (erase_key && shape_tool && pen_sel && _pt_anchor >= 0 &&
                    _pt_part == PenPart::None) {
+            // The anchor last clicked goes before the shape, as in a vector editor.
             const app::FrameStencil before = stencil;
             if (pen_delete(*sel, _pt_anchor)) {
                 _history.push(before);
                 _stencil_key.clear();
                 _shapes_edited = true;
                 edited = true;
-                _pt_anchor = -1;
             }
+            _pt_anchor = -1;
+            erase_key = false;
         }
+        if (!_tool.in_progress() && !_path.in_progress() && !_pen.in_progress())
+            selection_keys(settings, stencil, erase_key, edited);
     }
 
     // Clicks land in source-image pixels, which is what the model wants, so
-    // only on the picture. Only with no drawing tool: every other one owns the
-    // left button.
+    // only on the picture, and only under Points.
     const bool on_picture = mu >= 0.0f && mu < 1.0f && mv >= 0.0f && mv < 1.0f;
-    const bool canvas_free = pointer && on_picture && !on_shape && _drag_handle == -1 &&
-                             _draw == DrawTool::Select && !tool_consumed &&
-                             _model.kind != MaskModelKind::Subject;
+    const bool canvas_free = pointer && on_picture && !on_click && _draw == DrawTool::Points &&
+                             clicks_ok();
     if (!_listing.load() && !_frames.empty() && canvas_free &&
         (ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
          ImGui::IsMouseClicked(ImGuiMouseButton_Right))) {
@@ -1074,19 +1076,30 @@ void SegmentPanel::draw_image(MaskSettings& settings, app::FrameStencil& stencil
         c.position = frame.position;
         c.source = _src.input;
         c.camera = shown_camera();
+        change_clicks(stencil, settings, edited);
         settings.clicks.push_back(c);
-        start_job(settings, shown);
+        _drag_clicks.reset();
+        // Picked, and held: the press that placed it can still drag it.
+        _click_sel.set((int)settings.clicks.size() - 1);
+        _click_drag = c.positive;
+        _click_moved = false;
+        _click_pick = -1;
+        _click_from[0] = mu;
+        _click_from[1] = mv;
+        edited = true;
     }
-    if (canvas_free)
+    if (canvas_free && !_click_drag)
         ui::SetTooltip(dmsg::click_tooltip, {settings.current_object + 1});
+    else if (on_click && !_click_drag)
+        ui::SetTooltip(dmsg::click_drag_tooltip);
 
     // Outlines: the exact boundary, over an overlay that is only 512 px wide.
     std::vector<float> fed;
     for (size_t i = 0; i < shapes.size(); i++) {
         const app::MaskShape& s = shapes[i];
-        const ImU32 col = (int)i == _shape_sel ? IM_COL32(255, 255, 255, 235)
-                                               : IM_COL32(255, 255, 255, 120);
-        const float thick = (int)i == _shape_sel ? 2.0f : 1.5f;
+        const bool picked = _shape_sel.has((int)i);
+        const ImU32 col = picked ? IM_COL32(255, 255, 255, 235) : IM_COL32(255, 255, 255, 120);
+        const float thick = picked ? 2.5f : 1.5f;
         switch (s.kind) {
             case app::MaskShape::Kind::Path:
                 for (size_t k = 0; k + 1 < s.pts.size(); k += 2)
@@ -1115,22 +1128,23 @@ void SegmentPanel::draw_image(MaskSettings& settings, app::FrameStencil& stencil
                 }
                 const size_t n = fed.size() / 6;
                 mask::draw_bezier(dl, origin, fed.data(), n, /*closed=*/true, col, thick);
-                // Its points wherever they can be edited: Points, and the pen.
-                if ((int)i == _shape_sel && (_draw == DrawTool::Points || pen_mode))
+                // A lone pick's anchors and handles, under every shape tool.
+                if ((int)i == _shape_sel.single() && shape_tool)
                     mask::draw_bezier_points(dl, origin, fed.data(), n, _pt_anchor,
-                                             /*handles=*/_draw == DrawTool::Points || io.KeyCtrl);
+                                             /*handles=*/true);
                 break;
             }
         }
     }
 
-    const std::string camera = shown_camera();
-    for (const MaskClick& c : settings.clicks) {
-        if (!mine(c) || c.frame != frame.index || c.camera != camera) continue;
+    for (int k : clicks_here(settings)) {
+        const MaskClick& c = settings.clicks[(size_t)k];
         const ImVec2 p(origin.x + c.x / (float)_tex_w * size.x,
                        origin.y + c.y / (float)_tex_h * size.y);
         const ImU32 col = c.positive ? (ImU32)mask_object_color(c.object)
                                      : IM_COL32(240, 90, 90, 255);
+        if (_click_sel.has(k))
+            dl->AddCircle(p, 10.0f, IM_COL32(255, 255, 255, 235), 0, 2.0f);
         dl->AddCircleFilled(p, 6.0f, col);
         dl->AddCircle(p, 6.0f, IM_COL32(20, 20, 20, 200), 0, 1.5f);
         // A negative click is a cross, so the two are told apart without
@@ -1143,7 +1157,7 @@ void SegmentPanel::draw_image(MaskSettings& settings, app::FrameStencil& stencil
         }
     }
     dl->PopClipRect();
-    if (undo_request) undo_shapes(stencil, undo_request == 2, edited);
+    if (undo_request) undo_step(settings, stencil, undo_request == 2, edited);
 }
 
 // Anchors and handles of the selected pen shape, all in normalized
@@ -1258,6 +1272,279 @@ bool SegmentPanel::pen_on_shape(app::FrameStencil& stencil, app::MaskShape& s, f
     return true;
 }
 
+bool SegmentPanel::select_on_canvas(MaskSettings& settings, app::FrameStencil& stencil,
+                                    float mu, float mv, float cw, float ch, bool pointer,
+                                    bool select, bool& edited) {
+    const ImGuiIO& io = ImGui::GetIO();
+    std::vector<app::MaskShape>& shapes = scope(stencil).mask.shapes;
+    const int single = _shape_sel.single();
+    if (_marquee) {
+        // What it encloses, live; Shift adds to the earlier pick, Ctrl toggles.
+        const float u0 = std::min(_marquee_from[0], mu), u1 = std::max(_marquee_from[0], mu);
+        const float v0 = std::min(_marquee_from[1], mv), v1 = std::max(_marquee_from[1], mv);
+        _shape_sel = _marquee_base;
+        _click_sel = _marquee_click_base;
+        auto take = [&](ListSelection& sel, int k) {
+            if (_marquee_toggle) sel.toggle(k);
+            else sel.add(k);
+        };
+        if (std::hypot((u1 - u0) * cw, (v1 - v0) * ch) >= io.MouseDragThreshold) {
+            for (int k = 0; k < (int)shapes.size(); k++) {
+                float a0, b0, a1, b1;
+                stencil_bounds(shapes[(size_t)k], a0, b0, a1, b1);
+                if (a0 >= u0 && a1 <= u1 && b0 >= v0 && b1 <= v1) take(_shape_sel, k);
+            }
+            for (int k : clicks_here(settings)) {
+                const float u = settings.clicks[(size_t)k].x / (float)_tex_w;
+                const float v = settings.clicks[(size_t)k].y / (float)_tex_h;
+                if (u >= u0 && u <= u1 && v >= v0 && v <= v1) take(_click_sel, k);
+            }
+        }
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) _marquee = false;
+        return true;
+    }
+    if (_drag_handle != -1) {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            if (_drag_handle != kDragBody) {
+                if (single >= 0) stencil_move_handle(shapes[(size_t)single], _drag_handle, mu, mv);
+            } else if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                for (int k : _shape_sel.items())
+                    stencil_move(shapes[(size_t)k], mu - _drag_from_u, mv - _drag_from_v);
+                if (!_click_sel.empty()) {
+                    move_clicks(settings, mu - _drag_from_u, mv - _drag_from_v);
+                    _click_moved = true;
+                }
+                _drag_from_u = mu;
+                _drag_from_v = mv;
+            }
+            return true;
+        }
+        _drag_handle = -1;
+        // A click that moved nothing is not a step to undo.
+        const bool shapes_moved = _drag_before_key != app::format_mask_shapes(shapes);
+        if (shapes_moved || _click_moved) {
+            std::optional<std::vector<MaskClick>> clicks;
+            if (_click_moved) clicks = std::move(_drag_clicks);
+            _history.push(CanvasStep(std::move(_drag_before), std::move(clicks)));
+        }
+        _drag_clicks.reset();
+        if (shapes_moved) _shapes_edited = true;
+        if (shapes_moved || _click_moved) {
+            edited = true;      // rerun once, on release
+        } else if (_drag_pick >= 0) {
+            _shape_sel.set(_drag_pick);
+            _click_sel.clear();
+        } else if (_click_pick >= 0) {
+            _click_sel.set(_click_pick);
+            _shape_sel.clear();
+        }
+        _drag_pick = _click_pick = -1;
+        _click_moved = false;
+        return true;
+    }
+    if (!pointer) return false;
+    const bool press = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    const bool mod = io.KeyShift || io.KeyCtrl;
+    const size_t picked = _shape_sel.size() + _click_sel.size();
+    auto grab = [&](int handle) {
+        _drag_handle = handle;
+        _drag_from_u = mu;
+        _drag_from_v = mv;
+        _drag_before = stencil;
+        _drag_before_key = app::format_mask_shapes(shapes);
+        _drag_clicks = settings.clicks;
+        _click_moved = false;
+    };
+    // A click is grabbed before any shape: it sits on top, and the shape it
+    // marks usually covers it.
+    const int click = select ? click_at(settings, mu, mv, cw, ch) : -1;
+    if (click >= 0) {
+        if (!press) return true;
+        _pt_anchor = -1;
+        if (mod && _click_sel.has(click)) {
+            _click_sel.toggle(click);
+            return true;
+        }
+        _click_pick = !mod && _click_sel.has(click) && picked > 1 ? click : -1;
+        if (mod) {
+            _click_sel.add(click);
+        } else if (!_click_sel.has(click)) {
+            _shape_sel.clear();
+            _click_sel.set(click);
+        }
+        grab(kDragBody);
+        return true;
+    }
+    // A lone pick's handles sit on its outline, over whatever lies there.
+    if (single >= 0) {
+        float hu[3], hv[3];
+        const int n = stencil_handles(shapes[(size_t)single], hu, hv);
+        for (int i = 0; i < n; i++)
+            if (std::fabs((hu[i] - mu) * cw) < 9.0f && std::fabs((hv[i] - mv) * ch) < 9.0f) {
+                if (press) grab(i);
+                return true;
+            }
+    }
+    if (!select) return false;
+    const int hit = stencil_topmost(shapes, mu, mv);
+    if (!press) return hit >= 0;
+    _pt_anchor = -1;
+    if (hit < 0) {
+        if (!mod) {
+            _shape_sel.clear();
+            _click_sel.clear();
+        }
+        _marquee = true;
+        _marquee_from[0] = mu;
+        _marquee_from[1] = mv;
+        _marquee_base = _shape_sel;
+        _marquee_click_base = _click_sel;
+        _marquee_toggle = io.KeyCtrl;
+        return true;
+    }
+    if (mod && _shape_sel.has(hit)) {
+        _shape_sel.toggle(hit);
+        return true;
+    }
+    _drag_pick = !mod && _shape_sel.has(hit) && picked > 1 ? hit : -1;
+    if (mod) {
+        _shape_sel.add(hit);
+    } else if (!_shape_sel.has(hit)) {
+        _shape_sel.set(hit);
+        _click_sel.clear();
+    }
+    grab(kDragBody);
+    return true;
+}
+
+bool SegmentPanel::drag_clicks(MaskSettings& settings, const app::FrameStencil& stencil,
+                               float mu, float mv, float cw, float ch, bool pointer,
+                               bool& edited) {
+    if (_click_drag) {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                move_clicks(settings, mu - _click_from[0], mv - _click_from[1]);
+                _click_from[0] = mu;
+                _click_from[1] = mv;
+                _click_moved = true;
+            }
+            return true;
+        }
+        _click_drag = false;
+        if (_click_moved && _drag_clicks)
+            _history.push(CanvasStep(stencil, std::move(_drag_clicks)));
+        if (_click_moved) edited = true;
+        else if (_click_pick >= 0) _click_sel.set(_click_pick);
+        _drag_clicks.reset();
+        _click_pick = -1;
+        _click_moved = false;
+        return true;
+    }
+    if (!pointer) return false;
+    const int hit = click_at(settings, mu, mv, cw, ch);
+    if (hit < 0) return false;
+    if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return true;
+    const ImGuiIO& io = ImGui::GetIO();
+    const bool mod = io.KeyShift || io.KeyCtrl;
+    if (mod && _click_sel.has(hit)) {
+        _click_sel.toggle(hit);
+        return true;
+    }
+    _click_pick = !mod && _click_sel.has(hit) && _click_sel.size() > 1 ? hit : -1;
+    if (mod) _click_sel.add(hit);
+    else if (!_click_sel.has(hit)) _click_sel.set(hit);
+    _click_drag = true;
+    _click_moved = false;
+    _drag_clicks = settings.clicks;
+    _click_from[0] = mu;
+    _click_from[1] = mv;
+    return true;
+}
+
+int SegmentPanel::click_at(const MaskSettings& settings, float mu, float mv, float cw,
+                           float ch) const {
+    int hit = -1;
+    float best = 8.0f;      // screen pixels, a little past the dot's radius
+    for (int k : clicks_here(settings)) {
+        const MaskClick& c = settings.clicks[(size_t)k];
+        const float d = std::hypot((c.x / (float)_tex_w - mu) * cw, (c.y / (float)_tex_h - mv) * ch);
+        if (d <= best) {        // ties go to the later one, drawn on top
+            best = d;
+            hit = k;
+        }
+    }
+    return hit;
+}
+
+void SegmentPanel::move_clicks(MaskSettings& settings, float du, float dv) {
+    const float tw = (float)_tex_w, th = (float)_tex_h;
+    for (int k : _click_sel.items()) {
+        if (k >= (int)settings.clicks.size()) continue;
+        MaskClick& c = settings.clicks[(size_t)k];
+        // Clicks stay on the picture, where the model reads them.
+        c.x = std::clamp(c.x + du * tw, 0.0f, std::nextafter(tw, 0.0f));
+        c.y = std::clamp(c.y + dv * th, 0.0f, std::nextafter(th, 0.0f));
+    }
+}
+
+void SegmentPanel::selection_keys(MaskSettings& settings, app::FrameStencil& stencil, bool erase,
+                                  bool& edited) {
+    if (_marquee || _drag_handle != -1 || _click_drag || _pt_part != PenPart::None) return;
+    const ImGuiIO& io = ImGui::GetIO();
+    const bool chord = io.KeyCtrl && !io.KeyShift && !io.KeyAlt;
+    const bool all = chord && ImGui::IsKeyPressed(ImGuiKey_A, false);
+    const bool invert = chord && ImGui::IsKeyPressed(ImGuiKey_I, false);
+    const bool none = chord && ImGui::IsKeyPressed(ImGuiKey_D, false);
+    erase = erase && !io.KeyCtrl && !io.KeyAlt;
+    std::vector<app::MaskShape>& shapes = scope(stencil).mask.shapes;
+    if (_draw == DrawTool::Points || _draw == DrawTool::Select) {
+        ListSelection next;
+        for (int k : clicks_here(settings))
+            if (all || (invert && !_click_sel.has(k))) next.add(k);
+        if (all || invert || none) _click_sel = next;
+    }
+    if (_draw != DrawTool::Points) {
+        if (all) _shape_sel.all((int)shapes.size());
+        if (invert) _shape_sel.invert((int)shapes.size());
+        if (none) _shape_sel.clear();
+        if (all || invert || none) _pt_anchor = -1;
+    }
+    if (!erase || (_click_sel.empty() && _shape_sel.empty())) return;
+    // Shapes and clicks go in one step, as they were picked together.
+    if (!_click_sel.empty()) change_clicks(stencil, settings, edited);
+    else change_shapes(stencil, edited);
+    if (!_shape_sel.empty()) _shapes_edited = true;
+    const std::vector<int>& k = _click_sel.items();
+    for (auto it = k.rbegin(); it != k.rend(); ++it)
+        settings.clicks.erase(settings.clicks.begin() + *it);
+    _click_sel.clear();
+    stencil_erase(shapes, _shape_sel);
+    _pt_anchor = -1;
+}
+
+std::vector<int> SegmentPanel::clicks_here(const MaskSettings& settings) const {
+    const PreviewFrame frame = _frames.empty() ? PreviewFrame{} : _frames[(size_t)_frame_idx];
+    const std::string camera = shown_camera();
+    std::vector<int> out;
+    for (size_t i = 0; i < settings.clicks.size(); i++) {
+        const MaskClick& c = settings.clicks[i];
+        if (mine(c) && c.frame == frame.index && c.camera == camera) out.push_back((int)i);
+    }
+    return out;
+}
+
+bool SegmentPanel::clicks_ok() const {
+#ifdef SS_BUILD_SAM
+    return _model.kind != MaskModelKind::Subject;
+#else
+    return false;
+#endif
+}
+
+SegmentPanel::DrawTool SegmentPanel::default_tool() const {
+    return clicks_ok() ? DrawTool::Points : DrawTool::Select;
+}
+
 // ---------------------------------------------------------------------------
 // The stencil
 // ---------------------------------------------------------------------------
@@ -1273,10 +1560,37 @@ void SegmentPanel::change_shapes(app::FrameStencil& stencil, bool& edited) {
     edited = true;
 }
 
-void SegmentPanel::undo_shapes(app::FrameStencil& stencil, bool redo, bool& edited) {
-    if (!(redo ? _history.redo(stencil) : _history.undo(stencil))) return;
-    _shape_sel = -1;
+void SegmentPanel::change_clicks(const app::FrameStencil& stencil, const MaskSettings& settings,
+                                 bool& edited) {
+    _history.push(CanvasStep(stencil, settings.clicks));
+    edited = true;
+}
+
+void SegmentPanel::undo_step(MaskSettings& settings, app::FrameStencil& stencil, bool redo,
+                             bool& edited) {
+    const CanvasStep* next = _history.peek(redo);
+    if (!next) return;
+    // The other stack gets the clicks back only where this step holds them.
+    std::optional<std::vector<MaskClick>> clicks;
+    if (next->clicks) clicks = settings.clicks;
+    CanvasStep now(stencil, std::move(clicks));
+    const size_t shapes_before = scope(stencil).mask.shapes.size();
+    const size_t clicks_before = settings.clicks.size();
+    if (!(redo ? _history.redo(now) : _history.undo(now))) return;
+    stencil = std::move(now.stencil);
+    if (now.clicks) {
+        settings.clicks = std::move(*now.clicks);
+        // "Clear all" put the count back to one; the clicks it took return.
+        for (const MaskClick& c : settings.clicks)
+            settings.object_count = std::max(settings.object_count, c.object + 1);
+    }
+    // A move or a flip undone keeps the pick; an added or removed item does not.
+    if (scope(stencil).mask.shapes.size() != shapes_before) _shape_sel.clear();
+    if (settings.clicks.size() != clicks_before) _click_sel.clear();
     _drag_handle = -1;
+    _drag_clicks.reset();
+    _click_drag = false;
+    _marquee = false;
     _pt_part = PenPart::None;
     _pt_anchor = -1;
     _stencil_key.clear();
@@ -1286,7 +1600,7 @@ void SegmentPanel::undo_shapes(app::FrameStencil& stencil, bool redo, bool& edit
 
 // The mask editor's tool row, over the picture: the same tools, keys and
 // Add / Subtract, drawing shapes instead of pixels.
-void SegmentPanel::draw_tools(app::FrameStencil& stencil, bool& edited) {
+void SegmentPanel::draw_tools(MaskSettings& settings, app::FrameStencil& stencil, bool& edited) {
     const float w = px(78.0f);
     auto pick = [&](DrawTool t, ToolId id) {
         if (_draw != t || _tool.id() != id) {
@@ -1296,19 +1610,21 @@ void SegmentPanel::draw_tools(app::FrameStencil& stencil, bool& edited) {
         }
         _draw = t;
         if (t == DrawTool::Shape || t == DrawTool::Eraser) _tool.set_id(id);
-        // The pick carries over between the tools that edit it.
-        if (t != DrawTool::Select && t != DrawTool::Points && t != DrawTool::Pen)
-            _shape_sel = -1;
         _drag_handle = -1;
+        _marquee = false;
+        _click_drag = false;
         _pt_part = PenPart::None;
     };
     if (ui::KeyButton(dmsg::stencil_tool_select, w, "V", _draw == DrawTool::Select))
         pick(DrawTool::Select, ToolId::Navigate);
     ui::help_on_hover(dmsg::stencil_tool_select_help);
     ImGui::SameLine();
-    if (ui::KeyButton(dmsg::stencil_tool_points, w, "A", _draw == DrawTool::Points))
+    // G, as the mask editor's click tool.
+    ImGui::BeginDisabled(!clicks_ok());
+    if (ui::KeyButton(dmsg::stencil_tool_points, w, "G", _draw == DrawTool::Points))
         pick(DrawTool::Points, ToolId::Navigate);
-    ui::help_on_hover(dmsg::stencil_tool_points_help);
+    ImGui::EndDisabled();
+    ui::help_on_hover_disabled(dmsg::stencil_tool_points_help);
     // The pen takes the polygon's place and its P: clicked, it draws one.
     for (int i = (int)ToolId::Box; i <= (int)ToolId::Brush; i++) {
         const ToolRow& row = tool_table()[i];
@@ -1338,11 +1654,11 @@ void SegmentPanel::draw_tools(app::FrameStencil& stencil, bool& edited) {
     ui::help_on_hover(mmsg::mode_help);
     ImGui::SameLine();
     ImGui::BeginDisabled(!_history.can_undo());
-    if (ui::Button(mmsg::undo)) undo_shapes(stencil, false, edited);
+    if (ui::Button(mmsg::undo)) undo_step(settings, stencil, false, edited);
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(!_history.can_redo());
-    if (ui::Button(mmsg::redo)) undo_shapes(stencil, true, edited);
+    if (ui::Button(mmsg::redo)) undo_step(settings, stencil, true, edited);
     ImGui::EndDisabled();
     const bool brush = _draw == DrawTool::Eraser ||
                        (_draw == DrawTool::Shape && _tool.id() == ToolId::Brush);
@@ -1378,10 +1694,11 @@ void SegmentPanel::draw_tools(app::FrameStencil& stencil, bool& edited) {
     const ImGuiIO& io = ImGui::GetIO();
     if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) || io.WantTextInput ||
         io.KeyCtrl || _tool.in_progress() || _path.in_progress() || _pen.in_progress() ||
-        _pt_part != PenPart::None)
+        _pt_part != PenPart::None || _drag_handle != -1 || _marquee || _click_drag)
         return;
     if (ImGui::IsKeyPressed(ImGuiKey_V, false)) pick(DrawTool::Select, ToolId::Navigate);
-    if (ImGui::IsKeyPressed(ImGuiKey_A, false)) pick(DrawTool::Points, ToolId::Navigate);
+    if (clicks_ok() && ImGui::IsKeyPressed(ImGuiKey_G, false))
+        pick(DrawTool::Points, ToolId::Navigate);
     if (ImGui::IsKeyPressed(ImGuiKey_P, false)) pick(DrawTool::Pen, ToolId::Navigate);
     for (int i = (int)ToolId::Box; i <= (int)ToolId::Brush; i++) {
         const ToolRow& row = tool_table()[i];
@@ -1427,7 +1744,7 @@ bool SegmentPanel::load_file(app::FrameStencil& s, const std::string& path) {
     } else {
         scope(s).mask.shapes = std::move(set.shapes);
     }
-    _shape_sel = -1;
+    _shape_sel.clear();
     _drag_handle = -1;
     _saved_msg.clear();
     _editing.reset();
@@ -1632,7 +1949,7 @@ void SegmentPanel::draw_stencil(app::FrameStencil& s, bool& edited) {
                 if (several && !s.per_camera()) set_per_camera(s, true);
                 cs = &scope(s);
                 if (app::edit_detected_border(*cs, _border)) {
-                    _shape_sel = 0;
+                    _shape_sel.set(0);
                     _drag_handle = -1;
                     _draw = DrawTool::Select;
                     _tool.cancel();
@@ -1661,17 +1978,17 @@ void SegmentPanel::draw_stencil(app::FrameStencil& s, bool& edited) {
             : sh.kind == app::MaskShape::Kind::Bezier  ? dmsg::stencil_shape_curve
                                                        : dmsg::stencil_shape_circle;
         const std::string label = spirula::i18n::format(kind_label, {(int)i + 1});
-        // Toggling, not a plain radio: the selected shape swallows clicks on
-        // the picture, so there has to be a way to let go of it again.
-        const bool sel = _shape_sel == (int)i;
-        if (ui::RadioButtonRaw(label.c_str(), sel)) {
-            _shape_sel = sel ? -1 : (int)i;
+        const ImGuiIO& io = ImGui::GetIO();
+        if (ui::RadioButtonRaw(label.c_str(), _shape_sel.has((int)i))) {
+            _shape_sel.click((int)i, io.KeyShift, io.KeyCtrl);
+            if (!io.KeyShift && !io.KeyCtrl) _click_sel.clear();
             _drag_handle = -1;
+            _marquee = false;
             _pt_part = PenPart::None;
             _pt_anchor = -1;
             // Moving it is the Select tool's; picking it is asking for that.
-            // The pen and Points edit it where they are.
-            if (_draw != DrawTool::Points && _draw != DrawTool::Pen) _draw = DrawTool::Select;
+            // The pen edits a pen shape where it is.
+            if (!_shape_sel.empty() && _draw != DrawTool::Pen) _draw = DrawTool::Select;
             _tool.cancel();
             _path.cancel();
             _pen.cancel();
@@ -1687,19 +2004,23 @@ void SegmentPanel::draw_stencil(app::FrameStencil& s, bool& edited) {
         if (ui::SmallButton(dmsg::remove)) {
             change_shapes(s, edited);
             shapes.erase(shapes.begin() + (long)i);
-            _shape_sel = -1;
+            _shape_sel.erase((int)i);
             _drag_handle = -1;
             _pt_part = PenPart::None;
+            _pt_anchor = -1;
             ImGui::PopID();
             break;
         }
         ImGui::PopID();
     }
-    if (_shape_sel >= 0 && _shape_sel < (int)shapes.size()) {
-        const bool pen_shape = shapes[(size_t)_shape_sel].kind == app::MaskShape::Kind::Bezier;
-        if (pen_shape && _draw == DrawTool::Points) ui::TextDisabledWrapped(dmsg::stencil_points_hint);
-        else if (pen_shape) ui::TextDisabledWrapped(dmsg::stencil_drag_hint_pen);
-        else ui::TextDisabledWrapped(dmsg::stencil_drag_hint);
+    _shape_sel.clamp((int)shapes.size());
+    if (!_shape_sel.empty()) {
+        const int one = _shape_sel.single();
+        ui::TextDisabledWrapped(
+            _draw != DrawTool::Select ? dmsg::stencil_selected_hint
+            : one < 0                 ? dmsg::stencil_drag_hint_many
+            : shapes[(size_t)one].kind == app::MaskShape::Kind::Bezier ? dmsg::stencil_points_hint
+                                                                       : dmsg::stencil_drag_hint);
     }
 }
 
@@ -1707,9 +2028,13 @@ void SegmentPanel::draw_stencil(app::FrameStencil& s, bool& edited) {
 // The object list
 // ---------------------------------------------------------------------------
 
-void SegmentPanel::draw_objects(MaskSettings& settings, bool& edited) {
+void SegmentPanel::draw_objects(MaskSettings& settings, const app::FrameStencil& stencil,
+                                bool& edited) {
     const long long cur = _frames.empty() ? 0 : _frames[(size_t)_frame_idx].index;
-    draw_mask_objects(settings, cur, shown_camera(), _src.input, edited);
+    draw_mask_objects(settings, cur, shown_camera(), _src.input, edited, [&] {
+        change_clicks(stencil, settings, edited);
+        _click_sel.clear();     // its indices are about to move
+    });
 }
 
 void SegmentPanel::draw(MaskSettings& settings, app::FrameStencil& stencil) {
@@ -1885,11 +2210,12 @@ void SegmentPanel::draw(MaskSettings& settings, app::FrameStencil& stencil) {
         edited |= ui::InputTextEnglishRaw("##featprompt", "sky; cloud",
                                           &settings.feature_prompt);
         ui::help_on_hover(dmsg::preview_features_only_help);
+        edited |= draw_feature_palette(settings.feature_prompt);
     }
 
     ImGui::Spacing();
     ImGui::Separator();
-    draw_objects(settings, edited);
+    draw_objects(settings, stencil, edited);
     }
 #endif
 
@@ -2014,7 +2340,7 @@ void SegmentPanel::draw(MaskSettings& settings, app::FrameStencil& stencil) {
     ImGui::SameLine();
     ImGui::BeginChild("##segimg", ImVec2(0, 0));
     bool canvas_edited = false;
-    draw_tools(stencil, canvas_edited);
+    draw_tools(settings, stencil, canvas_edited);
     draw_image(settings, stencil, canvas_edited);
     if (canvas_edited) _needs_run = true;
     ImGui::EndChild();

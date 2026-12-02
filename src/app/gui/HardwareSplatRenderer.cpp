@@ -596,7 +596,7 @@ unsigned HardwareSplatRenderer::render(int W, int H, const float view[16], int c
     std::vector<float> state(view, view+16);
     state.insert(state.end(), gamut, gamut+9);
     for (float v : {float(W),float(H),float(camera),fx,fy,float(primitive),float(degree),float(transfer),
-                    float(linear),float(buffer)})
+                    float(linear),float(buffer),float(_light)})
         state.push_back(v);
     const bool sh = buffer == Buffer::Sh;
     const int output = buffer == Buffer::Rgb || buffer == Buffer::RgbRaw || sh ? 0
@@ -787,7 +787,8 @@ unsigned HardwareSplatRenderer::render(int W, int H, const float view[16], int c
         auto t = [this](const char* name) { return glx::GetUniformLocation(_tone, name); };
         glx::Uniform1i(t("uHdr"), 0); glx::Uniform1i(t("uTransfer"), transfer);
         glx::Uniform1i(t("uIsLinear"), linear); glx::Uniform1f(t("uExposure"), 1);
-        glx::Uniform3f(t("uBackground"), 0,0,0); matrix3(t("uGamut"), 1, GL_TRUE, gamut);
+        const float bg = _light ? 1.0f : 0.0f;
+        glx::Uniform3f(t("uBackground"), bg,bg,bg); matrix3(t("uGamut"), 1, GL_TRUE, gamut);
     } else {
         const unsigned shown = _buffers[camera];
         glx::UseProgram(shown);

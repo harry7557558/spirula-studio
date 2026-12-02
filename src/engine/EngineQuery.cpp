@@ -242,6 +242,13 @@ void engine_copy_gt_alpha_to_host(TorchTensorView out) {
                t.numel() * sizeof(bool), backend::MemcpyKind::DeviceToHost);
 }
 
+void engine_copy_camera_intrins_to_host(float* out) {
+    const auto& t = engine().camera.intrins;
+    if (t.data_ptr() == nullptr || !out) return;
+    backend::memcpy_sync(out, t.data_ptr(), (size_t)engine().camera.num * sizeof(float4),
+                         backend::MemcpyKind::DeviceToHost);
+}
+
 std::tuple<int64_t, int64_t, int64_t, int64_t> engine_get_gt_depth_shape() {
     auto& t = engine().gt.depth;
     if (t.data_ptr() == nullptr) return {0, 0, 0, 0};

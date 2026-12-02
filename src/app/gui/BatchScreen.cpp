@@ -132,7 +132,7 @@ void GuiApp::draw_batch() {
 
     ImGui::Spacing();
     ImGui::BeginDisabled(_batch_active);
-    if (ui::Button(msg::batch_add_create)) {
+    if (ui::IconTextButton(msg::batch_add_create, Icon::Film)) {
         _pick_row = -1;
         open_pick(PickAction::BatchSourceVideo, msg::batch_pick_source.get(),
                   FileDialog::Mode::File,
@@ -142,19 +142,19 @@ void GuiApp::draw_batch() {
     }
     ui::help_on_hover(msg::batch_add_create_help);
     ImGui::SameLine();
-    if (ui::Button(msg::batch_add_photos)) {
+    if (ui::IconTextButton(msg::batch_add_photos, Icon::Image)) {
         _pick_row = -1;
         open_pick(PickAction::BatchSourceImages, msg::batch_pick_photos.get(),
                   FileDialog::Mode::Folder);
     }
     ImGui::SameLine();
-    if (ui::Button(msg::batch_add_row)) {
+    if (ui::IconTextButton(msg::batch_add_row, Icon::Dataset)) {
         _pick_row = -1;   // append
         open_pick(PickAction::BatchDataset, msg::batch_pick_dataset.get(),
                   FileDialog::Mode::Folder);
     }
     ImGui::SameLine();
-    if (ui::Button(msg::batch_add_mesh)) {
+    if (ui::IconTextButton(msg::batch_add_mesh, Icon::Mesh)) {
         _pick_row = -1;
         open_pick(PickAction::BatchModel, msg::batch_pick_model.get(),
                   FileDialog::Mode::Folder);
@@ -162,7 +162,7 @@ void GuiApp::draw_batch() {
     ImGui::SameLine();
     // The datasets already opened in the trainer, which is where a queue is
     // usually assembled from -- they are the ones already known to parse.
-    if (ui::Button(msg::batch_add_recent)) ImGui::OpenPopup("##batchrecent");
+    if (ui::IconTextButton(msg::batch_add_recent, Icon::Clock)) ImGui::OpenPopup("##batchrecent");
     if (ImGui::BeginPopup("##batchrecent")) {
         const std::vector<std::string> datasets = _recent.paths(RecentKind::Dataset);
         if (datasets.empty()) {
@@ -183,26 +183,29 @@ void GuiApp::draw_batch() {
     const bool busy_elsewhere =
         !_batch_active && (dataset_busy() || _mesh.busy());
     ImGui::BeginDisabled(_batch.empty());
-    if (ui::Button(msg::batch_clear)) _batch_confirm = BatchConfirm::ClearList;
+    if (ui::IconTextButton(msg::batch_clear, Icon::Trash, ui::Tone::Ghost))
+        _batch_confirm = BatchConfirm::ClearList;
     ImGui::SameLine();
     {
         int done = 0;
         for (int i = 0; i < (int)_batch.size(); i++) done += batch_row_done(i);
         ImGui::BeginDisabled(done == 0);
-        if (ui::Button(msg::batch_clear_done)) _batch_confirm = BatchConfirm::ClearDone;
+        if (ui::ToneButton(msg::batch_clear_done, ui::Tone::Ghost))
+            _batch_confirm = BatchConfirm::ClearDone;
         ui::help_on_hover(msg::batch_clear_done_help);
         ImGui::EndDisabled();
         int unchecked = 0;
         for (const BatchRow& r : _batch) unchecked += !r.enabled;
         ImGui::SameLine();
         ImGui::BeginDisabled(unchecked == 0);
-        if (ui::Button(msg::batch_clear_unchecked)) _batch_confirm = BatchConfirm::ClearUnchecked;
+        if (ui::ToneButton(msg::batch_clear_unchecked, ui::Tone::Ghost))
+            _batch_confirm = BatchConfirm::ClearUnchecked;
         ui::help_on_hover(msg::batch_clear_unchecked_help);
         ImGui::EndDisabled();
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(busy_elsewhere);
-    if (ui::Button(msg::batch_start, ImVec2(px(160.0f), 0)))
+    if (ui::IconTextButton(msg::batch_start, Icon::Play, ui::Tone::Primary, ImVec2(px(160.0f), 0)))
         request_start_batch(/*skip_invalid=*/false);
     // The way past a row that cannot be fixed right now. Only offered once a
     // check has actually found one, so it is never the first thing tried.
@@ -215,7 +218,7 @@ void GuiApp::draw_batch() {
         }
     if (bad > 0 && bad < live) {
         ImGui::SameLine();
-        if (ui::Button(msg::batch_start_skip))
+        if (ui::IconTextButton(msg::batch_start_skip, Icon::Play))
             request_start_batch(/*skip_invalid=*/true);
     }
     ImGui::EndDisabled();
@@ -431,8 +434,7 @@ void GuiApp::draw_partition_queue_modal() {
 
 void GuiApp::draw_batch_rows() {
     if (_batch.empty()) {
-        ui::TextDisabled(msg::batch_empty);
-        ui::TextDisabled(msg::batch_drop_hint);
+        ui::EmptyState(Icon::Batch, msg::batch_empty, &msg::batch_drop_hint, px(280.0f));
         return;
     }
     int remove = -1, move = 0, move_from = -1;
@@ -464,10 +466,12 @@ void GuiApp::draw_batch_rows() {
 void GuiApp::draw_batch_row(BatchRow& row, int index, int& remove, int& move) {
     ImGui::PushID(index);
     const bool open = _batch_open_row == index;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(kSpaceS), px(kSpaceS)));
+    ui::BeginCard("##row");
+    ImGui::PopStyleVar();
 
     // ---- the header line ----
-    if (ui::ButtonRaw(open ? "-##expand" : "+##expand",
-                      ImVec2(ImGui::GetFrameHeight(), 0)))
+    if (ui::IconButtonRaw("##expand", open ? Icon::ChevronDown : Icon::ChevronRight))
         _batch_open_row = open ? -1 : index;
     ui::help_on_hover(msg::batch_row_expand_help);
     ImGui::SameLine();
@@ -479,15 +483,15 @@ void GuiApp::draw_batch_row(BatchRow& row, int index, int& remove, int& move) {
     ui::help_on_hover(msg::batch_row_enabled_help);
     ImGui::EndDisabled();
     ImGui::SameLine();
-    ui::TextDisabledRaw(std::to_string(index + 1) + ".");
+    ImGui::AlignTextToFramePadding();
+    ui::TextDisabledRaw(std::to_string(index + 1));
 
     // The stages as chips, each its own widget: a row of labels, never a
     // sentence stitched together out of them.
     for (int st = 0; st < kNumBatchStages; st++) {
         if (!row.stages[st]) continue;
         ImGui::SameLine();
-        ui::TextColored(row.enabled ? kOk : kDim,
-                        batch_stage_name((BatchStage)st));
+        ui::Chip(batch_stage_name((BatchStage)st), row.enabled ? kAccentText : kDim);
     }
     if (row.does(BatchStage::Train) && batch_num_runs(row) > 1) {
         ImGui::SameLine();
@@ -511,13 +515,13 @@ void GuiApp::draw_batch_row(BatchRow& row, int index, int& remove, int& move) {
                                  2 * style_x + ImGui::GetCursorPosX(),
                              ImGui::GetCursorPosX() + style_x));
     ImGui::BeginDisabled(_batch_active);
-    if (ui::ButtonRaw("^##up", ImVec2(bw, 0))) move = -1;
+    if (ui::IconButtonRaw("##up", Icon::ChevronUp, ui::Tone::Ghost, bw)) move = -1;
     ui::help_on_hover(msg::batch_move_up);
     ImGui::SameLine(0, style_x);
-    if (ui::ButtonRaw("v##down", ImVec2(bw, 0))) move = 1;
+    if (ui::IconButtonRaw("##down", Icon::ChevronDown, ui::Tone::Ghost, bw)) move = 1;
     ui::help_on_hover(msg::batch_move_down);
     ImGui::SameLine(0, style_x);
-    if (ui::ButtonRaw("x##rm", ImVec2(bw, 0))) remove = index;
+    if (ui::IconButtonRaw("##rm", Icon::Trash, ui::Tone::Ghost, bw)) remove = index;
     ui::help_on_hover(dmsg::remove);
     ImGui::EndDisabled();
 
@@ -563,7 +567,7 @@ void GuiApp::draw_batch_row(BatchRow& row, int index, int& remove, int& move) {
         ImGui::EndDisabled();
         ImGui::Unindent();
     }
-    ImGui::Separator();
+    ui::EndCard();
     ImGui::PopID();
 }
 
@@ -578,14 +582,15 @@ void GuiApp::draw_batch_row_dataset(BatchRow& row, int index) {
         ImGui::SetNextItemWidth(-bw);
         if (ui::InputTextRaw("##src", &row.sources[i])) batch_edited();
         ImGui::SameLine(0, px(2.0f));
-        if (ui::ButtonRaw("x##rmsrc")) drop = (int)i;
+        if (ui::IconButtonRaw("##rmsrc", Icon::Close)) drop = (int)i;
+        ui::help_on_hover(dmsg::remove);
         ImGui::PopID();
     }
     if (drop >= 0) {
         row.sources.erase(row.sources.begin() + drop);
         batch_edited();
     }
-    if (ui::Button(msg::batch_add_video)) {
+    if (ui::IconTextButton(msg::batch_add_video, Icon::Film)) {
         _pick_row = index;
         open_pick(PickAction::BatchSourceVideo, msg::batch_pick_source.get(),
                   FileDialog::Mode::File,
@@ -594,7 +599,7 @@ void GuiApp::draw_batch_row_dataset(BatchRow& row, int index) {
                   "", /*multi=*/true);
     }
     ImGui::SameLine();
-    if (ui::Button(msg::batch_add_photos)) {
+    if (ui::IconTextButton(msg::batch_add_photos, Icon::Image)) {
         _pick_row = index;
         open_pick(PickAction::BatchSourceImages, msg::batch_pick_photos.get(),
                   FileDialog::Mode::Folder);
@@ -639,7 +644,7 @@ void GuiApp::draw_batch_row_train(BatchRow& row, int index) {
                            roi_column ? ds : std::string(), roi_files))
             batch_edited();
         ImGui::SameLine();
-        if (ui::ButtonRaw("x##rmrun", ImVec2(bw, 0))) drop = (int)i;
+        if (ui::IconButtonRaw("##rmrun", Icon::Close, ui::Tone::Ghost, bw)) drop = (int)i;
         ui::help_on_hover(dmsg::remove);
         ImGui::PopID();
     }
@@ -648,7 +653,7 @@ void GuiApp::draw_batch_row_train(BatchRow& row, int index) {
         batch_edited();
     }
     if (row.runs.empty()) ui::TextDisabled(msg::batch_runs_default);
-    if (ui::Button(msg::batch_add_run)) {
+    if (ui::IconTextButton(msg::batch_add_run, Icon::Plus)) {
         row.runs.push_back(batch_run_on_screen(row.dataset));
         batch_edited();
     }
@@ -1131,11 +1136,12 @@ const BatchRow* GuiApp::batch_running_row() const {
 
 void GuiApp::draw_batch_stop_buttons() {
     ImGui::BeginDisabled(_batch_stop_after);
-    if (ui::Button(msg::batch_stop_after, ImVec2(-8, 0)))
+    if (ui::IconTextButton(msg::batch_stop_after, Icon::Pause, ui::Tone::Normal, ImVec2(-8, 0)))
         _batch_stop_after = true;
     ui::help_on_hover(msg::batch_stop_after_help);
     ImGui::EndDisabled();
-    if (ui::Button(msg::batch_stop_now, ImVec2(-8, 0))) stop_batch_now();
+    if (ui::IconTextButton(msg::batch_stop_now, Icon::Stop, ui::Tone::Normal, ImVec2(-8, 0)))
+        stop_batch_now();
     ui::help_on_hover(msg::batch_stop_now_help);
 }
 

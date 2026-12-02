@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -15,6 +16,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -199,7 +201,7 @@ public:
                             camRowOff_ = std::vector<uint64_t>();
                             camPoint_ = std::vector<uint32_t>();
                             camPos_ = std::vector<uint32_t>();
-                            tcG_ = std::vector<double>();
+                            tcG_.reset();
                             tcRun_ = std::vector<uint32_t>();
                             if (opt_.verbose)
                                 sfm::slog::diag(sfm::slog::Tag::Map,
@@ -544,10 +546,22 @@ private:
         buildCamTables(P_);         // the dense path walks the same per-image lists
         if (useCG_) buildPrecBlocks(P_, exclusive_);
         cgMaxit_ = (uint32_t)opt_.cg_max_iters;
+        // CG's caches hold values it can also read in place, so they are left out
+        // of the choices above and take only the budget's spare room, rows first.
+        const char* cacheEnv = spirula::env("SFM_BA_CPU_CACHE");
+        double spareMB = budget - needMB, wantMB = 0;
+        auto fits = [&](double mb) {
+            wantMB += mb;
+            if (cacheEnv) return cacheEnv[0] == '1';
+            if (mb > spareMB) return false;
+            spareMB -= mb;
+            return true;
+        };
+        const double rowsMB = ((double)P_.jc_total + 6.0 * nObs_) * (jac32_ ? 4 : 8) + 8.0 * nObs_;
+        camCache_ = useCG_ && fits(rowsMB / (1024.0 * 1024.0));
         if (tcN_) {
             buildCoarseEntries(P_, tcK_, tcEnt_, tcKey_);
-            // A run's G is shared by every entry naming it: compute it once per
-            // build. Not in estimateMB, so the solver choices stay as they were.
+            // Entries name runs; tcRun_ holds each run's first observation.
             std::vector<uint32_t> runOf(nObs_);
             for (uint32_t p = 0; p < nPts_; p++)
                 for (uint32_t o = P_.obs_ranges[p]; o < P_.obs_ranges[p + 1]; o++) {
@@ -557,7 +571,9 @@ private:
                     runOf[o] = (uint32_t)tcRun_.size() - 1;
                 }
             for (uint32_t& o : tcEnt_) o = runOf[o];
-            tcG_.assign(21 * tcRun_.size(), 0.0);
+            // coarseBuild() fills every run's G before reading one.
+            if (fits(21.0 * 8 * tcRun_.size() / (1024.0 * 1024.0)))
+                tcG_.reset(new (std::nothrow) double[21 * tcRun_.size()]);
             const uint32_t nc = tcN_ / 7;
             std::vector<uint64_t> w(nc + 1, 0);
             for (uint32_t c = 0; c < nc; c++)
@@ -571,6 +587,13 @@ private:
             tcY_.assign(tcN_, 0.0);
             tcDiag_.assign(tcN_, 0.0);
         }
+        static std::atomic<bool> saidCache{false};
+        if (useCG_ && !cacheEnv && (!camCache_ || (tcN_ && !tcG_)) && !saidCache.exchange(true))
+            sfm::slog::diag(sfm::slog::Tag::Map,
+                            "[cpu] a CG solve's %.0f MB of caches did not fit beside its ~%.0f MB "
+                            "in the %.0f MB budget; it reads Jacobians in place, more slowly, "
+                            "whenever that is so",
+                            wantMB, needMB, budget);
     }
 
     void allocate() {
@@ -643,15 +666,17 @@ private:
             for (uint32_t a = 0; a < nImg_; a++)
                 camRowOff_[a + 1] = camRowOff_[a] + (uint64_t)(2 * dof_[a] + 6) *
                                                         (P_.cam_obs_ranges[a + 1] - P_.cam_obs_ranges[a]);
-            camPoint_.resize(nObs_);
-            camPos_.resize(nObs_);
-            for (uint32_t t = 0; t < nObs_; t++) {
-                camPoint_[t] = P_.obs_point[P_.cam_obs[t]];
-                camPos_[P_.cam_obs[t]] = t;
-            }
             // jacobianPass() fills every row before CG reads it.
-            if (jac32_) camRows32_.reset(new float[camRowOff_[nImg_]]);
-            else camRows_.reset(new double[camRowOff_[nImg_]]);
+            if (camCache_ && jac32_) camRows32_.reset(new (std::nothrow) float[camRowOff_[nImg_]]);
+            else if (camCache_) camRows_.reset(new (std::nothrow) double[camRowOff_[nImg_]]);
+            if (camCached()) {
+                camPoint_.resize(nObs_);
+                camPos_.resize(nObs_);
+                for (uint32_t t = 0; t < nObs_; t++) {
+                    camPoint_[t] = P_.obs_point[P_.cam_obs[t]];
+                    camPos_[P_.cam_obs[t]] = t;
+                }
+            }
         }
     }
 
@@ -665,11 +690,11 @@ private:
                     cgM_.capacity() + cgGIntr_.capacity() + cgSpIntr_.capacity() +
                     cgGrp_.capacity() + camRowOff_.capacity()) *
                    8;
-        b += tcA_.bytes() + (tcP_.capacity() + tcY_.capacity() + tcG_.capacity()) * 8 +
+        b += tcA_.bytes() + (tcP_.capacity() + tcY_.capacity()) * 8 +
              (tcEnt_.capacity() + tcKey_.capacity() + tcRun_.capacity() + Jc32_.capacity() +
               Jp32_.capacity() + camPoint_.capacity() + camPos_.capacity()) * 4;
-        if (camRows_ || camRows32_)
-            b += camRowOff_.back() * (camRows_ ? sizeof(double) : sizeof(float));
+        if (camCached()) b += camRowOff_.back() * (camRows_ ? sizeof(double) : sizeof(float));
+        if (tcG_) b += 21 * tcRun_.size() * sizeof(double);
         b += S_.bytes() + (P_.cam_obs.capacity() + P_.cam_obs_ranges.capacity() +
                            P_.cam_chunks.capacity() + P_.prec_blocks.capacity()) * 4;
         b += cols_.capacity() * sizeof(cols_[0]);
@@ -821,7 +846,7 @@ private:
         withLoss(opt_.loss, [&](auto L) {
             using LT = decltype(L);
             const int nt = (int)ptSplit_.size() - 1;
-            const bool camOrder = !camRowOff_.empty() && useCG_;
+            const bool camOrder = camCached();
             taskSec_.assign(nt, 0.0);
             pool_->run(nt, nthreads_, [&](int t, int) {
                 auto t0 = Clock::now();
@@ -1316,10 +1341,10 @@ private:
                 uint64_t d = camRowOff_[img];
                 for (uint32_t t = P_.cam_obs_ranges[img]; t < P_.cam_obs_ranges[img + 1];
                      t++, d += 2 * dof + 6) {
-                    const uint32_t o = P_.cam_obs[t], p = camPoint_[t];
+                    const uint32_t o = P_.cam_obs[t];
                     double row_b[2 * kMaxCamDof + 6];
-                    const double* Jc = camRow(d, 2 * dof + 6, row_b);
-                    const double* Jp = Jc + 2 * dof;
+                    const double *Jc, *Jp;
+                    const uint32_t p = camObs(t, d, dof, row_b, Jc, Jp);
                     const double* Wp = &W_[9 * (size_t)p];
                     const double* Bp = &Bp_[3 * (size_t)p];
                     double Y[6];
@@ -1498,8 +1523,10 @@ private:
         });
     }
 
-    // G = sum over the run starting at observation o of P_f^T Jc_pose^T Jp.
-    void coarseRunG(uint32_t o, uint32_t end, double* G) const {
+    // G = sum over run r of P_f^T Jc_pose^T Jp.
+    const double* runG(uint32_t r, double* G) const {
+        uint32_t o = tcRun_[r];
+        const uint32_t end = P_.obs_ranges[P_.obs_point[o] + 1];
         std::fill(G, G + 21, 0.0);
         const uint32_t c = frame_[P_.obs_image[o]] / tcK_;
         for (; o < end && frame_[P_.obs_image[o]] / tcK_ == c; o++) {
@@ -1518,6 +1545,7 @@ private:
                 for (int j = 0; j < 3; j++) G[3 * i + j] += q0 * Jp[j] + q1 * Jp[3 + j];
             }
         }
+        return G;
     }
 
     // A_c = P^T S P, factored. A task owns a range of block rows, so every
@@ -1528,16 +1556,15 @@ private:
         coarseBasis();
         prof_.cbasis += lapSince(tb);
         tcA_.zero(*pool_, nthreads_);
-        const uint32_t nr = (uint32_t)tcRun_.size();
-        const int ntr = taskCount(nr, 4096, nthreads_);
-        pool_->run(ntr, nthreads_, [&](int t, int) {
-            int64_t lo, hi;
-            taskRange(nr, ntr, t, lo, hi);
-            for (int64_t r = lo; r < hi; r++) {
-                const uint32_t o = tcRun_[r];
-                coarseRunG(o, P_.obs_ranges[P_.obs_point[o] + 1], &tcG_[21 * (size_t)r]);
-            }
-        });
+        if (tcG_) {
+            const uint32_t nr = (uint32_t)tcRun_.size();
+            const int ntr = taskCount(nr, 4096, nthreads_);
+            pool_->run(ntr, nthreads_, [&](int t, int) {
+                int64_t lo, hi;
+                taskRange(nr, ntr, t, lo, hi);
+                for (int64_t r = lo; r < hi; r++) runG((uint32_t)r, &tcG_[21 * (size_t)r]);
+            });
+        }
         const int nt = (int)tcSplit_.size() - 1;
         pool_->run(nt, nthreads_, [&](int task, int) {
             for (uint32_t c = tcSplit_[task]; c < tcSplit_[task + 1]; c++) {
@@ -1562,18 +1589,18 @@ private:
                         }
                     }
                 }
-                double GW[21];
+                double GW[21], Gb[21];
                 for (uint32_t cv = 0; cv <= c; cv++) {
                     const uint64_t key = (uint64_t)c * (c + 1) / 2 + cv;
                     for (uint32_t e = tcKey_[key]; e < tcKey_[key + 1]; e++) {
                         const uint32_t ru = tcEnt_[2 * (size_t)e], rv = tcEnt_[2 * (size_t)e + 1];
                         const double* W = &W_[9 * (size_t)P_.obs_point[tcRun_[ru]]];
-                        const double* G = &tcG_[21 * (size_t)ru];
+                        const double* G = tcG_ ? &tcG_[21 * (size_t)ru] : runG(ru, Gb);
                         for (int i = 0; i < 7; i++)
                             for (int j = 0; j < 3; j++)
                                 GW[3 * i + j] = G[3 * i] * W[j] + G[3 * i + 1] * W[3 + j] +
                                                 G[3 * i + 2] * W[6 + j];
-                        G = &tcG_[21 * (size_t)rv];
+                        if (rv != ru) G = tcG_ ? &tcG_[21 * (size_t)rv] : runG(rv, Gb);
                         for (uint32_t i = 0; i < 7; i++) {
                             double* row = tcA_.row(7 * c + i) + 7 * cv;
                             for (uint32_t j = 0; j < 7 && 7 * cv + j <= 7 * c + i; j++) {
@@ -1694,9 +1721,8 @@ private:
                 for (uint32_t t = P_.cam_obs_ranges[img]; t < P_.cam_obs_ranges[img + 1];
                      t++, d += 2 * dof + 6) {
                     double row_b[2 * kMaxCamDof + 6];
-                    const double* Jc = camRow(d, 2 * dof + 6, row_b);
-                    const double* Jp = Jc + 2 * dof;
-                    const double* v = &cgV_[3 * (size_t)camPoint_[t]];
+                    const double *Jc, *Jp;
+                    const double* v = &cgV_[3 * (size_t)camObs(t, d, dof, row_b, Jc, Jp)];
                     const double d0 = Jp[0] * v[0] + Jp[1] * v[1] + Jp[2] * v[2];
                     const double d1 = Jp[3] * v[0] + Jp[4] * v[1] + Jp[5] * v[2];
                     for (uint32_t a = 0; a < dof; a++) acc[a] += Jc[a] * d0 + Jc[dof + a] * d1;
@@ -1908,7 +1934,8 @@ private:
     uint32_t tcK_ = 0, tcN_ = 0;
     uint64_t tcEntries_ = 0;
     std::vector<uint32_t> tcEnt_, tcKey_, tcSplit_, frameImg_, tcRun_;
-    std::vector<double> tcP_, tcY_, tcDiag_, tcG_;
+    std::vector<double> tcP_, tcY_, tcDiag_;
+    std::unique_ptr<double[]> tcG_;  // null when over budget: runG() per entry
     DenseSpd tcA_;
     bool tcUse_ = false, tcBuild_ = false, tcHave_ = false, tcOff_ = false;
     int tcAge_ = 0;
@@ -1952,10 +1979,26 @@ private:
     std::vector<uint64_t> camRowOff_;  // per image, where its rows start
     std::vector<uint32_t> camPoint_;   // obs_point in cam_obs order
     std::vector<uint32_t> camPos_;     // each observation's index in cam_obs
-    const double* camRow(uint64_t d, uint32_t n, double* buf) const {
-        if (!jac32_) return &camRows_[d];
-        for (uint32_t k = 0; k < n; k++) buf[k] = camRows32_[d + k];
-        return buf;
+    bool camCache_ = false;            // the rows fit the budget
+    bool camCached() const { return camRows_ || camRows32_; }
+    // cam_obs[t]'s point and rows, at d in the copy, else in place (as dense
+    // reads them). buf holds 2 * kMaxCamDof + 6.
+    uint32_t camObs(uint32_t t, uint64_t d, uint32_t dof, double* buf, const double*& Jc,
+                    const double*& Jp) const {
+        if (!camCached()) {
+            const uint32_t o = P_.cam_obs[t];
+            Jc = jcRow(o, buf);
+            Jp = jpRow(o, buf + 2 * kMaxCamDof);
+            return P_.obs_point[o];
+        }
+        if (camRows_) {
+            Jc = &camRows_[d];
+        } else {
+            for (uint32_t k = 0; k < 2 * dof + 6; k++) buf[k] = camRows32_[d + k];
+            Jc = buf;
+        }
+        Jp = Jc + 2 * dof;
+        return camPoint_[t];
     }
 };
 

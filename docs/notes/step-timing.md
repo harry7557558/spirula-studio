@@ -112,8 +112,8 @@ progressive-resolution stages):
 | training images, fixed, unaccounted | 1 |
 
 and then scaled together so the remainder is the ETA's
-(docs/notes/train-forecast.md) minus its checkpoint saves, which are added
-as they are forecast there. So the run's total is always elapsed plus the
+(docs/notes/train-forecast.md) minus its checkpoint saves and validation
+checks, which are added as they are forecast there. So the run's total is always elapsed plus the
 ETA; the breakdown only says how it divides.
 
 ## What the time grows with, measured

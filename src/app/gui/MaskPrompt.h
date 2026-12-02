@@ -42,6 +42,8 @@ struct MaskSubject {
 // painting is not someone walking through the shot).
 const std::vector<MaskSubject>& mask_subjects();
 const std::vector<MaskSubject>& mask_exception_subjects();
+// Sky, water and the like, for MaskSettings::feature_prompt.
+const std::vector<MaskSubject>& mask_feature_subjects();
 
 // Semicolon-separated term list handling. Case- and space-insensitive, so a
 // term the user typed themselves still lights its chip up.
@@ -56,6 +58,8 @@ void prompt_toggle_term(std::string& prompt, const char* term);
 // `keep_subject` picks those headings, exactly as it picks the field labels.
 bool draw_subject_palette(std::string& prompt, std::string& negative,
                           bool keep_subject);
+// The same section for the "Hide from the reconstruction only" field alone.
+bool draw_feature_palette(std::string& feature_prompt);
 
 // The margin a match's outline moves by, 0-50% of its size: removing grows it
 // (`dilate_ratio`), keeping trims it (`shrink_ratio`). `inline_label` puts the
@@ -66,11 +70,12 @@ bool draw_margin_slider(float& dilate_ratio, float& shrink_ratio, bool keep, flo
 // One colour per object, IM_COL32-packed; red is left for "not this" clicks.
 unsigned int mask_object_color(int object);
 
-// The clicked-object list: a row per object with its click counts on `frame` /
-// `camera` and elsewhere, "Another object" and the clears. Only clicks from
-// `source` count and are cleared. Writes clicks, object_count, current_object.
+// The clicked-object list: click counts on `frame` / `camera` and elsewhere,
+// "Another object", and the clears, which call `before_clear` first (for undo).
+// Only `source`'s clicks count. Writes clicks, object_count, current_object.
 void draw_mask_objects(MaskSettings& settings, long long frame, const std::string& camera,
-                       const std::string& source, bool& edited);
+                       const std::string& source, bool& edited,
+                       const std::function<void()>& before_clear = {});
 
 class FileDownload;   // app/gui/ModelCache.h
 

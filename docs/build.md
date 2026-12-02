@@ -366,7 +366,7 @@ different form:
 |---|---|
 | `icon.png` | 1024², macOS canvas (824 of artwork, rounded). `package_macos.sh` resamples it into the bundle's `.icns` |
 | `icon.ico` | compiled into the `.exe` by `src/app/app.rc`. The resource is named `GLFW_ICON`, which is what GLFW's Win32 backend looks up for the window class — so Explorer, the taskbar and the window all get it from this one line |
-| `icon_128.png` | embedded and handed to `glfwSetWindowIcon` on X11 (`GuiMain.cpp`). Not called on Windows, which already has the resource, nor on macOS, where GLFW answers `GLFW_FEATURE_UNAVAILABLE` — a window there has no icon of its own |
+| `icon_128.png` | embedded and handed to `glfwSetWindowIcon` on X11 (`Artwork.cpp`). Not called on Windows, which already has the resource, nor on macOS, where GLFW answers `GLFW_FEATURE_UNAVAILABLE` — a window there has no icon of its own |
 | `banner.png` | embedded, and drawn across the top of the GUI's home screen (`GuiApp::draw_home_banner`). Same shape and camera as the icon, framed wide and close |
 
 The derived forms are committed rather than generated, because a Windows build
@@ -374,6 +374,15 @@ must not need Python. The two desktop ones are cropped past the macOS inset,
 which would otherwise leave them a tenth smaller than every neighbour in a
 taskbar. The banner carries no text — the product name and tagline are drawn
 over it by ImGui, so they stay translatable.
+
+Those files are the default design, *rainbow*. Settings > Icon & Banner
+offers others, picked separately for the icon and the banner and kept in
+`gui.conf`. They change the menu bar, About, the home banner, the window
+icon on X11 and Windows, and the Linux launcher's icon; the macOS bundle
+and the web viewers keep rainbow. `tools/make_icon.py --theme all` renders
+them into `assets/artwork/`: a 256² PNG icon and a 1600×480 JPEG banner
+each. `ss_embed_artwork()` in `cmake/SsApps.cmake` lists the ones the build
+embeds; comment a name out there to leave that design out.
 
 The bundle carries **one binary**. That is only honest because a default
 macOS build links MoltenVK statically (`cmake/SsVulkan.cmake`) and swaps every

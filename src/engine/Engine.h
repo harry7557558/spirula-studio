@@ -30,6 +30,7 @@
 #include "engine/StepTiming.h"
 
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -272,11 +273,47 @@ void engine_ppisp_optim_step(int step, const PpispStepConfig& cfg);
 // one table row per post camera, none when n_cams is 0.
 void engine_init_calib_warp(int n_cams, const CalibWarpConfig& cfg);
 bool engine_calib_warp_wants_depth();
-// After engine_eval_forward: `src` (the view's render, host [C,H,W,3]) warped onto
-// the staged GT into `out`, by a flow fitted on `est` (it colour-corrected), the
-// staged mask's pixels left out with `use_mask`; outside pixels take the GT.
-void engine_calib_warp_align_to_gt(const float* est, const float* src, float* out,
-                                   bool use_mask);
+// eval_align: `src`, one render [H, W, 3] on the host, warped onto `gt` into `out`
+// by a flow fitted on `est`, its colour-corrected copy. Pixels the mask clears
+// (bit 0) are left out of the fit; they and those sampled off the image take the GT.
+void engine_calib_warp_align(const float* gt, const float* est, const float* src,
+                             const uint8_t* mask, const float intrins[4], int H, int W,
+                             float* out);
+
+// --- Held-out view scoring on the device (EngineEvalScore.cpp) ---
+// Images are [H, W, 3]: f32, or a reference in any pixel format; masks [H, W]
+// bytes, bit 0, or null. Sums come back as per-workgroup partials added in double.
+
+// What color_correct_into computes, in float with centred rows (core/ColorFit.h),
+// the 10x10 solves on the host.
+void engine_color_correct_device(TorchTensorView img, TorchTensorView ref, TorchTensorView mask,
+                                 TorchTensorView out, int iters = 5, float eps = 0.5f / 255.0f);
+struct EngineImageScores { float l1 = 0.0f, psnr = 0.0f, ssim = 0.0f; };
+// L1, PSNR and SSIM of `pred` against `ref`, over the mask's pixels when there is one.
+EngineImageScores engine_image_scores_device(TorchTensorView ref, TorchTensorView pred,
+                                             TorchTensorView mask);
+
+struct EngineScoreConfig {
+    // Which of "", "cc_", "al_", "alcc_" to score, by metrics.json prefix.
+    std::vector<std::string> variants{""};
+    bool images = false;   // host copies of gt, pred, al and the mask, for LPIPS and PNGs
+};
+struct EngineScoredView {
+    bool skip = false;        // its mask keeps no pixel
+    bool full_mask = false;   // its mask keeps every pixel, so it is scored whole
+    bool masked = false;      // a partial mask: each variant's `masked` is filled
+    struct Variant { std::string prefix; EngineImageScores whole, masked; };
+    std::vector<Variant> variants;
+    int H = 0, W = 0;
+    std::vector<float> gt, pred, al;   // with `images`: [H, W, 3], clamped; al with alignment
+    std::vector<uint8_t> mask;         // with `images` and a mask: [H, W], 1 where scored
+};
+// Every view of the batch the last engine_eval_forward / engine_val_forward
+// staged, scored as render_and_score scores it on the host. Clamps the render
+// in place; its scratch is the Loss phase's slice of the arena.
+std::vector<EngineScoredView> engine_score_views(const EngineScoreConfig& cfg);
+// Device bytes engine_score_views needs for views of `pixels`, beyond the arena already held.
+size_t engine_score_extra_bytes(int64_t pixels, bool mask, const EngineScoreConfig& cfg);
 
 // --- Background blending (applied BEFORE bilagrid/PPISP) ---
 // A base fill (black, a color or an SH skybox) plus an optional randomized draw
@@ -502,6 +539,18 @@ void engine_resolve_data_error(bool retry);
 // The installed GT remains available to the host-copy functions. Returns face count.
 int engine_eval_forward(int index, std::string primitive, int sh_degree, bool packed);
 
+// Render one held-out validation pass during training. Both forwards score: the
+// base background, no suppression draw, no depth, no stale step flags.
+int engine_val_forward(int index, std::string primitive, int sh_degree,
+                       bool packed, int pass = 0, int* out_passes = nullptr);
+// A manager over the validation views alone that engine_val_forward reads
+// instead, `index` then counting its images; null goes back to the training one.
+void engine_set_val_data_manager(std::unique_ptr<DataManager> dm);
+// Starts decoding the view a later engine_eval_forward / engine_val_forward of
+// `index` will fetch, so it decodes while the current one renders and scores.
+void engine_prefetch_eval_view(int index);
+void engine_prefetch_val_view(int index);
+
 // Same, for ONE image (the GUI's compare view), one pass of its faces as step `cfg`
 // renders it: returns its views, `out_passes` the image's count. `apply_calib_warp`
 // stages the GT the loss reads. Overwrites a step's GT and camera -- BETWEEN steps.
@@ -544,6 +593,7 @@ std::tuple<int64_t, int64_t, int64_t, int64_t> engine_get_gt_alpha_shape();
 std::tuple<int64_t, int64_t, int64_t, int64_t> engine_get_render_rgb_shape();
 void engine_copy_gt_rgb_to_host(TorchTensorView out);   // float [B, H, W, 3]
 void engine_copy_gt_alpha_to_host(TorchTensorView out); // bool  [B, H, W, 1]
+void engine_copy_camera_intrins_to_host(float* out);    // [B, 4]: fx, fy, cx, cy
 
 // The supervision modalities, at whatever resolution the files are -- the
 // loss samples them rather than resizing them, so these need not be the
@@ -813,3 +863,21 @@ CheckpointSubmission engine_try_save_checkpoint_async(
 
 // Requires seeded world buffers and initialized appearance channels; returns the saved step.
 int engine_load_checkpoint(std::string input_dir, bool restore_projective_depth = true);
+
+// The model a non-full checkpoint holds (the PLY's splats and the appearance
+// state), copied off the device without the optimizer, to put back later.
+struct EngineModelSnapshot {
+    int step = -1;               // -1: nothing captured
+    int64_t splats = 0;
+    std::vector<size_t> ranges;  // bytes per copied buffer, to check the layout on restore
+    std::unique_ptr<char[]> host;
+    size_t host_bytes = 0;       // capacity of `host`, reused across captures
+    std::string file;            // when spilled: the copy is here instead
+};
+
+// Under engine_mutex. In host memory when its headroom allows (as the async
+// checkpoint snapshot judges it), else streamed to `spill_path`.
+void engine_capture_model(EngineModelSnapshot& snap, int step, const std::string& spill_path,
+                          double projected_device_peak);
+// Under engine_mutex. Throws when the buffers no longer match what was captured.
+void engine_restore_model(const EngineModelSnapshot& snap);

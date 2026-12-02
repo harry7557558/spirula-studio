@@ -5,8 +5,7 @@
 // A stage's leftovers are reusable when the settings that produced them still
 // read the same (SfmConfig::stageSignature) -- so the files carry that text and
 // a re-run compares before it trusts them. Everything lives in `<workspace>/
-// .resume/`, is safe to delete at any point, and is deleted by a front end
-// clearing the intermediates.
+// .resume/`, where the workspace lock serializes writes and cleanup.
 //
 // Verification is the one stage worth resuming part way through: it is the
 // longest, and it is a long list of independent pairs. MatchJournal is the
@@ -32,6 +31,7 @@ namespace resume {
 // Under the workspace, beside features/ and matches.bin. Dotted: the workspace
 // is the user's folder, and a plain name there could be theirs.
 inline constexpr const char* kDir = ".resume";
+inline constexpr const char* kRunLock = "run.lock";
 // Under it: the extraction's and matching's signatures, and the journal.
 inline constexpr const char* kExtractSig = "extract.sig";
 inline constexpr const char* kMatchSig = "match.sig";
@@ -46,9 +46,6 @@ std::filesystem::path dir(const std::string& workspace);
 std::string recorded(const std::filesystem::path& file);
 void store(const std::filesystem::path& file, const std::string& signature);
 void forget(const std::filesystem::path& file);
-
-// Everything under `<workspace>/.resume/`.
-void clear(const std::string& workspace);
 
 // The pair list matching settled on, so a resumed run need not select it again
 // (a fraction of matching, but not a small one on a large capture). False --

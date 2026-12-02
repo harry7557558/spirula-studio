@@ -147,16 +147,18 @@ void GuiApp::draw_dense_options() {
         download_bar(_dense_download, _dense_download.status());
         ImGui::SameLine();
         ImGui::PushID("densedl");
-        if (ui::Button(dmsg::stop)) _dense_download.cancel();
+        if (ui::IconTextButton(dmsg::stop, Icon::Stop)) _dense_download.cancel();
         ImGui::PopID();
         ui::help_on_hover_disabled(D::download_cancel_help);
     } else if (dense_model_missing()) {
-        if (ui::Button(D::get_model)) request_dense_download();
+        ui::BeginCallout("##densedl");
+        if (ui::DownloadButton(D::get_model)) request_dense_download();
         ui::help_on_hover_disabled(D::download_help);
         ImGui::SameLine();
         ui::TextDisabledRaw(human_bytes(dense_model_entry().bytes));
         if (_dense_download.state() == FileDownload::State::Failed)
             ui::TextColoredWrappedRaw(kErr, _dense_download.status());
+        ui::EndCallout();
     } else if (config.checkpoint == dense_model_entry().id) {
         ui::TextColored(kOk, D::model_ready);
     }

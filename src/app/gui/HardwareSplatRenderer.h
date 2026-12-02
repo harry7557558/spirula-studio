@@ -35,6 +35,8 @@ public:
                     float fx, float fy, int primitive, int degree,
                     const float gamut[9], int transfer, bool linear,
                     Buffer buffer = Buffer::Rgb);
+    // White behind the splats rather than black (the light theme).
+    void set_light(bool on) { _light = on; }
     void destroy();
     void finish_sort() { if (_sort_thread.joinable()) _sort_thread.join(); }
     bool loaded() const { return _count != 0; }
@@ -60,6 +62,7 @@ private:
     std::atomic<double> _sort_seconds{0};
     std::array<float, 16> _sorting_view{};
     int _sorting_camera = -1;
+    bool _light = false;
     // output: 0 colour, 1 ray depth, 2 normal, composited the same way
     unsigned program(int camera, int primitive, int output);
     // The front-to-back order is drawn in this many runs, a stencil pass marking

@@ -52,22 +52,23 @@ void RenderSession::draw_timeline() {
 
     // ---- transport ----
     auto jump = [&](double t) { _time = std::clamp(t, 0.0, T); _playing = false; };
-    if (ui::ButtonRaw("|<##start")) jump(first);
+    if (ui::IconButtonRaw("##start", Icon::SkipBack, ui::Tone::Normal)) jump(first);
     ui::help_on_hover(msg::tl_start);
     ImGui::SameLine();
     const std::vector<double> visits = trajectory().key_times();
-    if (ui::ButtonRaw("<##prevkey")) {
+    if (ui::IconButtonRaw("##prevkey", Icon::ChevronLeft, ui::Tone::Normal)) {
         double best = first;
         for (double t : visits) if (t < _time - 1e-6) best = t;
         jump(best);
     }
     ui::help_on_hover(msg::tl_prev_key);
     ImGui::SameLine();
-    if (ui::KeyButton(_playing ? msg::tl_pause : msg::tl_play, px(80.0f), nullptr, _playing))
+    if (ui::IconTextButton(_playing ? msg::tl_pause : msg::tl_play, _playing ? Icon::Pause : Icon::Play,
+                           _playing ? ui::Tone::Primary : ui::Tone::Normal, ImVec2(px(88.0f), 0)))
         set_playing(!_playing);
     ui::help_on_hover(msg::tl_play_help);
     ImGui::SameLine();
-    if (ui::ButtonRaw(">##nextkey")) {
+    if (ui::IconButtonRaw("##nextkey", Icon::ChevronRight, ui::Tone::Normal)) {
         double best = T;
         for (double t : visits)
             if (t > _time + 1e-6) { best = t; break; }
@@ -75,7 +76,7 @@ void RenderSession::draw_timeline() {
     }
     ui::help_on_hover(msg::tl_next_key);
     ImGui::SameLine();
-    if (ui::ButtonRaw(">|##end")) jump(T);
+    if (ui::IconButtonRaw("##end", Icon::SkipForward, ui::Tone::Normal)) jump(T);
     ui::help_on_hover(msg::tl_end);
     ImGui::SameLine();
     char now[64];
@@ -129,17 +130,18 @@ void RenderSession::draw_timeline() {
     auto t_of = [&](float x) {
         return std::clamp((double)(x - a.x - pad) / std::max(w - 2.0f * pad, 1.0f) * span, 0.0, T);
     };
-    dl->AddRectFilled(a, b, IM_COL32(22, 24, 28, 255), px(3.0f));
+    dl->AddRectFilled(a, b, ImGui::GetColorU32(kFrameBg), px(8.0f));
+    dl->AddRect(a, b, ImGui::GetColorU32(kLine), px(8.0f));
 
     // Ruler.
     const float ruler_y = a.y + px(14.0f);
     const double step = nice_step(span / std::max(w, 1.0f), 70.0);
     for (double t = 0.0; t <= span; t += step) {
         const float x = x_of(t);
-        dl->AddLine(ImVec2(x, a.y + px(2.0f)), ImVec2(x, ruler_y), IM_COL32(120, 120, 130, 255));
+        dl->AddLine(ImVec2(x, a.y + px(4.0f)), ImVec2(x, ruler_y), ImGui::GetColorU32(kLineStrong));
         char b2[16];
         std::snprintf(b2, sizeof b2, step < 1.0 ? "%.1f" : "%.0f", t);
-        dl->AddText(ImVec2(x + px(3.0f), a.y), IM_COL32(150, 150, 160, 255), b2);
+        dl->AddText(ImVec2(x + px(3.0f), a.y + px(1.0f)), ImGui::GetColorU32(kTextHint), b2);
     }
 
     // Shots: what is on screen when, column by column as shot_mix has it --
@@ -156,7 +158,8 @@ void RenderSession::draw_timeline() {
         return (c & 0x00ffffffu) | ((ImU32)alpha << 24);
     };
     if (!shots.empty()) {
-        dl->AddRectFilled(ImVec2(x_of(0.0), lane0), ImVec2(x_of(T), lane1), IM_COL32(34, 34, 38, 255));
+        dl->AddRectFilled(ImVec2(x_of(0.0), lane0), ImVec2(x_of(T), lane1), ImGui::GetColorU32(kFieldBg),
+                          px(3.0f));
         const float step_px = std::max(1.0f, px(2.0f));
         const float lh = lane1 - lane0;
         for (float x = x_of(0.0); x < x_of(T); x += step_px) {
@@ -221,12 +224,12 @@ void RenderSession::draw_timeline() {
     if (_project.fade_in.colour != FadeColour::None) {
         const float x1 = x_of(first + _project.fade_in.seconds);
         dl->AddTriangleFilled(ImVec2(x_of(first), ruler_y + px(2.0f)), ImVec2(x_of(first), lane0),
-                              ImVec2(x1, lane0), IM_COL32(255, 255, 255, 40));
+                              ImVec2(x1, lane0), ImGui::GetColorU32(fade(kText, 0.16f)));
     }
     if (_project.fade_out.colour != FadeColour::None) {
         const float x0 = x_of(T - _project.fade_out.seconds);
         dl->AddTriangleFilled(ImVec2(x_of(T), ruler_y + px(2.0f)), ImVec2(x_of(T), lane0),
-                              ImVec2(x0, lane0), IM_COL32(255, 255, 255, 40));
+                              ImVec2(x0, lane0), ImGui::GetColorU32(fade(kText, 0.16f)));
     }
 
     // Keys.
@@ -240,8 +243,7 @@ void RenderSession::draw_timeline() {
     for (int i = 0; i < (int)_project.keys.size(); i++) {
         const Keyframe& k = _project.keys[(size_t)i];
         const float x = x_of(visits[(size_t)i]), r = px(6.0f);
-        const ImU32 col = selected(i) ? IM_COL32(255, 150, 40, 255)
-                          : i == hot ? IM_COL32(255, 235, 90, 255) : IM_COL32(220, 220, 220, 255);
+        const ImU32 col = ImGui::GetColorU32(selected(i) ? kAccentText : i == hot ? kText : kTextSecondary);
         const ImVec2 pts[4] = {ImVec2(x, key_y - r), ImVec2(x + r, key_y),
                                ImVec2(x, key_y + r), ImVec2(x - r, key_y)};
         dl->AddConvexPolyFilled(pts, 4, col);
@@ -253,14 +255,14 @@ void RenderSession::draw_timeline() {
         const float x = x_of(T), r = px(6.0f);
         const ImVec2 pts[4] = {ImVec2(x, key_y - r), ImVec2(x + r, key_y),
                                ImVec2(x, key_y + r), ImVec2(x - r, key_y)};
-        dl->AddPolyline(pts, 4, IM_COL32(220, 220, 220, 200), ImDrawFlags_Closed, px(1.5f));
+        dl->AddPolyline(pts, 4, ImGui::GetColorU32(kTextSecondary), px(1.5f), ImDrawFlags_Closed);
     }
 
     // The playhead.
     const float xh = x_of(std::min(_time, T));
-    dl->AddLine(ImVec2(xh, a.y), ImVec2(xh, b.y), IM_COL32(90, 220, 255, 255), px(2.0f));
-    dl->AddTriangleFilled(ImVec2(xh - px(5.0f), a.y), ImVec2(xh + px(5.0f), a.y),
-                          ImVec2(xh, a.y + px(7.0f)), IM_COL32(90, 220, 255, 255));
+    const ImU32 head = ImGui::GetColorU32(kAccentHovered);
+    dl->AddLine(ImVec2(xh, a.y + px(4.0f)), ImVec2(xh, b.y - px(2.0f)), head, px(2.0f));
+    dl->AddCircleFilled(ImVec2(xh, a.y + px(5.0f)), px(4.5f), head);
 
     // Input: a key is picked and dragged in time; anywhere else scrubs.
     const double frame = 1.0 / fps;

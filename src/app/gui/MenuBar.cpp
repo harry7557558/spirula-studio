@@ -12,6 +12,7 @@
 #include "imgui.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 
 namespace i18n = spirula::i18n;
@@ -21,8 +22,21 @@ namespace gui {
 
 void GuiApp::draw_menu_bar() {
     if (!ImGui::BeginMenuBar()) return;
+    // The mark and the name, where a reader starts.
+    if (const unsigned tex = app_icon_texture()) {
+        const float s = ImGui::GetFontSize() * 1.15f;
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float y = p.y + 0.5f * (ImGui::GetFrameHeight() - s);
+        ImGui::Dummy(ImVec2(s, ImGui::GetFrameHeight()));
+        ImGui::GetWindowDrawList()->AddImageRounded((ImTextureID)(intptr_t)tex, ImVec2(p.x, y),
+                                                    ImVec2(p.x + s, y + s), ImVec2(0, 0),
+                                                    ImVec2(1, 1), IM_COL32_WHITE, s * 0.22f);
+        ImGui::SameLine(0.0f, px(8.0f));
+    }
+    ui::Text(spirula::i18n::msg::brand::product);
+    ImGui::SameLine(0.0f, px(18.0f));
     if (ui::BeginMenu(msg::menu_file)) {
-        if (ui::MenuItem(msg::menu_open_dataset)) {
+        if (ui::MenuItem(msg::menu_open_dataset, chord_label(ImGuiMod_Ctrl | ImGuiKey_O).c_str())) {
             open_pick(PickAction::OpenDataset, msg::menu_open_dataset.get(),
                       FileDialog::Mode::Folder);
         }
@@ -30,8 +44,10 @@ void GuiApp::draw_menu_bar() {
             open_pick(PickAction::ResumeRun, msg::resume_training.get(),
                       FileDialog::Mode::FileOrFolder, {".tar", ".ply"});
         ui::help_on_hover_disabled(msg::resume_training_help);
-        if (ui::MenuItem(msg::menu_new_dataset)) request_screen(Screen::NewDataset);
-        if (ui::MenuItem(msg::menu_open_splat)) {
+        if (ui::MenuItem(msg::menu_new_dataset, chord_label(ImGuiMod_Ctrl | ImGuiKey_N).c_str()))
+            request_screen(Screen::NewDataset);
+        if (ui::MenuItem(msg::menu_open_splat,
+                         chord_label(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_O).c_str())) {
             open_pick(PickAction::SplatFile, msg::viewer_pick_file.get(),
                       FileDialog::Mode::File, {".ply"});
         }
@@ -63,17 +79,11 @@ void GuiApp::draw_menu_bar() {
         ImGui::EndMenu();
     }
     if (ui::BeginMenu(msg::menu_view)) {
-        if (ui::MenuItem(msg::menu_show_log, nullptr, &_show_log))
+        if (ui::MenuItem(msg::menu_show_log, chord_label(ImGuiMod_Ctrl | ImGuiKey_L).c_str(), &_show_log))
             _layout_dirty = true;
         if (ui::MenuItem(msg::menu_show_settings, nullptr, &_show_settings))
             _layout_dirty = true;
-        if (ui::MenuItem(msg::menu_reset_layout)) {
-            _panel_w = kDefaultPanelW;
-            _edit_panel_w = kEditPanelW;
-            _log_h = kDefaultLogH;
-            _show_log = _show_settings = true;
-            _layout_dirty = true;
-        }
+        if (ui::MenuItem(msg::menu_reset_layout)) reset_panel_sizes();
         ImGui::Separator();
         if (ui::BeginMenu(msg::menu_ui_size)) {
             const float cur = _scale.user();
@@ -117,6 +127,10 @@ void GuiApp::draw_menu_bar() {
     }
 #endif
     if (ui::BeginMenu(msg::menu_help)) {
+        if (ui::MenuItem(msg::palette_title, chord_label(ImGuiMod_Ctrl | ImGuiKey_K).c_str()))
+            _palette.open();
+        if (ui::MenuItem(msg::shortcuts_title, "?")) _shortcuts_open = true;
+        ImGui::Separator();
         if (ui::BeginMenu(msg::menu_about)) {
             ui::Text(spirula::i18n::msg::brand::product);
             ui::Text(msg::about_version, {SS_VERSION});
@@ -146,30 +160,36 @@ void GuiApp::draw_language_menu() {
         }
     }
 
-    if (const CjkFace* f = _fonts.optional_face()) {
+    if (_fonts.optional_face()) {
         ImGui::Separator();
-        ImGui::PushTextWrapPos(px(360.0f));
-        // The language's own name, not CjkFace::label -- that one is English
-        // ("Korean"), which is the one word in this sentence a reader of a
-        // Korean UI did not ask for.
-        ui::TextDisabled(msg::font_needed,
-                         {i18n::native_name(before), human_bytes(f->bytes)});
-        ImGui::PopTextWrapPos();
-        if (!FontSet::fetch_enabled()) {
-            ui::TextDisabled(msg::font_no_fetch);
-        } else if (_font_download.state() == FileDownload::State::Running) {
-            download_bar(_font_download, msg::font_downloading.get());
-        } else {
-            if (ui::Button(msg::font_download, ImVec2(px(340.0f), 0))) {
-                _font_fetching = f;
-                _font_download.start(PendingDownload{f->url, cjk_face_download_path(*f), f->bytes});
-            }
-            if (_font_download.state() == FileDownload::State::Failed)
-                ui::TextColoredWrapped(kErr, msg::font_failed,
-                                       {_font_download.status()});
-        }
+        draw_font_offer(px(360.0f));
     }
     ImGui::EndMenu();
+}
+
+void GuiApp::draw_font_offer(float wrap) {
+    const CjkFace* f = _fonts.optional_face();
+    if (!f) return;
+    ImGui::PushTextWrapPos(wrap);
+    // The language's own name, not CjkFace::label -- that one is English
+    // ("Korean"), which is the one word in this sentence a reader of a
+    // Korean UI did not ask for.
+    ui::TextDisabled(msg::font_needed,
+                     {i18n::native_name(i18n::current()), human_bytes(f->bytes)});
+    ImGui::PopTextWrapPos();
+    if (!FontSet::fetch_enabled()) {
+        ui::TextDisabled(msg::font_no_fetch);
+    } else if (_font_download.state() == FileDownload::State::Running) {
+        download_bar(_font_download, msg::font_downloading.get());
+    } else {
+        if (ui::Button(msg::font_download, ImVec2(px(340.0f), 0))) {
+            _font_fetching = f;
+            _font_download.start(PendingDownload{f->url, cjk_face_download_path(*f), f->bytes});
+        }
+        if (_font_download.state() == FileDownload::State::Failed)
+            ui::TextColoredWrapped(kErr, msg::font_failed,
+                                   {_font_download.status()});
+    }
 }
 
 }  // namespace gui

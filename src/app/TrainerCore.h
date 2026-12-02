@@ -164,6 +164,13 @@ inline std::string format_duration(double seconds) {
     return i18n::format_duration(seconds);
 }
 
+struct ValidationMetrics;
+struct ViewScoring;
+struct ViewScores;
+// Renders one pass of `source` under the engine lock: the views rendered, and
+// how many passes the source takes.
+using ViewForward = std::function<int(int64_t source, int pass, int* passes)>;
+
 struct TrainerProgress {
     int step = 0;              // 0-based step that just finished
     int total_steps = 0;
@@ -172,6 +179,14 @@ struct TrainerProgress {
     double step_latency = 0.0;
     int64_t num_splats = 0;
     std::map<std::string, float> losses;
+    bool  has_validation = false;
+    float val_psnr = 0.0f;
+    float val_ssim = 0.0f;
+    float best_val_psnr = 0.0f;
+    int   best_val_step = 0;
+    bool  val_has_best = false;   // false in a coarse stage: best_val_* are this check's
+    int   val_stale_checks = 0;
+    bool  early_stopped = false;
 };
 
 struct EvalProgress {
@@ -274,6 +289,13 @@ public:
     std::atomic<bool> save_on_stop{true};
     std::atomic<bool> render_pending{false};
     std::atomic<int>  cur_step{0};
+    std::atomic<bool>  early_stopped{false};
+    std::atomic<bool>  has_val_metrics{false};
+    std::atomic<float> last_val_psnr{0.0f};
+    std::atomic<float> last_val_ssim{0.0f};
+    std::atomic<float> best_val_psnr{0.0f};
+    std::atomic<float> best_val_ssim{0.0f};
+    std::atomic<int>   best_val_step{0};
 
     // Throws std::runtime_error for features the managed C++ path does not
     // support; logs warnings for approximated ones.
@@ -370,6 +392,19 @@ private:
     void set_downscale_cache(DataManagerConfig& dm) const;
     void set_alpha_config(DataManagerConfig& dm,
                           const std::vector<uint8_t>& alpha) const;
+    // Swaps d's masks for what it shows of `roi`, ANDed with its own when
+    // `own_masks`, written under `dir`. False, d untouched, without a region.
+    bool apply_region_masks(ParsedDataset& d, bool own_masks, const std::filesystem::path& dir);
+    // What eval and the unsplit validation views decode with: one image at a time.
+    DataManagerConfig scoring_dm_config(bool masks, const std::vector<uint8_t>& alpha,
+                                        const std::vector<uint8_t>& turns) const;
+    // Whether `how` scores on the GPU: the arena it adds for views of
+    // how.view_pixels fits beside this process and, mid-run, training's forecast peak.
+    bool scores_on_device(const ViewScoring& how, bool mask, bool training) const;
+    // Split cameras' validation views get a manager of their own that renders
+    // them unsplit, unless eval_on_faces. After the training DataManager.
+    void setup_val_views();
+    std::vector<int32_t> _val_views;   // engine_val_forward's index per ds.val_indices entry
 
     // Bracket the train loop's pause gate so paused time stays out of
     // elapsed_seconds().
@@ -389,6 +424,9 @@ private:
     bool _diverged_loss_reported = false;
 
     std::future<void> write_checkpoint(int step, bool full, bool periodic);
+    void render_and_score(int64_t sources, const ViewForward& forward,
+                          const ViewScoring& how, ViewScores& out);
+    ValidationMetrics evaluate_validation(int completed_step);
     void prune_checkpoints();
 
     void observe_memory(int step, int64_t splats_ran);
