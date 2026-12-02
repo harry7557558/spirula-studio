@@ -1,5 +1,6 @@
 // mesh_stages -- the finishing chain's patch-wise culling and slit filling
-// (mesh/MeshStages.h) on grids whose answer is known.
+// (mesh/MeshStages.h) on grids whose answer is known, and the point lists
+// bisection samples.
 //
 //   ./build_vulkan/mesh_stages
 
@@ -82,11 +83,31 @@ void slit() {
     CHECK(meshing::check_mesh(q, lim).boundary_loops == 2);
 }
 
+// The evaluator samples a step's points in one batch and reads back the one
+// each edge turned to: the list must hold the walk's own midpoints, bit for bit.
+void bisection() {
+    const float lo[3] = {0.1f, -3.7f, 1e-3f}, hi[3] = {0.9f, 2.25f, 7.0f};
+    for (int step = 0; step < meshing::kBisectionStepsPerLoop; ++step) {
+        float pts[(1 << (meshing::kBisectionStepsPerLoop - 1)) * 3];
+        meshing::bisection_points(lo, hi, step, pts);
+        for (int turns = 0; turns < (1 << step); ++turns) {
+            float a[3] = {lo[0], lo[1], lo[2]}, b[3] = {hi[0], hi[1], hi[2]};
+            for (int t = step - 1; t >= 0; --t)
+                for (int d = 0; d < 3; ++d) {
+                    const float m = 0.5f * (a[d] + b[d]);
+                    if ((turns >> t) & 1) a[d] = m; else b[d] = m;
+                }
+            for (int d = 0; d < 3; ++d) CHECK(pts[3 * turns + d] == 0.5f * (a[d] + b[d]));
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
     culling();
     slit();
+    bisection();
     if (g_fail == 0) std::printf("mesh_stages: all passed\n");
     return g_fail == 0 ? 0 : 1;
 }

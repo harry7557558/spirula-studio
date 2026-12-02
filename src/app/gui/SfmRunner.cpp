@@ -2,9 +2,11 @@
 
 #include "app/gui/SfmRunner.h"
 
+#include "app/gui/SfmOptions.h"
+
 #include "app/gui/SfmInProcess.h"
 
-#include "sfm/core/Resume.h"
+#include "sfm/core/WorkspaceLock.h"
 
 #include <fstream>
 
@@ -46,8 +48,10 @@
 #include <cstring>
 #include <filesystem>
 #include <sstream>
+#include <stdexcept>
 
 namespace fs = std::filesystem;
+namespace dmsg = spirula::i18n::msg::dataset;
 namespace lmsg = spirula::i18n::msg::log;
 using spirula::i18n::format;
 
@@ -103,18 +107,25 @@ void remove_tree(const fs::path& p) {
     std::filesystem::remove_all(p, ec);
 #endif
 }
-void sweep_sfm_intermediates(const std::string& ws) {
-    if (ws.empty()) return;
-    const fs::path dir(ws);
-    remove_tree(dir / ".progress");
-    // Recursive: the feature files MIRROR the image tree, so a capture with
-    // camera folders puts them in features/cam0/... and a single-level sweep
-    // removed nothing and left the directory.
-    remove_tree(dir / "features");
-    remove_tree(dir / sfm::resume::kDir);
+std::string sweep_sfm_intermediates(const std::string& ws,
+                                    const sfm::resume::WorkspaceLock* held = nullptr) {
     std::error_code ec;
-    fs::remove(dir / "matches.bin", ec);
-    fs::remove(dir / "matches.bin.bak", ec);
+    if (ws.empty() || !fs::is_directory(ws, ec)) return {};
+    try {
+        const fs::path dir(ws);
+        std::optional<sfm::resume::WorkspaceLock> own;
+        if (!held || (held->workspace() != ws &&
+                      !fs::equivalent(held->workspace(), dir, ec)))
+            held = &own.emplace(ws);
+        remove_tree(dir / ".progress");
+        remove_tree(dir / "features");
+        held->clear();
+        fs::remove(dir / "matches.bin", ec);
+        fs::remove(dir / "matches.bin.bak", ec);
+    } catch (const sfm::resume::WorkspaceLockError& e) {
+        return e.what();
+    }
+    return {};
 }
 
 
@@ -218,11 +229,15 @@ void SfmRunner::start(const SfmJob& job, RunFilms films) {
         _sfm_image_dir.clear();
         _sfm_mask_dir.clear();
         sweep.swap(_sweep_dir);
+        // A run over the same folder plans against those files: they stay
+        // until it reaches the reconstruction and decides.
+        if (sweep == job.prep.workspace) sweep.swap(_sweep_dir);
         _live = job;
     }
     _state = State::Running;
     _worker = std::thread([this, job, sweep = std::move(sweep)] {
-        sweep_sfm_intermediates(sweep);
+        if (const std::string err = sweep_sfm_intermediates(sweep); !err.empty())
+            log(err, false);
         run(job);
     });
 }
@@ -234,30 +249,7 @@ void SfmRunner::update(const SfmJob& job) {
 
 void SfmRunner::take_reconstruction(SfmJob& job) {
     std::lock_guard<std::mutex> lk(_mu);
-    job.quality = _live.quality;
-    job.data_type = _live.data_type;
-    job.camera_model = _live.camera_model;
-    job.camera_mode = _live.camera_mode;
-    job.pairs = _live.pairs;
-    job.overlap = _live.overlap;
-    job.loop_closure = _live.loop_closure;
-    job.prefilter_sequential = _live.prefilter_sequential;
-    job.init_focal_px = _live.init_focal_px;
-    job.init_distortion = _live.init_distortion;
-    job.distortion_refine = _live.distortion_refine;
-    job.final_per_image_intrinsics = _live.final_per_image_intrinsics;
-    job.final_free_rig = _live.final_free_rig;
-    job.max_features = _live.max_features;
-    job.max_image_size = _live.max_image_size;
-    job.mapper = _live.mapper;
-    job.features = _live.features;
-    job.matcher = _live.matcher;
-    job.metric_gps = _live.metric_gps;
-    job.sensor_gauge = _live.sensor_gauge;
-    job.exif_attitude = _live.exif_attitude;
-    job.keep_intermediate = _live.keep_intermediate;
-    job.ba_cpu = _live.ba_cpu;
-    job.extra_args = _live.extra_args;
+    static_cast<SfmReconSettings&>(job) = _live;
     // The lens is a reconstruction setting that happens to be stored on the
     // input it describes. The list itself cannot change while a run is live.
     for (size_t i = 0; i < job.prep.inputs.size() &&
@@ -372,14 +364,15 @@ std::string SfmRunner::sfm_mask_dir() {
     return _sfm_mask_dir;
 }
 
-void SfmRunner::sweep_intermediates() {
+void SfmRunner::sweep_intermediates(const sfm::resume::WorkspaceLock* held) {
     if (_state.load() == State::Running) return;
     std::string ws;
     {
         std::lock_guard<std::mutex> lk(_mu);
         ws.swap(_sweep_dir);
     }
-    sweep_sfm_intermediates(ws);
+    if (const std::string err = sweep_sfm_intermediates(ws, held); !err.empty())
+        log(err, false);
 }
 void SfmRunner::keep_intermediates() {
     std::lock_guard<std::mutex> lk(_mu);
@@ -462,6 +455,10 @@ sfm::Manifest SfmRunner::build_manifest(const SfmJob& job, const PrepResult& pre
     const std::string& ws = job.prep.workspace;
     sfm::Manifest man;
     man.image_dir = spirula::relative_to_dir(prep.image_dir, ws);
+    const bool per_file = job.prep.inputs.size() > 1 &&
+                          job.image_gamut.empty() && !job.image_is_linear;
+    man.image_colors = source_colors(job.prep, per_file);
+    man.point_color = resolve_point_color(job, job.prep.inputs);
     // Named here only when the reconstruction is to read them: the manifest is
     // the other way masks reach it, so leaving it in would undo --no-masks.
     if (!prep.mask_dir.empty() && job.mask_features) {
@@ -507,6 +504,12 @@ sfm::Manifest SfmRunner::build_manifest(const SfmJob& job, const PrepResult& pre
         c.telemetry = spirula::relative_to_dir(pc.path, ws);
         c.fps = pc.fps;
         c.time_offset = pc.time_offset;
+        // The track tracked extraction left; only frames named by source index fit it.
+        if (job.prep.track_camera && pc.source_indices()) {
+            const std::string track = track_file(ws, pc.subdir);
+            std::error_code ec;
+            if (fs::exists(track, ec)) c.track = spirula::relative_to_dir(track, ws);
+        }
         for (const PrepInput& in : job.prep.inputs)
             if (in.is_video && in.path == pc.path && in.subdir == pc.subdir) {
                 c.imu = in.use_imu;
@@ -697,7 +700,6 @@ std::vector<std::string> SfmRunner::recon_args(const SfmJob& job,
                                                const PrepResult& prep) {
     std::vector<std::string> argv = {
         "--quality", sfm_pick(kSfmQuality, job.quality, 2),
-        "--data-type", sfm_pick(kSfmDataType, job.data_type),
         "--camera-model", job.camera_model,
         "--camera-mode", sfm_pick(kSfmCameraMode, job.camera_mode, 1),
         "--mapper", sfm_pick(kSfmMapper, job.mapper),
@@ -705,21 +707,14 @@ std::vector<std::string> SfmRunner::recon_args(const SfmJob& job,
         // A descriptor-reading matcher with SIFT is a usage error, so the
         // choice goes through the frontend.
         "--matcher", sfm_matcher_for(job.features, job.matcher),
+        "--pairs", sfm_pick(kSfmPairs, sfm_pairs(job.pairs)),
     };
-    if (job.pairs > 0) {
-        argv.push_back("--pairs");
-        argv.push_back(sfm_pick(kSfmPairs, job.pairs));
-    }
-    // Only when it says something: a run at the default passes nothing.
-    if (job.pairs == 2 || (sequential_window_applies(job) && job.overlap != 10)) {
+    // Only where they mean something: they are in the match stage's signature.
+    if (sequential_pairing(job)) {
         argv.push_back("--overlap");
         argv.push_back(std::to_string(job.overlap));
+        if (!job.loop_closure) argv.push_back("--no-loop-closure");
     }
-    // Sequential is what `auto` resolves to for video, and pair selection what
-    // it resolves to at 100 images, so both are passed whenever reachable. Each
-    // is a no-op under the other pair modes.
-    if (!job.loop_closure) argv.push_back("--no-loop-closure");
-    if (!job.prefilter_sequential) argv.push_back("--no-prefilter-sequential");
     if (job.init_focal_px > 0) {
         char buf[32];
         std::snprintf(buf, sizeof buf, "%g", job.init_focal_px);
@@ -752,19 +747,7 @@ std::vector<std::string> SfmRunner::recon_args(const SfmJob& job,
         argv.push_back(manifest);
     }
 #endif
-    if (job.max_features > 0) {
-        // Each frontend has its own count flag: the budgets are not comparable,
-        // a learned detector emitting a few thousand better-localized points
-        // where SIFT wants tens of thousands. One spinner, routed to the live one.
-        argv.push_back(job.features == 0     ? "--max-features"
-                       : job.features >= 3   ? "--loma-max-features"
-                                             : "--aliked-max-features");
-        argv.push_back(std::to_string(job.max_features));
-    }
-    if (job.max_image_size > 0) {
-        argv.push_back("--max-image-size");
-        argv.push_back(std::to_string(job.max_image_size));
-    }
+    append_sfm_option_args(active_sfm_options(job), argv);
     argv.push_back("--metric-gps");
     argv.push_back(sfm_pick(kSfmMetricGps, job.metric_gps, 3));
     if (job.sensor_gauge != 2) {
@@ -786,10 +769,6 @@ std::vector<std::string> SfmRunner::recon_args(const SfmJob& job,
         argv.push_back("--image-exposure");
         argv.push_back(job.image_exposure);
     }
-    if (job.point_color_in_image_space) {
-        argv.push_back("--point-color");
-        argv.push_back("image");
-    }
     // The sky's 128 band is dropped whatever the checkbox says: it is there
     // only to be kept from the features.
     if (!prep.mask_dir.empty() && (job.mask_features || prep.masks_segment)) {
@@ -804,13 +783,18 @@ std::vector<std::string> SfmRunner::recon_args(const SfmJob& job,
         // from an earlier run with masking on.
         argv.push_back("--no-masks");
     }
-    for (const std::string& a : split_args(job.extra_args))
+    for (const std::string& a : split_args(job.extra_args)) {
+        if (a == "--finish-command" || a.rfind("--finish-command=", 0) == 0)
+            throw std::runtime_error(dmsg::finish_command_in_extra_flags.get());
         argv.push_back(a);
+    }
     return argv;
 }
 
 void SfmRunner::run(SfmJob job) {
+    std::optional<sfm::resume::WorkspaceLock> workspace_lock;
     auto fail = [&](const std::string& why) {
+        workspace_lock.reset();
         _prog.finish(_cancel.load() ? StageStatus::Skipped : StageStatus::Failed);
         std::lock_guard<std::mutex> lk(_mu);
         _error = why;
@@ -826,6 +810,7 @@ void SfmRunner::run(SfmJob job) {
             return fail(fmt(lmsg::err_create_output_folder, {ws.string(), ec.message()}));
 
         if (std::string why = availability(); !why.empty()) return fail(why);
+        workspace_lock.emplace(job.prep.workspace);
 
         // What was there before this run touched anything. Not a reason to
         // refuse: neither an existing model nor the input's own images, which
@@ -843,7 +828,7 @@ void SfmRunner::run(SfmJob job) {
         const DatasetRecord rec = read_plan_record(ws.string(), job.prep);
         const PlanRequest req = job.request;
         DatasetPlan plan = plan_dataset(plan_job(job), prior, rec, req);
-        if (!req.redo_frames && !plan[Step::Frames].can_keep)
+        if (!req.redo_frames && plan[Step::Frames].ask && !plan[Step::Frames].can_keep)
             return fail(spirula::i18n::msg::dataset::rerun_section_help.get());
         StepRecorder record(ws.string(), rec);
         auto say = [&](Step s) {
@@ -891,6 +876,9 @@ void SfmRunner::run(SfmJob job) {
             std::string err;
             auto refresh = [&](PrepJob& p) {
                 take_masking(p);
+                // The run's own copy too: the reconstruction is planned and
+                // recorded from it.
+                take_masking(job.prep);
                 SfmJob now = job;
                 now.prep = p;
                 plan = plan_dataset(plan_job(now), prior, rec, req, &plan, Step::Masks);
@@ -941,13 +929,9 @@ void SfmRunner::run(SfmJob job) {
         // ones, and the resume signature is made of settings and cannot see it.
         if (prep.frames_rebuilt) {
             remove_tree(ws / "features");
-            remove_tree(ws / sfm::resume::kDir);
+            workspace_lock->clear();
             std::error_code fec;
             fs::remove(ws / "matches.bin", fec);
-        }
-        if (prep.per_folder_cameras && job.camera_mode == 0) {
-            log(lmsg::one_camera_per_folder.get());
-            job.camera_mode = 1;
         }
         // A scan without photographs is matched through views of it.
         if (job.lidar.enabled()) {
@@ -970,6 +954,10 @@ void SfmRunner::run(SfmJob job) {
 
         // ---- 2. reconstruction --------------------------------------------
         take_reconstruction(job);
+        if (prep.per_folder_cameras && job.camera_mode == 0) {
+            log(lmsg::one_camera_per_folder.get());
+            job.camera_mode = 1;
+        }
         if (!lidar.sfm_args.empty()) job.camera_mode = std::max(job.camera_mode, 1);
         PlanJob planned = plan_job(job);
         // The rendered views' lens makes the model as much as the panel does.
@@ -1034,6 +1022,14 @@ void SfmRunner::run(SfmJob job) {
                 mapping = mapping || _prog.current() == Stage::Mapping;
                 if (mapping && child_line_is_gpu_failure(l)) gpu_failure = true;
             };
+            // Reaching matching ended the extraction and reaching mapping wrote
+            // the matches: what the next plan may reuse if this run is cut short.
+            auto note_stages = [&] {
+                if (_prog.stage(Stage::Matching).status != StageStatus::Pending)
+                    record.note(Step::Model, kMadeFeatures);
+                if (_prog.stage(Stage::Mapping).status != StageStatus::Pending)
+                    record.note(Step::Model, kMadeMatches);
+            };
             int rc = 0;
             if (job.subprocess) {
                 std::vector<std::string> argv = {
@@ -1047,14 +1043,16 @@ void SfmRunner::run(SfmJob job) {
                 std::string cmd;
                 for (const auto& a : argv) cmd += (cmd.empty() ? "$ " : " ") + a;
                 log(cmd);
+                const ChildFile inherited{sfm::resume::kInheritedLockEnv, workspace_lock->native_handle()};
                 rc = run_process(argv, "", [&](const std::string& l) {
                     log(l, !child_line_is_notable(l));
                     note_line(l);
-                }, _cancel, [this] { poll_status(); });
+                }, _cancel, [this] { poll_status(); }, &inherited);
                 // The last snapshot the child wrote, which is the one carrying
                 // its verdict; the loop above may have missed it between lines.
                 _status_mtime = 0;
                 poll_status();
+                note_stages();
                 if (rc == kSpawnFailed)
                     return fail(fmt(lmsg::err_spawn_recon, {argv[0]}));
             } else {
@@ -1064,7 +1062,8 @@ void SfmRunner::run(SfmJob job) {
                         log(l, !child_line_is_notable(l));
                         note_line(l);
                     },
-                    [this](const RunStatus& st) { apply_status(st); }, _cancel);
+                    [this](const RunStatus& st) { apply_status(st); }, _cancel, *workspace_lock);
+                note_stages();
                 rc = r.exit_code;
                 if (r.cancelled) rc = kCancelled;
                 if (!r.error.empty()) return fail(r.error);
@@ -1118,6 +1117,7 @@ void SfmRunner::run(SfmJob job) {
         }
 
         take_dense(job);
+        job.dense.config.image_colors = source_colors(job.prep);
         plan = plan_dataset(plan_job(job), prior, rec, req, &plan, Step::Dense);
         verify_dense_reuse(plan,ws.string(),_cancel);
         say(Step::Dense);
@@ -1135,6 +1135,7 @@ void SfmRunner::run(SfmJob job) {
 
         // ---- 4. depth and normals -------------------------------------------
         take_geometry(job);
+        job.geometry.image_colors = source_colors(job.prep);
         // The scans gave the run its depth and normals.
         if (job.lidar.enabled()) job.geometry.enable = false;
         plan = plan_dataset(plan_job(job), prior, rec, req, &plan, Step::Geometry);
@@ -1161,6 +1162,7 @@ void SfmRunner::run(SfmJob job) {
         if (reads_photos_in_place(job.prep.inputs, job.prep.photo_import))
             log(fmt(lmsg::photos_referenced_in_place, {prep.image_dir_cfg}));
 
+        workspace_lock.reset();
         set_stage(Stage::Finishing, lmsg::stage_done.get());
         _prog.finish(StageStatus::Done);
         {

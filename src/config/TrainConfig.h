@@ -116,6 +116,7 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(bool, save_eval_images, false, "run", "advanced", "")                  \
     X(bool, eval_lpips, true, "run", "advanced", "")                         \
     X(std::optional<bool>, eval_align, std::nullopt, "run", "advanced", "")  \
+    X(bool, eval_on_faces, false, "run", "advanced", "")                     \
     X(std::string, lpips_checkpoints, "", "run", "advanced", "<folder>")     \
     X(bool, log_performance, false, "run", "advanced", "")                   \
     X(int, viewer_port, 7007, "run", "advanced", "")                         \
@@ -167,6 +168,14 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(int, eval_interval, 8, "dataset", "advanced", "")                      \
     X(float, train_split_fraction, 0.9f, "dataset", "advanced", "")          \
     X(float, validation_fraction, 0.0f, "dataset", "expert", "")             \
+    X(int, validation_every, 500, "dataset", "expert", "")                   \
+    X(std::optional<bool>, validation_color_correct, std::nullopt, "dataset", "expert", "") \
+    X(std::optional<bool>, validation_align, std::nullopt, "dataset", "expert", "") \
+    X(int, early_stop_patience, 5, "dataset", "expert", "")                  \
+    X(std::string, early_stop_metric, "psnr", "dataset", "expert", "psnr|ssim|both|either") \
+    X(float, early_stop_min_delta, 0.01f, "dataset", "expert", "")           \
+    X(float, early_stop_min_delta_ssim, 0.0003f, "dataset", "expert", "")    \
+    X(bool, early_stop_restore_best, true, "dataset", "expert", "")          \
     X(bool, warp_to_pinhole, false, "dataset", "advanced", "")               \
     X(bool, warp_spherical_to_pinhole, true, "dataset", "advanced", "")      \
     X(std::string, warp_face_fit, "uniform", "dataset", "advanced", "uniform|per-face") \
@@ -191,6 +200,8 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(TrainVec3f, background_color, train_v3f(0.0f, 0.0f, 0.0f), "splats", "basic", "") \
     X(std::string, background_transparency_suppression, "none", "splats", "basic", "none|noise|pseudorandom|random") \
     X(int, background_sh_degree, 4, "splats", "advanced", "")                \
+    X(std::string, background_skybox_format, "sv_1", "splats", "advanced", "sh|sv|sv_1") \
+    X(int, background_sv_cells, 256, "splats", "advanced", "")               \
     X(int, background_export_height, 512, "splats", "basic", "")          \
     X(int, background_noise_warmup, 2000, "splats", "expert", "")            \
     X(float, background_noise_pre_warmup, 0.25f, "splats", "expert", "")     \
@@ -224,7 +235,6 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, noise_lr, 160.0f, "detail", "expert", "")                        \
     X(float, noise_lr_final, 1.6f, "detail", "expert", "")                   \
     X(bool, noise_gate_peak_weight, false, "detail", "expert", "")           \
-    X(bool, use_revised_densification, true, "detail", "expert", "")         \
     X(std::string, densify_score_mode, "mean", "detail", "basic", "mean|max|median|geom") \
     X(float, densify_score_blend_world_grad, 0.0f, "detail", "advanced", "") \
     X(std::string, densify_loss_map_mode, "auto", "detail", "basic", "auto|none|loss_full|ssim_full|ssim_cs|ssim_structure|s_cielab|flip|flip_feature|edge_aware|robust_edge_aware|loss_full_nms|ssim_full_nms|ssim_cs_nms|ssim_structure_nms|s_cielab_nms|flip_nms|flip_feature_nms") \
@@ -414,6 +424,9 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, features_sb_lr, 0.0025f, "rates", "basic", "")                  \
     X(float, background_dc_lr, 0.0025f, "rates", "advanced", "")             \
     X(float, background_sh_lr, 0.0005f, "rates", "advanced", "")             \
+    X(float, background_sv_color_lr, 0.001f, "rates", "expert", "")          \
+    X(float, background_sv_site_lr, 0.002f, "rates", "expert", "")           \
+    X(float, background_sv_sharpness_lr, 0.006f, "rates", "expert", "")      \
     X(std::optional<int>, max_steps, std::nullopt, "rates", "advanced", "")  \
     X(bool, use_scale_agnostic_mean, true, "rates", "expert", "")            \
     X(bool, use_per_splat_bias_correction, true, "rates", "expert", "")      \
@@ -462,12 +475,9 @@ struct TrainConfig {
 // `spirula train <preset>`. "3dgs" is the base config and applies nothing.
 // ===========================================================================
 
-// Just the names, which are what the command line and the checkpoints spell.
-// The label and the sentence explaining each one are in
-// i18n/catalog/Train.h: this header is included nearly everywhere and has no
-// business dragging a translation catalog behind it. Both consumers
-// (app/cli/main.cpp, app/gui/GuiApp.cpp) static_assert that the two lists are
-// the same length.
+// Just the names the command line and checkpoints spell; labels and help are in
+// i18n/catalog/Train.h, kept out of this widely included header. app/cli/main.cpp
+// and app/gui/PresetPickers.cpp static_assert that the two lists match in length.
 struct TrainPresetInfo { const char* name; };
 inline constexpr TrainPresetInfo kTrainPresets[] = {
     {"3dgs"},
@@ -477,8 +487,6 @@ inline constexpr TrainPresetInfo kTrainPresets[] = {
     {"hdr"},
     {"synthetic"},
     {"meshing"},
-    {"2dgs"},
-    // {"academic-baseline"},  // hidden by default, uncomment to enable
 };
 
 inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
@@ -494,7 +502,6 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
         return true;
     }
     if (name == "in-the-wild") {
-        c.center_method = "focus";
         c.outlier_threshold = 10.0f;
         c.load_depths = true;
         c.load_normals = true;
@@ -513,7 +520,6 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
     if (name == "centered-object") {
         c.cap_max = 200000;
         c.apply_loss_for_mask = true;
-        c.center_method = "focus";
         c.background_mode = "skybox";
         c.depth_distortion_reg = 0.01f;
         // c.rgb_distortion_reg = 0.01f;
@@ -570,78 +576,6 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
         c.median_render_normal_reg_weight = 0.01f;
         c.erank_reg = 0.01f;
         c.erank_reg_s3 = 0.01f;
-        return true;
-    }
-    if (name == "2dgs") {
-        c.primitive = "2dgs";
-        c.sh_degree = 0;
-        c.dc_reg = 10.0f;
-        c.overexposure_reg = 10.0f;
-        c.background_transparency_suppression = "noise";
-        c.depth_distortion_reg = 0.1f;
-        c.normal_distortion_reg = 0.01f;
-        c.normal_reg_weight = 0.04f;
-        c.mean_median_depth_weight = 0.01f;
-        c.median_depth_normal_reg_weight = 0.01f;
-        // c.normal_supervision_weight = 0.01f;
-        c.median_normal_supervision_weight = 0.01f;
-        c.median_render_normal_reg_weight = 0.01f;
-        c.erank_reg = 0.01f;
-        return true;
-    }
-    if (name == "academic-baseline") {
-        c.eval_mode = "interval";
-        c.eval_interval = 8;
-        c.center_method = "gsplat";
-        c.orientation_method = "gsplat";
-        c.max_batch_per_epoch = 387420489;
-        c.load_depths = false;
-        c.load_normals = false;
-        c.primitive = "3dgs";
-        c.relative_scale = 1.0f;
-        c.use_bilateral_grid = false;
-        c.use_bilateral_grid_for_geometry = false;
-        c.use_ppisp = false;
-        c.calib_correction = "off";
-        c.use_revised_densification = false;
-        c.reg_rendered_only = false;
-        c.dead_after_epochs = 0.0f;
-        c.split_weight_by_renders = false;
-        c.max_split_fraction = 1.0f;
-        c.densify_loss_map_mode = "none";
-        c.use_long_axis_split = false;
-        c.use_fused_proj_bwd_optim = false;
-        c.quantization_level = 0;
-        c.max_screen_size = kTrainInf;
-        c.max_world_size = kTrainInf;
-        c.suppress_initial_scales = false;
-        c.scale_init = 0.1f;
-        c.opacity_init = 0.5f;
-        c.depth_distortion_reg = 0.0f;
-        c.normal_reg_weight = 0.0f;
-        c.alpha_reg_weight = 0.0f;
-        c.alpha_loss_weight = 0.0f;
-        c.alpha_loss_weight_under = 0.0f;
-        c.erank_reg = 0.0f;
-        c.erank_reg_s3 = 0.0f;
-        c.quat_norm_reg = 0.0f;
-        c.dc_reg = 0.0f;
-        c.sh_reg = 0.0f;
-        c.normal_supervision_weight = 0.0f;
-        c.opacity_reg = 0.01f;
-        c.scale_reg = 0.01f;
-        c.max_steps = 30000;
-        c.use_scale_agnostic_mean = false;
-        c.projective_depth_lr = 0.0f;
-        c.use_per_splat_bias_correction = false;
-        c.means_lr = 0.00016f;
-        c.means_lr_final = 1.6e-06f;
-        c.scales_lr = 0.005f;
-        c.scales_lr_final = std::nullopt;
-        c.quats_lr = 0.001f;
-        c.opacities_lr = 0.05f;
-        c.features_dc_lr = 0.0025f;
-        c.features_sh_lr = 0.000125f;
         return true;
     }
     (void)c;
@@ -803,16 +737,25 @@ inline bool train_mask_is_segment_and_ignore(const TrainConfig& c) {
 }
 
 // Whether segmented pixels keep their RGB loss, so the background trains there.
-// A skybox under a transparency draw shows only on segments: without this it
-// would never train, so `segment` defaults on for it.
+// Unset, on only for a skybox: a fixed colour can't learn, so splats would fill
+// in. `segment` also needs a draw, under which the skybox shows nowhere else.
 inline bool train_mask_preserves_background(const TrainConfig& c) {
+    const bool skybox = c.background_mode == "skybox";
     switch (resolve_train_mask_mode(c)) {
     case ResolvedMaskMode::Segment:
-        return c.preserve_background.value_or(c.background_mode == "skybox" &&
-                                              c.background_transparency_suppression != "none");
-    case ResolvedMaskMode::SegmentAndIgnore: return c.preserve_background.value_or(true);
+    case ResolvedMaskMode::SegmentAndIgnore:
+        return c.preserve_background.value_or(skybox);
     default: return false;
     }
+}
+
+// What validation scores, by metrics.json's prefix. Unset, colour correction
+// follows an RGB bilateral grid or PPISP, whose per-image colours a held-out
+// view cannot have, and alignment follows the calibration warp.
+inline std::string validation_variant(const TrainConfig& c) {
+    const bool cc = c.validation_color_correct.value_or(c.use_bilateral_grid || c.use_ppisp);
+    const bool al = c.validation_align.value_or(c.use_calib_warp);
+    return al ? (cc ? "alcc_" : "al_") : (cc ? "cc_" : "");
 }
 
 // background_mode once also held the suppression draws, and `sh` for skybox.

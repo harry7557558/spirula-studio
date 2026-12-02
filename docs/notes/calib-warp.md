@@ -18,8 +18,8 @@ only changes which ground truth the loss reads.
 | `--eval-align` | `auto` | also score held-out views aligned; `auto` follows `--use-calib-warp` |
 
 `calib_correction` is a macro (`train_resolve_macros`), the dropdown under the
-bilateral grid and PPISP in the GUI's basic options; the `synthetic` and
-`academic-baseline` presets set it to `off`. The GUI's compare view shows the
+bilateral grid and PPISP in the GUI's basic options; the `synthetic` preset
+sets it to `off`. The GUI's compare view shows the
 ground truth through the warp, as the loss reads it, while its "Calibration
 warp" box is ticked and "Original file" is not.
 
@@ -92,7 +92,11 @@ colour, for every run alike, warp or not:
 - `--eval-align` does the same inside the trainer's eval and writes `al_*` /
   `alcc_*` into `metrics.json`, plus `masked_al_*` / `masked_alcc_*` when the
   views have masks, the way `masked_cc_*` sit beside `cc_*`; the fit and its
-  colour correction leave masked pixels out. It runs the training kernels with
+  colour correction leave masked pixels out. It runs on the device right
+  after the view's forward (`engine_score_views`), or from an eval worker
+  through `engine_calib_warp_align` when scoring falls back to the host; its
+  scratch is a slice of the training arena's `Loss` phase either way.
+  Validation scores `alcc_` with the warp on (`validation_align`). It runs the training kernels with
   the roles swapped (the render is warped onto the ground truth), 16 x 16
   points, 1/8 to full resolution, Catmull-Rom for the final resample. On one
   capture A run it read alcc PSNR 28.65 / LPIPS-A 0.1857 against the

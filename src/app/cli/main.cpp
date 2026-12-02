@@ -3,7 +3,7 @@
 //     spirula train [<preset>] --data <dir> [--flag value ...]
 //
 // where <preset> is one of 3dgs (the default), 360-camera, in-the-wild,
-// centered-object, hdr, synthetic, meshing, 2dgs, academic-baseline. Flags are
+// centered-object, hdr, synthetic, meshing. Flags are
 // the FLATTENED config fields (--sh-degree, not --model.sh-degree); '-' and '_'
 // are interchangeable; booleans take a value (--warp-to-pinhole 1). Struct,
 // flag table and preset appliers all come from config/TrainConfig.h.
@@ -13,14 +13,14 @@
 // web viewer wiring.
 
 #include "app/DeviceIssue.h"
+#include "app/AppPaths.h"
 #include "app/RunLog.h"
 #include "app/Tools.h"
 #include "app/TrainerCore.h"
-#include "app/gui/Subprocess.h"
+#include "app/cli/FinishCommand.h"
 #include "app/webviewer/Viewer.h"
 #include "checkpoint/Resume.h"
 #include "i18n/catalog/Cli.h"
-#include "i18n/catalog/Log.h"
 #include "i18n/catalog/Train.h"
 #include "i18n/catalog/TrainFields.h"
 
@@ -53,7 +53,6 @@ namespace fs = std::filesystem;
 using namespace spirula;
 
 namespace cmsg = spirula::i18n::msg::cli;
-namespace lmsg = spirula::i18n::msg::log;
 namespace tmsg = spirula::i18n::msg::train;
 using spirula::i18n::format;
 
@@ -398,26 +397,6 @@ void dump_cameras_json(const char* path, const ParsedDataset& ds,
     std::fclose(f);
 }
 
-// Waits for it, so it ends before the trainer exits or parks on the viewer.
-void run_finish_command(const std::string& command, const std::string& message) {
-    const std::vector<std::string> argv =
-        gui::command_argv(command, gui::kMessageToken, message);
-    if (argv.empty()) return;
-    std::printf("%s\n", format(lmsg::finish_cmd_running, {command}).c_str());
-    std::fflush(stdout);
-    const std::atomic<bool> never{false};
-    const int code = gui::run_process(argv, "", [](const std::string& line) {
-        std::printf("%s\n", line.c_str());
-        std::fflush(stdout);
-    }, never);
-    if (code == gui::kSpawnFailed)
-        std::fprintf(stderr, "%s\n", format(lmsg::finish_cmd_missing, {argv.front()}).c_str());
-    else if (code != 0)
-        std::fprintf(stderr, "%s\n", format(lmsg::finish_cmd_exit, {(long long)code}).c_str());
-    else
-        std::printf("%s\n", lmsg::finish_cmd_ok.get());
-}
-
 // The GUI's snapshot minus the panels a command line does not have.
 void write_run_settings(std::ofstream& f, const TrainConfig& cfg, const std::string& preset,
                         int argc, char** argv) {
@@ -554,6 +533,7 @@ int spirula_train_main(int argc, char** argv) {
         session.preset = preset;
         session.run_log = log_file.string();
         session.app_version = SS_VERSION;
+        session.roi_mask_cache = (std::filesystem::path(app::cache_dir()) / "roi-masks").string();
         session.log_fn = [&run_log](const std::string& s) {
             std::printf("%s\n", s.c_str());
             std::fflush(stdout);
@@ -589,7 +569,7 @@ int spirula_train_main(int argc, char** argv) {
         // ---- Train loop ------------------------------------------------------
         TrainerCallbacks cb;
         cb.on_step = [&](const TrainerProgress& p) {
-            if (p.step % 100 == 0 || p.step == p.total_steps - 1) {
+            if (p.step % 100 == 0 || p.step == p.total_steps - 1 || p.early_stopped) {
                 // step + 1 is steps completed, as in the GUI. Both numbers
                 // are padded here, not by the message, so they keep their
                 // column while the words around them change length.
@@ -643,11 +623,11 @@ int spirula_train_main(int argc, char** argv) {
         }
         // Held-out eval. Replaces the engine's DataManager, so nothing may
         // train afterwards -- and the viewer, which only reads splats, is
-        // unaffected. TODO: early stopping on the validation split.
+        // unaffected.
         session.eval();
-        run_finish_command(finish_command,
-                           format(tmsg::finish_cmd_trained,
-                                  {fs::absolute(session.out_dir).string()}));
+        cli::run_finish_command(finish_command,
+                                format(tmsg::finish_cmd_trained,
+                                       {fs::absolute(session.out_dir).string()}));
 
         if (viewer_on && cfg.keep_viewer_alive) {
             std::printf("%s\n", cmsg::train_done_viewer.get());
@@ -659,7 +639,7 @@ int spirula_train_main(int argc, char** argv) {
         const std::string error = format(cmsg::error_line, {e.what()});
         std::fprintf(stderr, "%s\n", error.c_str());
         runlog::write_line(run_log, error);
-        run_finish_command(finish_command, format(tmsg::finish_cmd_failed, {e.what()}));
+        cli::run_finish_command(finish_command, format(tmsg::finish_cmd_failed, {e.what()}));
         return 1;
     }
     return 0;

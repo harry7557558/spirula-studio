@@ -31,9 +31,6 @@ namespace gui::render {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-const ImVec4 kErr(1.0f, 0.45f, 0.45f, 1.0f);
-const ImVec4 kOk(0.35f, 0.85f, 0.45f, 1.0f);    // GuiApp's, for a job done
-const ImVec4 kDim(0.62f, 0.64f, 0.68f, 1.0f);
 
 struct Resolution { int w, h; const Msg* name; };
 const Resolution kResolutions[] = {
@@ -284,7 +281,7 @@ void RenderSession::draw_overwrite_popup() {
         start_export(false, true);
     }
     ImGui::SameLine();
-    if (ui::Button(msg::render_cancel)) ImGui::CloseCurrentPopup();
+    if (ui::IconTextButton(msg::render_cancel, Icon::Stop)) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 
@@ -333,7 +330,7 @@ void RenderSession::draw_panel() {
                                     ? msg::start_hint_photo : msg::start_hint_video);
         if (_project.output.kind != OutputKind::Photo) {
             const float half = (full - st.ItemSpacing.x) * 0.5f;
-            if (ui::Button(msg::quick_orbit, ImVec2(half, 0))) make_orbit();
+            if (ui::IconTextButton(msg::quick_orbit, Icon::Rotate, ui::Tone::Normal, ImVec2(half, 0))) make_orbit();
             ui::help_on_hover(msg::quick_orbit_help);
             ImGui::SameLine();
             bool have_ds = false;
@@ -342,11 +339,11 @@ void RenderSession::draw_panel() {
                                       s.view.ds->num_cameras > 1) ||
                           (s.dataset && s.dataset->num_cameras > 1);
             ImGui::BeginDisabled(!have_ds);
-            if (ui::Button(msg::quick_capture, ImVec2(half, 0))) follow_capture();
+            if (ui::IconTextButton(msg::quick_capture, Icon::Camera, ui::Tone::Normal, ImVec2(half, 0))) follow_capture();
             ImGui::EndDisabled();
             ui::help_on_hover_disabled(have_ds ? msg::quick_capture_help
                                                : msg::quick_capture_none);
-            if (!_flying && ui::Button(msg::quick_fly, ImVec2(full, 0))) start_flight();
+            if (!_flying && ui::IconTextButton(msg::quick_fly, Icon::Forward, ui::Tone::Normal, ImVec2(full, 0))) start_flight();
             ui::help_on_hover(msg::quick_fly_help);
         }
     }
@@ -368,10 +365,10 @@ void RenderSession::draw_panel() {
     // The way out, and the way to the editor, never scroll away.
     const float half = (full - st.ItemSpacing.x) * 0.5f;
     ImGui::BeginDisabled(exporting());
-    if (ui::Button(msg::to_edit, ImVec2(half, 0)) && _to_edit) _to_edit();
+    if (ui::IconTextButton(msg::to_edit, Icon::Pencil, ui::Tone::Normal, ImVec2(half, 0)) && _to_edit) _to_edit();
     ui::help_on_hover(msg::to_edit_help);
     ImGui::SameLine();
-    if (ui::Button(msg::leave, ImVec2(half, 0)) && _on_leave) _on_leave();
+    if (ui::IconTextButton(msg::leave, Icon::Close, ui::Tone::Normal, ImVec2(half, 0)) && _on_leave) _on_leave();
     ImGui::EndDisabled();
     if (!_status.empty()) {
         // One line; the whole of it is in the log and on hover.
@@ -398,7 +395,7 @@ void RenderSession::draw_flight_controls(float full) {
         return;
     }
     if (_project.output.kind == OutputKind::Photo) return;
-    if (ui::Button(msg::fly_new, ImVec2(full, 0))) start_flight();
+    if (ui::IconTextButton(msg::fly_new, Icon::Plus, ui::Tone::Normal, ImVec2(full, 0))) start_flight();
     ui::help_on_hover(msg::quick_fly_help);
     if (_flight.size() < 2 || _fit_keys.empty() || keys_json() != _fit_keys) return;
     ui::SeparatorText(msg::fit_title);
@@ -406,27 +403,24 @@ void RenderSession::draw_flight_controls(float full) {
     bool refit = false;
     float timing = (float)_fit.timing;
     ImGui::SetNextItemWidth(w);
+    ::gui::form_label(msg::fit_timing.get());
     if (ui::SliderFloatRaw("##fittiming", &timing, 0.0f, 1.0f, "%.2f")) _fit.timing = timing;
     refit = ImGui::IsItemDeactivatedAfterEdit() || refit;
-    ImGui::SameLine();
-    ui::Text(msg::fit_timing);
     ui::help_on_hover(msg::fit_timing_help);
     float detail = (float)_fit.detail;
     ImGui::SetNextItemWidth(w);
+    ::gui::form_label(msg::fit_detail.get());
     if (ui::SliderFloatRaw("##fitdetail", &detail, 0.0f, 1.0f, "%.2f")) _fit.detail = detail;
     refit = ImGui::IsItemDeactivatedAfterEdit() || refit;
-    ImGui::SameLine();
-    ui::Text(msg::fit_detail);
     ui::help_on_hover(msg::fit_detail_help);
     float length = (float)_fit.length;
     ImGui::SetNextItemWidth(w);
+    ::gui::form_label(msg::fit_length.get());
     if (ui::DragFloatRaw("##fitlength", &length, 0.05f, 0.5f, 3600.0f, "%.2f s")) {
         _fit.length = std::max(0.5f, length);
         _fit_length_set = true;
     }
     refit = ImGui::IsItemDeactivatedAfterEdit() || refit;
-    ImGui::SameLine();
-    ui::Text(msg::fit_length);
     ui::help_on_hover(msg::fit_length_help);
     ui::TextDisabled(msg::fit_keys, {(long long)_project.keys.size()});
     if (refit) refit_flight();
@@ -440,7 +434,7 @@ void RenderSession::draw_keys_section(float full) {
     ImGui::SameLine();
     int one = single_selected();
     ImGui::BeginDisabled(one < 0);
-    if (ui::Button(msg::key_update, ImVec2(half, 0))) update_key_from_view(one);
+    if (ui::IconTextButton(msg::key_update, Icon::Camera, ui::Tone::Normal, ImVec2(half, 0))) update_key_from_view(one);
     ImGui::EndDisabled();
     ui::help_on_hover(msg::key_update_help);
     if (ui::KeyButton(msg::key_look_through, half, "0")) look_through(_time);
@@ -508,6 +502,7 @@ void RenderSession::draw_keys_section(float full) {
                            one + 1 < (int)_project.keys.size();
         double t = paced ? key_visit(one) : k.time;
         ImGui::BeginDisabled(paced);
+        ::gui::form_label(msg::key_time.get());
         const bool edited = ui::InputDoubleRaw("##ktime", &t, 0.1, 1.0, "%.3f s");
         ImGui::EndDisabled();
         if (paced) ui::help_on_hover_disabled(msg::key_time_paced);
@@ -520,8 +515,6 @@ void RenderSession::draw_keys_section(float full) {
             _time = keep;
             project_changed();
         }
-        ImGui::SameLine();
-        ui::Text(msg::key_time);
         one = single_selected();
         if (one < 0) return;
         Keyframe& kk = _project.keys[(size_t)one];
@@ -538,32 +531,29 @@ void RenderSession::draw_keys_section(float full) {
             ui::help_on_hover(msg::key_pick_target_help);
             ImGui::SetNextItemWidth(w);
             float roll = (float)kk.roll;
+            ::gui::form_label(msg::key_roll.get());
             if (ui::SliderFloatRaw("##roll", &roll, -180.0f, 180.0f, "%.1f\xc2\xb0")) {
                 kk.roll = roll;
                 update_aim(kk, _project.up);
                 project_changed();
             }
-            ImGui::SameLine();
-            ui::Text(msg::key_roll);
             float tg[3] = {(float)kk.target[0], (float)kk.target[1], (float)kk.target[2]};
             ImGui::SetNextItemWidth(w);
+            ::gui::form_label(msg::key_target.get());
             if (ui::DragFloat3Raw("##target", tg, 0.01f / (float)std::max(_w2s.s, 1e-9), "%.3f")) {
                 for (int a = 0; a < 3; a++) kk.target[a] = tg[a];
                 update_aim(kk, _project.up);
                 project_changed();
             }
-            ImGui::SameLine();
-            ui::Text(msg::key_target);
         }
         float p[3] = {(float)kk.pos[0], (float)kk.pos[1], (float)kk.pos[2]};
         ImGui::SetNextItemWidth(w);
+        ::gui::form_label(msg::key_position.get());
         if (ui::DragFloat3Raw("##pos", p, 0.01f / (float)std::max(_w2s.s, 1e-9), "%.3f")) {
             for (int a = 0; a < 3; a++) kk.pos[a] = p[a];
             update_aim(kk, _project.up);
             project_changed();
         }
-        ImGui::SameLine();
-        ui::Text(msg::key_position);
     } else if (any) {
         ui::TextDisabledWrapped(msg::keys_many_hint);
         // Aimed or not, all of them at once; or all at one point.
@@ -585,17 +575,15 @@ void RenderSession::draw_keys_section(float full) {
         ui::help_on_hover(msg::keys_pick_many_help);
         const Msg* pivots[3] = {&xmsg::pivot_origin, &xmsg::pivot_median, &xmsg::pivot_mean};
         ImGui::SetNextItemWidth(full * 0.55f);
+        ::gui::form_label(xmsg::pivot.get());
         combo_msgs("##pivot", &_pivot, pivots, 3);
-        ImGui::SameLine();
-        ui::Text(xmsg::pivot);
         ui::help_on_hover(xmsg::pivot_help);
     }
 
     ImGui::SetNextItemWidth(full * 0.45f);
+    ::gui::form_label(msg::key_camera_size.get());
     ui::SliderFloatRaw("##camsize", &_cam_size, 0.1f, 10.0f, "\xc3\x97%.2f",
                        ImGuiSliderFlags_Logarithmic);
-    ImGui::SameLine();
-    ui::Text(msg::key_camera_size);
     ui::help_on_hover(msg::key_camera_size_help);
 
     if (n >= 2) {
@@ -649,6 +637,7 @@ void RenderSession::draw_lens_section(float full) {
     int proj = (int)l.projection;
     ImGui::SetNextItemWidth(w);
     bool changed = false;
+    ::gui::form_label(msg::lens_projection.get());
     if (ui::BeginComboRaw("##proj", kProjections[proj]->get())) {
         for (int i : {4, 0, 1, 2, 3})
             if (ui::Selectable(*kProjections[i], proj == i) && proj != i) { proj = i; changed = true; }
@@ -676,8 +665,6 @@ void RenderSession::draw_lens_section(float full) {
         }
         project_changed();
     }
-    ImGui::SameLine();
-    ui::Text(msg::lens_projection);
     ui::help_on_hover(msg::lens_projection_help);
 
     // Presets: what a photographer names, what a 360 camera makes, and what
@@ -738,35 +725,32 @@ void RenderSession::draw_lens_section(float full) {
         float fov = (float)lens_fov(l);
         const float lo = 5.0f, hi = l.projection == Projection::Perspective || l.projection == Projection::Orthographic ? 150.0f : 360.0f;
         ImGui::SetNextItemWidth(w);
+        ::gui::form_label(msg::lens_fov.get());
         if (ui::SliderFloatRaw("##fov", &fov, lo, hi, "%.1f\xc2\xb0")) {
             lens_set_fov(l, fov);
             project_changed();
         }
-        ImGui::SameLine();
-        ui::Text(msg::lens_fov);
         ui::help_on_hover(msg::lens_fov_help);
         if (l.projection == Projection::Perspective) {
             float mm = (float)lens_mm(l);
             ImGui::SetNextItemWidth(w);
+            ::gui::form_label(msg::lens_mm.get());
             if (ui::InputFloatRaw("##mm", &mm, 1.0f, 10.0f, "%.1f mm")) {
                 l.focal = std::clamp((double)mm, 2.0, 2000.0) / 36.0;
                 project_changed();
             }
-            ImGui::SameLine();
-            ui::Text(msg::lens_mm);
             ui::help_on_hover(msg::lens_mm_help);
         }
         if (l.projection == Projection::Orthographic) return;
         // k1 alone covers most of what a lens does; the rest is Advanced.
         float k1 = l.tier ? l.dist[0] : 0.0f;
         ImGui::SetNextItemWidth(w);
+        ::gui::form_label(msg::lens_distortion.get());
         if (ui::SliderFloatRaw("##k1", &k1, -0.5f, 0.5f, "k1 %.4f")) {
             if (!l.tier) l.tier = 1;
             l.dist[0] = k1;
             project_changed();
         }
-        ImGui::SameLine();
-        ui::Text(msg::lens_distortion);
         ui::help_on_hover(msg::lens_distortion_help);
         if (ui::TreeNode(msg::lens_all_coefficients)) {
             int tier = l.tier;
@@ -831,22 +815,20 @@ void RenderSession::draw_motion_section(float full) {
     const float w = full * 0.55f;
     int curve = (int)m.curve;
     ImGui::SetNextItemWidth(w);
+    ::gui::form_label(msg::motion_curve.get());
     if (combo_msgs("##curve", &curve, kCurves, kNumCurves)) {
         m.curve = (Curve)curve;
         project_changed();
     }
-    ImGui::SameLine();
-    ui::Text(msg::motion_curve);
     ui::help_on_hover(msg::motion_curve_help);
     if (m.curve == Curve::CatmullRom) {
         float t = (float)m.tension;
         ImGui::SetNextItemWidth(w);
+        ::gui::form_label(msg::motion_tension.get());
         if (ui::SliderFloatRaw("##tension", &t, 0.0f, 1.0f, "%.2f")) {
             m.tension = t;
             project_changed();
         }
-        ImGui::SameLine();
-        ui::Text(msg::motion_tension);
         ui::help_on_hover(msg::motion_tension_help);
     }
     if (ui::Checkbox(msg::motion_loop, &m.loop)) project_changed();
@@ -854,12 +836,11 @@ void RenderSession::draw_motion_section(float full) {
     if (m.loop && _project.keys.size() >= 2) {
         float end = (float)_project.duration();
         ImGui::SetNextItemWidth(w);
+        ::gui::form_label(msg::motion_loop_end.get());
         if (ui::InputFloatRaw("##loopend", &end, 0.1f, 1.0f, "%.2f s")) {
             _project.end = std::max((double)end, _project.keys.back().time + 0.1);
             project_changed();
         }
-        ImGui::SameLine();
-        ui::Text(msg::motion_loop_end);
     }
     ImGui::BeginDisabled(m.loop);
     if (ui::Checkbox(msg::motion_ease, &m.ease)) project_changed();
@@ -874,14 +855,12 @@ void RenderSession::draw_motion_section(float full) {
     ui::help_on_hover(msg::smooth_keys_help);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(full * 0.3f);
+    ::gui::form_label(msg::smooth_strength.get());
     ui::SliderFloatRaw("##smooth", &_smooth_strength, 0.05f, 1.0f, "%.2f");
-    ImGui::SameLine();
-    ui::TextDisabled(msg::smooth_strength);
     ImGui::SetNextItemWidth(full * 0.45f);
+    ::gui::form_label(msg::smooth_what.get());
     ui::ComboRaw("##smoothwhat", &_smooth_what,
                  {&msg::smooth_poses, &msg::smooth_timing, &msg::smooth_both});
-    ImGui::SameLine();
-    ui::TextDisabled(msg::smooth_what);
     ui::help_on_hover(msg::smooth_what_help);
     ImGui::EndDisabled();
 
@@ -901,14 +880,12 @@ void RenderSession::draw_transition_settings(Transition kind, float param[2], fl
     ImGui::Indent();
     auto slider = [&](const char* id, float* v, float lo, float hi, const char* fmt, const Msg& name) {
         ImGui::SetNextItemWidth(w);
+        ::gui::form_label(name.get());
         changed = ui::SliderFloatRaw(id, v, lo, hi, fmt) || changed;
-        ImGui::SameLine();
-        ui::Text(name);
     };
     auto tint = [&]() {
+        ::gui::form_label(msg::tp_colour.get());
         changed = ui::ColorEdit3Raw("##col", colour, ImGuiColorEditFlags_NoInputs) || changed;
-        ImGui::SameLine();
-        ui::Text(msg::tp_colour);
     };
     switch (kind) {
         case Transition::Dip: tint(); break;
@@ -935,12 +912,11 @@ void RenderSession::draw_transition_settings(Transition kind, float param[2], fl
         case Transition::Dust: {
             int mode = std::clamp((int)(param[0] + 0.5f), 0, 2);
             ImGui::SetNextItemWidth(w);
+            ::gui::form_label(msg::tp_direction.get());
             if (ui::ComboRaw("##p0", &mode, {&msg::tp_fall, &msg::tp_rise, &msg::tp_blow})) {
                 param[0] = (float)mode;
                 changed = true;
             }
-            ImGui::SameLine();
-            ui::Text(msg::tp_direction);
             slider("##p1", &param[1], 0.0f, 1.0f, "%.2f", msg::tp_turbulence);
             break;
         }
@@ -1005,10 +981,9 @@ void RenderSession::draw_effects_section(float full) {
     // could not become one stays editable here until it is set to none.
     if (_project.fade_in.colour != FadeColour::None) fade(msg::fade_in, _project.fade_in, "fi", true);
     if (_project.fade_out.colour != FadeColour::None) fade(msg::fade_out, _project.fade_out, "fo", false);
+    ::gui::form_label(msg::background.get());
     if (ui::ColorEdit3Raw("##bg", _project.background, ImGuiColorEditFlags_NoInputs))
         project_changed();
-    ImGui::SameLine();
-    ui::Text(msg::background);
 
     // The models, and how each is drawn.
     ui::SeparatorText(msg::sec_models);
@@ -1037,15 +1012,15 @@ void RenderSession::draw_effects_section(float full) {
         const float row = bw(msg::model_view) + bw(msg::model_edit) + xw + 2.0f * gst.ItemSpacing.x;
         ImGui::SameLine(std::max(ImGui::GetCursorPosX(), full - row));
         ImGui::BeginDisabled(r == 0);
-        if (ui::Button(msg::model_view)) view = i;
+        if (ui::IconTextButton(msg::model_view, Icon::Eye)) view = i;
         ImGui::EndDisabled();
         ui::help_on_hover_disabled(r == 0 ? msg::model_viewing : msg::model_view_help);
         ImGui::SameLine();
-        if (ui::Button(msg::model_edit)) edit = i;
+        if (ui::IconTextButton(msg::model_edit, Icon::Pencil)) edit = i;
         ui::help_on_hover(msg::model_edit_help);
         ImGui::SameLine();
         ImGui::BeginDisabled(_project.sources.size() < 2);
-        if (ui::ButtonRaw("x##rm", ImVec2(xw, 0))) remove = i;
+        if (ui::IconButtonRaw("##rm", Icon::Close, ui::Tone::Ghost, xw)) remove = i;
         ImGui::EndDisabled();
         ui::help_on_hover(msg::model_remove_help);
         ImGui::Indent();
@@ -1081,13 +1056,13 @@ void RenderSession::draw_effects_section(float full) {
         if (s.view.kind == SourceView::Points) {
             int ps = (int)y.point_style;
             ImGui::SetNextItemWidth(w);
+            ::gui::form_label(msg::point_style.get());
             if (combo_msgs("##ps", &ps, kPointStyles, kNumPointStyles)) {
                 y.point_style = (PointStyle)ps;
                 project_changed();
             }
-            ImGui::SameLine();
-            ui::Text(msg::point_style);
             ImGui::SetNextItemWidth(w);
+            ::gui::form_label(msg::point_size.get());
             if (y.point_style == PointStyle::Sphere) {
                 if (ui::SliderFloatRaw("##pr", &y.sphere_radius, 0.0005f, 0.05f, "%.4f",
                                        ImGuiSliderFlags_Logarithmic))
@@ -1095,8 +1070,6 @@ void RenderSession::draw_effects_section(float full) {
             } else if (ui::SliderFloatRaw("##px", &y.point_px, 1.0f, 24.0f, "%.1f px")) {
                 project_changed();
             }
-            ImGui::SameLine();
-            ui::Text(msg::point_size);
             ui::help_on_hover(msg::point_size_help);
             if (ui::Checkbox(msg::point_cameras, &y.cameras)) project_changed();
         } else if (s.view.kind == SourceView::Mesh) {
@@ -1115,6 +1088,7 @@ void RenderSession::draw_effects_section(float full) {
             std::vector<std::string> names = {msg::primitive_auto.get()};
             for (int k = 1; k < kNumPrimitives; k++) names.push_back(kPrimitives[k]);
             ImGui::SetNextItemWidth(w);
+            ::gui::form_label(msg::model_primitive.get());
             if (ui::BeginComboRaw("##prim", names[(size_t)prim].c_str())) {
                 for (int k = 0; k < kNumPrimitives; k++)
                     if (ui::SelectableRaw(names[(size_t)k], k == prim)) {
@@ -1123,8 +1097,6 @@ void RenderSession::draw_effects_section(float full) {
                     }
                 ImGui::EndCombo();
             }
-            ImGui::SameLine();
-            ui::Text(msg::model_primitive);
             ui::help_on_hover(msg::model_primitive_help);
             if (s.view.sh_max > 0) {
                 int sh = y.sh_degree < 0 ? s.view.sh_max : y.sh_degree;
@@ -1141,7 +1113,7 @@ void RenderSession::draw_effects_section(float full) {
     if (remove >= 0) remove_source(remove);
     else if (view >= 0) view_source(view, false);
     else if (edit >= 0) view_source(edit, true);
-    if (ui::Button(msg::model_add) && _pick)
+    if (ui::IconTextButton(msg::model_add, Icon::Plus) && _pick)
         _pick(Pick::AddModel,
               _sources.empty() ? std::string()
                                : fs::u8path(_sources[0].path).parent_path().string(), "");
@@ -1204,7 +1176,7 @@ void RenderSession::draw_effects_section(float full) {
         ImGui::SameLine();
         // One shot is always left: something is on screen.
         ImGui::BeginDisabled(nshots < 2);
-        if (ui::ButtonRaw("x##del", ImVec2(px(28.0f), 0))) remove = i;
+        if (ui::IconButtonRaw("##del", Icon::Close, ui::Tone::Ghost, px(28.0f))) remove = i;
         ImGui::EndDisabled();
         if (nshots < 2) ui::help_on_hover_disabled(msg::shot_keep_one);
         // Earlier or later: the models trade places, the times stay.
@@ -1220,13 +1192,12 @@ void RenderSession::draw_effects_section(float full) {
         if (s.transition != Transition::Cut) {
             ImGui::SameLine();
             float d = (float)s.duration;
-            ImGui::SetNextItemWidth(px(120.0f));
+            ImGui::SetNextItemWidth(px(kCompactFieldW));
+            ::gui::form_label(msg::shot_transition_time.get());
             if (ui::SliderFloatRaw("##dur", &d, 0.1f, 6.0f, "%.1f s")) {
                 s.duration = d;
                 project_changed();
             }
-            ImGui::SameLine();
-            ui::TextDisabled(msg::shot_transition_time);
             ImGui::PushID("in");
             draw_transition_settings(s.transition, s.param, s.colour, s.camera, full);
             ImGui::PopID();
@@ -1239,6 +1210,7 @@ void RenderSession::draw_effects_section(float full) {
             ImGui::Indent();
             int ex = exit_index(e, last);
             ImGui::SetNextItemWidth(w * 0.9f);
+            ::gui::form_label(msg::shot_exit.get());
             if (ui::ComboRaw("##exit", &ex, last ? exits_last : exits)) {
                 const bool was = e.own;
                 e.own = ex > 0;
@@ -1251,29 +1223,25 @@ void RenderSession::draw_effects_section(float full) {
                 }
                 project_changed();
             }
-            ImGui::SameLine();
-            ui::Text(msg::shot_exit);
             ui::help_on_hover(last ? msg::shot_exit_last_help : msg::shot_exit_help);
             if (e.own) {
                 if (e.transition != Transition::Cut) {
                     float d = (float)e.duration;
                     ImGui::SetNextItemWidth(px(110.0f));
+                    ::gui::form_label(msg::shot_transition_time.get());
                     if (ui::SliderFloatRaw("##xdur", &d, 0.1f, 6.0f, "%.1f s")) {
                         e.duration = d;
                         project_changed();
                     }
                     ImGui::SameLine();
-                    ui::TextDisabled(msg::shot_transition_time);
-                    ImGui::SameLine();
                 }
                 float off = (float)e.offset;
                 ImGui::SetNextItemWidth(px(110.0f));
+                ::gui::form_label(msg::shot_exit_offset.get());
                 if (ui::SliderFloatRaw("##xoff", &off, -6.0f, last ? 0.0f : 6.0f, "%+.1f s")) {
                     e.offset = off;
                     project_changed();
                 }
-                ImGui::SameLine();
-                ui::TextDisabled(msg::shot_exit_offset);
                 ui::help_on_hover(last ? msg::shot_exit_offset_last_help : msg::shot_exit_offset_help);
                 ImGui::PushID("out");
                 draw_transition_settings(e.transition, e.param, e.colour, e.camera, full);
@@ -1295,7 +1263,7 @@ void RenderSession::draw_effects_section(float full) {
         std::swap(a, b);
         project_changed();
     }
-    if (ui::Button(msg::shot_add)) {
+    if (ui::IconTextButton(msg::shot_add, Icon::Plus)) {
         Shot s;
         s.start = _time;
         s.source = _project.shots.empty() ? 0 : _project.shots.back().source;
@@ -1386,9 +1354,9 @@ void RenderSession::draw_project_section(float full) {
         }
     }
     ImGui::SameLine();
-    if (ui::Button(msg::project_save_as, ImVec2(third, 0))) ask_save_as();
+    if (ui::IconTextButton(msg::project_save_as, Icon::Save, ui::Tone::Normal, ImVec2(third, 0))) ask_save_as();
     ImGui::SameLine();
-    if (ui::Button(msg::project_open, ImVec2(third, 0)) && _pick)
+    if (ui::IconTextButton(msg::project_open, Icon::Folder, ui::Tone::Normal, ImVec2(third, 0)) && _pick)
         _pick(Pick::OpenProject, dir, "");
     if (!_project_path.empty()) {
         ui::TextDisabledRaw(elide_middle(_project_path, full));
@@ -1439,6 +1407,7 @@ void RenderSession::draw_output_section(float full) {
     char cur[64];
     std::snprintf(cur, sizeof cur, "%d \xc3\x97 %d", o.width, o.height);
     ImGui::SetNextItemWidth(w);
+    ::gui::form_label(msg::out_size.get());
     if (ui::BeginComboRaw("##res", cur)) {
         for (int i = 0; i < kNumResolutions; i++) {
             const Resolution& r = kResolutions[i];
@@ -1455,17 +1424,14 @@ void RenderSession::draw_output_section(float full) {
         }
         ImGui::EndCombo();
     }
-    ImGui::SameLine();
-    ui::Text(msg::out_size);
     int wh[2] = {o.width, o.height};
     ImGui::SetNextItemWidth(w);
+    ::gui::form_label(msg::out_pixels.get());
     if (ui::InputInt2Raw("##wh", wh, ImGuiInputTextFlags_EnterReturnsTrue)) {
         o.width = std::clamp(wh[0], 16, 16384);
         o.height = std::clamp(wh[1], 16, 16384);
         project_changed();
     }
-    ImGui::SameLine();
-    ui::TextDisabled(msg::out_pixels);
     bool sphere = false;
     for (int i = 0; i < (int)_project.keys.size() && !sphere; i++)
         sphere = _project.lens_at(i).projection == Projection::Equirect;
@@ -1483,6 +1449,7 @@ void RenderSession::draw_output_section(float full) {
         char r[32];
         std::snprintf(r, sizeof r, "%.3g fps", o.fps);
         ImGui::SetNextItemWidth(w);
+        ::gui::form_label(msg::out_fps.get());
         if (ui::BeginComboRaw("##fps", r)) {
             for (double f : kRates) {
                 char b[32];
@@ -1491,8 +1458,6 @@ void RenderSession::draw_output_section(float full) {
             }
             ImGui::EndCombo();
         }
-        ImGui::SameLine();
-        ui::Text(msg::out_fps);
     }
     if (o.kind == OutputKind::Video) {
         const Msg* shown[kNumCodecs];
@@ -1502,20 +1467,18 @@ void RenderSession::draw_output_section(float full) {
             if (kCodecOrder[i] == (int)o.codec) codec = i;
         }
         ImGui::SetNextItemWidth(w);
+        ::gui::form_label(msg::out_format.get());
         if (combo_msgs("##codec", &codec, shown, kNumCodecs)) {
             o.codec = (Codec)kCodecOrder[codec];
             fit_output_path(o);
             project_changed();
         }
-        ImGui::SameLine();
-        ui::Text(msg::out_format);
         ui::help_on_hover(msg::out_codec_help);
         ImGui::SetNextItemWidth(w);
+        ::gui::form_label(msg::out_quality.get());
         if (ui::ComboRaw("##q", &o.quality, {&msg::quality_best, &msg::quality_standard,
                                              &msg::quality_small}))
             project_changed();
-        ImGui::SameLine();
-        ui::Text(msg::out_quality);
         // Which program will make it, and why when it is not the GPU.
         if (o.codec == Codec::Gif) {
             ui::TextDisabledWrapped(msg::encoder_gif);
@@ -1543,18 +1506,16 @@ void RenderSession::draw_output_section(float full) {
     } else {
         int f = (int)o.format;
         ImGui::SetNextItemWidth(w);
+        ::gui::form_label(msg::out_format.get());
         if (combo_msgs("##fmt", &f, kImageFormats, kNumImageFormats)) {
             o.format = (ImageFormat)f;
             fit_output_path(o);
             project_changed();
         }
-        ImGui::SameLine();
-        ui::Text(msg::out_format);
         if (o.format == ImageFormat::Jpeg) {
             ImGui::SetNextItemWidth(w);
+            ::gui::form_label(msg::out_quality.get());
             if (ui::SliderIntRaw("##jq", &o.jpeg_quality, 50, 100, "%d")) project_changed();
-            ImGui::SameLine();
-            ui::Text(msg::out_quality);
         }
     }
 
@@ -1567,7 +1528,7 @@ void RenderSession::draw_output_section(float full) {
         project_changed();
     }
     ImGui::SameLine();
-    if (ui::Button(msg::out_browse, ImVec2(px(90.0f), 0)) && _pick) {
+    if (ui::IconTextButton(msg::out_browse, Icon::Folder, ui::Tone::Normal, ImVec2(px(90.0f), 0)) && _pick) {
         _export_after_pick = false;
         _pick(Pick::Output, _sources.empty() ? "" : default_project_dir(_sources[0].path),
               suggested_output_name());
@@ -1586,12 +1547,11 @@ void RenderSession::draw_output_section(float full) {
             ui::TextDisabled(msg::out_summary, {seconds(T), (long long)frame_count()});
     } else {
         const double now = progress_now();
-        if (!_job_clock.started() || _job.frame == 0) _job_clock.start(now);
         if (_job.frames > 0) _job_clock.work(now, (double)_job.frame / (double)_job.frames);
-        ui::ProgressBar(_job_clock.fraction(), ImVec2(full, 0), msg::render_progress,
-                        {(long long)_job.frame, (long long)_job.frames});
-        progress_time_line(_job_clock);
-        if (ui::Button(msg::render_cancel, ImVec2(full, 0))) cancel_export();
+        const std::string caption = spirula::i18n::format(
+            msg::render_progress, {(long long)_job.frame, (long long)_job.frames});
+        timed_progress_bar(_job_clock, caption.c_str(), full);
+        if (ui::IconTextButton(msg::render_cancel, Icon::Stop, ui::Tone::Normal, ImVec2(full, 0))) cancel_export();
     }
 }
 

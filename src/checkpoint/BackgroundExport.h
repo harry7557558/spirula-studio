@@ -37,6 +37,26 @@ bool load_background_sh(const std::filesystem::path& ckpt_dir,
                         bool& out_is_linear,
                         std::vector<float>* out_color_matrix = nullptr);
 
+// A trained skybox as a checkpoint stores it: SH coefficient rows, or the
+// spherical Voronoi parameters (core/SphericalVoronoi.h).
+struct Skybox {
+    enum class Format { Sh, Sv } format = Format::Sh;
+    int size = 0;             // SH degree, or SV cell count
+    int sv_version = 0;       // sv_version_of(state.json's background mode)
+    std::vector<float> data;  // SH: (degree + 1)^2 RGB rows; SV: 7 floats a cell
+};
+
+bool render_skybox_equirectangular(const Skybox& sky, int width, int height,
+                                   std::vector<uint8_t>& out_rgb8, int transfer = 0,
+                                   bool is_linear = false, const float* color_matrix = nullptr);
+
+bool export_skybox_webp(std::ostream& out, const Skybox& sky, int width, int height,
+                        int transfer, bool is_linear, const float* color_matrix);
+
+// Either format; the same colour metadata rules as load_background_sh.
+bool load_skybox(const std::filesystem::path& ckpt_dir, Skybox& out, int& out_transfer,
+                 bool& out_is_linear, std::vector<float>* out_color_matrix = nullptr);
+
 bool export_background_from_checkpoint(const std::filesystem::path& ckpt_dir,
                                        const std::filesystem::path& out_path = "",
                                        int width = 1024, int height = 512);

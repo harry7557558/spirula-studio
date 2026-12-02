@@ -2,6 +2,8 @@
 
 #include "app/gui/TrainRunner.h"
 
+#include "app/AppPaths.h"
+
 #include "backend/api/BackendRuntime.h"
 #include "engine/Engine.h"
 #include "i18n/catalog/Gui.h"
@@ -13,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <stdexcept>
 
 namespace gui {
@@ -40,10 +43,11 @@ void TrainRunner::fetch_eval_models(const TrainConfig& cfg) {
         dl.start(d);
         while (dl.state() == FileDownload::State::Running) {
             if (_session && _session->stop_requested.load()) dl.cancel();
+            const float fill = dl.clock().fraction();
             {
                 std::lock_guard<std::mutex> lk(_mu);
                 _fetch_line = spirula::i18n::format(gmsg::fetching_lpips, {f.file, dl.status()});
-                _fetch_progress = dl.progress();
+                _fetch_progress = dl.progress() < 0.0f && fill == 0.0f ? -1.0f : fill;
             }
             for (const std::string& line : dl.drain_log()) push_log(line);
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -117,6 +121,16 @@ void TrainRunner::get_metrics(std::vector<MetricPoint>& out) {
     out = _metrics;
 }
 
+TrainRunner::ValStatus TrainRunner::latest_validation() {
+    std::lock_guard<std::mutex> lk(_mu);
+    return _val;
+}
+
+void TrainRunner::get_validation(std::vector<ValPoint>& out) {
+    std::lock_guard<std::mutex> lk(_mu);
+    out = _val_points;
+}
+
 void TrainRunner::join_worker() {
     if (_worker.joinable()) _worker.join();
 }
@@ -186,12 +200,15 @@ void TrainRunner::start_training(const TrainConfig& cfg, const std::string& pres
         _eval = {};
         _latencies.clear();
         _metrics.clear();
+        _val = {};
+        _val_points.clear();
     }
     _session.reset(new TrainerSession());
     _session->cfg = cfg;
     _session->preset = preset;
     _session->run_log = run_log;
     _session->app_version = SS_VERSION;
+    _session->roi_mask_cache = (std::filesystem::path(app::cache_dir()) / "roi-masks").string();
     _session->log_fn = [this](const std::string& s) { push_log(s); };
     _phase = Phase::Preparing;
     TrainerSession* s = _session.get();
@@ -233,6 +250,18 @@ void TrainRunner::start_training(const TrainConfig& cfg, const std::string& pres
             cb.on_step = [this, metrics_ready = false](const spirula::TrainerProgress& p) mutable {
                 std::lock_guard<std::mutex> lk(_mu);
                 _latest = p;
+                if (p.has_validation) {
+                    _val.has = true;
+                    _val.step = p.step + 1;
+                    _val.psnr = p.val_psnr;
+                    _val.ssim = p.val_ssim;
+                    _val.best_psnr = p.best_val_psnr;
+                    _val.best_step = p.best_val_step;
+                    _val.has_best = p.val_has_best;
+                    _val.stale_checks = p.val_stale_checks;
+                    _val.early_stopped = _val.early_stopped || p.early_stopped;
+                    _val_points.push_back({p.step, p.val_psnr, p.val_ssim});
+                }
                 _latencies.push_back(p.step_latency);
                 if (_latencies.size() > 100) _latencies.pop_front();
                 // Scalar readbacks lag one step; the first callback has no metrics yet.

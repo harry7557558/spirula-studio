@@ -566,6 +566,126 @@ SS_MSG(scanning_motion,
     RU("Изучается движение: {0} из {1} кадров файла {2}"),
     TR("Hareket inceleniyor: {2} dosyasının {1} karesinden {0} tanesi"));
 
+SS_MSG(track_summary,
+    EN("Camera tracking: {0} of {1} frames posed in {2} chunk(s), {3} s."),
+    JA("カメラ追跡: {1} フレーム中 {0} フレームの姿勢を {2} 区間で求めました（{3} 秒）。"),
+    ZH_HANS("相机跟踪：{1} 帧中有 {0} 帧得到位姿，分为 {2} 段，用时 {3} 秒。"),
+    ZH_HANT("相機追蹤：{1} 影格中有 {0} 影格得到位姿，分為 {2} 段，用時 {3} 秒。"),
+    KO("카메라 추적: {1}개 프레임 중 {0}개의 자세를 {2}개 구간으로 구했습니다({3}초)."),
+    DE("Kameraverfolgung: {0} von {1} Bildern in {2} Abschnitt(en) verortet, {3} s."),
+    FR("Suivi de caméra : {0} images sur {1} positionnées en {2} segment(s), {3} s."),
+    ES("Seguimiento de cámara: {0} de {1} fotogramas con pose en {2} tramo(s), {3} s."),
+    PT("Rastreio da câmera: {0} de {1} quadros com pose em {2} trecho(s), {3} s."),
+    IT("Tracciamento camera: {0} fotogrammi su {1} con posa in {2} tratto/i, {3} s."),
+    NL("Camera volgen: {0} van {1} beelden geplaatst in {2} stuk(ken), {3} s."),
+    RU("Отслеживание камеры: позы для {0} из {1} кадров, участков: {2}, {3} с."),
+    TR("Kamera izleme: {1} kareden {0} tanesi {2} parçada konumlandı, {3} sn."));
+
+SS_MSG(track_poses,
+    EN("Camera track: {0} of {1} posed frames are in metres through the file's lens calibration; their poses start the reconstruction."),
+    JA("カメラ軌跡: 姿勢のある {1} フレーム中 {0} フレームは、ファイルのレンズ校正によりメートル単位です。その姿勢から再構成を始めます。"),
+    ZH_HANS("相机轨迹：{1} 个有位姿的帧中有 {0} 帧通过文件的镜头标定得到米制尺度；重建从这些位姿开始。"),
+    ZH_HANT("相機軌跡：{1} 個有位姿的影格中有 {0} 個透過檔案的鏡頭校正得到公尺尺度；重建從這些位姿開始。"),
+    KO("카메라 궤적: 자세가 있는 {1}개 프레임 중 {0}개가 파일의 렌즈 보정으로 미터 단위입니다. 이 자세에서 재구성을 시작합니다."),
+    DE("Kamerabahn: {0} von {1} verorteten Bildern liegen über die Linsenkalibrierung der Datei in Metern vor; ihre Posen starten die Rekonstruktion."),
+    FR("Trajectoire de caméra : {0} des {1} images positionnées sont en mètres grâce à l’étalonnage d’objectif du fichier ; leurs poses lancent la reconstruction."),
+    ES("Trayectoria de cámara: {0} de {1} fotogramas con pose están en metros gracias a la calibración de lente del archivo; sus poses inician la reconstrucción."),
+    PT("Trajetória da câmera: {0} de {1} quadros com pose estão em metros pela calibração de lente do arquivo; suas poses iniciam a reconstrução."),
+    IT("Traiettoria camera: {0} dei {1} fotogrammi con posa sono in metri grazie alla calibrazione dell’obiettivo nel file; le loro pose avviano la ricostruzione."),
+    NL("Camerabaan: {0} van {1} geplaatste beelden staan in meters via de lenskalibratie van het bestand; hun poses starten de reconstructie."),
+    RU("Траектория камеры: {0} из {1} кадров с позой заданы в метрах по калибровке объектива из файла; с их поз начинается реконструкция."),
+    TR("Kamera izi: konumu olan {1} kareden {0} tanesi dosyanın mercek kalibrasyonu sayesinde metre cinsinden; yeniden yapılandırma bu konumlardan başlar."));
+
+SS_MSG(track_pairs_no_lens,
+    EN("Camera track: the file states no lens calibration, so the track only suggests which frames to match."),
+    JA("カメラ軌跡: ファイルにレンズ校正がないため、軌跡は照合するフレームの候補を示すだけです。"),
+    ZH_HANS("相机轨迹：文件没有镜头标定，因此轨迹只用于建议要匹配的帧。"),
+    ZH_HANT("相機軌跡：檔案沒有鏡頭校正，因此軌跡只用於建議要比對的影格。"),
+    KO("카메라 궤적: 파일에 렌즈 보정이 없어 궤적은 매칭할 프레임만 제안합니다."),
+    DE("Kamerabahn: Die Datei enthält keine Linsenkalibrierung, die Bahn schlägt daher nur vor, welche Bilder abzugleichen sind."),
+    FR("Trajectoire de caméra : le fichier ne donne pas d’étalonnage d’objectif ; elle ne sert donc qu’à proposer les images à apparier."),
+    ES("Trayectoria de cámara: el archivo no indica calibración de lente, así que solo sugiere qué fotogramas emparejar."),
+    PT("Trajetória da câmera: o arquivo não traz calibração de lente, então ela só sugere quais quadros corresponder."),
+    IT("Traiettoria camera: il file non indica la calibrazione dell’obiettivo, quindi suggerisce soltanto quali fotogrammi abbinare."),
+    NL("Camerabaan: het bestand bevat geen lenskalibratie, dus de baan stelt alleen voor welke beelden te matchen."),
+    RU("Траектория камеры: в файле нет калибровки объектива, поэтому траектория лишь подсказывает, какие кадры сопоставлять."),
+    TR("Kamera izi: dosyada mercek kalibrasyonu yok, bu yüzden iz yalnızca hangi karelerin eşleştirileceğini önerir."));
+
+SS_MSG(track_pairs_no_scale,
+    EN("Camera track: neither the accelerometer nor GPS gave a scale in metres, so the track only suggests which frames to match."),
+    JA("カメラ軌跡: 加速度計からも GPS からもメートル単位のスケールが得られなかったため、軌跡は照合するフレームの候補を示すだけです。"),
+    ZH_HANS("相机轨迹：加速度计和 GPS 都没有给出米制尺度，因此轨迹只用于建议要匹配的帧。"),
+    ZH_HANT("相機軌跡：加速度計和 GPS 都沒有給出公尺尺度，因此軌跡只用於建議要比對的影格。"),
+    KO("카메라 궤적: 가속도계와 GPS 모두 미터 단위 스케일을 주지 못해 궤적은 매칭할 프레임만 제안합니다."),
+    DE("Kamerabahn: Weder Beschleunigungssensor noch GPS lieferten einen Maßstab in Metern, die Bahn schlägt daher nur vor, welche Bilder abzugleichen sind."),
+    FR("Trajectoire de caméra : ni l’accéléromètre ni le GPS n’ont donné d’échelle en mètres ; elle ne sert donc qu’à proposer les images à apparier."),
+    ES("Trayectoria de cámara: ni el acelerómetro ni el GPS dieron una escala en metros, así que solo sugiere qué fotogramas emparejar."),
+    PT("Trajetória da câmera: nem o acelerômetro nem o GPS deram uma escala em metros, então ela só sugere quais quadros corresponder."),
+    IT("Traiettoria camera: né l’accelerometro né il GPS hanno dato una scala in metri, quindi suggerisce soltanto quali fotogrammi abbinare."),
+    NL("Camerabaan: versnellingsmeter noch GPS gaf een schaal in meters, dus de baan stelt alleen voor welke beelden te matchen."),
+    RU("Траектория камеры: ни акселерометр, ни GPS не дали масштаб в метрах, поэтому траектория лишь подсказывает, какие кадры сопоставлять."),
+    TR("Kamera izi: ne ivmeölçer ne de GPS metre cinsinden ölçek verdi, bu yüzden iz yalnızca hangi karelerin eşleştirileceğini önerir."));
+
+SS_MSG(track_pairs_turned,
+    EN("Camera track: the frames are rotated before they are written, so the track only suggests which frames to match."),
+    JA("カメラ軌跡: フレームは回転して書き出されるため、軌跡は照合するフレームの候補を示すだけです。"),
+    ZH_HANS("相机轨迹：帧在写出前被旋转，因此轨迹只用于建议要匹配的帧。"),
+    ZH_HANT("相機軌跡：影格在寫出前被旋轉，因此軌跡只用於建議要比對的影格。"),
+    KO("카메라 궤적: 프레임이 회전된 뒤 기록되므로 궤적은 매칭할 프레임만 제안합니다."),
+    DE("Kamerabahn: Die Bilder werden vor dem Schreiben gedreht, die Bahn schlägt daher nur vor, welche Bilder abzugleichen sind."),
+    FR("Trajectoire de caméra : les images sont tournées avant d’être écrites ; elle ne sert donc qu’à proposer les images à apparier."),
+    ES("Trayectoria de cámara: los fotogramas se giran antes de escribirse, así que solo sugiere qué fotogramas emparejar."),
+    PT("Trajetória da câmera: os quadros são girados antes de serem gravados, então ela só sugere quais quadros corresponder."),
+    IT("Traiettoria camera: i fotogrammi vengono ruotati prima di essere scritti, quindi suggerisce soltanto quali fotogrammi abbinare."),
+    NL("Camerabaan: de beelden worden gedraaid voordat ze worden geschreven, dus de baan stelt alleen voor welke beelden te matchen."),
+    RU("Траектория камеры: кадры поворачиваются перед записью, поэтому траектория лишь подсказывает, какие кадры сопоставлять."),
+    TR("Kamera izi: kareler yazılmadan önce döndürülüyor, bu yüzden iz yalnızca hangi karelerin eşleştirileceğini önerir."));
+
+SS_MSG(tracking_camera,
+    EN("Following the camera: {0} of {1} frames of {2}"),
+    JA("カメラを追跡中: {2} の {1} フレーム中 {0} フレーム"),
+    ZH_HANS("正在跟踪相机：{2} 的 {1} 帧中的第 {0} 帧"),
+    ZH_HANT("正在追蹤相機：{2} 的 {1} 個影格中的第 {0} 個"),
+    KO("카메라 추적 중: {2}의 {1}개 프레임 중 {0}개"),
+    DE("Kamera wird verfolgt: {0} von {1} Bildern von {2}"),
+    FR("Suivi de la caméra : {0} images sur {1} de {2}"),
+    ES("Siguiendo la cámara: {0} de {1} fotogramas de {2}"),
+    PT("Seguindo a câmera: {0} de {1} quadros de {2}"),
+    IT("Tracciamento della camera: {0} fotogrammi su {1} di {2}"),
+    NL("Camera volgen: {0} van {1} beelden van {2}"),
+    RU("Отслеживание камеры: {0} из {1} кадров файла {2}"),
+    TR("Kamera izleniyor: {2} dosyasının {1} karesinden {0} tanesi"));
+
+SS_MSG(track_unwritable,
+    EN("The camera track could not be written to {0}; reconstruction will start without it."),
+    JA("カメラ軌跡を {0} に書き込めませんでした。復元は軌跡なしで開始します。"),
+    ZH_HANS("无法将相机轨迹写入 {0}；重建将在没有轨迹的情况下开始。"),
+    ZH_HANT("無法將相機軌跡寫入 {0}；重建將在沒有軌跡的情況下開始。"),
+    KO("카메라 궤적을 {0}에 쓸 수 없습니다. 궤적 없이 복원을 시작합니다."),
+    DE("Die Kamerabahn konnte nicht nach {0} geschrieben werden; die Rekonstruktion startet ohne sie."),
+    FR("La trajectoire de caméra n’a pas pu être écrite dans {0} ; la reconstruction démarrera sans elle."),
+    ES("No se pudo escribir la trayectoria de cámara en {0}; la reconstrucción empezará sin ella."),
+    PT("Não foi possível gravar a trajetória da câmera em {0}; a reconstrução começará sem ela."),
+    IT("Impossibile scrivere la traiettoria della camera in {0}; la ricostruzione partirà senza."),
+    NL("Het camerapad kon niet naar {0} worden geschreven; de reconstructie start zonder."),
+    RU("Не удалось записать траекторию камеры в {0}; реконструкция начнётся без неё."),
+    TR("Kamera izi {0} konumuna yazılamadı; yeniden yapılandırma onsuz başlayacak."));
+
+SS_MSG(track_plan,
+    EN("Frame plan from the camera track: {0} frames, between {1} and {2} per second."),
+    JA("カメラ軌跡によるフレーム計画: {0} フレーム（毎秒 {1}〜{2} フレーム）。"),
+    ZH_HANS("按相机轨迹的取帧计划：{0} 帧，每秒 {1} 到 {2} 帧。"),
+    ZH_HANT("按相機軌跡的取影格計畫：{0} 影格，每秒 {1} 到 {2} 影格。"),
+    KO("카메라 궤적에 따른 프레임 계획: {0}개 프레임, 초당 {1}~{2}장."),
+    DE("Bildplan aus der Kamerabahn: {0} Einzelbilder, zwischen {1} und {2} pro Sekunde."),
+    FR("Plan d’images d’après la trajectoire : {0} images, entre {1} et {2} par seconde."),
+    ES("Plan de fotogramas según la trayectoria: {0} fotogramas, entre {1} y {2} por segundo."),
+    PT("Plano de quadros pela trajetória da câmera: {0} quadros, entre {1} e {2} por segundo."),
+    IT("Piano dei fotogrammi dalla traiettoria: {0} fotogrammi, tra {1} e {2} al secondo."),
+    NL("Beeldplan uit de camerabaan: {0} beelden, tussen {1} en {2} per seconde."),
+    RU("План кадров по траектории камеры: {0} кадров, от {1} до {2} в секунду."),
+    TR("Kamera izine göre kare planı: {0} kare, saniyede {1} ile {2} arasında."));
+
 SS_MSG(motion_plan,
     EN("Motion analysis: {0} frames planned, between {1} and {2} per second."),
     JA("動き解析: {0} フレームを予定しました（毎秒 {1}〜{2} フレーム）。"),
@@ -755,6 +875,33 @@ SS_MSG(decode_fallback_ffmpeg,
     RU("Встроенный декодер не справился с этим файлом ({0}); переходим на "
        "ffmpeg"),
     TR("Yerleşik çözücü bu dosyayla baş edemedi ({0}); ffmpeg'e geçiliyor"));
+
+// {0} ffmpeg's own message, English.
+SS_MSG(video_select_refused,
+    EN("ffmpeg would not take the list of frames to read ({0}); reading every "
+       "frame instead, which is slower"),
+    JA("ffmpeg が読み込むフレームの一覧を受け付けませんでした（{0}）。代わりに"
+       "すべてのフレームを読み込むため、遅くなります"),
+    ZH_HANS("ffmpeg 没有接受要读取的帧列表（{0}），改为读取每一帧，速度较慢"),
+    ZH_HANT("ffmpeg 沒有接受要讀取的影格清單（{0}），改為讀取每一個影格，速度較慢"),
+    KO("ffmpeg이 읽을 프레임 목록을 받아들이지 않았습니다({0}). 대신 모든 "
+       "프레임을 읽으므로 더 느립니다"),
+    DE("ffmpeg hat die Liste der zu lesenden Einzelbilder nicht angenommen "
+       "({0}); stattdessen wird jedes Einzelbild gelesen, was langsamer ist"),
+    FR("ffmpeg n'a pas accepté la liste des images à lire ({0}) ; toutes les "
+       "images sont lues à la place, ce qui est plus lent"),
+    ES("ffmpeg no aceptó la lista de fotogramas que leer ({0}); se leen todos "
+       "los fotogramas, lo que es más lento"),
+    PT("O ffmpeg não aceitou a lista de quadros a ler ({0}); todos os quadros "
+       "são lidos, o que é mais lento"),
+    IT("ffmpeg non ha accettato l'elenco dei fotogrammi da leggere ({0}); "
+       "vengono letti tutti i fotogrammi, il che è più lento"),
+    NL("ffmpeg nam de lijst met te lezen beelden niet aan ({0}); in plaats "
+       "daarvan wordt elk beeld gelezen, wat langzamer is"),
+    RU("ffmpeg не принял список кадров для чтения ({0}); вместо этого читается "
+       "каждый кадр, что медленнее"),
+    TR("ffmpeg okunacak karelerin listesini kabul etmedi ({0}); bunun yerine "
+       "her kare okunuyor, bu daha yavaş"));
 
 SS_MSG(kept_frames,
     EN("Kept {0} frames -> {1}"),
@@ -2282,6 +2429,21 @@ SS_MSG(region_masks,
     RU("Область интереса: {0} изображений ограничены тем, что они из неё показывают; исключено {1}% пикселей"),
     TR("İlgi bölgesi: {0} görüntü bölgeden gösterdikleriyle maskelendi; piksellerin %{1}'i dışarıda"));
 
+SS_MSG(region_masks_reused,
+    EN("Region of interest: reused an earlier run's masks for {0} images; {1}% of pixels left out"),
+    JA("関心領域: 以前の実行のマスクを {0} 枚の画像に再利用しました。画素の {1}% を除外"),
+    ZH_HANS("感兴趣区域：{0} 张图像沿用了之前运行的蒙版；排除了 {1}% 的像素"),
+    ZH_HANT("感興趣區域：{0} 張影像沿用了之前執行的遮罩；排除了 {1}% 的像素"),
+    KO("관심 영역: 이미지 {0}장에 이전 실행의 마스크를 다시 사용했습니다. 픽셀의 {1}%를 제외"),
+    DE("Interessenbereich: Masken eines früheren Laufs für {0} Bilder wiederverwendet; {1}% der Pixel ausgelassen"),
+    FR("Région d'intérêt : masques d'une exécution précédente réutilisés pour {0} images ; {1} % des pixels écartés"),
+    ES("Región de interés: máscaras de una ejecución anterior reutilizadas para {0} imágenes; {1}% de píxeles fuera"),
+    PT("Região de interesse: máscaras de uma execução anterior reutilizadas para {0} imagens; {1}% dos píxeis de fora"),
+    IT("Regione di interesse: maschere di un'esecuzione precedente riutilizzate per {0} immagini; {1}% dei pixel esclusi"),
+    NL("Interessegebied: maskers van een eerdere run hergebruikt voor {0} beelden; {1}% van de pixels weggelaten"),
+    RU("Область интереса: для {0} изображений повторно использованы маски прошлого запуска; исключено {1}% пикселей"),
+    TR("İlgi bölgesi: {0} görüntü için önceki çalıştırmanın maskeleri yeniden kullanıldı; piksellerin %{1}'i dışarıda"));
+
 SS_MSG(err_partition_part,
     EN("--partition needs --partition-part between 0 and {0}"),
     JA("--partition には 0 から {0} までの --partition-part が必要です"),
@@ -2558,46 +2720,19 @@ SS_MSG(ppisp_before_color_space_order,
     TR("{0}, {1} gerektirir: fotoğraf başına renk düzeltmesi her zaman sRGB'de "
        "uygulanır"));
 SS_MSG(learned_score_needs,
-    EN("--densify-learned-score requires: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    JA("--densify-learned-score には次が必要: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    ZH_HANS("--densify-learned-score 需要: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    ZH_HANT("--densify-learned-score 需要: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    KO("--densify-learned-score 에 필요: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    DE("--densify-learned-score benötigt: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    FR("--densify-learned-score requiert: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    ES("--densify-learned-score requiere: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    PT("--densify-learned-score exige: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    IT("--densify-learned-score richiede: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    NL("--densify-learned-score vereist: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    RU("--densify-learned-score требует: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
-    TR("--densify-learned-score gerektirir: --use-revised-densification.\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."));
-SS_MSG(dead_criterion_needs_revised,
-    EN("--dead-criterion {0} needs --use-revised-densification: the MCMC "
-       "relocation tests opacity only"),
-    JA("--dead-criterion {0} には --use-revised-densification が必要です。MCMC "
-       "の再配置は不透明度しか見ません"),
-    ZH_HANS("--dead-criterion {0} 需要开启 --use-revised-densification：MCMC "
-            "重定位只检查不透明度"),
-    ZH_HANT("--dead-criterion {0} 需要開啟 --use-revised-densification：MCMC "
-            "重定位只檢查不透明度"),
-    KO("--dead-criterion {0}에는 --use-revised-densification이 필요합니다. "
-       "MCMC 재배치는 불투명도만 봅니다"),
-    DE("--dead-criterion {0} setzt --use-revised-densification voraus: Die "
-       "MCMC-Umverteilung prüft nur die Deckkraft"),
-    FR("--dead-criterion {0} requiert --use-revised-densification : la "
-       "relocalisation MCMC ne teste que l'opacité"),
-    ES("--dead-criterion {0} requiere --use-revised-densification: la "
-       "reubicación MCMC solo comprueba la opacidad"),
-    PT("--dead-criterion {0} exige --use-revised-densification: a realocação "
-       "MCMC só testa a opacidade"),
-    IT("--dead-criterion {0} richiede --use-revised-densification: il "
-       "riposizionamento MCMC controlla solo l'opacità"),
-    NL("--dead-criterion {0} vereist --use-revised-densification: de "
-       "MCMC-herplaatsing test alleen de dekking"),
-    RU("--dead-criterion {0} требует --use-revised-densification: перемещение "
-       "MCMC проверяет только непрозрачность"),
-    TR("--dead-criterion {0}, --use-revised-densification gerektirir: MCMC "
-       "yeniden yerleştirmesi yalnızca saydamsızlığı sınar"));
+    EN("--densify-learned-score requires:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    JA("--densify-learned-score には次が必要:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    ZH_HANS("--densify-learned-score 需要:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    ZH_HANT("--densify-learned-score 需要:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    KO("--densify-learned-score 에 필요:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    DE("--densify-learned-score benötigt:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    FR("--densify-learned-score requiert:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    ES("--densify-learned-score requiere:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    PT("--densify-learned-score exige:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    IT("--densify-learned-score richiede:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    NL("--densify-learned-score vereist:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    RU("--densify-learned-score требует:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."),
+    TR("--densify-learned-score gerektirir:\n- --densify-loss-map-mode != none; --densify-score-blend-world-grad 0.\n- --densify-score-power > 0; --densify-loss-map-power > 0."));
 SS_MSG(bad_quantization_level,
     EN("quantization_level must be 0 or 1"),
     JA("quantization_level は 0 か 1 にしてください"),
@@ -2671,31 +2806,160 @@ SS_MSG(warn_init_ply_ignored,
        "точки, поэтому --init-ply игнорируется"),
     TR("Uyarı: --resume denetim noktasının kendi splat'larını geri yükler, bu "
        "yüzden --init-ply yok sayılır"));
-SS_MSG(warn_validation_unported,
-    EN("warning: validation images are held out but early stopping / eval is "
-       "not ported yet"),
-    JA("警告: 検証用の画像は取り分けられますが、早期終了と評価はまだ移植されて"
-       "いません"),
-    ZH_HANS("警告：验证图像已经留出，但提前停止和评估还没有移植过来"),
-    ZH_HANT("警告：驗證影像已經留出，但提前停止和評估還沒有移植過來"),
-    KO("경고: 검증용 이미지는 떼어 두지만, 조기 종료와 평가는 아직 이식되지 "
-       "않았습니다"),
-    DE("Warnung: Validierungsbilder werden zurückgehalten, aber vorzeitiges "
-       "Beenden und die Auswertung sind noch nicht portiert"),
-    FR("Avertissement : des images de validation sont mises de côté, mais "
-       "l'arrêt anticipé et l'évaluation ne sont pas encore portés"),
-    ES("Aviso: se apartan imágenes de validación, pero la parada temprana y la "
-       "evaluación todavía no están portadas"),
-    PT("Aviso: imagens de validação são separadas, mas a parada antecipada e a "
-       "avaliação ainda não foram portadas"),
-    IT("Avviso: le immagini di validazione vengono messe da parte, ma "
-       "l'arresto anticipato e la valutazione non sono ancora stati portati"),
-    NL("Waarschuwing: er worden validatiebeelden apart gehouden, maar vroegtijdig "
-       "stoppen en evalueren zijn nog niet overgezet"),
-    RU("Предупреждение: проверочные снимки откладываются, но ранняя остановка и "
-       "оценка ещё не перенесены"),
-    TR("Uyarı: doğrulama görüntüleri ayrılıyor ama erken durdurma ve "
-       "değerlendirme henüz taşınmadı"));
+SS_MSG(val_split_empty,
+    EN("Validation: too few images to hold a split out; continuing without validation."),
+    JA("検証: 画像数が少ないため検証セットを分離できません。検証なしで続行します。"),
+    ZH_HANS("验证：图像太少，无法划出验证集；将在不启用验证的情况下继续。"),
+    ZH_HANT("驗證：影像太少，無法劃出驗證集；將在不啟用驗證的情況下繼續。"),
+    KO("검증: 이미지 수가 너무 적어 검증 세트를 나눌 수 없습니다. 검증 없이 계속합니다."),
+    DE("Validierung: Zu wenige Bilder für eine Aufteilung; Training läuft ohne Validierung weiter."),
+    FR("Validation : trop peu d'images pour isoler un jeu de validation ; poursuite sans validation."),
+    ES("Validación: muy pocas imágenes para apartar una parte; se continúa sin validación."),
+    PT("Validação: imagens insuficientes para separar uma parte; seguindo sem validação."),
+    IT("Validazione: troppe poche immagini per creare una parte dedicata; continuo senza validazione."),
+    NL("Validatie: te weinig beelden om een split apart te houden; doorgaan zonder validatie."),
+    RU("Проверка: слишком мало снимков для выделения доли; продолжаем без проверки."),
+    TR("Doğrulama: ayırmak için yeterli görüntü yok; doğrulama olmadan devam ediliyor."));
+SS_MSG(val_schedule,
+    EN("Validation -- views: {0}   interval (steps): {1}   early stopping: off"),
+    JA("検証 -- 視点数: {0}   間隔（ステップ）: {1}   早期終了: オフ"),
+    ZH_HANS("验证 —— 视角数：{0}   间隔（步）：{1}   早停：关"),
+    ZH_HANT("驗證 —— 視角數：{0}   間隔（步）：{1}   早停：關"),
+    KO("검증 -- 시점 수: {0}   간격(스텝): {1}   조기 종료: 꺼짐"),
+    DE("Validierung -- Ansichten: {0}   Intervall (Schritte): {1}   Frühstopp: aus"),
+    FR("Validation -- vues : {0}   intervalle (étapes) : {1}   arrêt anticipé : inactif"),
+    ES("Validación -- vistas: {0}   intervalo (pasos): {1}   parada temprana: desactivada"),
+    PT("Validação -- vistas: {0}   intervalo (passos): {1}   parada antecipada: desligada"),
+    IT("Validazione -- viste: {0}   intervallo (passi): {1}   stop anticipato: disattivo"),
+    NL("Validatie -- aanzichten: {0}   interval (stappen): {1}   vroeg stoppen: uit"),
+    RU("Проверка -- видов: {0}   интервал (шагов): {1}   ранняя остановка: выкл."),
+    TR("Doğrulama -- görünüm: {0}   aralık (adım): {1}   erken durdurma: kapalı"));
+SS_MSG(val_schedule_early_stop,
+    EN("Validation -- views: {0}   interval (steps): {1}   patience: {2}"),
+    JA("検証 -- 視点数: {0}   間隔（ステップ）: {1}   猶予: {2}"),
+    ZH_HANS("验证 —— 视角数：{0}   间隔（步）：{1}   耐心：{2}"),
+    ZH_HANT("驗證 —— 視角數：{0}   間隔（步）：{1}   耐心：{2}"),
+    KO("검증 -- 시점 수: {0}   간격(스텝): {1}   인내: {2}"),
+    DE("Validierung -- Ansichten: {0}   Intervall (Schritte): {1}   Geduld: {2}"),
+    FR("Validation -- vues : {0}   intervalle (étapes) : {1}   patience : {2}"),
+    ES("Validación -- vistas: {0}   intervalo (pasos): {1}   paciencia: {2}"),
+    PT("Validação -- vistas: {0}   intervalo (passos): {1}   paciência: {2}"),
+    IT("Validazione -- viste: {0}   intervallo (passi): {1}   pazienza: {2}"),
+    NL("Validatie -- aanzichten: {0}   interval (stappen): {1}   geduld: {2}"),
+    RU("Проверка -- видов: {0}   интервал (шагов): {1}   терпение: {2}"),
+    TR("Doğrulama -- görünüm: {0}   aralık (adım): {1}   sabır: {2}"));
+SS_MSG(val_variant,
+    EN("Validation compares {0}psnr and {0}ssim, named as in metrics.json"),
+    JA("検証は {0}psnr と {0}ssim で比べます（名前は metrics.json と同じ）"),
+    ZH_HANS("验证比较 {0}psnr 和 {0}ssim（名称同 metrics.json）"),
+    ZH_HANT("驗證比較 {0}psnr 與 {0}ssim（名稱同 metrics.json）"),
+    KO("검증은 {0}psnr와 {0}ssim으로 비교합니다(이름은 metrics.json과 같음)"),
+    DE("Validierung vergleicht {0}psnr und {0}ssim, benannt wie in metrics.json"),
+    FR("La validation compare {0}psnr et {0}ssim, nommés comme dans metrics.json"),
+    ES("La validación compara {0}psnr y {0}ssim, con los nombres de metrics.json"),
+    PT("A validação compara {0}psnr e {0}ssim, com os nomes de metrics.json"),
+    IT("La validazione confronta {0}psnr e {0}ssim, con i nomi di metrics.json"),
+    NL("Validatie vergelijkt {0}psnr en {0}ssim, genoemd zoals in metrics.json"),
+    RU("Проверка сравнивает {0}psnr и {0}ssim, названные как в metrics.json"),
+    TR("Doğrulama {0}psnr ve {0}ssim'i karşılaştırır, adlar metrics.json'daki gibi"));
+SS_MSG(val_holdout_disabled,
+    EN("Validation -- held-out views: {0}   periodic checks: off"),
+    JA("検証 -- 取り分け視点: {0}   定期検証: オフ"),
+    ZH_HANS("验证 —— 留出视角：{0}   定期检查：关"),
+    ZH_HANT("驗證 —— 留出視角：{0}   定期檢查：關"),
+    KO("검증 -- 제외된 시점: {0}   주기적 검증: 꺼짐"),
+    DE("Validierung -- zurückgehaltene Ansichten: {0}   Prüfungen: aus"),
+    FR("Validation -- vues réservées : {0}   vérifications : inactives"),
+    ES("Validación -- vistas apartadas: {0}   comprobaciones: desactivadas"),
+    PT("Validação -- vistas reservadas: {0}   checagens: desligadas"),
+    IT("Validazione -- viste escluse: {0}   controlli periodici: disattivi"),
+    NL("Validatie -- aparte aanzichten: {0}   controles: uit"),
+    RU("Проверка -- отложенных видов: {0}   периодическая оценка: выкл."),
+    TR("Doğrulama -- ayrılan görünüm: {0}   periyodik kontrol: kapalı"));
+SS_MSG(val_step_score,
+    EN("Validation step {0}: PSNR {1} dB   SSIM {2}   best {3} dB (step {4}, no-gain {5})"),
+    JA("検証 ステップ {0}: PSNR {1} dB   SSIM {2}   最良 {3} dB (ステップ {4}, 未更新 {5})"),
+    ZH_HANS("验证 第 {0} 步：PSNR {1} dB   SSIM {2}   最佳 {3} dB（第 {4} 步，未提升 {5}）"),
+    ZH_HANT("驗證 第 {0} 步：PSNR {1} dB   SSIM {2}   最佳 {3} dB（第 {4} 步，未提升 {5}）"),
+    KO("검증 스텝 {0}: PSNR {1} dB   SSIM {2}   최고 {3} dB (스텝 {4}, 무향상 {5})"),
+    DE("Validierung Schritt {0}: PSNR {1} dB   SSIM {2}   Bestwert {3} dB (Schritt {4}, ohne Gewinn {5})"),
+    FR("Validation étape {0} : PSNR {1} dB   SSIM {2}   meilleur {3} dB (étape {4}, sans gain {5})"),
+    ES("Validación paso {0}: PSNR {1} dB   SSIM {2}   mejor {3} dB (paso {4}, sin mejora {5})"),
+    PT("Validação passo {0}: PSNR {1} dB   SSIM {2}   melhor {3} dB (passo {4}, sem ganho {5})"),
+    IT("Validazione passo {0}: PSNR {1} dB   SSIM {2}   migliore {3} dB (passo {4}, senza guadagno {5})"),
+    NL("Validatie stap {0}: PSNR {1} dB   SSIM {2}   beste {3} dB (stap {4}, geen winst {5})"),
+    RU("Проверка шаг {0}: PSNR {1} дБ   SSIM {2}   лучший {3} дБ (шаг {4}, без роста {5})"),
+    TR("Doğrulama adım {0}: PSNR {1} dB   SSIM {2}   en iyi {3} dB (adım {4}, artışsız {5})"));
+SS_MSG(val_step_score_coarse,
+    EN("Validation step {0}: PSNR {1} dB   SSIM {2}   (coarse training stage)"),
+    JA("検証 ステップ {0}: PSNR {1} dB   SSIM {2}   (低解像度ステージ)"),
+    ZH_HANS("验证 第 {0} 步：PSNR {1} dB   SSIM {2}   （粗分辨率训练阶段）"),
+    ZH_HANT("驗證 第 {0} 步：PSNR {1} dB   SSIM {2}   （粗解析度訓練階段）"),
+    KO("검증 스텝 {0}: PSNR {1} dB   SSIM {2}   (저해상도 학습 단계)"),
+    DE("Validierung Schritt {0}: PSNR {1} dB   SSIM {2}   (grobe Trainingsstufe)"),
+    FR("Validation étape {0} : PSNR {1} dB   SSIM {2}   (phase basse résolution)"),
+    ES("Validación paso {0}: PSNR {1} dB   SSIM {2}   (fase de baja resolución)"),
+    PT("Validação passo {0}: PSNR {1} dB   SSIM {2}   (estágio de baixa resolução)"),
+    IT("Validazione passo {0}: PSNR {1} dB   SSIM {2}   (fase a bassa risoluzione)"),
+    NL("Validatie stap {0}: PSNR {1} dB   SSIM {2}   (lage-resolutiefase)"),
+    RU("Проверка шаг {0}: PSNR {1} дБ   SSIM {2}   (стадия пониженного разрешения)"),
+    TR("Doğrulama adım {0}: PSNR {1} dB   SSIM {2}   (düşük çözünürlük aşaması)"));
+SS_MSG(val_early_stop,
+    EN("Early stopping at step {0} -- no-gain checks: {1}   best PSNR: {2} dB (step {3})"),
+    JA("ステップ {0} で早期終了 -- 未更新回数: {1}   最良 PSNR: {2} dB (ステップ {3})"),
+    ZH_HANS("在第 {0} 步触发早停 —— 连续未提升：{1}   最佳 PSNR：{2} dB（第 {3} 步）"),
+    ZH_HANT("在第 {0} 步觸發早停 —— 連續未提升：{1}   最佳 PSNR：{2} dB（第 {3} 步）"),
+    KO("스텝 {0}에서 조기 종료 -- 무향상 횟수: {1}   최고 PSNR: {2} dB (스텝 {3})"),
+    DE("Vorzeitiger Stopp bei Schritt {0} -- Prüfungen ohne Gewinn: {1}   Bestes PSNR: {2} dB (Schritt {3})"),
+    FR("Arrêt anticipé à l'étape {0} -- contrôles sans gain : {1}   meilleur PSNR : {2} dB (étape {3})"),
+    ES("Parada temprana en el paso {0} -- pruebas sin mejora: {1}   mejor PSNR: {2} dB (paso {3})"),
+    PT("Parada antecipada no passo {0} -- checagens sem ganho: {1}   melhor PSNR: {2} dB (passo {3})"),
+    IT("Arresto anticipato al passo {0} -- verifiche senza guadagno: {1}   miglior PSNR: {2} dB (passo {3})"),
+    NL("Vroegtijdig gestopt bij stap {0} -- zonder winst: {1}   beste PSNR: {2} dB (stap {3})"),
+    RU("Ранняя остановка на шаге {0} -- проверок без роста: {1}   лучший PSNR: {2} дБ (шаг {3})"),
+    TR("Adım {0} aşamasında erken durduruldu -- artışsız kontrol: {1}   en iyi PSNR: {2} dB (adım {3})"));
+SS_MSG(val_restored_best,
+    EN("Restored best validation checkpoint -- step: {0}   PSNR: {1} dB"),
+    JA("最良の検証チェックポイントを復元しました -- ステップ: {0}   PSNR: {1} dB"),
+    ZH_HANS("已恢复最佳验证检查点 —— 步数：{0}   PSNR：{1} dB"),
+    ZH_HANT("已還原最佳驗證檢查點 —— 步數：{0}   PSNR：{1} dB"),
+    KO("최고 검증 체크포인트를 복원했습니다 -- 스텝: {0}   PSNR: {1} dB"),
+    DE("Bestes Validierungsmodell wiederhergestellt -- Schritt: {0}   PSNR: {1} dB"),
+    FR("Meilleur point de validation restauré -- étape : {0}   PSNR : {1} dB"),
+    ES("Restaurado el mejor punto de validación -- paso: {0}   PSNR: {1} dB"),
+    PT("Melhor checkpoint de validação restaurado -- passo: {0}   PSNR: {1} dB"),
+    IT("Ripristinato il miglior checkpoint di validazione -- passo: {0}   PSNR: {1} dB"),
+    NL("Beste validatie-checkpoint hersteld -- stap: {0}   PSNR: {1} dB"),
+    RU("Восстановлена лучшая по проверке точка -- шаг: {0}   PSNR: {1} дБ"),
+    TR("En iyi doğrulama denetim noktası geri yüklendi -- adım: {0}   PSNR: {1} dB"));
+SS_MSG(val_best_save_failed,
+    EN("Warning: could not keep a copy of the best validation model ({0})."),
+    JA("警告: 検証で最良のモデルの写しを保持できませんでした（{0}）。"),
+    ZH_HANS("警告：无法保留验证最佳模型的副本（{0}）。"),
+    ZH_HANT("警告：無法保留驗證最佳模型的副本（{0}）。"),
+    KO("경고: 검증 최고 모델의 사본을 보관하지 못했습니다({0})."),
+    DE("Warnung: Kopie des besten Validierungsmodells nicht möglich ({0})."),
+    FR("Avertissement : impossible de garder une copie du meilleur modèle de validation ({0})."),
+    ES("Aviso: no se pudo guardar una copia del mejor modelo de validación ({0})."),
+    PT("Aviso: não foi possível guardar uma cópia do melhor modelo de validação ({0})."),
+    IT("Avviso: impossibile conservare una copia del miglior modello di validazione ({0})."),
+    NL("Waarschuwing: kon geen kopie van het beste validatiemodel bewaren ({0})."),
+    RU("Предупреждение: не удалось сохранить копию лучшей по проверке модели ({0})."),
+    TR("Uyarı: en iyi doğrulama modelinin kopyası tutulamadı ({0})."));
+SS_MSG(val_restore_failed,
+    EN("Warning: could not restore the best validation model; keeping the final one ({0})."),
+    JA("警告: 検証で最良のモデルを戻せませんでした。最終モデルを使います（{0}）。"),
+    ZH_HANS("警告：无法恢复验证最佳模型，保留最终模型（{0}）。"),
+    ZH_HANT("警告：無法還原驗證最佳模型，保留最終模型（{0}）。"),
+    KO("경고: 검증 최고 모델을 복원하지 못해 최종 모델을 유지합니다({0})."),
+    DE("Warnung: bestes Validierungsmodell nicht wiederherstellbar; Endmodell bleibt ({0})."),
+    FR("Avertissement : impossible de restaurer le meilleur modèle de validation ; le modèle final est conservé ({0})."),
+    ES("Aviso: no se pudo restaurar el mejor modelo de validación; se conserva el final ({0})."),
+    PT("Aviso: não foi possível restaurar o melhor modelo de validação; o final é mantido ({0})."),
+    IT("Avviso: impossibile ripristinare il miglior modello di validazione; resta quello finale ({0})."),
+    NL("Waarschuwing: kon het beste validatiemodel niet herstellen; het eindmodel blijft ({0})."),
+    RU("Предупреждение: не удалось восстановить лучшую по проверке модель; остаётся итоговая ({0})."),
+    TR("Uyarı: en iyi doğrulama modeli geri yüklenemedi; son model korunuyor ({0})."));
 // {0} is --orientation-method's value and {1} is --center-method's; both are
 // identifiers ('up', 'poses') and print verbatim.
 SS_MSG(warn_pose_normalization_approx,
@@ -3120,21 +3384,6 @@ SS_MSG(prog_count_total_rate,
     RU("  {0}: {1} / {2}  ({3})"),
     TR("  {0}: {1} / {2}  ({3})"));
 
-SS_MSG(prog_count_total_rate_eta,
-    EN("  {0}: {1} / {2}  ({3}, about {4} left)"),
-    JA("  {0}: {1} / {2}（{3}、残り約 {4}）"),
-    ZH_HANS("  {0}：{1} / {2}（{3}，大约还剩 {4}）"),
-    ZH_HANT("  {0}：{1} / {2}（{3}，大約還剩 {4}）"),
-    KO("  {0}: {1} / {2}({3}, 약 {4} 남음)"),
-    DE("  {0}: {1} / {2}  ({3}, noch etwa {4})"),
-    FR("  {0} : {1} / {2}  ({3}, encore {4} environ)"),
-    ES("  {0}: {1} / {2}  ({3}, quedan unos {4})"),
-    PT("  {0}: {1} / {2}  ({3}, faltam cerca de {4})"),
-    IT("  {0}: {1} / {2}  ({3}, mancano circa {4})"),
-    NL("  {0}: {1} / {2}  ({3}, nog ongeveer {4})"),
-    RU("  {0}: {1} / {2}  ({3}, осталось около {4})"),
-    TR("  {0}: {1} / {2}  ({3}, yaklaşık {4} kaldı)"));
-
 SS_MSG(rate_each,
     EN("{0} s each"),
     JA("1 件あたり {0} 秒"),
@@ -3164,21 +3413,6 @@ SS_MSG(rate_per_second,
     NL("{0} per seconde"),
     RU("{0} в секунду"),
     TR("saniyede {0}"));
-
-SS_MSG(dur_moment,
-    EN("a moment"),
-    JA("わずか"),
-    ZH_HANS("一会儿"),
-    ZH_HANT("一會兒"),
-    KO("잠깐"),
-    DE("einen Augenblick"),
-    FR("un instant"),
-    ES("un momento"),
-    PT("um instante"),
-    IT("un istante"),
-    NL("een ogenblik"),
-    RU("мгновение"),
-    TR("bir an"));
 
 SS_MSG(dur_seconds,
     EN("{0} s"),
@@ -3539,6 +3773,67 @@ SS_MSG(err_no_video_decoder,
        "('{1}'). Установите ffmpeg или укажите путь через --ffmpeg."),
     TR("Kareler burada süreç içinde çözülemiyor ({0}) ve ffmpeg bulunamadı ('{1}'). "
        "ffmpeg'i kurun ya da yolunu --ffmpeg ile verin."));
+
+SS_MSG(err_video_gpu_lost,
+    EN("The GPU stopped while extracting frames. Turn on \"Extract frames with "
+       "ffmpeg\" in Advanced (--decoder ffmpeg), or update the graphics driver."),
+    JA("切り出し中に GPU が停止しました。詳細設定の「フレームの切り出しに ffmpeg "
+       "を使う」（--decoder ffmpeg）か、ドライバの更新を試してください。"),
+    ZH_HANS("从视频抽取帧时 GPU 停止了响应。请在高级设置中打开“用 ffmpeg 抽取帧”"
+            "（--decoder ffmpeg），或更新显卡驱动。"),
+    ZH_HANT("從影片抽取影格時 GPU 停止了回應。請在進階設定中開啟「用 ffmpeg 抽取影"
+            "格」（--decoder ffmpeg），或更新顯示卡驅動程式。"),
+    KO("동영상에서 프레임을 추출하는 중에 GPU가 멈췄습니다. 고급에서 ‘ffmpeg으로 "
+       "프레임 추출’을 켜거나(--decoder ffmpeg) 그래픽 드라이버를 업데이트하세요."),
+    DE("Die GPU blieb beim Extrahieren stehen. Unter Erweitert „Bilder mit "
+       "ffmpeg extrahieren“ (--decoder ffmpeg) einschalten oder den Treiber "
+       "aktualisieren."),
+    FR("Le GPU s'est arrêté pendant l'extraction. Activez « Extraire les images "
+       "avec ffmpeg » dans Avancé (--decoder ffmpeg), ou mettez à jour le pilote."),
+    ES("La GPU se detuvo al extraer los fotogramas del vídeo. Activa «Extraer los "
+       "fotogramas con ffmpeg» en Avanzado (--decoder ffmpeg) o actualiza el "
+       "controlador gráfico."),
+    PT("A GPU parou ao extrair os quadros do vídeo. Ative “Extrair os quadros com "
+       "ffmpeg” em Avançado (--decoder ffmpeg) ou atualize o driver gráfico."),
+    IT("La GPU si è fermata durante l'estrazione dei fotogrammi dal video. Attiva "
+       "«Estrarre i fotogrammi con ffmpeg» in Avanzate (--decoder ffmpeg), oppure "
+       "aggiorna il driver grafico."),
+    NL("De GPU is gestopt tijdens het uithalen. Zet ‘Beelden met ffmpeg uithalen’ "
+       "aan bij Geavanceerd (--decoder ffmpeg), of werk het stuurprogramma bij."),
+    RU("GPU остановился при извлечении кадров из видео. Включите «Извлекать кадры "
+       "через ffmpeg» в расширенных настройках (--decoder ffmpeg) или обновите "
+       "графический драйвер."),
+    TR("Videodan kareler çıkarılırken GPU durdu. Gelişmiş’te “Kareleri ffmpeg ile "
+       "çıkar” seçeneğini açın (--decoder ffmpeg) veya grafik sürücüsünü "
+       "güncelleyin."));
+
+SS_MSG(vk_layer_turned_off,
+    EN("Turned off the Vulkan layer of {0}, which is known to crash this app. Set "
+       "SS_VK_KEEP_LAYERS=1 to keep it."),
+    JA("{0} の Vulkan レイヤーを無効にしました。このアプリをクラッシュさせることが"
+       "分かっています。残すには SS_VK_KEEP_LAYERS=1 を設定してください。"),
+    ZH_HANS("已关闭 {0} 的 Vulkan 层，已知它会使本应用崩溃。如需保留，请设置 "
+            "SS_VK_KEEP_LAYERS=1。"),
+    ZH_HANT("已關閉 {0} 的 Vulkan 層，已知它會使本應用程式當機。如需保留，請設定 "
+            "SS_VK_KEEP_LAYERS=1。"),
+    KO("{0}의 Vulkan 레이어를 껐습니다. 이 앱을 충돌시키는 것으로 알려져 있습니다. "
+       "유지하려면 SS_VK_KEEP_LAYERS=1 을 설정하세요."),
+    DE("Die Vulkan-Ebene von {0} wurde abgeschaltet; sie bringt diese App "
+       "bekanntermaßen zum Absturz. Mit SS_VK_KEEP_LAYERS=1 bleibt sie an."),
+    FR("La couche Vulkan de {0} a été désactivée : elle fait planter cette "
+       "application. Définissez SS_VK_KEEP_LAYERS=1 pour la garder."),
+    ES("Se desactivó la capa Vulkan de {0}, que hace fallar esta aplicación. "
+       "Define SS_VK_KEEP_LAYERS=1 para mantenerla."),
+    PT("A camada Vulkan de {0} foi desativada: ela faz este app travar. Defina "
+       "SS_VK_KEEP_LAYERS=1 para mantê-la."),
+    IT("Il layer Vulkan di {0} è stato disattivato: fa andare in crash questa "
+       "app. Imposta SS_VK_KEEP_LAYERS=1 per tenerlo."),
+    NL("De Vulkan-laag van {0} is uitgezet: die laat deze app vastlopen. Zet "
+       "SS_VK_KEEP_LAYERS=1 om hem te houden."),
+    RU("Слой Vulkan программы {0} отключён: известно, что он роняет это "
+       "приложение. Чтобы оставить его, задайте SS_VK_KEEP_LAYERS=1."),
+    TR("{0} uygulamasının Vulkan katmanı kapatıldı: bu uygulamayı çökerttiği "
+       "biliniyor. Açık kalması için SS_VK_KEEP_LAYERS=1 ayarlayın."));
 
 SS_MSG(err_ffmpeg_extract_failed,
     EN("ffmpeg could not extract the frames (see the log)."),

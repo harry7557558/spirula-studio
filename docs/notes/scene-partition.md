@@ -1,7 +1,7 @@
 # Scene partitioning: train a reconstruction in parts and merge the models
 
-`spirula partition` and the GUI's Partition panel (dataset screen, beside
-"Open in Trainer" and "Edit Reconstruction") split one reconstruction into
+`spirula partition` and the GUI's Partition panel (a link in the header of the
+dataset and training screens, and of the viewer over a reconstruction) split one reconstruction into
 parts that each fit a single training run, and merge the trained parts back
 into one model. The code is portable host code in `data/ScenePartition.h`,
 `data/LabelField.h`, `data/Region.h`, `data/RegionProgram.h`,
@@ -301,7 +301,7 @@ matches the full model.
    points spread over the splat's Gaussian (`--roi-splat-samples`) -- normal
    oriented by the nearest training camera -- and a splat with none inside
    draws for relocation and growth with `--roi-outside-weight` (1e-4)
-   instead of 1, in both the revised and the MCMC path.
+   instead of 1.
    `--roi-outside-opacity-decay` would also scale their opacity at every
    refine step; it is off (1), because the pixels those
    splats explained still had to be explained, and the parts grew splats in
@@ -316,6 +316,15 @@ matches the full model.
    so the seam stays supervised, ANDs any existing mask, and writes the
    result under `<run>/roi_masks/` (`write_region_masks`). On Dataset A a
    third of the pixels drop out.
+   The masks cost a projection per seed point in view per image, so the
+   trainer keeps the last eight sets in the per-user cache
+   (`<cache>/roi-masks/<key>/`, `cached_region_masks`) and copies a set into
+   the run folder when its key matches. The key is a SHA-256 of what
+   `write_region_masks` reads: each frame's pose and camera, every seed point
+   and its label, the region's occupancy grid and frame, the mask polarity
+   and the bytes of any existing mask, with a revision number to raise when
+   the masks themselves change. A set is a folder renamed into place with a
+   manifest of its files' sizes; one that fails that check is written again.
    `region_parity` holds the device test to the host mirror. The region is
    in the dataset's frame and the splats in the training frame
    (`relative_scale * (p - center)`), so `setup_region` moves the compiled

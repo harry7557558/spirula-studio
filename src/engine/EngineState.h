@@ -458,11 +458,11 @@ struct BilagridNormal {
 };
 
 // Background blending. Applied BEFORE bilagrid/PPISP. Noise and Pseudorandom
-// are the same stateless blend over a different draw; Sh is a trained skybox,
-// SH(world ray dir) + DC color, and carries the only persistent state here.
+// are the same stateless blend over a different draw; Sh and Sv are trained
+// skyboxes of the world ray direction, and carry the only persistent state here.
 struct EngineBackground {
     // The base fill; `suppress` draws over it outside a bound mask's segments.
-    enum class Mode { None = 0, Color = 1, Sh = 2 };
+    enum class Mode { None = 0, Color = 1, Sh = 2, Sv = 3 };
     Mode mode    = Mode::None;
     BackgroundSuppression suppress = BackgroundSuppression::None;
     bool enabled = false;               // mode != None || suppress != None
@@ -480,11 +480,8 @@ struct EngineBackground {
     // What the last forward blended with, replayed by the per-stage backward.
     AppearanceChainParams fwd_params;
 
-    // Color mode: the user's colour. `color` is what the blend wants (working
-    // space); `color_display` is what the viewer wants back, kept rather than
-    // round-tripped so a clamping transfer cannot move it.
+    // Color mode: the user's colour in the working space the blend wants.
     float3 color         = {0.0f, 0.0f, 0.0f};
-    float3 color_display = {0.0f, 0.0f, 0.0f};
 
     // SH mode config
     int  sh_degree       = 0;            // 0..4
@@ -497,10 +494,21 @@ struct EngineBackground {
     DeviceVector<float3> sh_g1, sh_g2;
     bool sh_optim_initialized = false;
 
-    // Per-iter, resized each forward. fwd_pre_blend_rgb is kept in BOTH modes
-    // (the backward reads it); fwd_background is the skybox image (Sh mode).
+    // Spherical Voronoi: sites [K,3], log sharpness [K], colors [K,3] in one
+    // array (shaders/spherical_voronoi.slang) and its Adam moments.
+    int sv_cells = 0;
+    int sv_version = 0;  // 0 `sv`, 1 `sv_1` (core/SphericalVoronoi.h)
+    DeviceVector<float> sv_params, sv_g1, sv_g2;
+    bool sv_optim_initialized = false;
+
+    // Per forward: the per-stage backward's input and the skybox image (dead
+    // at the loss). The backward's render of it and SV's log-sum-exp are
+    // valid in pool phase instance bwd_epoch.
     DeviceTensor3D<float3> fwd_pre_blend_rgb;
     DeviceTensor3D<float3> fwd_background;
+    DeviceTensor3D<float3> bwd_background;
+    DeviceVector<float> bwd_lse;
+    uint32_t bwd_epoch = 0;
 
     // Stashed at forward time so backward can reconstruct the random skybox
     // (Noise mode) and so the optim step can run after backward (both modes).
@@ -863,6 +871,9 @@ struct EngineState {
     // batching). Set by engine_setup_data_manager(); when present, the new
     // engine_train_step_managed() entrypoint pulls per-step inputs from it.
     std::unique_ptr<DataManager> dm;
+    // The validation views alone, unsplit (engine_set_val_data_manager); null
+    // when engine_val_forward reads them from `dm`.
+    std::unique_ptr<DataManager> val_dm;
     // Seconds managed steps spent blocked on dm->next_train_step(), since last taken.
     double data_wait_seconds = 0.0;
 

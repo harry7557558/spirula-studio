@@ -12,6 +12,9 @@
   X("background_sh.background_sh_bwd",               Background,  Pixels) \
   X("background_sh.background_sh_bwd_reduce",        Background,  Pixels) \
   X("background_sh.background_sh_fwd",               Background,  Pixels) \
+  X("background_sv.background_sv_bwd",               Background,  Pixels) \
+  X("background_sv.background_sv_fwd",               Background,  Pixels) \
+  X("background_sv.background_sv_prepare",           Background,  Fixed) \
   X("bilagrid_affine.bilagrid_affine_bwd_v1_grid",   Appearance,  Pixels) \
   X("bilagrid_affine.bilagrid_affine_bwd_v1_rgb",    Appearance,  Pixels) \
   X("bilagrid_affine.bilagrid_affine_bwd_v2",        Appearance,  Pixels) \
@@ -46,6 +49,7 @@
   X("bilagrid_tv.bilagrid_scatter_floats",           Scope,       Images) \
   X("bilagrid_tv.bilagrid_tv_loss_bwd",              Scope,       Images) \
   X("bilagrid_tv.bilagrid_tv_loss_fwd",              Scope,       Images) \
+  X("bilagrid_tv.bilagrid_tv_sum",                   Scope,       Images) \
   X("bilagrid_tv.ppisp_add_into_grad",               Appearance,  Images) \
   X("bilagrid_tv.ppisp_original_default_init",      Appearance,  Images) \
   X("calib_warp.calib_warp_accum",                   Calibration, Pixels) \
@@ -60,21 +64,12 @@
   X("densify.densify_accum_finalize",                Densify,     Splats) \
   X("densify.densify_clip_scale",                    Densify,     Splats) \
   X("densify.densify_clip_score",                    Densify,     Splats) \
-  X("densify.densify_copy_qsh_map",                  Densify,     Splats) \
   X("densify.densify_copy_qsh_pairs",                Densify,     Splats) \
   X("densify.densify_efraimidis_keys",               Densify,     Splats) \
   X("densify.densify_gather_score",                  Densify,     Splats) \
   X("densify.densify_learned_score",                 Densify,     Splats) \
   X("densify.densify_max_weight_init",               Densify,     Splats) \
   X("densify.densify_max_weight_scale",              Densify,     Splats) \
-  X("densify.densify_mcmc_add_index_map",            Densify,     Splats) \
-  X("densify.densify_mcmc_add_noise",                Densify,     Splats) \
-  X("densify.densify_mcmc_compute_add",              Densify,     Splats) \
-  X("densify.densify_mcmc_probs",                    Densify,     Splats) \
-  X("densify.densify_mcmc_relocation",               Densify,     Splats) \
-  X("densify.densify_mcmc_reloc_index_map",          Densify,     Splats) \
-  X("densify.densify_mcmc_update_add",               Densify,     Splats) \
-  X("densify.densify_mcmc_update_reloc",             Densify,     Splats) \
   X("densify.densify_relocate_las",                  Densify,     Splats) \
   X("densify.densify_reloc_mask",                    Densify,     Splats) \
   X("densify.densify_revised_add_noise",             Densify,     Splats) \
@@ -84,6 +79,12 @@
   X("densify.normalize_clip_map",                    Densify,     Pixels) \
   X("densify.visit_camera_stats",                    Densify,     Splats) \
   X("densify.visit_camera_stats_zero",               Densify,     Fixed) \
+  X("eval_score.eval_cc_apply",                      Scope,       Pixels) \
+  X("eval_score.eval_cc_sums",                       Scope,       Pixels) \
+  X("eval_score.eval_clamp",                         Scope,       Pixels) \
+  X("eval_score.eval_diff_sums",                     Scope,       Pixels) \
+  X("eval_score.eval_mask_bit0",                     Scope,       Pixels) \
+  X("eval_score.eval_ssim",                          Scope,       Pixels) \
   X("fpbo.fpbo",                                     Optimizer,   Splats) \
   X("fused_ssim.flip_bwd_inplace",                   Loss,        Pixels) \
   X("fused_ssim.flip_mask_cov",                      Loss,        Pixels) \
@@ -202,14 +203,11 @@
   X("region.decay_opacity",                          Densify,     Splats) \
   X("region.densify_scale_score",                    Densify,     Splats) \
   X("region.region_weight",                          Densify,     Splats) \
-  X("sort_scan.scan_add_f32",                        Scope,       Scope) \
   X("sort_scan.scan_add_i32",                        Scope,       Scope) \
   X("sort_scan.scan_add_i64",                        Scope,       Scope) \
-  X("sort_scan.scan_blocks_f32",                     Scope,       Scope) \
   X("sort_scan.scan_blocks_flags",                   Scope,       Scope) \
   X("sort_scan.scan_blocks_i32",                     Scope,       Scope) \
   X("sort_scan.scan_blocks_i64",                     Scope,       Scope) \
-  X("sort_scan.scan_spine_f32",                      Scope,       Scope) \
   X("sort_scan.scan_spine_i32",                      Scope,       Scope) \
   X("sort_scan.scan_spine_i64",                      Scope,       Scope) \
   X("sort_scan.scatter_flagged_u32",                 Scope,       Scope) \

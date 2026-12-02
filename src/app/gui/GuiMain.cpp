@@ -14,6 +14,8 @@
 #include "app/gui/GuiApp.h"
 #include "app/gui/Layout.h"
 #include "app/gui/NavCamera.h"
+#include "app/gui/SystemLook.h"
+#include "app/gui/Ui.h"
 #include "app/gui/VulkanPrime.h"
 #include "i18n/catalog/Brand.h"
 
@@ -171,10 +173,8 @@ int spirula_gui_main(int argc, char** argv) {
         return 1;
     }
 
-    // GL 3.2 core: works on Linux/Windows and is the macOS minimum.
+    // GLSL 1.50 for ImGui: the macOS minimum, valid in every core context below.
     const char* glsl_version = "#version 150";
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 #if !defined(_WIN32) && !defined(__APPLE__)
     glfwWindowHintString(GLFW_WAYLAND_APP_ID, gui::kDesktopAppId);
@@ -199,10 +199,22 @@ int spirula_gui_main(int argc, char** argv) {
     if (spirula::env_on("GUI_OFFSCREEN"))
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 
-    // The title is set from the catalog below, once GuiApp has settled the
-    // language; this is only what the window is born with.
-    GLFWwindow* window = glfwCreateWindow(win_w, win_h, "Spirula Studio " SS_VERSION,
-                                          nullptr, nullptr);
+    // GL 4.3 core where the driver has it (the hardware viewer's GPU sort), else
+    // 3.2 core; NVIDIA gives exactly the version asked for. macOS stops at 4.1.
+    GLFWwindow* window = nullptr;
+#ifndef __APPLE__
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+    glfwSetErrorCallback(nullptr);
+    window = glfwCreateWindow(win_w, win_h, "Spirula Studio " SS_VERSION, nullptr, nullptr);
+    glfwSetErrorCallback(glfw_error_callback);
+#endif
+    // The title is set from the catalog below; this is only what the window is born with.
+    if (!window) {
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
+        window = glfwCreateWindow(win_w, win_h, "Spirula Studio " SS_VERSION, nullptr, nullptr);
+    }
     if (!window) {
         std::fprintf(stderr, "%s\n",
                      spirula::i18n::msg::log::err_window_create.get());
@@ -230,6 +242,9 @@ int spirula_gui_main(int argc, char** argv) {
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
     gui::automation::arm();
+    // A driven window lands every animation at once, so a screenshot shows
+    // where things settle.
+    ui::SetReduceMotion(gui::system_reduce_motion() || gui::automation::armed());
 
     {
         gui::GuiApp app;
@@ -272,6 +287,7 @@ int spirula_gui_main(int argc, char** argv) {
         sync_title();
 
         double next_frame = 0.0, busy_until = 0.0;
+        ImVec4 title_bar(-1.0f, -1.0f, -1.0f, 1.0f);
         while (!app.wants_exit()) {
             glfwPollEvents();
             for (double wait; (wait = next_frame - glfwGetTime()) > 0.0; )
@@ -298,8 +314,17 @@ int spirula_gui_main(int argc, char** argv) {
             const bool scripted = gui::automation::begin_frame();
             if (const auto d = gui::automation::take_drop(); !d.empty()) app.handle_drop(d);
             ImGui::NewFrame();
+            gui::damp_wheel_scroll();
+            ui::BeginAnimFrame();
             app.frame();
-            const bool busy = ui_busy() || scripted || app.animating();
+            gui::shadow_floating_windows();
+            // The title bar follows the theme's frame colour.
+            if (title_bar.x != gui::kFrameBg.x || title_bar.y != gui::kFrameBg.y ||
+                title_bar.z != gui::kFrameBg.z) {
+                title_bar = gui::kFrameBg;
+                gui::match_title_bar(window, title_bar.x, title_bar.y, title_bar.z);
+            }
+            const bool busy = ui_busy() || scripted || app.animating() || ui::Animating();
             ImGui::Render();
 
             const double now = glfwGetTime();
@@ -313,7 +338,7 @@ int spirula_gui_main(int argc, char** argv) {
             int w = 0, h = 0;
             glfwGetFramebufferSize(window, &w, &h);
             glViewport(0, 0, w, h);
-            glClearColor(0.07f, 0.07f, 0.08f, 1.0f);
+            glClearColor(gui::kFrameBg.x, gui::kFrameBg.y, gui::kFrameBg.z, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
             gui::automation::end_frame(w, h);   // reads the back buffer

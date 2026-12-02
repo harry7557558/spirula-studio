@@ -8,6 +8,7 @@
 #include "config/TrainConfig.h"
 #include "app/gui/BatchProcess.h"
 #include "app/gui/ColmapRunner.h"
+#include "app/gui/CommandPalette.h"
 #include "app/gui/CommandRunner.h"
 #include "app/gui/CompareView.h"
 #include "app/gui/Fonts.h"
@@ -31,17 +32,20 @@
 #include "app/gui/Layout.h"
 #include "app/gui/LidarStep.h"
 #include "app/gui/MeshRunner.h"
+#include "app/gui/MeshMonitor.h"
 #include "app/gui/ModelCache.h"
 #include "app/gui/RecentList.h"
 #include "app/gui/Screenshot.h"
 #include "app/gui/SegmentPanel.h"
 #include "app/gui/mask/MaskSession.h"
-#include "app/gui/SfmRunner.h"
+#include "app/gui/SfmOptions.h"
 #include "app/gui/SourceList.h"
 #include "app/gui/SourceProbe.h"
 #include "app/gui/SourcePreview.h"
 #include "app/gui/StencilRows.h"
 #include "app/gui/TelemetryProbe.h"
+#include "app/gui/Toasts.h"
+#include "app/gui/TrackView.h"
 #include "app/gui/TrainPreset.h"
 #include "app/gui/TrainRunner.h"
 #include "app/gui/ViewportPanel.h"
@@ -139,13 +143,25 @@ private:
     };
     // Which reconstruction back end the New Dataset screen runs.
     enum class Engine { BuiltIn, Colmap };
-    // Session-destroying actions deferred behind the "stop training?"
-    // confirmation (and executed once the stop has completed).
-    // StopHere is the Stop button itself: nothing follows the stop, but it
-    // goes through the same confirmation so that "without saving" is offered
-    // on every route out of a run.
+    // Which question the "stop training?" confirmation asks; _pending_then is
+    // what runs once the stop lands. StopHere is the Stop button, so "without
+    // saving" is offered on every route out of a run.
     enum class Pending {
-        None, GoHome, OpenDataset, OpenSplat, Quit, StartBatch, StopHere
+        None, GoHome, OpenDataset, OpenSplat, Quit, StartBatch, StopHere, Leave
+    };
+    // Work a screen runs that leaving it would stop; training has its own modal.
+    enum class Work { None, Dataset, Meshing, Render, Batch };
+    // The viewer's depth: a render can sit over an edit, an edit over viewing.
+    enum class ViewMode { View, Edit, Render };
+    // A dataset and the folders a run read it with, which a link hands on.
+    struct DatasetFolders {
+        std::string dir, image_dir, mask_dir;
+        bool mask_flipped = false;
+    };
+    // The links a screen's header offers for one dataset (draw_dataset_links).
+    enum DatasetLink : unsigned {
+        kLinkDataset = 1, kLinkTrain = 2, kLinkEdit = 4, kLinkDense = 8,
+        kLinkMasks = 16, kLinkRegion = 32, kLinkPartition = 64, kLinkMesh = 128,
     };
 
     // ---- persistence (recents + tool paths) ----
@@ -180,9 +196,12 @@ private:
                       bool keep_log = false, std::string seed = "");
     // Route for user-initiated opens: confirms first when training.
     void request_open_dataset(std::string dir);
+    void request_open_dataset(const DatasetFolders& f, bool keep_log = false);
+    // The Create Dataset screen on a dataset that already exists, inputs and
+    // settings from its record when it has one.
+    void open_dataset_screen(const std::string& dir);
 
-    // The comparison panes, with the editing panel beside them when a pane is
-    // being edited. The viewer screen and the meshing preview share it.
+    // The comparison panes, with the editing or render panel beside them.
     void draw_compare_panes();
     void open_render_output_pick(const std::string& start, const std::string& suggested);
 
@@ -209,7 +228,51 @@ public:
     void handle_drop(const std::vector<std::string>& paths);
 
 private:
+    // ---- moving between screens (Navigation.cpp) ----
+    // The screen change itself: what the old screen held is released, and a
+    // screen already in the history is returned to, so Back never cycles.
+    void go_to(Screen s);
+    // A change made for the user rather than by them (a batch moving on to
+    // its next step): the way back stays as it was, unless the list is left.
+    void follow_to(Screen s);
+    // Every user route off the current screen: unsaved viewer edits and the
+    // screen's running work are asked about first, then `go` runs.
+    void request_leave(Screen to, std::function<void()> go,
+                       Pending reason = Pending::Leave);
+    void request_screen(Screen s);
     void request_go_home();
+    // The previous screen, or one step out of the viewer's edit or render.
+    void request_back();
+    Screen back_target() const;
+    // Where request_back() goes, as the button names it.
+    const spirula::i18n::Msg& back_name() const;
+    static const spirula::i18n::Msg& screen_name(Screen s);
+    ViewMode viewer_mode() const;
+    // What the viewer shows, noted as it is left, and opened again by Back.
+    void remember_viewer();
+    void reopen_viewer();
+    // The edit or render a model was being opened for, dropped with the open.
+    void forget_open_intents();
+    Work screen_work(Screen s) const;
+    // Switching between a running batch's list and the screen of its task.
+    bool batch_view_switch(Screen to) const;
+    void stop_work(Work w);
+    // What quitting would stop, besides training.
+    std::vector<const spirula::i18n::Msg*> running_work() const;
+    // ---- the header row and the modals behind it (NavHeader.cpp) ----
+    // Back, the screen's name, then `links` to where its work goes next.
+    // The caller continues the row with its own controls.
+    void draw_screen_header(const spirula::i18n::Msg* title,
+                            const std::function<void()>& links = {},
+                            bool enabled = true);
+    // `reserve`: the width the caller keeps at the row's right end. kLinkMesh
+    // meshes `model`; the others need a dataset in `f`.
+    void draw_dataset_links(const DatasetFolders& f, unsigned links, float reserve = 0.0f,
+                            const std::string& model = {});
+    void draw_viewer_links(float reserve);
+    void draw_leave_modal();
+    void draw_quit_modal();
+    void handle_back_input();
     void apply_preset(const std::string& preset);
     // A preset the user saved (or a run's config.json). Replaces the whole
     // config the way a built-in preset does, but keeps the GUI-owned context
@@ -334,6 +397,7 @@ private:
     // as it reaches it (SfmRunner::update).
     void update_dataset_job();
     void advance_dataset_training();
+    void poll_dataset_finish_command();
     // Copies the panel-level state into whichever job struct will run.
     void sync_dataset_jobs();
     // The selected checkpoint and detector; empty paths until both are here.
@@ -388,8 +452,57 @@ private:
     void begin_batch(bool skip_invalid);
     void pump_batch_fetch();
 
-    // ---- screens ----
+    // ---- the frame around every screen (Shell.cpp) ----
     void draw_menu_bar();
+    // The workspaces down the left edge, and the settings button under them.
+    void draw_rail(float height);
+    // Where a workspace's rail button goes: its screen, or a picker first
+    // when there is nothing for it to show yet.
+    void open_workspace(Screen s);
+    bool workspace_working(Screen s) const;
+    // A run that holds the device cannot be joined by a new dataset run, and a
+    // run being prepared cannot be left.
+    bool workspace_blocked(Screen s) const;
+    // The workspaces in rail order, for the rail, the palette and Cmd+1..6.
+    struct WorkspaceDef {
+        Screen screen;
+        const spirula::i18n::Msg* name;
+        Icon icon;
+    };
+    static const std::vector<WorkspaceDef>& workspaces();
+    // The Settings window (SettingsWindow.cpp): the View, language and GPU
+    // menus' choices, and the interface's look.
+    void draw_settings_window();
+    int _settings_section = 0;
+    bool _settings_shown = false;
+    // What is running and how far it has got, the GPU, and the log switch.
+    void draw_status_bar();
+    float status_bar_height() const;
+
+    // ---- the command palette and keyboard shortcuts (Commands.cpp) ----
+    // The window-wide keys; none of them while a popup or dialog is up.
+    void handle_shortcuts();
+    std::vector<PaletteEntry> palette_entries();
+    void draw_shortcuts_help();
+    void draw_shortcut_table();
+    // The panels back to their first sizes, both shown.
+    void reset_panel_sizes();
+    CommandPalette _palette;
+    bool _shortcuts_open = false;
+    bool _open_settings = false;   // asked for this frame; opened by draw_settings_window
+
+    // ---- notes when work ends, and the Activity list (Activity.cpp) ----
+    // Dataset, mesh and render ends; training's is in frame(), the batch's
+    // in finish_batch(). A batch's own jobs make no notes.
+    void poll_toasts();
+    void draw_activity_popup();
+    bool toasts_quiet() const;
+    Toasts _toasts;
+    bool _toast_dataset_busy = false;
+    uint64_t _toast_mesh_run = 0;
+    double _batch_quiet_until = 0.0;
+
+    // ---- screens ----
     void draw_home();
     void draw_home_banner(float avail, float indent);
     // The recent list under its tabs. `scroll`: in a scrolling child of its
@@ -400,6 +513,17 @@ private:
     void draw_recent_menu(const RecentItem& item, int tab_kind);
     // An entry's own action. By value: every one of them reorders the list.
     void open_recent(RecentItem item);
+    // A workspace with nothing in it: what belongs here, the `ways` to fill
+    // it (the first leads), and the recent items of `kinds`, which open there.
+    struct EmptyWay {
+        const spirula::i18n::Msg* label;
+        Icon icon;
+        std::function<void()> go;
+        bool disabled = false;
+    };
+    void draw_empty_workspace(Icon icon, const spirula::i18n::Msg& title,
+                              const spirula::i18n::Msg& body, const std::vector<EmptyWay>& ways,
+                              std::initializer_list<RecentKind> kinds);
     // A reconstruction while something else holds the device -- unless it is
     // the one running, whose screen it already is.
     bool recent_blocked(const RecentItem& item) const;
@@ -412,7 +536,7 @@ private:
     void probe_recent();
     void draw_new_dataset();
     void draw_dataset_source();       // input list / output / resume
-    bool draw_source_lut(size_t input);
+    void draw_source_lut(size_t input);
     void draw_sensor_toggles(PrepInput& s);
     void draw_dataset_basics();       // the four or five knobs a beginner needs
     void draw_source_cameras();       // one lens per input, when there are several
@@ -502,6 +626,7 @@ private:
     // panel as it stands; the runner asks the same question of the same job.
     const DatasetPlan& dataset_plan();
     void draw_dataset_plan(const DatasetPlan& plan);
+    bool draw_plan_rows(const DatasetPlan& plan, bool interactive);
     // A rebuild nobody asked for -- the frames or the reconstruction differ
     // from the panel -- is confirmed first, with the option to keep them.
     void draw_rebuild_confirm_modal();
@@ -537,11 +662,13 @@ private:
     void open_mask_preview();
     void draw_color_space_options(bool with_point_color);
     void draw_sfm_advanced();
+    void draw_dataset_finish_command();
     void draw_feature_download();
     void draw_colmap_options();
     void draw_tool_locations();
     void draw_license_modal();
     void draw_language_menu();       // the picker, and the CJK font prompt
+    void draw_font_offer(float wrap);   // that prompt, wrapped at `wrap` (0: the window)
     void draw_train();
     void draw_viewer();
     void draw_mesh();
@@ -581,6 +708,9 @@ private:
     // preview panels. No-op (mesh side only) while training holds the engine.
     void open_mesh_preview();
     void close_mesh_preview();
+    // On the viewer over a finished mesh: what the run made, and which of its
+    // files are shown.
+    void draw_mesh_result();
     void draw_batch();
     void draw_batch_rows();
     void draw_batch_row(BatchRow& row, int index, int& remove, int& move);
@@ -610,13 +740,14 @@ private:
     // running task belongs to, so neither has to be guessed from the other.
     void draw_batch_progress();
     void draw_batch_stop_buttons();
-    // How far through the running task its own runner says it is, -1 when it
-    // cannot say, and how long it has been going.
-    float batch_task_fraction();
+    // Stop the queue and cancel the task it is running.
+    void stop_batch_now();
+    // The runner's progress and ETA. Negative values indicate unknowns.
+    float batch_task_fraction(double& remaining);
     double batch_task_elapsed() const;
     ProgressClock _batch_queue_clock, _batch_task_clock;
     ProgressClock _train_clock, _eval_clock;
-    void tick_train_clock();
+    double tick_train_clock(TrainRunner::Phase phase, const spirula::TrainerProgress& p);
     int _batch_clock_task = -1;
     // The row the running task belongs to, null when nothing is running.
     // `_batch_current` indexes the TASKS, which outnumber the rows.
@@ -633,6 +764,7 @@ private:
     void draw_train_settings();      // left panel
     void draw_device_issue_banner();
     // Native picker and frozen identity, available from shared settings/View menu.
+    void draw_engine_device_picker(bool busy);
     void draw_device_picker(bool as_menu = false);
     // Lists the native devices once per session. Enumeration is side-effect
     // free (a throwaway Vulkan instance) and never creates a logical device.
@@ -651,6 +783,7 @@ private:
     void draw_basic_options();
     void draw_train_controls();
     void draw_metrics();
+    void draw_train_hud();
     void draw_status_strip();
     // Right-aligned VRAM readout on the status strip; x0/avail describe the
     // strip's content region (window-local left edge and width).
@@ -689,7 +822,6 @@ private:
     bool any_found_masks() const;
     // Adopt the EXR colour space when the pictures are EXRs, unless the user
     // has already set one by hand.
-    void adopt_file_color_space();
     void run_pending_if_stopped();
     void append_logs();
     void log(const std::string& s, bool detail = false);
@@ -701,16 +833,48 @@ private:
     void clear_log();
 
     Screen _screen = Screen::Home;
+    // A new screen fades in; the rail's highlight slides to it (pixels from
+    // the rail's top, -1 before the first frame).
+    Screen _shown_screen = Screen::Home;
+    float _screen_fade = 1.0f;
+    float _rail_mark_y = -1.0f, _rail_mark_h = 0.0f;
+    // The way back: the screens that led here, the most recent last.
+    std::vector<Screen> _nav_back;
+    // What the viewer was opened into; Back steps out of anything deeper.
+    ViewMode _viewer_base_mode = ViewMode::View;
+    // What the viewer showed when a link or Back left it.
+    struct ViewerReopen {
+        std::vector<std::string> paths;
+        bool mesh = false;
+    } _viewer_reopen;
+    // The leave confirmation for work other than training, and the one at quit.
+    struct LeaveAsk {
+        Work work = Work::None;
+        std::function<void()> go;
+        bool open = false, shown = false;
+    } _leave_ask;
+    bool _quit_ask = false, _quit_shown = false;
+    // What one of the train screen's links needs to know about its dataset,
+    // probed at most once a second.
+    struct DatasetProbe {
+        std::string key;
+        double at = -1.0;
+        bool sparse = false, masks = false;
+    } _train_probe;
+    const DatasetProbe& train_dataset_probe();
+    // The dataset behind the viewer's main pane, cached by the path it opened.
+    struct ViewerDataset {
+        std::string asked;
+        DatasetFolders f;
+        bool sparse = false;
+    } _viewer_ds;
+    const ViewerDataset& viewer_dataset();
     // Which save target the editor's file picker was armed for, and whether
     // the next model opened is being opened in order to edit it.
     int _edit_save_target = 0;
     bool _edit_after_open = false;
     // The dataset screen's run behind a sparse edit it opened: its photos and
     // masks may live outside the dataset, and training the edit needs them.
-    struct DatasetFolders {
-        std::string dir, image_dir, mask_dir;
-        bool mask_flipped = false;
-    };
     DatasetFolders _sparse_edit_src;
     // Progressive splat budget: the mode and one box per resolution stage.
     void draw_splat_budget(float w);
@@ -720,8 +884,9 @@ private:
     std::filesystem::file_time_type _seed_count_time{};
     // A dataset already in the output folder, read the way a run would read it.
     DatasetFolders workspace_folders(const WorkspaceState& prior) const;
-    // Open in trainer / edit reconstruction / correct masks, for one dataset.
-    void draw_dataset_open_buttons(const DatasetFolders& f, bool model);
+    // The dataset the screen's run made or found, and which links it offers;
+    // 0 when there is none yet.
+    unsigned dataset_screen_links(DatasetFolders& f);
     // A saved edit on its way to the trainer: the dataset to open, the one it
     // was edited from, and the cloud to start from. Taken up at the top of the
     // next frame, outside the edit session that asked for it.
@@ -735,23 +900,24 @@ private:
     // one, because the answer decides whether anything is written at all.
     bool _edit_exit_confirm = false;
     void draw_edit_exit_modal();
-    // The same for the render's camera move; "discard" lets it go for good.
+    // The same for the render's camera move, at quit or on leaving the viewer:
+    // `_render_exit_then` is what continues once it is settled. "Discard" lets
+    // the move go until the viewer closes.
     bool _render_exit_confirm = false, _render_discarded = false;
+    std::function<void()> _render_exit_then;
     bool _quit_after_render_save = false;
     void draw_render_exit_modal();
     bool _quit = false;
     bool _open_confirm = false;      // arm the stop-training modal
     bool _confirm_shown = false;     // modal currently expected open
-    bool _stop_confirmed = false;    // user chose one of the two stops
+    bool _stop_confirmed = false;    // user chose one of the stops
     bool _data_error_shown = false;  // unreadable-file modal currently open
     // Training is paused for as long as the modal is up -- deciding should not
     // cost GPU time. This is what it goes back to if the user keeps training.
     bool _confirm_was_paused = false;
     Pending _pending = Pending::None;
-    std::string _pending_path;       // dataset dir for Pending::OpenDataset
-    bool _pending_batch_skip = false;  // Pending::StartBatch's argument
+    std::function<void()> _pending_then;   // runs once the stop has landed
     bool _parse_dirty = false;       // dataparser option edited -> reload
-    bool _color_space_touched = false;  // see adopt_file_color_space
 
     // ---- the one frozen native GPU choice ----
     // Typed request, including explicit Auto; frozen flag makes it immutable.
@@ -827,17 +993,20 @@ private:
     // released together with the viewport (detach_session_views).
     ImageCompare _images;
     bool _preview_images = false;    // which of the two the trainer screen shows
-    // Finished models opened for looking at, up to four side by side. The one
-    // object, shared by the viewer screen and the meshing preview: it owns the
-    // engine while it is open, and the engine is a singleton.
+    // Finished models opened for looking at, up to four side by side: the
+    // viewer screen. It owns the engine while it is open, and the engine is a
+    // singleton.
     CompareView _compare;
 
     // ---- meshing ----
-    // The extraction runs as a child process (MeshRunner); the preview after
-    // it is _compare holding the splats it came from and the surface.
+    // The extraction runs as a child process (MeshRunner); the viewer shows
+    // the result, _compare holding the surface and the splats it came from.
     MeshRunner _mesh;
     MeshJob _mesh_job;
-    bool _mesh_preview_open = false; // _compare is showing this screen's result
+    MeshMonitor _mesh_monitor;
+    std::string _mesh_search;
+    int _mesh_tier = 0;
+    bool _mesh_preview_open = false; // _compare is showing the mesh run's result
     // The MeshRunner::run_id() whose result has already been opened. The
     // runner stays Done for the rest of the session, so without this the
     // screen would reopen the preview the frame after it is closed -- which
@@ -873,8 +1042,10 @@ private:
     ColmapJob _colmap_job;
     SfmRunner _sfm;
     SfmJob _sfm_job;
+    bool _dataset_run_builtin = false;
+    std::string _dataset_finish_command, _pending_dataset_finish_command;
     struct DatasetTraining {
-        bool enabled = false, pending = false, builtin = false;
+        bool enabled = false, pending = false;
         BatchRun run;
         TrainPreset preset;
         std::string error;
@@ -896,6 +1067,7 @@ private:
     // Every frame a run chose and what the rule made of it (the Sharpness view).
     PickSheet _picks;
     PickSheetView _picks_view;
+    TrackViews _track_views;   // each video's camera-tracking pass, as it runs
     bool _picks_pictures = false;
     std::string _picks_workspace;    // the output folder _picks was measured for
     float _picks_size = 48.0f;       // a thumbnail's width, unscaled
@@ -977,9 +1149,10 @@ private:
     // have to read -- an input's LUT, starting focal, rig -- shows in place only
     // while it is open, so the input list is never drawn twice.
     bool _ds_advanced = false;
+    SfmOptionFilter _detector_filter, _matcher_filter, _mapper_filter;
     // What each input's IMU / GPS holds, read on its own thread and keyed by
     // path, so re-choosing a file already read costs nothing.
-    TelemetryProbe _telemetry;
+    mutable TelemetryProbe _telemetry;   // a cache: asking queues the read
     // The input the right-hand column previews: a row of _sources, or of
     // _lidar when `_source_sel_scan`. Kept by path, so a row removed or moved
     // above it does not move the selection onto another file.
@@ -994,6 +1167,7 @@ private:
     std::string _ffmpeg_checked;
     bool _ffmpeg_found = false;
     bool _source_gpu_asked = false;   // a video preview froze the device, or tried to
+    bool _lost_device_pending = false; // the inference device is lost and not yet freed
     void select_source(const std::string& path, bool scan);
     // -1 when nothing is selected, or the selection names no row.
     int selected_source() const;
@@ -1004,6 +1178,9 @@ private:
     // Who may decode video on the inference device now, and the ffmpeg that
     // can stand in for it.
     void update_source_preview_gpu();
+    // Logs why the inference device was lost; update_source_preview_gpu()
+    // frees it once nothing runs on it, so the next GPU task opens a new one.
+    void note_lost_device(const std::string& detail);
     // The run's preview or the input's, in the column or under the form.
     void draw_dataset_right(float height);
     void draw_source_preview(float height);
@@ -1088,10 +1265,6 @@ private:
     // The mask correction editor (app/gui/mask/). Opened from the dataset
     // screen and the train screen; drawn from frame() so both can reach it.
     mask::MaskSession _mask_editor;
-    // draw_train()'s mask-folder probe: what it last checked, and when.
-    std::string _train_masks_key;
-    double _train_masks_at = -1.0;
-    bool _train_has_masks = false;
     // Which input "Try the mask" runs on: which input a new clicked object
     // prompts (MaskClick::source) and which one's stencil the panel edits.
     int _mask_preview_input = 0;
@@ -1155,7 +1328,8 @@ private:
     // row that picks which saved region a run uses.
     RoiEditor _roi_editor;
     void open_roi_editor(const std::string& dataset, const std::string& file = "");
-    void draw_roi_row(bool busy);
+    // Which saved region the run trains in, among the basic options.
+    void draw_roi_row(float width);
     std::vector<std::string> _roi_files;
     std::string _roi_files_for;
     // Queueing a partition's parts: the modal with the run's settings, the
@@ -1206,12 +1380,14 @@ private:
     // input_pixel_size()'s cache, keyed by input path. A zero pair is a
     // remembered "could not tell", so nothing is probed twice.
     std::map<std::string, std::pair<int, int>> _input_size;
+    // Each probed video's camera; one not here is still being read.
+    std::map<std::string, LensCamera> _input_lens;
 
     // The dataset run's checkpoint and the mask editor's (clicks, so the fast
     // one). Not persisted, like every masking setting: a fresh session never
     // runs a model the last one happened to pick.
     std::string _model_id = "sam2.1-base-plus";
-    std::string _mask_detector_id = "gdino-tiny";   // its words (TextDetector)
+    std::string _mask_detector_id = "gdino-base";   // its words (TextDetector)
     std::string _mask_editor_model_id = "sam2.1-base-plus";
     ModelDownload _download;
     // The pick _download is fetching: with a detector it is three files,
@@ -1280,6 +1456,7 @@ private:
 
     // Settings (persisted).
     RecentList _recent;
+    std::string _recent_filter;   // the home screen's search over it
     double _recent_probed_at = -1.0;
     // Last frame's phase: a run is recorded, and its --finish-command started,
     // as it ends.
@@ -1308,6 +1485,8 @@ private:
     bool _log_details = false;
     size_t _log_dropped = 0;
     bool _log_follow = true;
+    bool _log_unfollow = false;   // the Follow button turned off: step off the bottom
+    std::string _log_filter;
     // Set from the jump button and the context menu, which are both drawn in
     // windows of their own -- ImGui's scroll calls act on the current window,
     // so neither can move the panel directly.
@@ -1327,10 +1506,12 @@ private:
     // The New Dataset screen's own column width; the trainer's _panel_w is a
     // different screen with a different sensible size.
     float _ds_panel_w = kDefaultDsPanelW;
+    float _mesh_panel_w = 560.0f;
     // The editing panel's own width, dragged like the other two.
     float _edit_panel_w = kEditPanelW;
     bool _show_settings = true;
     bool _layout_dirty = false;      // a splitter moved -> persist once idle
+    float _train_footer_h = 0.0f;    // the Train screen's run card, as tall as last frame
     // The New Dataset screen's run/status band, measured last frame: the form
     // above it is sized against this, and how tall it is depends on what the
     // run is saying.

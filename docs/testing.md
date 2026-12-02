@@ -52,7 +52,7 @@ bearing information, and packed observation indexing; it also supports the
 dump/compare workflow below. `fpbo_parity` and `fpbo_split_parity` exercise
 projective updates with compressed and full-precision optimizer state.
 `noise_moments` checks zero mean, covariance, and temporal independence for
-identical Gaussians in both exploration kernels.
+identical Gaussians in the exploration kernel.
 `projective_camera_batches` checks host/device camera maps, coincident virtual
 views, geometry-supervision fallback, and reset.
 `projective_memory` checks lazy camera/state allocation, zero disabled GPU
@@ -60,7 +60,10 @@ capacity, release on disable, and enabled/disabled checkpoint restoration.
 `projective_resume` checks that full checkpoints retain their anchors, moments,
 and information. `eval_views_once` checks exact indexed traversal with CPU and
 disk caches, and `masked_eval_metrics` checks valid-pixel normalization, SSIM
-support, and masked color fitting. See
+support, masked color fitting, several predictions' SSIM in one pass against
+each alone, and the color fit against plain per-pixel normal equations.
+`eval_score_parity` holds the device scoring (the color fit, L1 / PSNR / SSIM,
+masked and not, the mask resample) to that host reference; `bench W H` times it. See
 [projective depth optimization](notes/projective-depth.md) for the update and
 evaluation definitions.
 
@@ -275,14 +278,19 @@ as GPU image caching. It runs without a GPU on either backend.
 | `SS_FILE` or `SS_SOURCE_ROOT` | `source_path` on each toolchain — MSVC, GCC and nvcc spell `__FILE__` differently |
 | a mesh format, or which colors it carries | `mesh_format_roundtrip` — writes every format and reads it back through the other implementation |
 | the UV atlas | `uv_atlas_split` — tens of thousands of charts that fail to flatten and must split |
+| how a mesh loop over the cameras splits its points (`camera_loop_points`), or the steps bisection takes in one | a mesh made with `--num-threads 1` (threaded runs of one build differ) has the same hash with `SS_MESH_LOOP_MB=100` as without it, and as before the change; `mesh_stages` for bisection's point lists ([mesh field](notes/mesh-field.md)) |
 | a preset field | `preset_roundtrip_test` |
+| a `spirula sfm` detector, matcher or pair-selection option, or a quality preset value | `sfm_options_test` — every such row needs an owner the dataset panel draws, and the panel's boxes read their defaults from the same table |
+| what a dataset run reuses or redoes | `dataset_plan_test` ([dataset reruns](notes/dataset-rerun.md)) |
 | a batch row's shape or training overrides | `batch_process_test` |
 | what a typed-in command line becomes, or what a message may carry into it | `command_argv_test` — the message stays one argument and stays JSON-safe |
 | the home screen's recent list, or how `gui.conf` stores it | `recent_list_test` |
 | a per-cell optimizer launcher (Vulkan) | `SS_OPTIM_SLICE_CELLS=2048` on `optim_parity` / `optimgeo_parity`, which forces the multi-slice path only an SH buffer past ~24M splats would otherwise take ([SH layouts](notes/sh-quant-layout.md)) |
 | a launch through `dispatch_budgeted` (Vulkan), or a new one | its parity tool under `SS_SUBMIT_BUDGET_MS=0.01`, which splits every budgeted launch after its entry's first into ranges of one slice (`SS_VK_VERBOSE=1` prints the dispatch-base pipelines that ran them); compare against a dump made without it ([submit budget](notes/gpu-submit-budget.md)) |
+| which frames ffmpeg is asked for under an adaptive plan (`app/FrameClock.h`) | `frame_clock_test` (CPU): the `select` expression against the clock, frame by frame |
 | H.265 reference handling | `hevc_reference_retention_test` on a non-NVIDIA Vulkan video-decode device with `SS_ENABLE_PATENTED=ON` |
 | H.265 encode dimensions or HEIF image correctness | `hevc_sps_crop_test` (CPU) and `heif_test` (non-NVIDIA Vulkan encode/decode); fixtures are generated at runtime |
+| what a crash report names its frames (`app/CrashLog.cpp`) | `crash_log_test` (CPU, not Windows): a child dies three known ways and the parent reads its report |
 | `run_process`, `ProcessPipe`, `ProcessReader` or `ProcessDuplex` | `subprocess_lifecycle_test` (CPU): cancellation and owner death stop nested children too |
 | the web viewer's `HttpServer` | `http_server_test` (CPU, not Windows): a connection that never sends stalls neither other requests nor `stop()` |
 | how masking or depth/normal work is split across GPUs | `inference_worker_test`, `inference_worker_devices_test`, `mask_worker_manifest_test`, `geometry_model_budget_test` (CPU); `mask_worker_parity_test` with a cached model on one GPU, then two |

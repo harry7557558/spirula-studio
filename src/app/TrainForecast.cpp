@@ -110,7 +110,7 @@ void robust_mean(const std::vector<double>& v, double& mean, double& var, bool k
 constexpr double kFirstDensifySplatShare = 0.0;
 constexpr double kFirstDensifySplatSigma = 0.012;
 // A relocate's mask, list and draw in the arena's Densify phase, per splat of
-// cap_max, before the first one has carved them (docs/notes/vram-splat-x-img.md).
+// cap_max, before the first one has carved them (docs/notes/vram-splat-x-pixel.md).
 constexpr double kDensifyBytesPerSplat = 28.0;
 // A splat-tile pair unbanded: the list's 4 bytes and the sort's 20. The scale
 // of the fit's variable, not a size the forecast charges.
@@ -128,7 +128,7 @@ constexpr int kWarmupSteps = 50;
 // How the splat stages' cost scales with the count. 1.0 fit bonsai at 1/4
 // resolution, 0.85 bonsai at 1/2 and 0.8 garden at 1/4; each run weighs them.
 constexpr double kGammas[3] = {0.75, 0.875, 1.0};
-// The same for splat x img bytes: smaller splats cover fewer tiles each, and
+// The same for splat x pixel bytes: smaller splats cover fewer tiles each, and
 // the high-water grew as msplats^0.3-0.5 on garden and bonsai to 1M splats.
 // The prior leans linear, the side that over-reads the peak.
 constexpr double kMemPowers[3] = {0.6, 0.8, 1.0};
@@ -205,6 +205,7 @@ void TrainForecast::reset(const ForecastSetup& s) {
     _fallback_n = 0;
     _save_per_msplat = 0.0;
     _saves = 0;
+    _val_n = _val_m = _val_s = _val_mm = _val_ms = 0.0;
     _reg_per_msplat = 0.0;
     _reg_recent.clear();
     _reg_n = 0;
@@ -457,6 +458,17 @@ void TrainForecast::add_save(double seconds, int64_t splats) {
     _save_per_msplat += (per - _save_per_msplat) / _saves;
 }
 
+void TrainForecast::add_validation(double seconds, int64_t splats) {
+    std::lock_guard<std::mutex> lk(_mu);
+    if (!(seconds > 0.0)) return;
+    const double m = (double)std::max<int64_t>(splats, 0) / 1e6;
+    _val_n += 1.0;
+    _val_m += m;
+    _val_s += seconds;
+    _val_mm += m * m;
+    _val_ms += m * seconds;
+}
+
 void TrainForecast::add_regularizer(double seconds, int64_t splats, bool probed) {
     std::lock_guard<std::mutex> lk(_mu);
     if (splats <= 0 || !(seconds > 0.0)) return;
@@ -488,6 +500,8 @@ TrainForecast::Remaining TrainForecast::remaining(int next_step, int64_t live) c
     const double r0 = pixel_ratio(next_step);
     const int k0 = sh_coeffs(next_step);
     double steps = 0.0, steps_a = 0.0, steps_b = 0.0, steps_r = 0.0, save_msplat = 0.0;
+    const int every = _setup.validation_every;
+    double checks = 0.0, check_msplat = 0.0;
     // The breakdown's columns: splats alone (linear, SH-weighted below), and
     // splats x pixels, at the exponents the paired runs measured.
     double lin = 0.0, lin_k = 0.0, sp = 0.0, reg_msplats = 0.0;
@@ -533,9 +547,19 @@ TrainForecast::Remaining TrainForecast::remaining(int next_step, int64_t live) c
             const int lo = std::max(f, 1);
             if (e > lo) save_msplat += ((e - 1) / sps - (lo - 1) / sps) * m;
         }
+        // After step s when s + 1 is a multiple of `every`.
+        if (every > 0) {
+            const double c = e / every - f / every;
+            checks += c;
+            check_msplat += c * m;
+        }
         last = n;
     });
     if (sps != 0) save_msplat += (double)last / 1e6;
+    if (every > 0 && T % every != 0 && T > every) {
+        checks += 1.0;
+        check_msplat += (double)last / 1e6;
+    }
     out.steps = steps;
     out.pixels = steps_r;
     out.splats = lin;
@@ -579,6 +603,16 @@ TrainForecast::Remaining TrainForecast::remaining(int next_step, int64_t live) c
         out.saves = _save_per_msplat * save_msplat;
         out.seconds += out.saves;
     }
+    if (_val_n > 0.0 && checks > 0.0) {
+        // Splats change the render's share; one splat count leaves only the mean.
+        const double den = _val_n * _val_mm - _val_m * _val_m;
+        double b = den > 1e-9 * _val_n * _val_n ? (_val_n * _val_ms - _val_m * _val_s) / den : 0.0;
+        b = std::max(0.0, b);
+        double a = (_val_s - b * _val_m) / _val_n;
+        if (a < 0.0) a = 0.0, b = _val_mm > 0.0 ? _val_ms / _val_mm : 0.0;
+        out.validation = a * checks + b * check_msplat;
+        out.seconds += out.validation;
+    }
     if (_reg_n > 0) {
         // A probe's prefix misses the caches less than a full pass: +-20%.
         out.reg = _reg_per_msplat * reg_msplats;
@@ -605,7 +639,7 @@ EtaForecast TrainForecast::eta(int next_step, int64_t live) const {
 void TrainForecast::add_breakdown(const StepSample& s) {
     std::lock_guard<std::mutex> lk(_mu);
     const double pixels = sample_ratio(s.step, s.resolution_divisor);
-    _steps.push_back({s.step, s.wall_s, s.save_s, s.data_wait_s, pixels, s.densify});
+    _steps.push_back({s.step, s.wall_s, s.save_s, s.val_s, s.data_wait_s, pixels, s.densify});
     while ((int)_steps.size() > _window_len) _steps.pop_front();
     if (s.timed) _timed.push_back({s.step, s.densify, s.gpu, pixels});
     // Sparse densify timings retain their latest sample at each resolution.
@@ -626,8 +660,8 @@ void TrainForecast::add_breakdown(const StepSample& s) {
         const double r = sample_ratio(s.step, s.resolution_divisor);
         const StepCells& w = now.cells;
         const double px = w.scale(StepScale::Pixels);
-        const double fixed = px + w.scale(StepScale::Images) + w.scale(StepScale::Fixed) +
-                             now.unaccounted;
+        const double fixed = px + w.scale(StepScale::Images) + w.scale(StepScale::Fixed) -
+                             w.part(StepPart::Validation) + now.unaccounted;
         const double sp = w.scale(StepScale::SplatsPixels);
         const double reg =
             _reg_n > 0 ? w.at(StepPart::Regularizer, StepScale::Splats) : 0.0;
@@ -640,6 +674,7 @@ void TrainForecast::add_breakdown(const StepSample& s) {
     _run_wall += s.wall_s;
     _run_cells.at(StepPart::Loading, StepScale::Images) += s.data_wait_s;
     _run_cells.at(StepPart::Saving, StepScale::Splats) += s.save_s;
+    _run_cells.at(StepPart::Validation, StepScale::Fixed) += s.val_s;
     StepCells gpu;
     bool have = s.timed;
     if (s.timed) {
@@ -658,8 +693,9 @@ void TrainForecast::add_breakdown(const StepSample& s) {
         }
     }
     if (have) {
-        // The save's own copies are inside its host span.
+        // The save's own copies are inside its host span, the check's renders too.
         for (double& v : gpu.s[(int)StepPart::Saving]) v = 0.0;
+        for (double& v : gpu.s[(int)StepPart::Validation]) v = 0.0;
         _run_cells.add(gpu);
     }
 }
@@ -692,6 +728,7 @@ bool TrainForecast::window_gpu(StepCells& out, double pixels) const {
     if (all == 0.0) return false;
     for (int k = 0; k < 2; ++k) out.add(mean[k], steps[k] / all / timed[k]);
     for (double& v : out.s[(int)StepPart::Saving]) v = 0.0;
+    for (double& v : out.s[(int)StepPart::Validation]) v = 0.0;
     return true;
 }
 
@@ -718,16 +755,18 @@ TimeBreakdown TrainForecast::time_measured() const {
 bool TrainForecast::measured(TimeBreakdown& b) const {
     b = TimeBreakdown{};
     if (!window_gpu(b.cells)) return false;
-    double wall = 0.0, save = 0.0, data = 0.0, n = 0.0;
+    double wall = 0.0, save = 0.0, val = 0.0, data = 0.0, n = 0.0;
     for (const StepRec& r : _steps) {
         if (r.pixels != _steps.back().pixels) continue;
         wall += r.wall;
         save += r.save;
+        val += r.val;
         data += r.data;
         n += 1.0;
     }
     b.cells.at(StepPart::Loading, StepScale::Images) += data / n;
     b.cells.at(StepPart::Saving, StepScale::Splats) += save / n;
+    b.cells.at(StepPart::Validation, StepScale::Fixed) += val / n;
     settle_host(b, wall / n);
     b.steps = 1.0;
     b.window = (int)n;
@@ -745,7 +784,7 @@ TimeBreakdown TrainForecast::time_forecast(int next_step, int64_t live) const {
     const Remaining r = remaining(next_step, live);
     TimeBreakdown rest;
     for (int p = 0; p < kStepParts; ++p) {
-        if (p == (int)StepPart::Saving) continue;
+        if (p == (int)StepPart::Saving || p == (int)StepPart::Validation) continue;
         rest.cells.s[p][(int)StepScale::Splats] = now.cells.s[p][(int)StepScale::Splats] * r.splats;
         rest.cells.s[p][(int)StepScale::SplatsPixels] =
             now.cells.s[p][(int)StepScale::SplatsPixels] * r.splats_pixels;
@@ -760,12 +799,13 @@ TimeBreakdown TrainForecast::time_forecast(int next_step, int64_t live) const {
     if (_reg_n > 0) reg = 0.0;
     const double raw = rest.total();
     if (r.seconds >= 0.0 && raw > 0.0) {
-        const double k = std::max(0.0, r.seconds - r.saves - r.reg) / raw;
+        const double k = std::max(0.0, r.seconds - r.saves - r.validation - r.reg) / raw;
         for (auto& row : rest.cells.s) for (double& v : row) v *= k;
         rest.unaccounted *= k;
     }
     if (_reg_n > 0) reg = r.reg;
     rest.cells.at(StepPart::Saving, StepScale::Splats) = r.saves;
+    rest.cells.at(StepPart::Validation, StepScale::Fixed) = r.validation;
     b.cells.add(rest.cells);
     b.unaccounted += rest.unaccounted;
     b.steps = _run_steps + r.steps;
@@ -779,7 +819,7 @@ TimeBreakdown TrainForecast::time_forecast(int next_step, int64_t live) const {
 
 double TrainForecast::memory_x(const MemModel& m, double msplats, int step) const {
     return std::pow(std::max(msplats, 1e-9), m.p) *
-           std::pow(pixel_ratio(step), kSplatXImgVramExp);
+           std::pow(pixel_ratio(step), kSplatXPixVramExp);
 }
 
 namespace {
@@ -791,16 +831,16 @@ double splat_phase(const MemorySample& m) {
     return phase;
 }
 
-// The arena, as much of splat x img as it is.
+// The arena, as much of splat x pixel as it is.
 double arena_bytes(const MemorySample& m) {
-    return std::min((double)m.arena_cap, (double)m.pool_cap[(int)VramCategory::SplatXImg]);
+    return std::min((double)m.arena_cap, (double)m.pool_cap[(int)VramCategory::SplatXPix]);
 }
 
-// What follows the splats: scratch, the splat x img buffers that own their
+// What follows the splats: scratch, the splat x pixel buffers that own their
 // memory, and of the arena the phase that asks most per splat. The arena's
 // per-pixel slices (the loss pyramid) do not, and are projected apart.
 double splat_demand(const MemorySample& m) {
-    return (double)m.pool_cap[(int)VramCategory::SplatXImg] - arena_bytes(m) + splat_phase(m) +
+    return (double)m.pool_cap[(int)VramCategory::SplatXPix] - arena_bytes(m) + splat_phase(m) +
            (double)m.scratch;
 }
 
@@ -814,7 +854,7 @@ bool pairs_known(const MemorySample& m) {
 
 void TrainForecast::add_memory(const MemorySample& m) {
     std::lock_guard<std::mutex> lk(_mu);
-    const int sxi = (int)VramCategory::SplatXImg;
+    const int sxp = (int)VramCategory::SplatXPix;
     if (m.has_used && m.has_process) {
         const double o = (double)m.used_bytes - (double)m.process_bytes;
         const double a = _others_n == 0 ? 1.0 : 0.05;
@@ -830,7 +870,7 @@ void TrainForecast::add_memory(const MemorySample& m) {
     }
     // A step's demand: its splat-tile pairs where the engine counts them, else
     // the category's bytes in use.
-    const double demand = m.isect_step > 0 ? (double)m.isect_step : (double)m.pool_used[sxi];
+    const double demand = m.isect_step > 0 ? (double)m.isect_step : (double)m.pool_used[sxp];
     if (m.splats_ran > 0 && demand > 0.0)
         _mw.log_ratio.push_back((float)std::log(demand / (double)m.splats_ran));
     if (m.splats_ran != _held_count) {
@@ -876,7 +916,7 @@ void TrainForecast::close_mem_window(const MemorySample& m) {
         _demand_sd = _demand_init ? 0.7 * _demand_sd + 0.3 * sd : sd;
         _demand_init = true;
     }
-    // The first densify step allocates splat x img scratch of its own -- 10
+    // The first densify step allocates splat x pixel scratch of its own -- 10
     // -> 55 MiB on garden with the count unchanged -- so nothing before it
     // says how the rest grows.
     const int first = _setup.schedule.first_densify(_setup.start_step);
@@ -891,7 +931,7 @@ void TrainForecast::close_mem_window(const MemorySample& m) {
         double pred = 0.0, wsum = 0.0;
         for (const MemModel& mm : _mm) {
             const double wi = std::exp(mm.score - best);
-            pred += wi * (mm.g[0] + mm.g[1] * std::pow(n, mm.p) * std::pow(_image_ratio, kSplatXImgVramExp));
+            pred += wi * (mm.g[0] + mm.g[1] * std::pow(n, mm.p) * std::pow(_image_ratio, kSplatXPixVramExp));
             wsum += wi;
         }
         pred /= wsum;
@@ -903,7 +943,7 @@ void TrainForecast::close_mem_window(const MemorySample& m) {
     }
     const double R = (kMemFloor * _grow_hw) * (kMemFloor * _grow_hw);
     for (MemModel& mm : _mm) {
-        const double x = std::pow(n, mm.p) * std::pow(_image_ratio, kSplatXImgVramExp);
+        const double x = std::pow(n, mm.p) * std::pow(_image_ratio, kSplatXPixVramExp);
         if (!_mem_init) {
             mm.g[0] = 0.0;
             mm.g[1] = _grow_hw / x;
@@ -929,7 +969,7 @@ void TrainForecast::close_mem_window(const MemorySample& m) {
 void TrainForecast::refresh_vram(const MemorySample& m) {
     VramForecast v;
     const int nc = (int)VramCategory::Count;
-    const int sxi = (int)VramCategory::SplatXImg;
+    const int sxp = (int)VramCategory::SplatXPix;
     double pool_total = (double)m.scratch;
     for (int c = 0; c < nc; ++c) {
         v.category[c] = (double)m.pool_cap[c];
@@ -964,7 +1004,7 @@ void TrainForecast::refresh_vram(const MemorySample& m) {
     // arena, the largest of its phases.
     const bool by_pairs = pairs_known(m);
     const double arena = arena_bytes(m);
-    const double owned = v.category[sxi] - arena;
+    const double owned = v.category[sxp] - arena;
     const double base = by_pairs ? owned : std::max(0.0, _grow_hw - splat_phase(m));
     const double fixed = by_pairs ? ours + _transient - owned - arena
                                   : ours - (splat_demand(m) - splat_phase(m)) - arena;
@@ -1004,7 +1044,7 @@ void TrainForecast::refresh_vram(const MemorySample& m) {
         if (!_mem_init) {
             MemModel& f = fits[i].m;
             f.g[0] = 0.0;
-            f.g[1] = _grow_hw / (std::pow(n_now, f.p) * std::pow(_image_ratio, kSplatXImgVramExp));
+            f.g[1] = _grow_hw / (std::pow(n_now, f.p) * std::pow(_image_ratio, kSplatXPixVramExp));
             f.G[0][0] = f.G[0][1] = f.G[1][0] = 0.0;
             f.G[1][1] = (kPerSplatSigma * f.g[1]) * (kPerSplatSigma * f.g[1]);
         }

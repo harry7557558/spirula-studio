@@ -1,6 +1,6 @@
 # Per-pixel VRAM at high resolution
 
-`docs/notes/vram-splat-x-img.md` is about the memory that follows the splat
+`docs/notes/vram-splat-x-pixel.md` is about the memory that follows the splat
 count. This note is about the other half: buffers sized by the image. At
 60 MP a single float32 RGB image is 689 MiB and a float32 scalar map 230 MiB,
 so a step that keeps a dozen of each spends more on pixels than on a
@@ -123,6 +123,18 @@ at high resolution is the loss.
 The rendered depth and its gradient are two float32 maps. A training step
 none of whose terms reads depth -- no depth or normal maps, no depth
 distortion, no median-depth terms -- tells the forward to leave it out.
+
+### The skybox lives in the arena
+
+A learned skybox kept its image, its image gradient and (spherical Voronoi)
+a per-pixel log-sum-exp in pool slots of their own: 28 bytes a pixel, 1.6
+GiB at 60 MP. The forward's image is now a slice of the tile-intersect
+phase, the backward renders it again into the image-backward phase, and its
+gradient is rebuilt from the chain's (`T * v_render`). At 60 MP (`hdr`
+without its draw, so the skybox shows) that took pool + scratch from 7486 to
+5874 MiB with a 256-cell `sv_1` skybox on CUDA, the arena unchanged; costs and
+the speed of the rewritten SH backward are in
+[spherical-voronoi-skybox.md](spherical-voronoi-skybox.md#memory).
 
 ### The RGB distortion gradient is derived
 

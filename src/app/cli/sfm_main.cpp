@@ -10,6 +10,7 @@
 // beat the table's `--audit` / `--no-audit` switch.
 #include "app/RunReport.h"
 #include "app/Tools.h"
+#include "app/cli/FinishCommand.h"
 #include "sfm/Pipeline.h"
 
 #include <algorithm>
@@ -64,8 +65,10 @@
 
 #include "i18n/catalog/Sfm.h"
 #include "i18n/catalog/Cli.h"
+#include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/SfmHelp.h"
 #include "i18n/TimeFormat.h"
+#include "sfm/core/WorkspaceLock.h"
 
 // `spirula-sfm ba`, in sfm_ba.cpp. It prints its own help.
 int cmdBa(int argc, char** argv);
@@ -94,6 +97,7 @@ namespace L = sfm::slog;
 namespace M = spirula::i18n::msg::sfm;
 namespace CM = spirula::i18n::msg::cli;
 namespace H = spirula::i18n::msg::sfmhelp;
+namespace D = spirula::i18n::msg::dataset;
 using sfm::slog::Tag;
 
 // How this tool was invoked ("spirula sfm" as dispatched); see app/Tools.h.
@@ -158,6 +162,7 @@ static void ownOptionsAuto(FILE* out) {
     helpLine(out, "--no-masks", "", H::opt_no_masks.get());
     helpLine(out, "--no-manage", "", H::opt_no_manage_auto.get());
     helpLine(out, "--progress-dir DIR", "", H::opt_progress_dir.get());
+    helpLine(out, "--finish-command COMMAND", "", D::finish_command_help.get());
     helpLine(out, "-h, --help", "", H::opt_help.get());
 }
 static void ownOptionsExtract(FILE* out) {
@@ -191,7 +196,7 @@ static const CommandInfo kCommands[] = {
      ownOptionsAuto,
      "  spirula-sfm auto images/ -o workspace/\n"
      "  spirula-sfm auto -o ws/                       # ./images and ./masks, all defaults\n"
-     "  spirula-sfm auto DATASET/ -o ws/ --data-type video --quality medium\n"
+     "  spirula-sfm auto DATASET/ -o ws/ --sequence . --quality medium\n"
      "  spirula-sfm auto images/ -o ws/ --camera-model opencv-fisheye --focal 520\n"
      "  spirula-sfm auto images/ -o ws/ --camera-model cam0=thin-prism-fisheye",
      /*exit_status=*/true},
@@ -642,8 +647,11 @@ static int cmdExtract(int argc, char** argv) {
             L::warn(Tag::Extract, M::match_no_mask_for,
                     {image, cfg.mask_dir});
     }
+    const auto* color = spirula::image_color_for(cfg.image_colors, fs::path(image).filename());
     GrayImage img = loadGrayImage(image, cfg.max_image_size, /*want_color=*/true, maskpath,
-                                  cfg.image_gamut, cfg.image_is_linear, cfg.flip_mask,
+                                  color ? color->gamut : cfg.image_gamut,
+                                  color ? color->linear : std::optional<bool>{cfg.image_is_linear},
+                                  cfg.flip_mask,
                                   false, "", cfg.exposure);
     if (cfg.sift.verbose)
         L::err(Tag::Extract, M::extract_to_gray,
@@ -942,11 +950,16 @@ static int cmdMap(int argc, char** argv) {
         cfg.sensor_map && !priors ? makeExifGpsPriors(cfg, cfg.image_dir, db, cs, opt.verbose)
                                   : nullptr;
     PriorSource* mapped = priors ? static_cast<PriorSource*>(priors.get()) : exif_priors.get();
+    // A camera track answers for that source too, and seeds the models.
+    const std::vector<TrackFile> tracks = loadTracks(cfg);
+    std::unique_ptr<TrackPriors> track_priors =
+        cfg.sensor_map ? makeTrackPriors(tracks, db, mapped, opt.verbose) : nullptr;
+    if (track_priors) mapped = track_priors.get();
     Mapper mapper(db, feats, opt, cs.ids, &rigs, &seqs, mapped);
     std::vector<Reconstruction> models;
     AssembleStats ast;
     if (cfg.resume.empty()) {
-        models = runMapper(mapper, db, feats, cfg, ast);
+        models = runMapper(mapper, db, feats, cfg, ast, cfg.track_seed ? track_priors.get() : nullptr);
     } else {
         // Adopt what a previous run wrote and work on it instead. The models
         // must come from this database (image ids are positions in it); adopt()
@@ -1087,7 +1100,7 @@ static int cmdMap(int argc, char** argv) {
         fixGauge(models, cfg, cfg.image_dir, opt.verbose, map_gauge, &sensors, mapped);
     recolorPoints(models, cfg);
     splitCamerasBySize(models, feats);
-    if (!output.empty()) writeModels(models, output, opt.verbose, map_gauge, &rigs);
+    if (!output.empty()) writeModels(models, output, opt.verbose, map_gauge, &rigs, cfg.point_color);
     if (!output.empty() && !ast.pre_weld.empty()) {
         resolveImageNames(ast.pre_weld, cfg.image_dir);
         writeModels(ast.pre_weld, fs::path(output) / "pre_weld", opt.verbose, {}, &rigs);
@@ -1231,19 +1244,45 @@ static int cmdMerge(int argc, char** argv) {
 static int cmdAuto(int argc, char** argv) {
     std::vector<std::string> args(argv, argv + argc);
     AutoRequest req;
-    if (std::string err = parse_auto_args(args, req); !err.empty())
+    std::string command;
+    if (std::string err = parse_auto_args(args, req, &command); !err.empty())
         return usageError("auto", err);
     if (req.wants_help) { printCommandHelp(*findCommand("auto")); return 0; }
-    if (!req.progress_dir.empty()) sfm::progress::set_dir(req.progress_dir);
-    spirula::RunReporter memory(req.progress_dir, [](spirula::RunReporter::Device& d) {
-        const sfm::DeviceMemoryTally& t = sfm::DeviceMemoryTally::get();
-        d.capacity = t.capacity.load();
-        d.ours = t.bytes.load();
-        d.others = t.others.load();
-        return d.capacity > 0;
-    });
-    installEventPrinter(req.cfg);
-    return run_auto(req.cfg, req.in).exit_code;
+    using spirula::i18n::format;
+    AutoResult result;
+    try {
+        const resume::WorkspaceLock workspace_lock(req.workspace, resume::inherited_workspace_lock());
+        sfm::RunContext ctx;
+        if (!req.progress_dir.empty()) ctx.set_progress_dir(req.progress_dir);
+        spirula::RunReporter memory(req.progress_dir, [](spirula::RunReporter::Device& d) {
+            const sfm::DeviceMemoryTally& t = sfm::DeviceMemoryTally::get();
+            d.capacity = t.capacity.load();
+            d.ours = t.bytes.load();
+            d.others = t.others.load();
+            return d.capacity > 0;
+        });
+        installEventPrinter(req.cfg);
+        result = run_auto(req.cfg, req.in, workspace_lock);
+    } catch (const sfm::Cancelled&) {
+        throw;
+    } catch (const resume::WorkspaceLockError& e) {
+        L::err_raw(Tag::Run, e.what());
+        spirula::cli::run_finish_command(command, format(D::finish_cmd_failed, {e.what()}),
+                                         g_interrupted);
+        return 1;
+    } catch (const std::exception& e) {
+        spirula::cli::run_finish_command(command, format(D::finish_cmd_failed, {e.what()}),
+                                         g_interrupted);
+        throw;
+    }
+    if (!command.empty() && !g_interrupted.load()) {
+        const int code = result.exit_code;
+        const std::string message = code == 0 || code == 3 || code == 4
+            ? format(D::finish_cmd_ready, {req.workspace})
+            : format(D::finish_cmd_failed, {(code == 2 ? H::exit_2 : H::exit_1).get()});
+        spirula::cli::run_finish_command(command, message, g_interrupted);
+    }
+    return result.exit_code;
 }
 
 int spirula_sfm_main(int argc, char** argv) {

@@ -839,6 +839,21 @@ SS_MSG(xs_motion,
     RU("проход по движению"),
     TR("hareket geçişi"));
 
+SS_MSG(xs_track,
+    EN("camera tracking"),
+    JA("カメラ追跡"),
+    ZH_HANS("相机跟踪"),
+    ZH_HANT("相機追蹤"),
+    KO("카메라 추적"),
+    DE("Kameraverfolgung"),
+    FR("suivi de caméra"),
+    ES("seguimiento de cámara"),
+    PT("rastreio da câmera"),
+    IT("tracciamento camera"),
+    NL("camera volgen"),
+    RU("отслеживание камеры"),
+    TR("kamera izleme"));
+
 SS_MSG(xs_written,
     EN("frames written"),
     JA("書き出したフレーム"),

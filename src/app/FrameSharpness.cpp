@@ -4,6 +4,7 @@
 
 #include "blur/EdgeWidth.h"
 #include "core/Env.h"
+#include "nn/core/Parallel.h"
 #ifdef SS_HAVE_BLUR_GPU
 #include "blur/EdgeWidthGpu.h"
 #else
@@ -27,8 +28,9 @@ double rgb_sample(const uint8_t* p) {
 }
 
 template <int Bytes>
-void box_grey_samples(const uint8_t* img, int W, int rows, int ow, int oh, float* out) {
-    for (int y = 0; y < oh; y++) {
+void box_grey_rows(const uint8_t* img, int W, int rows, int ow, int oh, int y_first,
+                   int y_end, float* out) {
+    for (int y = y_first; y < y_end; y++) {
         int y0 = (int)((int64_t)y * rows / oh), y1 = (int)((int64_t)(y + 1) * rows / oh);
         if (y1 <= y0) y1 = y0 + 1;
         for (int x = 0; x < ow; x++) {
@@ -48,12 +50,29 @@ void box_grey_samples(const uint8_t* img, int W, int rows, int ow, int oh, float
     }
 }
 
+// A cell is summed by one thread in the order one thread alone would, so the
+// rows can be shared out without moving a bit of the result.
+template <int Bytes>
+void box_grey_samples(const uint8_t* img, int W, int rows, int ow, int oh, float* out,
+                      unsigned threads = 1) {
+    if (threads <= 1) {
+        box_grey_rows<Bytes>(img, W, rows, ow, oh, 0, oh, out);
+        return;
+    }
+    nn::parallel_for(
+        oh,
+        [&](int64_t first, int64_t end) {
+            box_grey_rows<Bytes>(img, W, rows, ow, oh, (int)first, (int)end, out);
+        },
+        (oh + (int64_t)threads - 1) / (int64_t)threads);
+}
+
 template <int Bytes>
 double sharpness_samples(const uint8_t* rgb, int width, int height,
-                          std::vector<float>& gray) {
+                          std::vector<float>& gray, unsigned threads) {
     constexpr int S = 512;
     gray.resize((size_t)S * S);
-    box_grey_samples<Bytes>(rgb, width, height, S, S, gray.data());
+    box_grey_samples<Bytes>(rgb, width, height, S, S, gray.data(), threads);
     double mean = 0.0;
     for (float v : gray) mean += v;
     mean /= (double)gray.size();
@@ -84,13 +103,13 @@ double sharpness_score(const uint8_t* rgb, int width, int height) {
 }
 
 double sharpness_score(const uint8_t* rgb, int width, int height,
-                       std::vector<float>& scratch) {
-    return sharpness_samples<1>(rgb, width, height, scratch);
+                       std::vector<float>& scratch, unsigned threads) {
+    return sharpness_samples<1>(rgb, width, height, scratch, threads);
 }
 
 double sharpness_score_rgb48be(const uint8_t* rgb, int width, int height,
-                               std::vector<float>& scratch) {
-    return sharpness_samples<2>(rgb, width, height, scratch);
+                               std::vector<float>& scratch, unsigned threads) {
+    return sharpness_samples<2>(rgb, width, height, scratch, threads);
 }
 
 // ---------------------------------------------------------------------------
@@ -101,7 +120,7 @@ namespace {
 
 // Half-size luma, smoothed: sensor noise makes false extrema an edge walk
 // would stop at. 5 taps of a Gaussian of sigma 0.8.
-void half_grey(const uint8_t* rgb, int W, int H, int w, int h, std::vector<float>& out) {
+void half_grey(const uint8_t* rgb, int W, int w, int h, std::vector<float>& out) {
     std::vector<float> raw((size_t)w * h), row((size_t)w * h);
     for (int y = 0; y < h; y++) {
         const uint8_t* a = rgb + (size_t)(2 * y) * W * 3;
@@ -189,7 +208,7 @@ float edge_width_px(const uint8_t* rgb, int width, int height) {
     const int w = width / 2, h = height / 2;
     if (!rgb || w < 64 || h < 64) return -1.0f;
     std::vector<float> g;
-    half_grey(rgb, width, height, w, h, g);
+    half_grey(rgb, width, w, h, g);
     const float x = axis_width(g, w, h, true), y = axis_width(g, w, h, false);
     if (x < 0.0f || y < 0.0f) return -1.0f;
     return 2.0f * std::max(x, y);

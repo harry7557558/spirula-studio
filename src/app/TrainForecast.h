@@ -58,7 +58,7 @@ struct EtaForecast {
 // everything else on the device, which includes the backend's own context.
 struct VramForecast : ResourceForecast {
     // Ours now, split by pool category, plus scratch and what the pool does
-    // not account for; and splat x img plus scratch projected at the peak,
+    // not account for; and splat x pixel plus scratch projected at the peak,
     // with the part of that the arena's per-pixel slices hold.
     std::array<double, (int)VramCategory::Count> category{};
     double scratch = 0.0;
@@ -81,6 +81,9 @@ struct ForecastSetup {
     // A per-splat regularizer that runs from this step on (-1: none): its
     // time is measured apart (add_regularizer) and forecast on its schedule.
     int reg_start_step = -1;
+    // Held-out views are scored after each step that ends on a multiple of
+    // this (0: never), and once more after the last (add_validation).
+    int validation_every = 0;
 };
 
 struct MemorySample {
@@ -96,7 +99,7 @@ struct MemorySample {
     uint64_t process_peak_bytes = 0;   // since the previous sample
     uint64_t commit_free_bytes = 0;
     size_t sh_bytes = 0;         // the splats' SH rows, part of the Splat category
-    // Of pool_cap[SplatXImg], the alias arena; and per PoolPhase the most its
+    // Of pool_cap[SplatXPix], the alias arena; and per PoolPhase the most its
     // per-pixel, its per-pair and (as sized for cap_max) its per-splat slices
     // came to (DevicePool::arena_phases).
     size_t arena_cap = 0;
@@ -115,8 +118,9 @@ struct MemorySample {
 struct StepSample {
     int step = 0;
     int resolution_divisor = 0;
-    double wall_s = 0.0;       // the save included
+    double wall_s = 0.0;       // the save and the validation included
     double save_s = 0.0;
+    double val_s = 0.0;
     double data_wait_s = 0.0;
     bool densify = false;      // densify steps are sampled as their own stratum
     bool timed = false;
@@ -124,7 +128,7 @@ struct StepSample {
 };
 
 // Where time goes, in seconds over `steps` steps. The host spans are the
-// Loading and Saving rows; `unaccounted` is the wall time nothing above
+// Loading, Saving and Validation rows; `unaccounted` is the wall time nothing above
 // explains: host work between kernels and an idle GPU.
 struct TimeBreakdown {
     bool known = false;
@@ -135,12 +139,12 @@ struct TimeBreakdown {
     double total() const { return cells.total() + unaccounted; }
 };
 
-// Splat x pixel kernels' time ~ r^0.45 msplats^0.5 and splat x img bytes ~
+// Splat x pixel kernels' time ~ r^0.45 msplats^0.5 and splat x pixel bytes ~
 // r^0.35, r the pixel count over the full resolution's: paired runs on garden
 // and bonsai at two resolutions, docs/notes/step-timing.md.
 constexpr double kSplatPixelTimeExp = 0.45;
 constexpr double kSplatPixelSplatExp = 0.5;
-constexpr double kSplatXImgVramExp = 0.35;
+constexpr double kSplatXPixVramExp = 0.35;
 
 class TrainForecast {
 public:
@@ -152,6 +156,8 @@ public:
     void add_step(int step, double wall_s, int64_t splats, double splat_gpu_s,
                   int resolution_divisor = 0);
     void add_save(double seconds, int64_t splats);
+    // One validation check, with `splats` rendered for each held-out view.
+    void add_validation(double seconds, int64_t splats);
     // One pass of the regularizer over `splats`: its GPU seconds, measured on
     // a step that ran it or scaled up from a probe before it starts.
     void add_regularizer(double seconds, int64_t splats, bool probed);
@@ -195,7 +201,7 @@ private:
     };
     struct MemWindow {
         int steps = 0;
-        std::vector<float> log_ratio;    // per step: splat x img bytes in use, per splat
+        std::vector<float> log_ratio;    // per step: splat x pixel bytes in use, per splat
         double peak = 0.0;               // the window's own high-water of the growth
     };
     // What follows the splats (splat_demand), at its high-water = g0 + g1 *
@@ -210,6 +216,7 @@ private:
     struct Remaining {
         double seconds = -1.0, sigma = -1.0;
         double saves = 0.0;      // of `seconds`, the checkpoint saves
+        double validation = 0.0; // and the validation checks
         double reg = 0.0;        // and the regularizer, when it is measured
         double steps = 0.0;
         // Steps left in units of the next step's cost, for the cells that
@@ -218,7 +225,7 @@ private:
     };
     struct StepRec {
         int step;
-        double wall, save, data, pixels;
+        double wall, save, val, data, pixels;
         bool densify;
     };
     struct TimedRec {
@@ -269,6 +276,8 @@ private:
     int _fallback_n = 0;
     double _save_per_msplat = 0.0;
     int _saves = 0;
+    // A check's seconds = a + b * msplats, least squares over these sums.
+    double _val_n = 0.0, _val_m = 0.0, _val_s = 0.0, _val_mm = 0.0, _val_ms = 0.0;
     double _reg_per_msplat = 0.0;        // seconds a step per million splats
     std::deque<double> _reg_recent;      // its last measurements: it is their median
     int _reg_n = 0;

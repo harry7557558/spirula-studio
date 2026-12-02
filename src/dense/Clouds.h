@@ -4,6 +4,7 @@
 
 #include "core/AtomicFile.h"
 #include "core/OwnedDirectory.h"
+#include "core/Sha256.h"
 
 #include <algorithm>
 #include <cctype>
@@ -29,6 +30,19 @@ inline std::filesystem::path resolved_dataset(const std::string& dataset) {
     return std::filesystem::weakly_canonical(std::filesystem::absolute(dataset));
 }
 
+// Where a run's large files go: <dataset>/dense/.work, or under `temp_dir` a folder named by the
+// dataset's resolved path, so datasets sharing a scratch volume never share a cache. The run
+// lock stays in the dataset either way, and it is what guards this folder.
+inline std::filesystem::path scratch_root(const std::string& dataset, const std::string& temp_dir) {
+    const auto resolved = resolved_dataset(dataset);
+    if (temp_dir.empty()) return work_root(resolved.string());
+    const std::string text = resolved.generic_string();
+    Sha256 hash;
+    hash.update(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+    return std::filesystem::weakly_canonical(std::filesystem::absolute(temp_dir)) /
+           ("spirula-dense-" + resolved.filename().string() + "-" + hash.hex().substr(0, 16));
+}
+
 // A cancelled run is terminated, so its work directory outlives it. Call only under
 // the run lock, which proves no `run-*` directory belongs to a live process.
 inline void cleanup_abandoned_runs(const std::filesystem::path& cache) {
@@ -46,6 +60,27 @@ inline void cleanup_abandoned_runs(const std::filesystem::path& cache) {
             const auto name = run.path().filename().string();
             if (!run.is_symlink() && run.is_directory() && name.rfind("run-", 0) == 0 && digits_after(name, 4, "0123456789"))
                 remove_owned_directory(run.path(), identity, name);
+        }
+        if (fs::is_empty(identity)) fs::remove(identity);
+    }
+}
+
+// References an interrupted run refined stay in `refined-*` beside its `run-*` folder for the
+// next run to reuse. Settings that changed can never reuse theirs, so every such folder but
+// `keep` goes. Call only under the run lock.
+inline void cleanup_stale_refinements(const std::filesystem::path& cache, const std::filesystem::path& keep) {
+    namespace fs = std::filesystem;
+    if (!fs::is_directory(cache)) return;
+    for (const auto& entry : fs::directory_iterator(cache)) {
+        const auto identity = entry.path();
+        const auto identity_name = identity.filename().string();
+        if (entry.is_symlink() || !entry.is_directory() || identity_name.size() != 64 ||
+            identity_name.find_first_not_of("0123456789abcdef") != std::string::npos) continue;
+        for (const auto& kept : fs::directory_iterator(identity)) {
+            const auto name = kept.path().filename().string();
+            if (!kept.is_symlink() && kept.is_directory() && name.rfind("refined-v", 0) == 0 &&
+                name.find_first_not_of("0123456789abcdefinrv-", 0) == std::string::npos && kept.path() != keep)
+                remove_owned_directory(kept.path(), identity, name);
         }
         if (fs::is_empty(identity)) fs::remove(identity);
     }
@@ -144,6 +179,22 @@ inline Cloud default_cloud(const std::string& dataset) {
     return all.empty() ? Cloud{} : all.front();
 }
 
+// replace_file, for a source that may be on another volume (a run under `temp_dir`): a rename
+// cannot cross volumes, so the file is copied beside its destination and renamed there.
+inline void move_into_place(const std::filesystem::path& from, const std::filesystem::path& to) {
+    namespace fs = std::filesystem;
+    try { replace_file(from, to); return; }
+    catch (const fs::filesystem_error& error) {
+        if (error.code() != std::errc::cross_device_link) throw;
+    }
+    fs::path part = to;
+    part += ".part";
+    fs::copy_file(from, part, fs::copy_options::overwrite_existing);
+    replace_file(part, to);
+    std::error_code ignored;
+    fs::remove(from, ignored);
+}
+
 // Moves a finished run's files to `dense/<local date>_<label>.ply` and `.json`, manifest first.
 inline Cloud publish_cloud(const std::string& dataset, const std::string& label,
                            const std::filesystem::path& ply, const std::filesystem::path& manifest) {
@@ -162,8 +213,8 @@ inline Cloud publish_cloud(const std::string& dataset, const std::string& label,
     for (int n = 2; fs::exists(root / (name + ".ply"), ec) || fs::exists(root / (name + ".json"), ec); ++n)
         name = stem + "-" + std::to_string(n);
     Cloud cloud{root / (name + ".ply"), root / (name + ".json"), name + ".ply", true};
-    replace_file(manifest, cloud.manifest);
-    replace_file(ply, cloud.ply);
+    move_into_place(manifest, cloud.manifest);
+    move_into_place(ply, cloud.ply);
     return cloud;
 }
 

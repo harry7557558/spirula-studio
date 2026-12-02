@@ -212,12 +212,14 @@ void _engine_background_backward_hook(
     TorchTensorView v_render_Ts,
     float overexposure_reg_weight);
 
-// The background's share of the fused appearance chain: the per-step draw
-// settings it shares with the per-stage blend, and the SH skybox rendered into
-// bg.fwd_background (forward) and taken back from its image gradient.
+// The background's share of the appearance chain. Its skybox image dies at
+// the loss, so a backward renders it again (_engine_background_bwd_image),
+// then takes its gradient from the v_render_rgb chain `p`'s backward left.
 void _engine_background_chain_params(AppearanceChainParams& p);
-void _engine_background_sh_backward(const float* v_background);
-void _ensure_bg_sh_optim_state();
+const float* _engine_background_bwd_image();
+void _engine_background_skybox_backward(const AppearanceChainParams& p,
+                                        const float* v_render_rgb);
+void _ensure_bg_skybox_optim_state();
 
 // Background blend, PPISP and the display encode in one kernel each way, from
 // forward_3dgs; engine().appearance says whether this step's forward took it.
@@ -274,6 +276,13 @@ void _engine_calib_warp_after_loss(TorchTensorView v_render_rgb);
 void _engine_calib_warp_restore_gt();
 // The compare view's: gt.rgb as the loss would read it for the installed view.
 void _engine_calib_warp_preview();
+// eval_align on device views (est, src [1,H,W,3] f32, gt any format, mask
+// [1,H,W,1] bit 0 or null, intrinsics [1,4]); `out` may alias `est`. Its
+// pyramid and tables, _engine_calib_align_scratch bytes, come from the open Loss phase.
+void _engine_calib_align_device(TorchTensorView est, TorchTensorView gt, TorchTensorView src,
+                                TorchTensorView mask, TorchTensorView intr, int H, int W,
+                                TorchTensorView out);
+size_t _engine_calib_align_scratch(int64_t H, int64_t W);
 
 // Force-allocate splat optimizer state to a given quant layout (checkpoint
 // loader; no training step). Defined in EngineOptim.cpp.

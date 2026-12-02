@@ -143,6 +143,7 @@ def main():
         ctl("click", "home_new_dataset")
         ctl("drop", str(imgs))
         until(lambda: state()["screen"] == "new_dataset", "the New Dataset screen")
+        reveal("mask_enable")
         ctl("click", "mask_enable")
         until(lambda: guictl.call("/ui/tree", {"named": "1", "q": "mask_get_model"})["items"],
               "the Get the model button")
@@ -210,11 +211,12 @@ def main():
               "the Start button")
         # The default preset masks nothing; the 360 camera preset removes people, so the
         # row needs the masking checkpoint and its text detector.
-        ctl("click", "--at", "300,362")
+        ctl("click", "##dspreset")
         entry = [i for i in guictl.call("/ui/tree", {"named": "0", "q": "360-camera"})["items"]]
         check(bool(entry), "the 360 camera preset is offered for the row")
         x0, y0, x1, y1 = entry[0]["rect"]
         ctl("click", "--at", "%d,%d" % ((x0 + x1) / 2, (y0 + y1) / 2))
+        reveal("batch_start")
         ctl("click", "batch_start")
         s = state()
         check(s["license_prompt"] == "sam2" and not s["batch_fetching"] and
@@ -227,6 +229,7 @@ def main():
         check(s["license_prompt"] == "" and not s["batch_fetching"] and s["license_notice"] and
               not accepted("sam2") and not downloaded() and s["model_download"] == "idle",
               "declining stops the batch: nothing recorded, nothing downloaded, and it says so")
+        reveal("batch_start")
         ctl("click", "batch_start")
         ctl("click", "license_accept_tick")
         ctl("click", "license_accept")
@@ -263,6 +266,7 @@ def main():
         until(lambda: state()["app_ready"], "the third window")
         ctl("click", "home_batch")
         until(lambda: state()["screen"] == "batch", "the Batch screen")
+        reveal("batch_start")
         ctl("click", "batch_start")
         s = state()
         check(s["license_prompt"] == "roma" and not s["batch_fetching"] and not roma(),
@@ -274,6 +278,7 @@ def main():
         check(s["license_prompt"] == "" and not s["batch_fetching"] and s["license_notice"] and
               not accepted("roma") and not roma(),
               "RoMa: declining stops the batch, records nothing, downloads nothing")
+        reveal("batch_start")
         ctl("click", "batch_start")
         ctl("click", "license_accept_tick")
         ctl("click", "license_accept")

@@ -1,20 +1,31 @@
 #pragma once
 
+#include "app/gui/HardwareSplatGpuSort.h"
 #include <array>
 #include <atomic>
 #include <thread>
 #include <cstdint>
 #include <string>
+#include <stdexcept>
 #include <vector>
 
+namespace spirula { struct SplatCloud; }
+
 namespace gui {
+
+class SplatMemoryError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
 
 // Shares projection and fragment shaders with the standalone WebGL viewer.
 class HardwareSplatRenderer {
 public:
     ~HardwareSplatRenderer();
     static bool available();
-    void load(const std::string& ply, const float center[3], float unit);
+    static uint64_t free_device_bytes();
+    void load(const std::string& ply, const float center[3], float unit,
+              const spirula::SplatCloud* sample = nullptr);
     // The viewer buffers it draws, as the compute view shows them
     // (viewer_buffer_keys); false for a key it has no equivalent of.
     enum class Buffer { Rgb, RgbRaw, Depth, Alpha, DepthNormal, RenderNormal, Sh };
@@ -24,12 +35,16 @@ public:
                     float fx, float fy, int primitive, int degree,
                     const float gamut[9], int transfer, bool linear,
                     Buffer buffer = Buffer::Rgb);
+    // White behind the splats rather than black (the light theme).
+    void set_light(bool on) { _light = on; }
     void destroy();
     void finish_sort() { if (_sort_thread.joinable()) _sort_thread.join(); }
     bool loaded() const { return _count != 0; }
     // Stochastic (SS_VIEWER_STOCHASTIC): a still view still averaging frames in.
     bool refining() const;
     double sort_seconds() const { return _sort_seconds.load(); }
+    // Sorting in GL compute (HardwareSplatGpuSort) rather than on CPU workers.
+    bool gpu_sort() const { return _gpu_sort.allocated(); }
     size_t attribute_bytes() const { return _bytes; }
 private:
     struct Texture {
@@ -41,11 +56,13 @@ private:
                 unsigned format, unsigned type, const void* data);
     bool sort(const float view[16], int camera);
     void sort_work(const float view[16], int camera);
+    HardwareSplatGpuSort _gpu_sort;
     std::thread _sort_thread;
     std::atomic<bool> _sort_ready{false};
     std::atomic<double> _sort_seconds{0};
     std::array<float, 16> _sorting_view{};
     int _sorting_camera = -1;
+    bool _light = false;
     // output: 0 colour, 1 ray depth, 2 normal, composited the same way
     unsigned program(int camera, int primitive, int output);
     // The front-to-back order is drawn in this many runs, a stencil pass marking

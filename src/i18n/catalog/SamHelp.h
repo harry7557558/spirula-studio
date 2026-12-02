@@ -241,6 +241,32 @@ SS_MSG(trk_neg_text,
     RU("понятия, которые СОХРАНЯЮТСЯ, даже если под --text они подходят"),
     TR("--text uysa bile KORUNACAK kavramlar"));
 
+SS_MSG(trk_feature_text,
+    EN("phrases kept out of SfM but still trained, such as \"sky; cloud\"; marked gray "
+       "(128) in the same mask"),
+    JA("SfM からは除き、学習には残す語句（\"sky; cloud\" など）。同じマスクに灰色（128）"
+       "で記録します"),
+    ZH_HANS("从 SfM 中排除但仍参与训练的短语，如 \"sky; cloud\"；在同一掩码中记为灰色（128）"),
+    ZH_HANT("從 SfM 中排除但仍參與訓練的短語，如 \"sky; cloud\"；在同一遮罩中記為灰色（128）"),
+    KO("SfM 에서는 빼고 학습에는 남길 구절(예: \"sky; cloud\"). 같은 마스크에 회색(128)으로 "
+       "표시합니다"),
+    DE("Begriffe, die aus SfM herausgehalten, aber trainiert werden, etwa \"sky; cloud\"; "
+       "grau (128) in derselben Maske"),
+    FR("expressions exclues de la SfM mais pas de l'entraînement, comme \"sky; cloud\" ; "
+       "en gris (128) dans le même masque"),
+    ES("frases excluidas de la SfM pero no del entrenamiento, como \"sky; cloud\"; en "
+       "gris (128) en la misma máscara"),
+    PT("frases excluídas da SfM mas não do treino, como \"sky; cloud\"; a cinzento (128) "
+       "na mesma máscara"),
+    IT("frasi escluse dalla SfM ma non dall'addestramento, come \"sky; cloud\"; in grigio "
+       "(128) nella stessa maschera"),
+    NL("zinsdelen die buiten SfM blijven maar wel getraind worden, zoals \"sky; cloud\"; "
+       "grijs (128) in hetzelfde masker"),
+    RU("фразы, исключаемые из SfM, но не из обучения, например \"sky; cloud\"; серым (128) "
+       "в той же маске"),
+    TR("SfM dışında tutulan ama eğitimde kalan ifadeler, örneğin \"sky; cloud\"; aynı "
+       "maskede gri (128)"));
+
 SS_MSG(trk_point,
     EN("click on an object to track; repeatable"),
     JA("追跡する対象をクリックします。複数回指定できます"),
@@ -524,6 +550,29 @@ SS_MSG(trk_overlay,
     NL("in plaats daarvan een kleurenoverlay schrijven"),
     RU("вместо этого записать цветное наложение"),
     TR("bunun yerine renkli bir bindirme yaz"));
+
+SS_MSG(trk_worker_devices,
+    EN("mask in isolated workers, one per comma-separated device UUID. Default: in process"),
+    JA("カンマ区切りのデバイス UUID ごとに分離ワーカーでマスクします。既定: このプロセス内"),
+    ZH_HANS("在隔离工作进程中生成掩码，每个逗号分隔的设备 UUID 一个。默认：在本进程内"),
+    ZH_HANT("在隔離工作行程中產生遮罩，每個逗號分隔的裝置 UUID 一個。預設：在本行程內"),
+    KO("쉼표로 구분한 장치 UUID마다 격리 작업자에서 마스크를 만듭니다. 기본값: 이 프로세스 안"),
+    DE("in isolierten Workern maskieren, je einer pro kommagetrennter Geräte-UUID. "
+       "Standard: im Prozess"),
+    FR("masquer dans des processus isolés, un par UUID de périphérique, séparés par des "
+       "virgules. Défaut : dans le processus"),
+    ES("enmascarar en procesos aislados, uno por UUID de dispositivo, separados por comas. "
+       "Predeterminado: en el proceso"),
+    PT("mascarar em processos isolados, um por UUID de dispositivo, separados por "
+       "vírgulas. Padrão: no processo"),
+    IT("mascherare in processi isolati, uno per UUID dispositivo, separati da virgole. "
+       "Predefinito: nel processo"),
+    NL("maskeren in geïsoleerde workers, één per door komma's gescheiden apparaat-UUID. "
+       "Standaard: in het proces"),
+    RU("строить маски в изолированных процессах, по одному на UUID устройства через "
+       "запятую. По умолчанию: в этом процессе"),
+    TR("virgülle ayrılmış her aygıt UUID'si için yalıtılmış işçide maskele. Varsayılan: "
+       "süreç içinde"));
 
 // ---- video, extract, and the common tail ----
 
@@ -985,6 +1034,66 @@ SS_MSG(xh_adaptive,
     NL("Beeldafstand op basis van zichtverandering: meer bij snelle/nabije beweging, minder bij draaien op de plek. --skip stelt het gemiddelde in."),
     RU("Интервал по смене вида: чаще при быстром/близком движении, реже при вращении на месте. --skip задаёт средний интервал."),
     TR("Kare aralığı görünüm değişimine göre: hızlı/yakın harekette sık, yerinde dönüşte seyrek. --skip ortalama aralığı belirler."));
+
+SS_MSG(xh_slam,
+    EN("Follow the camera through the whole video first, keep frames by how far the view moved, and write the camera track for reconstruction. Replaces --skip and --adaptive."),
+    JA("先に動画全体でカメラを追跡し、視点の移動量でフレームを残し、復元用のカメラ軌跡を書き出します。--skip と --adaptive の代わりです。"),
+    ZH_HANS("先在整段视频中跟踪相机，按视角移动量保留帧，并写出供重建使用的相机轨迹。取代 --skip 和 --adaptive。"),
+    ZH_HANT("先在整段影片中追蹤相機，按視角移動量保留影格，並寫出供重建使用的相機軌跡。取代 --skip 和 --adaptive。"),
+    KO("먼저 영상 전체에서 카메라를 추적하고, 시점이 움직인 만큼 프레임을 남기며, 복원용 카메라 궤적을 기록합니다. --skip과 --adaptive를 대신합니다."),
+    DE("Verfolgt zuerst die Kamera durch das ganze Video, behält Bilder nach Blickänderung und schreibt die Kamerabahn für die Rekonstruktion. Ersetzt --skip und --adaptive."),
+    FR("Suit d’abord la caméra sur toute la vidéo, garde les images selon le déplacement de la vue et écrit la trajectoire pour la reconstruction. Remplace --skip et --adaptive."),
+    ES("Sigue la cámara por todo el vídeo, conserva fotogramas según el cambio de vista y guarda la trayectoria para reconstruir. Sustituye a --skip y --adaptive."),
+    PT("Primeiro segue a câmera por todo o vídeo, mantém quadros conforme a vista mudou e grava a trajetória para a reconstrução. Substitui --skip e --adaptive."),
+    IT("Segue la camera per tutto il video, tiene i fotogrammi in base al cambio di vista e salva la traiettoria per la ricostruzione. Sostituisce --skip e --adaptive."),
+    NL("Volgt eerst de camera door de hele video, bewaart beelden naar zichtverandering en schrijft het camerapad voor de reconstructie. Vervangt --skip en --adaptive."),
+    RU("Сначала отслеживает камеру по всему видео, оставляет кадры по смещению вида и записывает траекторию для реконструкции. Заменяет --skip и --adaptive."),
+    TR("Kamerayı tüm video boyunca izler, kareleri görünüm değişimine göre tutar ve yeniden yapılandırma için kamera izini yazar. --skip ve --adaptive yerine geçer."));
+
+SS_MSG(xh_slam_overlap,
+    EN("with --slam, how much of its view each kept frame shares with the next, 0 to 1 (default 0.8); higher keeps more frames"),
+    JA("--slam 使用時、残した各フレームが次のフレームと共有する視野の割合（0〜1、既定 0.8）。大きいほど多く残します"),
+    ZH_HANS("使用 --slam 时，每个保留帧与下一帧共享的视野比例，0 到 1（默认 0.8）；越大保留的帧越多"),
+    ZH_HANT("使用 --slam 時，每個保留影格與下一影格共享的視野比例，0 到 1（預設 0.8）；越大保留的影格越多"),
+    KO("--slam 사용 시 남긴 각 프레임이 다음 프레임과 공유하는 시야 비율, 0~1(기본 0.8). 클수록 더 많이 남깁니다"),
+    DE("mit --slam: Anteil der Ansicht, den jedes behaltene Bild mit dem nächsten teilt, 0 bis 1 (Vorgabe 0.8); höher behält mehr Bilder"),
+    FR("avec --slam, part de la vue que chaque image gardée partage avec la suivante, de 0 à 1 (0.8 par défaut) ; plus haut garde plus d’images"),
+    ES("con --slam, parte de la vista que cada fotograma conservado comparte con el siguiente, de 0 a 1 (0.8 por defecto); más alto conserva más"),
+    PT("com --slam, parte da vista que cada quadro mantido compartilha com o seguinte, de 0 a 1 (padrão 0.8); maior mantém mais quadros"),
+    IT("con --slam, quota di vista che ogni fotogramma tenuto condivide con il successivo, da 0 a 1 (predefinito 0.8); più alto ne tiene di più"),
+    NL("met --slam: het deel van het beeld dat elk bewaard beeld met het volgende deelt, 0 tot 1 (standaard 0.8); hoger bewaart meer beelden"),
+    RU("с --slam: доля вида, общая у каждого оставленного кадра со следующим, от 0 до 1 (по умолчанию 0.8); больше значение — больше кадров"),
+    TR("--slam ile, tutulan her karenin bir sonrakiyle paylaştığı görünüm oranı, 0 ile 1 arası (varsayılan 0.8); yükseldikçe daha çok kare tutulur"));
+
+SS_MSG(xh_lenses,
+    EN("with --slam, the fisheye lenses packed side by side or stacked in each frame (an .lrv, a .prx, an unstitched QooCam .mp4), followed as separate lenses"),
+    JA("--slam 使用時、各フレームに横並びまたは縦積みで収められた魚眼レンズの数（.lrv、.prx、未スティッチの QooCam .mp4）。別々のレンズとして追跡します"),
+    ZH_HANS("使用 --slam 时，每帧中并排或上下排列的鱼眼镜头数（.lrv、.prx、未拼接的 QooCam .mp4），作为独立镜头跟踪"),
+    ZH_HANT("使用 --slam 時，每個影格中並排或上下排列的魚眼鏡頭數（.lrv、.prx、未拼接的 QooCam .mp4），作為獨立鏡頭追蹤"),
+    KO("--slam 사용 시 각 프레임에 나란히 또는 위아래로 담긴 어안 렌즈 수(.lrv, .prx, 스티칭되지 않은 QooCam .mp4). 별개의 렌즈로 추적합니다"),
+    DE("mit --slam: Fischaugenlinsen, die in jedem Bild neben- oder übereinander liegen (.lrv, .prx, ungestitchtes QooCam-.mp4), als getrennte Linsen verfolgt"),
+    FR("avec --slam, objectifs fisheye côte à côte ou superposés dans chaque image (.lrv, .prx, .mp4 QooCam non assemblé), suivis comme des objectifs séparés"),
+    ES("con --slam, lentes ojo de pez juntas o apiladas en cada fotograma (.lrv, .prx, .mp4 de QooCam sin unir), seguidas como lentes separadas"),
+    PT("com --slam, lentes olho de peixe lado a lado ou empilhadas em cada quadro (.lrv, .prx, .mp4 QooCam não costurado), seguidas como lentes separadas"),
+    IT("con --slam, obiettivi fisheye affiancati o impilati in ogni fotogramma (.lrv, .prx, .mp4 QooCam non unito), seguiti come obiettivi separati"),
+    NL("met --slam: fisheye-lenzen die naast of boven elkaar in elk beeld staan (.lrv, .prx, niet-gestitchte QooCam-.mp4), gevolgd als aparte lenzen"),
+    RU("с --slam: число объективов «рыбий глаз», уложенных рядом или друг над другом в каждом кадре (.lrv, .prx, несшитый .mp4 QooCam); отслеживаются как отдельные объективы"),
+    TR("--slam ile, her karede yan yana veya üst üste duran balık gözü mercek sayısı (.lrv, .prx, birleştirilmemiş QooCam .mp4); ayrı mercekler olarak izlenir"));
+
+SS_MSG(xh_track_file,
+    EN("with --slam, where the camera track is written (default: tracks/<output folder>.track beside the output folder)"),
+    JA("--slam 使用時のカメラ軌跡の書き出し先（既定: 出力フォルダーの隣の tracks/<出力フォルダー名>.track）"),
+    ZH_HANS("使用 --slam 时相机轨迹的写入位置（默认：输出文件夹旁的 tracks/<输出文件夹名>.track）"),
+    ZH_HANT("使用 --slam 時相機軌跡的寫入位置（預設：輸出資料夾旁的 tracks/<輸出資料夾名>.track）"),
+    KO("--slam 사용 시 카메라 궤적을 쓸 위치(기본: 출력 폴더 옆의 tracks/<출력 폴더 이름>.track)"),
+    DE("mit --slam: wohin die Kamerabahn geschrieben wird (Vorgabe: tracks/<Ausgabeordner>.track neben dem Ausgabeordner)"),
+    FR("avec --slam, où écrire la trajectoire de caméra (par défaut : tracks/<dossier de sortie>.track à côté du dossier de sortie)"),
+    ES("con --slam, dónde se escribe la trayectoria de cámara (por defecto: tracks/<carpeta de salida>.track junto a la carpeta de salida)"),
+    PT("com --slam, onde gravar a trajetória da câmera (padrão: tracks/<pasta de saída>.track ao lado da pasta de saída)"),
+    IT("con --slam, dove scrivere la traiettoria della camera (predefinito: tracks/<cartella di output>.track accanto alla cartella di output)"),
+    NL("met --slam: waar het camerapad wordt geschreven (standaard: tracks/<uitvoermap>.track naast de uitvoermap)"),
+    RU("с --slam: куда записать траекторию камеры (по умолчанию: tracks/<папка вывода>.track рядом с папкой вывода)"),
+    TR("--slam ile kamera izinin yazılacağı yer (varsayılan: çıktı klasörünün yanında tracks/<çıktı klasörü>.track)"));
 
 SS_MSG(xh_adaptive_range,
     EN("how far the adaptive rate may stray from the average, either way "

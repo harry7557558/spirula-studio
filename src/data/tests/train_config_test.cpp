@@ -29,6 +29,7 @@ static void saved_config() {
         "deblur_training_images": false,
         "optimizer_offload": "",
         "train_frame": "points",
+        "use_revised_densification": false,
         "cache_images": "cpu",
         "num_iterations": 1234
     })"), cfg);
@@ -39,7 +40,8 @@ static void saved_config() {
         const std::string name = key;
         check(name != "use_bvh" && name != "use_camera_optimizer" &&
               name != "deblur_training_images" && name != "optimizer_offload" &&
-              name != "train_frame", "retired fields are absent from saved configs");
+              name != "train_frame" && name != "use_revised_densification",
+              "retired fields are absent from saved configs");
     }
 
     train_config_from_json(json_parse(R"({"cache_images": "gpu"})"), cfg);
@@ -185,12 +187,114 @@ static void background_options() {
           "preserve_background: a skybox without a transparency draw stays off");
     cfg.mask_mode = "segment_and_ignore";
     check(train_mask_preserves_background(cfg),
-          "preserve_background: segment_and_ignore defaults on");
+          "preserve_background: segment_and_ignore defaults on for a skybox");
+    for (const char* fixed : {"black", "color"}) {
+        cfg.background_mode = fixed;
+        check(!train_mask_preserves_background(cfg),
+              "preserve_background: segment_and_ignore defaults off on a fixed background");
+    }
+    cfg.preserve_background = true;
+    check(train_mask_preserves_background(cfg),
+          "preserve_background: explicit true trains a fixed background's segments");
+    cfg.background_mode = "skybox";
     cfg.preserve_background = false;
     check(!train_mask_preserves_background(cfg), "preserve_background: explicit false wins");
     cfg.mask_mode = "segment";
     cfg.preserve_background = true;
     check(train_mask_preserves_background(cfg), "preserve_background: explicit true wins");
+}
+
+static void step_config_loss_map_gating() {
+    TrainConfig cfg;
+    spirula::RunState st;
+    // Default stop is max(14000, 30000 - 2500) = 27500.
+    const EngineStepConfig early = spirula::build_step_config(cfg, st, 0);
+    const EngineStepConfig last = spirula::build_step_config(cfg, st, 27499);
+    const EngineStepConfig post = spirula::build_step_config(cfg, st, 27500);
+    check(early.loss.loss_map_mode != 0 && early.loss.compute_loss_map,
+          "loss map active at step 0");
+    check(last.loss.compute_loss_map, "loss map active on final densify step");
+    check(post.loss.loss_map_mode != 0 && !post.loss.compute_loss_map,
+          "loss map disabled post-densify while preserving configured mode");
+
+    cfg.densify_learned_score = true;
+    check(spirula::build_step_config(cfg, st, 27499).loss.learned_score,
+          "learned score active before densify stop");
+    check(!spirula::build_step_config(cfg, st, 27500).loss.learned_score,
+          "learned score disabled after densify stop");
+    cfg.densify_learned_score = false;
+
+    cfg.densify_score_blend_world_grad = 0.5f;
+    check(spirula::build_step_config(cfg, st, 27499).optim.write_densify_world_grad_score,
+          "world-grad score active before densify stop");
+    check(!spirula::build_step_config(cfg, st, 27500).optim.write_densify_world_grad_score,
+          "world-grad score disabled after densify stop");
+
+    cfg.refine_every = 0;
+    check(!spirula::build_step_config(cfg, st, 0).loss.compute_loss_map &&
+              !spirula::build_step_config(cfg, st, 0).optim.write_densify_world_grad_score,
+          "disabled refinement skips loss map and world-grad score");
+}
+
+static void validation_and_early_stop_options() {
+    TrainConfig cfg;
+    check(cfg.validation_fraction == 0.0f && cfg.validation_every == 500 &&
+              cfg.early_stop_patience == 5 && cfg.early_stop_metric == "psnr" &&
+              cfg.early_stop_min_delta == 0.01f && cfg.early_stop_min_delta_ssim == 0.0003f &&
+              cfg.early_stop_restore_best,
+          "validation and early stopping defaults match expected values");
+
+    train_config_from_json(json_parse(R"({
+        "validation_fraction": 0.125,
+        "validation_every": 250,
+        "early_stop_patience": 3,
+        "early_stop_metric": "either",
+        "early_stop_min_delta": 0.05,
+        "early_stop_min_delta_ssim": 0.001,
+        "early_stop_restore_best": false
+    })"), cfg);
+    check(spirula::train_config_error(cfg).empty(), "valid validation config accepted");
+    check(cfg.validation_every == 250 && cfg.early_stop_patience == 3 &&
+              cfg.early_stop_metric == "either" && cfg.early_stop_min_delta_ssim == 0.001f &&
+              !cfg.early_stop_restore_best,
+          "validation settings survive JSON load");
+
+    cfg.validation_every = 0;
+    cfg.early_stop_patience = 0;
+    cfg.early_stop_min_delta = 0.0f;
+    check(spirula::train_config_error(cfg).empty(), "zero disable thresholds accepted");
+
+    cfg.validation_fraction = -0.1f;
+    check(spirula::train_config_error(cfg).find("--validation-fraction") != std::string::npos,
+          "negative validation_fraction rejected");
+    cfg.validation_fraction = 1.0f;
+    check(spirula::train_config_error(cfg).find("--validation-fraction") != std::string::npos,
+          "validation_fraction >= 1 rejected");
+    cfg.validation_fraction = 0.1f;
+
+    cfg.validation_every = -1;
+    check(spirula::train_config_error(cfg).find("--validation-every") != std::string::npos,
+          "negative validation_every rejected");
+    cfg.validation_every = 500;
+
+    cfg.early_stop_patience = -1;
+    check(spirula::train_config_error(cfg).find("--early-stop-patience") != std::string::npos,
+          "negative early_stop_patience rejected");
+    cfg.early_stop_patience = 5;
+
+    cfg.early_stop_min_delta = -0.01f;
+    check(spirula::train_config_error(cfg).find("--early-stop-min-delta") != std::string::npos,
+          "negative early_stop_min_delta rejected");
+    cfg.early_stop_min_delta = 0.01f;
+
+    cfg.early_stop_min_delta_ssim = -0.001f;
+    check(spirula::train_config_error(cfg).find("--early-stop-min-delta-ssim") != std::string::npos,
+          "negative early_stop_min_delta_ssim rejected");
+    cfg.early_stop_min_delta_ssim = 0.0003f;
+
+    cfg.early_stop_metric = "lpips";
+    check(spirula::train_config_error(cfg).find("--early-stop-metric") != std::string::npos,
+          "unknown early_stop_metric rejected");
 }
 
 int main() {
@@ -200,6 +304,8 @@ int main() {
     test_suppress_initial_scales();
     background_export_height();
     mask_mode_resolution();
+    step_config_loss_map_gating();
+    validation_and_early_stop_options();
     if (failures) return 1;
     std::puts("train_config_test: OK");
     return 0;

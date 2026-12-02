@@ -275,7 +275,7 @@ void bind_file_views(ViewportPanel& panel, const std::string& asked,
 
 void ViewportPanel::set_views(std::shared_ptr<ViewBookmarkSet> set,
                               const Sim3& model_to_store) {
-    if (set && set != _views) _show_cams = true;
+    if (set && set != _views && !_show_cams) _show_cams = _dirty = true;
     _views = std::move(set);
     _views_m2s = model_to_store;
 }
@@ -365,19 +365,13 @@ void ViewportPanel::handle_view_keys() {
     }
 }
 
-float ViewportPanel::views_width() const {
-    const ImGuiStyle& st = ImGui::GetStyle();
-    return ImGui::CalcTextSize(msg::viewport_views.get()).x +
-           kNumViews * (ImGui::GetFrameHeight() + st.ItemSpacing.x);
-}
-
 void ViewportPanel::draw_view_buttons() {
     ImGui::PushID("##views");
     ImGui::AlignTextToFramePadding();
     if (_views->error.empty()) {
         ui::Text(msg::viewport_views);
     } else {
-        ui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), msg::viewport_views);
+        ui::TextColored(kErr, msg::viewport_views);
         ui::help_on_hover(msg::view_save_failed, {_views->error});
     }
     int rename = -1;

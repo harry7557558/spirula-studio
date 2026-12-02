@@ -72,7 +72,6 @@ const ActRow kActs[] = {
     {Act::Delete,    "Del",    ImGuiKey_Delete,false, false, false},
     {Act::Redo,      "Ctrl+Shift+Z", ImGuiKey_Z, true, true, false},
 };
-constexpr int kNumActs = (int)(sizeof kActs / sizeof kActs[0]);
 
 const ActRow& act_row(Act a) {
     for (const ActRow& r : kActs)
@@ -399,10 +398,14 @@ void EditSession::draw_panel() {
             constexpr int kPerRow = 3;
             const float w = (full - st.ItemSpacing.x * (kPerRow - 1)) / kPerRow;
             int col = 0;
+            static const Icon kToolIcons[kNumSelectTools] = {
+                Icon::Pointer, Icon::Region, Icon::Ellipse, Icon::Lasso,
+                Icon::Polygon, Icon::Brush,  Icon::Partition};
             for (int i = 0; i < kNumSelectTools; i++) {
                 if (col) ImGui::SameLine();
                 const ToolRow& row = tool_table()[i];
-                if (key_button(tool_label(row.id), w, row.key, _tool.id() == row.id)) {
+                if (ui::ToolTile(tool_label(row.id), kToolIcons[i], w, row.key,
+                                 _tool.id() == row.id)) {
                     _tool.set_id(row.id);
                     _pick = Pick::None;
                 }
@@ -618,8 +621,7 @@ void EditSession::draw_panel() {
         ui::TextDisabledWrapped(msg::sparse_edit_help);
     if (d.dirty()) ui::TextDisabled(msg::save_unsaved);
     if (!_status.empty())
-        ui::TextColoredWrappedRaw(_status_err ? ImVec4(1, 0.5f, 0.5f, 1)
-                                              : ImVec4(0.6f, 0.9f, 0.6f, 1),
+        ui::TextColoredWrappedRaw(_status_err ? kErr : kOk,
                                   _status);
     // The edit stays open behind a render, so what it did is what is filmed.
     if (_to_render) {
@@ -893,8 +895,8 @@ void EditSession::draw_transform_tab(float full) {
     const bool marker_dataset = !_marker_dataset.directory.empty();
     if (!marker_dataset) ui::TextDisabledWrapped(mmsg::marker_dataset_missing);
     if (!_marker_status.empty())
-        ui::TextColoredWrappedRaw(_marker_status_err ? ImVec4(1, 0.5f, 0.5f, 1)
-                                                   : st.Colors[ImGuiCol_Text], _marker_status);
+        ui::TextColoredWrappedRaw(_marker_status_err ? kErr : st.Colors[ImGuiCol_Text],
+                                  _marker_status);
     if (_marker_busy.load())
         ui::Text(mmsg::marker_progress, {(long long)_marker_done.load(), (long long)_marker_total.load()});
     ImGui::BeginDisabled(!marker_dataset);
@@ -992,6 +994,13 @@ void EditSession::draw_transform_tab(float full) {
         const float fw = (std::max(full - lw - st.ItemInnerSpacing.x, full * 0.5f) -
                           st.ItemInnerSpacing.x * 2) / 3.0f;
         auto row = [&](const Msg& name, int first, int n, const char* fmt) {
+            // The name in a column of its own, then the fields.
+            const float x0 = ImGui::GetCursorPosX();
+            ImGui::AlignTextToFramePadding();
+            ImGui::PushStyleColor(ImGuiCol_Text, kTextSecondary);
+            ui::Text(name);
+            ImGui::PopStyleColor();
+            ImGui::SameLine(x0 + lw + st.ItemInnerSpacing.x);
             for (int k = 0; k < n; k++) {
                 if (k) ImGui::SameLine(0.0f, st.ItemInnerSpacing.x);
                 ImGui::PushID(first + k);
@@ -1001,8 +1010,6 @@ void EditSession::draw_transform_tab(float full) {
                 commit |= ImGui::IsItemDeactivatedAfterEdit();
                 ImGui::PopID();
             }
-            ImGui::SameLine(0.0f, st.ItemInnerSpacing.x);
-            ui::Text(name);
         };
         row(xmsg::field_position, 0, 3, "%.4g");
         row(xmsg::field_rotation, 3, 3, "%.2f");

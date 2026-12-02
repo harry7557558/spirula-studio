@@ -41,9 +41,9 @@ inline uint8_t paeth(int a, int b, int c) {
 }  // namespace detail
 
 // `data` is w*h*channels interleaved samples, uint8 or host-order uint16 as
-// `bits` says. Empty on failure.
+// `bits` says; `level` is deflate's effort, 1 to 9. Empty on failure.
 inline std::vector<uint8_t> encode(const void* data, int width, int height, int channels,
-                                   int bits) {
+                                   int bits, int level = MZ_DEFAULT_LEVEL) {
     if (!data || width <= 0 || height <= 0 || channels < 1 || channels > 4 ||
         (bits != 8 && bits != 16))
         return {};
@@ -75,8 +75,7 @@ inline std::vector<uint8_t> encode(const void* data, int width, int height, int 
 
     mz_ulong bound = mz_compressBound((mz_ulong)raw.size());
     std::vector<uint8_t> z((size_t)bound);
-    if (mz_compress2(z.data(), &bound, raw.data(), (mz_ulong)raw.size(),
-                     MZ_DEFAULT_LEVEL) != MZ_OK)
+    if (mz_compress2(z.data(), &bound, raw.data(), (mz_ulong)raw.size(), level) != MZ_OK)
         return {};
     z.resize((size_t)bound);
 

@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <functional>
 #include <limits>
@@ -33,6 +34,7 @@
 #include <numeric>
 #include <random>
 #include <stdexcept>
+#include <thread>
 #include <set>
 #include <unordered_map>
 
@@ -49,6 +51,11 @@ namespace {
 // a 120 MP one's faces go one at a time.
 constexpr int64_t kWarpPassPixelBudget = (int64_t)1 << 24;
 
+// A file keeps a fitted copy once it has this many times its camera's pixels.
+// Measured: there the copy loads about twice as fast as the original decodes
+// and filters, and writing it costs one more load; below, it costs more disk.
+constexpr int64_t kFittedMinPixelRatio = 2;
+
 // Why a decode failed, for a message a user reads. stbi_failure_reason() is
 // a global every decode thread writes, so a missing file -- the common case,
 // a dataset moved mid-run -- is diagnosed from the filesystem instead.
@@ -57,15 +64,6 @@ std::string decode_failure(const std::string& path) {
     return format(std::filesystem::exists(path, ec) ? dmsg::file_unreadable
                                                     : dmsg::file_gone,
                   {path});
-}
-
-// File suffix (lowercased extension). Returns "" if none.
-std::string lower_suffix(const std::string& path) {
-    auto dot = path.find_last_of('.');
-    if (dot == std::string::npos) return {};
-    std::string s = path.substr(dot);
-    for (auto& c : s) c = (char)std::tolower((unsigned char)c);
-    return s;
 }
 
 // Bounded MPMC queue used by the disk-mode prefetch pipeline. One mutex
@@ -900,6 +898,7 @@ public:
     const TrainStep&    next_train_step();
     const DecodedBatch& next_train_batch();
     void                fetch_one(int32_t index, DecodedBatch& out);
+    void                prefetch_one(int32_t index);
 
     std::string data_error() const;
     void        resolve_data_error(bool retry);
@@ -981,6 +980,11 @@ private:
     // Per-image detected RGB / depth / normal dtypes. Cached at construction
     // so the disk path doesn't re-probe headers on every fetch.
     std::vector<PixelDType>   _rgb_dtype;
+    // Images whose file is enough larger than their camera to keep a fitted
+    // copy (DataManagerConfig::cache_fitted_images); `_fitted_closed` once a
+    // copy could not be written, so the run stops encoding them.
+    std::vector<uint8_t>      _fitted;
+    mutable std::atomic<bool> _fitted_closed{false};
     std::vector<PixelDType>   _depth_dtype;
     std::vector<PixelDType>   _normal_dtype;
 
@@ -1044,6 +1048,14 @@ private:
 
     bool _disk_started = false;
 
+    // prefetch_one: the image decoded ahead on a thread of its own, which the
+    // next fetch_one of that index takes instead of decoding it again.
+    std::thread        _ahead;
+    int32_t            _ahead_index = -1;
+    DecodedBatch       _ahead_batch;
+    std::exception_ptr _ahead_error;
+    void               fetch_now(int32_t index, DecodedBatch& out);
+
     std::unique_ptr<BoundedQueue<DecodeJob>> _q_rgb;
     std::unique_ptr<BoundedQueue<DecodeJob>> _q_mask;
     std::unique_ptr<BoundedQueue<DecodeJob>> _q_depth;
@@ -1089,6 +1101,9 @@ private:
     // run has one.
     void decode_rgb_of(int64_t i, int dst_h, int dst_w, PixelDType dt, uint8_t* dst,
                        int decode_threads) const;
+    // Keeps `px`, image-sized RGB as decode_rgb_of filled it, as the PNG `fit`.
+    void store_fitted(const std::string& fit, const uint8_t* px, int h, int w,
+                      PixelDType dt) const;
 
     // ---- Setup helpers ---------------------------------------------------
     void probe_dtypes();
@@ -1308,6 +1323,7 @@ DataManagerImpl::DataManagerImpl(
         build_train_schedule_locked();
     }
 
+    if (_cfg.fetch_only) return;
     if (_cfg.cache_mode == CacheMode::CPU) {
         preload_cpu_cache();
     } else {
@@ -1316,6 +1332,7 @@ DataManagerImpl::DataManagerImpl(
 }
 
 DataManagerImpl::~DataManagerImpl() {
+    if (_ahead.joinable()) _ahead.join();
     if (_disk_started) stop_disk_pipeline();
 }
 
@@ -1326,6 +1343,17 @@ void DataManagerImpl::probe_dtypes() {
     _rgb_dtype.assign((size_t)N, PixelDType::UINT8);
     for (int64_t i = 0; i < N; ++i) {
         _rgb_dtype[i] = probe_pixel_dtype(_image_filenames[i], PixelDType::UINT8);
+    }
+    _fitted.assign((size_t)N, 0);
+    for (int64_t i = 0; _cfg.cache_fitted_images && i < N; ++i) {
+        const std::string& src = _image_filenames[i];
+        int w = 0, h = 0;
+        if (_rgb_dtype[i] == PixelDType::FLOAT32 || !probe_image_shape(src, w, h) ||
+            dscache::format_of(src) == dscache::Format::None)
+            continue;
+        spirula::oriented_size(turns_of(i), w, h);
+        _fitted[i] = w >= _widths[i] && h >= _heights[i] &&
+                     (int64_t)w * h >= kFittedMinPixelRatio * (int64_t)_widths[i] * _heights[i];
     }
     if (has_depths()) {
         _depth_dtype.assign((size_t)N, PixelDType::UINT16);
@@ -1448,20 +1476,64 @@ void DataManagerImpl::decode_rgb_of(int64_t i, int dst_h, int dst_w, PixelDType 
     }
     if (!cached.empty()) {
         std::error_code ec;
-        if (dscache::usable(cached, src, d)) {
+        bool fits = dscache::usable(cached, src, d);
+        bool absent = false;
+        if (!fits) {
+            absent = !std::filesystem::exists(cached, ec);
+            // Absent at the first look, here now: another load stored it, whole.
+            if (!absent) fits = dscache::usable(cached, src, d);
+        }
+        if (fits) {
             try {
                 decode_rgb_into(cached, dst_h, dst_w, dt, dst, turns_of(i), decode_threads,
                                 composite_of(i));
                 return;
             } catch (const std::exception&) {}   // a damaged cache: the original
-        } else if (!std::filesystem::exists(cached, ec) &&
+        } else if (absent &&
                    decode_rgb_via_new_cache(src, cached, d, _cfg.downscale_rounding_mode,
                                             dst_h, dst_w, dt, dst, turns_of(i),
                                             composite_of(i))) {
             return;
         }
     }
+    // The copy holds what the direct load below computes: turned, composited,
+    // at the camera's size. So a load is the same bytes with or without it.
+    const bool fitted = cached.empty() && _fitted[(size_t)i] && dst_w == _widths[i] &&
+                        dst_h == _heights[i];
+    const std::string fit = !fitted ? std::string()
+        : dscache::path_for_fitted(src, dst_w, dst_h, _cfg.image_dir, turns_of(i), composite_of(i));
+    if (!fit.empty() && dscache::usable_size(fit, dst_w, dst_h)) {
+        try {
+            decode_stbi_rgb_into(fit, nullptr, dst_h, dst_w, dt, dst, 0, nullptr);
+            return;
+        } catch (const std::exception&) {}   // a damaged copy: rebuilt below
+    }
     decode_rgb_into(src, dst_h, dst_w, dt, dst, turns_of(i), decode_threads, composite_of(i));
+    if (!fit.empty()) store_fitted(fit, dst, dst_h, dst_w, dt);
+}
+
+void DataManagerImpl::store_fitted(const std::string& fit, const uint8_t* px, int h, int w,
+                                   PixelDType dt) const {
+    if (_fitted_closed.load()) return;
+    const size_t raw = (size_t)w * h * 3 * pixel_dtype_size(dt);
+    bool stored = false;
+    try {
+        if (!_cfg.fitted_disk_reserve || dscache::has_room(fit, raw)) {
+            const std::vector<uint8_t> bytes = dscache::encode(
+                dscache::Format::Png, px, w, h, 3, dt == PixelDType::UINT16 ? 16 : 8, true);
+            std::error_code ec;
+            std::filesystem::remove(fit, ec);   // a damaged copy, which store() would keep
+            stored = !bytes.empty() && dscache::store(fit, bytes);
+        }
+    } catch (const std::exception&) {}   // a cache failure must not stop a load
+    if (stored) {
+        note_cache_dir_once(fit, true);
+    } else if (!_fitted_closed.exchange(true)) {
+        const std::string dir = std::filesystem::path(fit).parent_path().string();
+        std::fprintf(stderr, "%s %s\n", dmsg::word_warning.get(),
+                     format(dmsg::downscale_cache_unwritable, {dir}).c_str());
+        std::fflush(stderr);
+    }
 }
 
 void DataManagerImpl::decode_mask_of(int64_t i, int dst_h, int dst_w,
@@ -2464,6 +2536,8 @@ void DataManagerImpl::enqueue_step(const StepSpec& spec) {
 // CPU vs DISK dispatch — public-facing fetch
 // ===========================================================================
 const TrainStep& DataManagerImpl::next_train_step() {
+    if (_cfg.fetch_only)
+        throw std::logic_error("DataManager: a fetch_only manager hands out no training steps");
     if (_cfg.cache_mode == CacheMode::CPU) {
         return next_step_cpu();
     }
@@ -2491,6 +2565,31 @@ const DecodedBatch& DataManagerImpl::next_train_batch() {
 }
 
 void DataManagerImpl::fetch_one(int32_t index, DecodedBatch& out) {
+    if (_ahead.joinable()) _ahead.join();
+    const bool ready = _ahead_index == index && !_ahead_error;
+    _ahead_index = -1;
+    _ahead_error = nullptr;
+    if (!ready) return fetch_now(index, out);
+    std::swap(out, _ahead_batch);
+    out.build_views();
+}
+
+void DataManagerImpl::prefetch_one(int32_t index) {
+    if (_ahead.joinable()) _ahead.join();
+    if (index < 0 || (size_t)index >= _image_filenames.size()) return;
+    _ahead_index = index;
+    _ahead_error = nullptr;
+    // A failure resurfaces from fetch_one, which decodes the image again.
+    _ahead = std::thread([this, index] {
+        try {
+            fetch_now(index, _ahead_batch);
+        } catch (...) {
+            _ahead_error = std::current_exception();
+        }
+    });
+}
+
+void DataManagerImpl::fetch_now(int32_t index, DecodedBatch& out) {
     const int64_t N = (int64_t)_image_filenames.size();
     if (index < 0 || (int64_t)index >= N)
         throw std::runtime_error("DataManager::fetch_one: index out of range");
@@ -2502,7 +2601,7 @@ void DataManagerImpl::fetch_one(int32_t index, DecodedBatch& out) {
     std::vector<IndexGroup> g = build_index_groups_member(one);
     allocate_batch(out, g.front(), one);
 
-    if (_cfg.cache_mode == CacheMode::CPU) {
+    if (_cfg.cache_mode == CacheMode::CPU && !_cfg.fetch_only) {
         fill_batch_from_cache(out);
     } else {
         decode_rgb_of(index, out.input_height, out.input_width, out.rgb_dtype,
@@ -2572,6 +2671,7 @@ DataManager::~DataManager() = default;
 const TrainStep&    DataManager::next_train_step()         { return _impl->next_train_step(); }
 const DecodedBatch& DataManager::next_train_batch()        { return _impl->next_train_batch(); }
 void      DataManager::fetch_one(int32_t i, DecodedBatch& o) { _impl->fetch_one(i, o); }
+void      DataManager::prefetch_one(int32_t i) { _impl->prefetch_one(i); }
 std::string DataManager::data_error() const { return _impl->data_error(); }
 void      DataManager::resolve_data_error(bool r) { _impl->resolve_data_error(r); }
 int64_t   DataManager::num_train()      const              { return _impl->num_train(); }

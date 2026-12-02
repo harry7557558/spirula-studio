@@ -6,6 +6,8 @@
 #include <core/PixelFormat.h>
 #include <core/Tensor.h>
 
+#include <algorithm>
+
 #include "backend/vulkan/kernels/KernelCommon.h"
 
 namespace {
@@ -13,7 +15,7 @@ namespace {
 // Mirrors AppParams in shaders/appearance_chain.slang.
 struct AppParams {
     uint64_t rgb, transmittance, out_rgb, fwd_out, raw16, v_transmittance,
-        bg_image, v_bg_image, exponent_by_cam, cam_indices, cs_matrix,
+        bg_image, exponent_by_cam, cam_indices, cs_matrix,
         ppisp_params, v_ppisp_params, intrins, bg_mask;
     float bg_r, bg_g, bg_b;
     float randomize_weight;
@@ -26,7 +28,7 @@ struct AppParams {
     int32_t mask_h, mask_w;
     uint32_t _pad0;
 };
-static_assert(sizeof(AppParams) == 15 * 8 + 19 * 4 + 4, "layout");
+static_assert(sizeof(AppParams) == 14 * 8 + 19 * 4 + 4, "layout");
 
 // In appearance_chain.slang declaration order.
 backend::vk::SpecList spec_list(const AppearanceChainParams& c) {
@@ -55,7 +57,6 @@ AppParams make_params(const AppearanceChainParams& c, const TorchTensorView& rgb
     p.raw16 = vkk::or_fallback(nullptr);
     p.transmittance = vkk::or_fallback(transmittance.data_ptr());
     p.bg_image = vkk::or_fallback(c.bg_image);
-    p.v_bg_image = vkk::or_fallback(c.v_bg_image);
     p.exponent_by_cam = vkk::or_fallback(c.bg_exponent_by_cam);
     p.cam_indices = vkk::or_fallback(c.cam_indices);
     p.cs_matrix = vkk::or_fallback(c.cs_matrix);
@@ -80,15 +81,19 @@ AppParams make_params(const AppearanceChainParams& c, const TorchTensorView& rgb
     return p;
 }
 
+// The backward's workgroups stride over the image: with one per 256 pixels,
+// thousands of them add to the same few ppisp parameters, and RDNA 4 executes
+// same-address float atomics one at a time (~60 ns each).
+constexpr int64_t kBwdGroupsPerImage = 256;
+
 void dispatch_image(const char* entry, const AppearanceChainParams& c,
                     AppParams& p) {
     const int64_t pixels = (int64_t)p.H * p.W;
     if (pixels <= 0 || p.B <= 0) return;
-    vkk::Fold f = vkk::fold_1d(pixels, 256);
-    p.wgs_per_row = f.per_row;
-    if (p.B > 65535 || f.rows > 65535)
+    if (p.B > 65535)
         throw std::runtime_error("appearance: image grid dimension exceeds 65535");
-    vkk::dispatch_ring(entry, spec_list(c), f.per_row, (uint32_t)p.B, f.rows,
+    p.wgs_per_row = (uint32_t)std::min((pixels + 255) / 256, kBwdGroupsPerImage);
+    vkk::dispatch_ring(entry, spec_list(c), p.wgs_per_row, (uint32_t)p.B, 1,
                        &p, sizeof(p));
 }
 

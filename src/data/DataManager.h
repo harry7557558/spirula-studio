@@ -47,6 +47,9 @@ enum class CacheMode {
 
 struct DataManagerConfig {
     CacheMode cache_mode = CacheMode::CPU;
+    // fetch_one only: nothing preloaded or prefetched, each image decoded when
+    // asked for. Eval and validation views, which a pass reads once each.
+    bool fetch_only = false;
 
     // Decoded mask bytes are flags: bit 0 = RGB supervised, bit 1 = segment
     // (alpha target 0, background_mode drawn there). 0 ignore, 1 keep.
@@ -103,6 +106,12 @@ struct DataManagerConfig {
     // absolute image folder, `downscale_rounding_mode` how the cache sizes them.
     int         downscale_cache_divisor = 0;
     bool        cache_progressive_images = false;
+    // A JPEG or PNG with no divisor cache and at least twice its camera's
+    // pixels keeps what it loads as on disk; later loads decode that instead.
+    bool        cache_fitted_images = false;
+    // Stop writing those once their volume is nearly full (dscache::has_room).
+    // Off only where a test has to write whatever room the machine has.
+    bool        fitted_disk_reserve = true;
     std::string image_dir;
     std::string downscale_rounding_mode = "floor";
 
@@ -365,6 +374,9 @@ public:
     // and resize training would apply. Synchronous; leaves the sampling cursors
     // and prefetch queues alone. Final eval and the GUI's ground-truth view.
     void fetch_one(int32_t index, DecodedBatch& out);
+    // Starts decoding `index` on a thread of its own, for the fetch_one of it
+    // that follows: an eval decodes the next view while this one renders.
+    void prefetch_one(int32_t index);
 
     // ---- Decode faults ----------------------------------------------------
 

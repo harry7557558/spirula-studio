@@ -39,12 +39,12 @@ set(SS_NN_SHADER_ROOT ${SS_SRC}/nn/shaders)
 set_property(GLOBAL APPEND PROPERTY JOB_POOLS ss_nn_slangc=1)
 
 # ---------------------------------------------------------------------------
-# ss_nn_shaders(<tag> <shader_dir> <out_embed_cpp>)
+# ss_nn_shaders(<tag> <shader_dir> <out_embed_sources>)
 #
 # Compiles every .slang in <shader_dir> (files starting with '_' are
 # include-only helpers) and emits the generated registration TU.
 # ---------------------------------------------------------------------------
-function(ss_nn_shaders tag shader_dir out_embed_cpp)
+function(ss_nn_shaders tag shader_dir out_embed_sources)
     set(_spv_dir ${CMAKE_CURRENT_BINARY_DIR}/nn_spirv/${tag})
     file(MAKE_DIRECTORY ${_spv_dir})
 
@@ -83,11 +83,11 @@ function(ss_nn_shaders tag shader_dir out_embed_cpp)
     message(STATUS "Inference SPIR-V (${tag}): ${_n} modules")
 
     set(_embed ${CMAKE_CURRENT_BINARY_DIR}/nn_shaders_${tag}.cpp)
-    ss_embed_spirv(${_embed} ${_spv_dir}/blobs.txt
+    ss_embed_spirv(_embed_sources ${_embed} ${_spv_dir}/blobs.txt
         "Embedding SPIR-V (${tag}: ${_n} modules)"
         BLOBS ${_blobs} FLAGS --nn ${tag})
 
-    set(${out_embed_cpp} ${_embed} PARENT_SCOPE)
+    set(${out_embed_sources} ${_embed_sources} PARENT_SCOPE)
 endfunction()
 
 # ---------------------------------------------------------------------------

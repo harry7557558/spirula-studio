@@ -23,9 +23,6 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// An entry without it was written by hand or by a package, and is not ours.
-constexpr const char* kGeneratedKey = "X-Spirula-Generated=true";
-
 fs::path data_home() {
     const char* xdg = std::getenv("XDG_DATA_HOME");
     if (xdg && *xdg) return fs::path(xdg);
@@ -93,12 +90,12 @@ void register_desktop_entry() {
 
     const std::string id = kDesktopAppId;
     const fs::path entry = base / "applications" / (id + ".desktop");
-    const std::string current = read_file(entry);
-    if (!current.empty() && current.find(kGeneratedKey) == std::string::npos)
-        return;
-
+    // Before the entry is examined: one that was customized keeps its text but still gets the icon.
     const fs::path icon = base / "icons" / "hicolor" / "128x128" / "apps" / (id + ".png");
     write_if_changed(icon, std::string((const char*)kAppIcon, kAppIconSize));
+
+    const std::string current = read_file(entry);
+    if (!current.empty() && !desktop_entry_generated(current)) return;
 
     using spirula::i18n::Lang;
     namespace brand = spirula::i18n::msg::brand;
@@ -112,7 +109,7 @@ void register_desktop_entry() {
     text += "TryExec=" + entry_string(exe) + "\n";
     text += "Exec=" + entry_string(exec_arg(exe) + " " + app::kToolGui + " %F") + "\n";
     text += "Categories=Graphics;3DGraphics;\n";
-    text += std::string(kGeneratedKey) + "\n";
+    text += std::string(kDesktopGeneratedKey) + "=true\n";
     write_if_changed(entry, text);
 }
 

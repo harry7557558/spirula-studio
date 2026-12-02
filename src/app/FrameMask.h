@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,10 +40,13 @@ struct MaskShape {
 // keeps -- then it is what defines the region and there is nothing before it.
 struct FrameMask {
     std::vector<MaskShape> shapes;
+    // The fitted lens circle, an ellipse: what lies outside it is removed
+    // whatever the shapes keep, so drawn keep shapes narrow it (issue #432).
+    std::optional<MaskShape> border;
     // An image whose dark pixels are dropped, intersected with the shapes. The
     // escape hatch for a region no ellipse or rectangle describes.
     std::string image;
-    bool empty() const { return shapes.empty() && image.empty(); }
+    bool empty() const { return shapes.empty() && image.empty() && !border; }
 };
 
 // "ellipse 0.5,0.5,0.49,0.49; -rect 0.2,0.9,0.8,1; path 0.1,0.1,0.9,0.1,0.5,0.9":
@@ -53,7 +57,7 @@ bool parse_mask_shapes(const std::string& spec, std::vector<MaskShape>& out,
 std::string format_mask_shapes(const std::vector<MaskShape>& shapes);
 
 // 255 = keep: inside every keep-shape (or everywhere, when the stencil has
-// none), minus every remove-shape, minus the dark pixels of `image`.
+// none), minus every remove-shape, outside `border` and the dark pixels of `image`.
 bool rasterize_frame_mask(const FrameMask& m, int width, int height,
                           std::vector<uint8_t>& out, std::string& error);
 
@@ -98,15 +102,20 @@ struct BorderDetect {
 };
 
 MaskShape shrink_border(MaskShape shape, float shrink);
+// The part of a width x height frame that `shape` alone keeps, 0..1.
+float kept_fraction(const MaskShape& shape, int width, int height);
 
 // Reads `samples` frames spread across `files` and fits the boundary of the
 // image circle. `files` is one camera's frames, in capture order.
 BorderDetect detect_fisheye_border(const std::vector<std::string>& files,
                                    const BorderDetectOptions& o);
+// One lens across several captures: `samples` frames of each, fitted as one.
+BorderDetect detect_fisheye_border(const std::vector<std::vector<std::string>>& captures,
+                                   const BorderDetectOptions& o);
 
-// The same, for a caller that produces frames itself. Holding 24 frames of a
-// 360 camera would be 265 MB, so they are folded in one at a time; `add`
-// ignores anything whose size differs from the first.
+// The same, folding frames in one at a time: 24 of a 360 camera are 265 MB.
+// `add` scales a frame of another size onto the first's grid and ignores one
+// of another aspect.
 class BorderAccumulator {
 public:
     BorderAccumulator();
@@ -167,9 +176,7 @@ struct MaskSet {
 };
 // What an input draws, as one list when every camera draws the same.
 MaskSet mask_set_of(const FrameStencil& stencil);
-// Replaces every drawn shape of `stencil` with `set`'s. A list starting with a
-// keep shape (an edited border ellipse) is the kept region already, and the
-// fitted circle would only widen it, so its camera's fit goes off.
+// Replaces every drawn shape of `stencil` with `set`'s; the border fit stays.
 void apply_mask_set(FrameStencil& stencil, const MaskSet& set);
 
 // Image files under `dir`, grouped by the folder holding them -- a folder is a

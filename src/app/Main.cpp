@@ -10,12 +10,16 @@
 #include "app/AppPaths.h"
 #include "app/CrashLog.h"
 #include "app/Tools.h"
-#include "checkpoint/BackgroundExport.h"
+#include "app/VulkanLayers.h"
 #include "core/LicenseTexts.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Cli.h"
-#include "i18n/catalog/BackgroundExport.h"
 #include "i18n/catalog/Dense.h"
+#include "i18n/catalog/Log.h"
+#ifdef SS_TOOL_TRAIN
+#include "checkpoint/BackgroundExport.h"
+#include "i18n/catalog/BackgroundExport.h"
+#endif
 #ifdef SS_HAVE_LPIPS
 #include "app/EvalLpips.h"
 #endif
@@ -46,6 +50,7 @@
 namespace {
 
 namespace cmsg = spirula::i18n::msg::cli;
+namespace lmsg = spirula::i18n::msg::log;
 
 #ifdef _WIN32
 UINT g_console_cp = 0;
@@ -76,6 +81,7 @@ const std::vector<Tool>& tools() {
     static const std::vector<Tool> kTools = {
 #ifdef SS_TOOL_GUI
         {app::kToolGui, &cmsg::tool_gui, spirula_gui_main},
+        {app::kToolRender, &cmsg::tool_render, spirula_render_main},
 #endif
 #ifdef SS_TOOL_SFM
         {app::kToolSfm, &cmsg::tool_sfm, spirula_sfm_main},
@@ -150,10 +156,19 @@ void print_usage() {
     std::printf("%s\n", cmsg::usage_commands.get());
     for (const Tool& t : tools())
         std::printf("  %-10s %s\n", t.name, t.summary->get());
+#ifdef SS_TOOL_TRAIN
     std::printf("  %-10s %s\n", "export-bg", spirula::i18n::msg::background_export::summary.get());
+#endif
     std::printf("\n%s\n", cmsg::usage_per_command_help.get());
     std::printf("\n%s\n\n%s", cmsg::usage_lang.get(),
                 spirula::i18n::language_list().c_str());
+}
+
+// A tool says so on stderr; the window puts it in its log (GuiApp).
+void print_layers_turned_off() {
+    for (const std::string& product : app::vulkan_layers_turned_off())
+        std::fprintf(stderr, "%s\n",
+                     spirula::i18n::format(lmsg::vk_layer_turned_off, {product}).c_str());
 }
 
 // The inference device must go before static destructors run: a validation
@@ -216,6 +231,10 @@ int main(int argc, char** argv) {
     spirula::install_eval_lpips();
 #endif
 
+    // Before anything opens Vulkan, and before the crash log so that even its
+    // SS_CRASH_TEST report names the layers.
+    app::prepare_vulkan_layers();
+
     // Every tool, not only the window: the GUI runs reconstruction, masking
     // and meshing as child processes, and a child that dies of a fault leaves
     // its parent an exit status and nothing else.
@@ -224,6 +243,7 @@ int main(int argc, char** argv) {
     // Explicit subcommands take precedence over the argv[0] alias.
     if (argc > 1) {
         if (const Tool* t = find_tool(argv[1])) {
+            print_layers_turned_off();
             // The tool sees "spirula sfm" as its program name, so its own usage
             // text prints a command line that can be pasted back.
             std::string prog = std::string(argv[0] ? argv[0] : "spirula") + " " + t->name;
@@ -239,12 +259,14 @@ int main(int argc, char** argv) {
     // Named as a tool: hand it everything, --help and --version included, so a
     // spirula-sfm symlink behaves exactly as the separate executable did.
     if (const Tool* t = tool_from_argv0(argc > 0 ? argv[0] : nullptr)) {
+        print_layers_turned_off();
         app::set_crash_note(t->name);
         return finish_tool(t->run(argc, argv));
     }
 
     if (argc > 1) {
         const std::string a = argv[1];
+#ifdef SS_TOOL_TRAIN
         if (a == "export-bg" || a == "export_bg") {
             namespace bgmsg = spirula::i18n::msg::background_export;
             using spirula::i18n::format;
@@ -264,6 +286,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "%s\n", format(bgmsg::failed, {ckpt_dir.string(), out_path.string()}).c_str());
             return 1;
         }
+#endif
         if (a == "help" || a == "--help" || a == "-h") {
             print_usage();
             return 0;

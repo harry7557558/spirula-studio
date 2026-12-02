@@ -4,10 +4,12 @@
 // a flag that stage reads moves, and the verification journal reads back what
 // it wrote -- including from a tail its writer never flushed, which is how
 // every killed run leaves it.
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -15,7 +17,13 @@
 #include "sfm/SfmConfig.h"
 #include "sfm/core/Features.h"
 #include "sfm/core/Resume.h"
+#include "sfm/core/WorkspaceLock.h"
 #include "sfm/tests/TestMain.h"
+
+#ifndef _WIN32
+#include <csignal>
+#include <sys/wait.h>
+#endif
 
 namespace fs = std::filesystem;
 using namespace sfm;
@@ -27,10 +35,15 @@ static void check(bool condition, const char* message, int& fails) {
 }
 
 static fs::path tempDir() {
-    const fs::path d = fs::temp_directory_path() / "spirula_sfm_resume_selftest";
-    std::error_code ec;
-    fs::remove_all(d, ec);
-    fs::create_directories(d, ec);
+    const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+#ifdef _WIN32
+    const auto pid = GetCurrentProcessId();
+#else
+    const auto pid = getpid();
+#endif
+    const fs::path d = fs::temp_directory_path() /
+        ("spirula_sfm_resume_" + std::to_string(pid) + "_" + std::to_string(tick));
+    if (!fs::create_directory(d)) throw std::runtime_error("test directory already exists");
     return d;
 }
 
@@ -143,17 +156,20 @@ static void testJournal(const fs::path& dir, int& fails) {
     const uint32_t idx1[] = {1, 4, 9}, idx2[] = {2, 5, 7};
     {
         resume::MatchJournal j;
-        check(j.open(file, sig, /*append=*/false), "journal opens", fails);
+        check(!j.open(file, sig), "journal opens", fails);
         j.record(0, 1, 3, 40, idx1, idx2, 4, 3);
         j.record(0, 2, 0, 12, nullptr, nullptr, 4, 0);
-        j.record(1, 2, 2, 30, idx1, idx2, 4, 2);
+        j.record(1, 2, 2, 30, idx1 + 1, idx2 + 1, 4, 2);
         j.close();
     }
 
     std::unordered_map<uint64_t, TwoViewMatches> kept;
     std::vector<uint64_t> done;
     uint64_t putative = 0;
-    check(resume::readJournal(file, sig, images, kept, done, putative), "journal reads", fails);
+    std::error_code error;
+    check(resume::readJournal(file, sig, images, kept, done, putative, error).has_value() &&
+              !error,
+          "journal reads", fails);
     check(done.size() == 3, "every finished pair is named", fails);
     check(kept.size() == 2, "only the kept pairs carry matches", fails);
     check(putative == 82, "the putative count survives", fails);
@@ -167,36 +183,40 @@ static void testJournal(const fs::path& dir, int& fails) {
     std::unordered_map<uint64_t, TwoViewMatches> other_kept;
     std::vector<uint64_t> other_done;
     uint64_t other_putative = 0;
-    check(!resume::readJournal(file, sig + "x", images, other_kept, other_done, other_putative),
+    check(!resume::readJournal(file, sig + "x", images, other_kept, other_done, other_putative,
+                               error) && !error,
           "a signature mismatch refuses the journal", fails);
 
-    // The tail a killed writer never finished: everything before it survives.
-    {
-        const uintmax_t whole = fs::file_size(file);
-        std::vector<char> bytes(whole);
-        std::ifstream(file, std::ios::binary).read(bytes.data(), (std::streamsize)whole);
-        std::ofstream torn(file, std::ios::binary | std::ios::trunc);
-        torn.write(bytes.data(), (std::streamsize)whole - 6);
+    // Tear the last record in its payload, then in its header.
+    for (int missing : {6, 33}) {
+        fs::resize_file(file, fs::file_size(file) - missing);
+        const auto append_at = resume::readJournal(file, sig, images, kept, done, putative, error);
+        check(append_at.has_value() && !error, "a torn journal reads", fails);
+        check(done.size() == 2 && kept.size() == 1, "a torn record is dropped, not the file", fails);
+        {
+            resume::MatchJournal j;
+            check(!j.open(file, sig, append_at), "journal reopens", fails);
+            j.record(1, 2, 2, 30, idx1 + 1, idx2 + 1, 4, 2);
+        }
+        check(resume::readJournal(file, sig, images, kept, done, putative, error).has_value() &&
+                  !error,
+              "the appended journal reads", fails);
+        check(done.size() == 3 && kept.size() == 2, "appending keeps what was there", fails);
+        const auto appended = kept.find(resume::pairKey(1, 2));
+        check(appended != kept.end() && appended->second.matches.size() == 2 &&
+                  appended->second.matches[0].idx1 == 4 && appended->second.matches[0].idx2 == 5 &&
+                  appended->second.matches[1].idx1 == 9 && appended->second.matches[1].idx2 == 7,
+              "appended match indices round-trip after a torn write", fails);
     }
-    kept.clear();
-    done.clear();
-    putative = 0;
-    check(resume::readJournal(file, sig, images, kept, done, putative), "a torn journal reads",
-          fails);
-    check(done.size() == 2 && kept.size() == 1, "a torn record is dropped, not the file", fails);
 
-    // Appending continues the same file rather than starting one.
     {
         resume::MatchJournal j;
-        check(j.open(file, sig, /*append=*/true), "journal reopens", fails);
-        j.record(1, 2, 2, 30, idx1, idx2, 4, 2);
-        j.close();
+        check(!j.open(file, sig, fs::file_size(file)), "complete journal reopens", fails);
+        j.record(0, 3, 0, 0, nullptr, nullptr, 4, 0);
     }
-    kept.clear();
-    done.clear();
-    putative = 0;
-    resume::readJournal(file, sig, images, kept, done, putative);
-    check(done.size() == 3 && kept.size() == 2, "appending keeps what was there", fails);
+    check(!resume::readJournal(file, sig, images, other_kept, other_done, other_putative, error) &&
+              error == std::errc::illegal_byte_sequence && other_done.empty(),
+          "an invalid complete record is not repairable tail damage", fails);
 }
 
 // ---------------------------------------------------------------------------
@@ -256,11 +276,139 @@ static void testPairsAndFeatures(const fs::path& dir, int& fails) {
           "a feature file with every optional section probes", fails);
 }
 
-static int cmdResumeTest(int, char**) {
+static int holdWorkspace(const fs::path& workspace) {
+    const resume::WorkspaceLock lock(workspace.string());
+    const fs::path journal = lock.directory() / resume::kMatchJournal;
+    const fs::path nested = lock.directory() / "nested";
+    fs::create_directory(nested);
+    if (!(std::ofstream(journal) << "journal") || !(std::ofstream(nested / "file") << "nested"))
+        throw std::runtime_error("cannot write resume fixtures");
+    if (const auto ec = lock.clear())
+        throw fs::filesystem_error("cannot clear resume fixtures", lock.directory(), ec);
+    if (fs::exists(journal) || fs::exists(nested))
+        throw std::runtime_error("cleared resume fixtures are still present");
+    if (!(std::ofstream(workspace / "ready") << "locked"))
+        throw std::runtime_error("cannot publish lock holder readiness");
+#ifdef _WIN32
+    Sleep(INFINITE);
+#else
+    for (;;) pause();
+#endif
+    return 5;
+}
+
+class LockChild {
+public:
+    LockChild(const char* executable, const fs::path& workspace) {
+#ifdef _WIN32
+        const auto exe = fs::absolute(executable);
+        auto cmd = L"\"" + exe.native() + L"\" --hold-lock \"" + workspace.native() + L"\"";
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION process{};
+        if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0,
+                            nullptr, nullptr, &startup, &process))
+            throw std::runtime_error("cannot start lock holder");
+        CloseHandle(process.hThread);
+        _child = process.hProcess;
+#else
+        (void)executable;
+        _child = fork();
+        if (_child < 0) throw std::runtime_error("cannot fork lock holder");
+        if (_child == 0) {
+            try { _exit(holdWorkspace(workspace)); }
+            catch (const std::exception& e) {
+                std::fprintf(stderr, "lock holder: %s\n", e.what());
+                _exit(6);
+            }
+        }
+#endif
+    }
+    LockChild(const LockChild&) = delete;
+    LockChild& operator=(const LockChild&) = delete;
+    ~LockChild() { stop(); }
+
+    bool stop() {
+#ifdef _WIN32
+        if (!_child) return false;
+        const bool killed = TerminateProcess(_child, 99) != 0;
+        const bool exited = WaitForSingleObject(_child, 5000) == WAIT_OBJECT_0;
+        CloseHandle(_child);
+        _child = nullptr;
+        return killed && exited;
+#else
+        if (_child <= 0) return false;
+        const bool killed = kill(_child, SIGKILL) == 0;
+        int status = 0;
+        pid_t reaped;
+        do { reaped = waitpid(_child, &status, 0); } while (reaped < 0 && errno == EINTR);
+        const bool exited = reaped == _child && WIFSIGNALED(status);
+        _child = -1;
+        return killed && exited;
+#endif
+    }
+
+private:
+#ifdef _WIN32
+    HANDLE _child = nullptr;
+#else
+    pid_t _child = -1;
+#endif
+};
+
+static void expectLockError(const std::string& workspace, const spirula::i18n::Msg& msg,
+                            const char* description, int& fails) {
+    bool matched = false;
+    try {
+        const resume::WorkspaceLock lock(workspace);
+    } catch (const resume::WorkspaceLockError& e) {
+        matched = e.what() == spirula::i18n::format(msg, {workspace});
+        if (!matched) std::fprintf(stderr, "unexpected lock error: %s\n", e.what());
+    }
+    check(matched, description, fails);
+}
+
+static void testWorkspaceLock(const char* executable, const fs::path& dir, int& fails) {
+    using namespace std::chrono_literals;
+    namespace M = spirula::i18n::msg::sfm;
+    const fs::path workspace = dir / "workspace";
+    LockChild child(executable, workspace);
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (!fs::exists(workspace / "ready") && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(10ms);
+    if (!fs::exists(workspace / "ready")) {
+        check(false, "child acquired the lock and cleared resume artifacts", fails);
+        return;
+    }
+    expectLockError(workspace.string(), M::run_workspace_busy,
+                    "another process gets the exact busy diagnostic", fails);
+    check(child.stop(), "terminate the lock holder before reacquiring", fails);
+    const resume::WorkspaceLock next(workspace.string());
+    check(fs::is_regular_file(next.directory() / resume::kRunLock), "lock file persists", fails);
+
+    const fs::path bad = dir / "bad";
+    fs::create_directory(bad);
+    std::ofstream(bad / resume::kDir).close();
+    expectLockError(bad.string(), M::run_workspace_lock_failed,
+                    "setup error is distinct from contention", fails);
+#ifndef _WIN32
+    fs::remove(bad / resume::kDir);
+    fs::create_directory(bad / resume::kDir);
+    const fs::path target = dir / "untouched";
+    fs::create_symlink(target, bad / resume::kDir / resume::kRunLock);
+    expectLockError(bad.string(), M::run_workspace_lock_failed,
+                    "redirected lock file is rejected", fails);
+    check(!fs::exists(target), "redirected target is not created", fails);
+#endif
+}
+
+static int cmdResumeTest(int argc, char** argv) {
+    if (argc == 3 && std::string(argv[1]) == "--hold-lock") return holdWorkspace(argv[2]);
     int fails = 0;
     const fs::path dir = tempDir();
     testSignatures(fails);
     testJournal(dir, fails);
+    testWorkspaceLock(argv[0], dir, fails);
     testPairsAndFeatures(dir, fails);
     std::error_code ec;
     fs::remove_all(dir, ec);

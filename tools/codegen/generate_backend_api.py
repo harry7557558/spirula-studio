@@ -50,8 +50,8 @@ MODULES = {
     ),
     "Densify.h": (
         ["kernels/densify/Densify.cuh"],
-        "Densification: MCMC and long-axis-split add/relocate, edge filters,"
-        " scatter utilities.",
+        "Densification: long-axis-split add/relocate, exploration noise,"
+        " edge filters, scatter utilities.",
     ),
     "Loss.h": (
         ["kernels/loss/FusedSSIM.cuh", "kernels/loss/PerPixelLoss.cuh", "kernels/loss/PerSplatLoss.cuh",
@@ -60,8 +60,10 @@ MODULES = {
         " local-PCA neighbourhood regularizer.",
     ),
     "Background.h": (
-        ["kernels/background/BackgroundSphericalHarmonics.cuh"],
-        "Background spherical-harmonics render forward/backward.",
+        ["kernels/background/BackgroundSphericalHarmonics.cuh",
+         "kernels/background/BackgroundSphericalVoronoi.cuh"],
+        "Background skybox render forward/backward: spherical harmonics and"
+        " spherical Voronoi.",
     ),
     "Bilagrid.h": (
         ["kernels/bilagrid/BilagridUtils.cuh", "kernels/bilagrid/BilagridBindings.h"],

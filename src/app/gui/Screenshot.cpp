@@ -7,6 +7,7 @@
 #include "checkpoint/Resume.h"
 #include "app/gui/CompareView.h"
 #include "app/gui/GuiApp.h"
+#include "app/gui/Subprocess.h"
 #include "app/gui/Ui.h"
 #include "app/gui/ViewportPanel.h"
 #include "backend/api/BackendRuntime.h"
@@ -19,7 +20,16 @@
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STBTT_STATIC
+#if defined(_MSC_VER)
+#pragma warning(disable : 4505)  // unused statics; reported at end of TU, so not popped
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"  // the parts never called
+#endif
 #include "imstb_truetype.h"
+#if defined(__GNUC__) && !defined(_MSC_VER)
+#pragma GCC diagnostic pop
+#endif
 
 #include "imgui.h"
 
@@ -467,9 +477,18 @@ void GuiApp::poll_screenshot_jobs() {
             continue;
         }
         try {
-            log(ui::format(msg::screenshot_saved, {f.get()}));
+            const std::string path = f.get();
+            log(ui::format(msg::screenshot_saved, {path}));
+            _toasts.push(Toasts::Kind::Done,
+                         ui::format(msg::screenshot_saved, {fs::u8path(path).filename().u8string()}),
+                         path, [path] { show_in_folder(path); }, path);
         } catch (const std::exception& e) {
             log(ui::format(msg::screenshot_failed, {std::string(e.what())}));
+            _toasts.push(Toasts::Kind::Error, ui::format(msg::screenshot_failed, {std::string(e.what())}),
+                         {}, [this] {
+                             _show_log = true;
+                             _layout_dirty = true;
+                         });
         }
         _shot_jobs.erase(_shot_jobs.begin() + (long)i);
     }
@@ -479,12 +498,12 @@ void GuiApp::draw_screenshot_settings() {
     if (!ImGui::BeginPopup("##shotpopup")) return;
     bool changed = false;
     ui::Text(msg::screenshot_folder);
-    ImGui::SetNextItemWidth(px(300.0f));
+    ImGui::SetNextItemWidth(px(kPathFieldW));
     ui::InputTextRaw("##shotdir", &_shot.folder);
     changed |= ImGui::IsItemDeactivatedAfterEdit();
     ui::help_on_hover(msg::screenshot_folder_help);
     ui::Text(msg::screenshot_name);
-    ImGui::SetNextItemWidth(px(300.0f));
+    ImGui::SetNextItemWidth(px(kPathFieldW));
     ui::InputTextRaw("##shotname", &_shot.name);
     changed |= ImGui::IsItemDeactivatedAfterEdit();
     ui::help_on_hover(msg::screenshot_name_help);
@@ -527,14 +546,14 @@ void GuiApp::draw_screenshot_settings() {
 void GuiApp::draw_screenshot_controls(float right) {
     poll_screenshot_jobs();
     const ImGuiStyle& st = ImGui::GetStyle();
-    const float bw = ImGui::CalcTextSize(msg::screenshot.get()).x + 2.0f * st.FramePadding.x;
-    const float ow = ImGui::CalcTextSize("...").x + 2.0f * st.FramePadding.x;
+    const float bw = ui::IconTextButtonWidth(msg::screenshot);
+    const float ow = ImGui::GetFrameHeight();
     ImGui::SameLine(std::max(0.0f, ImGui::GetContentRegionMax().x - right - bw - ow -
                                        2.0f * st.ItemSpacing.x));
     spirula::TrainerSession* s = _runner.session();
     const bool ready = s && _viewport.attached() && !_preview_images;
     ImGui::BeginDisabled(!ready || _viewport.capture_pending());
-    if (ui::Button(msg::screenshot)) take_screenshot();
+    if (ui::IconTextButton(msg::screenshot, Icon::Screenshot, ui::Tone::Ghost)) take_screenshot();
     ImGui::EndDisabled();
     if (ready) {
         const std::string dir = screenshot_folder(
@@ -548,7 +567,7 @@ void GuiApp::draw_screenshot_controls(float right) {
         ui::help_on_hover_disabled(msg::screenshot_unavailable);
     }
     ImGui::SameLine();
-    if (ui::ButtonRaw("...##shotopts")) ImGui::OpenPopup("##shotpopup");
+    if (ui::IconButtonRaw("##shotopts", Icon::Dots)) ImGui::OpenPopup("##shotpopup");
     ui::help_on_hover(msg::screenshot_settings);
     draw_screenshot_settings();
 }
@@ -591,7 +610,8 @@ void GuiApp::draw_viewer_screenshot_controls() {
     bool busy = false;
     for (const CompareView::PaneShot& p : panes) busy |= p.panel->capture_pending();
     ImGui::BeginDisabled(panes.empty() || busy);
-    if (ui::Button(msg::screenshot)) take_viewer_screenshots();
+    if (ui::IconTextButton(msg::screenshot, Icon::Screenshot, ui::Tone::Ghost))
+        take_viewer_screenshots();
     ImGui::EndDisabled();
     if (panes.empty())
         ui::help_on_hover_disabled(msg::screenshot_viewer_unavailable);
@@ -600,7 +620,7 @@ void GuiApp::draw_viewer_screenshot_controls() {
             ui::format(msg::screenshot_viewer_help, {_shot.width, _shot.height}).c_str(),
             ImGuiHoveredFlags_AllowWhenDisabled);
     ImGui::SameLine();
-    if (ui::ButtonRaw("...##shotopts")) ImGui::OpenPopup("##shotpopup");
+    if (ui::IconButtonRaw("##shotopts", Icon::Dots)) ImGui::OpenPopup("##shotpopup");
     ui::help_on_hover(msg::screenshot_settings);
     draw_screenshot_settings();
 }

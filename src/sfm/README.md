@@ -54,7 +54,7 @@ images/ ──► extract ──► features/ ─┐
                                                             sparse/0 ► training
 ```
 
-`spirula sfm auto` runs all of it from two knobs, `--quality` and `--data-type`.
+`spirula sfm auto` runs all of it from one knob, `--quality`.
 
 `--progress-dir DIR` adds a second, optional output: `model.bin` (the poses and
 a subsample of the points as they stand, coloured) and `pairs.bin` (per binned
@@ -225,8 +225,9 @@ feature/     Sift (GPU), Matcher (GPU), Pairing, PairSelection (GPU),
                Verification (host worker pool), and the two seams the learned
                frontends plug into: Extractor.h and LearnedMatcher.h, neither
                of which includes an aliked/ or loma/ header
-geometry/    Essential, Fundamental, Homography, P3P, AbsolutePose,
-               Triangulation, TwoView, LinAlg
+geometry/    Essential, EssentialFivePoint, Fundamental, Homography, P3P,
+               EPnP, GP3P, KnownRotation, AbsolutePose, Triangulation, TwoView,
+               LinAlg, PolynomialRoots
 optim/       Ransac   LO-RANSAC with MSAC scoring
 ba/          Problem (model registry + problem layout), Solver (LM, dense
                Cholesky / implicit-Schur PCG), SolverCpu (the same two on the
@@ -242,6 +243,11 @@ map/         Mapper, Bundle, CorrespondenceGraph, Merge, Profile,
                Partition (view-graph normalized cut)
                Atoms (atoms reconstructed concurrently, one context per worker)
                Bottomup (the merge tree, and the schedule around it)
+               TrackPriors (a camera track as a PriorSource), PoseChain
+                 (a seeded path relaxed onto the loops it closes)
+slam/        the camera tracker extraction runs before choosing frames:
+               Klt, LocalBundle, Tracker, InertialAlign, LensSearch,
+               Trajectory (its output, and the file) -- docs/notes/slam-pass.md
 shaders/     common/ (Real, df, dmath, linalg, camera, loss), ba/, sift/, match/
 tests/       one executable per file
 ```
@@ -295,7 +301,7 @@ a variant that was trimmed out is a clear runtime error, not a crash.
 ```bash
 spirula sfm auto IMAGES/ -o WORKSPACE/          # images -> sparse model
 spirula sfm auto -o ws/                         # ./images + ./masks, all defaults
-spirula sfm auto IMAGES/ -o ws/ --data-type video --quality medium
+spirula sfm auto IMAGES/ -o ws/ --sequence . --quality medium   # frames in order
 spirula sfm auto IMAGES/ -o ws/ --masks MASKS/  # drop keypoints on masked pixels
 spirula sfm auto IMAGES/ -o ws/ --masks MASKS/ --mask-segment-only   # ... on 128 (sky) only
 spirula sfm auto IMAGES/ -o ws/ --camera-model opencv-fisheye
@@ -315,6 +321,11 @@ their defaults and worked examples, and `spirula sfm --version` prints the
 package version. A usage error names the flag, says what was wrong with it and
 points at `--help`; it always exits 1, because `auto` spends exit codes 2 and 3
 on *the reconstruction* being absent or partial.
+
+`auto` locks `.resume/run.lock` for extraction, matching and mapping. Another
+`auto` for the same workspace fails immediately; the OS releases the lock
+when the run exits or crashes. Leave the empty lock file in place. Standalone
+subcommands can target arbitrary paths; do not point them at a live workspace.
 
 A manifest camera can provide complete calibrated intrinsics in `params`, using
 the named model's COLMAP parameter order and the original image's pixel units:
@@ -385,16 +396,22 @@ structs unchanged (`SiftOptions`, `MatchOptions`, `PairSelectionOptions`,
 F(member, name, cmds, tier, group, lo, hi, choices, help)
 ```
 
-The table is the single source of truth for the CLI parser, for `--help`, and
-(port plan phase 5) for the GUI's options editor; each is one macro expansion
-over it in `SfmConfig.cpp`, so a new knob is one row and never three edits.
-`cmds` is which subcommands accept the flag — a name may repeat across commands
-with disjoint masks, which is how `--max-error` is the verification tolerance
-for `auto`/`match`/`map` and the *alignment* tolerance for `merge`. `tier` is
-`Basic` (what the GUI shows unfolded: quality, data type, camera model, camera
-sharing, focal, masks, pair mode) or `Advanced`; `Alias` marks a second
-spelling. A `bool` row is a switch and gets both `--name` and `--no-name`, and
-`--help` prints whichever direction changes the default.
+The CLI parser, help printer, and GUI editor read this table. `member` names
+the typed config field and `name` is its flag without the dashes. `cmds`
+selects subcommands. Flags may repeat with disjoint command masks, such as
+`--max-error` for verification or merge alignment. `group` files a row under a
+stage and optionally an owner, as in `matching/lightglue`. A range with
+`lo >= hi` is unbounded. Enumerated values use `|` separators. Boolean rows
+accept `--name` and `--no-name`. The CLI prints the form that changes the
+default and looks up the description as `<help>_help` in
+`src/i18n/catalog/SfmFields.h`.
+
+Use `G` with the same columns for an option that belongs in a dataset GUI
+fold. It needs `<help>_label` and `<help>_help` in
+`src/i18n/catalog/SfmOptions.h`. Folds with more than 10 applicable rows show
+search and a tier picker. `Expert` rows appear in Everything or when they
+match a search. Shorter folds show all rows. `Alias` marks a second CLI
+spelling.
 
 Three things stay hand-parsed in `src/app/cli/sfm_main.cpp`, because they do
 not name one scalar field: `--camera-model PREFIX=MODEL`, `--focal PREFIX=F` and
@@ -425,45 +442,40 @@ only the keypoint locations, so it takes any `--features`, SIFT included
 (`src/flexglue/README.md`).
 
 `--quality low|medium|high|extreme` sets the working resolution, the feature cap
-and the pair-selection breadth; `--data-type individual|video|internet` sets the
-pairing mode, the seed angle and how cameras are grouped. Both are applied
-*before* the table's overrides, so naming a flag explicitly always wins over the
-preset, and `auto` reports every field a preset moved:
+and the pair-selection breadth. It is applied *before* the table's overrides, so
+naming a flag explicitly always wins over the preset, and `auto` reports every
+field a preset moved:
 
 ```
   preset    : --max-image-size 3200 -> 1000
   preset    : --max-features 8192 -> 2048
 ```
 
-Sequential pairing — what `--data-type video` asks for — is a chain: image `i`
-against the next `--overlap`, and nothing else. A capture that walks around a
-subject and comes back has no pair crossing the seam, so any one weak step in
-the sequence cuts the view graph and the mapper reports models where there
-should be one. On a 262-frame walk around a plaza that was four models
-(144 / 74 / 19 / 12 images) against one with 254 for the same frames matched by
-pair selection. Two things fix it, and `auto` uses both:
+There is no capture-type switch. What `--data-type` used to bundle is said
+directly: `--sequence` declares frames taken in order (which also halves the
+seed pair's triangulation angle, as COLMAP does for video), `--camera-mode
+image` gives downloaded photos a camera each, and `--pairs` picks the pairing.
 
-- **At 100 images or more, `auto` retires the video preset for pair selection**,
-  the same cutoff and for the same reason as exhaustive: a capture that long
-  revisits places, and content-based selection is a fraction of the cost of
-  matching. `--pairs sequential` explicitly still means sequential.
-- **`--loop-closure` (on by default) covers the case below the cutoff**: it
-  unions the `prefilter` shortlist into the temporal window, which is what
-  COLMAP's `SequentialMatching.loop_detection` does with a vocabulary tree.
-  Forced on that same capture it also produced one model (249 images), for 1.6 s
-  of selection and 2.5x the pairs to match. `--no-loop-closure` is the old
-  behaviour.
-- **`--prefilter-sequential` (on by default) is the converse, above the
-  cutoff**: pair selection takes the sequential window too, so a weak link the
-  content score ranked just outside an image's top-k is still matched when the
-  file order says the two are neighbours. It applies to a folder of photos as
-  much as to video (named in shooting order, it is the same thing); the
-  `internet` preset turns it off. On a 470-image `.insv` walk the shortlist
-  held only 1540 of the window's 5990 pairs, and 3644 of the 4450 it added
-  verified (median 53 inliers, against 223 for the shortlist's own).
+`--pairs prefilter` is the default at every image count. It used to depend on
+the count (exhaustive below 100 images, sequential for short video), which made
+one command line two different pipelines; `--pairs exhaustive` and `--pairs
+sequential` are still there to be asked for.
 
-Every sequential window runs per folder -- a rig's lenses, several clips --
-and, with `--quadratic-overlap` (on), also links each image to the ones 16,
+`--pairs sequential` is for frames in capture order: image `i` against the
+next `--overlap` in its folder, and the mapper reads file order as capture
+order when it looks for seams. A chain alone has no pair crossing the seam of
+a walk that comes back on itself, so one weak step cuts the view graph: a
+262-frame walk around a plaza came out as four models (144 / 74 / 19 / 12
+images) against one with 254 under pair selection. **`--loop-closure`** (on by
+default) adds the `prefilter` shortlist to the window, as COLMAP's
+`SequentialMatching.loop_detection` does with a vocabulary tree; on that
+capture it gave one model (249 images) for 1.6 s of selection and 2.5x the
+pairs. The window also helps the shortlist: on a 470-image `.insv` walk the
+shortlist held only 1540 of the window's 5990 pairs, and 3644 of the 4450 the
+window added verified (median 53 inliers, against 223 for the shortlist's own).
+`--pairs prefilter` itself ignores file order.
+
+`--quadratic-overlap` (off by default) also links each image to the ones 16,
 32, 64 ... ahead, up to 2^(overlap-1), as COLMAP's `quadratic_overlap` does.
 
 Everything else has a default that a beginner should not have to touch.
@@ -1024,6 +1036,92 @@ adjacent pairs' own two-view geometry, or the video's IMU. `SS_SFM_SEQ_DUMP=1`
 prints one line per registration attempt (near and whole-pool inliers, and
 the rival's) to read such a spot from the log.
 
+## Camera tracks
+
+A track is what following the camera through a video left behind
+(`spirula sam extract --slam`, "Track the camera (SLAM)" in Spirula Studio;
+`docs/notes/slam-pass.md`): a pose for every frame it could follow, in
+**chunks**, each a stretch tracked without a break in a frame of its own --
+metres with +Z up where the video carries an accelerometer. It reaches a run
+as `--track FILE` (covering every image) or per video in the manifest:
+
+```yaml
+captures:
+  - prefix: clip1
+    telemetry: /captures/clip1.insv   # optional beside a track
+    track: tracks/clip1.track
+```
+
+Frame stems carry the source frame index, as for telemetry, which is how an
+image finds its pose. With a track (`map/TrackPriors.h`, a `PriorSource` over
+the one the telemetry or EXIF GPS already gave):
+
+- **Pairs** (`--track-pairs`, on): each frame against the next six of its
+  video (across a break in the track too), and against frames of other
+  passes the track puts within sight of it, drift allowed for. The
+  appearance shortlist still runs; it is what joins other videos and
+  photographs.
+- **Verification** (`--track-verify`, on): every pair inside a chunk has a
+  relative rotation, so the fixed-rotation estimate of `--sensor-verify`
+  covers all of them rather than those a few seconds apart; and a pair whose
+  matches put the second camera more than 25 degrees off the direction the
+  track has it in, where the track is sure of the direction, is dropped. On a
+  seven-minute night walk this removed 8,391 of 19,997 checked pairs, with
+  genuine pairs agreeing to 0.1-3 degrees. Matches that did not move between
+  two cameras the track has well apart are removed too -- a look-alike seen
+  from the same spot a floor away, or the operator -- and the pair with them
+  when too few others are left.
+- **Mapping** (`--track-seed`, on): each chunk of eight frames or more is
+  placed at its tracked poses (`Mapper::seedFromPoses`), triangulated and
+  refined from four times the reprojection tolerance down, and its loops
+  closed (`map/PoseChain.h`); the models then go through the ordinary
+  assembly, which merges chunks and registers what no track covers.
+  Consecutive frames stay tied by the step the track saw through every later
+  solve, frames 8, 64 and 512 apart by the turn and the displacement between
+  them, and every frame's up to gravity's; an image so tied is not dropped
+  for seeing too few points. The long ties are what keep a floor from
+  turning against the next at a stairwell.
+
+`seedFromPoses` takes any poses, in path order: an earlier model's would do
+as well as a track's.
+
+Only a **firm** chunk is built on (`TrackPriors::firm`): followed through the
+file's own lens calibration and put in metres by its accelerometer (or, where
+that gives no scale, its GPS). Any
+other is **advisory** -- a lens the tracker had to find or assume, or a path
+no accelerometer could scale: it proposes pairs, a searched lens starts the
+folder's camera where no setting covers it, and that is all. Nothing is
+verified against it, seeded from it or tied to it. A camera-only path's unit
+wanders two- or threefold in minutes, and a hand-held phone clip that pans
+tracks in a dozen or more chunks: seeded, each became a model of its own
+that would not merge (18 models where the mapper alone builds one), and
+even its vetoes alone cost that clip 36 frames the mapper otherwise places.
+
+What the seeded models leave uncovered -- other folders, photographs,
+advisory videos -- is grown into from them as the mapper grows any model,
+largest first, before anything else is seeded.
+
+Firm chunks of one place -- two walks through the same building -- are
+**joined** before the assembly: a vote in metres over the points both
+triangulated lays one beside the other (`map/LevelVote.h`; a heading and a
+shift, judged against the best placement a floor or a corridor away), and the
+joined poses are seeded as one path whose loops close across the walks. The
+ordinary merge wants shared images to agree to a pixel under one similarity,
+which two models of a whole building never do.
+
+That vote is in metres, so a seeded model has to stay at its track's size.
+While poses are seeded each rig member starts where those poses have its
+lens and is refined in every solve, the baseline in the tight ones only: a
+baseline held half-converged is a ruler and rescaled one model 13 %, and one
+refined in a loose solve was lost. The
+sensor source's kept-frame accelerometer factors are dropped where a firm
+chunk covers them, and the ties are stated at the scale at which they pull
+the model neither way (`docs/notes/slam-pass.md`, "Staying in metres").
+
+A model firm chunks cover is written in **their** metres
+(`PriorSource::measuredFrame`); the sensor gauge still levels and places it,
+and only a GPS scale outranks the track's (`gauge.txt` then says `scale track`).
+
 ### Retriangulation
 
 Global refinement rounds after the first start by completing tracks and
@@ -1049,6 +1147,15 @@ serially at its turn. The output is the serial pass's exactly -- checked by
 running both on the same state, 0 differences over 373 passes and every
 growth-time triangulation of a 638-image capture. Growth-time triangulation
 after each registration goes the same way, feature by feature.
+
+Track fusion (`mergeTracks`) follows the same pattern. Every point walks its
+correspondences and checks each partner with a higher id against the starting
+state on every core; the serial pass then replays each untouched point's walk
+from those results, in id order with the shared `tried` set. A fusion marks
+both of its points and every previous owner of a feature it rewrites (a seed
+can leave one feature on two tracks); a walk that reaches a marked partner, or
+a cached accept that `tried` skips, continues live from that correspondence.
+A fusion that takes an ownerless feature sends the rest of the pass live.
 
 Most of what the pass then does is futile: on a 4000-image dual-fisheye video
 it tried 166M candidate pairs a pass for 13M free features and made no point
@@ -1246,7 +1353,7 @@ PASS/FAIL and returns 0/1 — the same convention as `src/backend/tests/`.
 | `sfm_rig_test` | rig bundle adjustment, GPU against host; a synthetic two-lens rig through the mapper and the merger | yes |
 | `sfm_ba_cpu_test` | host bundle adjustment against the written-out normal equations, rigs included | no |
 | `sfm_cholesky_test` | dense GPU Cholesky vs a CPU reference | yes |
-| `sfm_geometry_test` | F, H, E, P3P, triangulation, RANSAC, SVD/eigen kernels | no |
+| `sfm_geometry_test` | F, H, E, P3P, EPnP, triangulation, RANSAC, SVD/eigen kernels | no |
 | `sfm_ransac_test` | uniform sampling, confidence bounds, MSAC parity, independent homography fallback, shuffled perspective/fisheye/equirectangular pairs; `--bench` times verification | no |
 | `sfm_essential_test` | five-point solver, polynomial roots, noisy/outlier estimation, planar and panoramic competition | no |
 | `sfm_calibration_test` | track/graph audits, mapping holdouts, third-view prediction, robust point gradients | no |
@@ -1262,6 +1369,7 @@ PASS/FAIL and returns 0/1 — the same convention as `src/backend/tests/`.
 | `sfm_block_scale_test` | the block scale statistic on synthetic tracks: a hover, a loop, a stalled receiver, a rig, two fronts, the seam-jump mask over a model-space discontinuity, the noise gate | no |
 | `sfm_gps_scale_test` | the block scale check during growth (`--gps-scale-band`) on a corridor with a hover and a loop, true scale and with its GPS tail stretched | yes |
 | `sfm_prior_test` | pose priors in bundle adjustment: Jacobians against central differences, device against host, a gauge recovered from priors alone (`--no-gpu` keeps to the host) | yes |
+| `sfm_slam_test` | the camera tracker's parts on synthetic data: feature tracking, the window bundle and its focal, the lens search, the track file and frame plan, the Insta360 lens string; a drifted loop closed with look-alike ties refused; two models of one building laid on each other with the floor above as the rival; a track as a prior source, firm and advisory; the accelerometer alignment of a track that leans, one whose unit grows twentyfold and one that took a lift; GPS scaling a track the accelerometer cannot, and refusing a receiver that never moves | no |
 | `sfm_sensor_prior_test` | the fixed-rotation two-view and PnP estimators on scenes with equipment and outliers; the telemetry source's calibration, rotations and factors on the synthetic walk | no |
 
 `sfm_ransac_test --bench` measures 3,000 shuffled correspondences per pair for
@@ -1446,7 +1554,8 @@ port. Ordered by what blocks the most.
    1.30%, and taking it cost 568 images and 65 points of AUC. The veto is now
    0.5%, between them but nearer the fold. It fires on one dataset in eighty,
    so a third data point is worth having before trusting the number.
-8. **Nister 5-point** (calibrated init) and **EPnP**.
+8. ~~**Nister 5-point** (calibrated init) and **EPnP**.~~ -- done
+   (`geometry/EssentialFivePoint.h`, `geometry/EPnP.h`).
 9. **Automatic camera-model detection.** A fisheye capture run with the default
    rectilinear model reconstructs badly and nothing detects it. The focal
    bootstrap's peripheral inlier curve is a usable signal.

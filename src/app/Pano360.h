@@ -70,6 +70,11 @@ std::vector<Eac360Slice> eac360_slices(const Pano360Layout& l);
 bool pano360_direction(const Pano360Layout& l, int row, float x, float y,
                        float dir[3]);
 
+// pano360_direction run backwards: the track (`row`) and the pixel in it a
+// direction is read from, for a reader that samples the tracks as decoded.
+void pano360_source(const Pano360Layout& l, float x, float y, float z, int& row, float& tx,
+                    float& ty);
+
 enum class Pano360Mode { Off, Faces, Equirect };
 
 struct Pano360Options {

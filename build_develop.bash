@@ -2,17 +2,35 @@
 
 # Development build for Linux and macOS. Extra arguments are passed to CMake:
 #   ./build_develop.bash -DSS_BACKEND=vulkan -DSS_BUILD_GUI=OFF
+# Warnings fail the compile. --allow-warnings only prints them, a way past a
+# warning your compiler raises and ours do not. --warnings-at-end (CI) builds
+# to the end and then fails, so the log lists every warning.
 
-# One tree per backend, so building one does not reconfigure the other. The
-# arguments are read, never consumed: your own -B still reaches CMake, and the
+# One tree per backend, so building one does not reconfigure the other. Only
+# the warning flags are consumed: your own -B still reaches CMake, and the
 # build step below would then target a tree it did not configure.
 ss_backend=cuda
+ss_warnings=error
 for arg in "$@"; do
+    shift
     case "$arg" in
+        --warnings-at-end)
+            [ "$ss_warnings" = allow ] || ss_warnings=at-end
+            continue ;;
+        --allow-warnings)
+            ss_warnings=allow
+            continue ;;
         -DSS_BACKEND=*|-DSSPLAT_BACKEND=*)
             ss_backend=$(printf '%s' "${arg#*=}" | tr 'A-Z' 'a-z') ;;
     esac
+    set -- "$@" "$arg"
 done
+ss_werror=ON
+[ "$ss_warnings" = error ] || ss_werror=OFF
+if [ "$ss_warnings" = at-end ] && ! command -v python3 >/dev/null 2>&1; then
+    echo "--warnings-at-end needs python3" >&2
+    exit 1
+fi
 if [ "$(uname)" = "Darwin" ]; then
     build_dir=build     # one backend on macOS (Vulkan via MoltenVK)
 else
@@ -97,30 +115,6 @@ if [ "$(uname)" = "Darwin" ]; then
     esac
 fi
 
-cmake -G Ninja -B "$build_dir" "$@" || exit $?
-
-# Repair the ninja dependency log.
-if [ -f "$build_dir/.ninja_deps" ]; then
-    ss_deps_broken() {
-        case "$1" in
-            *"premature end of file"*|*"bad deps log signature"*|\
-            *"bad deps log version"*) return 0 ;;
-        esac
-        return 1
-    }
-    if ss_deps_broken "$(cmake --build "$build_dir" -- -t recompact 2>&1)"; then
-        # The rewrite is what heals it, so a second pass is what confirms it.
-        if ss_deps_broken "$(cmake --build "$build_dir" -- -t recompact 2>&1)"; then
-            echo "$build_dir/.ninja_deps did not survive a recompact -- removing it"
-            rm -f "$build_dir/.ninja_deps"
-        else
-            echo "repaired a corrupt $build_dir/.ninja_deps (this build recompiles everything once)"
-        fi
-    fi
-fi
-
-echo ""
-
 JOB_RAM_MB=750   # 750MB per job
 if [ "$(uname)" = "Darwin" ]; then
     # macOS has no MemAvailable; approximate with free+inactive pages.
@@ -159,14 +153,46 @@ fi
 MAX_JOBS_FROM_RAM=$(( AVAILABLE_MB / JOB_RAM_MB ))
 JOBS=$(( MAX_JOBS_FROM_RAM < CPU_CORES ? MAX_JOBS_FROM_RAM : CPU_CORES ))
 [ "$JOBS" -lt 1 ] && JOBS=1
+# The configure sizes its slangc pool from the same figure.
+export SS_BUILD_FREE_MB=$AVAILABLE_MB
+
+# After the default, so an explicit -DSS_WARNINGS_AS_ERRORS=OFF wins.
+cmake -G Ninja -B "$build_dir" -DSS_WARNINGS_AS_ERRORS=$ss_werror "$@" || exit $?
+
+# Repair the ninja dependency log.
+if [ -f "$build_dir/.ninja_deps" ]; then
+    ss_deps_broken() {
+        case "$1" in
+            *"premature end of file"*|*"bad deps log signature"*|\
+            *"bad deps log version"*) return 0 ;;
+        esac
+        return 1
+    }
+    if ss_deps_broken "$(cmake --build "$build_dir" -- -t recompact 2>&1)"; then
+        # The rewrite is what heals it, so a second pass is what confirms it.
+        if ss_deps_broken "$(cmake --build "$build_dir" -- -t recompact 2>&1)"; then
+            echo "$build_dir/.ninja_deps did not survive a recompact -- removing it"
+            rm -f "$build_dir/.ninja_deps"
+        else
+            echo "repaired a corrupt $build_dir/.ninja_deps (this build recompiles everything once)"
+        fi
+    fi
+fi
+
+echo ""
+
 echo "Build dir     : ${build_dir}"
 echo "Available RAM : ${AVAILABLE_MB} MB"
 echo "CPU cores     : ${CPU_CORES}"
 echo "Using jobs    : ${JOBS}"
 echo ""
 # Propagate the build's exit status.
-if ! cmake --build "$build_dir" --verbose -j"${JOBS}"; then
+ss_build=(cmake --build "$build_dir" -j"${JOBS}")
+[ "$ss_warnings" = at-end ] && ss_build=(python3 tools/check_build_warnings.py -- "${ss_build[@]}")
+if ! "${ss_build[@]}"; then
     echo "BUILD FAILED" >&2
+    [ "$ss_werror" = ON ] &&
+        echo "If a compiler warning stopped it, rerun with --allow-warnings and report the warning." >&2
     exit 1
 fi
 

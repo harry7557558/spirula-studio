@@ -11,6 +11,7 @@
 #include "checkpoint/StagedFiles.h"
 #include "core/CheckpointIO.h"
 #include "core/HostMemory.h"
+#include "core/SphericalVoronoi.h"
 
 #include <algorithm>
 #include <cmath>
@@ -87,9 +88,13 @@ static std::string _build_state_json(EngineState& s, int step, bool full) {
     emit_bg("bilagrid_rgb",    s.bilagrid_rgb,    &s.bilagrid_rgb.type, s.bilagrid_rgb.C);
     emit_bg("bilagrid_depth",  s.bilagrid_depth,  nullptr, 0);
     emit_bg("bilagrid_normal", s.bilagrid_normal, nullptr, 0);
-    j << "  \"background\": {\"mode\": "
-      << (s.background.mode == EngineBackground::Mode::Sh ? "\"sh\"" : "\"other\"")
-      << ", \"sh_degree\": " << s.background.sh_degree
+    const auto bg_mode = s.background.mode;
+    j << "  \"background\": {\"mode\": \""
+      << (bg_mode == EngineBackground::Mode::Sh   ? "sh"
+          : bg_mode == EngineBackground::Mode::Sv ? sv_format_name(s.background.sv_version)
+                                                  : "other")
+      << "\", \"sh_degree\": " << s.background.sh_degree
+      << ", \"sv_cells\": " << s.background.sv_cells
       << ", \"splat_transfer\": " << s.background.splat_transfer
       << ", \"splat_is_linear\": " << b(s.background.splat_is_linear)
       << "},\n";
@@ -153,7 +158,9 @@ struct CheckpointData {
     ColorBasis basis{};
     int sh_bits = 32;
     bool quant = false, fpbo = false;
-    int bg_degree = 0, bg_transfer = 0;
+    // SH: bg_size is the degree and bg holds float3 rows; SV: cells, floats.
+    bool bg_sv = false;
+    int bg_size = 0, bg_sv_version = 0, bg_transfer = 0;
     bool bg_linear = false;
     size_t means = kNoRange, quats = kNoRange, scales = kNoRange, opacity = kNoRange, dc = kNoRange;
     size_t sh = kNoRange, values = kNoRange, bounds = kNoRange;
@@ -269,10 +276,16 @@ static Capture describe_checkpoint(bool full) {
         d.sh = capture.view(s.world.features_sh.data_ptr(), n * k);
     }
 
-    if (s.background.mode == EngineBackground::Mode::Sh && s.background.sh_coeffs.size() > 0) {
-        d.bg_count = size_t(s.background.sh_coeffs.size());
-        d.bg = capture.view(s.background.sh_coeffs.data_ptr(), d.bg_count);
-        d.bg_degree = s.background.sh_degree;
+    const auto& bg = s.background;
+    const bool sh = bg.mode == EngineBackground::Mode::Sh && bg.sh_coeffs.size() > 0;
+    const bool sv = bg.mode == EngineBackground::Mode::Sv && bg.sv_params.size() > 0;
+    if (sh || sv) {
+        d.bg_sv = sv;
+        d.bg_count = size_t(sv ? bg.sv_params.size() : bg.sh_coeffs.size());
+        d.bg = sv ? capture.view(bg.sv_params.data_ptr(), d.bg_count)
+                  : capture.view(bg.sh_coeffs.data_ptr(), d.bg_count);
+        d.bg_size = sv ? bg.sv_cells : bg.sh_degree;
+        d.bg_sv_version = bg.sv_version;
         d.bg_transfer = s.background.splat_transfer;
         d.bg_linear = s.background.splat_is_linear;
         if (s.color_space.splat_enabled)
@@ -424,13 +437,18 @@ static void write_checkpoint(const CheckpointData& d, const std::vector<const vo
                  [&](std::ostream& ply) { write_ply(ply, d, device, y_up, camera_hash); });
     if (d.bg != kNoRange) {
         staged.write(root / "background.webp", [&](std::ostream& webp) {
-            std::vector<float3> coeffs;
-            std::vector<float> matrix;
-            const auto* bg = checkpoint_view(d, device, coeffs, d.bg, 0, d.bg_count);
+            ckpt::Skybox sky;
+            sky.format = d.bg_sv ? ckpt::Skybox::Format::Sv : ckpt::Skybox::Format::Sh;
+            sky.size = d.bg_size;
+            sky.sv_version = d.bg_sv_version;
+            const size_t floats = d.bg_sv ? d.bg_count : 3 * d.bg_count;
+            std::vector<float> scratch, matrix;
+            const float* data = checkpoint_view(d, device, scratch, d.bg, 0, floats);
+            sky.data.assign(data, data + floats);
             const auto* transform = d.matrix == kNoRange ? nullptr :
                 checkpoint_view(d, device, matrix, d.matrix, 0, 9);
-            if (!ckpt::export_background_sh_webp(webp, bg, d.bg_degree, 2 * height, height,
-                                                 d.bg_transfer, d.bg_linear, transform))
+            if (!ckpt::export_skybox_webp(webp, sky, 2 * height, height,
+                                          d.bg_transfer, d.bg_linear, transform))
                 throw std::runtime_error("failed to write checkpoint background.webp");
         });
     }
@@ -589,22 +607,22 @@ int engine_load_checkpoint(std::string input_dir, bool restore_projective_depth)
     _ensure_ppisp_optim_state();
 
     for (const auto& m : members) {
-        if (m.name == "eng.bg_sky.sh_coeffs.npy") {
-            int deg = 0;
-            int bg_transfer = s.background.splat_transfer;
-            bool bg_is_linear = s.background.splat_is_linear;
-            std::vector<float3> coefficients;
-            if (!ckpt::load_background_sh(tarpath, deg, coefficients, bg_transfer, bg_is_linear))
-                throw std::runtime_error("engine_load_checkpoint: invalid SH background");
-            engine_init_background_sh(deg, bg_transfer, bg_is_linear);
-            break;
-        }
+        if (m.name != "eng.bg_sky.sh_coeffs.npy" && m.name != "eng.bg_sky.sv_params.npy") continue;
+        int bg_transfer = s.background.splat_transfer;
+        bool bg_is_linear = s.background.splat_is_linear;
+        ckpt::Skybox sky;
+        if (!ckpt::load_skybox(tarpath, sky, bg_transfer, bg_is_linear))
+            throw std::runtime_error("engine_load_checkpoint: invalid skybox background");
+        if (sky.format == ckpt::Skybox::Format::Sv)
+            engine_init_background_sv(sky.size, sky.sv_version, bg_transfer, bg_is_linear);
+        else
+            engine_init_background_sh(sky.size, bg_transfer, bg_is_linear);
+        break;
     }
-    _ensure_bg_sh_optim_state();
+    _ensure_bg_skybox_optim_state();
 
     // Restore each saved .npy into its pool slot by name.
     std::vector<char> host_stage;
-    int restored = 0;
     if (!restore_projective_depth) engine_clear_projective_depth();
     for (auto& m : members) {
         const std::string& fn = m.name;
@@ -636,9 +654,120 @@ int engine_load_checkpoint(std::string input_dir, bool restore_projective_depth)
                 + std::to_string(info.data_bytes) + " vs slot " + std::to_string(nbytes));
 
         ckpt::read_into_device(in, info.data_offset, ptr, nbytes, host_stage);
-        ++restored;
     }
 
     backend::device_synchronize();
     return step;
+}
+
+void engine_capture_model(EngineModelSnapshot& snap, int step, const std::string& spill_path,
+                          double projected_device_peak) {
+    backend::device_synchronize();
+    check_device_copy();
+    const Capture c = describe_checkpoint(false);
+    const auto& ranges = c.data.ranges;
+    const size_t bytes = c.data.bytes;
+    snap.step = -1;
+    snap.splats = engine().cur_num_splats;
+    snap.ranges.clear();
+    for (const auto& r : ranges) snap.ranges.push_back(r.bytes);
+
+    bool in_host = bytes <= snap.host_bytes ||
+        !snapshot_rejection(projected_device_peak, bytes - snap.host_bytes, 0);
+    if (in_host && bytes > snap.host_bytes) {
+        snap.host.reset();
+        snap.host_bytes = 0;
+        try {
+            snap.host.reset(new char[bytes]);
+            snap.host_bytes = bytes;
+        } catch (const std::bad_alloc&) {
+            in_host = false;
+        }
+    }
+    std::error_code ec;
+    if (in_host) {
+        for (size_t i = 0; i < ranges.size(); ++i) {
+            backend::memcpy_sync(snap.host.get() + ranges[i].offset, c.device[i], ranges[i].bytes,
+                                 backend::MemcpyKind::DeviceToHost);
+            check_device_copy();
+        }
+        if (!snap.file.empty()) fs::remove(snap.file, ec);
+        snap.file.clear();
+    } else {
+        snap.host.reset();
+        snap.host_bytes = 0;
+        if (spill_path.empty()) throw std::runtime_error("model snapshot: no room in host memory");
+        const std::string tmp = spill_path + ".tmp";
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            std::unique_ptr<char[]> stage(new char[spirula::kFileBufferBytes]);
+            for (size_t i = 0; i < ranges.size() && out; ++i)
+                for (size_t off = 0; off < ranges[i].bytes && out; off += spirula::kFileBufferBytes) {
+                    const size_t n = std::min(spirula::kFileBufferBytes, ranges[i].bytes - off);
+                    backend::memcpy_sync(stage.get(), static_cast<const char*>(c.device[i]) + off, n,
+                                         backend::MemcpyKind::DeviceToHost);
+                    check_device_copy();
+                    out.write(stage.get(), (std::streamsize)n);
+                }
+            out.close();
+            if (!out) {
+                fs::remove(tmp, ec);
+                throw std::runtime_error("model snapshot: cannot write " + tmp);
+            }
+        }
+        fs::rename(tmp, spill_path);
+        snap.file = spill_path;
+    }
+    snap.step = step;
+}
+
+void engine_restore_model(const EngineModelSnapshot& snap) {
+    if (snap.step < 0) throw std::runtime_error("model snapshot: nothing captured");
+    EngineState& s = engine();
+    backend::device_synchronize();
+    const int64_t live = s.cur_num_splats;
+    s.cur_num_splats = snap.splats;
+    Capture c;
+    try {
+        c = describe_checkpoint(false);
+    } catch (...) {
+        s.cur_num_splats = live;
+        throw;
+    }
+    bool same = c.data.ranges.size() == snap.ranges.size();
+    size_t total = 0;
+    for (size_t i = 0; same && i < snap.ranges.size(); ++i) {
+        same = c.data.ranges[i].bytes == snap.ranges[i];
+        total += snap.ranges[i];
+    }
+    std::ifstream in;
+    if (same && !snap.file.empty()) {
+        std::error_code ec;
+        in.open(snap.file, std::ios::binary);
+        same = in && fs::file_size(snap.file, ec) == total && !ec;
+    }
+    if (!same) {
+        s.cur_num_splats = live;
+        throw std::runtime_error("model snapshot: the engine's buffers changed since it was taken");
+    }
+    DevicePool::global().set_splat_counts(s.cur_num_splats, s.max_num_splats);
+    std::unique_ptr<char[]> stage(snap.file.empty() ? nullptr : new char[spirula::kFileBufferBytes]);
+    for (size_t i = 0; i < c.device.size(); ++i) {
+        char* dst = static_cast<char*>(const_cast<void*>(c.device[i]));
+        const size_t bytes = c.data.ranges[i].bytes;
+        if (snap.file.empty()) {
+            backend::memcpy_sync(dst, snap.host.get() + c.data.ranges[i].offset, bytes,
+                                 backend::MemcpyKind::HostToDevice);
+            check_device_copy();
+            continue;
+        }
+        for (size_t off = 0; off < bytes; off += spirula::kFileBufferBytes) {
+            const size_t n = std::min(spirula::kFileBufferBytes, bytes - off);
+            if (!in.read(stage.get(), (std::streamsize)n))
+                throw std::runtime_error("model snapshot: cannot read " + snap.file);
+            backend::memcpy_sync(dst + off, stage.get(), n, backend::MemcpyKind::HostToDevice);
+            check_device_copy();
+        }
+    }
+    backend::device_synchronize();
 }

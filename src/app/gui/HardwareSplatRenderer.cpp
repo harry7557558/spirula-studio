@@ -2,6 +2,7 @@
 #include "app/gui/HardwareSplatSort.h"
 #include "app/gui/GlLoader.h"
 #include "checkpoint/SplatPly.h"
+#include "core/Env.h"
 #include "core/HostMemory.h"
 #include "core/SphericalBeta.h"
 #include "engine/Engine.h"
@@ -23,7 +24,7 @@ constexpr unsigned array_texture = 0x8c1a, rgba16f = 0x881a, rgba32f = 0x8814;
 constexpr unsigned rgb16f = 0x881b, rgb8snorm = 0x8f96;
 constexpr unsigned depth24_stencil8 = 0x88f0, depth_stencil_attachment = 0x821a;
 constexpr unsigned constant_alpha = 0x8003, one_minus_constant_alpha = 0x8004;
-constexpr unsigned texture_2d_multisample = 0x9100, rg32f = 0x8230, rg = 0x8227;
+constexpr unsigned texture_2d_multisample = 0x9100, rg32f = 0x8230, rg = 0x8227, dynamic_copy = 0x88ea;
 // One fragment a splat, in storage order: the colour the splat pass reads
 // (SPLAT_COLOR_TEXTURE in shaders.js).
 constexpr const char* kColorFs = R"(#version 150
@@ -182,9 +183,8 @@ void init() {
 }
 void check_gl() {
     const unsigned error = glGetError();
-    if (error) throw std::runtime_error(error == GL_OUT_OF_MEMORY
-        ? "Insufficient GPU memory for hardware splat rendering"
-        : "Hardware splat renderer OpenGL error " + std::to_string(error));
+    if (error == GL_OUT_OF_MEMORY) throw SplatMemoryError("Insufficient GPU memory for hardware splat rendering");
+    if (error) throw std::runtime_error("Hardware splat renderer OpenGL error " + std::to_string(error));
 }
 std::string shader(const std::string& name);
 // Substitutes ${NAME} with the shaders.js source of that name.
@@ -315,6 +315,15 @@ uint pcgHash(uint v) {
 }
 }
 
+uint64_t HardwareSplatRenderer::free_device_bytes() {
+    // Free texture memory on the actual OpenGL adapter, in KiB. It may differ from the compute adapter.
+    GLint kib[4]{};
+    if (glfwExtensionSupported("GL_NVX_gpu_memory_info")) glGetIntegerv(0x9049, kib);
+    else if (glfwExtensionSupported("GL_ATI_meminfo")) glGetIntegerv(0x87fc, kib);
+    else return 0;
+    return std::max<int64_t>(1, int64_t(kib[0]) * 1024);
+}
+
 HardwareSplatRenderer::Texture HardwareSplatRenderer::allocate(
         int64_t count, unsigned internal, unsigned format, unsigned type) {
     Texture t;
@@ -325,16 +334,15 @@ HardwareSplatRenderer::Texture HardwareSplatRenderer::allocate(
     t.layers = int((count + int64_t(t.width) * t.height - 1) / (int64_t(t.width) * t.height));
     t.layers = std::max(1, t.layers);
     int limit; glGetIntegerv(0x88ff, &limit);
-    if (t.layers > limit) throw std::runtime_error("Splat texture exceeds OpenGL array layer limit");
+    if (t.layers > limit) throw SplatMemoryError("Splat texture exceeds OpenGL array layer limit");
     glGenTextures(1, &t.id); glBindTexture(array_texture, t.id);
     glTexParameteri(array_texture, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(array_texture, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     image3(array_texture, 0, internal, t.width, t.height, t.layers, 0, format, type, nullptr);
     if (const auto error = glGetError()) {
         glDeleteTextures(1, &t.id);
-        throw std::runtime_error(error == GL_OUT_OF_MEMORY
-            ? "Insufficient GPU memory for hardware splat attributes"
-            : "OpenGL texture allocation failed: " + std::to_string(error));
+        if (error == GL_OUT_OF_MEMORY) throw SplatMemoryError("Insufficient GPU memory for hardware splat attributes");
+        throw std::runtime_error("OpenGL texture allocation failed: " + std::to_string(error));
     }
     return t;
 }
@@ -356,12 +364,13 @@ void HardwareSplatRenderer::upload(const Texture& t, int64_t first, int64_t coun
     check_gl();
 }
 
-void HardwareSplatRenderer::load(const std::string& path, const float center[3], float unit) {
+void HardwareSplatRenderer::load(const std::string& path, const float center[3], float unit,
+                                 const spirula::SplatCloud* sample) {
     destroy(); init();
     while (glGetError()) {}
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     try {
-        spirula::read_splat_ply_chunks(path, 65536, [&](const spirula::SplatCloud& c, int64_t first, int64_t total) {
+        auto upload_rows = [&](const spirula::SplatCloud& c, int64_t first, int64_t total) {
             const int64_t row = c.coeffs();
             if (!first) {
                 if (c.sh_degree > 4)
@@ -370,9 +379,9 @@ void HardwareSplatRenderer::load(const std::string& path, const float center[3],
                     throw std::runtime_error("Splat count exceeds signed OpenGL texture indexing capacity");
                 const auto available = spirula::availableRamBytes();
                 // Driver texture backing raised measured SH3 RSS to 139 bytes per splat at 100M.
-                const uint64_t host_estimate = uint64_t(total)*(88+4*row)+(256ull<<20);
+                const uint64_t host_estimate = uint64_t(total)*(88+4*row) + (sample ? 8ull << 20 : 256ull << 20);
                 if (available && host_estimate > available * 3 / 4)
-                    throw std::runtime_error("Insufficient host memory for hardware viewer positions and sorting");
+                    throw SplatMemoryError("Insufficient host memory for hardware viewer positions and sorting");
                 _count = uint32_t(total); _degree = c.sh_degree;
                 _rest = c.basis().sh_coeffs(); _lobes = c.sb_lobes;
                 _positions.resize(size_t(total) * 3);
@@ -426,7 +435,7 @@ void HardwareSplatRenderer::load(const std::string& path, const float center[3],
                 }
                 rot[i*4+3] = norm ? c.quats[i*4]*norm : 1;
                 pos[i*4+3] = 1/(1+std::exp(-c.opacities[i]));
-                const float* rest = c.features_sh.data() + i*row*3;
+                const float* rest = row ? c.features_sh.data() + i*row*3 : nullptr;
                 float max_sh = 0;
                 for (int j = 0; j < _rest*3; ++j) {
                     if (!std::isfinite(rest[j]) || std::abs(rest[j]) > 32768)
@@ -475,7 +484,9 @@ void HardwareSplatRenderer::load(const std::string& path, const float center[3],
                 upload(_textures[8+sb_at/sb_chunk], sb_at%sb_chunk, n, 4, GL_RGBA, GL_FLOAT, q);
                 sb_left -= n; sb_at += n; q += n*4;
             }
-        });
+        };
+        if (sample) upload_rows(*sample, 0, sample->num);
+        else spirula::read_splat_ply_chunks(path, 65536, upload_rows);
         glx::GenVertexArrays(1, &_vao); glx::BindVertexArray(_vao);
         glx::GenBuffers(1, &_indices); glx::BindBuffer(GL_ARRAY_BUFFER, _indices);
         _stochastic = engine_stochastic_enabled();
@@ -491,7 +502,19 @@ void HardwareSplatRenderer::load(const std::string& path, const float center[3],
             std::iota(order.begin(), order.end(), 0u);
             glx::BufferData(GL_ARRAY_BUFFER, size_t(_count)*4, order.data(), GL_STATIC_DRAW);
         } else {
-            glx::BufferData(GL_ARRAY_BUFFER, size_t(_count)*4, nullptr, GL_STREAM_DRAW);
+            // At most half the free memory, the rest left for render targets and other GPU users.
+            const uint64_t free = free_device_bytes();
+            const bool allowed = !spirula::env("VIEWER_GPU_SORT") || spirula::env_on("VIEWER_GPU_SORT");
+            if (allowed && (!free || HardwareSplatGpuSort::device_bytes(_count) <= free/2))
+                _gpu_sort.allocate(_count);
+            glx::BindBuffer(GL_ARRAY_BUFFER, _indices);
+            glx::BufferData(GL_ARRAY_BUFFER, size_t(_count)*4, nullptr, _gpu_sort.allocated() ? dynamic_copy : GL_STREAM_DRAW);
+            if (_gpu_sort.allocated() && glGetError()) {
+                _gpu_sort.destroy();
+                glx::BufferData(GL_ARRAY_BUFFER, size_t(_count)*4, nullptr, GL_STREAM_DRAW);
+            }
+            // The GPU sort reads positions from their texture.
+            if (_gpu_sort.allocated()) std::vector<float>().swap(_positions);
         }
         glx::EnableVertexAttribArray(0); attrib_i(0, 1, GL_UNSIGNED_INT, 4, nullptr); divisor(0, 1);
         glx::BindVertexArray(0); check_gl();
@@ -512,6 +535,11 @@ bool HardwareSplatRenderer::sort(const float view[16], int camera) {
         const int first = planar ? 8 : 0, last = planar ? 12 : 16;
         return std::equal(_last_view.begin()+first, _last_view.begin()+last, view+first);
     };
+    if (_gpu_sort.allocated()) {
+        if (!matches()) _gpu_sort.sort(_textures[0].id, view, camera, _indices);
+        std::copy(view, view+16, _last_view.begin()); _last_camera = camera;
+        return true;
+    }
     auto upload_order = [&] {
         glx::BindBuffer(GL_ARRAY_BUFFER, _indices);
         buffer_sub(GL_ARRAY_BUFFER, 0, size_t(_count)*4, _order.data());
@@ -568,7 +596,7 @@ unsigned HardwareSplatRenderer::render(int W, int H, const float view[16], int c
     std::vector<float> state(view, view+16);
     state.insert(state.end(), gamut, gamut+9);
     for (float v : {float(W),float(H),float(camera),fx,fy,float(primitive),float(degree),float(transfer),
-                    float(linear),float(buffer)})
+                    float(linear),float(buffer),float(_light)})
         state.push_back(v);
     const bool sh = buffer == Buffer::Sh;
     const int output = buffer == Buffer::Rgb || buffer == Buffer::RgbRaw || sh ? 0
@@ -759,7 +787,8 @@ unsigned HardwareSplatRenderer::render(int W, int H, const float view[16], int c
         auto t = [this](const char* name) { return glx::GetUniformLocation(_tone, name); };
         glx::Uniform1i(t("uHdr"), 0); glx::Uniform1i(t("uTransfer"), transfer);
         glx::Uniform1i(t("uIsLinear"), linear); glx::Uniform1f(t("uExposure"), 1);
-        glx::Uniform3f(t("uBackground"), 0,0,0); matrix3(t("uGamut"), 1, GL_TRUE, gamut);
+        const float bg = _light ? 1.0f : 0.0f;
+        glx::Uniform3f(t("uBackground"), bg,bg,bg); matrix3(t("uGamut"), 1, GL_TRUE, gamut);
     } else {
         const unsigned shown = _buffers[camera];
         glx::UseProgram(shown);
@@ -796,6 +825,7 @@ void HardwareSplatRenderer::destroy() {
     if (context && _frame_copy) glx::DeleteProgram(_frame_copy);
     if (context && _stencil) glx::DeleteRenderbuffers(1, &_stencil);
     if (context && _frame_depth) glx::DeleteRenderbuffers(1, &_frame_depth);
+    _gpu_sort.destroy();
     if (context && _indices) glx::DeleteBuffers(1, &_indices);
     if (context && _vao) glx::DeleteVertexArrays(1, &_vao);
     if (context && _fbo[0]) glx::DeleteFramebuffers(7, _fbo);

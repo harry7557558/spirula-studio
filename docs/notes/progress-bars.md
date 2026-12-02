@@ -7,13 +7,14 @@ Every bar in the GUI is a `ProgressClock` (`app/gui/ProgressClock.h`) drawn by
   so a step whose items get dearer as it goes does not race through its first
   half and crawl through its second.
 - **It never goes back.** A total that grows, or an estimate that rises,
-  holds the bar where it is until the clock catches up.
+  holds the bar where it is until the clock catches up. The displayed ETA
+  can rise as soon as a new estimate comes in.
 - **It errs toward jumping forward near the end.** Every estimate below is
   biased long, so a wrong one ends in a jump rather than a crawl.
 - **It moves when the job reports, not in between.** No interpolation: the bar
   steps, and the time left counts down between reports.
-- **It always says elapsed and time left as hh:mm:ss**, `--:--:--` while the
-  time left is unknown. Logs may keep milliseconds; bars do not.
+- **Elapsed and time left appear once below the bar**, as hh:mm:ss with
+  `--:--:--` for an unknown ETA. Bar captions carry the phase or counts.
 
 ## How the time left is estimated
 
@@ -22,7 +23,11 @@ be linear in time. From the reports the clock takes the larger of
 
 - a power law `t = T w^p` fitted in log-log over the last three quarters of
   the work, `p` held to [0.5, 3] -- it follows a job whose cost per item
-  grows (the flat mapper) or shrinks;
+  grows (the flat mapper) or shrinks. An exponent above one counts in full
+  only from a quarter of the work on, and in proportion before that
+  (`p = 1 + (p - 1) * w / 0.25`): fitted on the first percent of a job it
+  measures a change of pace, not the job, and `w^-p` turned 40 fast pairs at
+  the start of a 2,761-pair dense run into a time left of days;
 - the pace over the last 90 seconds, which catches a start-up cost the fit
   would charge to the remaining work, and a phase that slowed down.
 
@@ -39,7 +44,9 @@ so the pace stays right and the bar holds.
 **Dataset steps** (`PrepProgress.h`). One clock per step. A step entered again
 with a new label is a new phase counting something new -- reading features,
 then choosing pairs, then matching -- and gets a fresh bar; `detail()` only
-relabels.
+relabels. The clock estimates frame preparation, masking and geometry time
+from stage-wide progress. Throughput in a caption can describe only part of
+that work, such as model inference.
 
 **Matching.** The rig-mate pass verifies pairs only the first pass's results
 name, so its count is not known until then. The first pass's total includes

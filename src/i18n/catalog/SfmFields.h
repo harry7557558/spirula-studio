@@ -113,45 +113,20 @@ SS_MSG(quality_help,
     RU("Рабочее разрешение, бюджет признаков и широта отбора пар"),
     TR("Çalışma çözünürlüğü, öznitelik bütçesi ve çift seçiminin genişliği"));
 
-SS_MSG(data_type_help,
-    EN("What the capture is: individual photos, video frames, or an unordered "
-       "internet collection"),
-    JA("撮影の種類: 個別の写真、動画のフレーム、または順序のないインターネット"
-       "収集"),
-    ZH_HANS("拍摄的性质：独立照片、视频帧，或来自互联网的无序集合"),
-    ZH_HANT("拍攝的性質：獨立照片、影片影格，或來自網際網路的無序集合"),
-    KO("촬영의 성격: 개별 사진, 동영상 프레임, 또는 순서 없는 인터넷 모음"),
-    DE("Was die Aufnahme ist: einzelne Fotos, Videobilder oder eine ungeordnete "
-       "Internetsammlung"),
-    FR("Ce qu'est la prise de vue : photos individuelles, images de vidéo, ou "
-       "collection internet sans ordre"),
-    ES("Qué es la captura: fotos sueltas, fotogramas de vídeo, o una colección "
-       "de internet sin orden"),
-    PT("O que é a captura: fotos avulsas, quadros de vídeo, ou uma coleção da "
-       "internet sem ordem"),
-    IT("Che cos'è la ripresa: foto singole, fotogrammi di un video, o una "
-       "raccolta internet senza ordine"),
-    NL("Wat de opname is: losse foto's, videobeelden, of een ongeordende "
-       "internetverzameling"),
-    RU("Что представляет собой съёмка: отдельные фотографии, кадры видео или "
-       "неупорядоченная интернет-подборка"),
-    TR("Çekimin ne olduğu: tek tek fotoğraflar, video kareleri ya da sırasız "
-       "bir internet derlemesi"));
-
 SS_MSG(pairs_help,
-    EN("Which image pairs are matched; auto is GPU pair selection at 100 images or more, sequential (plus loop closure) for video below that, and exhaustive otherwise"),
-    JA("どの画像ペアをマッチングするか。auto は画像 100 枚以上なら GPU によるペア選択、それ未満の動画なら sequential（ループ閉じ込みつき）、それ以外は exhaustive"),
-    ZH_HANS("匹配哪些图像对；auto 表示图像达到 100 张以上时用 GPU 筛选像对，低于此数的视频用 sequential（并做回环闭合），其余情况用 exhaustive"),
-    ZH_HANT("匹配哪些影像對；auto 表示影像達到 100 張以上時用 GPU 篩選影像對，低於此數的影片用 sequential（並做迴環閉合），其餘情況用 exhaustive"),
-    KO("어떤 이미지 쌍을 매칭할지. auto 는 이미지가 100장 이상이면 GPU 쌍 선택, 그보다 적은 동영상이면 sequential(루프 클로저 포함), 그 밖에는 exhaustive"),
-    DE("Welche Bildpaare zugeordnet werden; auto heißt GPU-Paarauswahl ab 100 Bildern, sequential (mit Schleifenschluss) für Video darunter, sonst exhaustive"),
-    FR("auto : sélection GPU à partir de 100 images ; en dessous, sequential avec fermeture de boucle pour la vidéo, exhaustive sinon."),
-    ES("auto: selección GPU desde 100 imágenes; por debajo, sequential con cierre de bucle para vídeo, exhaustive en otro caso."),
-    PT("auto: seleção GPU a partir de 100 imagens; abaixo, sequential com fecho de laço para vídeo, exhaustive nos outros casos."),
-    IT("auto: selezione GPU da 100 immagini; sotto, sequential con chiusura d’anello per video, altrimenti exhaustive."),
-    NL("Welke beeldparen gematcht worden; auto is paarselectie op de GPU vanaf 100 beelden, sequential (met lussluiting) voor video daaronder, en anders exhaustive"),
-    RU("Какие пары изображений сопоставляются; auto -- это отбор пар на GPU от 100 изображений, sequential (с замыканием петли) для видео ниже этого числа и exhaustive в остальных случаях"),
-    TR("auto: 100 görüntüden itibaren GPU seçimi; altında videoda döngü kapatmalı sequential, diğerlerinde exhaustive."));
+    EN("Which image pairs are matched: prefilter (each image's best partners by a GPU score), sequential (file-order neighbours plus loop closure) or exhaustive"),
+    JA("どの画像ペアをマッチングするか。prefilter は各画像の高スコアの相手（GPU によるペア選択）、sequential はファイル順の隣接とループ閉じ込み、exhaustive はすべてのペア"),
+    ZH_HANS("匹配哪些图像对：prefilter 为每张图像保留得分最高的伙伴（GPU 筛选像对），sequential 取文件顺序上的相邻图像并做回环闭合，exhaustive 取所有像对"),
+    ZH_HANT("匹配哪些影像對：prefilter 為每張影像保留得分最高的夥伴（GPU 篩選影像對），sequential 取檔案順序上的相鄰影像並做迴環閉合，exhaustive 取所有影像對"),
+    KO("어떤 이미지 쌍을 매칭할지. prefilter 는 각 이미지의 점수가 높은 상대(GPU 쌍 선택), sequential 은 파일 순서의 이웃과 루프 클로저, exhaustive 는 모든 쌍"),
+    DE("Zugeordnete Bildpaare: prefilter (beste Partner je Bild per GPU-Bewertung), sequential (Nachbarn in Dateireihenfolge mit Schleifenschluss) oder exhaustive"),
+    FR("Paires appariées : prefilter (meilleurs partenaires de chaque image, score GPU), sequential (voisines par ordre de fichier, avec fermeture de boucle) ou exhaustive"),
+    ES("Pares emparejados: prefilter (mejores compañeras de cada imagen, puntuación GPU), sequential (vecinas en orden de archivo, con cierre de bucle) o exhaustive"),
+    PT("Pares emparelhados: prefilter (melhores parceiras de cada imagem, pontuação GPU), sequential (vizinhas por ordem de ficheiro, com fecho de laço) ou exhaustive"),
+    IT("Coppie abbinate: prefilter (partner migliori di ogni immagine, punteggio GPU), sequential (vicine in ordine di file, con chiusura d'anello) o exhaustive"),
+    NL("Gematchte beeldparen: prefilter (beste partners per beeld volgens GPU-score), sequential (buren in bestandsvolgorde met lussluiting) of exhaustive"),
+    RU("Сопоставляемые пары: prefilter (лучшие партнёры каждого изображения по оценке GPU), sequential (соседи по порядку файлов с замыканием петли) или exhaustive"),
+    TR("Eşleştirilen çiftler: prefilter (her görüntünün GPU puanına göre en iyi eşleri), sequential (dosya sırasındaki komşular, döngü kapatmayla) veya exhaustive"));
 
 SS_MSG(overlap_help,
     EN("Neighbours each image is paired with under --pairs sequential and along a --sequence, and how far apart two images of a sequence still count as neighbours in mapping"),
@@ -214,21 +189,6 @@ SS_MSG(quadratic_overlap_help,
        "как в COLMAP"),
     TR("Sıralı pencere her görüntüyü dosya sırasında 16, 32, 64 ... uzaktaki "
        "görüntülerle de eşleştirir; COLMAP gibi 2^(overlap-1)'e kadar"));
-
-SS_MSG(prefilter_sequential_help,
-    EN("Also matches file-order neighbors within each folder during GPU pair selection, using --overlap and --quadratic-overlap. Preserves weak sequence links."),
-    JA("GPUペア選択時に、各フォルダのファイル順でも近傍を照合します。--overlap と --quadratic-overlap を使い、弱い連続リンクを補います。"),
-    ZH_HANS("GPU 像对筛选时，也按各文件夹中的文件顺序匹配邻居，使用 --overlap 和 --quadratic-overlap，保留较弱的序列连接。"),
-    ZH_HANT("GPU 影像對篩選時，也按各資料夾中的檔案順序比對鄰居，使用 --overlap 和 --quadratic-overlap，保留較弱的序列連接。"),
-    KO("GPU 쌍 선택 시 폴더별 파일 순서 이웃도 매칭합니다. --overlap과 --quadratic-overlap으로 약한 순차 연결을 보존합니다."),
-    DE("Matcht bei GPU-Paarauswahl auch Dateinachbarn je Ordner mit --overlap und --quadratic-overlap, um schwache Sequenzverbindungen zu erhalten."),
-    FR("Lors de la sélection GPU, apparie aussi les voisins par ordre de fichier avec --overlap et --quadratic-overlap pour garder les liens faibles."),
-    ES("En selección GPU, empareja también vecinos por orden de archivo con --overlap y --quadratic-overlap para conservar enlaces débiles."),
-    PT("Na seleção GPU, combina também vizinhos por ordem de ficheiro com --overlap e --quadratic-overlap para manter ligações fracas."),
-    IT("Nella selezione GPU abbina anche i vicini per ordine di file con --overlap e --quadratic-overlap, mantenendo i legami deboli."),
-    NL("Matcht bij GPU-paarselectie ook bestandsburen per map met --overlap en --quadratic-overlap om zwakke reeksverbindingen te behouden."),
-    RU("При GPU-отборе пар также сопоставляет соседние файлы в папке через --overlap и --quadratic-overlap, сохраняя слабые связи последовательности."),
-    TR("GPU çift seçiminde klasör içi dosya komşularını da --overlap ve --quadratic-overlap ile eşleştirerek zayıf sıralı bağlantıları korur."));
 
 SS_MSG(rig_pairs_help,
     EN("Also match the other lenses of each verified dual-fisheye pair.\n- cam0 to cam0 adds cam1 to cam1 for those frames.\n- cam0 to cam1 adds the reversed cam1 to cam0 pair."),
@@ -3549,6 +3509,66 @@ SS_MSG(metric_max_error_help,
        "берёт радиус из разброса позиций вокруг подгонки"),
     TR("Oturtulan konumdan bu kadar metreden uzak kameralar aykırıdır; 0, yarıçapı "
        "konumların oturtma etrafındaki saçılımından alır"));
+
+SS_MSG(track_help,
+    EN("Camera track that frame extraction wrote for these images (extract --slam): adds pairs along the path, drops pairs matched to another place, starts mapping from its poses."),
+    JA("フレーム抽出がこれらの画像用に書き出したカメラ軌跡（extract --slam）。経路沿いのペアを追加し、別の場所に一致したペアを除外し、その姿勢からマッピングを開始します。"),
+    ZH_HANS("帧提取为这些图像写出的相机轨迹（extract --slam）。沿路径补充像对，丢弃匹配到别处的像对，并从其位姿开始建图。"),
+    ZH_HANT("影格擷取為這些影像寫出的相機軌跡（extract --slam）。沿路徑補充影像對，丟棄匹配到別處的影像對，並從其位姿開始建圖。"),
+    KO("프레임 추출이 이 이미지들을 위해 기록한 카메라 궤적(extract --slam). 경로를 따라 쌍을 추가하고, 다른 장소에 매칭된 쌍을 제외하며, 그 자세에서 매핑을 시작합니다."),
+    DE("Kamerabahn der Bildextraktion zu diesen Bildern (extract --slam): ergänzt Paare entlang des Wegs, verwirft Paare an anderem Ort, startet das Mapping aus ihren Posen."),
+    FR("Trajectoire écrite par l’extraction pour ces images (extract --slam) : ajoute des paires le long du parcours, écarte celles d’un autre lieu, démarre depuis ses poses."),
+    ES("Trayectoria que la extracción escribió para estas imágenes (extract --slam): añade pares por el recorrido, descarta los de otro lugar e inicia el mapeo desde sus poses."),
+    PT("Trajetória que a extração gravou para estas imagens (extract --slam): acrescenta pares pelo percurso, descarta os de outro lugar e inicia o mapeamento pelas suas poses."),
+    IT("Traiettoria scritta dall’estrazione per queste immagini (extract --slam): aggiunge coppie lungo il percorso, scarta quelle di un altro luogo, avvia la mappatura dalle pose."),
+    NL("Camerapad van de extractie bij deze beelden (extract --slam): voegt paren langs het pad toe, verwerpt paren van een andere plek, start het mappen vanuit zijn poses."),
+    RU("Траектория камеры от извлечения кадров (extract --slam): добавляет пары вдоль пути, отбрасывает пары с другим местом, начинает построение с её поз."),
+    TR("Kare çıkarmanın bu görüntüler için yazdığı kamera izi (extract --slam): yol boyunca çift ekler, başka yerle eşleşenleri atar, haritalamayı pozlarından başlatır."));
+
+SS_MSG(track_pairs_help,
+    EN("Match the pairs the camera track makes neighbours: along the path, and where the path returned to a place"),
+    JA("カメラ軌跡で隣り合うペア（経路沿いと再訪箇所）をマッチングします"),
+    ZH_HANS("匹配相机轨迹判定为相邻的像对：沿路径以及路径回到同一地点处"),
+    ZH_HANT("匹配相機軌跡判定為相鄰的影像對：沿路徑以及路徑回到同一地點處"),
+    KO("카메라 궤적상 이웃한 쌍(경로를 따라, 그리고 경로가 되돌아온 곳)을 매칭합니다"),
+    DE("Die Paare abgleichen, die die Kamerabahn zu Nachbarn macht: entlang des Wegs und wo er an einen Ort zurückkehrte"),
+    FR("Apparier les paires que la trajectoire rend voisines : le long du parcours et là où il revient au même endroit"),
+    ES("Emparejar los pares que la trayectoria hace vecinos: a lo largo del recorrido y donde este volvió a un lugar"),
+    PT("Casar os pares que a trajetória torna vizinhos: ao longo do percurso e onde ele voltou a um lugar"),
+    IT("Abbinare le coppie che la traiettoria rende vicine: lungo il percorso e dove è tornato in un luogo"),
+    NL("De paren matchen die het camerapad tot buren maakt: langs het pad en waar het op een plek terugkwam"),
+    RU("Сопоставлять пары, которые траектория делает соседними: вдоль пути и там, где путь вернулся в то же место"),
+    TR("Kamera izinin komşu yaptığı çiftleri eşleştir: yol boyunca ve yolun aynı yere döndüğü yerlerde"));
+
+SS_MSG(track_verify_help,
+    EN("Drop a pair whose matches place the two cameras where the camera track says they were not: the same-looking place elsewhere"),
+    JA("マッチが示すカメラ位置がカメラ軌跡と矛盾するペア（別の場所にある同じ見た目の箇所）を除外します"),
+    ZH_HANS("若匹配得出的两个相机位置与相机轨迹不符（别处外观相同的地方），则丢弃该像对"),
+    ZH_HANT("若匹配得出的兩個相機位置與相機軌跡不符（別處外觀相同的地方），則丟棄該影像對"),
+    KO("매칭이 가리키는 두 카메라의 위치가 카메라 궤적과 어긋나는 쌍(다른 곳의 똑같아 보이는 장소)을 제외합니다"),
+    DE("Ein Paar verwerfen, dessen Zuordnungen die Kameras dorthin setzen, wo sie laut Kamerabahn nicht waren: der gleich aussehende Ort anderswo"),
+    FR("Écarter une paire dont les correspondances placent les caméras là où la trajectoire dit qu’elles n’étaient pas : un lieu identique ailleurs"),
+    ES("Descartar un par cuyas correspondencias sitúan las cámaras donde la trayectoria dice que no estaban: el lugar de igual aspecto en otra parte"),
+    PT("Descartar um par cujas correspondências põem as câmeras onde a trajetória diz que não estavam: o lugar de mesmo aspecto em outra parte"),
+    IT("Scartare una coppia le cui corrispondenze collocano le camere dove la traiettoria dice che non erano: il luogo identico altrove"),
+    NL("Een paar verwerpen waarvan de matches de camera's plaatsen waar ze volgens het camerapad niet waren: de gelijk ogende plek elders"),
+    RU("Отбрасывать пару, чьи соответствия ставят камеры туда, где по траектории их не было: такое же на вид место в другой точке"),
+    TR("Eşleşmeleri iki kamerayı kamera izinin olmadıklarını söylediği yere koyan çifti at: başka yerdeki aynı görünen mekan"));
+
+SS_MSG(track_seed_help,
+    EN("Start each tracked chunk's model from its tracked poses instead of from a seed pair, then merge the chunks and register the remaining images"),
+    JA("追跡した各区間のモデルをシードペアではなく追跡姿勢から開始し、その後に区間を結合して残りの画像を登録します"),
+    ZH_HANS("每段轨迹的模型从跟踪位姿而非种子像对开始，然后合并各段并注册其余图像"),
+    ZH_HANT("每段軌跡的模型從追蹤位姿而非種子影像對開始，然後合併各段並註冊其餘影像"),
+    KO("추적한 각 구간의 모델을 시드 쌍이 아니라 추적 자세에서 시작한 뒤, 구간을 병합하고 나머지 이미지를 등록합니다"),
+    DE("Jeden verfolgten Abschnitt aus seinen Posen statt aus einem Startpaar aufbauen, dann die Abschnitte zusammenführen und die übrigen Bilder registrieren"),
+    FR("Démarrer le modèle de chaque segment suivi à partir de ses poses plutôt que d’une paire initiale, puis fusionner les segments et recaler les images restantes"),
+    ES("Iniciar el modelo de cada tramo seguido desde sus poses en vez de un par semilla, luego fusionar los tramos y registrar las imágenes restantes"),
+    PT("Iniciar o modelo de cada trecho rastreado pelas suas poses em vez de um par semente, depois fundir os trechos e registrar as imagens restantes"),
+    IT("Avviare il modello di ogni tratto tracciato dalle sue pose invece che da una coppia iniziale, poi unire i tratti e registrare le immagini rimanenti"),
+    NL("Het model van elk gevolgd stuk starten vanuit zijn gevolgde poses in plaats van een startpaar, daarna de stukken samenvoegen en de overige beelden registreren"),
+    RU("Начинать модель каждого отслеженного участка с его поз, а не с начальной пары, затем объединять участки и регистрировать оставшиеся снимки"),
+    TR("İzlenen her parçanın modelini tohum çifti yerine izlenen pozlarından başlat, sonra parçaları birleştir ve kalan görüntüleri kaydet"));
 
 SS_MSG(telemetry_help,
     EN("Video telemetry covering the images. Supports Insta360 .insv, GoPro .360/.mp4, DJI .OSV and CAMM.\n- Accelerometer sets up. Accelerometer and GPS set scale. GPS sets heading and location.\n- Frame names need source indices. A manifest can specify one video per camera group."),
