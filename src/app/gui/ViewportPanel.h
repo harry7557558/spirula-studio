@@ -106,6 +106,8 @@ public:
         _cam.speed_exp = src._cam.speed_exp;
         _auto_nav_mode = false;
     }
+    // A navigation mode from a shortcut, the way the options row sets it.
+    void set_nav_mode(int mode);
 
     // The point or triangle count on the control row; off where the owner
     // already shows it.
