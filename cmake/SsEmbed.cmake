@@ -35,6 +35,51 @@ function(ss_embed_file input output_header symbol)
         PROPERTY CMAKE_CONFIGURE_DEPENDS ${input})
 endfunction()
 
+# ss_embed_artwork(<output_header> <name>...)
+#
+# kEmbeddedArtwork[]: rainbow (app_icon.h, app_banner.h), then for each name
+# assets/artwork/<name>_icon.* and _banner.*, from tools/make_icon.py --theme.
+function(ss_embed_artwork output_header)
+    set(arrays "")
+    set(rows "")
+    foreach(name ${ARGN})
+        foreach(part icon banner)
+            file(GLOB f CONFIGURE_DEPENDS ${SS_ROOT}/assets/artwork/${name}_${part}.*)
+            list(LENGTH f n)
+            if(NOT n EQUAL 1)
+                message(FATAL_ERROR "assets/artwork/${name}_${part}.*: expected one file, "
+                    "found ${n}. Render it with tools/make_icon.py --theme ${name}.")
+            endif()
+            file(READ ${f} hex HEX)
+            ss_hex_to_literal("${hex}" bytes)
+            string(APPEND arrays "inline const unsigned char kArtwork_${name}_${part}[] =\n${bytes};\n")
+            set_property(DIRECTORY ${SS_ROOT} APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${f})
+        endforeach()
+        string(APPEND rows
+            "    {\"${name}\", kArtwork_${name}_icon, sizeof(kArtwork_${name}_icon) - 1,\n"
+            "     kArtwork_${name}_banner, sizeof(kArtwork_${name}_banner) - 1},\n")
+    endforeach()
+    # -1: a string literal brings a terminator the byte count must not include.
+    string(CONCAT text
+        "#pragma once\n"
+        "// AUTO-GENERATED from ss_embed_artwork() in cmake/SsApps.cmake -- do not edit.\n"
+        "#include \"app_generated/app_banner.h\"\n"
+        "#include \"app_generated/app_icon.h\"\n"
+        "#include <cstddef>\n"
+        "struct EmbeddedArtwork {\n"
+        "    const char* id;\n"
+        "    const unsigned char* icon;\n"
+        "    size_t icon_size;\n"
+        "    const unsigned char* banner;\n"
+        "    size_t banner_size;\n"
+        "};\n"
+        "${arrays}"
+        "inline const EmbeddedArtwork kEmbeddedArtwork[] = {\n"
+        "    {\"rainbow\", kAppIcon, kAppIconSize, kAppBanner, kAppBannerSize},\n"
+        "${rows}};\n")
+    ss_write_if_different(${output_header} "${text}")
+endfunction()
+
 # ss_cjk_faces()
 #
 # assets/fonts/cjk_faces.txt -> cjk_faces.h (the downloadable full faces) and

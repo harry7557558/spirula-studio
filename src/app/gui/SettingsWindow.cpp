@@ -3,6 +3,8 @@
 
 #include "app/gui/GuiApp.h"
 
+#include "app/gui/Artwork.h"
+#include "app/gui/DesktopEntry.h"
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/Ui.h"
 #include "i18n/Locale.h"
@@ -26,7 +28,7 @@ namespace gui {
 
 namespace {
 
-enum Section { General, Look, Panels, Keys, About, kSections };
+enum Section { General, Look, Art, Panels, Keys, About, kSections };
 
 // One entry down the side: an icon and a name, filled when chosen.
 bool nav_item(const i18n::Msg& name, Icon icon, bool active, float w) {
@@ -89,6 +91,46 @@ bool theme_tile(const i18n::Msg& name, Appearance::Theme t, bool chosen) {
     return hit;
 }
 
+// One design in the Icon & Banner picker, its name on hover, ringed when chosen.
+bool artwork_tile(int i, unsigned tex, ImVec2 size, float round, bool chosen) {
+    const ImVec2 p = ImGui::GetCursorScreenPos(), q(p.x + size.x, p.y + size.y);
+    ImGui::PushID(i);
+    const bool hit = ui::InvisibleButtonRaw("##art", size);
+    ImGui::PopID();
+    const bool hot = ImGui::IsItemHovered();
+    if (hot) ui::SetTooltipRaw(artwork_name(i));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (tex)
+        dl->AddImageRounded((ImTextureID)(intptr_t)tex, p, q, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, round);
+    if (chosen || hot) {
+        const float o = px(3.0f);
+        dl->AddRect(ImVec2(p.x - o, p.y - o), ImVec2(q.x + o, q.y + o),
+                    ImGui::GetColorU32(chosen ? kAccentText : kTextHint), round + o, 0,
+                    chosen ? px(2.0f) : px(1.0f));
+    }
+    return hit;
+}
+
+// Tiles of `size` in rows across the width there is, inset for their rings;
+// returns the one clicked, or -1.
+template <class Tex>
+int artwork_grid(const char* id, ImVec2 size, float round, int chosen, Tex tex) {
+    const float gap = px(kSpaceM), ring = px(3.0f);
+    const int per_row =
+        std::max(1, (int)((ImGui::GetContentRegionAvail().x - 2.0f * ring + gap) / (size.x + gap)));
+    int picked = -1;
+    ImGui::PushID(id);
+    ImGui::Indent(ring);
+    for (int i = 0; i < artwork_count(); i++) {
+        if (i % per_row) ImGui::SameLine(0.0f, gap);
+        else if (i) ImGui::Dummy(ImVec2(0.0f, px(kSpaceXs)));
+        if (artwork_tile(i, tex(i), size, round, i == chosen)) picked = i;
+    }
+    ImGui::Unindent(ring);
+    ImGui::PopID();
+    return picked;
+}
+
 const i18n::Msg* const kAccentNames[kAccentCount] = {
     &msg::accent_violet, &msg::accent_blue, &msg::accent_teal,
     &msg::accent_green,  &msg::accent_amber, &msg::accent_rose,
@@ -119,8 +161,8 @@ void GuiApp::draw_settings_window() {
         Icon icon;
     } sections[kSections] = {
         {&msg::settings_general, Icon::Settings}, {&msg::settings_appearance, Icon::Sparkle},
-        {&msg::settings_panels, Icon::Layers},    {&msg::shortcuts_title, Icon::Grid},
-        {&msg::menu_about, Icon::Info},
+        {&msg::settings_artwork, Icon::Image},    {&msg::settings_panels, Icon::Layers},
+        {&msg::shortcuts_title, Icon::Grid},      {&msg::menu_about, Icon::Info},
     };
     const float nav_w = px(200.0f);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, kCardBg);
@@ -300,6 +342,34 @@ void GuiApp::draw_settings_window() {
             if (ui::Segmented("##textsize", &ts, {&msg::text_small, &msg::text_default, &msg::text_large})) {
                 a.text = kTextSizes[ts];
                 changed_look();
+            }
+            break;
+        }
+        case Art: {
+            ImGui::PushTextWrapPos(0.0f);
+            ui::TextDisabled(msg::artwork_help);
+            ImGui::PopTextWrapPos();
+            ImGui::Dummy(ImVec2(0.0f, px(kSpaceXs)));
+            form_label(msg::artwork_icon.get());
+            ImGui::NewLine();
+            const float is = px(56.0f);
+            const int icon = artwork_grid("##icons", ImVec2(is, is), is * 0.22f, a.icon, artwork_icon_texture);
+            if (icon >= 0 && icon != a.icon) {
+                a.icon = icon;
+                set_window_icon(nullptr, icon);
+                register_desktop_entry(icon);
+                save_settings();
+            }
+            ImGui::Dummy(ImVec2(0.0f, px(kSpaceM)));
+            form_label(msg::artwork_banner.get());
+            ImGui::NewLine();
+            const float gap = px(kSpaceM);
+            const float bw = std::floor((ImGui::GetContentRegionAvail().x - px(6.0f) - 2.0f * gap) / 3.0f);
+            const int banner = artwork_grid("##banners", ImVec2(bw, std::round(bw * 0.3f)), corner_px(6.0f),
+                                            a.banner, artwork_banner_thumb);
+            if (banner >= 0 && banner != a.banner) {
+                a.banner = banner;
+                save_settings();
             }
             break;
         }

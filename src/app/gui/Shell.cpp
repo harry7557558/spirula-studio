@@ -3,12 +3,10 @@
 
 #include "app/gui/GuiApp.h"
 
-#include "app/gui/GlLoader.h"
+#include "app/gui/Artwork.h"
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/Icons.h"
 #include "app/gui/Ui.h"
-#include "app_generated/app_icon.h"
-#include "external/stb_image.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Brand.h"
 #include "i18n/catalog/Dataset.h"
@@ -29,26 +27,7 @@ namespace dmsg = spirula::i18n::msg::dataset;
 
 namespace gui {
 
-// One window and an image that never changes: the driver frees it with the context.
-unsigned app_icon_texture() {
-    static const unsigned tex = [] {
-        int w = 0, h = 0, comp = 0;
-        unsigned char* px = stbi_load_from_memory(kAppIcon, (int)kAppIconSize, &w, &h, &comp, 4);
-        if (!px) return 0u;
-        unsigned id = 0;
-        glGenTextures(1, &id);
-        glBindTexture(GL_TEXTURE_2D, id);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
-        stbi_image_free(px);
-        return id;
-    }();
-    return tex;
-}
+unsigned app_icon_texture() { return artwork_icon_texture(appearance().icon); }
 
 bool GuiApp::workspace_working(Screen s) const {
     switch (s) {

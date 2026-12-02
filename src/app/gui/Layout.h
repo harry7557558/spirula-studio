@@ -100,6 +100,8 @@ struct Appearance {
     float corners = 0.5f;    // the share of each corner's radius kept: 0 is square
     bool compact = true;     // the earlier interface's padding, gaps and text
     float text = 1.0f;       // the text's share of the interface size
+    int icon = 0;            // into the built-in designs (Artwork.h); 0 is rainbow
+    int banner = 0;
 };
 Appearance& appearance();
 // The light theme: what is drawn on its surfaces goes darker, not lighter.

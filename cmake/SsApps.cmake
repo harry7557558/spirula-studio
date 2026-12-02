@@ -306,6 +306,25 @@ if(SS_BUILD_GUI)
         ${CMAKE_BINARY_DIR}/app_generated/app_banner.h
         AppBanner)
 
+    # The other designs Settings > Icon & Banner offers beside those two,
+    # rendered by tools/make_icon.py --theme. Comment a line out to leave
+    # that design out of the build.
+    ss_embed_artwork(${CMAKE_BINARY_DIR}/app_generated/app_artwork.h
+        pearls
+        quilling
+        stairwell
+        specimen
+        paperweight
+        abyss
+        galaxy
+        beach
+        armillary
+        ribbon
+        neon
+        engraving
+        jetty
+    )
+
     ss_embed_file(${SS_ROOT}/viewer/js/shaders.js
         ${CMAKE_BINARY_DIR}/app_generated/splat_shaders.h SplatShaders)
 

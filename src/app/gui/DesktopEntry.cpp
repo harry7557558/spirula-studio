@@ -5,7 +5,7 @@
 #if !defined(_WIN32) && !defined(__APPLE__)
 #include "app/AppPaths.h"
 #include "app/Tools.h"
-#include "app_generated/app_icon.h"
+#include "app/gui/Artwork.h"
 #include "i18n/catalog/Brand.h"
 
 #include <cstdlib>
@@ -83,7 +83,7 @@ std::string exec_arg(const std::string& s) {
 
 }  // namespace
 
-void register_desktop_entry() {
+void register_desktop_entry(int design) {
     const std::string exe = app::exe_path();
     const fs::path base = data_home();
     if (exe.empty() || base.empty()) return;
@@ -91,8 +91,12 @@ void register_desktop_entry() {
     const std::string id = kDesktopAppId;
     const fs::path entry = base / "applications" / (id + ".desktop");
     // Before the entry is examined: one that was customized keeps its text but still gets the icon.
-    const fs::path icon = base / "icons" / "hicolor" / "128x128" / "apps" / (id + ".png");
-    write_if_changed(icon, std::string((const char*)kAppIcon, kAppIconSize));
+    // Each other design has a path of its own, so the entry changes with it and the shell reloads.
+    const Artwork art = artwork(design);
+    const fs::path icon = design == 0
+        ? base / "icons" / "hicolor" / "128x128" / "apps" / (id + ".png")
+        : base / "icons" / "hicolor" / "256x256" / "apps" / (id + "-" + art.id + ".png");
+    write_if_changed(icon, std::string((const char*)art.icon, art.icon_size));
 
     const std::string current = read_file(entry);
     if (!current.empty() && !desktop_entry_generated(current)) return;
@@ -115,7 +119,7 @@ void register_desktop_entry() {
 
 #else
 
-void register_desktop_entry() {}
+void register_desktop_entry(int) {}
 
 #endif
 

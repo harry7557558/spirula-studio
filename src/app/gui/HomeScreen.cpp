@@ -2,13 +2,11 @@
 
 #include "app/gui/GuiApp.h"
 
+#include "app/gui/Artwork.h"
 #include "app/gui/DatasetPrep.h"
-#include "app/gui/GlLoader.h"
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/Subprocess.h"
 #include "app/gui/Ui.h"
-#include "app_generated/app_banner.h"
-#include "external/stb_image.h"
 #include "i18n/catalog/Brand.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/Render.h"
@@ -140,44 +138,12 @@ bool GuiApp::recent_blocked(const RecentItem& it) const {
 // Home
 // ===========================================================================
 
-namespace {
-
-// The masthead texture, decoded and uploaded on the first home screen. There
-// is one window and the image never changes, so it outlives every caller and
-// the driver frees it with the context.
-unsigned banner_texture(int* w, int* h) {
-    static int bw = 0, bh = 0;
-    static const unsigned tex = [] {
-        int comp = 0;
-        unsigned char* px = stbi_load_from_memory(
-            kAppBanner, (int)kAppBannerSize, &bw, &bh, &comp, 4);
-        if (!px) return 0u;
-        unsigned id = 0;
-        glGenTextures(1, &id);
-        glBindTexture(GL_TEXTURE_2D, id);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, bw, bh, 0, GL_RGBA,
-                     GL_UNSIGNED_BYTE, px);
-        stbi_image_free(px);
-        return id;
-    }();
-    *w = bw;
-    *h = bh;
-    return tex;
-}
-
-}  // namespace
-
 // The home masthead: the artwork across the top of the screen, with the
 // product name and tagline over its foot. The words are drawn here rather
 // than baked into the image so they stay translatable.
 void GuiApp::draw_home_banner(float avail, float indent) {
     int bw = 0, bh = 0;
-    const unsigned tex = banner_texture(&bw, &bh);
+    const unsigned tex = artwork_banner_texture(appearance().banner, &bw, &bh);
     if (!tex || bw <= 0 || bh <= 0) return;
 
     // A share of the screen rather than a fixed height, clamped: the floor is

@@ -40,7 +40,7 @@ ModelContent classify_recent_model(const std::string& path);
 
 // Shell.cpp
 
-// The application icon as a GL texture, made on first use; 0 if it failed.
+// The icon chosen in Settings as a GL texture, made on first use; 0 if it failed.
 unsigned app_icon_texture();
 
 // HomeScreen.cpp

@@ -12,10 +12,10 @@ namespace gui {
 // of the entry the shell matches them against.
 inline constexpr const char* kDesktopAppId = "spirula-studio";
 
-// Points $XDG_DATA_HOME/applications/<id>.desktop at this binary, unless an
-// entry this code did not write is already there. The icon is written either
-// way: a customized entry still names it. No-op off Linux.
-void register_desktop_entry();
+// Points $XDG_DATA_HOME/applications/<id>.desktop at this binary and the icon
+// of `design` (Artwork.h), unless someone else's entry is there; the icon is
+// written either way, as a customized entry still names it. No-op off Linux.
+void register_desktop_entry(int design);
 
 // An entry without this key was written by hand or by a package, and is not ours.
 inline constexpr const char* kDesktopGeneratedKey = "X-Spirula-Generated";

@@ -8,6 +8,7 @@
 #include "app/AppPaths.h"
 #include "core/Env.h"
 #include "app/CrashLog.h"
+#include "app/gui/Artwork.h"
 #include "app/gui/Automation.h"
 #include "app/gui/DesktopEntry.h"
 #include "app/gui/Fonts.h"
@@ -35,11 +36,6 @@
 
 #include <GLFW/glfw3.h>
 
-#if !defined(_WIN32) && !defined(__APPLE__)
-#include "app_generated/app_icon.h"
-#include "external/stb_image.h"
-#endif
-
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -59,21 +55,6 @@ void set_no_auto_fetch() {
     setenv("SS_NO_AUTO_FETCH", "1", 1);
 #endif
 }
-
-// X11 only. Windows finds the same icon by name in app.rc when GLFW registers
-// the window class, and macOS raises GLFW_FEATURE_UNAVAILABLE here -- a window
-// there has no icon of its own, the bundle does.
-#if !defined(_WIN32) && !defined(__APPLE__)
-void set_window_icon(GLFWwindow* window) {
-    int w = 0, h = 0, channels = 0;
-    unsigned char* pixels = stbi_load_from_memory(
-        kAppIcon, (int)kAppIconSize, &w, &h, &channels, 4);
-    if (!pixels) return;
-    GLFWimage image{ w, h, pixels };
-    glfwSetWindowIcon(window, 1, &image);
-    stbi_image_free(pixels);
-}
-#endif
 
 // The DPI factor to lay out against. macOS sizes windows in points and scales
 // them itself, so ImGui's DisplaySize already carries the scale and applying
@@ -162,7 +143,7 @@ int spirula_gui_main(int argc, char** argv) {
     // window starts runs a curl the user did not press anything for.
     set_no_auto_fetch();
     // Before the window maps: that is when the shell looks up its entry.
-    gui::register_desktop_entry();
+    gui::register_desktop_entry(gui::saved_artwork("icon"));
     // Must precede any GL context (VulkanPrime.h).
     gui::prime_vulkan_driver();
 
@@ -221,9 +202,7 @@ int spirula_gui_main(int argc, char** argv) {
         glfwTerminate();
         return 1;
     }
-#if !defined(_WIN32) && !defined(__APPLE__)
-    set_window_icon(window);
-#endif
+    gui::set_window_icon(window, gui::saved_artwork("icon"));
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);   // vsync
 

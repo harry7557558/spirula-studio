@@ -3,6 +3,8 @@
 
 #include "app/gui/GuiApp.h"
 
+#include "app/gui/Artwork.h"
+
 #include "app/AppPaths.h"
 #include "app/VulkanLayers.h"
 #include "app/gui/GuiAppShared.h"
@@ -293,6 +295,8 @@ void GuiApp::load_settings() {
         else if (k == "density") appearance().compact = v != "comfortable";
         else if (k == "text_size") appearance().text = std::clamp((float)atof(v.c_str()), 0.8f, 1.3f);
         else if (k == "corners") appearance().corners = std::clamp((float)atof(v.c_str()), 0.0f, 1.0f);
+        else if (k == "icon") appearance().icon = artwork_index(v);
+        else if (k == "banner") appearance().banner = artwork_index(v);
         // Absent -- an upgrade from a build that did not write it -- leaves the
         // default, which is ON: the files are what makes a run resumable.
         else if (k == "keep_intermediate") _sfm_job.keep_intermediate = v != "0";
@@ -357,6 +361,8 @@ void GuiApp::save_settings() {
     std::fprintf(f, "density=%s\n", appearance().compact ? "compact" : "comfortable");
     std::fprintf(f, "text_size=%.2f\n", appearance().text);
     std::fprintf(f, "corners=%.2f\n", appearance().corners);
+    std::fprintf(f, "icon=%s\n", artwork(appearance().icon).id);
+    std::fprintf(f, "banner=%s\n", artwork(appearance().banner).id);
     std::fprintf(f, "keep_intermediate=%d\n", _sfm_job.keep_intermediate ? 1 : 0);
     std::fprintf(f, "save_full_checkpoint=%d\n", _keep_full_ckpt ? 1 : 0);
     for (const auto& [key, dir] : _dialog_dirs)

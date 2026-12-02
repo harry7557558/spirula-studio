@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render assets/icon.png, the application icon.
 
-The shape is the fractal spirula from one ofharry7557558/spirulae's
+The shape is the fractal spirula from one of harry7557558/spirulae's
 examples -- the u=1 level set of a logarithmic-spiral chart, iterated
 the way a Mandelbulb iterates a sphere -- in the same turbo orbit-trap colour.
 
@@ -11,9 +11,15 @@ what this imports.
 
     pip install taichi
     python3 tools/make_icon.py
+
+`--theme NAME|all` renders the GUI's other designs from tools/icon_themes/
+into assets/artwork/ instead, or with --preview a quick look into
+tools/icon_themes/out/; the files above are left alone either way.
 """
 
+import argparse
 import os
+import sys
 
 import numpy as np
 import taichi as ti
@@ -71,8 +77,6 @@ vec3 = ti.types.vector(3, ti.f32)
 PI = 3.14159265358979
 
 W = SIZE * SS
-buf = ti.Vector.field(4, dtype=ti.f32, shape=(W, W))               # rgb + hit
-ban = ti.Vector.field(4, dtype=ti.f32, shape=(BAN_H * SS, BAN_W * SS))
 
 
 @ti.func
@@ -288,6 +292,24 @@ def shade(field, fov_deg, size, shift=0.0):
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--theme", help="a tools/icon_themes design, or 'all'")
+    ap.add_argument("--preview", action="store_true", help="half size, few samples")
+    args = ap.parse_args()
+    if args.theme:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import icon_themes
+        names = icon_themes.THEMES if args.theme == "all" else args.theme.split(",")
+        for name in names:
+            where = icon_themes.render(name, args.preview)
+            print(f"wrote {name} to {where}")
+        from icon_themes import sheet
+        print(f"wrote {sheet.build(where)}")
+        return
+
+    # rgb + hit, allocated only for this design: 1.5 GB at SS = 8
+    buf = ti.Vector.field(4, dtype=ti.f32, shape=(W, W))
+    ban = ti.Vector.field(4, dtype=ti.f32, shape=(BAN_H * SS, BAN_W * SS))
     img = shade(buf, FOV_DEG, (SIZE, SIZE))
     img.putalpha(rounded_mask())
     quantize(img).save(OUT, minimize=True)
