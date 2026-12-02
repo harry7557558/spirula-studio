@@ -1057,9 +1057,7 @@ void RenderSession::draw_effects_section(float full) {
             std::snprintf(hex, sizeof hex, "#%02X%02X%02X", r, g, b);
             line = format(msg::background_colour_info, {r, g, b, std::string(hex)});
         }
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("%s", line.c_str());
-        ImGui::PopStyleColor();
+        ui::TextDisabledWrappedRaw(line);
     }
 
     // The models, and how each is drawn.

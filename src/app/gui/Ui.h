@@ -373,6 +373,12 @@ inline void TextRaw(const char* s)        { ImGui::TextUnformatted(s); }
 inline void TextRaw(const std::string& s) { ImGui::TextUnformatted(s.c_str()); }
 inline void TextDisabledRaw(const char* s)        { ImGui::TextDisabled("%s", s); }
 inline void TextDisabledRaw(const std::string& s) { ImGui::TextDisabled("%s", s.c_str()); }
+inline void TextDisabledWrappedRaw(const char* s) {
+    ImGui::PushTextWrapPos();
+    ImGui::TextDisabled("%s", s);
+    ImGui::PopTextWrapPos();
+}
+inline void TextDisabledWrappedRaw(const std::string& s) { TextDisabledWrappedRaw(s.c_str()); }
 inline void TextColoredRaw(const ImVec4& c, const char* s) {
     ImGui::TextColored(c, "%s", s);
 }
