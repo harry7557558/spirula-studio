@@ -92,6 +92,9 @@ void GuiApp::draw_dataset_form(float height, bool running) {
     ImGui::BeginDisabled(running);
     draw_additional_gpus();
     ImGui::EndDisabled();
+    ImGui::BeginDisabled(native_work_busy());
+    draw_workers_per_gpu();
+    ImGui::EndDisabled();
 #endif
     ImGui::Spacing();
 #endif

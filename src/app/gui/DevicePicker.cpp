@@ -5,6 +5,7 @@
 #include "app/gui/GuiApp.h"
 
 #include "app/DeviceIssue.h"
+#include "app/gui/GuiAppShared.h"
 #include "app/gui/Subprocess.h"
 #include "app/gui/Ui.h"
 #include "core/Env.h"
@@ -456,6 +457,24 @@ void GuiApp::draw_additional_gpus() {
         ImGui::EndCombo();
     }
     ui::help_on_hover(msg::additional_gpus_help);
+}
+
+void GuiApp::draw_workers_per_gpu() {
+    ImGui::SetNextItemWidth(px(80.0f));
+    if (ui::BeginCombo(msg::workers_per_gpu, std::to_string(_workers_per_gpu).c_str())) {
+        for (unsigned count = 1; count <= 4; ++count) {
+            const bool selected = count == _workers_per_gpu;
+            const std::string label = std::to_string(count);
+            if (ui::SelectableRaw(label, selected) && !selected) {
+                set_ss_env("WORKERS_PER_GPU", label);
+                _workers_per_gpu = count;
+                save_settings();
+            }
+            if (selected) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    ui::help_on_hover(msg::workers_per_gpu_help);
 }
 #endif
 
