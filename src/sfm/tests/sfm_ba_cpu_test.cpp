@@ -10,6 +10,7 @@
 // Prints PASS/FAIL per case and returns 0/1. Needs no GPU. See docs/testing.md.
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <stdexcept>
@@ -600,6 +601,55 @@ void testFullSolve(uint32_t model, uint32_t groups, uint32_t rig = 0) {
     report(name, relMax(poses[0].data(), poses[1].data(), poses[0].size()), 1e-6);
 }
 
+void setEnv(const char* k, const char* v) {
+#ifdef _WIN32
+    _putenv_s(k, v ? v : "");
+#else
+    if (v) setenv(k, v, 1);
+    else unsetenv(k);
+#endif
+}
+
+// CG's caches (camera-ordered rows, per-run coarse G) hold the values it reads
+// in place when they do not fit the budget, so a solve without them is bit-identical.
+void testCacheOff(uint32_t model, uint32_t groups, uint32_t rig, bool jac32) {
+    const BAProblem base = makeProblem(model, 24, 300, groups, 0.3, 53 + model, -1, rig);
+    BAProblem P[2] = {base, base};
+    SolverStats st[2];
+    setEnv("SS_SFM_BA_JAC32", jac32 ? "1" : "0");
+    for (int k = 0; k < 2; k++) {
+        setEnv("SS_SFM_BA_CPU_CACHE", k ? "0" : "1");
+        SolverOptions opt;
+        opt.real = RealCfg::CPU;
+        opt.loss = "huber";
+        opt.loss_param = 2.0f;
+        opt.max_iters = 12;
+        opt.verbose = false;
+        opt.solver = SolverSel::CG;
+        opt.cg_tol = 1e-10;
+        opt.cg_model_tol = 0;
+        opt.cg_max_iters = 2000;
+        opt.cg_fallback = CgFallback::Off;
+        bacpu::Solver s(P[k], opt);
+        s.init();
+        s.solve();
+        st[k] = s.stats();
+    }
+    setEnv("SS_SFM_BA_CPU_CACHE", nullptr);
+    setEnv("SS_SFM_BA_JAC32", nullptr);
+    auto same = [](const std::vector<double>& a, const std::vector<double>& b) {
+        return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0;
+    };
+    const bool identical = same(P[0].poses, P[1].poses) && same(P[0].exts, P[1].exts) &&
+                           same(P[0].intr, P[1].intr) && same(P[0].points, P[1].points) &&
+                           st[0].iterations == st[1].iterations &&
+                           st[0].cg_iters_total == st[1].cg_iters_total;
+    char name[96];
+    snprintf(name, sizeof name, "cg cache on/off model=%u groups=%u rig=%u%s", model, groups, rig,
+             jac32 ? " fp32" : "");
+    report(name, identical ? 0.0 : 1.0, 0.5);
+}
+
 void testInvalidPoseDim() {
     BAProblem P = makeProblem(3, 2, 1, 1, 0.0, 7, 0);
     P.n_dim = P.pose_dim - 1;
@@ -687,6 +737,10 @@ int run(int argc, char** argv) {
             for (uint32_t groups : {1u, 12u}) testFullSolve(model, groups);
     testFullSolve(3, 1, 2);
     testFullSolve(6, 1, 3);
+    for (bool jac32 : {false, true}) {
+        testCacheOff(3, 24, 0, jac32);
+        testCacheOff(6, 1, 3, jac32);
+    }
 
     printf("%s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
