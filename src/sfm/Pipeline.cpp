@@ -562,7 +562,8 @@ MetricGpsEvidence metricGpsEvidence(const SfmConfig& cfg, const SensorCaptures& 
             continue;
         if (exifPrefixCovers(cfg.exif_gps_off, relativeTo(it->path(), imagedir).generic_string()))
             continue;
-        const ExifData x = readExif(it->path().string());
+        ExifData x = readExif(it->path().string());
+        if (!x.has_gps) readSidecarGps(it->path().string(), x);
         if (!x.has_gps) continue;
         e.exif_fixes++;
         e.exif_no_alt += !x.has_alt;
@@ -1405,7 +1406,9 @@ std::unique_ptr<ExifGpsPriors> makeExifGpsPriors(const SfmConfig& cfg, const std
     for (size_t i = 0; i < db.images.size(); i++) {
         auto it = stem2name.find(db.images[i].name);
         if (it == stem2name.end() || exifPrefixCovers(cfg.exif_gps_off, it->second)) continue;
-        const ExifData e = readExif((fs::path(imagedir) / it->second).string());
+        const std::string image = (fs::path(imagedir) / it->second).string();
+        ExifData e = readExif(image);
+        if (!e.has_gps) readSidecarGps(image, e);
         if (!e.has_gps) continue;
         // As the metric gauge reads it: a fix with no altitude sits at sea level.
         fixes[i] = Geodetic{e.lat_deg, e.lon_deg, e.alt_m};

@@ -27,8 +27,12 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cctype>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -380,6 +384,115 @@ inline ExifData readTiffFileExif(const std::string& path) {
     }
     fclose(f);
     return out;
+}
+
+// GPS from `photo.jpg.xmp` or `photo.xmp`: exif: properties, `DDD,MM.mmmK` or
+// signed decimal degrees. GPSAltitudeRef 1 is below sea level; false leaves `out`.
+namespace detail {
+
+inline bool xmpProperty(const std::string& xmp, const std::string& name, std::string& out) {
+    auto trim = [](std::string v) {
+        const char* ws = " \t\r\n";
+        const size_t a = v.find_first_not_of(ws);
+        if (a == std::string::npos) return std::string();
+        return v.substr(a, v.find_last_not_of(ws) - a + 1);
+    };
+    for (size_t p = xmp.find(name); p != std::string::npos; p = xmp.find(name, p + 1)) {
+        const size_t after = p + name.size();
+        if (after >= xmp.size()) break;
+        if (xmp[after] == '=') {
+            size_t q = after + 1;
+            while (q < xmp.size() && (xmp[q] == ' ' || xmp[q] == '\t' || xmp[q] == '\n' || xmp[q] == '\r')) q++;
+            if (q >= xmp.size() || (xmp[q] != '"' && xmp[q] != '\'')) continue;
+            const size_t end = xmp.find(xmp[q], q + 1);
+            if (end == std::string::npos) return false;
+            out = trim(xmp.substr(q + 1, end - q - 1));
+            return !out.empty();
+        }
+        if (xmp[after] == '>' && p > 0 && xmp[p - 1] == '<') {
+            const size_t end = xmp.find('<', after + 1);
+            if (end == std::string::npos) return false;
+            out = trim(xmp.substr(after + 1, end - after - 1));
+            return !out.empty();
+        }
+    }
+    return false;
+}
+
+inline bool parseXmpCoordinate(const std::string& text, double& deg) {
+    std::string s = text;
+    char hemi = 0;
+    if (!s.empty() && std::isalpha((unsigned char)s.back())) {
+        hemi = (char)std::toupper((unsigned char)s.back());
+        s.pop_back();
+    }
+    try {
+        const size_t comma = s.find(',');
+        double value;
+        if (comma != std::string::npos) {
+            value = std::stod(s.substr(0, comma)) + std::stod(s.substr(comma + 1)) / 60.0;
+        } else {
+            value = std::stod(s);
+        }
+        if (hemi == 'S' || hemi == 'W') value = -std::fabs(value);
+        else if (hemi == 'N' || hemi == 'E') value = std::fabs(value);
+        deg = value;
+        return std::isfinite(deg);
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+inline bool parseXmpRational(const std::string& text, double& v) {
+    try {
+        const size_t slash = text.find('/');
+        if (slash == std::string::npos) {
+            v = std::stod(text);
+        } else {
+            const double den = std::stod(text.substr(slash + 1));
+            if (den == 0) return false;
+            v = std::stod(text.substr(0, slash)) / den;
+        }
+        return std::isfinite(v);
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+}  // namespace detail
+
+inline bool readSidecarGps(const std::string& image, ExifData& out) {
+    const size_t slash = image.find_last_of('/');
+    const size_t dot = image.find_last_of('.');
+    const std::string stem = (dot != std::string::npos && (slash == std::string::npos || dot > slash))
+                                 ? image.substr(0, dot) : image;
+    for (const std::string& path : {image + ".xmp", stem + ".xmp"}) {
+        std::ifstream f(path, std::ios::binary);
+        if (!f) continue;
+        const std::string xmp((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        std::string lat, lon, alt, ref;
+        double lat_deg = 0, lon_deg = 0;
+        if (!detail::xmpProperty(xmp, "exif:GPSLatitude", lat) ||
+            !detail::xmpProperty(xmp, "exif:GPSLongitude", lon) ||
+            !detail::parseXmpCoordinate(lat, lat_deg) || !detail::parseXmpCoordinate(lon, lon_deg) ||
+            std::fabs(lat_deg) > 90 || std::fabs(lon_deg) > 180)
+            return false;
+        out.has_gps = true;
+        out.gps_zero = false;
+        out.lat_deg = lat_deg;
+        out.lon_deg = lon_deg;
+        out.has_alt = false;
+        out.alt_m = 0;
+        double alt_value = 0;
+        if (detail::xmpProperty(xmp, "exif:GPSAltitude", alt) && detail::parseXmpRational(alt, alt_value)) {
+            out.has_alt = true;
+            out.alt_m = alt_value;
+            if (detail::xmpProperty(xmp, "exif:GPSAltitudeRef", ref) && ref == "1")
+                out.alt_m = -alt_value;
+        }
+        return true;
+    }
+    return false;
 }
 
 // Read EXIF from an image file. Anything without one comes back invalid, which
