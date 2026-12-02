@@ -1202,12 +1202,14 @@ void dispatch_ts_end(VkCommandBuffer cb, int handle) {
 }
 
 void pipelines_shutdown();  // VulkanPipelines.cpp
+void float_add_shutdown();  // FloatAddChoice.cpp
 
 void runtime_shutdown() {
     Context& ctx = Context::get();  // called from within ~Context's body;
     VkDevice dev = ctx.device();    // the device is still alive here
 
     gpu_ts_report_by_entry();  // per-kernel GPU breakdown (SS_PROFILE)
+    float_add_shutdown();
     pipelines_shutdown();
     {
         std::lock_guard<std::mutex> lock(g_stream_mutex);

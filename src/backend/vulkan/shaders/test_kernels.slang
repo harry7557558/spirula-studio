@@ -58,3 +58,20 @@ void dispatch_group_only(uint3 wg: SV_GroupID, uint lane: SV_GroupThreadID,
     uint i = ((wg.z * p.ny + wg.y) * p.nx + wg.x) * 4 + lane;
     p.out[i] = 1 + wg.x * 4 + lane + 1024 * wg.y + 1048576 * wg.z;
 }
+
+#include "atomic_float.slang"
+
+struct AddF32Params {
+    float* out;
+    uint32_t n;
+    uint32_t buckets;
+};
+
+// out[i % buckets] += 1 per thread: exact in any order below 2^24 per bucket.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void add_f32(uint3 tid: SV_DispatchThreadID, uniform AddF32Params p) {
+    uint i = tid.x;
+    if (i >= p.n) return;
+    atomic_add_f32(&p.out[i % p.buckets], 1.0f);
+}
