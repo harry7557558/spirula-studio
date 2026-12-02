@@ -1698,7 +1698,8 @@ public:
         adopt(m);
         rebuildScores();
         try {
-            PerImageLensPrior lens_prior(lensPriorWeight(), default_cams_);
+            const double weight = PerImageLensPrior::weightFromOverride(spirula::env("SFM_LENS_PRIOR"));
+            PerImageLensPrior lens_prior(weight, default_cams_);
             if (!splitCamerasPerImage(lens_prior)) return m;
             final_.extra = free_extra;
             final_.no_sanitize = true;
@@ -1711,7 +1712,7 @@ public:
             throw;
         } catch (const std::exception& e) {
             final_ = FinalRelease{};
-            slog::err(slog::Tag::Map, spirula::i18n::msg::sfm::map_per_image_failed, {e.what()});
+            slog::warn(slog::Tag::Map, spirula::i18n::msg::sfm::map_per_image_failed, {e.what()});
             return m;
         }
         final_ = FinalRelease{};
@@ -5888,6 +5889,7 @@ private:
             bo.refine_extra_params = opt_.refine_extra_params || final_.extra;
             bo.pp_min_images = opt_.pp_min_images;
             bo.lens_prior = final_.lens_prior;
+            bo.lens_prior_cpu_reported = &lens_prior_cpu_reported_;
             // Precision follows tolerance: fp32 cannot reach the tight stopping threshold.
             // Mismatching them took finishing passes from 48 s to 260 s on 1194 images (D38).
             const bool loose = !tight && i == 0 && opt_.ba_growth_rtol > 0;
@@ -6574,17 +6576,6 @@ private:
         return (int)drop.size();
     }
 
-    static constexpr double kLensPriorObs = 10;
-
-    static double lensPriorWeight() {
-        if (const char* value = spirula::env("SFM_LENS_PRIOR")) {
-            char* end = nullptr;
-            const double w = std::strtod(value, &end);
-            if (end != value && *end == '\0' && w >= 0 && std::isfinite(w)) return w;
-        }
-        return kLensPriorObs;
-    }
-
     // Give every registered image its own camera, copied from the group it was
     // in. Returns how many were made; 0 when the images already have one each.
     size_t splitCamerasPerImage(PerImageLensPrior& lens_prior) {
@@ -6649,6 +6640,7 @@ private:
         bool no_retri = false;
     };
     FinalRelease final_;
+    bool lens_prior_cpu_reported_ = false;
     std::map<uint32_t, Camera> default_cams_;  // pristine per-group defaults
     // Best intrinsics any admitted model has produced for each camera group,
     // with the number of images that constrained them (D45; recordCameras).

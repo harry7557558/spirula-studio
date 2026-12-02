@@ -722,13 +722,16 @@ void testLensPriorBuilder() {
         report("lens prior uses packed rig frame and member",
                relMax(x.data(), rig[0].precision.data(), 3), 1e-12);
     }
-    bool rejected = false;
-    try {
-        build(0, 320, 1'000'001, false, 6);
-    } catch (const std::overflow_error&) {
-        rejected = true;
+    for (const char* value : {"1000001", "1e309", "nan"}) {
+        bool rejected = false;
+        try {
+            build(0, 320, sfm::PerImageLensPrior::weightFromOverride(value), false, 6);
+        } catch (const std::overflow_error&) {
+            rejected = true;
+        }
+        const std::string name = std::string("lens prior rejects weight ") + value;
+        report(name.c_str(), rejected ? 0 : 1, 0.5);
     }
-    report("lens prior rejects weight just above the supported maximum", rejected ? 0 : 1, 0.5);
 }
 
 // A full solve has to descend, and the two linear solvers have to agree on

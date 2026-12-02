@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 #include <stdexcept>
 #include <vector>
@@ -25,9 +26,18 @@ class PerImageLensPrior {
     };
 
 public:
+    static double weightFromOverride(const char* value) {
+        if (value) {
+            char* end = nullptr;
+            const double w = std::strtod(value, &end);
+            if (end != value && *end == '\0' && (!std::isfinite(w) || w >= 0)) return w;
+        }
+        return 10;
+    }
+
     PerImageLensPrior(double observations, const std::map<uint32_t, Camera>& defaults)
         : observations_(observations), defaults_(defaults) {
-        if (observations_ > kMaxObservations) throwWeightError();
+        if (!std::isfinite(observations_) || observations_ > kMaxObservations) throwWeightError();
     }
 
     void record(uint32_t shared_id, const Camera& split) {

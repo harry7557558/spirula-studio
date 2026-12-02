@@ -18,6 +18,7 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "sfm/ba/Priors.h"
@@ -117,6 +118,7 @@ struct BundleOptions {
     // factors naming an image the problem lacks are dropped.
     const PosePriors* priors = nullptr;
     const PerImageLensPrior* lens_prior = nullptr;
+    bool* lens_prior_cpu_reported = nullptr;
 };
 
 // The problem built from a reconstruction, plus what writing the solution back
@@ -475,12 +477,12 @@ struct BundleRun {
 // device fails. With `rebuild` (makes `P` anew) the device solve frees P's
 // tables once uploaded, and a host solve takes a rebuilt copy.
 inline BundleRun solveBundle(BAProblem& P, SolverOptions sopt, VkContext* shared,
-                             const std::function<BAProblem()>& rebuild = {}) {
+                             const std::function<BAProblem()>& rebuild = {},
+                             bool* lens_prior_cpu_reported = nullptr) {
     BundleRun r;
     if (P.num_obs >= baHostObsThreshold().load()) sopt.real = RealCfg::CPU;
     if (!P.intrinsics_priors.empty() && sopt.real != RealCfg::CPU) {
-        static std::atomic_flag reported = ATOMIC_FLAG_INIT;
-        if (!reported.test_and_set(std::memory_order_relaxed))
+        if (!lens_prior_cpu_reported || !std::exchange(*lens_prior_cpu_reported, true))
             slog::out(slog::Tag::Map, spirula::i18n::msg::sfm::lens_prior_cpu, {"CPU"});
         sopt.real = RealCfg::CPU;
     }
@@ -547,7 +549,8 @@ inline double runGlobalBA(Reconstruction& rec, const BundleOptions& bopt) {
     double t_build = prof_lap();
 
     const BundleRun run = solveBundle(P, bundleSolverOptions(bopt), bopt.shared_ctx,
-                                      [&] { return buildBundle(rec, bopt).P; });
+                                      [&] { return buildBundle(rec, bopt).P; },
+                                      bopt.lens_prior_cpu_reported);
     const SolverStats& stats = run.stats;
     const double t_init = run.t_init, t_solve = run.t_solve;
     prof_lap();
