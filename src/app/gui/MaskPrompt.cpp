@@ -58,6 +58,25 @@ const std::vector<MaskSubject>& subjects_impl() {
     return v;
 }
 
+// What moves, or shows something at the wrong depth: no feature point holds
+// still on it, though training can still learn its colour.
+const std::vector<MaskSubject>& feature_subjects_impl() {
+    static const std::vector<MaskSubject> v = {
+        {&dmsg::subj_sky,             "sky"},
+        {&dmsg::subj_cloud,           "cloud"},
+        {&dmsg::subj_water,           "water"},
+        {&dmsg::subj_wave,            "wave"},
+        {&dmsg::subj_fountain,        "fountain"},
+        {&dmsg::subj_reflection,      "reflection"},
+        {&dmsg::subj_mirror,          "mirror"},
+        {&dmsg::subj_window_glass,    "window glass"},
+        {&dmsg::subj_screen,          "screen"},
+        {&dmsg::subj_flag,            "flag"},
+        {&dmsg::subj_tree,            "tree"},
+    };
+    return v;
+}
+
 const std::vector<MaskSubject>& exceptions_impl() {
     static const std::vector<MaskSubject> v = {
         {&dmsg::subj_painting,        "painting"},
@@ -106,16 +125,18 @@ std::string join_terms(const std::vector<std::string>& terms) {
     return out;
 }
 
-// One chip. Highlighted when its term is already in the target field, which
-// makes the palette double as a readout of what the field says.
+// One chip, filled with the accent while its term is in the target field, so
+// the palette doubles as a readout of what the field says.
 bool chip(const MaskSubject& s, std::string& target) {
     const bool on = prompt_has_term(target, s.term);
     if (on) {
-        const ImVec4& c = ImGui::GetStyle().Colors[ImGuiCol_ButtonActive];
-        ImGui::PushStyleColor(ImGuiCol_Button, c);
+        ImGui::PushStyleColor(ImGuiCol_Button, kAccent);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kAccentHovered);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, kAccentActive);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
     }
     const bool hit = ui::SmallButton(*s.label);
-    if (on) ImGui::PopStyleColor();
+    if (on) ImGui::PopStyleColor(4);
     if (hit) prompt_toggle_term(target, s.term);
     return hit;
 }
@@ -146,6 +167,7 @@ const std::vector<MaskSubject>& mask_subjects() { return subjects_impl(); }
 const std::vector<MaskSubject>& mask_exception_subjects() {
     return exceptions_impl();
 }
+const std::vector<MaskSubject>& mask_feature_subjects() { return feature_subjects_impl(); }
 
 bool prompt_has_term(const std::string& prompt, const char* term) {
     const std::string want = lower(trim(term));
@@ -169,8 +191,9 @@ void prompt_toggle_term(std::string& prompt, const char* term) {
 
 bool draw_subject_palette(std::string& prompt, std::string& negative,
                           bool keep_subject) {
-    if (!ui::TreeNode(dmsg::mask_subjects)) return false;
+    const bool open = ui::TreeNode(dmsg::mask_subjects);
     ui::help_on_hover(dmsg::mask_subjects_help);
+    if (!open) return false;
 
     // Each group is headed by the label of the field it writes into. That is
     // the whole explanation of where a chip's word goes, and it stays correct
@@ -185,6 +208,20 @@ bool draw_subject_palette(std::string& prompt, std::string& negative,
     edited |= chip_row(mask_exception_subjects(), negative);
 
     ImGui::TreePop();
+    return edited;
+}
+
+bool draw_feature_palette(std::string& feature_prompt) {
+    // Same label as the subject palette, often in the same window.
+    ImGui::PushID("features");
+    const bool open = ui::TreeNode(dmsg::mask_subjects);
+    ui::help_on_hover(dmsg::mask_subjects_help);
+    bool edited = false;
+    if (open) {
+        edited = chip_row(mask_feature_subjects(), feature_prompt);
+        ImGui::TreePop();
+    }
+    ImGui::PopID();
     return edited;
 }
 

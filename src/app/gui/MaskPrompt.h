@@ -42,6 +42,8 @@ struct MaskSubject {
 // painting is not someone walking through the shot).
 const std::vector<MaskSubject>& mask_subjects();
 const std::vector<MaskSubject>& mask_exception_subjects();
+// Sky, water and the like, for MaskSettings::feature_prompt.
+const std::vector<MaskSubject>& mask_feature_subjects();
 
 // Semicolon-separated term list handling. Case- and space-insensitive, so a
 // term the user typed themselves still lights its chip up.
@@ -56,6 +58,8 @@ void prompt_toggle_term(std::string& prompt, const char* term);
 // `keep_subject` picks those headings, exactly as it picks the field labels.
 bool draw_subject_palette(std::string& prompt, std::string& negative,
                           bool keep_subject);
+// The same section for the "Hide from the reconstruction only" field alone.
+bool draw_feature_palette(std::string& feature_prompt);
 
 // The margin a match's outline moves by, 0-50% of its size: removing grows it
 // (`dilate_ratio`), keeping trims it (`shrink_ratio`). `inline_label` puts the

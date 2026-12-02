@@ -5148,6 +5148,36 @@ SS_MSG(subj_reflection,
     PT("Reflexo"),      IT("Riflesso"),   NL("Weerspiegeling"), RU("Отражение"),
     TR("Yansıma"));
 
+SS_MSG(subj_fountain,
+    EN("Fountain"), JA("噴水"), ZH_HANS("喷泉"), ZH_HANT("噴泉"),
+    KO("분수"), DE("Springbrunnen"), FR("Fontaine"), ES("Fuente"),
+    PT("Fonte"), IT("Fontana"), NL("Fontein"), RU("Фонтан"),
+    TR("Fıskiye"));
+
+SS_MSG(subj_mirror,
+    EN("Mirror"), JA("鏡"), ZH_HANS("镜子"), ZH_HANT("鏡子"),
+    KO("거울"), DE("Spiegel"), FR("Miroir"), ES("Espejo"),
+    PT("Espelho"), IT("Specchio"), NL("Spiegel"), RU("Зеркало"),
+    TR("Ayna"));
+
+SS_MSG(subj_window_glass,
+    EN("Window glass"), JA("窓ガラス"), ZH_HANS("窗玻璃"), ZH_HANT("窗玻璃"),
+    KO("유리창"), DE("Fensterglas"), FR("Vitre"), ES("Cristal de ventana"),
+    PT("Vidro da janela"), IT("Vetro della finestra"), NL("Ruit"), RU("Оконное стекло"),
+    TR("Pencere camı"));
+
+SS_MSG(subj_flag,
+    EN("Flag"), JA("旗"), ZH_HANS("旗帜"), ZH_HANT("旗幟"),
+    KO("깃발"), DE("Fahne"), FR("Drapeau"), ES("Bandera"),
+    PT("Bandeira"), IT("Bandiera"), NL("Vlag"), RU("Флаг"),
+    TR("Bayrak"));
+
+SS_MSG(subj_tree,
+    EN("Tree"), JA("木"), ZH_HANS("树"), ZH_HANT("樹"),
+    KO("나무"), DE("Baum"), FR("Arbre"), ES("Árbol"),
+    PT("Árvore"), IT("Albero"), NL("Boom"), RU("Дерево"),
+    TR("Ağaç"));
+
 SS_MSG(subj_camera,
     EN("Camera"), JA("カメラ"), ZH_HANS("相机"), ZH_HANT("相機"),
     KO("카메라"), DE("Kamera"), FR("Appareil photo"), ES("Cámara"),

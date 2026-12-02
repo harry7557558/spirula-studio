@@ -679,6 +679,7 @@ void GuiApp::draw_masking_options(const MaskingPanel& p) {
                 ui::InputTextEnglish(dmsg::mask_features_only, "sky; cloud",
                                      &_mask.feature_prompt);
                 ui::help_on_hover(dmsg::mask_features_only_help);
+                draw_feature_palette(_mask.feature_prompt);
             }
             // The preview reads these off the same fields. Grounding DINO scores
             // on its own scale, so the slider is its threshold there, and it keeps

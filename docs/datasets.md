@@ -193,8 +193,8 @@ for its alpha.
 
 A dataset the GUI built writes `masks/` in the `segment_and_ignore`
 convention: 0 for what the mask prompt matched, 128 for what its "Hide from
-the reconstruction only" prompt matched (the 360-camera preset's `sky; cloud;
-water; wave`), 255 elsewhere. SfM, COLMAP (through a binary copy) and dense
+the reconstruction only" prompt matched (the 360-camera preset's `sky;
+cloud`), 255 elsewhere. SfM, COLMAP (through a binary copy) and dense
 matching drop the 128 band whatever else they keep; `spirula sfm
 --mask-segment-only` drops nothing else. Training reads 128 as keep, and so
 still learns the sky, unless `--mask-mode segment_and_ignore` trains it as

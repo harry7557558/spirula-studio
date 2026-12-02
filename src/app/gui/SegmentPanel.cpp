@@ -2210,6 +2210,7 @@ void SegmentPanel::draw(MaskSettings& settings, app::FrameStencil& stencil) {
         edited |= ui::InputTextEnglishRaw("##featprompt", "sky; cloud",
                                           &settings.feature_prompt);
         ui::help_on_hover(dmsg::preview_features_only_help);
+        edited |= draw_feature_palette(settings.feature_prompt);
     }
 
     ImGui::Spacing();
