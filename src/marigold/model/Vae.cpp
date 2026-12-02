@@ -18,9 +18,8 @@ using nn::arena_tensor;
 
 constexpr int64_t kDims[4] = {96, 192, 384, 384};
 constexpr int64_t kStepPositions = 8192;
-constexpr uint64_t kChunkBytes = 64ull << 20;
+constexpr uint64_t kBandBytes = 64ull << 20;
 constexpr uint64_t kColBytes = 32ull << 20;
-constexpr int64_t kGemmRows = 128;
 
 }  // namespace
 
@@ -64,16 +63,6 @@ void conv(vk::Arena& a, const nn::WeightStore& w, const Tensor& out, const Tenso
 }
 
 int64_t floor_half(int64_t v) { return v >= 0 ? v / 2 : -((1 - v) / 2); }
-
-int64_t attention_chunk(int64_t N) {
-    return std::min(N, std::max(kGemmRows, (int64_t)((kChunkBytes / 4) / (uint64_t)N)));
-}
-
-int64_t block_end(int64_t b0, int64_t chunk, int64_t N) {
-    int64_t b1 = std::min(N, b0 + chunk);
-    while (b1 < N && (b1 - b0 < kGemmRows || N - b1 < kGemmRows)) b1 = std::min(N, b1 + chunk);
-    return b1;
-}
 
 uint64_t map_bytes(int64_t rows, int64_t W, int64_t C) { return (uint64_t)rows * W * C * 4; }
 
@@ -313,13 +302,9 @@ int64_t default_step(int64_t H, int64_t W) {
 }
 
 uint64_t mid_bytes(int64_t N) {
-    const int64_t C = kDims[3], chunk = attention_chunk(N);
-    const uint64_t rows = (uint64_t)std::min(N, chunk + 2 * kGemmRows);
-    const uint64_t whole = (uint64_t)N * C * 8;
-    const uint64_t build =
-        std::max(rows * C, (uint64_t)std::max(std::min(chunk, C), kGemmRows) * N);
-    const uint64_t loop = (uint64_t)chunk * N + 2 * rows * C;
-    return std::max(whole + std::max(build, loop) * 4, 2 * (uint64_t)N * C * 4 + kColBytes);
+    const uint64_t n = (uint64_t)N, C = (uint64_t)kDims[3];
+    const uint64_t chunk = std::max<uint64_t>(64, (kBandBytes / 4) / n);
+    return std::max(n * C * 24 + std::min(chunk, n) * n * 4, 2 * n * C * 4 + kColBytes);
 }
 
 }  // namespace
@@ -343,58 +328,42 @@ void Vae::res_block(vk::Arena& a, const Tensor& x, const std::string& p) const {
 void Vae::attention(vk::Arena& a, const Tensor& x, const std::string& p) const {
     vk::ArenaScope scope(a);
     const int64_t N = x.shape[0] * x.shape[1], C = x.shape[2];
-    const Tensor xv = x.view(N, C);
     const Tensor wqkv = w_.get(p + ".to_qkv.weight").asMatrix();
     const Tensor bqkv = w_.get(p + ".to_qkv.bias");
-    const int64_t chunk = attention_chunk(N), rows = std::min(N, chunk + 2 * kGemmRows);
 
-    Tensor k16 = arena_tensor(a, DType::F16, N, C);
-    Tensor vt16 = arena_tensor(a, DType::F16, C, N);
     Tensor xn = arena_tensor(a, DType::F32, N, C);
-    rms(xn, xv, w_.get(p + ".norm.gamma"), false);
-    {
-        vk::ArenaScope build(a);
-        const int64_t parts = std::min((C + chunk - 1) / chunk, C / kGemmRows);
-        const int64_t m = (C + parts - 1) / parts;
-        const Tensor f = arena_tensor(a, DType::F32, std::max(rows * C, m * N));
-        nn::LinearOpts lo;
-        lo.bias = bqkv.offsetElems(C).view(C);
-        for (int64_t b0 = 0, b1; b0 < N; b0 = b1) {
-            b1 = block_end(b0, chunk, N);
-            nn::linear(f.view(b1 - b0, C), xn.slice0(b0, b1 - b0), wqkv.slice0(C, C), lo);
-            nn::copy(k16.slice0(b0, b1 - b0), f.view(b1 - b0, C));
-        }
-        for (int64_t c0 = 0; c0 < C; c0 += m) {
-            const int64_t n = std::min(m, C - c0);
-            nn::matmul_nt(f.view(n, N), wqkv.slice0(2 * C + c0, n), xn);
-            nn::copy(vt16.slice0(c0, n), f.view(n, N));
-        }
-    }
+    rms(xn, x.view(N, C), w_.get(p + ".norm.gamma"), false);
+    Tensor q = arena_tensor(a, DType::F32, N, C);
+    nn::LinearOpts lo;
+    lo.bias = bqkv.view(C);
+    nn::linear(q, xn, wqkv.slice0(0, C), lo);
+    Tensor k = arena_tensor(a, DType::F32, N, C);
+    lo.bias = bqkv.offsetElems(C).view(C);
+    nn::linear(k, xn, wqkv.slice0(C, C), lo);
+    Tensor k16 = arena_tensor(a, DType::F16, N, C);
+    nn::copy(k16, k);
+    Tensor vt = arena_tensor(a, DType::F32, C, N);
+    nn::matmul_nt(vt, wqkv.slice0(2 * C, C), xn);
+    Tensor vt16 = arena_tensor(a, DType::F16, C, N);
+    nn::copy(vt16, vt);
 
-    Tensor s = arena_tensor(a, DType::F32, chunk, N);
-    Tensor q = arena_tensor(a, DType::F32, rows, C);
-    Tensor o = arena_tensor(a, DType::F32, rows, C);
+    Tensor o = arena_tensor(a, DType::F32, N, C);
+    const int64_t chunk = std::max<int64_t>(64, (int64_t)((kBandBytes / 4) / (uint64_t)N));
+    Tensor s = arena_tensor(a, DType::F32, std::min(chunk, N), N);
     const float scale = 1.0f / std::sqrt((float)C);
-    nn::LinearOpts qo, vo, po;
-    qo.bias = bqkv.view(C);
-    vo.bias = bqkv.offsetElems(2 * C).view(C);
-    po.bias = w_.get(p + ".proj.bias");
-    const Tensor proj = w_.get(p + ".proj.weight").asMatrix();
-    for (int64_t b0 = 0, b1; b0 < N; b0 = b1) {
-        b1 = block_end(b0, chunk, N);
-        const int64_t nb = b1 - b0;
-        const Tensor xr = xv.slice0(b0, nb), qb = q.view(nb, C), ob = o.view(nb, C);
-        nn::linear(qb, xn.slice0(b0, nb), wqkv.slice0(0, C), qo);
-        for (int64_t q0 = b0; q0 < b1; q0 += chunk) {
-            const int64_t n = std::min(chunk, b1 - q0);
-            const Tensor sc = s.view(n, N);
-            nn::matmul_nt(sc, qb.slice0(q0 - b0, n), k16, scale);
-            nn::softmax_rows(sc, sc);
-            nn::linear(ob.slice0(q0 - b0, n), sc, vt16, vo);
-        }
-        po.residual = xr;
-        nn::linear(xr, ob, proj, po);
+    nn::LinearOpts po;
+    po.bias = bqkv.offsetElems(2 * C).view(C);
+    for (int64_t q0 = 0; q0 < N; q0 += chunk) {
+        const int64_t n = std::min(chunk, N - q0);
+        Tensor sc = s.view(n, N);
+        nn::matmul_nt(sc, q.slice0(q0, n), k16, scale);
+        nn::softmax_rows(sc, sc);
+        nn::linear(o.slice0(q0, n), sc, vt16, po);
     }
+    nn::LinearOpts out;
+    out.bias = w_.get(p + ".proj.bias");
+    out.residual = x.view(N, C);
+    nn::linear(x.view(N, C), o, w_.get(p + ".proj.weight").asMatrix(), out);
 }
 
 void Vae::encode(vk::Arena& a, const Tensor& rgb, const Tensor& mu) const {
