@@ -524,6 +524,26 @@ i9-14900HX (32 threads), 17.6 single-threaded, which is ~88% of the SSE2
 baseline's peak; `-march=native` measured 1.27x on top and is deliberately not
 taken, since nothing else in the tree is built for it.
 
+The PCG's scatter pass (`Sp -= sum_obs Acp v`, one task per run of images)
+reads each observation's `[Jc | Jp]` rows in camera order, while the Jacobian
+pass stores them point-major for the gather. Read in place that is five random
+pages per observation and was two thirds of every PCG iteration, unmoved by
+fp32 rows or by halving the threads. The Jacobian pass therefore also writes
+each observation's rows into a camera-ordered copy whenever CG is in use: one
+more copy of the Jacobians in RAM (4.5 GB at 13.4M observations with per-image
+intrinsics). On a 4,680-image model the scatter fell 0.257 -> 0.066 s,
+bit-identical. The coarse build likewise keeps each run's `G` for the build
+(21 doubles a run, about 1.2 GB on the same capture) instead of recomputing it
+for every entry that names the run.
+
+Both are caches of values CG can read in place. They are kept out of
+`estimateMB`, so the solver, fp32 and fallback choices are those of a solver
+without them, and they take only the budget's room beyond that estimate, the
+rows first. A solve without room reads the rows in place and recomputes `G` per
+entry: slower, same values, same order, so the result is bit-identical. A
+`[cpu]` line says so once per process. `SS_SFM_BA_CPU_CACHE=1` forces both on,
+`0` forbids them.
+
 Measured against the fp64 GPU path on an RTX 5070 Laptop, same machine, one
 global BA: a 152-image capture 1.85 s against 0.81 s, a 1015-image one
 (`n_dim = 6102`) 3.6 s against 2.4 s, both at identical final cost. Peak

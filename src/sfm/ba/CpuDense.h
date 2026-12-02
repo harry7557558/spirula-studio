@@ -13,6 +13,10 @@
 #include <cstring>
 #include <vector>
 
+#if defined(_M_X64) && defined(_MSC_VER) && !defined(_M_ARM64EC) && !defined(__FMA__)
+#include <intrin.h>
+#endif
+
 #include "sfm/ba/CpuParallel.h"
 
 namespace bacpu {
@@ -68,6 +72,11 @@ public:
         diag_in_ = diag;
         rel_ = rel;
         const uint32_t nb = (n_ + kBlock - 1) / kBlock;
+#if (defined(_M_X64) || defined(__x86_64__)) && !defined(_M_ARM64EC) && !defined(__FMA__)
+        const bool avx = !diag && n_ >= 3 * kBlock && hasAvx();
+#else
+        constexpr bool avx = false;
+#endif
         for (uint32_t k = 0; k < nb; k++) {
             const uint32_t base = k * kBlock;
             const uint32_t m = std::min(kBlock, n_ - base);
@@ -114,12 +123,31 @@ public:
                 while ((uint64_t)(i + 1) * (i + 2) / 2 <= (uint64_t)t) i++;
                 while ((uint64_t)i * (i + 1) / 2 > (uint64_t)t) i--;
                 const uint32_t j = (uint32_t)(t - (int)(i * (i + 1) / 2));
-                updateTile(rbase, i, j, m, rest);
+                updateTile(rbase, i, j, m, rest, avx);
             });
         }
     }
 
 private:
+#if (defined(_M_X64) || defined(__x86_64__)) && !defined(_M_ARM64EC) && !defined(__FMA__)
+    static bool hasAvx() {
+        static const bool supported = [] {
+            if (spirula::env_on("SFM_BA_NO_AVX")) return false;
+#if defined(_MSC_VER)
+            int info[4];
+            __cpuid(info, 1);
+            constexpr int avxAndOsxsave = (1 << 28) | (1 << 27);
+            return (info[2] & avxAndOsxsave) == avxAndOsxsave && (_xgetbv(0) & 6) == 6;
+#else
+            return __builtin_cpu_supports("avx") != 0;
+#endif
+        }();
+        return supported;
+    }
+
+    static void updateFullTileAvx(const double* A, const double* Bt, double* C, uint32_t gi);
+#endif
+
     // Right-looking factorization of one diagonal block, guarded exactly as
     // chol_diag in sfm/shaders/ba/cholesky.slang.
     void factorDiag(uint32_t base, uint32_t m) {
@@ -153,7 +181,8 @@ private:
     }
 
     // A_ij -= L_ik L_jk^T for one tile of the trailing submatrix.
-    void updateTile(uint32_t rbase, uint32_t i, uint32_t j, uint32_t m, uint32_t rest) {
+    void updateTile(uint32_t rbase, uint32_t i, uint32_t j, uint32_t m, uint32_t rest,
+                    [[maybe_unused]] bool avx) {
         const uint32_t r0 = i * kBlock, c0 = j * kBlock;
         const uint32_t mr = std::min(kBlock, rest - r0), nc = std::min(kBlock, rest - c0);
         const double* A = &panel_[(size_t)r0 * m];
@@ -174,9 +203,14 @@ private:
             return;
         }
 
-        // 2x8 accumulators fill the baseline build's 16 SSE2 registers exactly,
-        // and measured best of the shapes tried: 132 GFLOP/s at n=6102 on 32
-        // threads, against 108 for 4x4 and 90 for 6x4.
+#if (defined(_M_X64) || defined(__x86_64__)) && !defined(_M_ARM64EC) && !defined(__FMA__)
+        if (avx && mr == kBlock && nc == kBlock) {
+            updateFullTileAvx(A, Bt, row(gi) + gj, gi);
+            return;
+        }
+#endif
+
+        // 2x8 was the fastest portable tile in the n=6102 sweep.
         constexpr uint32_t MR = 2, NR = 8;
         uint32_t r = 0;
         for (; r + MR <= mr; r += MR) {
