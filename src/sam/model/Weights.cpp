@@ -447,7 +447,8 @@ nn::Tensor repack_conv_transpose2x2(const nn::Tensor& w, int64_t cin, int64_t co
                     dst[(size_t)((co * 4 + i * 2 + j) * cin + ci)] =
                         src[(size_t)(((ci * cout + co) * 2 + i) * 2 + j)];
 
-    nn::Tensor out = nn::pool_tensor(vk::PoolSlot::Weights, pool_sub, w.dtype, cout * 4, cin);
+    nn::Tensor out =
+        nn::pool_tensor(vk::PoolSlot::RepackedWeights, pool_sub, w.dtype, cout * 4, cin);
     nn::tensor_from_host(out, dst.data(), (int64_t)dst.size());
     return out;
 }
@@ -467,7 +468,7 @@ nn::Tensor repack_conv_to_hwc(const nn::Tensor& w, int64_t cout, int64_t cin, in
                     dst[(size_t)(co * k * k * cin + (ky * k + kx) * cin + ci)] =
                         src[(size_t)(((co * cin + ci) * k + ky) * k + kx)];
     nn::Tensor out =
-        nn::pool_tensor(vk::PoolSlot::Weights, pool_sub, w.dtype, cout, k * k * cin);
+        nn::pool_tensor(vk::PoolSlot::RepackedWeights, pool_sub, w.dtype, cout, k * k * cin);
     nn::tensor_from_host(out, dst.data(), (int64_t)dst.size());
     return out;
 }
