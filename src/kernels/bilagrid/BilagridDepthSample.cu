@@ -1,6 +1,7 @@
 #include "kernels/bilagrid/BilagridDepthSampleFwd_kernel.cuh"
 #include "kernels/bilagrid/BilagridDepthSampleBwdV1_kernel.cuh"
 #include "kernels/bilagrid/BilagridDepthSampleBwdV2_kernel.cuh"  // non-PATCHED scatter
+#include "kernels/bilagrid/BilagridTileBwd.cuh"
 
 #define PATCHED
 #include "kernels/bilagrid/BilagridDepthSampleFwd_kernel.cuh"
@@ -52,6 +53,65 @@ void bilagrid_depth_patched_sample_forward(
 }
 
 
+// Grid gradient of v1's grid kernel, its per-pixel work done once per pixel.
+__global__ void bilagrid_depth_uniform_sample_backward_tile_kernel(
+    BilagridReader bilagrid,              // [N,L,H,W,2]
+    const float* __restrict__ depth,      // [N,h,w,1]
+    const float* __restrict__ scalars,    // [N]
+    const float* __restrict__ v_output,   // [N,h,w,1]
+    float* __restrict__ v_bilagrid,       // [N,L,H,W,2]
+    int L, int H, int W, int h, int w,
+    const int* __restrict__ grid_indices  // [N], or nullptr -> identity
+) {
+    constexpr int C = 2;
+    const int ni = (int)blockIdx.z;
+    const int wi = (int)blockIdx.x * kBilagridTileBwd + (int)threadIdx.x % kBilagridTileBwd;
+    const int hi = (int)blockIdx.y * kBilagridTileBwd + (int)threadIdx.x / kBilagridTileBwd;
+    const int g_id = grid_indices != nullptr ? grid_indices[ni] : ni;
+
+    bool has_grad = false;
+    int x0 = 0, x1 = 0, y0 = 0, y1 = 0, z0 = 0, z1 = 0;
+    float fx = 0.0f, fy = 0.0f, fz = 0.0f, g[C] = {0.0f, 0.0f};
+    if (wi < w && hi < h) {
+        const int g_off = (ni * h + hi) * w + wi;
+        const float v_out = v_output[g_off];
+        if (v_out != 0.0f) {
+            float sr = depth[g_off] * scalars[g_id];
+            float x = (float)wi / (float)(w - 1) * (float)(W - 1);
+            float y = (float)hi / (float)(h - 1) * (float)(H - 1);
+            float z = sr / (sr + 1.0f);
+            z = min(max(z, 0.0f), 1.0f) * (float)(L - 1);
+            x0 = floorf(x); y0 = floorf(y); z0 = floorf(z);
+            x1 = min(x0 + 1, W - 1); y1 = min(y0 + 1, H - 1); z1 = min(z0 + 1, L - 1);
+            fx = x - x0; fy = y - y0; fz = z - z0;
+            const int base = g_id * L * H * W * C;
+            float a[C];
+            #pragma unroll
+            for (int ci = 0; ci < C; ci++) {
+                auto at = [&](int zz, int yy, int xx) {
+                    return bilagrid[base + ((zz * H + yy) * W + xx) * C + ci];
+                };
+                float c00 = at(z0, y0, x0) * (1.0f - fx) + at(z0, y0, x1) * fx;
+                float c01 = at(z0, y1, x0) * (1.0f - fx) + at(z0, y1, x1) * fx;
+                float c10 = at(z1, y0, x0) * (1.0f - fx) + at(z1, y0, x1) * fx;
+                float c11 = at(z1, y1, x0) * (1.0f - fx) + at(z1, y1, x1) * fx;
+                float c0 = c00 * (1.0f - fy) + c01 * fy;
+                float c1 = c10 * (1.0f - fy) + c11 * fy;
+                a[ci] = c0 * (1.0f - fz) + c1 * fz;
+            }
+            const float a0 = __expf(a[0]);
+            const float log_sr = __logf(sr);
+            const float dr = v_out * __expf(a0 * log_sr + a[1]);
+            g[0] = log_sr * dr * a0;
+            g[1] = dr;
+            has_grad = true;
+        }
+    }
+    bilagrid_tile_reduce<C>(has_grad, x0, x1, y0, y1, z0, z1, fx, fy, fz, g, H, W,
+                            v_bilagrid + (size_t)ni * L * H * W * C);
+}
+
+
 void bilagrid_depth_uniform_sample_backward_v1(
     BilagridReader bilagrid,
     const float* depth,
@@ -65,6 +125,15 @@ void bilagrid_depth_uniform_sample_backward_v1(
     cudaStream_t stream,
     const int* grid_indices
 ) {
+    if (v_depth == nullptr && bilagrid_tile_bwd_fits(L, H, W, h, w)) {
+        dim3 grid = {(unsigned)((w + kBilagridTileBwd - 1) / kBilagridTileBwd),
+                     (unsigned)((h + kBilagridTileBwd - 1) / kBilagridTileBwd), (unsigned)N};
+        bilagrid_depth_uniform_sample_backward_tile_kernel<<<grid, kBilagridTileBwdThreads, 0, stream>>>(
+            bilagrid, depth, scalars, v_output, v_bilagrid, L, H, W, h, w, grid_indices);
+        CHECK_DEVICE_ERROR(cudaGetLastError());
+        return;
+    }
+
     // v_bilagrid (always needed: trains the bilagrid depth grid)
     {
         dim3 block = { kBilagridBwdV1BlockX, kBilagridBwdV1BlockY, kBilagridBwdV1BlockZ };
