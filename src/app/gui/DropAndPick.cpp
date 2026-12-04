@@ -361,8 +361,8 @@ const char* GuiApp::dir_key(PickAction a, FileDialog::Mode m) {
         case PickAction::EditSaveFile:
         case PickAction::EditSaveFolder:
         case PickAction::RenderAddModel:
-        case PickAction::RenderBackground:
         case PickAction::MeshSource:        return "model";
+        case PickAction::RenderBackground:  return "backdrop";
         case PickAction::StencilFile:       return "stencil";
         case PickAction::SourceLut:         return "lut";
         case PickAction::SeedPointcloud:    return "seed_pointcloud";

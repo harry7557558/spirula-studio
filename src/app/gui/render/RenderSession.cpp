@@ -542,6 +542,7 @@ void RenderSession::picked(Pick kind, const std::string& path) {
         case Pick::Background:
             _project.background_image = path;
             _project.backdrop = (int)Backdrop::Sky;
+            _frames.reload_image();
             project_changed();
             break;
         case Pick::AddModel: break;

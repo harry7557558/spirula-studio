@@ -123,10 +123,18 @@ GuiApp::GuiApp() {
                     open_pick(PickAction::RenderAddModel, msg::viewer_pick_file.get(),
                               FileDialog::Mode::FileOrFolder, kOpenableExtensions);
                     break;
-                case RPick::Background:
+                case RPick::Background: {
+                    // The image's folder, else the last one an image came
+                    // from, else where models are opened from.
+                    std::string dir = start;
+                    if (dir.empty() && !_dialog_dirs.count("backdrop")) {
+                        const auto it = _dialog_dirs.find("model");
+                        if (it != _dialog_dirs.end()) dir = it->second;
+                    }
                     open_pick(PickAction::RenderBackground, rmsg::pick_background.get(),
-                              FileDialog::Mode::File, {".png", ".jpg", ".jpeg", ".hdr", ".exr", ".webp"});
+                              FileDialog::Mode::File, {".png", ".jpg", ".jpeg", ".hdr", ".exr"}, dir);
                     break;
+                }
             }
         });
 }

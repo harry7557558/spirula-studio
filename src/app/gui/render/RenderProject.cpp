@@ -674,9 +674,13 @@ RenderProject project_from_json(const std::string& text) {
     RenderProject p;
     read_vec(root, "up", p.up, 3);
     read_vecf(root, "background", p.background, 3);
-    // A file from before the backdrop existed was the sky unless its colour
-    // said otherwise; the sky is the default, as it was then.
-    p.backdrop = name_index(kBackdropNames, get_str(root, "backdrop"), 0);
+    // Before `backdrop`, black meant the sky and any other colour that colour.
+    const std::string backdrop = get_str(root, "backdrop");
+    const bool black = p.background[0] == 0.0f && p.background[1] == 0.0f &&
+                       p.background[2] == 0.0f;
+    p.backdrop = !backdrop.empty() ? name_index(kBackdropNames, backdrop, (int)Backdrop::Sky)
+                 : black           ? (int)Backdrop::Sky
+                                   : (int)Backdrop::Colour;
     p.background_image = get_str(root, "background_image");
     p.end = std::max(0.0, get_num(root, "end", 0.0));
     {

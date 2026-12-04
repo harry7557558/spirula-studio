@@ -1,7 +1,6 @@
 // RenderPanel.cpp -- the render mode's panel, and the keys that drive it, for
 // the session in RenderSession.h.
 
-#include "checkpoint/BackgroundExport.h"
 #include "app/gui/render/RenderSession.h"
 
 #include "app/gui/ProgressView.h"
@@ -9,6 +8,7 @@
 #include "app/gui/Subprocess.h"
 #include "app/gui/Ui.h"
 #include "app/gui/ViewportPanel.h"
+#include "checkpoint/BackgroundExport.h"
 #include "data/DatasetParser.h"
 #include "i18n/catalog/EditTransform.h"
 #include "i18n/catalog/Gui.h"
@@ -982,10 +982,37 @@ void RenderSession::draw_effects_section(float full) {
     // could not become one stays editable here until it is set to none.
     if (_project.fade_in.colour != FadeColour::None) fade(msg::fade_in, _project.fade_in, "fi", true);
     if (_project.fade_out.colour != FadeColour::None) fade(msg::fade_out, _project.fade_out, "fo", false);
-    // Backdrop: the title, then the choice with both of its controls -- the
-    // one the choice does not use is disabled -- and a line under them that
-    // never goes away, so the panel keeps its height.
+    // Backdrop: the title, then the choice and its controls, and a line under
+    // them that never goes away, so the panel keeps its height.
+    {
+        std::string key;
+        for (const SourceInfo& si : _sources)
+            key += (si.view.kind == SourceView::Splats ? si.view.file : std::string()) + "|" +
+                   std::to_string(si.load_id) + "\n";
+        if (key != _sky_for) {
+            _sky_for = key;
+            _sky_line.clear();
+            _sky_all = !_sources.empty();
+            for (size_t i = 0; i < _sources.size(); i++) {
+                const SourceView& v = _sources[i].view;
+                ckpt::Skybox sky;
+                int transfer = 0;
+                bool linear = false;
+                if (v.kind != SourceView::Splats || v.file.empty() ||
+                    !ckpt::load_skybox(fs::u8path(v.file).parent_path(), sky, transfer, linear)) {
+                    _sky_all = false;
+                } else if (i == 0) {
+                    _sky_line = sky.format == ckpt::Skybox::Format::Sh
+                                    ? format(msg::background_sky_sh, {sky.size})
+                                    : format(msg::background_sky_sv, {sky.size});
+                }
+            }
+        }
+    }
     ui::Text(msg::background);
+    const bool sky_backdrop = _project.backdrop == (int)Backdrop::Sky;
+    const std::string& img = _project.background_image;
+    const std::string img_error = sky_backdrop && !img.empty() ? _frames.image_error(img) : "";
     {
         static const Msg* kBackdrops[] = {&msg::background_image, &msg::background_colour};
         int bd = std::clamp(_project.backdrop, 0, kNumBackdrops - 1);
@@ -995,59 +1022,35 @@ void RenderSession::draw_effects_section(float full) {
             project_changed();
         }
         ui::help_on_hover(msg::background_help);
-        const bool image = _project.backdrop == (int)Backdrop::Sky;
-        const std::string& img = _project.background_image;
         ImGui::SameLine();
-        ImGui::BeginDisabled(!image);
-        if (ui::IconButtonRaw("##bgbrowse", Icon::Folder) && _pick) {
-            const std::string start = img.empty()
-                ? (_sources.empty() ? std::string()
-                                    : fs::u8path(_sources[0].path).parent_path().string())
-                : fs::u8path(img).parent_path().string();
-            _pick(Pick::Background, start, "");
-        }
+        ImGui::BeginDisabled(!sky_backdrop);
+        if (ui::IconButtonRaw("##bgbrowse", Icon::Folder) && _pick)
+            _pick(Pick::Background,
+                  img.empty() ? std::string() : fs::u8path(img).parent_path().u8string(), "");
         ImGui::EndDisabled();
         ui::help_on_hover(msg::pick_background);
-        if (image && !img.empty()) {
+        if (sky_backdrop && !img.empty()) {
             ImGui::SameLine();
             if (ui::IconButtonRaw("##bgclear", Icon::Close)) {
                 _project.background_image.clear();
                 project_changed();
             }
         }
-        if (!image) {
+        // The colour, wherever it shows: behind a model with no sky too.
+        if (!sky_backdrop || ((img.empty() || !img_error.empty()) && !_sky_all)) {
             ImGui::SameLine();
             if (ui::ColorEdit3Raw("##bg", _project.background, ImGuiColorEditFlags_NoInputs))
                 project_changed();
         }
     }
     {
-        // One line either way: what the sky came to, or the colour and its
-        // value, so switching the choice moves nothing.
+        // One line either way: the panorama or why it failed, the first
+        // model's sky, or the colour and its value.
         std::string line;
-        if (_project.backdrop == (int)Backdrop::Sky) {
-            std::string found;
-            if (!_sources.empty() && !_sources[0].path.empty()) {
-                // A source is either the model file or the run folder holding
-                // it and its checkpoint; a project may record it relative to
-                // itself.
-                std::error_code ec;
-                fs::path p = fs::u8path(_sources[0].path);
-                if (p.is_relative() && !_project_path.empty())
-                    p = fs::u8path(_project_path).parent_path() / p;
-                const fs::path dir = fs::is_directory(p, ec) ? p : p.parent_path();
-                ckpt::Skybox sky;
-                int transfer = 0;
-                bool linear = false;
-                if (ckpt::load_skybox(dir, sky, transfer, linear)) {
-                    found = sky.format == ckpt::Skybox::Format::Sh
-                                ? format(msg::background_sky_sh, {sky.size})
-                                : format(msg::background_sky_sv, {sky.size});
-                }
-            }
-            if (!_project.background_image.empty()) line = _project.background_image;
-            else if (!found.empty()) line = found;
-            else line = msg::background_sky_missing.get();
+        if (sky_backdrop && !img.empty()) {
+            line = img_error.empty() ? img : img_error;
+        } else if (sky_backdrop) {
+            line = !_sky_line.empty() ? _sky_line : std::string(msg::background_sky_missing.get());
         } else {
             const float* c = _project.background;
             const int r = (int)std::lround(std::clamp(c[0], 0.0f, 1.0f) * 255.0f);
@@ -1057,7 +1060,8 @@ void RenderSession::draw_effects_section(float full) {
             std::snprintf(hex, sizeof hex, "#%02X%02X%02X", r, g, b);
             line = format(msg::background_colour_info, {r, g, b, std::string(hex)});
         }
-        ui::TextDisabledWrappedRaw(line);
+        if (!img_error.empty()) ui::TextColoredWrappedRaw(kErr, line);
+        else ui::TextDisabledWrappedRaw(line);
     }
 
     // The models, and how each is drawn.
