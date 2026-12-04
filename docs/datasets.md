@@ -1149,7 +1149,8 @@ beside the frames (`tracks/<folder>.track`, `--track-file`), which the
 reconstruction starts from: `src/sfm/README.md`, "Camera tracks", and
 `docs/notes/slam-pass.md` for how it works and what it measured. A file's own
 lens calibration and IMU are used where it carries them (Insta360 `.insv`
-and its `.lrv`/`.prx` proxies, DJI `.OSV`, GoPro `.360`, which is followed as
+and its `.lrv`/`.prx` proxies, DJI `.OSV` and Xtra `.XTV` and their `.LRF`/`.XRF`
+proxies, GoPro `.360`, which is followed as
 the sphere it packs); any other video is tracked through a lens the pass works
 out for itself and corrects as it goes -- focal, radial terms and centre.
 A focal given by hand is where that starts (`--slam-focal <px>`, with
@@ -1159,7 +1160,7 @@ is held as given with `--slam-lens-exact` (the GUI's "Exact" beside it),
 which the reconstruction then holds too. Areas drawn as never scene (the
 fixed areas of an input, `--slam-mask` with shapes as `sam mask --shape`
 spells them or a saved `.svg`) are not followed either, nor the camera body
-a DJI `.OSV` outlines. Such a video is followed across a
+a DJI `.OSV` or Xtra `.XTV` outlines. Such a video is followed across a
 pan or a blurred second where its map can be found again or measured
 against; where it cannot -- a wall that fills the frame, a pillar walked
 into -- the track breaks there into **chunks**, each sound by itself, and
@@ -1213,7 +1214,7 @@ The global model depends on what the frames are pictures of:
 |---|---|---|
 | ordinary video | 2D affine, in the image | the frame carried over |
 | `.360` | a rotation of the SPHERE, through the packing's own mapping | 0 |
-| dual fisheye (`.insv`, `.osv`) | a rotation of the sphere, equidistant lens | 0 |
+| dual fisheye (`.insv`, `.osv`, `.xtv`) | a rotation of the sphere, equidistant lens | 0 |
 
 A camera that sees every direction keeps every direction when it turns, so a
 360 capture spinning on the spot scores nothing and is given frames at the

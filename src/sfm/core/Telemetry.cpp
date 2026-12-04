@@ -202,6 +202,8 @@ struct Track {
         return (samples.size() > 1 && duration > 0 && timescale > 0)
                    ? (double)samples.size() / ((double)duration / timescale) : 0.0;
     }
+    // DJI's dvtm protobuf, which an Xtra 360 tags `xtmd`.
+    bool dvtm() const { return sample_type == fourcc("djmd") || sample_type == fourcc("xtmd"); }
 };
 
 struct Movie {
@@ -947,7 +949,8 @@ struct DjiLayout {
 // https://github.com/Kemerd/OpenOSV/blob/c09a2bfa017d0799553f01c58ccdd6063ac281cd/docs/FORMAT.md
 DjiLayout dji_layout(const std::string& proto) {
     DjiLayout l;
-    if (proto == "dvtm_oq101.proto") {
+    // The Xtra 360 (dh2501) writes the Osmo 360's message tree, field for field.
+    if (proto == "dvtm_oq101.proto" || proto == "dvtm_dh2501.proto") {
         l.verified = true;
     } else if (proto == "dvtm_AVATA360.proto") {
         l.clip_focal = 0; l.clip_rate = 8; l.clip_fps = 9;
@@ -970,7 +973,8 @@ DjiLayout dji_layout(const std::string& proto) {
 
 std::string dji_camera_name(const DjiClip& c) {
     if (c.product.empty()) return "DJI";
-    return c.product.rfind("DJI", 0) == 0 ? c.product : "DJI " + c.product;
+    const bool branded = c.product.rfind("DJI", 0) == 0 || c.product.rfind("XTRA", 0) == 0;
+    return branded ? c.product : "DJI " + c.product;
 }
 
 // A PbField points into the buffer it was parsed from, so a sub-message's
@@ -1031,7 +1035,7 @@ bool read_dji(const Source& src, const Track& tk, Telemetry& out, std::string& e
     std::vector<DjiBatch> raw_batches, attitude_batches;
     for (const Sample& sm : tk.samples) {
         if (sm.size < 2 || sm.size > (16u << 20)) continue;
-        if (!src.readVec(sm.offset, sm.size, buf)) { error = "truncated djmd sample"; return false; }
+        if (!src.readVec(sm.offset, sm.size, buf)) { error = "truncated dvtm sample"; return false; }
         const auto top = pb_fields(buf.data(), buf.size());
         if (top.empty()) continue;
         if (!have_clip) {
@@ -1616,7 +1620,7 @@ bool read_carrier(const Source& src, Telemetry& out, std::string& error,
     for (const Track& tk : mv.tracks) {
         if (tk.sample_type == fourcc("gpmd")) { if (!read_gpmf(src, tk, out, error)) return false; }
         else if (tk.sample_type == fourcc("camm")) { if (!read_camm(src, tk, out, error)) return false; }
-        else if (tk.sample_type == fourcc("djmd")) { if (!read_dji(src, tk, out, error)) return false; }
+        else if (tk.dvtm()) { if (!read_dji(src, tk, out, error)) return false; }
         if (out.carrier != TelemetryCarrier::None) break;
     }
     if (out.carrier == TelemetryCarrier::None && mv.kvar_size > 0) return read_kandao(src, mv, out, error);
@@ -1831,7 +1835,7 @@ int dji_color_mode(const uint8_t* sample, size_t n, std::string& proto) {
     proto = pb_string(pb_find(pb_sub(pb_find(pb_sub(pb_find(top, 1)), 1)), 1));
     const auto stream = pb_sub(pb_find(top, 2));
     std::vector<PbField> color;
-    if (proto == "dvtm_ac204.proto" || proto == "dvtm_oq101.proto")
+    if (proto == "dvtm_ac204.proto" || proto == "dvtm_oq101.proto" || proto == "dvtm_dh2501.proto")
         color = pb_sub(pb_find(stream, 4));
     else if (proto == "dvtm_AVATA360.proto" || proto == "dvtm_eagle4_wa530.proto")
         color = pb_sub(pb_find(pb_sub(pb_find(stream, 2)), 4));
@@ -1861,7 +1865,7 @@ VideoLogProfile video_log_profile(const std::string& path) {
 
     std::vector<uint8_t> buf;
     for (const Track& tk : mv.tracks) {
-        if (tk.sample_type != fourcc("djmd") || tk.samples.empty()) continue;
+        if (!tk.dvtm() || tk.samples.empty()) continue;
         const Sample& sm = tk.samples[0];
         if (sm.size < 2 || sm.size > (16u << 20) || !src.readVec(sm.offset, sm.size, buf)) continue;
         // dvtm_library.proto's ColorMode: 2 D-Log, 19 D-Log M (22 D-Log2, 9 HLG).
@@ -2037,15 +2041,15 @@ std::vector<LensCalibration> djmd_lenses(const uint8_t* sample, size_t n) {
     const auto hdr = pb_sub(pb_find(pb_sub(pb_find(top, 1)), 1));
     const std::string proto = pb_string(pb_find(hdr, 1));
     const std::string product = pb_string(pb_find(hdr, 10));
-    // The schema goes by product: the Osmo 360 keeps the pairs at 6, the
-    // Avata 360's layout (the Osmo 360 II and Air write it too) at 5.
+    // The schema goes by product: the Osmo 360 (and Xtra 360) keeps the pairs
+    // at 6, the Avata 360's layout (the Osmo 360 II and Air write it too) at 5.
     auto has = [&](const char* s) { return proto.find(s) != std::string::npos; };
     bool oq101 = false;
-    if (product == "Osmo 360" || product == "DJI Osmo360")
+    if (product == "Osmo 360" || product == "DJI Osmo360" || product == "XTRA 360")
         oq101 = true;
     else if (product == "DJI Avata360" || product == "Osmo 360 II" || product == "Osmo 360 Air")
         oq101 = false;
-    else if (has("oq101") || has("OQ101"))
+    else if (has("oq101") || has("OQ101") || has("dh2501"))
         oq101 = true;
     else if (!has("wa530") && !has("WA530") && proto != "dvtm_AVATA360.proto" && proto != "dvtm_OQ102.proto")
         return out;
@@ -2053,7 +2057,7 @@ std::vector<LensCalibration> djmd_lenses(const uint8_t* sample, size_t n) {
     const auto pano = pb_sub(pb_find(stream, oq101 ? 6 : 5));
     const PbField* mode_f = pb_find(pb_sub(pb_find(stream, oq101 ? 7 : 6)), 1);
     const int mode = mode_f && mode_f->wire == 0 ? (int)mode_f->varint : 0;
-    // The Osmo 360 records its master lens (yaw 0) to the second video track.
+    // The Osmo 360 and Xtra 360 record the master lens (yaw 0) to the second track.
     const bool master_first = !oq101;
     // (slave, master) slots: the stitch ladder's rung 11, refined at infinity,
     // the unlabelled far pair; lens guards or under water first in those modes.
@@ -2185,6 +2189,31 @@ std::vector<LensCalibration> insta_track_lenses(const Source& src, const Movie& 
     return lenses;
 }
 
+// A DJI proxy (.LRF, .XRF) resizes each track's picture into its one 2:1 track,
+// side by side: lens k is slot k, and cam<k> its folder. About pixel centres:
+// measured -0.25 px against -0.37 px at 1024, imu-gps-for-sfm.md §2.3.
+void dji_fit_proxy(const Movie& mv, std::vector<LensCalibration>& lenses) {
+    std::vector<const Track*> video;
+    for (const Track& tk : mv.tracks)
+        if (tk.handler == fourcc("vide") && tk.width > 0 && tk.height > 0) video.push_back(&tk);
+    const size_t n = lenses.size();
+    if (n < 2 || video.size() != 1 || (size_t)video[0]->width != n * (size_t)video[0]->height) return;
+    const int side = video[0]->height;
+    for (LensCalibration& l : lenses) {
+        if (l.width <= 0 || l.height <= 0) continue;
+        const double sx = (double)side / l.width, sy = (double)side / l.height;
+        l.fx *= sx;
+        l.fy *= sy;
+        l.cx = (l.cx + 0.5) * sx - 0.5;
+        l.cy = (l.cy + 0.5) * sy - 0.5;
+        for (size_t i = 0; i + 1 < l.occlusion.size(); i += 2) {
+            l.occlusion[i] = (l.occlusion[i] + 0.5) * sx - 0.5;
+            l.occlusion[i + 1] = (l.occlusion[i + 1] + 0.5) * sy - 0.5;
+        }
+        l.width = l.height = side;
+    }
+}
+
 std::vector<LensCalibration> lenses_of(const Source& src) {
     Movie mv;
     bool is_mp4 = false;
@@ -2193,13 +2222,15 @@ std::vector<LensCalibration> lenses_of(const Source& src) {
     if (std::vector<LensCalibration> insta = insta_track_lenses(src, mv); !insta.empty()) return insta;
     std::vector<uint8_t> buf;
     for (const Track& tk : mv.tracks) {
-        if (tk.sample_type != fourcc("djmd")) continue;
+        if (!tk.dvtm()) continue;
         for (size_t i = 0; i < tk.samples.size() && i < 8; i++) {
             const Sample& sm = tk.samples[i];
             if (sm.size < 2 || sm.size > (16u << 20) || !src.readVec(sm.offset, sm.size, buf))
                 continue;
             std::vector<LensCalibration> lenses = djmd_lenses(buf.data(), buf.size());
-            if (!lenses.empty()) return lenses;
+            if (lenses.empty()) continue;
+            dji_fit_proxy(mv, lenses);
+            return lenses;
         }
     }
     return {};
@@ -2237,7 +2268,7 @@ VideoCamera video_camera(const std::string& path) {
     if (!read_movie(src, mv, is_mp4, error)) return out;
     std::vector<uint8_t> buf;
     for (const Track& tk : mv.tracks) {
-        if (tk.sample_type != fourcc("djmd")) continue;
+        if (!tk.dvtm()) continue;
         for (size_t i = 0; i < tk.samples.size() && i < 8; i++) {
             const Sample& sm = tk.samples[i];
             if (sm.size < 2 || sm.size > (16u << 20) || !src.readVec(sm.offset, sm.size, buf))

@@ -1462,7 +1462,7 @@ within 0.2-1.1 % of them on these captures, and the sensor gauge's own scale
 
 The pass reads the lens pictures a file gives it in one of three ways
 (`TrackShape`): each video track a lens; one track holding several lenses
-side by side or stacked, cut apart (an `.lrv`, a `.prx`, an unstitched QooCam
+side by side or stacked, cut apart (an `.lrv`, a `.prx`, a DJI `.LRF`, an unstitched QooCam
 `.mp4`, each known by the same test whoever asks -- `file_packed_lenses`,
 which the GUI's source list, the extraction and this pass all call -- and
 any other file by `--lenses 2`); or a 360
@@ -1478,6 +1478,7 @@ dataset's views of a `.360` are then lenses of the track, at their own turns.
 | GoPro MAX 2 `.360` (panoramas) | exact | gyro does not calibrate to it | yes | 2166 of 2270 | no |
 | DJI Osmo 360 `.OSV` | not in the file | attitude, accelerometer 24 Hz | no | yes | no (5-7 %) |
 | DJI Osmo 360 II, Avata 360 `.OSV` | the file's | Osmo II: raw 1 kHz; Avata: attitude only | yes | yes | Osmo II: GPS |
+| DJI `.LRF`, Xtra `.XRF` | the file's, resized to each half | as its `.OSV` / `.XTV` | as its `.OSV` | 906 of 948 frames, one chunk (an `.XRF`) | as its `.OSV` |
 | Kandao QooCam `.mp4` | not read | gyro with a large bias | firmware 1.0.1 on | 13315 of 13369 | no (13 %) |
 | phone video | searched for, then corrected from the map | none | none | yes, restarted in place | no |
 

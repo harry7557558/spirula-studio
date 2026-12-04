@@ -566,7 +566,7 @@ bool kandao_unstitched(const std::string& path, int width, int height) {
 bool packed_lens_path(const std::string& path) {
     std::string e = std::filesystem::path(path).extension().string();
     for (char& c : e) c = (char)std::tolower((unsigned char)c);
-    return e == ".insp" || e == ".lrv" || e == ".prx";
+    return e == ".insp" || e == ".lrv" || e == ".prx" || e == ".lrf" || e == ".xrf";
 }
 
 int file_packed_lenses(const std::string& path, int width, int height) {

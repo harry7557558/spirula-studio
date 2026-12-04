@@ -168,9 +168,9 @@ struct PrepInput {
     // Set instead when the file says it IS a 360 packing this build cannot
     // place, for the line that says its tracks are being left as they are.
     bool pano360_unsupported = false;
-    // Fisheye circles packed into each frame of a .lrv / .prx / unstitched QooCam
-    // .mp4, or each .insp of a folder (app::packed_lens_count); two become cam0/, cam1/.
-    // 0 = not such an input, or not measured yet.
+    // Fisheye circles packed into each frame of a proxy (.lrv, .lrf) or unstitched
+    // QooCam .mp4, or each .insp of a folder (app::packed_lens_count); two become
+    // cam0/, cam1/. 0 = not such an input, or not measured yet.
     int packed_lenses = 0;
     // The folder holds HEIC photos, which nothing downstream reads: they are
     // converted whatever the import mode, so it cannot be read in place.
@@ -586,19 +586,19 @@ const Backends& backends();
 
 // Video container extensions the GUI offers, in the file dialog and for
 // drag-and-drop. Sized here so a range-for over it works from another TU.
-inline constexpr int kNumVideoExtensions = 15;
+inline constexpr int kNumVideoExtensions = 18;
 extern const char* const kVideoExtensions[kNumVideoExtensions];
 
 // Does this path name one of them? (Extension only; the file need not exist.)
 bool is_video_path(const std::string& path);
-// A dual-fisheye Insta360 file: two video tracks, one per lens, and a lens the
-// default camera model does not fit.
+// A dual-fisheye file (Insta360 .insv, DJI .osv, Xtra .xtv): two video tracks,
+// one per lens, and a lens the default camera model does not fit.
 bool is_dual_fisheye_path(const std::string& path);
 // A GoPro MAX .360 by its name. The packing itself is what probe_pano360
 // confirms; this only decides whether it is worth asking.
 bool is_pano360_path(const std::string& path);
-// An Insta360 .insp photo or .lrv / .prx proxy: one or two fisheye circles packed
-// into each frame, which PrepInput::packed_lenses counts.
+// An Insta360 .insp photo or a 360 proxy (.lrv, .prx, .lrf, .xrf): one or two
+// fisheye circles packed into each frame, which PrepInput::packed_lenses counts.
 bool is_packed_lens_path(const std::string& path);
 
 // Two fisheye lenses back to back, as tracks or packed into one frame, both kept.

@@ -150,7 +150,7 @@ first reported) drops it, leaving a 1.16 km path where the raw numbers said
 the file from being usable; both say the DOP is not enough of a gate on its
 own.
 
-### 2.3 DJI Osmo 360, Osmo 360 II and Avata 360 (`.OSV`)
+### 2.3 DJI Osmo 360, Osmo 360 II and Avata 360 (`.OSV`), Xtra 360 (`.XTV`)
 
 | stream | rate | notes |
 |---|---|---|
@@ -307,6 +307,31 @@ DJI body. With it the per-frame accelerometer scales the track: gravity
 votes agree to 0.2-0.6 deg (4.5 before), and a 2-minute walk's track fits a
 reference model to 1.7 % of its extent (18.6 % before, its unit shrinking
 x21 along the clip). `docs/notes/slam-pass.md` section 5.
+
+**Xtra 360** (`.XTV`, added 2026-12-04, issue #466) is the Osmo 360's file
+with other names: the metadata tracks are tagged `xtmd` instead of `djmd`
+(also inside the trailing `camd` box), the clip header declares
+`dvtm_dh2501.proto` and product "XTRA 360". The `.XRF` beside it is a one-track
+2048 x 1024 proxy with the same metadata, as the `.LRF` is.
+Field for field it is `dvtm_oq101` on two clips (31.6 and 57 s, 29.97 fps,
+two 3840 px HEVC tracks): rate `1.10.1` 1000 Hz, fps `1.11.1`, focal
+`1.8.1`, accel `3.2.10`, wrapped attitude `3.3.2.1`, lenses at StreamMeta
+`2.6` with slots 1-2 and 11-24 filled, colour mode at `2.4` (19, D-Log M).
+No GPS. The master lens is on track 1, as on the Osmo: by the seam method
+above at four instants of one clip, master on track 1 puts the stated turn
+0.22-0.48 deg from the fitted one, swapped 0.63-1.12 deg.
+
+**Proxies** (`.LRF`, `.XRF`, read as two-lens inputs since 2026-12-04): one
+2048 x 1024 H.264 track holds both lenses side by side, track 0's on the left
+(OpenOSV's FORMAT.md: left slave, right master on the Osmo 360), each half its
+track's picture resized. On an `.XRF` and its `.XTV`, frame i is frame i (equal
+djmd capture stamps, no drift); a scale-and-shift fit on three frame pairs,
+200-800 SIFT inliers per lens, gave scale 0.26667 (1024/3840) to 0.02 % and a
+shift of -0.12 to -0.28 px, against -0.37 for a resize about pixel centres and
+0 for one about corners. `video_lenses` resizes the factory lenses about pixel
+centres, so a proxy's `cam0`/`cam1` get the original's calibration. No DJI
+`.LRF` was public to check; an Avata 360 or Osmo 360 II proxy is taken to keep
+track 0's lens on the left as well.
 
 spirula's fisheye models stop at k4, so `sfm/core/LensCalibration.h` refits
 the radial curve (focal free) out to the inscribed circle: at worst 1.97 px

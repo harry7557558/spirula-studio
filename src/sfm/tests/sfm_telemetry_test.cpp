@@ -71,6 +71,7 @@ struct TrackSpec {
     uint32_t timescale;
     uint32_t sample_delta;
     std::vector<Bytes> samples;
+    uint32_t width = 640, height = 480;
 };
 
 // ftyp, mdat (every track's samples in order), moov.
@@ -96,8 +97,8 @@ static Bytes build_mp4(const std::vector<TrackSpec>& tracks, uint32_t mv_timesca
 
     for (size_t ti = 0; ti < tracks.size(); ti++) {
         const TrackSpec& t = tracks[ti];
-        Bytes tkhd_p(80, 0);
-        put_be32(tkhd_p, 640 << 16); put_be32(tkhd_p, 480 << 16);
+        Bytes tkhd_p(72, 0);   // version 0: the size sits at 76 of the payload
+        put_be32(tkhd_p, t.width << 16); put_be32(tkhd_p, t.height << 16);
         Bytes mdhd_p;
         put_be32(mdhd_p, creation_1904); put_be32(mdhd_p, creation_1904);
         put_be32(mdhd_p, t.timescale);
@@ -440,10 +441,11 @@ static void test_insta360_proxy() {
     fs::remove_all(dir);
 }
 
-static Bytes dji_sample(bool with_clip, uint64_t ts_us, float az) {
+static Bytes dji_sample(bool with_clip, uint64_t ts_us, float az, const char* proto = "dvtm_oq101.proto",
+                        const char* product = "Osmo 360") {
     Bytes out;
     if (with_clip) {
-        Bytes hdr = cat({pb_str(1, "dvtm_oq101.proto"), pb_str(5, "SN123"), pb_str(6, "10.00.14.27"), pb_str(10, "Osmo 360")});
+        Bytes hdr = cat({pb_str(1, proto), pb_str(5, "SN123"), pb_str(6, "10.00.14.27"), pb_str(10, product)});
         Bytes clip = cat({pb_bytes(1, hdr), pb_bytes(4, pb_v(1, 24020639)), pb_bytes(8, pb_f32(1, 1061.5f)),
                           pb_bytes(10, pb_v(1, 1000)), pb_bytes(11, pb_f32(1, 30.0f))});
         put_raw(out, pb_bytes(1, clip));
@@ -483,6 +485,30 @@ static void test_dji() {
     check(tm.gps.empty(), "dji: no gps");
     check(tm.exposure.empty(), "dji: no exposure on the Osmo");
     check(no_declared_up(tm), "dji: no attitude vertical declared on the Osmo");
+}
+
+// An Xtra 360 .XTV: the Osmo 360's messages in a track tagged xtmd.
+static void test_xtra() {
+    TrackSpec t{"xtmd", "meta", "CAM meta", 30000, 1001, {}};
+    t.samples.push_back(dji_sample(true, 141030395ull, -1.0f, "dvtm_dh2501.proto", "XTRA 360"));
+    t.samples.push_back(dji_sample(false, 141063762ull, -1.0f));
+    const Bytes file = build_mp4({t}, 30000, 2002, 0);
+
+    Telemetry tm;
+    std::string err;
+    check(telemetry_read(file.data(), file.size(), tm, err), "xtra: read (" + err + ")");
+    check(tm.carrier == TelemetryCarrier::DjiDvtm, "xtra: an xtmd track is read as djmd");
+    check(tm.camera == "XTRA 360" && tm.serial == "SN123", "xtra: identity, not prefixed DJI");
+    check(tm.accel.size() == 2 && close_to(tm.accel[0].z, -9.80665, 1e-5), "xtra: accel at the Osmo's field");
+    check(tm.orientation.size() == 6, "xtra: attitude");
+    check(close_to(tm.lens_focal, 1061.5, 1e-3), "xtra: clip focal");
+    bool verified = false;
+    for (const std::string& n : tm.notes) verified = verified || n == "dvtm proto dvtm_dh2501.proto";
+    check(verified, "xtra: layout verified");
+    const fs::path path = fs::temp_directory_path() / "sfm_telemetry_test_xtra.xtv";
+    std::ofstream(path, std::ios::binary).write((const char*)file.data(), (std::streamsize)file.size());
+    check(video_camera(path.string()).camera == "XTRA 360", "xtra: video_camera");
+    fs::remove(path);
 }
 
 // An Avata 360 frame, numbered as the real ones read. 3.2.10 is Osmo-shaped
@@ -952,6 +978,10 @@ static void test_dji_lenses() {
                                         pb_bytes(2, pb_bytes(6, ladder))}));
     check(rung_ls.size() == 2 && on_track(rung_ls, 1) && on_track(rung_ls, 1)->fx == 1030,
           "lens: rung 11 before the refined pair");
+    const auto xtra = lenses_of(lens_sample("dvtm_dh2501.proto", dewarp(kSlave), dewarp(kMaster), "XTRA 360", 6, 1));
+    check(xtra.size() == 2 && on_track(xtra, 1) && on_track(xtra, 1)->lens == "master" &&
+              lens_is(*on_track(xtra, 1), kMaster),
+          "lens: an Xtra 360 reads as an Osmo 360, master on track 1");
     check(lenses_of(lens_sample("dvtm_new.proto", dewarp(kSlave), dewarp(kMaster))).empty(),
           "lens: none read from an unknown proto");
     check(lenses_of(lens_sample("dvtm_AVATA360.proto", dewarp(kSlave, -179.489f, 0.334f, 0.9f), dewarp(kMaster)))
@@ -976,6 +1006,21 @@ static void test_dji_lenses() {
     const auto fl = video_lenses(file.data(), file.size());
     check(fl.size() == 2 && on_track(fl, 0) && lens_is(*on_track(fl, 0), kMaster),
           "lens: read from a file's clip header");
+
+    // A proxy (.LRF, .XRF): both tracks' pictures resized side by side in one track.
+    TrackSpec proxy{"vide", "vide", "VideoHandler", 60000, 1001, {Bytes(16, 0), Bytes(16, 0)}, 2048, 1024};
+    TrackSpec meta{"xtmd", "meta", "CAM meta", 60000, 1001,
+                   {lens_sample("dvtm_dh2501.proto", dewarp(kSlave), dewarp(kMaster), "XTRA 360", 6, 1),
+                    dji_sample(false, 141063762ull, -1.0f)}};
+    const Bytes pfile = build_mp4({proxy, meta}, 60000, 2002, 0);
+    const auto px = video_lenses(pfile.data(), pfile.size());
+    const double s = 1024.0 / 3840.0;
+    const LensCalibration *p0 = on_track(px, 0), *p1 = on_track(px, 1);
+    check(px.size() == 2 && p0 && p1 && p0->lens == "slave" && p1->lens == "master" && p1->width == 1024 &&
+              p1->height == 1024 && close_to(p1->fx, kMaster.fx * s, 1e-3) &&
+              close_to(p1->cy, (kMaster.cy + 0.5) * s - 0.5, 1e-3) && p1->k[0] == (double)kMaster.k[0] &&
+              close_to(p0->cx, (kSlave.cx + 0.5) * s - 0.5, 1e-3),
+          "lens: a proxy's halves hold each track's lens, resized about pixel centres");
 }
 
 // Real clips: values as an independent protobuf walker read them.
@@ -1133,17 +1178,18 @@ static VideoLogProfile log_profile_of(const Bytes& file) {
 // Each maker's marker on a file that carries nothing else, and the near misses
 // that must not read as log: a log LUT on normal footage ruins every frame.
 static void test_log_profile() {
-    auto dji = [](const char* proto, bool nested, int mode) {
+    auto dji = [](const char* proto, bool nested, int mode, const char* type = "djmd") {
         const Bytes color = mode ? pb_v(1, (uint64_t)mode) : Bytes{};
         const Bytes stream = nested ? pb_bytes(2, pb_bytes(4, color)) : pb_bytes(4, color);
         const Bytes sample = cat({pb_bytes(1, pb_bytes(1, pb_str(1, proto))), pb_bytes(2, stream)});
-        return build_mp4({TrackSpec{"djmd", "meta", "CAM meta", 1000, 33, {sample}}}, 1000, 33, 0);
+        return build_mp4({TrackSpec{type, "meta", "CAM meta", 1000, 33, {sample}}}, 1000, 33, 0);
     };
     VideoLogProfile p = log_profile_of(dji("dvtm_ac204.proto", false, 19));
     check(p.log == "dji-d-log-m" && p.camera == "dvtm_ac204.proto", "log: Osmo Action 5 Pro D-Log M");
     check(log_profile_of(dji("dvtm_ac204.proto", false, 0)).log.empty(), "log: DJI Default");
     check(log_profile_of(dji("dvtm_oq101.proto", false, 1)).log.empty(), "log: D-Cinelike is not log");
     check(log_profile_of(dji("dvtm_oq101.proto", false, 2)).log == "dji-d-log", "log: D-Log");
+    check(log_profile_of(dji("dvtm_dh2501.proto", false, 19, "xtmd")).log == "dji-d-log-m", "log: Xtra 360 D-Log M");
     check(log_profile_of(dji("dvtm_AVATA360.proto", true, 19)).log == "dji-d-log-m",
           "log: Avata 360 keeps it one level deeper");
     check(log_profile_of(dji("dvtm_AVATA360.proto", false, 19)).log.empty(),
@@ -1249,6 +1295,7 @@ static int cmdTelemetryTest(int argc, char** argv) {
     test_insta360_proxy();
     test_kandao();
     test_dji();
+    test_xtra();
     test_dji_avata();
     test_osmo_360_ii();
     test_dji_osmo_ignores_avata_fields();

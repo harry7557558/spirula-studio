@@ -358,12 +358,13 @@ writes one or the other for an "Exact" box ticked beside a focal: an input's
 own, or the "Initial focal length" under Advanced. A wrong value held bends
 the model, and nothing will say so.
 
-A DJI `.OSV` (Avata 360, Osmo 360, Osmo 360 II) named by `--telemetry` or a
-manifest capture supplies the same thing unasked: its clip header holds each
-lens's factory calibration, read where telemetry-parser reads it (the Osmo 360
-keeps it elsewhere and records its master lens to track 1), and `cam0`/`cam1`
-(tracks 0 and 1) get it as a `params` entry in the run's fisheye model,
-refitted from the lens's five radial terms to four. Any camera
+A DJI `.OSV` (Avata 360, Osmo 360, Osmo 360 II) or Xtra 360 `.XTV` named by
+`--telemetry` or a manifest capture supplies the same thing unasked: its clip
+header holds each lens's factory calibration, read where telemetry-parser reads
+it (the Osmo 360 and Xtra 360 keep it elsewhere and record their master lens to
+track 1), and `cam0`/`cam1` (tracks 0 and 1, or the left and right halves of
+an `.LRF`/`.XRF` proxy, resized to them) get it as a `params` entry in the
+run's fisheye model, refitted from the lens's five radial terms to four. Any camera
 setting that covers a lens folder, from the command line or the manifest, wins
 instead; the `[run]` lines say which lens got what. `--sensor-gauge none` does not
 turn it off. Field map and measurements:
@@ -632,7 +633,7 @@ algebra (D74).
 
 `--telemetry VIDEO` fixes the same gauge from the **video's own sensors**,
 which is the default whenever the GUI extracted the frames from a file that
-carries them (Insta360 `.insv`, GoPro `.360`/`.mp4`, DJI `.OSV`, CAMM, a
+carries them (Insta360 `.insv`, GoPro `.360`/`.mp4`, DJI `.OSV`, Xtra `.XTV`, CAMM, a
 QooCam 3 Ultra `.mp4`): its
 manifest lists one `captures:` entry per video, and the frame stems carry the
 source frame index, which is how a frame gets its time on the sensor clock.
@@ -855,7 +856,7 @@ optical axis (`refine: axial`).
 Insta360 X, DJI Osmo 360 and a PortalCam's two fisheyes all calibrate within
 0.8-1.4 degrees of that rotation, so it is refined; the Osmo and the PortalCam,
 measured against something metric, put the baseline within a millimetre of
-the axis. Spirula Studio sets it for an `.insv` or `.OSV` whose tracks were
+the axis. Spirula Studio sets it for an `.insv`, `.OSV` or `.XTV` whose tracks were
 extracted in lockstep, starts a `.360`'s views at the rotations it cut them at
 (the views of one lens sharing its centre), and offers
 it for two photo folders on one rig. `docs/notes/sfm-rig-constraints.md`,

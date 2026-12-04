@@ -102,7 +102,7 @@ struct FileClose {
 
 const char* const kVideoExtensions[kNumVideoExtensions] = {
     ".mp4", ".mov", ".mkv", ".webm", ".m4v", ".insv", ".osv", ".avi",
-    ".mts", ".m2ts", ".360", ".ts", ".wmv", ".lrv", ".prx",
+    ".mts", ".m2ts", ".360", ".ts", ".wmv", ".lrv", ".prx", ".xtv", ".lrf", ".xrf",
 };
 
 bool is_image_file(const fs::path& p) {
@@ -755,7 +755,8 @@ bool is_video_path(const std::string& path) {
 }
 
 bool is_dual_fisheye_path(const std::string& path) {
-    return lower_ext(path) == ".insv" || lower_ext(path) == ".osv";
+    const std::string e = lower_ext(path);
+    return e == ".insv" || e == ".osv" || e == ".xtv";
 }
 
 bool is_pano360_path(const std::string& path) {
