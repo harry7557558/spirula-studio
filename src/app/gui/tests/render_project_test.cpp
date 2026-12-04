@@ -237,6 +237,22 @@ void test_json_and_moves() {
         "\"output\":{\"image_format\":\"png\",\"transparent\":true}}");
     check(old.motion.curve == Curve::CatmullRom && old.output.format == ImageFormat::PngAlpha,
           "an older project keeps its curve and its transparency");
+    auto backdrop_of = [](const char* fields) {
+        return project_from_json(std::string("{\"format\":\"spirula-render\",\"version\":1") +
+                                 fields + "}").backdrop;
+    };
+    check(backdrop_of("") == (int)Backdrop::Sky &&
+              backdrop_of(",\"background\":[0,0,0]") == (int)Backdrop::Sky &&
+              backdrop_of(",\"background\":[1,1,1]") == (int)Backdrop::Colour &&
+              backdrop_of(",\"background\":[0,0,0],\"backdrop\":\"colour\"") == (int)Backdrop::Colour &&
+              backdrop_of(",\"background\":[1,1,1],\"backdrop\":\"sky\"") == (int)Backdrop::Sky,
+          "an older project's black is the sky and any other colour that colour");
+    RenderProject bp;
+    bp.backdrop = (int)Backdrop::Colour;
+    bp.background_image = "pano.exr";
+    const RenderProject bq = project_from_json(project_to_json(bp));
+    check(bq.backdrop == (int)Backdrop::Colour && bq.background_image == "pano.exr",
+          "a black colour backdrop and its image survive the JSON round trip");
     check(project_to_json(project_from_json(project_to_json(q))) == project_to_json(q),
           "and, once read, writes back byte for byte");
 
