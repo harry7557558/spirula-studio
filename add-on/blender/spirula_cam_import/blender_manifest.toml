@@ -1,0 +1,10 @@
+schema_version = "1.0.0"
+id = "spirula_cam_import"
+name = "Spirula Camera Import"
+tagline = "Import a Spirula Studio camera animation"
+version = "1.0.0"
+type = "add-on"
+maintainer = "DSH"
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+tags = ["Import-Export"]

@@ -8,7 +8,7 @@ Imports the camera animation of a Spirula Studio render project (`autosave.json`
 
 1. `Edit > Preferences > Get Extensions`
 2. Top-right dropdown → `Install from Disk`
-3. Pick `spirula_cam_import-1.0.0.zip`, then enable it
+3. Pick `blender/spirula_cam_import-1.0.0.zip`, then enable it
 
 ### Usage
 
@@ -31,6 +31,14 @@ Then click **Import Camera Animation**.
 Position, rotation, focal length, scene frame rate and resolution, timeline range.
 
 The curve is rebuilt with Spirula's own maths: the Bezier handles are computed rather than sampled per frame, so the keys stay on the original time points and remain editable afterwards.
+
+### Layout
+
+    add-on/blender/spirula_cam_import/   the extension's source
+    add-on/blender/spirula_cam_import-1.0.0.zip   the same, packed to install
+
+To rebuild the zip after editing the source, archive the `spirula_cam_import`
+folder itself (the manifest sits at its root).
 
 ### Compatibility
 
@@ -55,7 +63,7 @@ The curve is rebuilt with Spirula's own maths: the Bezier handles are computed r
 
 1. `编辑 > 偏好设置 > 获取扩展`
 2. 右上角下拉菜单 → `从磁盘安装`
-3. 选 `spirula_cam_import-1.0.0.zip`，然后勾选启用
+3. 选 `blender/spirula_cam_import-1.0.0.zip`，然后勾选启用
 
 ### 使用
 
@@ -78,6 +86,13 @@ The curve is rebuilt with Spirula's own maths: the Bezier handles are computed r
 位置、旋转、焦距、场景帧率与分辨率、时间轴范围。
 
 曲线按 Spirula 自己的算法还原：Bezier 手柄是算出来的，不是逐帧采样，所以关键帧仍停在原工程的时间点上，导入后可以直接编辑。
+
+### 目录
+
+    add-on/blender/spirula_cam_import/   扩展源码
+    add-on/blender/spirula_cam_import-1.0.0.zip   同一份，打包好可直接安装
+
+改完源码要重新打包时，压缩 `spirula_cam_import` 这个文件夹本身（manifest 在它的根目录）。
 
 ### 适配范围
 
