@@ -636,7 +636,7 @@ function wireInput() {
   let prevPinch = null;
 
   vp.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('#browse-files')) return;
+    if (e.target.closest('#browse-files, #browse-folder')) return;
     vp.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, { x:e.clientX, y:e.clientY, button:e.button });
     if (pointers.size === 2) prevPinch = pinchState(pointers);
@@ -708,7 +708,23 @@ function wireInput() {
     e.target.value = '';
     if (files.length) load(files);
   });
-  $('browse-folder').addEventListener('click', () => $('folder-input').click());
+  // showDirectoryPicker asks to view the folder, not to "upload" every file
+  $('browse-folder').addEventListener('click', async () => {
+    if (!window.showDirectoryPicker) { $('folder-input').click(); return; }
+    let dir;
+    try { dir = await window.showDirectoryPicker({ mode: 'read' }); }
+    catch (err) { if (err.name !== 'AbortError') showToast(err.message, true); return; }
+    const out = [];
+    const walk = async (h, prefix) => {
+      for await (const en of h.values()) {
+        if (en.kind === 'file') out.push({ path: prefix + en.name, getFile: () => en.getFile() });
+        else await walk(en, prefix + en.name + '/');
+      }
+    };
+    setStatus('Scanning folder…');
+    await walk(dir, dir.name + '/');
+    if (out.length) load(out);
+  });
 }
 
 // Recursively collect dropped files (folders via webkitGetAsEntry) into
