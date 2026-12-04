@@ -79,7 +79,19 @@ void GuiApp::start_meshing() {
 #ifndef SS_BACKEND_VULKAN
     _mesh_job.cuda_device = _cuda_device_index;
 #endif
+    set_ground_model(_mesh_job);
     _mesh.start(_mesh_job);
+}
+
+void GuiApp::set_ground_model(MeshJob& job) const {
+    job.ground_model.clear();
+    job.ground_detector.clear();
+#ifdef SS_BUILD_SAM
+    if (job.ground_prompt.empty()) return;
+    const MaskModelFiles m = selected_mask_model();
+    job.ground_model = m.model;
+    job.ground_detector = m.detector;
+#endif
 }
 
 void GuiApp::close_mesh_preview() {
