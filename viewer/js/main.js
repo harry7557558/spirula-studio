@@ -82,11 +82,19 @@ async function boot() {
 
   // Optional auto-load: index.html?model=<url> (handy for hosting a default
   // model or for automated testing).
-  const url = new URLSearchParams(location.search).get('model');
+  const params = new URLSearchParams(location.search);
+  const url = params.get('model');
   if (url) {
     try { await load(await fetchModelFiles(url)); }
     catch (e) { setStatus('Auto-load failed: ' + e.message, 'err'); }
   }
+  // ?background=<url>, else the model's own sky beside a ?model= URL
+  const bgUrl = params.get('background');
+  const bgFrame = params.get('bgframe');
+  try {
+    if (bgUrl) await fetchBackground(bgUrl, bgFrame, 'user', false);
+    else if (url && model) await fetchBackground(url.slice(0, url.lastIndexOf('/') + 1) + MODEL_SKY, 'model', 'model', true);
+  } catch (e) { showToast('Background image: ' + e.message); }
 }
 
 // Fetch a model URL plus any sibling files it references (so hosting a
@@ -138,6 +146,7 @@ window.__viewer = {
   get camera() { return camera; },
   snapshot: () => { if (model && model.type==='splat') maybeSort(true); renderer.render(camera, opts); return renderer.snapshot(); },
   get sortStats() { return sortStats; },
+  sphereToEquirect: (w) => renderer.sphereToEquirect(w),
   get dataset() { return dataset; },
   // [cx, cy, cz, radius] of the loaded model about the chosen centering
   get fit() { return model && model.type === 'dataset' ? dsFitSphere(opts.centerMode) : fitSphere(opts.centerMode); },
@@ -431,7 +440,21 @@ async function loadSingleModel(entries) {
   const name = files.find(f=>/\.(ply|obj|gltf|glb|stl)$/i.test(f.name))?.name || '';
   $('st-file').textContent = name.length>22 ? '…'+name.slice(-21) : name;
   setStatus(model.type==='splat' ? 'Splat model loaded' : 'Mesh loaded', 'ok');
+  await modelBackground(entries);
   dirty = true;
+}
+
+// Spirula writes the model's trained sky beside it as background.webp. One
+// found this way is replaced by the next model's, or dropped if it has none;
+// an image the user chose stays.
+async function modelBackground(entries) {
+  const m = entries.find(e => /\.(ply|obj|gltf|glb|stl)$/i.test(e.path));
+  const dir = m ? m.path.slice(0, m.path.lastIndexOf('/') + 1).toLowerCase() : '';
+  const sky = entries.find(e => e.path.toLowerCase() === dir + MODEL_SKY);
+  try {
+    if (sky) await setBackgroundFile(await sky.getFile(), 'model', 'model');
+    else if (sphereSource === 'model') clearBackground();
+  } catch (e) { showToast('Background image: ' + e.message); }
 }
 
 // Load a COLMAP / Nerfstudio / Metashape dataset (or bare point cloud).
@@ -964,17 +987,59 @@ function pinchState(pointers) {
   return { dist: Math.hypot(a.x-b.x, a.y-b.y), cx:(a.x+b.x)/2, cy:(a.y+b.y)/2, ang: Math.atan2(a.x-b.x, a.y-b.y) };
 }
 
-async function loadEquiBitmap(file){
+const MODEL_SKY = 'background.webp';
+let sphereSource = null;   // 'user' | 'model' | null
+
+// Spirula's own sky is in the model's axes; any other panorama is upright.
+function sphereFrame(name, frame) {
+  if (frame === 'model' || frame === 'upright') return frame;
+  return name.toLowerCase() === MODEL_SKY ? 'model' : 'upright';
+}
+
+async function setBackgroundFile(file, frame, source) {
+  const bitmap = await loadEquiBitmap(file, renderer.maxTex);
+  try { renderer.setSphereImage(bitmap, sphereFrame(file.name, frame)); } finally { bitmap.close(); }
+  sphereSource = source;
+  setBGFileSilently(file);
+  dirty = true;
+}
+
+function clearBackground() {
+  renderer.clearSphere();
+  sphereSource = null;
+  $('bg_image').value = '';
+  dirty = true;
+}
+
+// `quiet`: a missing file is no error (the optional sky beside a model).
+async function fetchBackground(url, frame, source, quiet) {
+  const r = await fetch(url);
+  if (!r.ok) {
+    if (quiet) return;
+    throw new Error(`${r.status} ${r.statusText} (${url})`);
+  }
+  const name = decodeURIComponent(url.split('/').pop().split('?')[0]);
+  await setBackgroundFile(new File([await r.blob()], name), frame, source);
+}
+
+// An equirectangular image (2:1, within a pixel), at most `maxWidth` wide.
+async function loadEquiBitmap(file, maxWidth){
   let bitmap;
-  try { 
-    bitmap = await createImageBitmap(file);
+  try {
+    bitmap = await createImageBitmap(file, { colorSpaceConversion: 'none' });
   } catch (err) {
     throw new Error('Invalid or unreadable image file.');
-  }  
-  if(bitmap.width != 2 * bitmap.height){
-    bitmap.close();   // free memory
+  }
+  if (Math.abs(bitmap.width - 2 * bitmap.height) > 1) {
+    bitmap.close();
     throw new Error('Not an equirectangular image.');
-  } 
+  }
+  if (bitmap.width > maxWidth) {
+    const small = await createImageBitmap(bitmap, { resizeWidth: maxWidth,
+      resizeHeight: maxWidth >> 1, resizeQuality: 'high' });
+    bitmap.close();
+    bitmap = small;
+  }
   return bitmap;
 }
 
@@ -983,7 +1048,7 @@ async function loadEquiBitmap(file){
 function setBGFileSilently(realFile) {
   const dataTransfer = new DataTransfer();
   dataTransfer.items.add(realFile);
-  $('fileInput').files = dataTransfer.files;
+  $('bg_image').files = dataTransfer.files;
 }
 
 // ---------------------------------------------------------------------------
@@ -1041,34 +1106,16 @@ function wireControls() {
   bind('flat-shade','change', e => { opts.flatShade = e.target.checked; dirty=true; });
   bind('mesh-color','change', e => { opts.meshColor = e.target.checked; dirty=true; });
   bind('grid','change', e => { opts.showGrid = e.target.checked; dirty=true; });
-  // background fill color or image
-  bind('bg-color','input', e => { 
-    opts.background = hexToRgb(e.target.value); 
-    // ToDo: fill cubemap texture
-    $('bg_image').value = '';   // 'no file selected'
-    dirty=true; 
+  // background: a fill colour, or an equirectangular image over it
+  bind('bg-color','input', e => {
+    opts.background = hexToRgb(e.target.value);
+    clearBackground();
   });
   bind('bg_image', 'change', async e => {
     const file = e.target.files[0];
-    if (!file){ 
-      return;
-    }
-    let bitmap = null;
-    try{
-      bitmap = await loadEquiBitmap(file);
-    } 
-    catch(err){
-      $('bg_image').value = ''; 
-      if(bitmap) bitmap.close();
-      showToast('BG image load error: ' + err.message);
-    }
-    if(bitmap){
-    // ToDo: convert bitmap to cube texture 
-      bitmap.close();
-      $('bg-color').value = '#0a0b0e'; // default color
-      opts.background = hexToRgb($('bg-color').value); 
-    }
-    dirty=true;
+    if (!file) return;
+    try { await setBackgroundFile(file, null, 'user'); }
+    catch (err) { clearBackground(); showToast('Background image: ' + err.message); }
   });
 
   // dataset controls

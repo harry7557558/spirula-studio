@@ -785,6 +785,84 @@ void main() {
 `;
 
 // ---------------------------------------------------------------------------
+// BACKGROUND SPHERE. Equirectangular: longitude across with +Z at the centre
+// and +X a quarter turn right, +Y at the top (as background.webp); cube faces
+// as GL samples them, so a face texel (u, v) in [-1,1] looks along faceDir.
+// ---------------------------------------------------------------------------
+const SPHERE_GLSL = /* glsl */`
+const float SPHERE_PI = 3.14159265358979;
+vec3 faceDir(int f, vec2 p) {
+  if (f == 0) return normalize(vec3(1.0, -p.y, -p.x));
+  if (f == 1) return normalize(vec3(-1.0, -p.y, p.x));
+  if (f == 2) return normalize(vec3(p.x, 1.0, p.y));
+  if (f == 3) return normalize(vec3(p.x, -1.0, -p.y));
+  if (f == 4) return normalize(vec3(p.x, -p.y, 1.0));
+  return normalize(vec3(-p.x, -p.y, -1.0));
+}
+vec2 equiUv(vec3 d) {   // t = 0 is the image's top row
+  return vec2(atan(d.x, d.z) / (2.0*SPHERE_PI) + 0.5,
+              0.5 - asin(clamp(d.y, -1.0, 1.0)) / SPHERE_PI);
+}
+vec3 equiDir(vec2 st) {
+  float lon = (st.x - 0.5) * 2.0*SPHERE_PI, lat = (0.5 - st.y) * SPHERE_PI;
+  return vec3(cos(lat)*sin(lon), sin(lat), cos(lat)*cos(lon));
+}
+`;
+
+// One cube face from an equirectangular texture, 3x3 samples a texel.
+export const EQUI_TO_CUBE_FS = /* glsl */`#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uEqui;
+uniform int uFace;
+uniform float uTexel;   // a face texel's width in [-1,1] units
+out vec4 outColor;
+${SPHERE_GLSL}
+void main() {
+  vec2 p = 2.0*vUv - 1.0;
+  vec3 c = vec3(0.0);
+  for (int j = -1; j <= 1; j++)
+    for (int i = -1; i <= 1; i++)
+      c += textureLod(uEqui, equiUv(faceDir(uFace, p + vec2(i, j) * (uTexel/3.0))), 0.0).rgb;
+  outColor = vec4(c / 9.0, 1.0);
+}
+`;
+
+// The cube as an equirectangular image; row 0 of the target is the top.
+export const CUBE_TO_EQUI_FS = /* glsl */`#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform samplerCube uCube;
+out vec4 outColor;
+${SPHERE_GLSL}
+void main() { outColor = vec4(texture(uCube, equiDir(vUv)).rgb, 1.0); }
+`;
+
+// The background under everything: each pixel's ray (specialized by
+// CAM_MODEL), into the sphere's frame by uSphereR. uFill where no ray.
+export const BACKGROUND_FS = /* glsl */`#version 300 es
+precision highp float;
+uniform samplerCube uCube;
+uniform mat3 uViewR;     // world -> camera
+uniform mat3 uSphereR;   // world -> sphere frame
+uniform vec2 uFocal, uCenter;
+uniform vec3 uFill;
+out vec4 outColor;
+${PROJ_GLSL}
+${SPHERE_GLSL}
+void main() {
+  vec2 uv = (gl_FragCoord.xy - uCenter) / uFocal;
+#if CAM_MODEL == 2
+  if (length(uv) > PI) { outColor = vec4(uFill, 1.0); return; }
+#elif CAM_MODEL == 3
+  if (length(uv) > 2.0) { outColor = vec4(uFill, 1.0); return; }
+#endif
+  vec3 d = uSphereR * (transpose(uViewR) * unprojectCam(uv));
+  outColor = vec4(texture(uCube, d).rgb, 1.0);
+}
+`;
+
+// ---------------------------------------------------------------------------
 // MESH shaders (specialized by CAM_MODEL) — headlight shading with vertex
 // color or a base texture, flat/smooth normals, discontinuity-safe for the
 // nonlinear camera models.

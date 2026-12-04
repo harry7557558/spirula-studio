@@ -233,6 +233,13 @@ picker takes multiple files; folder drops walk the directory tree). You can
 also deep-link a hosted model: `index.html?model=<url>` (external
 `.bin`/`.mtl`/image siblings are fetched automatically).
 
+A `background.webp` beside the model (the sky Spirula trained with it) is
+loaded as the background sphere, from a `?model=` URL's folder or from a
+dropped folder or file set. `&background=<url>` names an equirectangular
+image instead; `&bgframe=upright|model` overrides its orientation, which is
+the model's axes for `background.webp` and upright, +X at the centre, for
+anything else.
+
 `telemetry.html` is the IMU/GPS page. Its basemap fetches tiles from a public
 provider at view time, so that page needs network access and the provider's
 usage policy applies (the built-ins are fine for interactive use; for anything
