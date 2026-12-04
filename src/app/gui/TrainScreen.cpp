@@ -10,6 +10,7 @@
 #include "app/gui/VramForecastView.h"
 #include "app/webviewer/RegionOverlay.h"
 #include "core/ColorBasis.h"
+#include "data/LidarLayout.h"
 #include "data/RegionMesh.h"
 #include "data/ScenePartition.h"
 #include "dense/Artifact.h"
@@ -470,6 +471,9 @@ void GuiApp::draw_dataset_aux(float width) {
     // Unmeasured: the Pearson term is per image and stays well under 1, so it
     // gets five times the per-pixel normal default.
     constexpr float kDatasetDepthWeight = 0.05f;
+    // On handheld captures, the metric term makes held-out photos a little
+    // worse, so it is off by default. A low weight keeps that loss small.
+    constexpr float kScanDepthWeight = 0.1f;
     const TrainRunner::Phase ph = _runner.phase();
     auto* s = _runner.session();
     if (!s || ph == TrainRunner::Phase::Loading || ph == TrainRunner::Phase::LoadError ||
@@ -479,16 +483,20 @@ void GuiApp::draw_dataset_aux(float width) {
     if (!s->ds.mask_filenames.empty() || !s->alpha_images.empty())
         draw_train_mask_mode(width);
     if (!s->ds.depth_filenames.empty()) {
-        bool on = _cfg.load_depths && _cfg.depth_supervision_weight > 0.0f;
-        if (ui::Checkbox(msg::opt_dataset_depths, &on)) {
+        // A scan's maps are metric and have their own term.
+        const bool scan = s->cfg.depth_dir == lidar_layout::kDepths;
+        float& weight = scan ? _cfg.lidar_depth_weight : _cfg.depth_supervision_weight;
+        const float preset = scan ? _defaults.lidar_depth_weight : _defaults.depth_supervision_weight;
+        bool on = _cfg.load_depths && weight > 0.0f;
+        if (ui::Checkbox(scan ? msg::opt_scan_depths : msg::opt_dataset_depths, &on)) {
             _cfg.load_depths = _cfg.load_depths || on;
-            _cfg.depth_supervision_weight = !on ? 0.0f
-                : _defaults.depth_supervision_weight > 0.0f ? _defaults.depth_supervision_weight
-                                                           : kDatasetDepthWeight;
+            weight = !on ? 0.0f
+                : preset > 0.0f ? preset
+                : scan ? kScanDepthWeight : kDatasetDepthWeight;
             _cfg_ui.touched.insert("load_depths");
-            _cfg_ui.touched.insert("depth_supervision_weight");
+            _cfg_ui.touched.insert(scan ? "lidar_depth_weight" : "depth_supervision_weight");
         }
-        ui::help_on_hover_disabled(msg::opt_dataset_depths_help);
+        ui::help_on_hover_disabled(scan ? msg::opt_scan_depths_help : msg::opt_dataset_depths_help);
     }
     if (!s->ds.normal_filenames.empty()) {
         bool on = _cfg.load_normals && (_cfg.normal_supervision_weight > 0.0f ||

@@ -48,7 +48,8 @@ GuiApp::DatasetFolders GuiApp::workspace_folders(const WorkspaceState& prior) co
 // -1 leaves the automatic budget waiting for a parsed dataset.
 int64_t GuiApp::starting_points() {
     std::error_code ec;
-    const std::string seed = _cfg.seed_pointcloud.empty() && dense_cloud_present()
+    const std::string seed =
+        _cfg.seed_pointcloud.empty() && dense_cloud_present() && !scan_cloud_present()
         ? spirula::dense::default_cloud(_cfg.data).ply.string()
         : _cfg.seed_pointcloud == spirula::dense::kSparseSeed ? std::string() : _cfg.seed_pointcloud;
     if (!seed.empty()) {

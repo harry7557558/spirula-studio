@@ -209,6 +209,7 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, viewer_kernel_fraction, 0.3f, "splats", "advanced", "")         \
     X(std::optional<float>, scale_init, 0.35f, "splats", "advanced", "") \
     X(std::optional<float>, opacity_init, std::nullopt, "splats", "advanced", "") \
+    X(float, lidar_seed_opacity, 0.5f, "splats", "advanced", "")             \
     X(bool, suppress_initial_scales, false, "splats", "expert", "")          \
     X(std::string, random_init, "auto", "splats", "advanced", "never|auto|always") \
     X(float, random_init_fraction, 0.1f, "splats", "advanced", "")          \
@@ -291,6 +292,7 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(int, alpha_reg_warmup, 12000, "geometry", "advanced", "")              \
     X(std::string, alpha_reg_warmup_schedule, "linear", "geometry", "advanced", "linear|cosine|quadratic|quartic|step") \
     X(float, depth_supervision_weight, 0.0f, "geometry", "basic", "")        \
+    X(float, lidar_depth_weight, 0.0f, "geometry", "basic", "")              \
     X(float, normal_supervision_weight, 0.01f, "geometry", "basic", "")      \
     X(std::optional<bool>, input_depth_is_ray_depth, std::nullopt, "geometry", "basic", "") \
     X(float, mean_median_depth_weight, 0.0f, "geometry", "advanced", "")     \

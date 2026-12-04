@@ -4,6 +4,8 @@
 
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/Ui.h"
+#include "data/LidarLayout.h"
+#include "data/ScanStamp.h"
 #include "dense/Artifact.h"
 #include "dense/Clouds.h"
 #include "i18n/catalog/Dataset.h"
@@ -33,8 +35,32 @@ bool GuiApp::dense_cloud_present() {
         _dense_probe_data = _cfg.data;
         _dense_probe_time = now;
         _dense_probe_found = !_cfg.data.empty() && dense_completed(_cfg.data);
+        std::error_code ec;
+        _scan_probe_found = !_cfg.data.empty() &&
+            fs::is_regular_file(fs::path(_cfg.data) / lidar_layout::kPoints, ec);
+        if (_scan_probe_found) {
+            const std::string& seed = _cfg.seed_pointcloud;
+            const std::string poses = scan_stamp::pose_file(
+                _cfg.data, _cfg.data_format, _cfg.colmap_recon_dir,
+                seed == spirula::dense::kSparseSeed ? std::string() : seed);
+            const auto poses_time = fs::last_write_time(poses, ec);
+            const auto stamp_time = fs::last_write_time(fs::path(_cfg.data) / lidar_layout::kCameras, ec);
+            if (poses != _scan_stamp_poses || poses_time != _scan_stamp_poses_time ||
+                stamp_time != _scan_stamp_time) {
+                _scan_stamp_poses = poses;
+                _scan_stamp_poses_time = poses_time;
+                _scan_stamp_time = stamp_time;
+                _scan_stamp_current = scan_stamp::matches(_cfg.data, poses);
+            }
+            _scan_probe_found = _scan_stamp_current;
+        }
     }
     return _dense_probe_found;
+}
+
+bool GuiApp::scan_cloud_present() {
+    dense_cloud_present();
+    return _scan_probe_found;
 }
 
 void GuiApp::refresh_dense_versions(const std::string& dataset, bool force) {
@@ -177,6 +203,9 @@ const std::vector<GuiApp::SeedFile>& GuiApp::dataset_seed_files() {
 void GuiApp::draw_seed_cloud(TrainRunner::Phase ph) {
     enum { Dense, Sparse, Other, File };   // File + i is dataset_seed_files()[i]
     const bool dense = dense_cloud_present();
+    // Next to a scan, the default is the model's points, the scan's among them,
+    // and the dense cloud must be named to be used.
+    const bool scan = scan_cloud_present();
     const std::vector<SeedFile>& files = dataset_seed_files();
     std::vector<int> ids;
     std::vector<std::string> labels;
@@ -187,7 +216,7 @@ void GuiApp::draw_seed_cloud(TrainRunner::Phase ph) {
     };
     if (dense) add(Dense, msg::seed_choice_dense.get());
     add_files(true);
-    add(Sparse, msg::seed_choice_sparse.get());
+    add(Sparse, scan ? msg::seed_choice_scan.get() : msg::seed_choice_sparse.get());
     add_files(false);
     add(Other, msg::seed_choice_other.get());
     const std::string& seed = _cfg.seed_pointcloud;
@@ -196,7 +225,7 @@ void GuiApp::draw_seed_cloud(TrainRunner::Phase ph) {
     for (size_t i = 0; i < files.size() && file < 0; i++)
         if (files[i].seed == listed) file = File + (int)i;
     const int choice = _seed_other && seed.empty() ? Other
-        : seed.empty() ? (dense ? Dense : Sparse)
+        : seed.empty() ? (dense && !scan ? Dense : Sparse)
         : seed == spirula::dense::kSparseSeed ? Sparse
         : file >= 0 ? file
         : spirula::dense::is_dense_seed(_cfg.data, seed) ? Dense : Other;
@@ -209,6 +238,8 @@ void GuiApp::draw_seed_cloud(TrainRunner::Phase ph) {
         _seed_other = ids[at] == Other;
         if (ids[at] == Sparse) _cfg.seed_pointcloud = spirula::dense::kSparseSeed;
         else if (ids[at] >= File) _cfg.seed_pointcloud = files[(size_t)(ids[at] - File)].seed;
+        else if (ids[at] == Dense && scan)
+            _cfg.seed_pointcloud = spirula::dense::default_cloud(_cfg.data).ply.string();
         else if (ids[at] == Dense || choice != Other) _cfg.seed_pointcloud.clear();
         _cfg_ui.touched.insert("seed_pointcloud");
     }
