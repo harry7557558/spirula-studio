@@ -248,6 +248,8 @@ public:
         (void)stride;
         if (imu_) worker_ = std::thread([this] { fitLoop(); });
     }
+    // Clockwise degrees the dataset's frames are turned by, a multiple of 90.
+    void setTurn(int clockwise) { turn_ = ((clockwise % 360) + 360) % 360; }
     ~LiveFeed() {
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -262,7 +264,15 @@ public:
         const sfm::slam::Trajectory& tr = tracker_.trajectory();
         const int open = tr.frames.empty() ? -1 : tr.frames.back().chunk;
         if (e == sfm::slam::TrackEvent::ChunkEnd) {
-            closeChunk((int)tr.chunks.size() - 1);
+            // One chunk as followed may be written as several, parted at its gaps.
+            const int last = (int)tr.chunks.size() - 1;
+            for (int c = open_ >= 0 ? std::min(open_, last) : last; c <= last; c++) closeChunk(c);
+            return;
+        }
+        if (e == sfm::slam::TrackEvent::Rewrite) {
+            // Read again at the keyframe that follows: the path, and the map.
+            synced_ = false;
+            redraw_ = true;
             return;
         }
         // A chunk that never got a map is taken back whole.
@@ -334,10 +344,13 @@ public:
             next_picture_ = t + picture_every_;
             picture(grey, rgb, index);
         }
+        // Every two seconds, or less often on a track long enough that
+        // planning it would take more than a twenty-fifth of the pass.
         const double now = nn::now_ms();
-        if (now - last_plan_ >= 2000.0) {
-            last_plan_ = now;
+        if (now - last_plan_ >= std::max(2000.0, 25.0 * plan_ms_)) {
             plan(tr);
+            last_plan_ = nn::now_ms();
+            plan_ms_ = last_plan_ - now;
         }
     }
 
@@ -348,6 +361,8 @@ public:
             s.following = false;
             s.searching = false;
             s.seconds = (nn::now_ms() - t_start_) / 1000.0;
+            // As written: a chunk's end gives up what stood for under a few seconds.
+            s.posed = tracker_.stats().tracked;
             s.done = true;
         });
     }
@@ -413,6 +428,21 @@ private:
                 }
             x0 += pw[k];
         }
+        // A phone held upright is shown upright: the picture turned as the
+        // dataset's frames will be.
+        if (turn_ % 360 != 0 && n == 1) {
+            const int tw = turn_ == 180 ? W : H, th = turn_ == 180 ? H : W;
+            std::vector<uint8_t> turned((size_t)tw * th * 3);
+            for (int y = 0; y < th; y++)
+                for (int x = 0; x < tw; x++) {
+                    const int sx = turn_ == 90 ? y : turn_ == 180 ? W - 1 - x : W - 1 - y;
+                    const int sy = turn_ == 90 ? H - 1 - x : turn_ == 180 ? H - 1 - y : x;
+                    std::copy_n(px.data() + ((size_t)sy * W + sx) * 3, 3, turned.data() + ((size_t)y * tw + x) * 3);
+                }
+            px.swap(turned);
+            W = tw;
+            H = th;
+        }
         TrackLivePicture p;
         p.frame = index;
         p.w = W;
@@ -462,6 +492,11 @@ private:
         const size_t size = tracker_.mapSize();
         std::vector<size_t> followed;
         tracker_.followedPoints(followed);
+        if (redraw_) {
+            raw_cloud_.clear();
+            emitted_.clear();
+            from_ = seen_ = 0;
+        }
         if (emitted_.size() < size) emitted_.resize(size, 0);
         std::vector<char> now(size, 0);
         for (size_t i : followed)
@@ -480,8 +515,9 @@ private:
             Vec3 X;
             if (tracker_.mapPoint(i, X)) live.push_back(X);
         }
-        bool thinned = false;
-        if (raw_cloud_.size() > kCloudCap) {
+        bool thinned = redraw_;
+        redraw_ = false;
+        while (raw_cloud_.size() > kCloudCap) {
             // Every other point from here on, and of what is held.
             size_t k = 0;
             for (size_t i = 0; i < raw_cloud_.size(); i += 2) raw_cloud_[k++] = raw_cloud_[i];
@@ -658,22 +694,19 @@ private:
         std::vector<int64_t> frames;
         int64_t first = 0, last = 0;
         pathOf(tr, chunk, tr.frames.size(), Carry(), 0, {}, path, frames, first, last);
-        // The chunk's points as written, which are its map's live ones in order.
+        // The chunk's points as written, each in the colour its map point was seen in.
         const std::vector<std::vector<Vec3>>& clouds = tracker_.chunkPoints();
+        const std::vector<std::vector<uint32_t>>& ids = tracker_.chunkPointIds();
         std::vector<float> cloud;
         std::vector<uint8_t> rgb;
         if (chunk < (int)clouds.size()) {
             const std::vector<Vec3>& all = clouds[(size_t)chunk];
-            std::vector<uint32_t> seen_in;
-            for (size_t i = 0, n = tracker_.mapSize(); i < n; i++) {
-                Vec3 X;
-                if (tracker_.mapPoint(i, X))
-                    seen_in.push_back(i < colour_.size() && colour_[i] ? colour_[i] : 0x808080u);
-            }
+            const std::vector<uint32_t>* id = chunk < (int)ids.size() ? &ids[(size_t)chunk] : nullptr;
             const size_t step = std::max<size_t>(1, all.size() / kCloudCap);
             for (size_t i = 0; i < all.size(); i += step) {
+                const size_t p = id && i < id->size() ? (*id)[i] : colour_.size();
                 put(cloud, all[i]);
-                put(rgb, seen_in.size() == all.size() ? seen_in[i] : 0x808080u);
+                put(rgb, p < colour_.size() && colour_[p] ? colour_[p] : 0x808080u);
             }
         }
         const sfm::slam::TrackedChunk& tc = tr.chunks[(size_t)chunk];
@@ -714,13 +747,14 @@ private:
     int64_t frames_total_;
     TrackLivePlanRule rule_;
     int open_ = -1, shown_ = 0;
+    int turn_ = 0;
     size_t from_ = 0, seen_ = 0, stride_ = 1, fitted_ = 0, coloured_ = 0;
-    bool synced_ = false, rgb_never_ = false;
+    bool synced_ = false, rgb_never_ = false, redraw_ = false;
     std::vector<RawPoint> raw_cloud_;
     std::vector<uint32_t> colour_;   // per map point of the open chunk; 0 not yet seen
     std::vector<char> emitted_;      // ... and whether it has joined the shown map
     Carry carry_;
-    double picture_every_ = 0.2, next_picture_ = 0, last_plan_ = 0;
+    double picture_every_ = 0.2, next_picture_ = 0, last_plan_ = 0, plan_ms_ = 0;
     int64_t pictures_ = 0;
 
     std::mutex mu_;
@@ -731,11 +765,39 @@ private:
     double last_fit_ = 0, fit_ms_ = 0;
 };
 
+// What was drawn as never scene, out of each lens's grey frame: drawn on the
+// picture as written, which a phone's turn makes the grey frame turned.
+void maskDrawn(sfm::slam::TrackRig& rig, const FrameStencil& drawn, const FrameLook& look, bool turns) {
+    const std::vector<std::string> folders = frame_folders(look, (int)rig.lens.size());
+    const int turn = turns ? ((look.rotate % 360) + 360) % 360 : 0;
+    for (size_t i = 0; i < rig.lens.size() && i < folders.size(); i++) {
+        const FrameMask& fm = drawn.for_camera(folders[i]).mask;
+        sfm::slam::TrackLens& l = rig.lens[i];
+        const int w = l.cam.width, h = l.cam.height;
+        const bool side = turn == 90 || turn == 270;
+        const int ww = side ? h : w;
+        std::vector<uint8_t> keep;
+        std::string err;
+        if (fm.empty() || l.mask.size() != (size_t)w * h || !rasterize_frame_mask(fm, ww, side ? w : h, keep, err))
+            continue;
+        l.drawn.assign((size_t)w * h, 1);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                int u = x, v = y;
+                if (turn == 90) u = h - 1 - y, v = x;
+                if (turn == 180) u = w - 1 - x, v = h - 1 - y;
+                if (turn == 270) u = y, v = w - 1 - x;
+                if (keep[(size_t)v * ww + u] != kMaskKeep) l.drawn[(size_t)y * w + x] = l.mask[(size_t)y * w + x] = 0;
+            }
+    }
+}
+
 }  // namespace
 
 bool track_camera(const std::string& video, const std::vector<std::pair<int, int>>& track_sizes,
-                  int track, const FrameLook& look, const GreyDecode& decode, TrackScan& out,
-                  std::string& error, TrackLive* live) {
+                  int track, const FrameLook& look, const StatedLens& stated,
+                  const GreyDecode& decode, TrackScan& out, std::string& error, TrackLive* live,
+                  const FrameStencil* drawn) {
     const double t_start = nn::now_ms();
     out = TrackScan();
     if (track_sizes.empty() || track >= (int)track_sizes.size()) {
@@ -815,18 +877,43 @@ bool track_camera(const std::string& video, const std::vector<std::pair<int, int
             }
             rig = sfm::slam::rigFromCalibration(used, pic.lens);
             out.calibrated = !rig.lens.empty();
-            if (rig.lens.empty())
-                rig = sfm::slam::rigGuessed(
-                    pic.lens, tel.lens_focal * pic.lens[0].first /
-                                  std::max(1, pic.shape == TrackShape::Packed
-                                                  ? src.sizes[0].first / look.packed_lenses
-                                                  : src.sizes[0].first));
+            if (rig.lens.empty()) {
+                // Source pixels a lens is wide, and the focal a person gave in
+                // them: a share of the written picture's width, which a
+                // quarter turn makes the source's height.
+                const int lens_w = std::max(1, pic.shape == TrackShape::Packed
+                                                   ? src.sizes[0].first / look.packed_lenses
+                                                   : src.sizes[0].first);
+                const bool turned = pic.shape == TrackShape::Tracks && look.rotate % 180 != 0;
+                const double said = stated.focal_px > 0 ? stated.focal_px / std::max(1e-6f, look.scale)
+                                    : stated.focal * (turned ? src.sizes[0].second : lens_w);
+                const double to_grey = (double)pic.lens[0].first / lens_w;
+                // In this order: the last bit of a stated focal decides a
+                // gyro fit that sits on its threshold.
+                rig = sfm::slam::rigGuessed(pic.lens, (said > 0 ? said : tel.lens_focal) *
+                                                          pic.lens[0].first / lens_w);
+                if (said > 0 && rig.lens.size() == 1) {
+                    sfm::slam::TrackLens& l = rig.lens[0];
+                    l.cam = sfm::Camera::defaultFor(0, l.cam.width, l.cam.height, said * to_grey,
+                                                    stated.fisheye ? sfm::CamModel::OpenCVFisheye
+                                                                   : sfm::CamModel::SimplePinhole);
+                    l.stated = true;
+                    l.exact = stated.exact;
+                    sfm::slam::buildLensMask(l);
+                    out.stated = true;
+                    out.exact = stated.exact;
+                }
+            }
         }
+        if (drawn && pic.shape != TrackShape::Sphere)
+            maskDrawn(rig, *drawn, look, pic.shape == TrackShape::Tracks);
         fmt.sizes = pic.grey;
         pic.source = src.sizes;
         rig.readout = tel.frame_readout;
         out.lenses = (int)rig.lens.size();
-        tracker = std::make_unique<sfm::slam::Tracker>(std::move(rig), sfm::slam::TrackerOptions(),
+        sfm::slam::TrackerOptions topt;
+        topt.video_seconds = fps > 0 ? (double)frames_total / fps : 0;
+        tracker = std::make_unique<sfm::slam::Tracker>(std::move(rig), topt,
                                                        have_imu ? &timeline : nullptr);
         if (live) {
             // Colour five times a second, for the points' colours and the
@@ -843,6 +930,7 @@ bool track_camera(const std::string& video, const std::vector<std::pair<int, int
             });
             feed = std::make_unique<LiveFeed>(*live, *tracker, pic, have_imu ? &timeline : nullptr,
                                               t_start, fps, fmt.stride, frames_total);
+            if (pic.shape == TrackShape::Tracks) feed->setTurn(look.rotate);
             tracker->watch([&](sfm::slam::TrackEvent e) { feed->on(e); });
         }
         return fmt;
@@ -870,7 +958,8 @@ bool track_camera(const std::string& video, const std::vector<std::pair<int, int
     out.stats = tracker->stats();
     out.imu = have_imu;
     out.trajectory.fps = fps;
-    out.trajectory.lens_from_file = out.calibrated;
+    // A lens a person gave as exact counts as the file's own would.
+    out.trajectory.lens_from_file = out.calibrated || out.exact;
     if (pic.shape == TrackShape::Sphere) {
         // The dataset's pictures are the plan's views, not the two fisheyes
         // the camera was followed through: one lens a view, in folder order.
@@ -882,10 +971,10 @@ bool track_camera(const std::string& video, const std::vector<std::pair<int, int
         }
         if (out.trajectory.lenses.empty()) out.trajectory.lenses.push_back({});
     } else if (look.rotate % 360 != 0) {
-        // A turned picture's lens is not the one that was followed, and the
-        // poses of one seed nothing: the track still says which frames meet.
-        out.turned = true;
-        out.trajectory.lens_from_file = false;
+        // The dataset's pictures are the followed ones turned (a phone held
+        // upright). The file's own calibration is not carried over.
+        sfm::slam::turnPictures(out.trajectory, look.rotate);
+        out.trajectory.lens_from_file = out.exact;
     }
     {
         const sfm::Camera& cam = tracker->rig().lens[0].cam;

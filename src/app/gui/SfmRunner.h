@@ -92,6 +92,7 @@ inline const char* const kSfmFeatures[] = {"sift", "aliked-n16rot", "aliked-n32"
 inline const char* const kSfmMetricGps[] = {"none", "horizontal", "full", "auto"};
 inline const char* const kSfmSensorGauge[] = {"none", "up", "auto"};
 inline const char* const kSfmExifAttitude[] = {"none", "up", "auto"};
+inline const char* const kSfmTrackUse[] = {"none", "firm", "auto", "all"};
 
 template <int N>
 const char* sfm_pick(const char* const (&table)[N], int i, int fallback = 0) {
@@ -136,6 +137,7 @@ struct SfmReconSettings {
     // breaking into one model per unbroken run of frames.
     bool loop_closure = true;
     float init_focal_px = 0.0f;       // 0 = guess from EXIF / image size
+    bool init_focal_exact = false;    // ... and measured: held, not refined
     // Starting distortion, "k1,k2,..." in the lens model's own order; empty
     // starts at zero.
     std::string init_distortion;
@@ -163,6 +165,9 @@ struct SfmReconSettings {
     // The video's own IMU: 0 off, 1 orientation only, 2 (the default)
     // orientation and the accelerometer's scale where it passes its checks.
     int sensor_gauge = 2;
+    // The camera track's chunks the reconstruction goes by: 0 none, 1 firm
+    // ones, 2 those and any with no slip of scale, 3 (the default) all.
+    int track_use = 3;
     // The camera attitude a drone writes into each photo: 0 off, 1 orientation
     // only, 2 (the default) orientation and north.
     int exif_attitude = 2;

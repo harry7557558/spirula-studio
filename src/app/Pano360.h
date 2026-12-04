@@ -151,6 +151,15 @@ bool kandao_recording(const std::string& path);
 // says STITCHED=0; never where it says STITCHED=1 (Kandao Studio's) or STEREO=1.
 bool kandao_unstitched(const std::string& path, int width, int height);
 
+// An Insta360 .insp photo or .lrv / .prx proxy, by its name: one or two fisheye
+// circles packed into each frame.
+bool packed_lens_path(const std::string& path);
+
+// The lenses packed into each `width` x `height` frame of a one-track file:
+// a file known by that name by its shape, a Kandao recording where it left
+// them apart; 0 for any other. What extraction cuts apart, tracking follows.
+int file_packed_lenses(const std::string& path, int width, int height);
+
 // Decodes what the canvas needs and cuts it to size, leaving the result on
 // `pano360_canvas_pad`. `pre` ("fps=6") runs on the canvas, so ffmpeg never
 // scales a frame that selection will throw away.

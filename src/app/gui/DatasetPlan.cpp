@@ -183,6 +183,9 @@ void add_lenses(StepFields& f, const PrepJob& p, const std::string& camera_model
             }
             add(f, "lens", scope_of(leaf), model);
             if (focal > 0) add(f, "focal", scope_of(leaf), num(focal));
+            // Listed only when on, so a record from before it compares equal.
+            if (focal > 0 && best >= 0 && p.inputs[rows[(size_t)best].input].lens_exact)
+                add(f, "focal_exact", scope_of(leaf), "on");
         }
     }
 }
@@ -274,10 +277,10 @@ bool soft_model_key(const std::string& key) {
 // table row; anything unlisted counts as extraction, which overstates the work.
 ModelPart field_part(const std::string& key) {
     static const char* const matching[] = {
-        "lens",        "focal",        "camera_mode", "matcher",
+        "lens",        "focal",        "focal_exact", "camera_mode", "matcher",
         "pairs",       "overlap",      "loop_closure", "focal_px",
         "distortion",  "sequence",     "rig",          "scan_views",
-        "imu",         "gps",
+        "imu",         "gps",          "track_use",
     };
     static const char* const mapping[] = {
         "mapper",         "distortion_refine", "final_per_image_intrinsics",
@@ -444,7 +447,7 @@ void plan_parts(DatasetPlan& p, const PlanJob& job, const WorkspaceState& ws,
         } else {
             set(ma, Act::Reuse);
         }
-        if (ma.lock == Lock::None && changed(ma, {"lens", "focal", "camera_mode", "focal_px",
+        if (ma.lock == Lock::None && changed(ma, {"lens", "focal", "focal_exact", "camera_mode", "focal_px",
                                                   "distortion", "scan_views"}))
             ma.lock = Lock::Lens;
         choose(ModelPart::Matching, ma);
@@ -554,9 +557,11 @@ void apply_legacy_recon(const std::vector<std::string>& a, const std::string& im
     job.loop_closure = true;
     job.metric_gps = 0;
     job.sensor_gauge = job.exif_attitude = 2;
+    job.track_use = 3;
     job.distortion_refine = 0;
     job.final_per_image_intrinsics = job.final_free_rig = false;
     job.init_focal_px = 0.0f;
+    job.init_focal_exact = false;
     job.init_distortion.clear();
     job.options.clear();
     job.image_gamut.clear();
@@ -581,6 +586,7 @@ void apply_legacy_recon(const std::vector<std::string>& a, const std::string& im
         else if (flag == "--overlap") job.overlap = (int)to_float(take());
         else if (flag == "--no-loop-closure") job.loop_closure = false;
         else if (flag == "--focal") job.init_focal_px = to_float(take());
+        else if (flag == "--exact-intrinsics") job.init_focal_exact = true;
         else if (flag == "--distortion") job.init_distortion = take();
         else if (flag == "--no-refine-extra-params")
             job.distortion_refine = std::max(job.distortion_refine, 1);
@@ -593,6 +599,7 @@ void apply_legacy_recon(const std::vector<std::string>& a, const std::string& im
             job.options[flag.substr(2)] = take();
         else if (flag == "--metric-gps") job.metric_gps = index_in(kSfmMetricGps, take(), 0);
         else if (flag == "--sensor-gauge") job.sensor_gauge = index_in(kSfmSensorGauge, take(), 2);
+        else if (flag == "--track-use") job.track_use = index_in(kSfmTrackUse, take(), 3);
         else if (flag == "--exif-attitude")
             job.exif_attitude = index_in(kSfmExifAttitude, take(), 2);
         else if (flag == "--image-gamut") job.image_gamut = take();
@@ -743,6 +750,29 @@ StepFields frames_fields(const PrepJob& job) {
         if (job.adaptive_fps && !every && index > 0 && fps_group(job.inputs, index) == index &&
             input_fps(job.inputs, job.video_fps, index - 1) == input_fps(job, in))
             add(f, "own_motion_budget", scope, "on");
+        // A lens given by hand is what the camera is followed through; listed
+        // only when it is, so a record from before that compares equal.
+        const std::string& lens = in.camera_model.empty() ? job.lens_model : in.camera_model;
+        if (job.track_camera && !every && in.focal_factor > 0)
+            add(f, "track_lens", scope,
+                num(in.focal_factor) + (stated_fisheye(lens) ? " fisheye" : "") +
+                    (in.lens_exact ? " exact" : ""));
+        else if (job.track_camera && !every && job.lens_focal_px > 0)
+            add(f, "track_lens", scope,
+                num(job.lens_focal_px) + " px" + (stated_fisheye(lens) ? " fisheye" : "") +
+                    (job.lens_focal_exact ? " exact" : ""));
+        // So are the areas drawn as never scene, which it is not followed through.
+        if (job.track_camera && !every && !in.pano360.valid()) {
+            std::string drawn;
+            auto one = [&](const std::string& cam, const app::CameraStencil& c) {
+                if (c.mask.empty()) return;
+                drawn += cam + "|" + app::format_mask_shapes(c.mask.shapes) + "|" + c.mask.image + "|" +
+                         (c.mask.border ? app::format_mask_shapes({*c.mask.border}) : "") + "\n";
+            };
+            one("", in.stencil);
+            for (const auto& [cam, c] : in.stencil.cameras) one(cam, c);
+            if (!drawn.empty()) add(f, "track_drawn", scope, digest(drawn));
+        }
         if (in.clipped())
             add(f, "clip", scope,
                 num(in.clip_start) + "-" + (in.clip_end > 0.0 ? num(in.clip_end) : "end"));
@@ -874,6 +904,7 @@ StepFields model_fields(const SfmJob& job) {
         add(f, "loop_closure", "", onoff(job.loop_closure));
     }
     if (job.init_focal_px > 0) add(f, "focal_px", "", num(job.init_focal_px));
+    if (job.init_focal_px > 0 && job.init_focal_exact) add(f, "focal_exact", "", "on");
     if (!job.init_distortion.empty()) add(f, "distortion", "", job.init_distortion);
     add(f, "distortion_refine", "", num(job.distortion_refine));
     add(f, "final_per_image_intrinsics", "", onoff(job.final_per_image_intrinsics));
@@ -883,6 +914,7 @@ StepFields model_fields(const SfmJob& job) {
     add(f, "metric_gps", "", sfm_pick(kSfmMetricGps, job.metric_gps));
     add(f, "sensor_gauge", "", sfm_pick(kSfmSensorGauge, job.sensor_gauge, 2));
     add(f, "exif_attitude", "", sfm_pick(kSfmExifAttitude, job.exif_attitude, 2));
+    if (job.prep.track_camera) add(f, "track_use", "", sfm_pick(kSfmTrackUse, job.track_use, 3));
     if (!job.image_gamut.empty()) add(f, "image_gamut", "", job.image_gamut);
     if (job.image_is_linear) add(f, "image_linear", "", onoff(*job.image_is_linear));
     if (!job.image_exposure.empty()) add(f, "image_exposure", "", job.image_exposure);
@@ -1380,6 +1412,7 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
             const PrepInput& r = lenses.rows[i];
             in.camera_model = r.camera_model;
             in.focal_factor = r.focal_factor;
+            in.lens_exact = r.lens_exact;
             in.rig = r.rig;
             in.rig_dual_fisheye = r.rig_dual_fisheye;
             in.sequential = r.sequential || (in.is_video && ran_in_order(in));

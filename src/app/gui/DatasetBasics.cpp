@@ -253,6 +253,17 @@ void GuiApp::draw_dataset_basics() {
                             "%.2f");
             ui::help_on_hover(dmsg::track_overlap_help);
             if (_sfm_job.prep.skip_blurry) ui::TextDisabledWrapped(dmsg::track_blur_note);
+            ImGui::EndDisabled();
+            // What the reconstruction makes of the track is its own step's.
+            ImGui::BeginDisabled(dataset_locked(Stage::Matching));
+            ImGui::SetNextItemWidth(px(kFieldW));
+            ui::ComboWithHelp(dmsg::track_use, &_sfm_job.track_use, dmsg::track_use_help,
+                              {{dmsg::track_use_none, dmsg::track_use_none_help},
+                               {dmsg::track_use_firm, dmsg::track_use_firm_help},
+                               {dmsg::track_use_auto, dmsg::track_use_auto_help},
+                               {dmsg::track_use_all, dmsg::track_use_all_help}});
+            ImGui::EndDisabled();
+            ImGui::BeginDisabled(dataset_locked(Stage::Frames));
             ImGui::Unindent();
         }
         if (_ds_advanced) {
@@ -406,6 +417,14 @@ void GuiApp::draw_source_cameras() {
             ui::InputFloat(dmsg::focal_x_width, &group_focal(_sources, g), 0, 0,
                            "%.4g");
             ui::help_on_hover(dmsg::focal_x_width_help);
+            // One switch an input: its lens folders are one camera's.
+            if (g.sub <= 0) {
+                ImGui::SameLine();
+                ImGui::BeginDisabled(group_focal(_sources, g) <= 0.0f);
+                if (ui::Checkbox(dmsg::focal_exact, &_sources[g.input].lens_exact)) edited = true;
+                ImGui::EndDisabled();
+                ui::help_on_hover(dmsg::focal_exact_help);
+            }
         }
         {
             ImGui::SameLine();

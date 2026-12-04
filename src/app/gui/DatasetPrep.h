@@ -47,6 +47,12 @@ struct MaskClick {
     std::string camera;
 };
 
+// Whether a lens model name the panel offers is a fisheye, as the camera
+// track's stated lens needs to know it.
+inline bool stated_fisheye(const std::string& camera_model) {
+    return camera_model.find("fisheye") != std::string::npos;
+}
+
 // One camera folder found INSIDE an input: a capture handed over already split
 // into cam/, cam0/, cam1/ is several cameras in one folder, and one of them
 // being a fisheye does not make the others one.
@@ -113,6 +119,9 @@ struct PrepInput {
     // job's dataset-wide one; a factor of 0 means no focal prior.
     std::string camera_model;
     float focal_factor = 0.0f;       // fx = fy = factor * image width
+    // That focal is the lens as measured: the camera track and every solve
+    // hold it. Off, it is where they start.
+    bool lens_exact = false;
     // Which rig this input's lenses belong to (kRig*). A multi-lens video
     // starts on its own; folders sharing a letter form one rig by file name.
     int rig = kRigNone;
@@ -316,6 +325,12 @@ struct PrepJob {
     // in <workspace>/tracks/ for the reconstruction to start from.
     bool  track_camera = false;
     float track_overlap = 0.8f;
+    // The lens the reconstruction is told for the whole capture, which the
+    // camera track starts from where an input gives none of its own: focal
+    // in pixels of the written frames (0 = none), its model, and if exact.
+    float lens_focal_px = 0.0f;
+    bool  lens_focal_exact = false;
+    std::string lens_model;
     int   sharp_window = 3;          // keep the sharpest of N (1 = off)
     // Which chosen frames are left out after all (pick_rule below): blurred
     // across more than `blur_px` pixels, or under `similar_bits` different

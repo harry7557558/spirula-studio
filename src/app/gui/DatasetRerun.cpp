@@ -117,6 +117,7 @@ void GuiApp::reset_recon_options() {
     for (PrepInput& s : _sources) {
         s.camera_model = default_lens(s);
         s.focal_factor = 0.0f;
+        s.lens_exact = false;
         for (SubCamera& sc : s.subcameras) {
             sc.camera_model = s.camera_model;
             sc.focal_factor = 0.0f;
@@ -356,6 +357,7 @@ std::string plan_key_label(const std::string& key) {
         {"own_motion_budget", &dmsg::adaptive_fps},
         {"adaptive_range", &dmsg::adaptive_range},
         {"track_camera", &dmsg::track_camera}, {"track_overlap", &dmsg::track_overlap},
+        {"track_use", &dmsg::track_use},
         {"sharp_window", &dmsg::sharpness_window}, {"sync_tracks", &dmsg::sync_lenses},
         {"skip_blurry", &dmsg::skip_blurry}, {"blur_px", &dmsg::blur_px},
         {"blur_neighbour", &dmsg::blur_neighbour},

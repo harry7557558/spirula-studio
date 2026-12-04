@@ -28,6 +28,9 @@ struct VideoFacts {
     // `-map 0:N`: `0:v:N` would count a cover picture.
     std::vector<std::pair<int, int>> tracks;
     std::vector<int> streams;
+    // Per track, the clockwise turn in degrees its display matrix asks for:
+    // what ffmpeg applies by itself unless told -noautorotate.
+    std::vector<int> turns;
     std::string error;   // why ffmpeg itself could not be started, if it could not
 };
 bool ffmpeg_probe_video(const std::string& ffmpeg_exe, const std::string& path,

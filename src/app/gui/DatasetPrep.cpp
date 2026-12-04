@@ -762,10 +762,7 @@ bool is_pano360_path(const std::string& path) {
     return lower_ext(path) == ".360";
 }
 
-bool is_packed_lens_path(const std::string& path) {
-    const std::string e = lower_ext(path);
-    return e == ".insp" || e == ".lrv" || e == ".prx";
-}
+bool is_packed_lens_path(const std::string& path) { return app::packed_lens_path(path); }
 
 LensCamera lens_camera(const std::string& path) {
     LensCamera out;
@@ -2348,7 +2345,15 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
     // back to, and the sharpness window is its own.
     fx.keep = window > 1 ? (fx.slam ? window : std::min(window, fx.skip)) : 0;
     fx.slam_overlap = job.track_overlap;
+    fx.slam_lens.focal = in.focal_factor;
+    fx.slam_lens.fisheye = stated_fisheye(in.camera_model.empty() ? job.lens_model : in.camera_model);
+    fx.slam_lens.exact = in.lens_exact && in.focal_factor > 0;
+    if (!(in.focal_factor > 0) && job.lens_focal_px > 0) {
+        fx.slam_lens.focal_px = job.lens_focal_px;
+        fx.slam_lens.exact = job.lens_focal_exact;
+    }
     fx.slam_fallback = fx.skip;
+    if (fx.slam) fx.slam_drawn = in.stencil;
     fx.track_lenses = in.packed_lenses;
     fx.track_file = track_file(job.workspace, in.subdir);
     fx.adaptive = job.adaptive_fps && !every && !fx.slam;

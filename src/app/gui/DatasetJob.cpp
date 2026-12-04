@@ -125,6 +125,9 @@ void GuiApp::sync_dataset_jobs() {
     }
     PrepJob prep;
     prep.inputs = _sources;
+    prep.lens_focal_px = _sfm_job.init_focal_px;
+    prep.lens_focal_exact = _sfm_job.init_focal_exact;
+    prep.lens_model = _sfm_job.camera_model;
     // The checkbox decides whether the run is given the stencils; the drawings
     // stay on _sources either way, so switching it off does not lose them.
     if (!_border_enable)

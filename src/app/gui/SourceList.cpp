@@ -101,11 +101,13 @@ std::string default_lens(const PrepInput& s) {
 
 void set_packed_lenses(PrepInput& s, int width, int height, bool unstitched) {
     if (s.packed_lenses > 0 || width <= 0 || height <= 0) return;
+    // `unstitched` is the probe's reading of the Kandao box, made once.
     bool exact = false;
-    const int lenses = app::packed_lens_count(width, height, exact);
-    if (is_packed_lens_path(s.path)) {
+    const bool named = is_packed_lens_path(s.path);
+    const int lenses = named || unstitched ? app::packed_lens_count(width, height, exact) : 0;
+    if (named) {
         s.packed_lenses = lenses;
-    } else if (unstitched && lenses >= 2) {
+    } else if (lenses >= 2) {
         // Not known by its name, so make_source gave it a flat lens.
         s.packed_lenses = lenses;
         s.camera_model = default_lens(s);
@@ -452,6 +454,8 @@ void apply_pano_lens(std::vector<PrepInput>& sources, SfmJob& sfm,
         if (!s.pano360.valid()) continue;
         s.camera_model = faces ? "pinhole" : "equirectangular";
         s.focal_factor = focal;
+        // The faces' focal is the plan's own, exactly half the width.
+        s.lens_exact = false;
         for (SubCamera& sc : s.subcameras) {
             sc.camera_model.clear();
             sc.focal_factor = 0.0f;

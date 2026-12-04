@@ -165,6 +165,9 @@ struct LensCalibration {
     bool has_pose = false;
     double rig_from_cam[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     double rig_from_cam_t[3] = {0, 0, 0};
+    // Where the camera's own body hides the picture: a closed outline, x y
+    // pairs in calibration pixels; empty when the file draws none.
+    std::vector<double> occlusion;
 };
 std::vector<LensCalibration> djmd_lenses(const uint8_t* sample, size_t n);
 // One Insta360 offset string's lenses, in its own calibration frame (both

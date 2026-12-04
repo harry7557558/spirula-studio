@@ -1167,6 +1167,21 @@ SS_MSG(sam_mask_bad_image,
     RU("--mask-image: не удалось прочитать '{0}'"),
     TR("--mask-image: '{0}' okunamıyor"));
 
+SS_MSG(sam_slam_mask_bad,
+    EN("--slam-mask: cannot read '{0}'"),
+    JA("--slam-mask: '{0}' を読み取れません"),
+    ZH_HANS("--slam-mask：无法解读 '{0}'"),
+    ZH_HANT("--slam-mask：無法解讀 '{0}'"),
+    KO("--slam-mask: '{0}' 을(를) 읽을 수 없습니다"),
+    DE("--slam-mask: '{0}' ist nicht lesbar"),
+    FR("--slam-mask : '{0}' est illisible"),
+    ES("--slam-mask: no se puede leer '{0}'"),
+    PT("--slam-mask: não dá para ler '{0}'"),
+    IT("--slam-mask: '{0}' non è leggibile"),
+    NL("--slam-mask: '{0}' is niet te lezen"),
+    RU("--slam-mask: не удалось прочитать '{0}'"),
+    TR("--slam-mask: '{0}' okunamıyor"));
+
 SS_MSG(sam_mask_bad_shape,
     EN("--shape: cannot read '{0}'"),
     JA("--shape: '{0}' を読み取れません"),

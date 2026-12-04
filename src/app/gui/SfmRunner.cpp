@@ -256,6 +256,7 @@ void SfmRunner::take_reconstruction(SfmJob& job) {
                        i < _live.prep.inputs.size(); i++) {
         job.prep.inputs[i].camera_model = _live.prep.inputs[i].camera_model;
         job.prep.inputs[i].focal_factor = _live.prep.inputs[i].focal_factor;
+        job.prep.inputs[i].lens_exact = _live.prep.inputs[i].lens_exact;
         job.prep.inputs[i].subcameras = _live.prep.inputs[i].subcameras;
         job.prep.inputs[i].sequential = _live.prep.inputs[i].sequential;
         job.prep.inputs[i].use_imu = _live.prep.inputs[i].use_imu;
@@ -489,6 +490,7 @@ sfm::Manifest SfmRunner::build_manifest(const SfmJob& job, const PrepResult& pre
                 log(fmt(lmsg::sfm_focal_unreadable, {dir}));
             } else {
                 c.focal = (double)focal * W;
+                c.exact = job.prep.inputs[g.input].lens_exact;
                 char buf[32];
                 std::snprintf(buf, sizeof buf, "%g", c.focal);
                 log(fmt(lmsg::sfm_initial_focal,
@@ -720,6 +722,7 @@ std::vector<std::string> SfmRunner::recon_args(const SfmJob& job,
         std::snprintf(buf, sizeof buf, "%g", job.init_focal_px);
         argv.push_back("--focal");
         argv.push_back(buf);
+        if (job.init_focal_exact) argv.push_back("--exact-intrinsics");
     }
     if (!job.init_distortion.empty()) {
         argv.push_back("--distortion");
@@ -753,6 +756,10 @@ std::vector<std::string> SfmRunner::recon_args(const SfmJob& job,
     if (job.sensor_gauge != 2) {
         argv.push_back("--sensor-gauge");
         argv.push_back(sfm_pick(kSfmSensorGauge, job.sensor_gauge, 2));
+    }
+    if (job.prep.track_camera && job.track_use != 3) {
+        argv.push_back("--track-use");
+        argv.push_back(sfm_pick(kSfmTrackUse, job.track_use, 3));
     }
     if (job.exif_attitude != 2) {
         argv.push_back("--exif-attitude");

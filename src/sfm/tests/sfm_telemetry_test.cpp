@@ -883,23 +883,26 @@ static const DewarpSpec kMaster = {1038.1936f, 1038.35229f, 1926.75354f, 1923.78
                                    {0.0909626037f, -0.0467612185f, 0.0301645789f, -0.0117680114f, 0.00143191358f},
                                    {-0.000353124284f, -0.000570476695f}, 3840, 3840, 8};
 
-// One DewarpParams: k1..k4 at 5..8, k5 at 15, p packed at 20, lens_model at 24.
-static Bytes dewarp(const DewarpSpec& d) {
+// One DewarpParams: k1..k4 at 5..8, xi at 9, k5 at 15, p packed at 20, yaw
+// pitch roll at 12..14, lens_model at 24.
+static Bytes dewarp(const DewarpSpec& d, float yaw = -179.489f, float roll = 0.334f, float xi = 0) {
     Bytes pp;
     put_lef32(pp, d.p[0]);
     put_lef32(pp, d.p[1]);
     return cat({pb_f32(1, d.fx), pb_f32(2, d.fy), pb_f32(3, d.cx), pb_f32(4, d.cy), pb_f32(5, d.k[0]),
-                pb_f32(6, d.k[1]), pb_f32(7, d.k[2]), pb_f32(8, d.k[3]), pb_f32(10, d.w), pb_f32(11, d.h),
-                pb_f32(12, -179.489f), pb_f32(13, 90.159f), pb_f32(14, 0.334f), pb_f32(15, d.k[4]),
-                pb_bytes(20, pp), pb_f32(24, d.model), pb_f32(25, 34.0f)});
+                pb_f32(6, d.k[1]), pb_f32(7, d.k[2]), pb_f32(8, d.k[3]), xi != 0 ? pb_f32(9, xi) : Bytes(),
+                pb_f32(10, d.w), pb_f32(11, d.h), pb_f32(12, yaw), pb_f32(13, 90.159f), pb_f32(14, roll),
+                pb_f32(15, d.k[4]), pb_bytes(20, pp), pb_f32(24, d.model), pb_f32(25, 34.0f)});
 }
 
-// Entries 1 and 2 hold only a temperature on every real clip.
-static Bytes lens_sample(const char* proto, const Bytes& slave, const Bytes& master) {
-    Bytes hdr = cat({pb_str(1, proto), pb_str(10, "cam")});
-    Bytes pano = cat({pb_bytes(1, pb_f32(25, 34.0f)), pb_bytes(2, pb_f32(25, 38.0f)), pb_bytes(3, slave),
-                      pb_bytes(4, master)});
-    Bytes stream = cat({pb_bytes(1, pb_str(3, "video")), pb_bytes(3, pb_v(1, 3840)), pb_bytes(5, pano)});
+// Entries 1 and 2 hold only a temperature on every real Avata clip; `field` is
+// where the product's StreamMeta keeps the pairs, `slots` the pair written.
+static Bytes lens_sample(const char* proto, const Bytes& slave, const Bytes& master, const char* product = "cam",
+                         uint32_t field = 5, uint32_t slots = 3) {
+    Bytes hdr = cat({pb_str(1, proto), pb_str(10, product)});
+    Bytes pano = slots == 1 ? Bytes() : cat({pb_bytes(1, pb_f32(25, 34.0f)), pb_bytes(2, pb_f32(25, 38.0f))});
+    pano = cat({pano, pb_bytes(slots, slave), pb_bytes(slots + 1, master)});
+    Bytes stream = cat({pb_bytes(1, pb_str(3, "video")), pb_bytes(3, pb_v(1, 3840)), pb_bytes(field, pano)});
     return cat({pb_bytes(1, pb_bytes(1, hdr)), pb_bytes(2, stream)});
 }
 
@@ -925,18 +928,45 @@ static void test_dji_lenses() {
     check(t0 && t0->lens == "master" && lens_is(*t0, kMaster), "lens: 2.5.4 is the master lens, on track 0");
     check(t1 && t1->lens == "slave" && lens_is(*t1, kSlave), "lens: 2.5.3 is the slave lens, on track 1");
 
-    check(lenses_of(lens_sample("dvtm_oq101.proto", dewarp(kSlave), dewarp(kMaster))).empty(),
-          "lens: none read from an Osmo 360 header");
+    // The Osmo 360 keeps the pairs at StreamMeta 6, its master on track 1.
+    check(lenses_of(lens_sample("dvtm_oq101.proto", dewarp(kSlave), dewarp(kMaster), "Osmo 360")).empty(),
+          "lens: an Osmo 360 header is not read at 5");
+    const auto oq = lenses_of(lens_sample("dvtm_oq101.proto", dewarp(kSlave, 179.9f, -1.18f),
+                                          dewarp(kMaster, -0.08f, -0.33f), "Osmo 360", 6, 1));
+    const LensCalibration *o0 = on_track(oq, 0), *o1 = on_track(oq, 1);
+    check(oq.size() == 2 && o1 && o1->lens == "master" && lens_is(*o1, kMaster) && o0 && o0->lens == "slave" &&
+              lens_is(*o0, kSlave),
+          "lens: an Osmo 360 header read at 6, master on track 1");
+    // Track 0's lens is the rig; the other is a half turn about y, rolled by
+    // the 0.85 degrees between the two stated rolls.
+    check(o0 && o1 && o0->has_pose && o0->rig_from_cam[0] == 1 && o1->rig_from_cam[0] < -0.999 &&
+              o1->rig_from_cam[4] > 0.9998 && std::fabs(std::fabs(o1->rig_from_cam[1]) - std::sin(0.85 * M_PI / 180)) < 2e-4,
+          "lens: the stated turn between the two lenses");
+    // Rung 11 of the stitch ladder is the pair the vendor's player uses.
+    DewarpSpec rung = kMaster;
+    rung.fx = 1030;
+    const Bytes ladder = cat({pb_bytes(1, dewarp(kSlave)), pb_bytes(2, dewarp(kMaster)), pb_bytes(17, dewarp(kSlave)),
+                              pb_bytes(18, dewarp(rung))});
+    const auto rung_ls = lenses_of(cat({pb_bytes(1, pb_bytes(1, cat({pb_str(1, "dvtm_oq101.proto"),
+                                                                     pb_str(10, "Osmo 360")}))),
+                                        pb_bytes(2, pb_bytes(6, ladder))}));
+    check(rung_ls.size() == 2 && on_track(rung_ls, 1) && on_track(rung_ls, 1)->fx == 1030,
+          "lens: rung 11 before the refined pair");
     check(lenses_of(lens_sample("dvtm_new.proto", dewarp(kSlave), dewarp(kMaster))).empty(),
           "lens: none read from an unknown proto");
-    DewarpSpec other = kSlave;
-    other.model = 7;
-    const auto one = lenses_of(lens_sample("dvtm_AVATA360.proto", dewarp(other), dewarp(kMaster)));
-    check(one.size() == 1 && one[0].track == 0, "lens: a lens_model other than 8 is not read");
+    check(lenses_of(lens_sample("dvtm_AVATA360.proto", dewarp(kSlave, -179.489f, 0.334f, 0.9f), dewarp(kMaster)))
+              .empty(),
+          "lens: a unified-sphere lens (xi) is not read as this model");
     DewarpSpec zero = kMaster;
     zero.fx = 0;
-    check(lenses_of(lens_sample("dvtm_AVATA360.proto", dewarp(kSlave), dewarp(zero))).size() == 1,
-          "lens: a lens with no focal is not read");
+    check(lenses_of(lens_sample("dvtm_AVATA360.proto", dewarp(kSlave), dewarp(zero))).empty(),
+          "lens: a pair with a lens of no focal is not read");
+    DewarpSpec flat = kMaster;
+    flat.p[0] = flat.p[1] = 0;
+    const auto legacy = lenses_of(lens_sample("dvtm_AVATA360.proto", dewarp(kSlave), dewarp(flat)));
+    check(legacy.size() == 2 && legacy[0].p1 == (double)flat.k[2] && legacy[0].p2 == (double)flat.k[3] &&
+              legacy[0].k[2] == 0 && legacy[0].k[3] == 0,
+          "lens: no tangential pair reads k3 k4 as OpenCV's p1 p2");
 
     // Through a file: the header is looked for in the first samples, as for the colour.
     TrackSpec t{"djmd", "meta", "CAM meta", 60000, 1001,

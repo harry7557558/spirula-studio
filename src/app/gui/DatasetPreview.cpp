@@ -804,6 +804,7 @@ void GuiApp::reset_dataset_preview(bool sweep) {
     _dense_refresh_seconds = 0.5;
     _dense_live = false;
     _track_views.clear();
+    _track_views.destroy_gl();
     _preview_tab = -1;
     _preview_last_stage = -1;
 }

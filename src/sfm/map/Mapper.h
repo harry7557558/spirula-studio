@@ -317,6 +317,8 @@ struct MapperOptions {
     // The focal bootstrap only searches cameras outside it: a supplied focal may
     // be worth refining, but it is never worth replacing with a guess (D48).
     std::set<uint32_t> given_focal_cameras;
+    // Cameras given as exact (CameraSetup::held): their intrinsics are held.
+    std::set<uint32_t> held_cameras;
     // Cameras whose focal the two-view stage *measured* (D53's epipolar vote,
     // or the fisheye peripheral-inlier search). Not a prior in the sense above:
     // the bootstrap still builds its probe model, because the probe's bundle
@@ -622,7 +624,19 @@ public:
         // (alignLevel): the step into each is free by this much, level and up.
         std::set<uint32_t> joins;
         double join_pos = 1.5, join_up = 0.7;
+        // > 0: the poses' unit wanders (a camera-only track): by this share a
+        // step, and freely across a join. Loops are then closed before the
+        // first solve, which poses a fifth out of scale would bend.
+        double scale_step = 0;
     };
+    // What the last seedFromPoses() left: ties its loop closing took, and
+    // those still open at the end (structure the path holds twice).
+    struct SeedLoops {
+        size_t closed = 0, open = 0;
+        bool undone = false;
+        double shift = 0;   // how far the last ties looked at asked their images to move, the median
+    };
+    const SeedLoops& seedLoops() const { return seed_loops_; }
 
     // Every image placed where a camera track (or an earlier model) says, the
     // matches between them triangulated, the whole refined -- from four times
@@ -653,43 +667,82 @@ public:
         // minutes of solving that follow, in which no image is "placed".
         publishModel(true);
         seedStep(0.02);
+        seed_loops_ = SeedLoops();
         const double tol = opt_.max_reproj_error;
+        // Supplied poses drift: where the path came back, two passes hold the
+        // same place twice. Closed before the tolerance tightens; a pass that
+        // leaves as much open as it found is undone.
+        auto asking = [](const std::vector<LoopTie>& ties) {
+            std::vector<double> off;   // how far each tie puts its image from where it stands
+            for (const LoopTie& t : ties) off.push_back(t.shift.norm());
+            return medianOf(std::move(off));
+        };
+        auto close = [&](std::vector<LoopTie> ties, int passes, bool refine) {
+            double asked = 0;
+            for (int pass = 0; pass < passes && !ties.empty(); pass++) {
+                Snapshot snap = takeSnapshot();
+                const double off_before = asking(ties);
+                const size_t closed_before = closed_ties_.size();
+                if (!closeLoops(poses, ties, drift)) break;
+                // Ties that ask twice what the last ones did, after those were
+                // met: a path the matches cannot make sense of, and no pass
+                // will. One clip turning on the spot went 26, 393, 2,234.
+                if (drift.scale_step > 0 && asked > 0 && seed_loops_.shift > 2 * asked) {
+                    restoreSnapshot(snap);
+                    closed_ties_.resize(closed_before);
+                    scale_cache_ = 0;
+                    rebuildScores();
+                    seed_loops_.undone = true;
+                    break;
+                }
+                asked = seed_loops_.shift;
+                completeAndRetriangulate();
+                if (refine) globalRefine(false);
+                publishModel(true);
+                seedStep(0.35 + 0.08 * (pass + 1));
+                std::vector<LoopTie> left = loopTies(tol);
+                // A path in pieces closes join by join, and each one closed
+                // shows the next: only a pass that leaves half as many again
+                // is undone there.
+                const double off_left = asking(left);
+                // More ties asking less are lanes closing up, not a failure.
+                const bool nearer = drift.scale_step > 0 && off_left < 0.5 * off_before;
+                if (left.size() * 10 >= ties.size() * (drift.scale_step > 0 ? 15 : 7) && !nearer) {
+                    if (opt_.verbose)
+                        slog::diag(slog::Tag::Map, "[loop] %zu tie(s) open after relaxing %zu, %.3g off against %.3g: undone",
+                                   left.size(), ties.size(), off_left, off_before);
+                    restoreSnapshot(snap);
+                    closed_ties_.resize(closed_before);
+                    scale_cache_ = 0;
+                    rebuildScores();
+                    seed_loops_.undone = true;
+                    break;
+                }
+                ties.swap(left);
+            }
+            seed_loops_.closed = closed_ties_.size();
+        };
         try {
+            // A path that wanders is solved loose alone, its loops closed
+            // without a solve each: what is built on it solves it tight, and
+            // 19 solves a stretch were slower than registering image by image.
+            const bool quick = drift.scale_step > 0;
             for (double loosen : {4.0, 2.0, 1.0}) {
+                if (quick && loosen != 4.0) continue;
                 opt_.max_reproj_error = tol * loosen;
                 completeAndRetriangulate();
                 publishModel(true);
                 seedStep(loosen == 4.0 ? 0.12 : loosen == 2.0 ? 0.62 : 0.8);
+                if (quick) close(loopTies(tol), 6, false);
                 globalRefine(loosen == 1.0);
                 publishModel(true);
-                seedStep(loosen == 4.0 ? 0.35 : loosen == 2.0 ? 0.75 : 1.0);
-                // Supplied poses drift: where the path came back, two passes hold
-                // the same place twice. Closed before the tolerance tightens; a
-                // pass that leaves as much open as it found is undone.
-                std::vector<LoopTie> ties = loosen == 4.0 ? loopTies(tol) : std::vector<LoopTie>();
-                for (int pass = 0; pass < 3 && !ties.empty(); pass++) {
-                    Snapshot snap = takeSnapshot();
-                    const size_t closed_before = closed_ties_.size();
-                    if (!closeLoops(poses, ties, drift)) break;
-                    completeAndRetriangulate();
-                    globalRefine(false);
-                    publishModel(true);
-                    seedStep(0.35 + 0.08 * (pass + 1));
-                    std::vector<LoopTie> left = loopTies(tol);
-                    if (left.size() * 10 >= ties.size() * 7) {
-                        if (opt_.verbose)
-                            slog::diag(slog::Tag::Map,
-                                       "[loop] %zu tie(s) open after relaxing %zu: undone",
-                                       left.size(), ties.size());
-                        restoreSnapshot(snap);
-                        closed_ties_.resize(closed_before);
-                        scale_cache_ = 0;
-                        rebuildScores();
-                        break;
-                    }
-                    ties.swap(left);
-                }
+                seedStep(quick ? 0.8 : loosen == 4.0 ? 0.35 : loosen == 2.0 ? 0.75 : 1.0);
+                if (loosen == 4.0 && !seed_loops_.undone) close(loopTies(tol), 3, true);
+                // How much of a path that wanders is still held twice: a tenth
+                // of its places, and it is refused (sfm/map/PathSeed.h).
+                if (quick) seed_loops_.open = loopTies(tol).size();
             }
+            seedStep(1.0);
         } catch (...) {
             opt_.max_reproj_error = tol;
             seeding_ = false;
@@ -840,10 +893,12 @@ public:
             climb.push_back(std::fabs(node_tied.z - nodes[b].p.z));
         }
         if (chain.size() < kLoopMinTies) return false;
+        seed_loops_.shift = medianOf(shift);
         // A tie may ask only for what drift between its two places could have
         // done: the same corridor a floor away is metres off after a short walk.
         ChainOptions co;
         co.step_pos_frac = drift.step;
+        co.step_scale = drift.scale_step;
         if (drift.step_rot > 0) co.step_rot_sigma = drift.step_rot;
         std::vector<double> steps;
         for (size_t k = 0; k + 1 < nodes.size(); k++) steps.push_back((nodes[k + 1].p - nodes[k].p).norm());
@@ -855,6 +910,12 @@ public:
             if (joint[k]) step_sigma[k] = drift.join_pos;
         co.joint = &joint;
         co.joint_pos = drift.join_pos;
+        if (drift.scale_step > 0) {
+            // A map started again in place: its scale is anybody's, and its
+            // heading only as good as a turn read off features in a blur.
+            co.joint_scale = 1e3;
+            co.joint_rot = 0.5;
+        }
         std::vector<uint32_t> from, to;
         std::vector<std::pair<uint32_t, uint32_t>> closed;
         for (const ChainTie& ct : chain) {
@@ -884,8 +945,14 @@ public:
         std::vector<ChainTie> plausible;
         std::vector<uint32_t> plausible_of;
         std::vector<double> plausible_shift, refused_shift, refused_climb;
+        // Joins up to each node: across one of a path whose unit wanders the
+        // scale is anybody's, and no shift is too far.
+        std::vector<uint32_t> joins_to(nodes.size(), 0);
+        for (size_t k = 0; k < joint.size(); k++) joins_to[k + 1] = joins_to[k] + (joint[k] ? 1 : 0);
         for (size_t i = 0; i < chain.size(); i++) {
-            const bool far_off = shift[i] > kLoopDriftSigmas * allowed[i] + 3.0 * chain[i].sigma_pos;
+            const bool unscaled = drift.scale_step > 0 && joins_to[chain[i].a] != joins_to[chain[i].b];
+            const bool far_off = !unscaled &&
+                                 shift[i] > kLoopDriftSigmas * allowed[i] + 3.0 * chain[i].sigma_pos;
             const bool climbs = !allowed_up.empty() &&
                                 climb[i] > kLoopDriftSigmas * allowed_up[i] + 3.0 * chain[i].sigma_pos;
             if (far_off || climbs) {
@@ -925,7 +992,7 @@ public:
             if (k == ~0u) continue;
             Image& im = rec_.images.at(o.first);
             const Mat3 turn = mul(nodes[k].Q, transpose(before[k].Q));
-            const Vec3 c = nodes[k].p + mul(turn, cameraCenter(im.pose) - before[k].p);
+            const Vec3 c = nodes[k].p + mul(turn, cameraCenter(im.pose) - before[k].p) * nodes[k].scale;
             im.pose.R = mul(im.pose.R, transpose(turn));
             im.pose.t = mul(im.pose.R, c) * -1.0;
         }
@@ -1033,7 +1100,8 @@ public:
     // point is carried into dst's gauge and has to reproject where dst's own
     // image saw its partner, which is a test the fit itself never used.
     AlignmentResult alignByStructure(const Reconstruction& dst, const Reconstruction& src,
-                                     const MergeOptions& opt, size_t max_corr = 6000) const {
+                                     const MergeOptions& opt, size_t max_corr = 6000,
+                                     const std::vector<uint8_t>* only = nullptr) const {
         AlignmentResult r;
         struct Corr {
             Vec3 d, s;             // the point in each model's gauge
@@ -1049,6 +1117,8 @@ public:
                 auto sb = src.images.find(ib);
                 if (da == dst.images.end() || sb == src.images.end()) continue;
                 if (!da->second.registered || !sb->second.registered) continue;
+                // `only`: through these images alone (a stretch of a path).
+                if (only && !((*only)[ia] && (*only)[ib])) continue;
                 for (const FeatureMatch& fm : p.matches) {
                     const uint32_t fa = flip ? fm.idx2 : fm.idx1;
                     const uint32_t fb = flip ? fm.idx1 : fm.idx2;
@@ -2109,6 +2179,7 @@ public:
             return x;
         };
         const double scale = modelScaleOf(m);
+        std::vector<std::pair<size_t, size_t>> against;   // pairs tested that the model does not reproduce
         for (const TwoViewMatches& p : db_.pairs) {
             if ((int)p.matches.size() < min_matches) continue;
             auto a = pos.find(p.image1);
@@ -2118,10 +2189,45 @@ public:
             if (frac < 0) continue;
             st.pairs_tested++;
             st.fractions.push_back(frac);
-            if (frac < min_pair_frac) continue;
+            if (frac < min_pair_frac) {
+                against.emplace_back(a->second, b->second);
+                continue;
+            }
             st.pairs_agree++;
             size_t ra = find(a->second), rb = find(b->second);
             if (ra != rb) parent[ra] = rb;
+        }
+        // A path held through every solve is one walk whatever its pairs say:
+        // on a bare landing they are the operator's jacket. An image the model
+        // lacks is stepped over.
+        if (priors_)
+            for (size_t i = 0; i < ids.size(); i++) {
+                if (!priors_->holds(ids[i])) continue;
+                uint32_t nx = priors_->nextOnPath(ids[i]);
+                while (nx != ~0u && !pos.count(nx)) nx = priors_->nextOnPath(nx);
+                if (nx == ~0u || !priors_->holds(nx)) continue;
+                const size_t ra = find(i), rb = find(pos[nx]);
+                if (ra != rb) parent[ra] = rb;
+            }
+        // Any other path something followed without a break ties its next
+        // image where no pair speaks against that: across a pan nothing matched
+        // over, the groups either side are one walk. Where pairs speak, they stand.
+        for (bool tied = priors_ != nullptr; tied;) {
+            tied = false;
+            std::set<std::pair<size_t, size_t>> disputed;
+            for (const auto& ab : against) {
+                const size_t ra = find(ab.first), rb = find(ab.second);
+                if (ra != rb) disputed.insert({std::min(ra, rb), std::max(ra, rb)});
+            }
+            for (size_t i = 0; i < ids.size(); i++) {
+                auto nx = pos.find(priors_->nextOnPath(ids[i]));
+                if (nx == pos.end()) continue;
+                const size_t ra = find(i), rb = find(nx->second);
+                if (ra == rb || disputed.count({std::min(ra, rb), std::max(ra, rb)})) continue;
+                parent[ra] = rb;
+                tied = true;
+                break;
+            }
         }
         // A calibrated rig holds a frame's images at one relative pose, which ties
         // them as surely as an agreeing pair: back-to-back fisheyes share no
@@ -2209,6 +2315,7 @@ public:
         bo.refine_principal_point = opt_.refine_principal_point || final_.pp;
         bo.refine_extra_params = opt_.refine_extra_params || final_.extra;
         bo.pp_min_images = opt_.pp_min_images;
+        bo.held_cameras = &opt_.held_cameras;
         bo.solver = opt_.ba_solver;
         if (coarse && opt_.ba_growth_rtol > 0) {
             bo.rtol = opt_.ba_growth_rtol;
@@ -5885,6 +5992,7 @@ private:
             bo.refine_principal_point = opt_.refine_principal_point || final_.pp;
             bo.refine_extra_params = opt_.refine_extra_params || final_.extra;
             bo.pp_min_images = opt_.pp_min_images;
+            bo.held_cameras = &opt_.held_cameras;
             // Precision follows tolerance: fp32 cannot reach the tight stopping threshold.
             // Mismatching them took finishing passes from 48 s to 260 s on 1194 images (D38).
             const bool loose = !tight && i == 0 && opt_.ba_growth_rtol > 0;
@@ -6849,6 +6957,7 @@ private:
     uint32_t frame_regs_ = 0;         // rig-mates placed beside the candidate
     uint32_t rig_refined_at_ = 0;     // model size at the last extrinsic refinement
     bool seeding_ = false;            // inside seedFromPoses()
+    SeedLoops seed_loops_;
     std::function<void(double)> seed_progress_;
     void seedStep(double done) const {
         if (seed_progress_) seed_progress_(done);

@@ -42,6 +42,16 @@ struct FrameLook {
     bool pano() const { return eac.valid() && !views.empty(); }
 };
 
+// What a person says of a video's lens, for following its camera: the focal
+// as a share of the written picture's width or in its pixels (0 = not said),
+// whether it is a fisheye, and whether that is measured or a place to start.
+struct StatedLens {
+    double focal = 0, focal_px = 0;
+    bool fisheye = false;
+    bool exact = false;
+    bool said() const { return focal > 0 || focal_px > 0; }
+};
+
 // The folders a video's frames land in under its image directory: a 360 plan's
 // views, a multi-lens file's or a packed frame's cam0/cam1..., or one empty
 // name for one camera.

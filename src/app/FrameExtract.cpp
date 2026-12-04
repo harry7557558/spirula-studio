@@ -355,7 +355,17 @@ bool track_with(const FrameExtractJob& job, const FrameExtractSinks& sinks, Deco
     };
     FrameLook look = job;
     look.packed_lenses = std::max(look.packed_lenses, job.track_lenses);
-    return track_camera(job.input, d.sizes, job.track, look, decode, out, error, sinks.tracking);
+    // Nobody said: the file does, as it does for whoever cuts its frames apart.
+    if (look.packed_lenses < 2 && d.sizes.size() == 1 && !look.pano())
+        look.packed_lenses = file_packed_lenses(job.input, d.sizes[0].first, d.sizes[0].second);
+    if (look.packed_lenses < 2) look.packed_lenses = 0;
+    // ffmpeg turns the picture by the container's matrix itself, so the
+    // job's turn lacks it; the track is told the whole turn of what is written.
+    const size_t first = (size_t)std::max(job.track, 0);
+    if (!d.builtin && look.auto_rotate && !look.pano() && first < d.facts.turns.size())
+        look.rotate = (look.rotate + d.facts.turns[first]) % 360;
+    return track_camera(job.input, d.sizes, job.track, look, job.slam_lens, decode, out, error,
+                        sinks.tracking, job.slam_drawn.empty() ? nullptr : &job.slam_drawn);
 }
 
 // What the reconstruction will make of a track, said where the user is
@@ -369,12 +379,8 @@ void say_track_use(const FrameExtractSinks& sinks, const TrackScan& scan,
         posed++;
         metric += tr.chunks[(size_t)f.chunk].metric ? 1 : 0;
     }
-    if (scan.turned) {
-        log_line(sinks, lmsg::track_pairs_turned.get());
-    } else if (!tr.lens_from_file) {
-        log_line(sinks, lmsg::track_pairs_no_lens.get());
-    } else if (metric == 0) {
-        log_line(sinks, lmsg::track_pairs_no_scale.get());
+    if (!tr.lens_from_file || metric == 0) {
+        log_line(sinks, spirula::i18n::format(lmsg::track_poses_unscaled, {(long long)posed}));
     } else {
         stats.track_metric = metric;
         log_line(sinks, spirula::i18n::format(lmsg::track_poses,
@@ -429,6 +435,9 @@ bool plan_from_track(FrameExtractJob& job, bool keep_given, const FrameExtractSi
     stats.planned = (int64_t)plan.size();
     if (sinks.tracking) sinks.tracking->setPlan(plan, true);
     report_plan(sinks, plan, scan.frames, fps, /*tracked=*/true);
+    // The plan names the frame the picture moved least in; the sharpness
+    // window closes after it, so that frame sits in the window's middle.
+    for (int64_t& end : plan) end += (std::max(job.keep, 1) - 1) / 2;
     return true;
 }
 
@@ -441,7 +450,12 @@ bool scan_track(const FrameExtractJob& job, const FrameExtractSinks& sinks,
     if (!sam::freeze_device(job.device, error)) return false;
     Decoder d;
     if (!pick_decoder(job, sinks, d, error)) return false;
-    return track_with(job, sinks, d, out, error);
+    FrameExtractJob turned = job;
+#ifdef SS_HAVE_VIDEO
+    bool mixed = false;
+    if (d.builtin) fold_auto_rotate(job.input, {}, turned, mixed);
+#endif
+    return track_with(turned, sinks, d, out, error);
 }
 #endif
 

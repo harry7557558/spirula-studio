@@ -20,7 +20,11 @@ struct TrackLens {
     Mat3 R = mat3Identity();       // rig <- camera
     Vec3 t{0, 0, 0};               // the lens's centre in the rig, metres
     std::vector<uint8_t> mask;     // width*height, nonzero where a feature may sit
+    std::vector<uint8_t> drawn;    // ... 0 where a person drew no scene, kept through every rebuild; empty = none
     bool calibrated = false;       // the intrinsics came with the file
+    // A person gave them: nothing is searched for, and `exact` ones are not
+    // refined either.
+    bool stated = false, exact = false;
     double half_fov = 0;           // radians from the axis the picture is read to
 
     Vec3 bearing(const Pt& p) const { return mul(R, cam.bearing({(double)p.x, (double)p.y})); }
@@ -73,6 +77,30 @@ inline void buildLensMask(TrackLens& l, int margin = 6) {
             }
             l.mask[(size_t)y * w + x] = 1;
         }
+    if (l.drawn.size() == l.mask.size())
+        for (size_t k = 0; k < l.mask.size(); k++)
+            if (!l.drawn[k]) l.mask[k] = 0;
+}
+
+// Takes the camera's own body out of where features may sit: `outline` is x y
+// pairs at `w` x `h` (the calibration's frame), drawn onto the grey frame.
+inline void carveOutline(TrackLens& l, const std::vector<double>& outline, int w, int h) {
+    const size_t n = outline.size() / 2;
+    if (n < 3 || w <= 0 || h <= 0) return;
+    const double sx = (double)w / l.cam.width, sy = (double)h / l.cam.height;
+    for (int y = 0; y < l.cam.height; y++)
+        for (int x = 0; x < l.cam.width; x++) {
+            uint8_t& m = l.mask[(size_t)y * l.cam.width + x];
+            if (!m) continue;
+            const double px = (x + 0.5) * sx - 0.5, py = (y + 0.5) * sy - 0.5;
+            bool in = false;
+            for (size_t i = 0, j = n - 1; i < n; j = i++) {
+                const double xi = outline[2 * i], yi = outline[2 * i + 1];
+                const double xj = outline[2 * j], yj = outline[2 * j + 1];
+                if ((yi > py) != (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) in = !in;
+            }
+            if (in) m = 0;
+        }
 }
 
 // The rig a file's factory calibration describes, at the grey size given per
@@ -100,6 +128,7 @@ inline TrackRig rigFromCalibration(const std::vector<LensCalibration>& lenses,
             l.R = {-1, 0, 0, 0, 1, 0, 0, 0, -1};
         }
         buildLensMask(l);
+        carveOutline(l, lc.occlusion, lc.width, lc.height);
         rig.lens.push_back(std::move(l));
     }
     rig.full_sphere = rig.lens.size() >= 2;

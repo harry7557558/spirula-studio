@@ -78,6 +78,8 @@ struct BundleOptions {
     // COLMAP's refine_extra_params, true there and here; holding them pins the
     // principal point too, since the free set is a prefix (D72).
     bool refine_extra_params = true;
+    // Cameras whose intrinsics no solve moves: a person gave them as exact.
+    const std::set<uint32_t>* held_cameras = nullptr;
     // Refuse a solve that does not fit the device rather than attempting it --
     // for a caller that can split the problem and retry (Mapper::jointRefine).
     bool over_budget_throws = false;
@@ -344,6 +346,7 @@ inline BundleLayout buildBundle(Reconstruction& rec, const BundleOptions& bopt) 
         const bool pp = bopt.refine_principal_point && bopt.refine_extra_params &&
                         group_images[g] >= bopt.pp_min_images;
         uint32_t nf = (uint32_t)camNumFreeParams(c.model, pp, bopt.refine_extra_params);
+        if (bopt.held_cameras && bopt.held_cameras->count(camIds[g])) nf = 0;
         uint32_t off = (uint32_t)P.intr.size();
         uint32_t ni = (uint32_t)camNumParams(c.model);
         double ps[12];

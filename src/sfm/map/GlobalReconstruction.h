@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "sfm/core/PriorSource.h"
+#include "sfm/core/Sequence.h"
+#include "sfm/map/GlobalPaths.h"
 #include "sfm/map/GlobalPosition.h"
 #include "sfm/map/GlobalTracks.h"
 #include "sfm/map/RotationAverage.h"
@@ -28,6 +30,11 @@ struct GlobalReconstructionOptions {
     const RigTable* rigs = nullptr;
     const PriorSource* rotation_priors = nullptr;
     PriorSource* position_priors = nullptr;
+    bool yield_to_paths = true;   // see GlobalReconstructionStats::path_contradicted
+    // Images within `sequence_window` positions of each other along a
+    // sequence are neighbours the rotations are first laid through.
+    const SequenceTable* sequences = nullptr;
+    int sequence_window = 2;
     std::function<GlobalPositionResult(GlobalPositionProblem&, const GlobalPositionOptions&)>
         position_solver;
     std::function<void(double)> progress;
@@ -39,6 +46,13 @@ struct GlobalReconstructionOptions {
 struct GlobalReconstructionStats {
     size_t edges = 0, rotation_priors = 0, position_priors = 0, tracks = 0, conflicting = 0, models = 0,
            calibrated_focals = 0;
+    // Stretches of a followed path the positions were started from, and how
+    // many of the cameras that gave a place (sfm/map/GlobalPaths.h).
+    size_t path_units = 0, path_cameras = 0, cameras = 0;
+    size_t path_turned = 0;   // maps whose frames took the path's turns over the average's
+    // The rotation average contradicted the path on over half its frames:
+    // nothing was built, and the caller starts from the path's stretches.
+    bool path_contradicted = false;
     bool rotation_converged = false;
 };
 
@@ -111,6 +125,16 @@ inline std::vector<Reconstruction> buildGlobalReconstructions(
         report(0.25 + 0.05 * (double)done / std::max(1, total));
     };
     RotationAverageResult rotations;
+    std::vector<uint8_t> along;
+    auto neighbours = [&](uint32_t a, uint32_t b) {
+        return opt.sequences && opt.sequences->nearby(a, b, opt.sequence_window);
+    };
+    // A followed path's own turns are laid first too, declared order or not.
+    if ((opt.sequences && !opt.sequences->empty()) || opt.rotation_priors) {
+        along.reserve(db.pairs.size());
+        for (const TwoViewMatches& p : db.pairs) along.push_back(neighbours(p.image1, p.image2) ? 1 : 0);
+        rotation.preferred = &along;
+    }
     if (!opt.rotation_priors) {
         rotations = averageRigViewRotations(db, edges, opt.rigs, rotation);
     } else {
@@ -138,7 +162,8 @@ inline std::vector<Reconstruction> buildGlobalReconstructions(
                 if (visual_pairs.count(key) || !added.emplace(key).second) continue;
                 Mat3 R;
                 double sigma;
-                if (!opt.rotation_priors->relativeRotation(key.first, key.second, R, sigma) ||
+                bool fit = true;
+                if (!opt.rotation_priors->pairRotation(key.first, key.second, R, sigma, fit) ||
                     !(sigma > 0) || !std::isfinite(sigma))
                     continue;
                 bool finite = true;
@@ -153,6 +178,8 @@ inline std::vector<Reconstruction> buildGlobalReconstructions(
                 edge.inliers = 1;
                 edge.status = RelativeViewStatus::Accepted;
                 rotation_edges.push_back(std::move(edge));
+                // A gyro's or a track's turn between two frames is the walk itself.
+                if (rotation.preferred) along.push_back(1);
                 stats.rotation_priors++;
             }
         rotations = averageRigViewRotations(rotation_db, rotation_edges, opt.rigs, rotation);
@@ -160,10 +187,31 @@ inline std::vector<Reconstruction> buildGlobalReconstructions(
     const FixedRigFrames rig_frames = fixedRigFrames(n, opt.rigs);
     stats.rotation_converged = rotations.converged;
     std::vector<uint8_t> accepted_edges(edges.size());
-    for (size_t i = 0; i < edges.size(); i++) {
-        accepted_edges[i] = rotations.accepted[i];
-        stats.edges += accepted_edges[i];
+    for (size_t i = 0; i < edges.size(); i++) accepted_edges[i] = rotations.accepted[i];
+    const std::vector<FollowedStretch> path_stretches =
+        opt.rotation_priors ? opt.rotation_priors->stretches() : std::vector<FollowedStretch>();
+    if (!path_stretches.empty()) {
+        std::vector<uint8_t> has(n);
+        for (size_t i = 0; i < n; i++) has[i] = rotations.component[i] != UINT32_MAX;
+        const GlobalPathTurns turns = turnOntoPaths(rotations.rotations, has, path_stretches);
+        stats.path_turned = turns.maps;
+        // Pairs that look alike and face alike (a hall of identical gates)
+        // pass every test of rotation, and the position solve then draws
+        // the laps into one: with the average that far out, nothing is built.
+        if (opt.yield_to_paths && turns.frames * 2 > turns.of) {
+            stats.path_contradicted = true;
+            report(1);
+            return {};
+        }
+        // The pairs are judged again by the rotations as they now stand.
+        for (size_t i = 0; stats.path_turned && i < edges.size(); i++) {
+            const uint32_t a = db.pairs[i].image1, b = db.pairs[i].image2;
+            if (edges[i].status != RelativeViewStatus::Accepted || !has[a] || !has[b]) continue;
+            const Mat3 expected = mul(rotations.rotations[b], transpose(rotations.rotations[a]));
+            accepted_edges[i] = so3Log(mul(expected, transpose(edges[i].pose.R))).norm() <= rotation.max_error_radians;
+        }
     }
+    for (size_t i = 0; i < edges.size(); i++) stats.edges += accepted_edges[i];
     report(0.3);
     const auto tracks = buildGlobalTracks(db, features, edges, 3, &accepted_edges);
     stats.tracks = tracks.size();
@@ -270,6 +318,18 @@ inline std::vector<Reconstruction> buildGlobalReconstructions(
             opt.preview(preview);
         };
         initializeGlobalPosition(problem, opt.position.seed);
+        if (opt.rotation_priors) {
+            const GlobalPathStart start = startFromPaths(problem, path_stretches, rotations.rotations, local, offsets);
+            stats.cameras += problem.cameras.size();
+            if (start.used) {
+                stats.path_units += start.units;
+                stats.path_cameras += start.cameras;
+                // From there the solve is all but done in forty rounds (cost
+                // 250.8 against 250.1 at 150, a third of the time).
+                if (start.cameras * 10 >= problem.cameras.size() * 9)
+                    position.max_iterations = std::min(position.max_iterations, 50);
+            }
+        }
         const GlobalPositionResult solved = opt.position_solver
             ? opt.position_solver(problem, position)
             : solveGlobalPosition(problem, position);
@@ -306,11 +366,31 @@ inline std::vector<Reconstruction> buildGlobalReconstructions(
             }
         }
         report(begin + share * 0.9);
+        // A camera its rays could not hold is flung out, a million times the
+        // rest's reach on one capture, and the model was then refined at that
+        // size: it is left for the assembly to register instead.
+        std::vector<uint8_t> flung(problem.cameras.size(), 0);
+        if (!problem.metric_scale && problem.cameras.size() >= 8) {
+            std::vector<double> axis[3], reach;
+            for (const Vec3& c : problem.cameras) {
+                axis[0].push_back(c.x);
+                axis[1].push_back(c.y);
+                axis[2].push_back(c.z);
+            }
+            for (auto& a : axis) std::nth_element(a.begin(), a.begin() + (std::ptrdiff_t)(a.size() / 2), a.end());
+            const Vec3 mid{axis[0][axis[0].size() / 2], axis[1][axis[1].size() / 2], axis[2][axis[2].size() / 2]};
+            for (const Vec3& c : problem.cameras) reach.push_back((c - mid).norm());
+            std::vector<double> sorted = reach;
+            std::nth_element(sorted.begin(), sorted.begin() + (std::ptrdiff_t)(sorted.size() * 9 / 10), sorted.end());
+            const double most = 50.0 * sorted[sorted.size() * 9 / 10];
+            for (size_t c = 0; most > 0 && c < reach.size(); c++) flung[c] = reach[c] > most;
+        }
         Reconstruction model;
         if (problem.metric_scale) initializeMetricRigCalibrations(model, opt.rigs);
         for (size_t i = 0; i < images.size(); i++) {
             const uint32_t id = images[i], cid = camera_ids[id];
             model.cameras[cid] = calibrated_groups.at(cid);
+            if (flung[local[id]]) continue;
             Image image;
             image.id = id;
             image.camera_id = cid;
@@ -330,6 +410,7 @@ inline std::vector<Reconstruction> buildGlobalReconstructions(
             std::vector<Vec3> rays;
             for (size_t j = tracks.offsets[t]; j < tracks.offsets[t + 1]; j++) {
                 const TrackElement obs = tracks.observations[j];
+                if (flung[local[obs.image_id]]) continue;
                 const Vec3 delta = problem.points[p] - problem.cameras[local[obs.image_id]] -
                                    offsets[obs.image_id];
                 if (delta.norm() < 1e-12) continue;
