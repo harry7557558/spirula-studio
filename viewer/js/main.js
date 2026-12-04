@@ -455,6 +455,11 @@ async function modelBackground(entries) {
     if (sky) await setBackgroundFile(await sky.getFile(), 'model', 'model');
     else if (sphereSource === 'model') clearBackground();
   } catch (e) { showToast('Background image: ' + e.message); }
+  // A lone file can't reach its folder; say once how to bring the sky.
+  if (!sky && !skyHinted && entries.length === 1 && !entries[0].urlStream && sphereSource !== 'user') {
+    skyHinted = true;
+    showToast(`For the model's sky, drop its folder, or pick the model and ${MODEL_SKY} together.`, false);
+  }
 }
 
 // Load a COLMAP / Nerfstudio / Metashape dataset (or bare point cloud).
@@ -989,6 +994,7 @@ function pinchState(pointers) {
 
 const MODEL_SKY = 'background.webp';
 let sphereSource = null;   // 'user' | 'model' | null
+let skyHinted = false;
 
 // Spirula's own sky is in the model's axes; any other panorama is upright.
 function sphereFrame(name, frame) {
