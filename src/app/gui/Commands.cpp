@@ -186,6 +186,10 @@ void GuiApp::draw_shortcut_table() {
     rows.push_back({msg::menu_open_splat.get(), kOpenModel, nullptr});
     rows.push_back({msg::menu_show_log.get(), kLog, nullptr});
     rows.push_back({msg::shortcut_pause.get(), ImGuiKey_Space, nullptr});
+    static const spirula::i18n::Msg* kNavKeys[] = {
+        &msg::nav_turntable, &msg::nav_trackball, &msg::nav_first_person, &msg::nav_free_fly};
+    for (int i = 0; i < 4; i++)
+        rows.push_back({kNavKeys[i]->get(), ImGuiMod_Alt | (ImGuiKey)(ImGuiKey_1 + i), nullptr});
 
     float key_w = 0.0f;
     for (const Row& r : rows)
