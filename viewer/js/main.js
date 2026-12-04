@@ -458,7 +458,7 @@ async function modelBackground(entries) {
   // A lone file can't reach its folder; say once how to bring the sky.
   if (!sky && !skyHinted && entries.length === 1 && !entries[0].urlStream && sphereSource !== 'user') {
     skyHinted = true;
-    showToast(`For the model's sky, drop its folder, or pick the model and ${MODEL_SKY} together.`, false);
+    showToast(`For the model's sky, drop or browse its folder, or pick the model and ${MODEL_SKY} together.`, false);
   }
 }
 
@@ -702,6 +702,13 @@ function wireInput() {
     if (files.length) load(files);
   });
   $('browse-files').addEventListener('click', () => $('file-input').click());
+  // a folder's files carry their paths, so a model finds its background.webp
+  $('folder-input').addEventListener('change', (e) => {
+    const files = Array.from(e.target.files);
+    e.target.value = '';
+    if (files.length) load(files);
+  });
+  $('browse-folder').addEventListener('click', () => $('folder-input').click());
 }
 
 // Recursively collect dropped files (folders via webkitGetAsEntry) into
