@@ -271,7 +271,7 @@ void dispatch_tiles(const char* entry, int64_t W, int64_t H, int64_t B,
 // kSsimTile (fused_ssim.slang): 24 where the groupshared it needs fits, else
 // the portable 16. See the constant's comment for what the tile edge costs.
 uint32_t ssim_tile() {
-    return backend::vk::Context::get().caps().max_shared_memory >= 47712u ? 24u
+    return backend::vk::Context::get().caps().max_shared_memory >= 47956u ? 24u
                                                                          : 16u;
 }
 
