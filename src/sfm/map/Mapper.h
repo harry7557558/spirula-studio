@@ -1797,6 +1797,11 @@ public:
         ensureSetup();
         resetModel();
         adopt(m);
+        // Per-image lenses stay as fitted: refit here, they would lack the lens prior.
+        if (keepPerImageCameras(m)) {
+            for (const auto& kv : rec_.cameras) final_.held.insert(kv.first);
+            final_.no_sanitize = true;
+        }
         rebuildScores();
         final_.no_rig = true;
         try {
@@ -3923,6 +3928,7 @@ private:
                 }
             }
             Image& im = rec_.images[i];
+            im.camera_id = cid;  // undo splitCamerasPerImage: its cameras were just cleared
             im.registered = false;
             im.pose = {mat3Identity(), {0, 0, 0}};
             im.point3D_ids.assign(feats_[i].count(), kInvalidPoint3D);
@@ -5997,7 +6003,7 @@ private:
             bo.pp_min_images = opt_.pp_min_images;
             bo.lens_prior = final_.lens_prior;
             bo.lens_prior_cpu_reported = &lens_prior_cpu_reported_;
-            bo.held_cameras = &opt_.held_cameras;
+            bo.held_cameras = final_.held.empty() ? &opt_.held_cameras : &final_.held;
             // Precision follows tolerance: fp32 cannot reach the tight stopping threshold.
             // Mismatching them took finishing passes from 48 s to 260 s on 1194 images (D38).
             const bool loose = !tight && i == 0 && opt_.ba_growth_rtol > 0;
@@ -6711,6 +6717,36 @@ private:
         return made;
     }
 
+    // adopt() puts a model on this run's camera groups, merging per-image cameras.
+    // Restore them. False, changing nothing, unless every image had its own camera,
+    // the groups shared some, and no group already uses one of the model's ids.
+    bool keepPerImageCameras(const Reconstruction& m) {
+        std::set<uint32_t> own, groups;
+        size_t registered = 0;
+        for (const auto& kv : m.images) {
+            if (!kv.second.registered || !rec_.images.count(kv.first)) continue;
+            const uint32_t cid = kv.second.camera_id;
+            if (!m.cameras.count(cid) || rec_.cameras.count(cid)) return false;
+            own.insert(cid);
+            groups.insert(rec_.images.at(kv.first).camera_id);
+            registered++;
+        }
+        if (own.size() < registered || groups.size() >= registered) return false;
+        for (const auto& kv : m.images) {
+            if (!kv.second.registered || !rec_.images.count(kv.first)) continue;
+            Image& im = rec_.images.at(kv.first);
+            const Camera& group = rec_.cameras.at(im.camera_id);
+            Camera c = m.cameras.at(kv.second.camera_id);
+            c.id = kv.second.camera_id;
+            c.width = group.width;
+            c.height = group.height;
+            c.pixel_scale = group.pixel_scale;
+            rec_.cameras[c.id] = c;
+            im.camera_id = c.id;
+        }
+        return true;
+    }
+
     // A camera whose registered images all went away starts over from the
     // pristine default: its focal search / BA state was fit to registrations
     // that have been rejected, and a retry must not inherit that.
@@ -6741,6 +6777,7 @@ private:
         bool no_sanitize = false;  // per-image intrinsics: no group to clamp to (D73)
         bool no_rig = false;       // every image on its own pose (releaseRigs)
         const PerImageLensPrior* lens_prior = nullptr;
+        std::set<uint32_t> held;   // cameras BA keeps fixed; empty = opt_.held_cameras
         // weldSeams: min_rounds keeps globalRefine's own cap from exiting before round 2 has
         // run (a fuse-only round rarely converges by itself, leaving a large kink half-pulled).
         // no_retri keeps that round from reintroducing the retriangulation the weld dropped.

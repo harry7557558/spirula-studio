@@ -949,7 +949,8 @@ What the run does with it, in the order it happens:
 `--final-free-rig` (off) runs one last bundle adjustment with the rig set
 aside, for a mount that flexed or lenses that did not fire together. Without
 `--rig` or manifest `rigs:`, image poses are optimized without shared rig-frame
-constraints.
+constraints. After `--final-per-image-intrinsics` it holds each image's
+intrinsics as that pass fitted them: refit here, they would lack its lens prior.
 
 Extraction is where a video's lenses become a rig or not. `spirula sam extract
 --sync` (Spirula Studio: "Synchronize lenses") decodes a multi-track file in

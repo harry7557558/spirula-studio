@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -233,6 +234,35 @@ void testMapperRig(int device) {
     printf("  after releasing the rig: %u images, relative pose within %.3f deg of the truth\n",
            freed.numRegistered(), drift);
     report("rig: released poses stay put", drift, 0.5);
+
+    // Per-image cameras: a second model sharing these images splits again, and
+    // releasing the rig keeps every image's own lens as fitted.
+    auto ownCameras = [](const Reconstruction& r) {
+        std::set<uint32_t> ids;
+        for (const auto& kv : r.images)
+            if (kv.second.registered && r.cameras.count(kv.second.camera_id))
+                ids.insert(kv.second.camera_id);
+        return ids.size() == r.numRegistered() && r.cameras.size() == ids.size();
+    };
+    const Reconstruction split = mapper.perImageIntrinsics(rec);
+    const Reconstruction again = mapper.perImageIntrinsics(rec);
+    report("rig: per-image cameras", ownCameras(split) ? 0.0 : 1.0, 0.5);
+    report("rig: per-image cameras on an overlapping model", ownCameras(again) ? 0.0 : 1.0, 0.5);
+    const Reconstruction loose = mapper.releaseRigs(split);
+    double lens = ownCameras(loose) && loose.numRegistered() == split.numRegistered() ? 0 : 1;
+    for (const auto& kv : loose.images) {
+        if (!kv.second.registered) continue;
+        auto it = split.images.find(kv.first);
+        if (it == split.images.end() || !it->second.registered) {
+            lens = 1;
+            continue;
+        }
+        const Camera& a = loose.cameras.at(kv.second.camera_id);
+        const Camera& b = split.cameras.at(it->second.camera_id);
+        lens = std::max({lens, std::fabs(a.fx - b.fx), std::fabs(a.fy - b.fy),
+                         std::fabs(a.k1 - b.k1), std::fabs(a.cx - b.cx)});
+    }
+    report("rig: released rig keeps per-image lenses", lens, 1e-12);
 }
 
 // Two models that share no image -- one lens each -- align through the rig.
