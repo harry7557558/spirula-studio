@@ -6,6 +6,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -96,6 +97,14 @@ struct BAProblem {
     };
     std::vector<uint32_t> image_group;   // per image
     std::vector<Group> groups;
+
+    struct IntrinsicsPrior {
+        static constexpr uint32_t width = kMaxCamDof - 12;
+        uint32_t group = 0, first = 0, count = 0;
+        std::array<double, width> reference{};
+        std::array<double, width * (width + 1) / 2> precision{};  // packed lower, px²
+    };
+    std::vector<IntrinsicsPrior> intrinsics_priors;
 
     // parameters (host copy, double)
     std::vector<double> poses;   // 6 per frame

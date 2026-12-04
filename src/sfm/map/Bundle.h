@@ -18,12 +18,14 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "sfm/ba/Priors.h"
 #include "sfm/ba/Problem.h"
 #include "sfm/ba/Solver.h"
 #include "sfm/core/Model.h"
+#include "sfm/map/LensPrior.h"
 #include "sfm/map/Profile.h"
 #include "sfm/core/Log.h"
 
@@ -117,6 +119,8 @@ struct BundleOptions {
     // Pose priors on the reconstruction's image ids (sfm/ba/Priors.h);
     // factors naming an image the problem lacks are dropped.
     const PosePriors* priors = nullptr;
+    const PerImageLensPrior* lens_prior = nullptr;
+    bool* lens_prior_cpu_reported = nullptr;
 };
 
 // The problem built from a reconstruction, plus what writing the solution back
@@ -370,6 +374,7 @@ inline BundleLayout buildBundle(Reconstruction& rec, const BundleOptions& bopt) 
     for (auto& m : P.members) m.ext_col += P.pose_dim;
     for (auto& g : P.groups) g.intr_col += P.pose_dim + P.ext_dim;
     finalizeTables(P);
+    if (bopt.lens_prior) bopt.lens_prior->addTo(P, imgOf);
 
     // Priors onto BA indices. One rotation factor per frame pair: a rig's
     // lenses each carry the chain, and both name the same two pose blocks.
@@ -475,9 +480,15 @@ struct BundleRun {
 // device fails. With `rebuild` (makes `P` anew) the device solve frees P's
 // tables once uploaded, and a host solve takes a rebuilt copy.
 inline BundleRun solveBundle(BAProblem& P, SolverOptions sopt, VkContext* shared,
-                             const std::function<BAProblem()>& rebuild = {}) {
+                             const std::function<BAProblem()>& rebuild = {},
+                             bool* lens_prior_cpu_reported = nullptr) {
     BundleRun r;
     if (P.num_obs >= baHostObsThreshold().load()) sopt.real = RealCfg::CPU;
+    if (!P.intrinsics_priors.empty() && sopt.real != RealCfg::CPU) {
+        if (!lens_prior_cpu_reported || !std::exchange(*lens_prior_cpu_reported, true))
+            slog::out(slog::Tag::Map, spirula::i18n::msg::sfm::lens_prior_cpu, {"CPU"});
+        sopt.real = RealCfg::CPU;
+    }
     SolverCheckpoint ck;
     sopt.checkpoint = &ck;
     bool released = false;
@@ -541,7 +552,8 @@ inline double runGlobalBA(Reconstruction& rec, const BundleOptions& bopt) {
     double t_build = prof_lap();
 
     const BundleRun run = solveBundle(P, bundleSolverOptions(bopt), bopt.shared_ctx,
-                                      [&] { return buildBundle(rec, bopt).P; });
+                                      [&] { return buildBundle(rec, bopt).P; },
+                                      bopt.lens_prior_cpu_reported);
     const SolverStats& stats = run.stats;
     const double t_init = run.t_init, t_solve = run.t_solve;
     prof_lap();

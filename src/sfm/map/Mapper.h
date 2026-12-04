@@ -1767,19 +1767,22 @@ public:
         resetModel();
         adopt(m);
         rebuildScores();
-        if (!splitCamerasPerImage()) return m;
-        final_.extra = free_extra;
-        final_.no_sanitize = true;
         try {
+            const double weight = PerImageLensPrior::weightFromOverride(spirula::env("SFM_LENS_PRIOR"));
+            PerImageLensPrior lens_prior(weight, default_cams_);
+            if (!splitCamerasPerImage(lens_prior)) return m;
+            final_.extra = free_extra;
+            final_.no_sanitize = true;
+            if (!lens_prior.empty()) final_.lens_prior = &lens_prior;
+            if (MapProf::enabled()) lens_prior.profile("split");
             globalRefine(true);
+            if (MapProf::enabled()) lens_prior.profile("final");
         } catch (const Cancelled&) {
             final_ = FinalRelease{};
             throw;
         } catch (const std::exception& e) {
             final_ = FinalRelease{};
-            slog::err_raw(slog::Tag::Map,
-                          "[map] per-image intrinsics refinement failed: " + std::string(e.what()) +
-                          "; keeping shared intrinsics model");
+            slog::warn(slog::Tag::Map, spirula::i18n::msg::sfm::map_per_image_failed, {e.what()});
             return m;
         }
         final_ = FinalRelease{};
@@ -5992,6 +5995,8 @@ private:
             bo.refine_principal_point = opt_.refine_principal_point || final_.pp;
             bo.refine_extra_params = opt_.refine_extra_params || final_.extra;
             bo.pp_min_images = opt_.pp_min_images;
+            bo.lens_prior = final_.lens_prior;
+            bo.lens_prior_cpu_reported = &lens_prior_cpu_reported_;
             bo.held_cameras = &opt_.held_cameras;
             // Precision follows tolerance: fp32 cannot reach the tight stopping threshold.
             // Mismatching them took finishing passes from 48 s to 260 s on 1194 images (D38).
@@ -6681,7 +6686,7 @@ private:
 
     // Give every registered image its own camera, copied from the group it was
     // in. Returns how many were made; 0 when the images already have one each.
-    size_t splitCamerasPerImage() {
+    size_t splitCamerasPerImage(PerImageLensPrior& lens_prior) {
         std::set<uint32_t> used;
         size_t registered = 0;
         uint32_t next = 0;
@@ -6699,6 +6704,7 @@ private:
             c.id = ++next;
             rec_.cameras[c.id] = c;
             default_cams_[c.id] = c;
+            lens_prior.record(kv.second.camera_id, c);
             kv.second.camera_id = c.id;
             made++;
         }
@@ -6734,6 +6740,7 @@ private:
         bool extra = false;        // the distortion coefficients (D72)
         bool no_sanitize = false;  // per-image intrinsics: no group to clamp to (D73)
         bool no_rig = false;       // every image on its own pose (releaseRigs)
+        const PerImageLensPrior* lens_prior = nullptr;
         // weldSeams: min_rounds keeps globalRefine's own cap from exiting before round 2 has
         // run (a fuse-only round rarely converges by itself, leaving a large kink half-pulled).
         // no_retri keeps that round from reintroducing the retriangulation the weld dropped.
@@ -6741,6 +6748,7 @@ private:
         bool no_retri = false;
     };
     FinalRelease final_;
+    bool lens_prior_cpu_reported_ = false;
     std::map<uint32_t, Camera> default_cams_;  // pristine per-group defaults
     // Best intrinsics any admitted model has produced for each camera group,
     // with the number of images that constrained them (D45; recordCameras).

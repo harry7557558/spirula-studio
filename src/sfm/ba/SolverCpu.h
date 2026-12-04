@@ -60,6 +60,10 @@ public:
         buildImageTables();
         decidePaths();
         allocate();
+        if (useCG_ && !P_.intrinsics_priors.empty()) {
+            priorImage_.resize(P_.groups.size());
+            for (uint32_t i = 0; i < nImg_; ++i) priorImage_[P_.image_group[i]] = i;
+        }
         hasPriors_ = P_.priors && !P_.priors->empty();
         if (hasPriors_) {
             prior_.init(P_);
@@ -107,7 +111,8 @@ public:
         });
         for (double v : part_) total += v;
         lastPrior_ = hasPriors_ ? prior_.cost(P_, P_.poses.data(), P_.exts.data()) : 0.0;
-        return total + lastPrior_;
+        const double cost = total + lastPrior_;
+        return P_.intrinsics_priors.empty() ? cost : cost + intrinsicsPriorCost();
     }
 
     void solve() {
@@ -258,29 +263,47 @@ public:
                             prof_.scatter, prof_.priorMv, prof_.prec, prof_.coarse, vec,
                             prof_.dsolves, prof_.dprior, prof_.dfactor, prof_.dtri,
                             stats_.cg_fallbacks, prof_.fallback);
-            uint32_t extImg = 0, intrImg = 0;
+            uint32_t extImg = 0, intrImg = 0, dofMax = 0;
             uint64_t extObs = 0, intrObs = 0;
             for (uint32_t img = 0; img < nImg_; img++) {
+                dofMax = std::max(dofMax, (uint32_t)dof_[img]);
                 const uint32_t nobs = P_.cam_obs_ranges[img + 1] - P_.cam_obs_ranges[img];
                 if (eoff_[img] != kNoSlot && efree_[img] < 6) extImg++, extObs += nobs;
                 withModel(model_[img], [&](auto M) {
                     if (gz_[img] < decltype(M)::kNumIntr) intrImg++, intrObs += nobs;
                 });
             }
+            const auto estimateStart = Clock::now();
+            uint32_t coarseK = tcK_, coarseDim = tcN_;
+            uint64_t coarseEntries = tcEntries_;
+            // Price CG even when dense was selected; do not install a coarse plan.
+            if (!useCG_ && !haveFallback_ && nObs_)
+                planCoarse(P_, kTcMaxDim, coarseK, coarseDim, coarseEntries);
+            const double dsec = denseSeconds(), csec = cgSeconds();
+            const double denseMB = estimateMB(true, false, false, 0, 0);
+            const double cgMB = estimateMB(false, true, false, coarseDim, coarseEntries);
+            const double bothMB = estimateMB(true, true, false, coarseDim, coarseEntries);
+            const double budget = opt_.vram_budget_mb > 0 ? opt_.vram_budget_mb : defaultBudgetMB();
+            const double estimateSecs =
+                std::chrono::duration<double>(Clock::now() - estimateStart).count();
             sfm::slog::diag(sfm::slog::Tag::Map,
                             "[prof]   cpu ba schur-jac: threads %d n %u shared %u passes %u "
                             "jbackup %.3f jpass %.3f jtask_max %.3f jtask_sum %.3f jtasks %u "
                             "jprior %.3f asms %u szero %.3f spair %.3f stask_max %.3f "
                             "stask_sum %.3f stasks %u sfold %.3f pairs %llu cdiag %.3f cprior %.3f "
                             "cpfac %.3f cbuilds %u cbasis %.3f casm %.3f cfac %.3f centries %llu "
-                            "ext_img %u ext_obs %llu intr_img %u intr_obs %llu",
+                            "ext_img %u ext_obs %llu intr_img %u intr_obs %llu "
+                            "dsec %.17g csec %.17g dofmax %u dense_mb %.17g cg_mb %.17g "
+                            "both_mb %.17g budget_mb %.17g fallback_kept %d estimate_s %.6f",
                             nthreads_, n_, m_, prof_.passes, prof_.jbackup, prof_.jpass,
                             prof_.jtaskMax, prof_.jtaskSum, prof_.jtasks, prof_.jprior, prof_.asms,
                             prof_.szero, prof_.spair, prof_.staskMax, prof_.staskSum, prof_.stasks,
                             prof_.sfold, (unsigned long long)prof_.pairs, prof_.cdiag, prof_.cprior,
                             prof_.cpfac, prof_.cbuilds, prof_.cbasis, prof_.casm, prof_.cfac,
                             (unsigned long long)prof_.centries, extImg,
-                            (unsigned long long)extObs, intrImg, (unsigned long long)intrObs);
+                            (unsigned long long)extObs, intrImg, (unsigned long long)intrObs,
+                            dsec, csec, dofMax, denseMB, cgMB, bothMB, budget,
+                            haveFallback_, estimateSecs);
         }
     }
 
@@ -296,6 +319,7 @@ public:
         pointPrep(damping);
         schurAssemble(damping);
         if (hasPriors_) addPriorDense();
+        addIntrinsicsTerms(damping, false);
     }
     std::vector<double> packedS() const { return S_.data(); }
     std::vector<double> gradient() const { return g_; }
@@ -308,11 +332,13 @@ public:
         pointPrep(damping);
         cgCamDiag(damping);
         if (hasPriors_) addPriorCg();
+        addIntrinsicsTerms(damping, true);
         cgPrecFactor();
         cgIters_ = runPCG((uint32_t)opt_.cg_max_iters);
         std::vector<double> xcg = g_;
         schurAssemble(damping);
         if (hasPriors_) addPriorDense();
+        addIntrinsicsTerms(damping, false);
         S_.factorSolve(g_.data(), *pool_, nthreads_);
         double dmax = 0, xmax = 0;
         for (uint32_t i = 0; i < n_; i++) {
@@ -417,9 +443,14 @@ private:
     }
 
     double estimateMB(bool withDense, bool withCG) const {
+        return estimateMB(withDense, withCG, jac32_, tcN_, tcEntries_);
+    }
+
+    double estimateMB(bool withDense, bool withCG, bool jac32, uint32_t coarseDim,
+                      uint64_t coarseEntries) const {
         const double no = (double)nObs_, np = (double)nPts_, ni = (double)nImg_, n = (double)n_;
         double b = 0;
-        b += ((double)P_.jc_total + 6 * no) * (jac32_ ? 4 : 8) + 2 * no * 8;  // Jc, Jp, res
+        b += ((double)P_.jc_total + 6 * no) * (jac32 ? 4 : 8) + 2 * no * 8;  // Jc, Jp, res
         b += (9 + 9 + 3 + 3) * np * 8;                        // App, W, Bp, Bp0
         b += (P_.pose_dim + P_.exts.size() + P_.total_intr + 3 * np) * 8;  // parameter backups
         b += 4 * no + 4 * (ni + 1) + 12 * (no / 1024 + ni);   // obs-by-image CSR + chunks
@@ -428,9 +459,9 @@ private:
             b += (double)DenseSpd::elems(n_) * 8 + 2.0 * n * DenseSpd::kBlock * 8;
             b += (double)nthreads_ * m_ * n * 8;
         }
-        if (withCG && tcN_)
-            b += ((double)DenseSpd::elems(tcN_) + 2.0 * tcN_ * DenseSpd::kBlock +
-                  42.0 * P_.num_frames + tcN_) * 8 + 8.0 * tcEntries_;
+        if (withCG && coarseDim)
+            b += ((double)DenseSpd::elems(coarseDim) + 2.0 * coarseDim * DenseSpd::kBlock +
+                  42.0 * P_.num_frames + coarseDim) * 8 + 8.0 * coarseEntries;
         if (withCG) {
             const double nblk = exclusive_ ? ni : (double)P_.num_frames + nSharedBlk_;
             b += (4 * n + 3 * np) * 8 + (double)kCamBlk * (ni + nblk) * 8 +
@@ -732,6 +763,7 @@ private:
             cgCamDiag(damping);
             prof_.cdiag += lapSince(tc);
             if (hasPriors_) addPriorCg();
+            addIntrinsicsTerms(damping, true);
             prof_.cprior += lapSince(tc);
             cgPrecFactor();
             prof_.cpfac += lapSince(tc);
@@ -743,6 +775,7 @@ private:
             prof_.schur += lap();
             auto t = Clock::now();
             if (hasPriors_) addPriorDense();
+            addIntrinsicsTerms(damping, false);
             prof_.dprior += lapSince(t);
             S_.factor(*pool_, nthreads_);
             prof_.dfactor += lapSince(t);
@@ -780,6 +813,10 @@ private:
         }
         if (hasPriors_)
             for (uint32_t i = 0; i < poseDim_; i++) gfull_[i] += prior_.gradient()[i];
+        for (const auto& p : P_.intrinsics_priors) {
+            const auto& group = P_.groups[p.group];
+            addIntrinsicsGradient(p, group, gfull_.data());
+        }
         gptMax_ = 0;
         for (double v : Bp_) gptMax_ = std::max(gptMax_, std::isfinite(v) ? std::fabs(v) : INFINITY);
         const double gn = sfm::gradientNormParts(P_, P_.poses.data(), P_.exts.data(), gfull_.data(),
@@ -1158,6 +1195,63 @@ private:
     // priors (sfm/ba/Priors.h): the assembled frame blocks into whichever
     // system this iteration builds
     // ================
+
+    double intrinsicsPriorCost() const {
+        double cost = 0;
+        for (const auto& p : P_.intrinsics_priors) {
+            const double* x = &P_.intr[P_.groups[p.group].intr_offset + p.first];
+            for (uint32_t a = 0; a < p.count; ++a) {
+                const double da = x[a] - p.reference[a];
+                cost += 0.5 * p.precision[pidx(a, a)] * da * da;
+                for (uint32_t b = 0; b < a; ++b)
+                    cost += p.precision[pidx(a, b)] * da * (x[b] - p.reference[b]);
+            }
+        }
+        return cost;
+    }
+
+    void addIntrinsicsGradient(const BAProblem::IntrinsicsPrior& p, const BAProblem::Group& group,
+                               double* gradient) const {
+        const double* x = &P_.intr[group.intr_offset + p.first];
+        double* g = gradient + group.intr_col + p.first;
+        for (uint32_t a = 0; a < p.count; ++a) {
+            const double da = x[a] - p.reference[a];
+            g[a] += p.precision[pidx(a, a)] * da;
+            for (uint32_t b = 0; b < a; ++b) {
+                const double h = p.precision[pidx(a, b)];
+                g[a] += h * (x[b] - p.reference[b]);
+                g[b] += h * da;
+            }
+        }
+    }
+
+    void addIntrinsicsTerms(double damping, bool cg) {
+        for (const auto& p : P_.intrinsics_priors) {
+            const auto& group = P_.groups[p.group];
+            const uint32_t col = group.intr_col + p.first;
+            addIntrinsicsGradient(p, group, g_.data());
+            if (cg) {
+                // B participates in the implicit product; add the factor only once per group.
+                const uint32_t img = priorImage_[p.group];
+                const uint32_t off = 6 + efree_[img] + p.first;
+                const uint32_t block = exclusive_ ? img : P_.num_frames +
+                    (uint32_t)P_.members.size() + p.group;
+                double* B = &cgB_[(size_t)kCamBlk * img];
+                double* M = &cgM_[(size_t)kCamBlk * block];
+                const uint32_t moff = exclusive_ ? off : p.first;
+                for (uint32_t a = 0; a < p.count; ++a)
+                    for (uint32_t b = 0; b <= a; ++b) {
+                        const double h = p.precision[pidx(a, b)] * (a == b ? 1 + damping : 1);
+                        B[pidx(off + a, off + b)] += h;
+                        M[pidx(moff + a, moff + b)] += h;
+                    }
+            } else {
+                for (uint32_t a = 0; a < p.count; ++a)
+                    for (uint32_t b = 0; b <= a; ++b)
+                        S_.row(col + a)[col + b] += p.precision[pidx(a, b)] * (a == b ? 1 + damping : 1);
+            }
+        }
+    }
 
     void addPriorDense() {
         const std::vector<uint32_t>& cols = prior_.cols();
@@ -1802,6 +1896,7 @@ private:
     uint32_t n_ = 0, poseDim_ = 0, tail_ = 0, nImg_ = 0, nPts_ = 0, nObs_ = 0;
     std::vector<uint8_t> dof_, gz_, model_, efree_, emask_;
     std::vector<uint32_t> icol_, ioff_, frame_, eoff_;  // eoff_: into exts, or kNoSlot
+    std::vector<uint32_t> priorImage_;  // representative image of each CG prior group
     std::vector<std::array<uint32_t, kMaxCamDof>> cols_;
     bool exclusive_ = true;
 
