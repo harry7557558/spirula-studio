@@ -344,7 +344,10 @@ struct LabelHit {
     ImVec2 field;
     bool hovered = false;
 } g_label;
+bool g_next_inline = false;
 }  // namespace
+
+void next_label_inline() { g_next_inline = true; }
 
 bool last_item_label_hovered(bool allow_disabled) {
     const ImGuiContext& g = *GImGui;
@@ -374,17 +377,29 @@ bool form_label(const char* text, const ImVec4* colour) {
         return std::max(1.0f, want > 0.0f ? std::min(room, px(kFormFieldMaxW)) : room + want);
     };
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    const float avail = ImGui::GetContentRegionAvail().x;
+    float avail = ImGui::GetContentRegionAvail().x;
     ImDrawList* dl = w->DrawList;
     ImVec2 lo = p, hi(p.x + ts.x, p.y + ImGui::GetFrameHeight());
+    // A window sized to its contents (a popup) is only as wide as last frame's,
+    // so fitting the field to that would starve it: take its width and grow.
+    const bool grows = want > 0.0f && !ImGui::GetCurrentTable() &&
+                       ((w->Flags & ImGuiWindowFlags_AlwaysAutoResize) ||
+                        (w->ChildFlags & ImGuiChildFlags_AutoResizeX));
+    constexpr float kShare = 0.42f, kColumnMin = 96.0f, kColumnMax = 210.0f;
 
-    if (w->DC.IsSameLine || ImGui::GetCurrentTable()) {
+    if (std::exchange(g_next_inline, false) || w->DC.IsSameLine || ImGui::GetCurrentTable()) {
         dl->AddText(ImVec2(p.x, p.y + st.FramePadding.y), col, text, end);
         const float x = ts.x > 0.0f ? ts.x + st.ItemInnerSpacing.x : 0.0f;
         ImGui::SetCursorScreenPos(ImVec2(p.x + x, p.y));
-        ImGui::SetNextItemWidth(fit(avail - x));
+        ImGui::SetNextItemWidth(fit(grows ? std::max(avail - x, want) : avail - x));
     } else {
-        const float column = std::clamp(avail * 0.42f, px(96.0f), px(210.0f));
+        if (grows) {
+            // The narrowest row whose column below leaves the field its width.
+            const float f = std::min(want, px(kFormFieldMaxW));
+            avail = std::max(avail, std::max(f + px(kColumnMin),
+                                             std::min(f / (1.0f - kShare), f + px(kColumnMax))));
+        }
+        const float column = std::clamp(avail * kShare, px(kColumnMin), px(kColumnMax));
         if (ts.x <= column - st.ItemInnerSpacing.x) {
             dl->AddText(ImVec2(p.x, p.y + st.FramePadding.y), col, text, end);
             ImGui::SetCursorScreenPos(ImVec2(p.x + column, p.y));

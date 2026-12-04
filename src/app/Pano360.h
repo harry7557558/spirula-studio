@@ -128,7 +128,7 @@ void pano360_canvas(const Pano360Layout& l, const uint8_t* track0,
 inline bool pano360_needs_track1(const Pano360Layout& l) { return !l.sphere(); }
 
 // A 360 camera's one-image formats hold both fisheye circles side by side at 2:1
-// (an Insta360 .insp, .lrv, .prx) or stacked at 1:2 (a QooCam .mp4), or one lens
+// (an Insta360 .insp, .lrv, .prx, a DJI .lrf) or stacked at 1:2 (a QooCam .mp4), or one lens
 // at 1:1. Any other shape takes the nearer of 2:1 and 1:1, with `exact` false.
 int packed_lens_count(int width, int height, bool& exact);
 
@@ -150,6 +150,15 @@ bool kandao_recording(const std::string& path);
 // always at 1:2, since stitching makes 2:1, else when kfix lists two lenses or
 // says STITCHED=0; never where it says STITCHED=1 (Kandao Studio's) or STEREO=1.
 bool kandao_unstitched(const std::string& path, int width, int height);
+
+// An Insta360 .insp photo or .lrv / .prx proxy, or a DJI .lrf / Xtra .xrf proxy,
+// by its name: one or two fisheye circles packed into each frame.
+bool packed_lens_path(const std::string& path);
+
+// The lenses packed into each `width` x `height` frame of a one-track file:
+// a file known by that name by its shape, a Kandao recording where it left
+// them apart; 0 for any other. What extraction cuts apart, tracking follows.
+int file_packed_lenses(const std::string& path, int width, int height);
 
 // Decodes what the canvas needs and cuts it to size, leaving the result on
 // `pano360_canvas_pad`. `pre` ("fps=6") runs on the canvas, so ffmpeg never

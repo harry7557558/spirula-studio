@@ -25,6 +25,7 @@ namespace sfm {
 struct ChainNode {
     Mat3 Q = mat3Identity();   // world <- body
     Vec3 p{0, 0, 0};           // centre
+    double scale = 1.0;        // out: what the relaxation scaled its neighbourhood by
 };
 
 // Q_b ~ Q_a Q_ab and p_b ~ p_a + Q_a step.
@@ -46,6 +47,10 @@ struct ChainOptions {
     // beside it. `joint[k]` marks step k -> k + 1; it may be off this much.
     const std::vector<uint8_t>* joint = nullptr;
     double joint_rot = 0.05, joint_pos = 1.5;
+    // > 0: the path's unit wanders, as a camera-only track's does. A step's
+    // scale may differ from the last one's by this share, and at a joint by
+    // `joint_scale`; a tie is in the unit of the node it is stated from.
+    double step_scale = 0, joint_scale = 1.0;
 };
 
 struct ChainStats {
@@ -223,7 +228,7 @@ inline ChainStats relaxChain(std::vector<ChainNode>& nodes, const std::vector<Ch
     const size_t n = nodes.size();
     if (n < 2 || ties.empty()) return st;
     auto tieError = [&](const ChainTie& t) {
-        return (nodes[t.b].p - nodes[t.a].p - mul(nodes[t.a].Q, t.step)).norm();
+        return (nodes[t.b].p - nodes[t.a].p - mul(nodes[t.a].Q, t.step) * nodes[t.a].scale).norm();
     };
     {
         std::vector<double> e;
@@ -232,6 +237,9 @@ inline ChainStats relaxChain(std::vector<ChainNode>& nodes, const std::vector<Ch
     }
     const std::vector<ChainNode> start = nodes;
     std::vector<double> robust(ties.size(), 1.0);
+    // Each node's scale: what its step, and a tie stated from it, are
+    // multiplied by. An error counts as a share of its own stretch.
+    std::vector<double> scaled(n, 1.0);
     for (int round = 0; round <= opt.reweights; round++) {
         nodes = start;
         // ---- rotations: a world-frame correction per node ------------------
@@ -274,18 +282,73 @@ inline ChainStats relaxChain(std::vector<ChainNode>& nodes, const std::vector<Ch
                 s.push_back(mul(nodes[ties[t].a].Q, ties[t].step));
                 wt.push_back(robust[t] / (ties[t].sigma_pos * ties[t].sigma_pos));
             }
-            const std::vector<Vec3> p = solveChain(x0, w, d, ties, wt, s);
-            for (size_t k = 0; k < n; k++) nodes[k].p = p[k];
+            std::vector<Vec3> p = solveChain(x0, w, d, ties, wt, s);
+            // The unit wanders too: centres under the scales, then each node's
+            // scale under the centres, in turn. Solved for together in the
+            // path's own unit, ties that disagree shrink the path to a point.
+            std::fill(scaled.begin(), scaled.end(), 1.0);
+            for (int turn = 0; opt.step_scale > 0 && turn < 16; turn++) {
+                // Inverse scales u: sum A u^2 - 2 B u a node, and a walk between.
+                std::vector<double> A(n, 0.0), B(n, 0.0), lo(n, 0.0), u(n);
+                for (size_t k = 0; k + 1 < n; k++) {
+                    const Vec3 e = p[k + 1] - p[k];
+                    A[k] += w[k] * e.dot(e);
+                    B[k] += w[k] * e.dot(d[k]);
+                }
+                for (size_t t = 0; t < ties.size(); t++) {
+                    const Vec3 e = p[ties[t].b] - p[ties[t].a];
+                    A[ties[t].a] += wt[t] * e.dot(e);
+                    B[ties[t].a] += wt[t] * e.dot(s[t]);
+                }
+                double big = 0;
+                for (double a : A) big = std::max(big, a);
+                A[0] += 1e6 * (big + 1e-300);
+                B[0] += 1e6 * (big + 1e-300);
+                for (size_t k = 0; k + 1 < n; k++) {
+                    // A walk of the scale, weighed as a step of that length would be.
+                    const double sg = opt.joint && (*opt.joint)[k] ? opt.joint_scale : opt.step_scale;
+                    const double v = d[k].dot(d[k]) * w[k] * opt.step_pos_frac * opt.step_pos_frac / (sg * sg) +
+                                     1e-9 * big;
+                    A[k] += v;
+                    A[k + 1] += v;
+                    lo[k + 1] = -v;
+                }
+                // Thomas, on the symmetric tridiagonal (A, lo).
+                std::vector<double> cp(n, 0.0);
+                for (size_t k = 0; k < n; k++) {
+                    const double m = k ? A[k] - lo[k] * cp[k - 1] : A[k];
+                    cp[k] = k + 1 < n ? lo[k + 1] / m : 0.0;
+                    u[k] = (B[k] - (k ? lo[k] * u[k - 1] : 0.0)) / m;
+                }
+                for (size_t k = n - 1; k-- > 0;) u[k] -= cp[k] * u[k + 1];
+                for (size_t k = 0; k < n; k++) scaled[k] = 1.0 / std::min(20.0, std::max(0.05, u[k]));
+                std::vector<double> ws(n - 1), wts(ties.size());
+                std::vector<Vec3> ds(n - 1), ss(ties.size());
+                for (size_t k = 0; k + 1 < n; k++) {
+                    ws[k] = w[k] / (scaled[k] * scaled[k]);
+                    ds[k] = d[k] * scaled[k];
+                }
+                for (size_t t = 0; t < ties.size(); t++) {
+                    const double m = scaled[ties[t].a];
+                    wts[t] = wt[t] / (m * m);
+                    ss[t] = s[t] * m;
+                }
+                p = solveChain(x0, ws, ds, ties, wts, ss);
+            }
+            for (size_t k = 0; k < n; k++) {
+                nodes[k].p = p[k];
+                nodes[k].scale = scaled[k];
+            }
         }
         for (size_t t = 0; t < ties.size(); t++) {
-            const double r = tieError(ties[t]) / ties[t].sigma_pos;
+            const double r = tieError(ties[t]) / (ties[t].sigma_pos * scaled[ties[t].a]);
             robust[t] = r <= opt.huber ? 1.0 : opt.huber / r;
         }
     }
     std::vector<double> e;
     for (const ChainTie& t : ties) {
         e.push_back(tieError(t));
-        st.held += e.back() <= 3.0 * t.sigma_pos ? 1 : 0;
+        st.held += e.back() <= 3.0 * t.sigma_pos * scaled[t.a] ? 1 : 0;
     }
     st.after = medianOf(e);
     return st;

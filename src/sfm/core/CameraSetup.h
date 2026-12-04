@@ -66,6 +66,8 @@ struct CameraOverride {
     bool has_extra = false;
     std::vector<double> extra;
     std::vector<double> params;
+    // What was given is the lens, measured: no solve moves it.
+    bool exact = false;
 };
 
 // Which of the three per-group settings a `PREFIX=VALUE` argument carries.
@@ -152,6 +154,9 @@ struct CameraSetupOptions {
     // that took the picture, and the alternative is a guess that is 85% long on
     // a 24 mm full-frame frame (D46).
     bool exif_focal = true;
+    // The dataset-wide focal, distortion or parameters are exact (see
+    // CameraOverride::exact).
+    bool exact = false;
     // Split groups by what EXIF says the camera was, on top of --camera-mode:
     // by body (make, model, frame size) and by *focal cluster* (see
     // exifFocalClusters). On by default (D48) -- with the focal clustered
@@ -186,6 +191,9 @@ struct CameraSetup {
     //                  group departs from a value measured over the first (D45).
     std::set<uint32_t> focal_given;
     std::set<uint32_t> focal_known;             // subset of focal_given
+    // Cameras a person gave as exact: bundle adjustment holds their
+    // intrinsics. Subset of focal_known.
+    std::set<uint32_t> held;
     //   focal_measured -- the two-view stage measured it, on this group's own
     //                  pairs (D53's epipolar vote, or the fisheye peripheral
     //                  inlier search). Folded into focal_known, because a
@@ -480,6 +488,10 @@ inline CameraSetup buildCameras(const std::vector<ImageEntry>& images,
             std::nth_element(ps.begin(), ps.begin() + ps.size() / 2, ps.end());
             out.cameras[id].pixel_scale = std::max(1.0, ps[ps.size() / 2]);
         }
+        if (given && ((ovr && ovr->exact) || opt.exact)) {
+            known = true;
+            out.held.insert(id);
+        }
         if (given) out.focal_given.insert(id);
         if (known) out.focal_known.insert(id);
     }
@@ -500,7 +512,7 @@ inline void storeCameraSetup(MatchesDatabase& db, const CameraSetup& cs) {
     db.focal_measured.clear();
     for (const auto& kv : cs.cameras) {
         db.cameras.push_back(kv.second);
-        db.focal_prior.push_back(cs.focal_known.count(kv.first) ? 1 : 0);
+        db.focal_prior.push_back(cs.held.count(kv.first) ? 2 : cs.focal_known.count(kv.first) ? 1 : 0);
         db.focal_measured.push_back(cs.focal_measured.count(kv.first) ? 1 : 0);
     }
     db.camera_ids = cs.ids;
@@ -515,6 +527,7 @@ inline bool loadCameraSetup(const MatchesDatabase& db, CameraSetup& cs) {
         const Camera& cam = db.cameras[i];
         cs.cameras[cam.id] = cam;
         const bool prior = i < db.focal_prior.size() && db.focal_prior[i];
+        if (prior && db.focal_prior[i] == 2) cs.held.insert(cam.id);
         // A focal the two-view stage measured is deliberately NOT `given`: the
         // mapper still probes and refines it, and a reader that promoted it
         // would reconstruct differently from the run that wrote the file.

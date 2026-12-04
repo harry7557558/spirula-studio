@@ -251,6 +251,8 @@ LocalBundleResult solveLocalBundle(std::vector<BundleFrame>& frames, std::vector
                 bool inv_ok = false;
                 const Mat3 Hi = inverse3({H[0], H[1], H[2], H[3], H[4], H[5], H[6], H[7], H[8]},
                                          &inv_ok);
+                // A held point gives its poses their equations and takes no step.
+                if (opt.held && (*opt.held)[(size_t)p]) inv_ok = false;
                 for (int k = 0; k < 9; k++) Hpp[(size_t)p * 9 + k] = inv_ok ? Hi[(size_t)k] : 0.0;
                 for (int k = 0; k < 3; k++) bp[(size_t)p * 3 + k] = b3[k];
                 if (!inv_ok) continue;

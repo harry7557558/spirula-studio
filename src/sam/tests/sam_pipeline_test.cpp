@@ -1,30 +1,15 @@
-// End-to-end pipeline test against a SYNTHETIC checkpoint.
-//
-// It writes a real, format-correct SAM 3 model file -- every tensor the modules
-// look up, at a shrunken but structurally identical configuration -- then runs
-// the whole library over it: concept segmentation, visual segmentation, and
-// three frames of video tracking.
-//
-// What this proves, without needing the 1.7 GB release weights:
-//   * every W.get() in every module resolves, so no weight name has drifted;
-//   * every shape lines up end to end, including the ones derived from the
-//     hyperparameters (mask resolution, FFN widths, head dims, RoPE table
-//     lengths);
-//   * the arena's scoping is sound -- a tensor that outlives its rewind shows
-//     up here as garbage or a crash;
-//   * the tracker's memory bank, eviction and association logic run.
-//
-// What it cannot prove: numerical fidelity to the reference. The weights are
-// noise, so the outputs are meaningless; only their finiteness is checked.
-// nn/tests/nn_ops_test.cpp is where the arithmetic is verified.
+// Synthetic SAM checkpoints exercise weight integrity, concept and visual
+// segmentation, and video tracking. Operator parity lives in nn/tests/nn_ops_test.cpp.
 
 #include "nn/core/Half.h"
 #include "nn/core/Log.h"
 #include "nn/Device.h"
+#include "nn/vk/Stream.h"
 #include "sam/Masking.h"
 #include "sam/Sam.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -119,7 +104,7 @@ public:
         const uint32_t magic = 0x73616D33u;
         wr32((int32_t)magic);
         wr32(3);                     // version
-        wr32(0);                     // ftype: f32
+        wr32(1);                     // ftype: f16
         wr32(n_tensors);
         // Hyperparameters, in the exact order the loader reads them.
         wr32(cfg.img_size); wr32(cfg.patch); wr32(cfg.embed); wr32(cfg.depth);
@@ -176,7 +161,7 @@ public:
     void tensor(const std::string& name, std::vector<int32_t> shape) {
         wr32((int32_t)shape.size());
         wr32((int32_t)name.size());
-        wr32(0);  // f32
+        wr32(cfg.sam2 ? 0 : 1);
         for (size_t i = shape.size(); i-- > 0;) wr32(shape[i]);
         out.write(name.data(), (std::streamsize)name.size());
         // 32-byte alignment before the payload.
@@ -187,9 +172,15 @@ public:
 
         int64_t n = 1;
         for (int32_t d : shape) n *= d;
-        buf.resize((size_t)n);
-        for (float& v : buf) v = dist(rng);
-        out.write((const char*)buf.data(), (std::streamsize)(n * 4));
+        if (cfg.sam2) {
+            buf.resize((size_t)n);
+            for (float& v : buf) v = dist(rng);
+            out.write((const char*)buf.data(), (std::streamsize)(n * sizeof(float)));
+        } else {
+            half_buf.resize((size_t)n);
+            for (uint16_t& v : half_buf) v = nn::float_to_half(dist(rng));
+            out.write((const char*)half_buf.data(), (std::streamsize)(n * sizeof(uint16_t)));
+        }
         ++count;
     }
 
@@ -223,6 +214,7 @@ private:
     Config cfg;
     std::ofstream out;
     std::vector<float> buf;
+    std::vector<uint16_t> half_buf;
     std::mt19937 rng{1234};
     std::normal_distribution<float> dist{0.0f, 0.02f};
 };
@@ -714,6 +706,32 @@ bool finite_result(const sam::Result& r) {
     return true;
 }
 
+bool load_with_weight_chunks(sam::Session& session, const sam::ModelParams& params) {
+    namespace vk = nn::vk;
+    auto& pool = vk::VramPool::get();
+    auto& stream = vk::Stream::get();
+    std::array<vk::DevicePtr, 8> chunks;
+    constexpr uint32_t sentinel = 0x35553a00u;
+
+    // The checkpoint fills chunk 0. Seed chunks 1..8 with room for repacks
+    // 1..8 (up to 6.2 MiB for the HWC box projection at sub 8).
+    for (uint32_t i = 0; i < chunks.size(); ++i) {
+        const uint64_t capacity = (i == chunks.size() - 1 ? 8ull : 2ull) << 20;
+        chunks[i] = pool.acquire(vk::PoolSlot::Weights, i + 1, capacity);
+        stream.fill(chunks[i], sentinel, sizeof(sentinel));
+    }
+    if (!session.loadModel(params)) return false;
+
+    for (uint32_t i = 0; i < chunks.size(); ++i) {
+        const bool same_ptr = pool.lookup(vk::PoolSlot::Weights, i + 1) == chunks[i];
+        uint32_t actual = 0;
+        if (same_ptr) stream.download(&actual, chunks[i], sizeof(actual));
+        const std::string label = "repacking preserves weight chunk " + std::to_string(i + 1);
+        check(same_ptr && actual == sentinel, label.c_str());
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -727,7 +745,7 @@ int main() {
     sam::Session session;
     sam::ModelParams mp;
     mp.model_path = path;
-    if (!session.loadModel(mp)) {
+    if (!load_with_weight_chunks(session, mp)) {
         std::printf("  FAIL load: %s\n", session.lastError().c_str());
         return 1;
     }
@@ -858,6 +876,14 @@ int main() {
         check(tracker.refineInstance(id, {{70.0f, 55.0f}}, {}), "refineInstance");
     }
 
+    std::printf("\nVRAM\n%s", session.vramReport().c_str());
+    session.unload();
+    const auto allocations = nn::vk::VramPool::get().breakdown();
+    check(std::none_of(allocations.begin(), allocations.end(), [](const auto& entry) {
+              return entry.category == nn::vk::VramCategory::Weights;
+          }),
+          "unload releases checkpoint and repacked weights");
+
     // Random weights make whether "sky" matches anything noise, so what is
     // checked is the shape of the answer, not its content.
     std::printf("\nFeature-only phrases (sam::Masker)\n");
@@ -889,8 +915,6 @@ int main() {
                   "and without one asked for");
         }
     }
-
-    std::printf("\nVRAM\n%s", session.vramReport().c_str());
 
     // ---- the same drill against a SAM 2 checkpoint --------------------------
     // Different backbone, same tracker head. The interesting parts are that

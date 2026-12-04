@@ -20,6 +20,12 @@
 
 namespace sfm::slam {
 
+// The rotation taking most of `a` onto `b`, unit vectors both: two-pair
+// samples, then a least-squares refit on what agreed within `thr` radians.
+// Returns the count that agreed and marks them in `mask`.
+int fitRotation(const std::vector<Vec3>& a, const std::vector<Vec3>& b, double thr, unsigned seed,
+                Mat3& R, std::vector<char>& mask);
+
 struct LensResult {
     bool found = false;
     Camera camera;

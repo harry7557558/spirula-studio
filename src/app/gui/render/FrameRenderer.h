@@ -126,6 +126,8 @@ struct FrameSpec {
     // Two tints over everything: a dip, then a fade; rgb + amount.
     float tint[2][4] = {};
     float background[3] = {0, 0, 0};
+    int backdrop = 0;                   // Backdrop (RenderProject.h)
+    std::string image;                  // Sky: a panorama in place of the skies
     bool transparent = false;
 };
 
@@ -168,6 +170,11 @@ public:
                          const struct FxView* view = nullptr);
 
     std::string take_error();
+    // Why `path` could not be the panorama, once a frame has tried it; the
+    // frame shows what is behind it instead.
+    std::string image_error(const std::string& path) const;
+    // Read the panorama again: the same path may hold a new file.
+    void reload_image();
     void destroy_gl();
 
 private:
@@ -193,6 +200,8 @@ private:
     void blend(unsigned a, bool flip_a, unsigned b, bool flip_b, float w, unsigned dst);
     unsigned target(int index);
     unsigned sky_of(int source);
+    // The panorama as `layer` draws it, through its model's tone curve.
+    unsigned image_of(int layer, int transfer);
     void ensure_sky_rays();
     void composite();
 
@@ -206,8 +215,14 @@ private:
     std::string _error;
 
     unsigned _prog = 0, _vao = 0, _fbo = 0, _out_tex = 0;
+    // Per layer: the panorama texture and the path and tone curve it holds.
+    struct Panorama {
+        std::string key;
+        unsigned tex = 0;
+    } _pano[2];
+    std::string _image_for, _image_error;
     int _out_w = 0, _out_h = 0;
-    int _u[34] = {};
+    int _u[35] = {};
     // Camera-space rays over the frame, for the skies; remade when the lens is.
     unsigned _ray_tex = 0;
     int _ray_n[2] = {0, 0};

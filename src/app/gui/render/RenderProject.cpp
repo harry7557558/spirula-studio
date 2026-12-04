@@ -32,6 +32,7 @@ const char* const kPointStyleNames[kNumPointStyles] = {
     "square", "circle", "gaussian", "sphere"};
 const char* const kOutputNames[3] = {"photo", "video", "frames"};
 const char* const kFadeNames[3] = {"none", "black", "white"};
+const char* const kBackdropNames[kNumBackdrops] = {"sky", "colour"};
 const char* const kImageFormatNames[kNumImageFormats] = {"png", "png_alpha", "jpeg"};
 const char* const kCodecNames[kNumCodecs] = {"h264", "h265", "av1", "gif", "av1_webm"};
 const char* const kCurveNames[kNumCurves] = {"spline", "catmull_rom", "linear"};
@@ -559,6 +560,8 @@ std::string project_to_json(const RenderProject& p) {
     w.field("version", kVersion);
     write_vec(w, "up", p.up, 3);
     write_vecf(w, "background", p.background, 3);
+    w.field("backdrop", kBackdropNames[std::clamp(p.backdrop, 0, kNumBackdrops - 1)]);
+    if (!p.background_image.empty()) w.field("background_image", p.background_image);
     if (p.end > 0.0) w.key("end").raw(json_number_exact(p.end));
     if (!p.placement.is_identity(1e-12)) {
         double a[12];
@@ -671,6 +674,14 @@ RenderProject project_from_json(const std::string& text) {
     RenderProject p;
     read_vec(root, "up", p.up, 3);
     read_vecf(root, "background", p.background, 3);
+    // Before `backdrop`, black meant the sky and any other colour that colour.
+    const std::string backdrop = get_str(root, "backdrop");
+    const bool black = p.background[0] == 0.0f && p.background[1] == 0.0f &&
+                       p.background[2] == 0.0f;
+    p.backdrop = !backdrop.empty() ? name_index(kBackdropNames, backdrop, (int)Backdrop::Sky)
+                 : black           ? (int)Backdrop::Sky
+                                   : (int)Backdrop::Colour;
+    p.background_image = get_str(root, "background_image");
     p.end = std::max(0.0, get_num(root, "end", 0.0));
     {
         double a[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};

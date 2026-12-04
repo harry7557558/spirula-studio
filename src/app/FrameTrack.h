@@ -8,6 +8,7 @@
 
 #include "app/FrameDecode.h"
 #include "app/FrameLook.h"
+#include "app/FrameMask.h"
 #include "app/TrackLive.h"
 #include "sfm/slam/Tracker.h"
 
@@ -33,7 +34,8 @@ struct TrackScan {
     int lenses = 0;
     TrackShape shape = TrackShape::Tracks;
     bool calibrated = false;   // the lens model came with the file
-    bool turned = false;       // the dataset's frames are turned: the poses seed nothing
+    bool stated = false;       // ... or a person gave it, `exact` if as measured
+    bool exact = false;
     bool imu = false;          // the file's gyro was read
     double fov = 0;            // radians across the frame's long side; 0 for a full sphere
     double seconds = 0;        // the whole pass, decode included
@@ -44,12 +46,13 @@ using GreyDecode = std::function<bool(const std::vector<int>& tracks, const Grey
                                       const GreySink& on_frame, int64_t& last,
                                       std::string& error)>;
 
-// `track_sizes` is every video track's pixel size, `track` the one asked for
-// (-1 = all of them), `look` what the dataset makes of the frames. `live` is
-// filled as the pass goes. False with `error` set; "cancelled" passes through.
+// `track_sizes` is every video track's size, `track` the one asked for (-1 =
+// all), `look` what the dataset makes of the frames, `drawn` what is never
+// scene; `live` fills as it goes. False with `error` set, or "cancelled".
 bool track_camera(const std::string& video, const std::vector<std::pair<int, int>>& track_sizes,
-                  int track, const FrameLook& look, const GreyDecode& decode, TrackScan& out,
-                  std::string& error, TrackLive* live = nullptr);
+                  int track, const FrameLook& look, const StatedLens& stated,
+                  const GreyDecode& decode, TrackScan& out, std::string& error,
+                  TrackLive* live = nullptr, const FrameStencil* drawn = nullptr);
 
 // The grey frame the tracker reads of a `w` x `h` track.
 void track_frame_size(int src_w, int src_h, int& w, int& h);

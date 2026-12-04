@@ -47,12 +47,16 @@
 #include "sfm/core/Model.h"
 #include "sfm/core/PriorSource.h"
 #include "sfm/map/Mapper.h"
+#include "sfm/map/PathSeed.h"
 #include "sfm/vk/VkContext.h"
 #include "sfm/core/Log.h"
 
 namespace sfm {
 
 struct AtomOptions {
+    // An atom's followed stretches start its model (sfm/map/PathSeed.h).
+    bool follow_paths = false;
+    PathSeedOptions paths;
     // Workers, each with its own Vulkan context. 0 = hardware_threads(), clamped
     // by `max_threads`: each context maps two 64 MB staging buffers, and past a
     // handful the atoms' small solves contend for one device anyway.
@@ -277,7 +281,15 @@ inline std::vector<Reconstruction> reconstructAtoms(
                          seqs ? &sub.seqs : nullptr, sub.priors.get());
                 m.useBaContext(&ctx);
                 uint32_t reg = 0;
-                for (Reconstruction& r : m.run()) {
+                std::vector<Reconstruction> built;
+                if (opt.follow_paths && sub.priors) {
+                    PathSeedOptions po = opt.paths;
+                    po.verbose = false;
+                    std::vector<Reconstruction> start = seedFollowedPaths(m, *sub.priors, sub.db.images.size(), po);
+                    if (!start.empty()) built = growSeeded(m, std::move(start), false);
+                }
+                if (built.empty()) built = m.run();
+                for (Reconstruction& r : built) {
                     if (r.numRegistered() < 2) continue;
                     detail::toGlobalIds(r, sub.to_global);
                     reg += r.numRegistered();

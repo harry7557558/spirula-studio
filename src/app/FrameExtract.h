@@ -13,6 +13,7 @@
 
 #include "app/FrameClip.h"
 #include "app/FrameLook.h"
+#include "app/FrameMask.h"
 #include "app/FramePick.h"
 #include "app/FrameMotion.h"
 #include "nn/io/Image.h"
@@ -72,9 +73,14 @@ struct FrameExtractJob : FrameLook {
     // of it; `skip` and `adaptive` are then not read. Needs the SfM library.
     bool  slam = false;
     float slam_overlap = 0.8f;
+    // The lens as given by hand, where the file calibrates none.
+    StatedLens slam_lens;
     // Where the camera could not be followed: a frame every this many source
     // frames. 0 = two a second.
     int   slam_fallback = 0;
+    // Areas drawn as never scene, by the folder each lens is written to: the
+    // camera is not followed through them either.
+    FrameStencil slam_drawn;
     // Lenses packed into each frame of a one-track file (an .lrv, a QooCam
     // .mp4), which that pass follows as separate lenses. The frames are still
     // written whole; whoever cuts them apart names the halves cam0/, cam1/.

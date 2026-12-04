@@ -240,7 +240,7 @@ void NavCamera::look(float dx, float dy) {
 }
 
 void NavCamera::pan(float dx, float dy) {
-    const float s = speed() * 0.002f;
+    const float s = speed() * 0.002f * unit;
     float right[3], up[3], d1[3], d2[3], delta[3];
     axis_right(right);
     axis_up(up);
@@ -263,7 +263,7 @@ void NavCamera::dolly(float delta) {
         // Move forward.
         float fwd[3], step[3];
         axis_forward(fwd);
-        v_scale(fwd, -delta * 0.004f * s, step);
+        v_scale(fwd, -delta * 0.004f * s * unit, step);
         v_add(pos, step, pos);
         v_add(target, step, target);
     }
@@ -278,7 +278,7 @@ void NavCamera::roll(float delta) {
 }
 
 bool NavCamera::keyboard_tick(float dt, const Keys& k) {
-    const float s = speed() * dt * 1.0f;   // translate speed
+    const float s = speed() * dt * unit;   // translate speed
     const float sr = dt * 1.0f;            // rotate speed
     float fwd[3], right[3];
     axis_forward(fwd);
@@ -324,7 +324,7 @@ bool NavCamera::gamepad_tick(float dt) {
         // matching the browser implementation).
         if (std::fabs(lx) > kGamepadDeadzone ||
             std::fabs(ly) > kGamepadDeadzone) {
-            const float s = speed() * dt * 1.0f;
+            const float s = speed() * dt * unit;
             float fwd[3], right[3], move[3], step[3];
             axis_forward(fwd);
             axis_right(right);

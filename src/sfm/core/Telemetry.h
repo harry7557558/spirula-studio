@@ -2,7 +2,8 @@
 // The IMU and GPS a video file carries alongside its pictures, recognised by
 // content rather than by extension: a GoPro `gpmd` track (GPMF), the Insta360
 // trailer after the MP4, a DJI `djmd` track (protobuf: Osmo 360 and Avata
-// 360, field numbers per proto), a CAMM track, or a Kandao `kvar` box.
+// 360, field numbers per proto; an Xtra 360 names it `xtmd`), a CAMM track,
+// or a Kandao `kvar` box.
 //
 // map/SensorGauge.h consumes it through core/SensorTimeline.h;
 // `sfm_telemetry_test FILE` prints what a file carries. Only the sample
@@ -165,6 +166,9 @@ struct LensCalibration {
     bool has_pose = false;
     double rig_from_cam[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     double rig_from_cam_t[3] = {0, 0, 0};
+    // Where the camera's own body hides the picture: a closed outline, x y
+    // pairs in calibration pixels; empty when the file draws none.
+    std::vector<double> occlusion;
 };
 std::vector<LensCalibration> djmd_lenses(const uint8_t* sample, size_t n);
 // One Insta360 offset string's lenses, in its own calibration frame (both
@@ -172,7 +176,8 @@ std::vector<LensCalibration> djmd_lenses(const uint8_t* sample, size_t n);
 // string that is not one or a generation that states no lens model.
 std::vector<LensCalibration> insta360_lenses(const std::string& offset);
 // From the first djmd sample that holds a calibration, or an Insta360
-// trailer's newest offset string scaled to the tracks; empty when neither.
+// trailer's newest offset string, scaled to the tracks (or a proxy's halves);
+// empty when neither.
 std::vector<LensCalibration> video_lenses(const std::string& path);
 std::vector<LensCalibration> video_lenses(const uint8_t* data, size_t size);
 

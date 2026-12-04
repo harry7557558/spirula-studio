@@ -43,6 +43,9 @@ struct LocalBundleOptions {
     bool refine_focal = false;
     const Camera* camera = nullptr;
     double focal_prior_sigma = 0.3;   // on log(scale), about the scale passed in
+    // Per point, non-zero where it stays where it is: a point of an older
+    // part of the map, found again, that the window is to agree with.
+    const std::vector<uint8_t>* held = nullptr;
 };
 
 struct LocalBundleResult {

@@ -36,6 +36,30 @@ struct TrackerOptions {
     int min_inliers = 20;               // a pose on fewer is not one
     // Seconds a pose may be carried on the gyro alone before the chunk ends.
     double max_bridge = 0.7;
+    // A lens that was guessed is a pinhole to a few pixels at best, behind a
+    // rolling shutter: its inlier radius, and the flow (grey pixels a frame)
+    // past which the radius grows with the flow, to three times.
+    double guessed_error_px = 2.5;
+    double calm_flow_px = 8.0;
+    // Without an IMU only the map carries the track across a pan: the two
+    // parallaxes above and the inlier count, then. At 0.4 degrees, points made
+    // of noise in a slow pan shrank one map a thousandfold in a minute.
+    double plain_init_parallax_deg = 1.2;
+    double plain_min_triangulation_deg = 0.7;
+    int plain_min_inliers = 12;
+    // ... and keyframes three times as far apart, where the view is not
+    // thinning: each window solve lengthens the newest step a little, and
+    // with nothing to say how long a metre is the unit grows by the keyframe.
+    double plain_keyframe_parallax_deg = 3.6;
+    // Images alone, a map started again stays in the chunk when the camera
+    // cannot have moved further unseen than this share of the scene's depth,
+    // nor turned further than the degrees; a chunk posing under the seconds
+    double bridge_parallax = 0.5;
+    double bridge_turn_deg = 60.0;
+    double min_chunk_seconds = 3.0;   // ... is no chunk.
+    // The video's length in seconds, 0 unknown: a sensor log that runs on
+    // past it is searched for where the video starts.
+    double video_seconds = 0;
 };
 
 struct TrackerStats {
@@ -45,8 +69,8 @@ struct TrackerStats {
 
 // What a viewer is told, on the thread that pushes frames: a frame was posed
 // or lost, a keyframe's bundle moved the map, a chunk closed with its frames
-// as they will be written.
-enum class TrackEvent { Frame, Keyframe, ChunkEnd };
+// as they will be written. Rewrite: frames or points it has drawn were moved.
+enum class TrackEvent { Frame, Keyframe, ChunkEnd, Rewrite };
 
 class Tracker {
 public:
@@ -67,6 +91,8 @@ public:
     const TrackRig& rig() const;
     // The map points each chunk ended with, for a picture of the run.
     const std::vector<std::vector<Vec3>>& chunkPoints() const;
+    // ... and for each, which point of the map it is (mapPoint's index).
+    const std::vector<std::vector<uint32_t>>& chunkPointIds() const;
 
     // For a picture of the run as it goes; read these from the callback only.
     void watch(std::function<void(TrackEvent)> on_event);

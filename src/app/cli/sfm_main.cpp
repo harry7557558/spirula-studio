@@ -928,6 +928,7 @@ static int cmdMap(int argc, char** argv) {
     opt.initial_cameras = cs.cameras;
     opt.known_focal_cameras = cs.focal_known;
     opt.given_focal_cameras = cs.focal_given;
+    opt.held_cameras = cs.held;
     opt.measured_focal_cameras = cs.focal_measured;
 
     RigTable rigs;

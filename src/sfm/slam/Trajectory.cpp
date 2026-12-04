@@ -40,6 +40,11 @@ bool poseAt(const Trajectory& tr, int64_t index, TrackedFrame& out, int64_t max_
         out.depth = (float)(f[a].depth + u * (f[b].depth - f[a].depth));
         out.near_depth = (float)(f[a].near_depth + u * (f[b].near_depth - f[a].near_depth));
         out.path = f[a].path + u * (f[b].path - f[a].path);
+        // Between two maps of one chunk a place is a guess, as a held one is.
+        if (f[a].piece != f[b].piece) {
+            out.piece = f[b].piece;
+            out.status = FrameStatus::Interpolated;
+        }
         return true;
     }
     // Past either end there is nothing to interpolate. The end's own pose is
@@ -47,9 +52,39 @@ bool poseAt(const Trajectory& tr, int64_t index, TrackedFrame& out, int64_t max_
     return false;
 }
 
+void dropChunk(Trajectory& tr, size_t c) {
+    if (c >= tr.chunks.size() || tr.chunks[c].first == SIZE_MAX) return;
+    for (size_t s = tr.chunks[c].first; s <= tr.chunks[c].last && s < tr.frames.size(); s++)
+        if (tr.frames[s].chunk == (int)c) {
+            tr.frames[s].chunk = -1;
+            tr.frames[s].status = FrameStatus::Untracked;
+            tr.frames[s].keyframe = false;
+        }
+}
+
+void turnPictures(Trajectory& tr, int clockwise) {
+    const int turn = ((clockwise % 360) + 360) % 360;
+    if (turn % 90 != 0 || turn == 0) return;
+    const double a = turn * M_PI / 180.0;
+    // Followed camera <- turned camera: the picture went clockwise, y down.
+    const Mat3 back = {std::cos(a), std::sin(a), 0, -std::sin(a), std::cos(a), 0, 0, 0, 1};
+    for (TrackedLens& l : tr.lenses) l.R = mul(l.R, back);
+    for (Camera& c : tr.lens_cameras) {
+        // Pixel centres sit at integers: column x of a quarter turn is row x.
+        const double w = c.width - 1, h = c.height - 1, cx = c.cx, cy = c.cy;
+        if (turn != 180) {
+            std::swap(c.width, c.height);
+            std::swap(c.fx, c.fy);
+        }
+        c.cx = turn == 90 ? h - cy : turn == 180 ? w - cx : cy;
+        c.cy = turn == 90 ? cx : turn == 180 ? h - cy : w - cx;
+    }
+}
+
 // Raised whenever a line gains or loses a field: a file of another layout is
-// refused whole, not read as a track with no frames.
-static const int kTrackVersion = 3;
+// refused whole, not read as a track with no frames. 3 had no pieces, and
+// is still read: its chunks are each taken for one.
+static const int kTrackVersion = 4;
 
 bool writeTrajectory(const std::string& path, const Trajectory& tr) {
     FILE* f = std::fopen(path.c_str(), "w");
@@ -77,17 +112,30 @@ bool writeTrajectory(const std::string& path, const Trajectory& tr) {
     }
     for (size_t c = 0; c < tr.chunks.size(); c++) {
         const TrackedChunk& ch = tr.chunks[c];
-        std::fprintf(f, "chunk %zu %d %d %.6g %d\n", c, ch.metric ? 1 : 0, ch.upright ? 1 : 0,
-                     ch.scale_sigma, ch.keyframes);
+        std::fprintf(f, "chunk %zu %d %d %.6g %d %d %d\n", c, ch.metric ? 1 : 0, ch.upright ? 1 : 0,
+                     ch.scale_sigma, ch.keyframes, ch.joins, ch.slips);
     }
     for (const TrackedFrame& fr : tr.frames) {
         if (fr.chunk < 0) continue;
         const Quat q = rotationToQuaternion(fr.R);
-        std::fprintf(f, "frame %lld %d %d %.6f %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.6g %.6g %d %.6g\n",
+        std::fprintf(f, "frame %lld %d %d %.6f %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.6g %.6g %d %.6g %d\n",
                      (long long)fr.index, fr.chunk, (int)fr.status, fr.t, q[0], q[1], q[2], q[3],
-                     fr.c.x, fr.c.y, fr.c.z, fr.depth, fr.path, fr.tracked, fr.near_depth);
+                     fr.c.x, fr.c.y, fr.c.z, fr.depth, fr.path, fr.tracked, fr.near_depth, fr.piece);
     }
     return std::fclose(f) == 0;
+}
+
+bool trackClockOffset(const std::string& path, double& seconds) {
+    FILE* f = std::fopen(path.c_str(), "r");
+    if (!f) return false;
+    char line[512];
+    bool found = false;
+    while (!found && std::fgets(line, sizeof line, f)) {
+        if (!std::strncmp(line, "chunk ", 6) || !std::strncmp(line, "frame ", 6)) break;
+        found = std::sscanf(line, "imu %lf", &seconds) == 1;
+    }
+    std::fclose(f);
+    return found;
 }
 
 bool readTrajectory(const std::string& path, Trajectory& tr, std::string& error) {
@@ -100,13 +148,14 @@ bool readTrajectory(const std::string& path, Trajectory& tr, std::string& error)
     char line[512];
     int version = 0;
     if (!std::fgets(line, sizeof line, f) || std::sscanf(line, "spirula-track %d", &version) != 1 ||
-        version != kTrackVersion) {
+        (version != kTrackVersion && version != 3)) {
         std::fclose(f);
         error = path + " is not a camera track this build reads";
         return false;
     }
+    tr.pieced = version >= 4;
     while (std::fgets(line, sizeof line, f)) {
-        int a = 0, b = 0, c = 0, d = 0;
+        int a = 0, b = 0, c = 0, d = 0, piece = 0;
         long long idx = 0;
         double v[12];
         char word[64];
@@ -147,20 +196,24 @@ bool readTrajectory(const std::string& path, Trajectory& tr, std::string& error)
             tr.imu_calibrated = true;
             tr.imu_time_offset = v[0];
             for (int k = 0; k < 9; k++) tr.rig_from_imu[(size_t)k] = v[1 + k];
-        } else if (std::sscanf(line, "chunk %d %d %d %lf %d", &a, &b, &c, &v[0], &d) == 5) {
+        } else if (int joins = -1, slips = -1;
+                   std::sscanf(line, "chunk %d %d %d %lf %d %d %d", &a, &b, &c, &v[0], &d, &joins, &slips) >= 5) {
             TrackedChunk ch;
             ch.metric = b != 0;
             ch.upright = c != 0;
             ch.scale_sigma = v[0];
             ch.keyframes = d;
+            ch.joins = joins;
+            ch.slips = slips;
             ch.first = SIZE_MAX;
             tr.chunks.resize(std::max(tr.chunks.size(), (size_t)a + 1));
             tr.chunks[(size_t)a] = ch;
-        } else if (std::sscanf(line, "frame %lld %d %d %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %d %lf",
+        } else if (std::sscanf(line, "frame %lld %d %d %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %d %lf %d",
                                &idx, &a, &b, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7],
-                               &v[8], &v[9], &c, &v[10]) == 15) {
+                               &v[8], &v[9], &c, &v[10], &piece) >= 15) {
             if (a < 0 || (size_t)a >= tr.chunks.size()) continue;
             TrackedFrame fr;
+            fr.piece = piece;
             fr.index = idx;
             fr.chunk = a;
             fr.status = (FrameStatus)b;
@@ -178,48 +231,152 @@ bool readTrajectory(const std::string& path, Trajectory& tr, std::string& error)
         }
     }
     std::fclose(f);
+    for (size_t c = 0; c < tr.chunks.size(); c++) {
+        TrackedChunk& ch = tr.chunks[c];
+        if (ch.joins >= 0 && ch.slips >= 0) continue;
+        int top = 0;
+        for (size_t s = ch.first; ch.first != SIZE_MAX && s <= ch.last; s++)
+            if (tr.frames[s].chunk == (int)c) top = std::max(top, tr.frames[s].piece);
+        ch.joins = tr.pieced ? top : 0;
+        ch.slips = 0;
+    }
     return true;
 }
 
+namespace {
+
+double angleOf(const Vec3& a, const Vec3& b) { return std::atan2(a.cross(b).norm(), a.dot(b)); }
+
+// Per frame, the median of `value` over the frames within twelve of it in
+// its chunk that have one: the scene's depth changes slowly, one frame's
+// reading of it does not.
+std::vector<double> smoothed(const std::vector<TrackedFrame>& f, float TrackedFrame::*value) {
+    std::vector<double> out(f.size(), 0.0), win;
+    for (size_t i = 0; i < f.size(); i++) {
+        win.clear();
+        for (size_t k = i >= 12 ? i - 12 : 0; k < f.size() && k <= i + 12; k++)
+            if (f[k].chunk == f[i].chunk && f[k].*value > 0) win.push_back(f[k].*value);
+        if (win.empty()) continue;
+        std::nth_element(win.begin(), win.begin() + (std::ptrdiff_t)(win.size() / 2), win.end());
+        out[i] = win[win.size() / 2];
+    }
+    return out;
+}
+
+}  // namespace
+
 std::vector<int64_t> planByOverlap(const Trajectory& tr, double overlap, double fov,
                                    int64_t min_gap, int64_t fallback) {
-    std::vector<int64_t> ends;
     const double budget = std::max(0.02, 1.0 - overlap);
     const std::vector<TrackedFrame>& f = tr.frames;
-    // The scene's depth changes slowly; one frame's reading of it does not.
-    std::vector<double> depth(f.size(), 0.0);
-    {
-        std::vector<double> win;
-        for (size_t i = 0; i < f.size(); i++) {
-            win.clear();
-            for (size_t k = i >= 12 ? i - 12 : 0; k < f.size() && k <= i + 12; k++)
-                if (f[k].chunk == f[i].chunk && f[k].near_depth > 0) win.push_back(f[k].near_depth);
-            if (win.empty()) continue;
-            std::nth_element(win.begin(), win.begin() + (std::ptrdiff_t)(win.size() / 2), win.end());
-            depth[i] = win[win.size() / 2];
-        }
-    }
-    const TrackedFrame* last = nullptr;
-    int64_t last_index = INT64_MIN / 2;
-    for (size_t i = 0; i < f.size(); i++) {
+    const std::vector<double> nearby = smoothed(f, &TrackedFrame::near_depth);
+    const std::vector<double> mid = smoothed(f, &TrackedFrame::depth);
+    const Vec3 axis = tr.lenses.empty() ? Vec3{0, 0, 1} : mul(tr.lenses[0].R, Vec3{0, 0, 1});
+    std::vector<double> allowed(f.size(), budget);   // what a frame may move, in near depths
+
+    // How much of what it may a frame has spent since the last one kept: 1 is due.
+    auto spent = [&](const TrackedFrame& last, size_t li, size_t i) {
         const TrackedFrame& fr = f[i];
-        const int64_t gap = fr.index - last_index;
-        bool keep = false;
-        if (fr.chunk < 0 || !last || last->chunk != fr.chunk) {
-            // Untracked ground, or a chunk's first frame: time is all there is.
-            keep = !last || last->chunk != fr.chunk || gap >= fallback;
-        } else {
-            double moved = depth[i] > 0 ? (fr.c - last->c).norm() / depth[i] : 0.0;
-            if (!tr.full_sphere && fov > 0)
-                moved = std::hypot(moved, so3Log(mul(fr.R, transpose(last->R))).norm() / fov);
-            keep = moved >= budget;
+        const double moved = nearby[i] > 0 ? (fr.c - last.c).norm() / (nearby[i] * allowed[i]) : 0.0;
+        if (tr.full_sphere || !(fov > 0)) return moved;
+        double turned = so3Log(mul(fr.R, transpose(last.R))).norm();
+        const double depth = mid[li] > 0 ? mid[li] : nearby[li];
+        if (depth > 0) {
+            // Only what takes the subject out of view counts: where the last
+            // frame's lies off this one's axis, less what moving alone put there.
+            // Circling a thing turns the camera right round it for nothing.
+            const Vec3 to = last.c + mul(transpose(last.R), axis) * depth - fr.c;
+            turned = std::max(0.0, angleOf(mul(fr.R, to), axis) - angleOf(mul(last.R, to), axis));
         }
-        if (!keep || gap < min_gap) continue;
-        ends.push_back(fr.index);
-        last = &fr;
-        last_index = fr.index;
+        return std::hypot(moved, turned / (fov * budget));
+    };
+    auto blur = [&](size_t i) { return f[i].flow >= 0 ? (double)f[i].flow : 1e9; };
+
+    // Grey pixels a frame past which a picture is smeared enough to look
+    // further afield for a better one.
+    constexpr double kSmeared = 6.0;
+    // Frames [lo, hi) planned as if nothing came before them.
+    auto plan = [&](size_t lo, size_t hi, std::vector<int64_t>* out) {
+        size_t count = 0, last_at = 0;
+        const TrackedFrame* last = nullptr;
+        int64_t last_index = INT64_MIN / 2;
+        auto keep = [&](size_t i) {
+            if (out) out->push_back(f[i].index);
+            count++;
+            last = &f[i];
+            last_at = i;
+            last_index = f[i].index;
+        };
+        for (size_t i = lo; i < hi; i++) {
+            const TrackedFrame& fr = f[i];
+            if (fr.index - last_index < min_gap) continue;
+            if (fr.chunk < 0 || !last || last->chunk != fr.chunk) {
+                // Untracked ground, or a chunk's first frame: time is all there is.
+                if (last && last->chunk == fr.chunk && fr.index - last_index < fallback) continue;
+                keep(i);
+                continue;
+            }
+            if (spent(*last, last_at, i) < 0.6) continue;
+            // Any frame from 0.85 of the way to 1.15 serves, for half a second:
+            // the one that is due, unless the picture moved clearly less in
+            // another. From 0.6 to 1.4 where even that one is smeared.
+            size_t due = hi, best = hi, wide = i;
+            for (size_t j = i; j < hi && f[j].chunk == fr.chunk && f[j].t - fr.t <= 0.5; j++) {
+                const double sp = spent(*last, last_at, j);
+                if (sp > 1.4) break;
+                if (due == hi && sp >= 1.0) due = j;
+                if (blur(j) < blur(wide)) wide = j;
+                if (sp >= 0.85 && sp <= 1.15 && (best == hi || blur(j) < blur(best))) best = j;
+            }
+            if (due == hi) {
+                // Not there within the half second: wait, unless it came all at once.
+                if (i + 1 < hi && f[i + 1].chunk == fr.chunk && spent(*last, last_at, i + 1) <= 1.4) continue;
+                best = i;
+            } else {
+                if (best == hi || !(blur(best) < 0.8 * blur(due))) best = due;
+                if (blur(best) > kSmeared && blur(best) < 1e8 && blur(wide) < 0.7 * blur(best)) best = wide;
+            }
+            keep(best);
+            i = best;
+        }
+        return count;
+    };
+
+    // A chunk that stays about one place, six depths across, is cut finer
+    // until it gives its share of 12 / budget frames -- sixty at 0.8 -- or a
+    // frame every fortieth of the depth. Past twelve across, not at all.
+    constexpr double kAcross = 6.0, kLeast = 0.025;
+    std::vector<double> depths;
+    for (size_t lo = 0, hi = 0; lo < f.size(); lo = hi) {
+        for (hi = lo; hi < f.size() && f[hi].chunk == f[lo].chunk;) hi++;
+        if (f[lo].chunk < 0 || hi - lo < 8) continue;
+        Vec3 low = f[lo].c, high = f[lo].c;
+        depths.clear();
+        for (size_t i = lo; i < hi; i++) {
+            const Vec3& c = f[i].c;
+            low = {std::min(low.x, c.x), std::min(low.y, c.y), std::min(low.z, c.z)};
+            high = {std::max(high.x, c.x), std::max(high.y, c.y), std::max(high.z, c.z)};
+            if (mid[i] > 0) depths.push_back(mid[i]);
+        }
+        if (depths.empty()) continue;
+        std::nth_element(depths.begin(), depths.begin() + (std::ptrdiff_t)(depths.size() / 2), depths.end());
+        const double u = (high - low).norm() / (depths[depths.size() / 2] * kAcross) - 1.0;
+        const double want = 12.0 / budget * (double)(hi - lo) / (double)f.size();
+        if (u >= 1.0 || (double)plan(lo, hi, nullptr) >= want) continue;
+        double tight = kLeast, loose = budget;
+        for (int it = 0; it < 7; it++) {
+            const double at = it == 0 ? tight : std::sqrt(tight * loose);
+            std::fill(allowed.begin() + (std::ptrdiff_t)lo, allowed.begin() + (std::ptrdiff_t)hi, at);
+            if ((double)plan(lo, hi, nullptr) >= want) tight = at;
+            else if (it == 0) break;
+            else loose = at;
+        }
+        std::fill(allowed.begin() + (std::ptrdiff_t)lo, allowed.begin() + (std::ptrdiff_t)hi,
+                  tight + (budget - tight) * std::max(0.0, u));
     }
-    return ends;
+    std::vector<int64_t> kept;
+    plan(0, f.size(), &kept);
+    return kept;
 }
 
 bool writeTrajectoryPly(const std::string& path, const Trajectory& tr,

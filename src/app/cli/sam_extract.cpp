@@ -10,6 +10,7 @@
 
 #include "app/FfmpegVideo.h"
 #include "app/FrameExtract.h"
+#include "app/FrameMaskSvg.h"
 #include "app/LogLuts.h"
 #include "app/Tools.h"
 #include "app/cli/ModelLicense.h"
@@ -25,6 +26,7 @@
 #include "sfm/core/Telemetry.h"
 #endif
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -46,7 +48,8 @@ void set_env(const char* key, const char* value) {
 
 #ifdef SS_TOOL_SFM
 // SS_SLAM_SCAN=DIR: follow the camera, write DIR/track.ply, DIR/track.txt (one
-// line a frame) and DIR/scan.track, and stop. For looking at the tracker alone.
+// line a frame), DIR/scan.track and DIR/plan.txt (the frames 0.8 keeps), and
+// stop. For looking at the tracker alone.
 int scan_only(const app::FrameExtractJob& job, const app::FrameExtractSinks& sinks,
               const std::string& dir) {
     app::TrackScan scan;
@@ -63,10 +66,11 @@ int scan_only(const app::FrameExtractJob& job, const app::FrameExtractSinks& sin
     if (FILE* f = std::fopen((fs::path(dir) / "track.txt").string().c_str(), "w")) {
         for (const sfm::slam::TrackedFrame& fr : tr.frames)
             std::fprintf(f, "%lld %.4f %d %d %d %.6f %.6f %.6f %.4f %d %.4f %.5f %.5f %.5f %.5f "
-                            "%.5f %.5f %.5f %.5f %.5f %.4f\n",
+                            "%.5f %.5f %.5f %.5f %.5f %.4f %.3f\n",
                          (long long)fr.index, fr.t, fr.chunk, (int)fr.status, fr.keyframe ? 1 : 0,
                          fr.c.x, fr.c.y, fr.c.z, fr.depth, fr.tracked, fr.path, fr.R[0], fr.R[1],
-                         fr.R[2], fr.R[3], fr.R[4], fr.R[5], fr.R[6], fr.R[7], fr.R[8], fr.near_depth);
+                         fr.R[2], fr.R[3], fr.R[4], fr.R[5], fr.R[6], fr.R[7], fr.R[8], fr.near_depth,
+                         fr.flow);
         std::fclose(f);
     }
     const sfm::slam::TrackerStats& st = scan.stats;
@@ -83,6 +87,23 @@ int scan_only(const app::FrameExtractJob& job, const app::FrameExtractSinks& sin
                  st.ms_pose / std::max<int64_t>(1, st.frames),
                  st.ms_keyframe / std::max<int64_t>(1, st.frames),
                  st.ms_bundle / std::max<int64_t>(1, st.frames));
+    {
+        // The frames each overlap would keep, as extraction plans them.
+        const double fps = scan.fps > 1.0 ? scan.fps : 30.0;
+        const int64_t min_gap = std::max<int64_t>(std::lround(0.1 * fps), (int64_t)std::ceil(fps / 10.0));
+        const int64_t fallback = std::max<int64_t>(min_gap, (int64_t)std::lround(0.5 * fps));
+        std::fprintf(stderr, "track: frames kept at overlap");
+        for (double o : {0.6, 0.7, 0.8, 0.9}) {
+            const std::vector<int64_t> plan = sfm::slam::planByOverlap(tr, o, scan.fov, min_gap, fallback);
+            std::fprintf(stderr, " %.1f: %zu", o, plan.size());
+            if (o != 0.8) continue;
+            if (FILE* f = std::fopen((fs::path(dir) / "plan.txt").string().c_str(), "w")) {
+                for (int64_t i : plan) std::fprintf(f, "%lld\n", (long long)i);
+                std::fclose(f);
+            }
+        }
+        std::fprintf(stderr, "\n");
+    }
     for (size_t c = 0; c < tr.chunks.size(); c++) {
         const sfm::slam::TrackedChunk& ch = tr.chunks[c];
         std::fprintf(stderr, "track: chunk %zu frames %lld..%lld, %d keyframes, path %.2f%s", c,
@@ -150,6 +171,10 @@ void usage() {
     help_row("    --lenses <n>", H::xh_lenses);
     help_row("    --slam", H::xh_slam);
     help_row("    --slam-overlap <f>", H::xh_slam_overlap);
+    help_row("    --slam-focal <px>", H::xh_slam_focal);
+    help_row("    --slam-fisheye", H::xh_slam_fisheye);
+    help_row("    --slam-lens-exact", H::xh_slam_lens_exact);
+    help_row("    --slam-mask <shapes|svg>", H::xh_slam_mask);
     help_row("    --track-file <file>", H::xh_track_file);
     help_row("    --blur-reject <f>", H::xh_blur_reject);
     help_row("    --similar <n>", H::xh_similar);
@@ -221,6 +246,8 @@ struct Options {
     float  adaptive_range = 4.0f;
     bool   slam = false;
     float  slam_overlap = 0.8f;
+    app::StatedLens slam_lens;
+    std::string slam_mask;
     int    lenses = 0;
     std::string track_file;
     float  blur_reject = 0.0f;
@@ -289,6 +316,11 @@ bool parse_args(int argc, char** argv, Options& o) {
         else if (a == "--lenses") o.lenses = std::atoi(next("--lenses"));
         else if (a == "--slam-overlap")
             o.slam_overlap = std::strtof(next("--slam-overlap"), nullptr);
+        else if (a == "--slam-focal")
+            o.slam_lens.focal_px = std::strtod(next("--slam-focal"), nullptr);
+        else if (a == "--slam-fisheye") o.slam_lens.fisheye = true;
+        else if (a == "--slam-lens-exact") o.slam_lens.exact = true;
+        else if (a == "--slam-mask") o.slam_mask = next("--slam-mask");
         else if (a == "--track-file") o.track_file = next("--track-file");
         else if (a == "--blur-reject")
             o.blur_reject = std::strtof(next("--blur-reject"), nullptr);
@@ -423,6 +455,20 @@ int sam_cli_extract(int argc, char** argv) {
     job.adaptive_range = o.adaptive_range;
     job.slam = o.slam;
     job.slam_overlap = o.slam_overlap;
+    job.slam_lens = o.slam_lens;
+    if (!o.slam_mask.empty()) {
+        // As `sam mask --shape` spells shapes, or a set the app saved.
+        app::MaskSet set;
+        std::string bad, title;
+        const bool svg = o.slam_mask.size() > 4 && o.slam_mask.compare(o.slam_mask.size() - 4, 4, ".svg") == 0;
+        if (svg ? !app::load_mask_svg_set(o.slam_mask, set, title, bad)
+                : !app::parse_mask_shapes(o.slam_mask, set.shapes, bad)) {
+            std::fprintf(stderr, "%s\n",
+                         spirula::i18n::format(spirula::i18n::msg::cli::sam_slam_mask_bad, {bad}).c_str());
+            return 2;
+        }
+        app::apply_mask_set(job.slam_drawn, set);
+    }
     job.track_lenses = o.lenses >= 2 ? o.lenses : 0;
     job.track_file = o.track_file;
     job.blur_reject = o.blur_reject;

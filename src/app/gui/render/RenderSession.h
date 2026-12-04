@@ -76,7 +76,7 @@ public:
 
     // Where file pickers come from: the owner has the dialog. `kind` is
     // what the answer is for (Pick).
-    enum class Pick { SaveProject = 0, OpenProject, Output, AddModel };
+    enum class Pick { SaveProject = 0, OpenProject, Output, AddModel, Background };
     void set_pick(std::function<void(Pick, const std::string& start,
                                      const std::string& suggested)> f) {
         _pick = std::move(f);
@@ -312,6 +312,10 @@ private:
     std::string _sources_sig;
     void take_up_from_view();
     std::vector<SourceInfo> _sources;
+    // The backdrop line: the first model's sky, and whether every model has
+    // one; read from their checkpoints again only when the models change.
+    std::string _sky_for, _sky_line;
+    bool _sky_all = false;
     spirula::Sim3 _w2s;
     std::string _project_path;
     std::string _saved_json;             // what _project_path holds

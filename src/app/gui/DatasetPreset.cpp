@@ -117,6 +117,7 @@ namespace {
     X("sfm_overlap",                sfm.overlap)                              \
     X("sfm_loop_closure",           sfm.loop_closure)                         \
     X("sfm_init_focal_px",          sfm.init_focal_px)                        \
+    X("sfm_init_focal_exact",       sfm.init_focal_exact)                     \
     X("sfm_init_distortion",        sfm.init_distortion)                      \
     X("sfm_distortion_refine",      sfm.distortion_refine)                    \
     X("sfm_final_per_image_intrinsics", sfm.final_per_image_intrinsics)       \
@@ -128,6 +129,7 @@ namespace {
     X("sfm_metric_gps",             sfm.metric_gps)                           \
     X("sfm_sensor_gauge",           sfm.sensor_gauge)                         \
     X("sfm_exif_attitude",          sfm.exif_attitude)                        \
+    X("sfm_track_use",              sfm.track_use)                            \
     X("sfm_keep_intermediate",      sfm.keep_intermediate)                    \
     X("sfm_ba_cpu",                 sfm.ba_cpu)                               \
     X("sfm_subprocess",             sfm.subprocess)                           \
@@ -306,6 +308,7 @@ void sanitize_dataset_settings(DatasetSettings& s) {
     clamp_index(j.metric_gps, kSfmMetricGps);
     clamp_index(j.sensor_gauge, kSfmSensorGauge);
     clamp_index(j.exif_attitude, kSfmExifAttitude);
+    clamp_index(j.track_use, kSfmTrackUse);
     sanitize_sfm_options(j.options);
     j.init_focal_px = std::max(0.0f, j.init_focal_px);
     clamp_choice(j.camera_model, kSfmCameraModels, kNumSfmCameraModels);

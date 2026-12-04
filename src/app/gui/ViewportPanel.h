@@ -107,6 +107,10 @@ public:
         _auto_nav_mode = false;
     }
 
+    // How large the scene is in the shared frame, for one that was not
+    // normalised: panning and flying cover it as they do a normalised one.
+    void set_nav_unit(float unit) { _cam.unit = _home.unit = unit > 1e-12f ? unit : 1.0f; }
+
     // The point or triangle count on the control row; off where the owner
     // already shows it.
     void show_counts(bool on) { _show_counts = on; }
@@ -168,6 +172,8 @@ public:
     // model -> shared similarity.
     void edit_transform(float out[12]) const;
     void model_to_shared(float out[12]) const;
+    float shared_scale() const { return _m2s_scale; }   // ... and its scale alone
+    float view_distance() const { return nav_dist(); }  // the camera from what it turns about, shared frame
 
     // A placement under edit, model frame -> model frame, composed INSIDE the
     // owner's: what the editor moves while the owner's alignment stays put.

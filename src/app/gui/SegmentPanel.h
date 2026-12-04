@@ -66,7 +66,8 @@ public:
     void set_model_picker(std::function<MaskModelFiles()> pick) {
         _pick_model = std::move(pick);
     }
-    bool load_file(app::FrameStencil& stencil, const std::string& path);
+    // `whole`: a per-camera set as saved, clearing what it does not name.
+    bool load_file(app::FrameStencil& stencil, const std::string& path, bool whole = false);
     // A saved set to change here, on `camera` where there are several. Call
     // after open(); draw() loads it once the frames are listed, because where
     // it goes depends on the cameras.

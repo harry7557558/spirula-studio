@@ -71,6 +71,7 @@ struct TrackSpec {
     uint32_t timescale;
     uint32_t sample_delta;
     std::vector<Bytes> samples;
+    uint32_t width = 640, height = 480;
 };
 
 // ftyp, mdat (every track's samples in order), moov.
@@ -96,8 +97,8 @@ static Bytes build_mp4(const std::vector<TrackSpec>& tracks, uint32_t mv_timesca
 
     for (size_t ti = 0; ti < tracks.size(); ti++) {
         const TrackSpec& t = tracks[ti];
-        Bytes tkhd_p(80, 0);
-        put_be32(tkhd_p, 640 << 16); put_be32(tkhd_p, 480 << 16);
+        Bytes tkhd_p(72, 0);   // version 0: the size sits at 76 of the payload
+        put_be32(tkhd_p, t.width << 16); put_be32(tkhd_p, t.height << 16);
         Bytes mdhd_p;
         put_be32(mdhd_p, creation_1904); put_be32(mdhd_p, creation_1904);
         put_be32(mdhd_p, t.timescale);
@@ -440,10 +441,11 @@ static void test_insta360_proxy() {
     fs::remove_all(dir);
 }
 
-static Bytes dji_sample(bool with_clip, uint64_t ts_us, float az) {
+static Bytes dji_sample(bool with_clip, uint64_t ts_us, float az, const char* proto = "dvtm_oq101.proto",
+                        const char* product = "Osmo 360") {
     Bytes out;
     if (with_clip) {
-        Bytes hdr = cat({pb_str(1, "dvtm_oq101.proto"), pb_str(5, "SN123"), pb_str(6, "10.00.14.27"), pb_str(10, "Osmo 360")});
+        Bytes hdr = cat({pb_str(1, proto), pb_str(5, "SN123"), pb_str(6, "10.00.14.27"), pb_str(10, product)});
         Bytes clip = cat({pb_bytes(1, hdr), pb_bytes(4, pb_v(1, 24020639)), pb_bytes(8, pb_f32(1, 1061.5f)),
                           pb_bytes(10, pb_v(1, 1000)), pb_bytes(11, pb_f32(1, 30.0f))});
         put_raw(out, pb_bytes(1, clip));
@@ -483,6 +485,30 @@ static void test_dji() {
     check(tm.gps.empty(), "dji: no gps");
     check(tm.exposure.empty(), "dji: no exposure on the Osmo");
     check(no_declared_up(tm), "dji: no attitude vertical declared on the Osmo");
+}
+
+// An Xtra 360 .XTV: the Osmo 360's messages in a track tagged xtmd.
+static void test_xtra() {
+    TrackSpec t{"xtmd", "meta", "CAM meta", 30000, 1001, {}};
+    t.samples.push_back(dji_sample(true, 141030395ull, -1.0f, "dvtm_dh2501.proto", "XTRA 360"));
+    t.samples.push_back(dji_sample(false, 141063762ull, -1.0f));
+    const Bytes file = build_mp4({t}, 30000, 2002, 0);
+
+    Telemetry tm;
+    std::string err;
+    check(telemetry_read(file.data(), file.size(), tm, err), "xtra: read (" + err + ")");
+    check(tm.carrier == TelemetryCarrier::DjiDvtm, "xtra: an xtmd track is read as djmd");
+    check(tm.camera == "XTRA 360" && tm.serial == "SN123", "xtra: identity, not prefixed DJI");
+    check(tm.accel.size() == 2 && close_to(tm.accel[0].z, -9.80665, 1e-5), "xtra: accel at the Osmo's field");
+    check(tm.orientation.size() == 6, "xtra: attitude");
+    check(close_to(tm.lens_focal, 1061.5, 1e-3), "xtra: clip focal");
+    bool verified = false;
+    for (const std::string& n : tm.notes) verified = verified || n == "dvtm proto dvtm_dh2501.proto";
+    check(verified, "xtra: layout verified");
+    const fs::path path = fs::temp_directory_path() / "sfm_telemetry_test_xtra.xtv";
+    std::ofstream(path, std::ios::binary).write((const char*)file.data(), (std::streamsize)file.size());
+    check(video_camera(path.string()).camera == "XTRA 360", "xtra: video_camera");
+    fs::remove(path);
 }
 
 // An Avata 360 frame, numbered as the real ones read. 3.2.10 is Osmo-shaped
@@ -883,23 +909,26 @@ static const DewarpSpec kMaster = {1038.1936f, 1038.35229f, 1926.75354f, 1923.78
                                    {0.0909626037f, -0.0467612185f, 0.0301645789f, -0.0117680114f, 0.00143191358f},
                                    {-0.000353124284f, -0.000570476695f}, 3840, 3840, 8};
 
-// One DewarpParams: k1..k4 at 5..8, k5 at 15, p packed at 20, lens_model at 24.
-static Bytes dewarp(const DewarpSpec& d) {
+// One DewarpParams: k1..k4 at 5..8, xi at 9, k5 at 15, p packed at 20, yaw
+// pitch roll at 12..14, lens_model at 24.
+static Bytes dewarp(const DewarpSpec& d, float yaw = -179.489f, float roll = 0.334f, float xi = 0) {
     Bytes pp;
     put_lef32(pp, d.p[0]);
     put_lef32(pp, d.p[1]);
     return cat({pb_f32(1, d.fx), pb_f32(2, d.fy), pb_f32(3, d.cx), pb_f32(4, d.cy), pb_f32(5, d.k[0]),
-                pb_f32(6, d.k[1]), pb_f32(7, d.k[2]), pb_f32(8, d.k[3]), pb_f32(10, d.w), pb_f32(11, d.h),
-                pb_f32(12, -179.489f), pb_f32(13, 90.159f), pb_f32(14, 0.334f), pb_f32(15, d.k[4]),
-                pb_bytes(20, pp), pb_f32(24, d.model), pb_f32(25, 34.0f)});
+                pb_f32(6, d.k[1]), pb_f32(7, d.k[2]), pb_f32(8, d.k[3]), xi != 0 ? pb_f32(9, xi) : Bytes(),
+                pb_f32(10, d.w), pb_f32(11, d.h), pb_f32(12, yaw), pb_f32(13, 90.159f), pb_f32(14, roll),
+                pb_f32(15, d.k[4]), pb_bytes(20, pp), pb_f32(24, d.model), pb_f32(25, 34.0f)});
 }
 
-// Entries 1 and 2 hold only a temperature on every real clip.
-static Bytes lens_sample(const char* proto, const Bytes& slave, const Bytes& master) {
-    Bytes hdr = cat({pb_str(1, proto), pb_str(10, "cam")});
-    Bytes pano = cat({pb_bytes(1, pb_f32(25, 34.0f)), pb_bytes(2, pb_f32(25, 38.0f)), pb_bytes(3, slave),
-                      pb_bytes(4, master)});
-    Bytes stream = cat({pb_bytes(1, pb_str(3, "video")), pb_bytes(3, pb_v(1, 3840)), pb_bytes(5, pano)});
+// Entries 1 and 2 hold only a temperature on every real Avata clip; `field` is
+// where the product's StreamMeta keeps the pairs, `slots` the pair written.
+static Bytes lens_sample(const char* proto, const Bytes& slave, const Bytes& master, const char* product = "cam",
+                         uint32_t field = 5, uint32_t slots = 3) {
+    Bytes hdr = cat({pb_str(1, proto), pb_str(10, product)});
+    Bytes pano = slots == 1 ? Bytes() : cat({pb_bytes(1, pb_f32(25, 34.0f)), pb_bytes(2, pb_f32(25, 38.0f))});
+    pano = cat({pano, pb_bytes(slots, slave), pb_bytes(slots + 1, master)});
+    Bytes stream = cat({pb_bytes(1, pb_str(3, "video")), pb_bytes(3, pb_v(1, 3840)), pb_bytes(field, pano)});
     return cat({pb_bytes(1, pb_bytes(1, hdr)), pb_bytes(2, stream)});
 }
 
@@ -925,18 +954,49 @@ static void test_dji_lenses() {
     check(t0 && t0->lens == "master" && lens_is(*t0, kMaster), "lens: 2.5.4 is the master lens, on track 0");
     check(t1 && t1->lens == "slave" && lens_is(*t1, kSlave), "lens: 2.5.3 is the slave lens, on track 1");
 
-    check(lenses_of(lens_sample("dvtm_oq101.proto", dewarp(kSlave), dewarp(kMaster))).empty(),
-          "lens: none read from an Osmo 360 header");
+    // The Osmo 360 keeps the pairs at StreamMeta 6, its master on track 1.
+    check(lenses_of(lens_sample("dvtm_oq101.proto", dewarp(kSlave), dewarp(kMaster), "Osmo 360")).empty(),
+          "lens: an Osmo 360 header is not read at 5");
+    const auto oq = lenses_of(lens_sample("dvtm_oq101.proto", dewarp(kSlave, 179.9f, -1.18f),
+                                          dewarp(kMaster, -0.08f, -0.33f), "Osmo 360", 6, 1));
+    const LensCalibration *o0 = on_track(oq, 0), *o1 = on_track(oq, 1);
+    check(oq.size() == 2 && o1 && o1->lens == "master" && lens_is(*o1, kMaster) && o0 && o0->lens == "slave" &&
+              lens_is(*o0, kSlave),
+          "lens: an Osmo 360 header read at 6, master on track 1");
+    // Track 0's lens is the rig; the other is a half turn about y, rolled by
+    // the 0.85 degrees between the two stated rolls.
+    check(o0 && o1 && o0->has_pose && o0->rig_from_cam[0] == 1 && o1->rig_from_cam[0] < -0.999 &&
+              o1->rig_from_cam[4] > 0.9998 && std::fabs(std::fabs(o1->rig_from_cam[1]) - std::sin(0.85 * M_PI / 180)) < 2e-4,
+          "lens: the stated turn between the two lenses");
+    // Rung 11 of the stitch ladder is the pair the vendor's player uses.
+    DewarpSpec rung = kMaster;
+    rung.fx = 1030;
+    const Bytes ladder = cat({pb_bytes(1, dewarp(kSlave)), pb_bytes(2, dewarp(kMaster)), pb_bytes(17, dewarp(kSlave)),
+                              pb_bytes(18, dewarp(rung))});
+    const auto rung_ls = lenses_of(cat({pb_bytes(1, pb_bytes(1, cat({pb_str(1, "dvtm_oq101.proto"),
+                                                                     pb_str(10, "Osmo 360")}))),
+                                        pb_bytes(2, pb_bytes(6, ladder))}));
+    check(rung_ls.size() == 2 && on_track(rung_ls, 1) && on_track(rung_ls, 1)->fx == 1030,
+          "lens: rung 11 before the refined pair");
+    const auto xtra = lenses_of(lens_sample("dvtm_dh2501.proto", dewarp(kSlave), dewarp(kMaster), "XTRA 360", 6, 1));
+    check(xtra.size() == 2 && on_track(xtra, 1) && on_track(xtra, 1)->lens == "master" &&
+              lens_is(*on_track(xtra, 1), kMaster),
+          "lens: an Xtra 360 reads as an Osmo 360, master on track 1");
     check(lenses_of(lens_sample("dvtm_new.proto", dewarp(kSlave), dewarp(kMaster))).empty(),
           "lens: none read from an unknown proto");
-    DewarpSpec other = kSlave;
-    other.model = 7;
-    const auto one = lenses_of(lens_sample("dvtm_AVATA360.proto", dewarp(other), dewarp(kMaster)));
-    check(one.size() == 1 && one[0].track == 0, "lens: a lens_model other than 8 is not read");
+    check(lenses_of(lens_sample("dvtm_AVATA360.proto", dewarp(kSlave, -179.489f, 0.334f, 0.9f), dewarp(kMaster)))
+              .empty(),
+          "lens: a unified-sphere lens (xi) is not read as this model");
     DewarpSpec zero = kMaster;
     zero.fx = 0;
-    check(lenses_of(lens_sample("dvtm_AVATA360.proto", dewarp(kSlave), dewarp(zero))).size() == 1,
-          "lens: a lens with no focal is not read");
+    check(lenses_of(lens_sample("dvtm_AVATA360.proto", dewarp(kSlave), dewarp(zero))).empty(),
+          "lens: a pair with a lens of no focal is not read");
+    DewarpSpec flat = kMaster;
+    flat.p[0] = flat.p[1] = 0;
+    const auto legacy = lenses_of(lens_sample("dvtm_AVATA360.proto", dewarp(kSlave), dewarp(flat)));
+    check(legacy.size() == 2 && legacy[0].p1 == (double)flat.k[2] && legacy[0].p2 == (double)flat.k[3] &&
+              legacy[0].k[2] == 0 && legacy[0].k[3] == 0,
+          "lens: no tangential pair reads k3 k4 as OpenCV's p1 p2");
 
     // Through a file: the header is looked for in the first samples, as for the colour.
     TrackSpec t{"djmd", "meta", "CAM meta", 60000, 1001,
@@ -946,6 +1006,21 @@ static void test_dji_lenses() {
     const auto fl = video_lenses(file.data(), file.size());
     check(fl.size() == 2 && on_track(fl, 0) && lens_is(*on_track(fl, 0), kMaster),
           "lens: read from a file's clip header");
+
+    // A proxy (.LRF, .XRF): both tracks' pictures resized side by side in one track.
+    TrackSpec proxy{"vide", "vide", "VideoHandler", 60000, 1001, {Bytes(16, 0), Bytes(16, 0)}, 2048, 1024};
+    TrackSpec meta{"xtmd", "meta", "CAM meta", 60000, 1001,
+                   {lens_sample("dvtm_dh2501.proto", dewarp(kSlave), dewarp(kMaster), "XTRA 360", 6, 1),
+                    dji_sample(false, 141063762ull, -1.0f)}};
+    const Bytes pfile = build_mp4({proxy, meta}, 60000, 2002, 0);
+    const auto px = video_lenses(pfile.data(), pfile.size());
+    const double s = 1024.0 / 3840.0;
+    const LensCalibration *p0 = on_track(px, 0), *p1 = on_track(px, 1);
+    check(px.size() == 2 && p0 && p1 && p0->lens == "slave" && p1->lens == "master" && p1->width == 1024 &&
+              p1->height == 1024 && close_to(p1->fx, kMaster.fx * s, 1e-3) &&
+              close_to(p1->cy, (kMaster.cy + 0.5) * s - 0.5, 1e-3) && p1->k[0] == (double)kMaster.k[0] &&
+              close_to(p0->cx, (kSlave.cx + 0.5) * s - 0.5, 1e-3),
+          "lens: a proxy's halves hold each track's lens, resized about pixel centres");
 }
 
 // Real clips: values as an independent protobuf walker read them.
@@ -1103,17 +1178,18 @@ static VideoLogProfile log_profile_of(const Bytes& file) {
 // Each maker's marker on a file that carries nothing else, and the near misses
 // that must not read as log: a log LUT on normal footage ruins every frame.
 static void test_log_profile() {
-    auto dji = [](const char* proto, bool nested, int mode) {
+    auto dji = [](const char* proto, bool nested, int mode, const char* type = "djmd") {
         const Bytes color = mode ? pb_v(1, (uint64_t)mode) : Bytes{};
         const Bytes stream = nested ? pb_bytes(2, pb_bytes(4, color)) : pb_bytes(4, color);
         const Bytes sample = cat({pb_bytes(1, pb_bytes(1, pb_str(1, proto))), pb_bytes(2, stream)});
-        return build_mp4({TrackSpec{"djmd", "meta", "CAM meta", 1000, 33, {sample}}}, 1000, 33, 0);
+        return build_mp4({TrackSpec{type, "meta", "CAM meta", 1000, 33, {sample}}}, 1000, 33, 0);
     };
     VideoLogProfile p = log_profile_of(dji("dvtm_ac204.proto", false, 19));
     check(p.log == "dji-d-log-m" && p.camera == "dvtm_ac204.proto", "log: Osmo Action 5 Pro D-Log M");
     check(log_profile_of(dji("dvtm_ac204.proto", false, 0)).log.empty(), "log: DJI Default");
     check(log_profile_of(dji("dvtm_oq101.proto", false, 1)).log.empty(), "log: D-Cinelike is not log");
     check(log_profile_of(dji("dvtm_oq101.proto", false, 2)).log == "dji-d-log", "log: D-Log");
+    check(log_profile_of(dji("dvtm_dh2501.proto", false, 19, "xtmd")).log == "dji-d-log-m", "log: Xtra 360 D-Log M");
     check(log_profile_of(dji("dvtm_AVATA360.proto", true, 19)).log == "dji-d-log-m",
           "log: Avata 360 keeps it one level deeper");
     check(log_profile_of(dji("dvtm_AVATA360.proto", false, 19)).log.empty(),
@@ -1219,6 +1295,7 @@ static int cmdTelemetryTest(int argc, char** argv) {
     test_insta360_proxy();
     test_kandao();
     test_dji();
+    test_xtra();
     test_dji_avata();
     test_osmo_360_ii();
     test_dji_osmo_ignores_avata_fields();

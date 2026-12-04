@@ -53,11 +53,12 @@ int main() {
         point.xyz = {0, 0, 4};
         point.rgb[0] = 200;
         rec.points3D.emplace(0, point);
+        sfm::progress::capture_images(5);
         sfm::progress::model(rec, true);
         gui::LiveModel model;
         int64_t model_stamp = 0;
         require(gui::read_live_model(dir.string(), model_stamp, model) &&
-                model.n_registered == 2 && model.n_points == 1 &&
+                model.n_images == 5 && model.n_registered == 2 && model.n_points == 1 &&
                 model.ds.points.rgb[0] == 200 && std::isfinite(model.ds.train_frame_scale),
                 "GUI cannot read positioning preview");
         require(!gui::read_live_model(dir.string(), model_stamp, model), "unchanged preview reloads");

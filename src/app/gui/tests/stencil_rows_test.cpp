@@ -297,6 +297,12 @@ void test_lenses() {
     const std::vector<app::MaskSet> ones = {one};
     check(gui::row_set(ones, rows[1], at(two, rows, 1)) == 0,
           "and the second lens is named after it");
+    app::CameraStencil drawn = at(two, rows, 0);
+    drawn.mask.shapes[0].cx += 3e-7f;
+    check(gui::row_set(ones, rows[0], drawn) == 0,
+          "shapes drawn finer than a saved file keeps are named after it");
+    drawn.mask.shapes[0].cx += 1e-3f;
+    check(gui::row_set(ones, rows[0], drawn) == -1, "but moved ones are not");
     check(gui::common_set(ones, two, rows) == -1,
           "but a preset does not name it: a batch would draw it on the first lens only");
     gui::set_row_areas(two, rows, 1, app::MaskSet{});

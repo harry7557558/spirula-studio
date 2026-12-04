@@ -30,8 +30,18 @@ double angleBetween(const Vec3& a, const Vec3& b) {
     return std::atan2(a.cross(b).norm(), a.dot(b));
 }
 
-// The rotation taking most of `a` onto `b`: two-pair samples, then a
-// least-squares refit on what agreed. Returns the inlier count.
+bool triangulateRays(const Vec3& c0, const Vec3& d0, const Vec3& c1, const Vec3& d1, Vec3& X) {
+    const Vec3 w = c0 - c1;
+    const double b = d0.dot(d1), d = d0.dot(w), e = d1.dot(w), den = 1.0 - b * b;
+    if (den < 1e-10) return false;
+    const double s = (b * e - d) / den, u = (e - b * d) / den;
+    if (s <= 0 || u <= 0) return false;
+    X = ((c0 + d0 * s) + (c1 + d1 * u)) * 0.5;
+    return true;
+}
+
+}  // namespace
+
 int fitRotation(const std::vector<Vec3>& a, const std::vector<Vec3>& b, double thr, unsigned seed,
                 Mat3& R, std::vector<char>& mask) {
     const size_t n = a.size();
@@ -93,18 +103,6 @@ int fitRotation(const std::vector<Vec3>& a, const std::vector<Vec3>& b, double t
     }
     return count(R, &mask);
 }
-
-bool triangulateRays(const Vec3& c0, const Vec3& d0, const Vec3& c1, const Vec3& d1, Vec3& X) {
-    const Vec3 w = c0 - c1;
-    const double b = d0.dot(d1), d = d0.dot(w), e = d1.dot(w), den = 1.0 - b * b;
-    if (den < 1e-10) return false;
-    const double s = (b * e - d) / den, u = (e - b * d) / den;
-    if (s <= 0 || u <= 0) return false;
-    X = ((c0 + d0 * s) + (c1 + d1 * u)) * 0.5;
-    return true;
-}
-
-}  // namespace
 
 LensSearch::LensSearch(int width, int height, double max_error_px)
     : width_(width), height_(height), max_error_px_(max_error_px) {

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace sfm::slam {
@@ -15,7 +16,7 @@ void Pyramid::build(const uint8_t* src, int width, int height, int levels) {
     w.assign(1, width);
     h.assign(1, height);
     level[0].assign(src, src + (size_t)width * height);
-    while ((int)level.size() < levels && w.back() >= 96 && h.back() >= 96) {
+    while ((int)level.size() < levels && w.back() >= 80 && h.back() >= 80) {
         const int pw = w.back(), nw = pw / 2, nh = h.back() / 2;
         level.emplace_back((size_t)nw * nh);
         const std::vector<uint8_t>& up = level[level.size() - 2];
@@ -176,6 +177,66 @@ void trackPoints(const Pyramid& a, const Pyramid& b, const std::vector<Pt>& from
             ok[i] = 1;
         }
     });
+}
+
+bool coarseShift(const Pyramid& a, const Pyramid& b, Pt& shift) {
+    if (a.empty() || b.empty() || a.levels() != b.levels()) return false;
+    // Zero-mean correlation over the part both pictures hold, so an exposure
+    // step between them is no mismatch.
+    auto score = [&](int L, int dx, int dy) {
+        const int w = a.w[(size_t)L], h = a.h[(size_t)L];
+        const uint8_t* A = a.level[(size_t)L].data();
+        const uint8_t* B = b.level[(size_t)L].data();
+        const int x0 = std::max(0, -dx), x1 = std::min(w, w - dx);
+        const int y0 = std::max(0, -dy), y1 = std::min(h, h - dy);
+        if (x1 - x0 < w / 5 || y1 - y0 < h / 5) return -1.0;
+        double sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
+        for (int y = y0; y < y1; y++) {
+            const uint8_t* pa = A + (size_t)y * w;
+            const uint8_t* pb = B + (size_t)(y + dy) * w + dx;
+            int la = 0, lb = 0, laa = 0, lbb = 0, lab = 0;
+            for (int x = x0; x < x1; x++) {
+                const int u = pa[x], v = pb[x];
+                la += u;
+                lb += v;
+                laa += u * u;
+                lbb += v * v;
+                lab += u * v;
+            }
+            sa += la;
+            sb += lb;
+            saa += laa;
+            sbb += lbb;
+            sab += lab;
+        }
+        const double n = (double)(x1 - x0) * (y1 - y0);
+        const double va = saa - sa * sa / n, vb = sbb - sb * sb / n;
+        return va > n && vb > n ? (sab - sa * sb / n) / std::sqrt(va * vb) : -1.0;
+    };
+    int L = a.levels() - 1;
+    const int rx = (int)(0.4 * a.w[(size_t)L]), ry = (int)(0.4 * a.h[(size_t)L]);
+    double best = -2;
+    int bx = 0, by = 0;
+    for (int dy = -ry; dy <= ry; dy += 2)
+        for (int dx = -rx; dx <= rx; dx += 2) {
+            const double c = score(L, dx, dy);
+            if (c > best) best = c, bx = dx, by = dy;
+        }
+    // To a pixel on that level, then on each finer one down to the second.
+    for (;; L--) {
+        const int cx = bx, cy = by;
+        for (int dy = cy - 1; dy <= cy + 1; dy++)
+            for (int dx = cx - 1; dx <= cx + 1; dx++) {
+                const double c = score(L, dx, dy);
+                if (c > best) best = c, bx = dx, by = dy;
+            }
+        if (L <= 1) break;
+        bx *= 2;
+        by *= 2;
+        best = score(L - 1, bx, by);
+    }
+    shift = {(float)(bx << L), (float)(by << L)};
+    return best > 0.6;
 }
 
 void detectCorners(const Pyramid& p, const uint8_t* mask, const std::vector<Pt>& taken,

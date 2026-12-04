@@ -286,6 +286,7 @@ std::string encode_record_inputs(const RecordInputs& in,
         w.field("gps", s.use_gps);
         w.field("camera_model", s.camera_model);
         w.field("focal_factor", s.focal_factor);
+        w.field("lens_exact", s.lens_exact);
         w.field("rig", s.rig);
         w.field("rig_dual_fisheye", s.rig_dual_fisheye);
         w.key("subcameras").array();
@@ -345,6 +346,7 @@ RecordInputs decode_record_inputs(const JsonValue& v,
             s.use_gps = !r.find("gps") || r.find("gps")->as_bool();
             s.camera_model = text(r, "camera_model");
             s.focal_factor = (float)r.get_double("focal_factor", 0.0);
+            s.lens_exact = r.find("lens_exact") && r.find("lens_exact")->as_bool();
             s.rig = (int)r.get_double("rig", 0.0);
             s.rig_dual_fisheye =
                 r.find("rig_dual_fisheye") && r.find("rig_dual_fisheye")->as_bool();

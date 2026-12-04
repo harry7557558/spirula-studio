@@ -114,6 +114,10 @@ Manifest manifest_read(const std::string& path) {
                     bad(path, "cameras." + mc.prefix + ".model: unknown camera model '" +
                                   mc.model + "'");
             }
+            if (const JsonValue* v = c.find("exact")) {
+                if (v->type != JsonValue::Type::Bool) bad(path, "exact: expected true or false");
+                mc.exact = v->b;
+            }
             if (const JsonValue* v = c.find("focal")) {
                 if (v->type != JsonValue::Type::Number) bad(path, "focal: expected a number");
                 mc.focal = v->num;
@@ -311,6 +315,7 @@ std::string manifest_write(const Manifest& m, bool json) {
             e.obj.emplace_back("prefix", text(c.prefix));
             if (!c.model.empty()) e.obj.emplace_back("model", text(c.model));
             if (c.focal > 0) e.obj.emplace_back("focal", number(c.focal));
+            if (c.exact) e.obj.emplace_back("exact", boolean(true));
             if (!c.distortion.empty()) {
                 JsonValue d;
                 d.type = JsonValue::Type::Array;
@@ -442,6 +447,7 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
                 cfg.camera.extra = c.distortion;
             if (!c.params.empty() && cfg.camera_model == c.model)
                 cfg.camera.params = c.params;
+            if (c.exact) cfg.camera.exact = true;
             continue;
         }
         CameraOverride o;
@@ -462,6 +468,7 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
             o.extra = c.distortion;
         }
         o.params = c.params;
+        o.exact = c.exact;
         // Among equal-length prefixes the earliest entry wins
         // (cameraOverrideFor), and the command line's were pushed while argv
         // was parsed -- so appending here is what lets a flag beat the file.

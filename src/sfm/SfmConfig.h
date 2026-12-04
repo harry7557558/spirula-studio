@@ -195,6 +195,10 @@ struct SfmConfig {
     // The camera track extraction left beside the frames (map/TrackPriors.h):
     // `track` names one file covering every image; the manifest lists several.
     std::string track;
+    // Which chunks are gone by at all: `all`; `auto` those that are firm
+    // (the file's lens, the accelerometer's scale) or in which no slip of
+    // the scale was found; `firm`; `none`.
+    std::string track_use = "all";
     bool track_pairs = true;    // match the pairs the path makes neighbours
     bool track_verify = true;   // drop a pair matched to a place the path was not at
     bool track_seed = true;     // start each chunk's model from the tracked poses
@@ -362,6 +366,8 @@ struct SfmConfig {
       "", distortion)                                                                              \
     F(camera.exif_focal, "exif-focal", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced, "camera",   \
       0, 0, "", exif_focal)                                                                        \
+    F(camera.exact, "exact-intrinsics", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced, "camera",  \
+      0, 0, "", exact_intrinsics)                                                                  \
     F(camera.exif_groups, "exif-groups", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced, "camera", \
       0, 0, "", exif_groups)                                                                       \
     F(camera.exif_focal_tol, "exif-focal-tol", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced,     \
@@ -478,6 +484,8 @@ struct SfmConfig {
     F(sensor_gauge, "sensor-gauge", CMD_AUTO | CMD_MAP | CMD_MERGE, Tier::Advanced, "mapper", 0,   \
       0, "auto|up|none", sensor_gauge)                                                             \
     F(track, "track", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced, "mapper", 0, 0, "", track)  \
+    F(track_use, "track-use", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced, "mapper", 0, 0,      \
+      "all|auto|firm|none", track_use)                                                             \
     F(track_pairs, "track-pairs", CMD_AUTO | CMD_MATCH, Tier::Expert, "mapper", 0, 0, "",          \
       track_pairs)                                                                                 \
     F(track_verify, "track-verify", CMD_AUTO | CMD_MATCH, Tier::Expert, "mapper", 0, 0, "",        \

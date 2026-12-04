@@ -6,10 +6,12 @@
 #include "core/KandaoBox.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <thread>
 
@@ -559,6 +561,20 @@ bool kandao_unstitched(const std::string& path, int width, int height) {
     if (packed_lens_count(width, height, exact) == 2 && height > width) return true;
     const kandao::Field* lenses = kandao::find(fix, "LENS_INDEX");
     return kandao::byte_value(fix, "STITCHED") == 0 || (lenses && lenses->size >= 2);
+}
+
+bool packed_lens_path(const std::string& path) {
+    std::string e = std::filesystem::path(path).extension().string();
+    for (char& c : e) c = (char)std::tolower((unsigned char)c);
+    return e == ".insp" || e == ".lrv" || e == ".prx" || e == ".lrf" || e == ".xrf";
+}
+
+int file_packed_lenses(const std::string& path, int width, int height) {
+    if (width <= 0 || height <= 0) return 0;
+    bool exact = false;
+    const int lenses = packed_lens_count(width, height, exact);
+    if (packed_lens_path(path)) return lenses;
+    return lenses >= 2 && kandao_recording(path) && kandao_unstitched(path, width, height) ? lenses : 0;
 }
 
 std::string pano360_graph(const Pano360Layout& l, const std::string& pre) {

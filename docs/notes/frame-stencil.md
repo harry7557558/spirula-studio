@@ -230,10 +230,14 @@ are keyed the same way.
   areas on it saves the whole input's set, not the shown camera's. Saving a
   name again removes every file of the old set first. **Load...** puts a
   one-list set where the tools draw (the input's, or the shown camera's with
-  separate areas on); a per-camera set turns separate areas on and goes on
-  the cameras it names, and is refused, with its camera names, on an input
-  that has none of them. The list shows a per-camera set once, as
-  `Name [cam0, cam1]`.
+  separate areas on). A per-camera set that names the shown camera turns
+  separate areas on and restores the cameras it names; one that does not
+  gives the shown camera its first camera's list, as a table row does
+  (`row_list`). Either way the cameras it does not name keep their areas,
+  and it is refused, with its camera names, on an input that has none of
+  them. The list shows a per-camera set once, as `Name [cam0, cam1]`. With
+  separate areas on, it also offers "Same as cam0" for each other camera
+  with areas drawn, saved or not, which copies them onto the shown camera.
 - **Any row of the table** (below): its **Drawn areas** combo lists every
   saved set, a per-camera set only on an input with one of its cameras, and
   puts it on that row and the rows following it, each its camera's list. A
@@ -242,7 +246,8 @@ are keyed the same way.
   preset names a set only when `apply_mask_set` would draw what the rows
   draw, so not that one.
 - **Presets and batch**: when every row draws one saved set (each row its
-  camera's list), its name is `mask_frame_shapes` in a dataset preset
+  camera's list, to the 6 significant digits a file keeps, so shapes just
+  saved still match), its name is `mask_frame_shapes` in a dataset preset
   (`GuiApp::refresh_frame_shapes`, `common_set`); otherwise the preset keeps
   none. Applying a preset with a name draws that set on every input, and so
   does adding inputs while one is named. A batch row whose preset has the
@@ -257,8 +262,9 @@ are keyed the same way.
   dataset", and **Other file...** loads any SVG, with its set.
 - **Changing a saved set**: right-clicking one in **Load...** or a row's
   **Drawn areas** combo offers Edit, Rename and Delete (`StencilSetMenu.h`).
-  Edit loads it into the panel, on that row's input and camera, and **Save
-  changes** writes it back into the folder it came from; it keeps a one-list
+  Edit loads it into the panel as saved, clearing cameras it does not name,
+  on that row's input and camera (a camera of the set's when the row's is not
+  one), and **Save changes** writes it back into the folder it came from; it keeps a one-list
   set one list even with separate areas on. Rename changes the title and the
   files, and refuses a name in use or one that would write over another set's
   file (names differing only in case or punctuation share one). Delete asks

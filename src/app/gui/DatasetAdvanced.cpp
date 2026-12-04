@@ -529,6 +529,11 @@ void GuiApp::draw_sfm_advanced() {
     ImGui::SetNextItemWidth(px(kFieldW));
     ui::InputFloat(dmsg::initial_focal_px, &_sfm_job.init_focal_px, 0, 0, "%.4g");
     ui::help_on_hover(dmsg::initial_focal_px_help);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(_sfm_job.init_focal_px <= 0.0f);
+    ui::Checkbox(dmsg::focal_exact, &_sfm_job.init_focal_exact);
+    ImGui::EndDisabled();
+    ui::help_on_hover(dmsg::focal_exact_help);
 
     ImGui::SetNextItemWidth(px(kFieldW));
     ui::InputTextWithHint(dmsg::initial_distortion, dmsg::initial_distortion_hint,

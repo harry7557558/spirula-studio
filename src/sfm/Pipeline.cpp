@@ -71,6 +71,7 @@
 #include "sfm/map/Mapper.h"
 #include "sfm/map/MetricGauge.h"
 #include "sfm/map/Orient.h"
+#include "sfm/map/PathSeed.h"
 #include "sfm/map/SensorGauge.h"
 #include "sfm/map/Merge.h"
 
@@ -271,6 +272,11 @@ SensorCaptures loadSensorCaptures(const SfmConfig& cfg, bool verbose) {
         lc->cap.camera = t.camera;
         lc->cap.fps = in.fps > 0 ? in.fps : t.video_fps;
         lc->cap.time_offset = in.time_offset;
+        // A video cut from a longer recording starts seconds into its log,
+        // which only its track has searched for; a small offset is refitted.
+        double cut = 0;
+        if (!in.track.empty() && slam::trackClockOffset(in.track, cut) && std::fabs(cut) > 0.25)
+            lc->cap.time_offset += cut;
         lc->cap.readout = t.frame_readout;
         // The file's stamps count its own frames: not ones re-timed by hand.
         if (!(in.fps > 0) || std::fabs(in.fps - t.video_fps) < 1e-6 * t.video_fps)
@@ -304,6 +310,23 @@ std::vector<TrackFile> loadTracks(const SfmConfig& cfg) {
             L::warn(Tag::Run, M::track_file_bad, {in.track, err});
             continue;
         }
+        // The chunks the run goes by (--track-use); the lens the track found
+        // stands whichever they are.
+        size_t chunks = 0, used = 0;
+        for (size_t c = 0; c < tf.track.chunks.size(); c++) {
+            const slam::TrackedChunk& ch = tf.track.chunks[c];
+            if (ch.first == SIZE_MAX) continue;
+            chunks++;
+            const bool firm = tf.track.lens_from_file && ch.metric;
+            const bool steady = ch.slips <= 0;
+            if (cfg.track_use == "all" || (cfg.track_use != "none" && (firm || (cfg.track_use == "auto" && steady))))
+                used++;
+            else
+                slam::dropChunk(tf.track, c);
+        }
+        if (used < chunks)
+            L::out(Tag::Run, M::track_use_summary,
+                   {in.prefix.empty() ? in.track : in.prefix, (long long)used, (long long)chunks, cfg.track_use});
         out.push_back(std::move(tf));
     }
     return out;
@@ -345,11 +368,21 @@ void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tra
         } else {
             o.has_focal = true;
             o.focal = full.focal();
+            // Its radial terms too, where the folder's model has them first
+            // among its own and nobody set any.
+            const CamModel model = o.has_model ? o.model : cam.model;
+            const bool radial = model == CamModel::Radial || model == CamModel::OpenCV ||
+                                model == CamModel::FullOpenCV;
+            if (lens.model == CamModel::Radial && radial && !o.has_extra && cam.extra.empty()) {
+                o.has_extra = true;
+                o.extra = {full.k1, full.k2};
+            }
         }
         if (!exact) cam.overrides.push_back(fresh);
-        L::diag(Tag::Run, "[track] %s: lens from the camera track, %s, focal %.1f px of %d",
+        L::diag(Tag::Run, "[track] %s: lens from the camera track, %s, focal %.1f px of %d, k %.4f %.4f",
                 tf.prefix.empty() ? "." : tf.prefix.c_str(),
-                lens.model == CamModel::OpenCVFisheye ? "fisheye" : "rectilinear", full.focal(), w);
+                lens.model == CamModel::OpenCVFisheye ? "fisheye" : "rectilinear", full.focal(), w,
+                full.k1, full.k2);
     }
 }
 
@@ -562,7 +595,8 @@ MetricGpsEvidence metricGpsEvidence(const SfmConfig& cfg, const SensorCaptures& 
             continue;
         if (exifPrefixCovers(cfg.exif_gps_off, relativeTo(it->path(), imagedir).generic_string()))
             continue;
-        const ExifData x = readExif(it->path().string());
+        ExifData x = readExif(it->path().string());
+        if (!x.has_gps) readSidecarGps(it->path().string(), x);
         if (!x.has_gps) continue;
         e.exif_fixes++;
         e.exif_no_alt += !x.has_alt;
@@ -1405,7 +1439,9 @@ std::unique_ptr<ExifGpsPriors> makeExifGpsPriors(const SfmConfig& cfg, const std
     for (size_t i = 0; i < db.images.size(); i++) {
         auto it = stem2name.find(db.images[i].name);
         if (it == stem2name.end() || exifPrefixCovers(cfg.exif_gps_off, it->second)) continue;
-        const ExifData e = readExif((fs::path(imagedir) / it->second).string());
+        const std::string image = (fs::path(imagedir) / it->second).string();
+        ExifData e = readExif(image);
+        if (!e.has_gps) readSidecarGps(image, e);
         if (!e.has_gps) continue;
         // As the metric gauge reads it: a fix with no altitude sits at sea level.
         fixes[i] = Geodetic{e.lat_deg, e.lon_deg, e.alt_m};
@@ -1529,168 +1565,23 @@ SequenceTable buildSequences(const MatchesDatabase& db, const SfmConfig& cfg, bo
     return seqs;
 }
 
-// One model per tracked chunk, from its poses. A chunk the matches cannot
-// carry (too few images, no structure) is left to the mapper's own search.
-// A firm chunk's drift, as a model seeded from it may have it.
-static Mapper::SeedDrift firmDrift(const TrackPriorOptions& to) {
-    Mapper::SeedDrift drift;
-    drift.rate = to.loop_rate_metric;
-    drift.step = to.loop_step_metric;
-    drift.up_step = to.loop_up_step;
-    drift.up_rate = to.loop_up_rate;
-    drift.turn_deg = to.loop_turn_deg;
-    drift.step_rot = to.loop_step_rot;
-    return drift;
-}
-
-// Seeded models of one place are laid beside the largest (Mapper::alignLevel)
-// and built again as one. Two walks through the same floors agree nowhere to
-// a pixel, so no rigid merge takes them; their loops close across each other.
-static void joinTrackedModels(Mapper& mapper, const TrackPriors& track,
-                              std::vector<Reconstruction>& models,
-                              const std::vector<size_t>& chunk_of, bool verbose) {
-    if (models.size() < 2) return;
-    std::vector<size_t> order(models.size());
-    for (size_t i = 0; i < order.size(); i++) order[i] = i;
-    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-        return models[a].numRegistered() > models[b].numRegistered();
-    });
-    std::vector<int> joined(models.size(), 0);
-    std::vector<Sim3> into(models.size());   // each joined model's world onto the largest's
-    joined[order[0]] = 1;
-    for (bool grew = true; grew;) {
-        grew = false;
-        for (size_t m : order) {
-            if (joined[m]) continue;
-            for (size_t r : order) {
-                if (!joined[r]) continue;
-                const LevelAlign a = mapper.alignLevel(models[r], models[m], 2.0);
-                const bool taken = a.taken();
-                if (verbose && a.points)
-                    L::diag(Tag::Map, "[track] chunk %zu beside chunk %zu: %zu of %zu shared points "
-                            "agree on one placement to 2 m, %zu on its best rival (%.1f m over, "
-                            "%.1f m up, turned %.0f deg)%s",
-                            chunk_of[m] + 1, chunk_of[r] + 1, a.agree, a.points, a.rival,
-                            std::hypot(a.rival_off.x, a.rival_off.y), a.rival_off.z,
-                            a.rival_turn * 180.0 / M_PI, taken ? "" : " -- not joined");
-                if (!taken) continue;
-                into[m] = composeSim3(into[r], a.T);
-                joined[m] = 1;
-                grew = true;
-                break;
-            }
-        }
-    }
-    if (std::count(joined.begin(), joined.end(), 1) < 2) return;
-    std::vector<std::pair<uint32_t, Pose>> poses;
-    Mapper::SeedDrift drift = firmDrift(track.options());
-    for (size_t m : order) {
-        if (!joined[m]) continue;
-        bool first = true;
-        for (uint32_t img : track.chunks()[chunk_of[m]]) {
-            auto it = models[m].images.find(img);
-            if (it == models[m].images.end() || !it->second.registered) continue;
-            if (first && !poses.empty()) drift.joins.insert(img);
-            first = false;
-            poses.push_back({img, transformPose(into[m], it->second.pose)});
-        }
-    }
-    const double t0 = now();
-    Reconstruction one = mapper.seedFromPoses(poses, drift);
-    if (verbose)
-        L::diag(Tag::Map, "[track] %d chunks joined into one model: %u of %zu images, %zu points, %s",
-                (int)std::count(joined.begin(), joined.end(), 1), one.numRegistered(), poses.size(),
-                one.points3D.size(), format_duration(now() - t0).c_str());
-    if (one.numRegistered() < 2 || one.points3D.empty()) return;
-    mapper.recordCameras(one);
-    std::vector<Reconstruction> out;
-    out.push_back(std::move(one));
-    for (size_t i = 0; i < models.size(); i++)
-        if (!joined[i]) out.push_back(std::move(models[i]));
-    models.swap(out);
-}
-
+// A camera track's stretches as models (sfm/map/PathSeed.h), with the bar
+// and the live view told: every image of a stretch is placed at once and
+// then solved for minutes, so the bar moves by how far each solve has got.
 static std::vector<Reconstruction> seedTrackedModels(Mapper& mapper, const TrackPriors& track,
-                                                     size_t n_images, bool verbose) {
-    std::vector<Reconstruction> out;
-    std::vector<size_t> chunk_of;
-    // The bar: every image of a chunk is placed at once and then solved for
-    // minutes, so it moves by how far each solve has got, in the share of
-    // the capture those chunks are. Laying them beside each other is half again.
-
-    // A short stretch, or one not firm (TrackPriors::firm), is left to the
-    // mapper: seeded on its own it became a model nothing would merge (18
-    // models from a phone clip the mapper alone built as one).
-    auto seedable = [&](const std::vector<uint32_t>& chunk) {
-        std::set<int64_t> frames;
-        for (uint32_t img : chunk) frames.insert(track.placed(img).index);
-        return frames.size() >= 8 && track.firm(chunk.front());
+                                                     size_t n_images, const ManagerOptions& mo,
+                                                     bool verbose) {
+    PathSeedOptions po;
+    po.manager = mo;
+    po.verbose = verbose;
+    po.progress = [](double done) {
+        events::progress(Stage::GlobalInitialize, (int64_t)(10000 * done), 10000);
     };
-    size_t firm_images = 0, firm_chunks = 0, seeded = 0;
-    for (const std::vector<uint32_t>& chunk : track.chunks())
-        if (seedable(chunk)) {
-            firm_images += chunk.size();
-            firm_chunks++;
-        }
-    const double share = n_images ? (double)firm_images / (double)n_images : 0.0;
-    const double seeds = firm_chunks > 1 ? 0.65 : 1.0;
-    auto tell = [&](double done) {
-        events::progress(Stage::GlobalInitialize, (int64_t)(10000 * share * std::min(1.0, done)), 10000);
-    };
-    struct Unhook {
-        Mapper& m;
-        ~Unhook() { m.onSeedProgress(nullptr); }
-    } unhook{mapper};
-    size_t n = 0;
-    for (const std::vector<uint32_t>& chunk : track.chunks()) {
-        n++;
-        if (!seedable(chunk)) continue;
-        const double t0 = now();
-        std::vector<std::pair<uint32_t, Pose>> poses;
-        for (uint32_t img : chunk) poses.push_back({img, track.placed(img).pose});
-        mapper.onSeedProgress([&](double done) {
-            if (firm_images) tell(seeds * ((double)seeded + done * (double)chunk.size()) / (double)firm_images);
-        });
-        Reconstruction m = mapper.seedFromPoses(poses, firmDrift(track.options()));
-        seeded += chunk.size();
-        for (uint32_t img : chunk) events::map_placed(img);
-        if (verbose) {
-            L::out(Tag::Map, M::track_seeded,
-                   {(long long)n, (long long)m.numRegistered(), (long long)chunk.size(),
-                    (long long)m.points3D.size(), format_duration(now() - t0)});
-            // How far refinement and loop closing took the cameras from the track.
-            std::vector<Vec3> src, dst;
-            for (uint32_t img : chunk) {
-                auto it = m.images.find(img);
-                if (it == m.images.end() || !it->second.registered) continue;
-                src.push_back(track.placed(img).c);
-                dst.push_back(cameraCenter(it->second.pose));
-            }
-            Sim3 T;
-            if (src.size() >= 8 && estimateSim3(src, dst, T) && T.scale > 0) {
-                double sum = 0, worst = 0, up_sum = 0, up_worst = 0;
-                const Vec3 up = mul(T.R, Vec3{0, 0, 1});
-                for (size_t i = 0; i < src.size(); i++) {
-                    const Vec3 d = (transformPoint(T, src[i]) - dst[i]) * (1.0 / T.scale);
-                    sum += d.dot(d);
-                    worst = std::max(worst, d.norm());
-                    up_sum += d.dot(up) * d.dot(up);
-                    up_worst = std::max(up_worst, std::fabs(d.dot(up)));
-                }
-                L::diag(Tag::Map, "[track] chunk %zu: the seeded model sits %.2f RMS, %.2f at most, "
-                        "from the track (%.2f and %.2f of it in height; scale %.4f)", n,
-                        std::sqrt(sum / src.size()), worst, std::sqrt(up_sum / src.size()), up_worst,
-                        T.scale);
-            }
-        }
-        if (m.numRegistered() < 2 || m.points3D.empty()) continue;
-        mapper.recordCameras(m);
-        out.push_back(std::move(m));
-        chunk_of.push_back(n - 1);
-    }
-    mapper.onSeedProgress([&](double done) { tell(seeds + (1.0 - seeds) * done); });
-    joinTrackedModels(mapper, track, out, chunk_of, verbose);
-    tell(1.0);
+    po.placed = [](uint32_t img) { events::map_placed(img); };
+    PathSeedStats st;
+    std::vector<Reconstruction> out = seedFollowedPaths(mapper, track, n_images, po, &st);
+    if (verbose && st.joined)
+        L::out(Tag::Map, M::track_joined, {(long long)(st.joined + st.lots), (long long)st.models});
     return out;
 }
 
@@ -1698,10 +1589,26 @@ std::vector<Reconstruction> runMapper(Mapper& mapper, const MatchesDatabase& db,
                                       const std::vector<FeatureSet>& feats, SfmConfig& cfg,
                                       AssembleStats& ast, const TrackPriors* track) {
     const bool bup = cfg.mapper_mode == "bottom-up" || cfg.mapper_mode == "hierarchical";
+    progress::capture_images((uint32_t)feats.size());
     AssembleOptions ao = cfg.assemble;
     ao.verbose = !cfg.quiet;
     std::vector<Reconstruction> models;
-    if (cfg.mapper_mode == "global") {
+    // A camera track's poses start the model: a stretch followed is a
+    // reconstruction already. Bottom-up takes them atom by atom, and the
+    // global mapper as where its one solve begins (sfm/map/GlobalPaths.h).
+    std::vector<Reconstruction> start;
+
+    // ... unless one is firm: in metres and held through every solve, a
+    // global solve can only find it again (18 images fewer of one walk).
+    bool firm = false;
+    if (track && cfg.mapper_mode == "global")
+        for (const FollowedStretch& s : track->stretches()) firm = firm || s.firm;
+    if (track && !bup && (cfg.mapper_mode != "global" || firm))
+        start = seedTrackedModels(mapper, *track, db.images.size(), cfg.manager, !cfg.quiet);
+    if (!start.empty()) {
+        ao.tag = "map";
+        models = assembleModels(mapper, growSeeded(mapper, std::move(start), !cfg.quiet), cfg.manager, ao, ast);
+    } else if (cfg.mapper_mode == "global") {
         if (!cfg.quiet) L::out(Tag::Map, M::map_global_start);
         events::stage_begin(Stage::GlobalInitialize, 10000);
         mapper.initializeCameras();
@@ -1725,6 +1632,8 @@ std::vector<Reconstruction> runMapper(Mapper& mapper, const MatchesDatabase& db,
         go.rigs = mapper.rigs();
         go.rotation_priors = mapper.priors();
         go.position_priors = mapper.priors();
+        go.sequences = mapper.sequences();
+        go.sequence_window = mapper.options().sequence_window;
         go.fixed_focals = mapper.options().given_focal_cameras;
         go.min_triangulation_angle = cfg.mapper.min_tri_angle_deg * M_PI / 180.0;
         go.position_solver = [&](GlobalPositionProblem& problem, const GlobalPositionOptions& options) {
@@ -1738,6 +1647,23 @@ std::vector<Reconstruction> runMapper(Mapper& mapper, const MatchesDatabase& db,
             L::out(Tag::Map, M::map_global_initial,
                    {(long long)gs.edges, (long long)gs.tracks, (long long)gs.conflicting,
                     (long long)gs.models});
+        if (!cfg.quiet && gs.path_units)
+            L::out(Tag::Map, M::map_global_paths,
+                   {(long long)gs.path_units, (long long)gs.path_cameras, (long long)gs.cameras});
+        if (!cfg.quiet && gs.path_turned)
+            L::diag(Tag::Map, "[global] %zu map(s) of the camera track kept its own turns: the rotation average "
+                    "disagreed with them", gs.path_turned);
+        if (gs.path_contradicted && track) {
+            // Built on the track's stretches instead, as the flat mapper builds.
+            if (!cfg.quiet) L::out(Tag::Map, M::map_global_yields);
+            events::stage_end(Stage::GlobalInitialize);
+            start = seedTrackedModels(mapper, *track, db.images.size(), cfg.manager, !cfg.quiet);
+            ao.tag = "map";
+            models = assembleModels(mapper, start.empty() ? mapper.run() : growSeeded(mapper, std::move(start), !cfg.quiet),
+                                    cfg.manager, ao, ast);
+            if (!models.empty()) sfm::progress::model(models.front(), /*force=*/true);
+            return models;
+        }
         events::stage_end(Stage::GlobalInitialize);
         events::stage_begin(Stage::Refine);
         if (!models.empty()) progress::model(models.front(), true);
@@ -1747,41 +1673,13 @@ std::vector<Reconstruction> runMapper(Mapper& mapper, const MatchesDatabase& db,
         if (!models.empty()) models = assembleModels(mapper, std::move(models), cfg.manager, ao, ast);
     } else if (!bup) {
         ao.tag = "map";
-        std::vector<Reconstruction> start;
-        if (track) start = seedTrackedModels(mapper, *track, db.images.size(), !cfg.quiet);
-        if (start.empty()) {
-            start = mapper.run();
-        } else {
-            // What no chunk covers is first grown into from the seeded models,
-            // largest first; only the rest seeds models of its own. Seeded
-            // first, a phone clip beside a 360 walk made twelve models to join.
-            std::vector<size_t> order(start.size());
-            for (size_t i = 0; i < order.size(); i++) order[i] = i;
-            std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-                return start[a].numRegistered() > start[b].numRegistered();
-            });
-            for (size_t i : order) {
-                std::vector<const Reconstruction*> others;
-                for (size_t j = 0; j < start.size(); j++)
-                    if (j != i) others.push_back(&start[j]);
-                Mapper::GrowStats gs;
-                Reconstruction grown = mapper.continueFrom(start[i], &gs, others);
-                if (!gs.registered) continue;
-                if (!cfg.quiet)
-                    L::diag(Tag::Map, "[map] seeded model %zu grew from %u to %u image(s)", i + 1,
-                            (unsigned)gs.before, (unsigned)gs.after);
-                start[i] = std::move(grown);
-                mapper.recordCameras(start[i]);
-            }
-            mapper.claimAll(start);
-            mapper.seedFurtherModels(start);
-        }
-        models = assembleModels(mapper, std::move(start), cfg.manager, ao, ast);
+        models = assembleModels(mapper, mapper.run(), cfg.manager, ao, ast);
     } else {
         ao.tag = "bup";
         BottomUpStats bs;
         BottomUpOptions bo = cfg.bup;
         bo.verbose = !cfg.quiet;
+        bo.follow_paths = track != nullptr;
         models = bottomUpReconstruct(mapper, db, feats, bo, cfg.manager, ao, bs);
         ast = bs.assemble;
     }
@@ -1872,7 +1770,8 @@ void printCameraSetup(Tag tag, const CameraSetup& cs,
         L::err(tag, M::match_camera_line,
                {(long long)kv.first, (long long)counts[kv.first], (long long)c.width,
                 (long long)c.height, camInfo(c.model).cli_name, c.focal(),
-                (cs.focal_known.count(kv.first)   ? M::focal_prior
+                (cs.held.count(kv.first)          ? M::focal_exact
+                 : cs.focal_known.count(kv.first) ? M::focal_prior
                  : cs.focal_given.count(kv.first) ? M::focal_given
                                                   : M::focal_guessed).get()});
     }
@@ -3199,6 +3098,7 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
     mapopt.initial_cameras = cs.cameras;
     mapopt.known_focal_cameras = cs.focal_known;
     mapopt.given_focal_cameras = cs.focal_given;
+    mapopt.held_cameras = cs.held;
     mapopt.measured_focal_cameras = cs.focal_measured;
 
     t0 = now();

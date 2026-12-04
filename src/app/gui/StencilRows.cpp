@@ -1,6 +1,7 @@
 #include "app/gui/StencilRows.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <iterator>
 #include <map>
@@ -21,18 +22,29 @@ bool same_shapes(const std::vector<app::MaskShape>& a, const std::vector<app::Ma
     return true;
 }
 
+// A drawn list against a saved set's, which keeps 6 significant digits.
+bool saved_as(const std::vector<app::MaskShape>& saved, const std::vector<app::MaskShape>& drawn) {
+    auto within = [](float a, float b) {
+        return std::fabs(a - b) <= 1e-5f * std::max({1.0f, std::fabs(a), std::fabs(b)});
+    };
+    if (saved.size() != drawn.size()) return false;
+    for (size_t i = 0; i < saved.size(); i++) {
+        const app::MaskShape& a = saved[i];
+        const app::MaskShape& b = drawn[i];
+        if (a.kind != b.kind || a.remove != b.remove || a.pts.size() != b.pts.size() ||
+            !within(a.cx, b.cx) || !within(a.cy, b.cy) || !within(a.rx, b.rx) ||
+            !within(a.ry, b.ry))
+            return false;
+        for (size_t k = 0; k < a.pts.size(); k++)
+            if (!within(a.pts[k], b.pts[k])) return false;
+    }
+    return true;
+}
+
 // What app::apply_mask_set puts on `camera`.
 const std::vector<app::MaskShape>& list_for(const app::MaskSet& set, const std::string& camera) {
     const auto it = set.cameras.find(camera);
     return it == set.cameras.end() ? set.shapes : it->second;
-}
-
-// What a row of the table gets: a lens a per-camera set does not name takes
-// its first camera's list, since the lenses of one camera usually share theirs.
-const std::vector<app::MaskShape>& row_list(const app::MaskSet& set, const std::string& camera) {
-    if (set.cameras.count(camera) || !set.shapes.empty() || set.cameras.empty())
-        return list_for(set, camera);
-    return set.cameras.begin()->second;
 }
 
 // Whether a row seen for the first time follows the areas of `above`. Not on
@@ -172,6 +184,12 @@ bool border_edited(const app::CameraStencil& before, const app::CameraStencil& a
 }
 
 }  // namespace
+
+const std::vector<app::MaskShape>& row_list(const app::MaskSet& set, const std::string& camera) {
+    if (set.cameras.count(camera) || !set.shapes.empty() || set.cameras.empty())
+        return list_for(set, camera);
+    return set.cameras.begin()->second;
+}
 
 std::vector<StencilRow> stencil_rows(const std::vector<std::vector<std::string>>& keys) {
     std::vector<StencilRow> out;
@@ -408,7 +426,7 @@ int row_set(const std::vector<app::MaskSet>& sets, const StencilRow& row,
             const app::CameraStencil& cs) {
     if (cs.mask.shapes.empty()) return -1;
     for (size_t s = 0; s < sets.size(); s++)
-        if (same_shapes(row_list(sets[s], row.camera), cs.mask.shapes)) return (int)s;
+        if (saved_as(row_list(sets[s], row.camera), cs.mask.shapes)) return (int)s;
     return -1;
 }
 
@@ -420,7 +438,7 @@ int common_set(const std::vector<app::MaskSet>& sets, const StencilOwners& in,
     for (size_t s = 0; s < sets.size(); s++) {
         bool all = true;
         for (const StencilRow& r : rows)
-            all = all && same_shapes(list_for(sets[s], r.camera), row_stencil(in, r).mask.shapes);
+            all = all && saved_as(list_for(sets[s], r.camera), row_stencil(in, r).mask.shapes);
         if (all) return (int)s;
     }
     return -1;

@@ -104,6 +104,16 @@ int main() {
 
     shape(3840, 7680, 2, true);    // a QooCam 3 Ultra .mp4, one lens above the other
 
+    // What a file is taken for by whoever cuts its frames apart or follows them.
+    expect(app::file_packed_lenses("clip.lrv", 1664, 832) == 2 && app::file_packed_lenses("A.PRX", 1920, 960) == 2,
+           "an .lrv or a .prx at 2:1 holds two lenses");
+    expect(app::file_packed_lenses("CAM_0001_D.LRF", 2048, 1024) == 2 &&
+               app::file_packed_lenses("CAM_0001_D.xrf", 2048, 1024) == 2,
+           "a DJI .LRF or Xtra .XRF at 2:1 holds two lenses");
+    expect(app::file_packed_lenses("one.insp", 2880, 2880) == 1, "an .insp at 1:1 holds one");
+    expect(app::file_packed_lenses("clip.mp4", 1664, 832) == 0 && app::file_packed_lenses("clip.lrv", 0, 0) == 0,
+           "a plain .mp4 at 2:1 is not taken apart, nor a file of no size");
+
     cut(4, 2, /*stacked=*/false);
     cut(2, 4, /*stacked=*/true);
 
