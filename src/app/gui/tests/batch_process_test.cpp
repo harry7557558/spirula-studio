@@ -304,6 +304,34 @@ static void per_input_unwrap() {
              back.rows[1].pano_mode == app::Pano360Mode::Equirect);
 }
 
+// A capture on a camera card gets its dataset beside DCIM/, never among the
+// camera's own files; a folder picked inside DCIM/ is flagged.
+static void output_outside_camera_folder(const fs::path& root) {
+    const fs::path card = root / "card";
+    const fs::path camera = card / "DCIM" / "Camera01";
+    fs::create_directories(camera);
+    gui::PrepInput video;
+    video.path = (camera / "VID_20261205_101010_00_001.insv").string();
+    video.is_video = true;
+    const std::string ws = gui::default_workspace({video});
+    SS_CHECK(fs::path(ws) == card / "VID_20261205_101010_00_001_dataset");
+    SS_CHECK(gui::workspace_named_by({video}, ws));
+    SS_CHECK(!gui::in_camera_folder(ws));
+    SS_CHECK(gui::in_camera_folder(camera.string()));
+    SS_CHECK(gui::in_camera_folder((card / "dcim").string()));
+    SS_CHECK(!gui::in_camera_folder((card / "DCIM_dataset").string()));
+
+    gui::PrepInput photos;
+    photos.path = camera.string();
+    SS_CHECK(fs::path(gui::default_workspace({photos})) == card / "Camera01_dataset");
+    SS_CHECK(fs::path(gui::default_workspace({video, video})) == card / "Camera01_dataset");
+
+    gui::PrepInput elsewhere;
+    elsewhere.path = (root / "clips" / "walk.mp4").string();
+    elsewhere.is_video = true;
+    SS_CHECK(fs::path(gui::default_workspace({elsewhere})) == root / "clips" / "walk_dataset");
+}
+
 int main() {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path root = fs::temp_directory_path() /
@@ -321,6 +349,7 @@ int main() {
     queue_save_denial();
     running_task_forecast();
     per_input_unwrap();
+    output_outside_camera_folder(root);
     fs::remove_all(root);
     std::printf("batch_process_test: %d failures\n", failures);
     return failures ? 1 : 0;

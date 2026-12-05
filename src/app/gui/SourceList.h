@@ -49,10 +49,12 @@ void refresh_subcameras(std::vector<PrepInput>& sources);
 // where any folder is on a rig is left alone, since that was the user's call.
 void guess_source_rigs(std::vector<PrepInput>& sources, bool force);
 
-// The output folder this list implies, and whether that folder is the dataset
-// itself (a picked images/ has its reconstruction written beside it) rather
-// than a fresh one to be created next to the input.
+// The output folder this list implies: the dataset itself for a picked images/,
+// else a fresh one next to the input -- next to DCIM/ for a camera card's, so
+// the run writes nothing among the camera's own files.
 std::string default_workspace(const std::vector<PrepInput>& sources);
+// Is `path` a DCIM folder or inside one (a camera card's media)?
+bool in_camera_folder(const std::string& path);
 // Is `ws` one default_workspace() gives these inputs -- the folder itself or
 // one of its _2, _3 -- whatever it holds by now?
 bool workspace_named_by(const std::vector<PrepInput>& sources, const std::string& ws);

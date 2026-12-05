@@ -1831,6 +1831,21 @@ SS_MSG(output_folder,
     RU("Папка выходного набора данных"),
     TR("Çıktı veri kümesi klasörü"));
 
+SS_MSG(output_in_camera_folder,
+    EN("Inside a camera's DCIM folder: the camera may stop listing its own files once the run writes here. Choose a folder outside DCIM."),
+    JA("カメラの DCIM フォルダ内です。ここに書き込むと、カメラが自身のファイルを一覧に出さなくなることがあります。DCIM の外のフォルダを選んでください。"),
+    ZH_HANS("位于相机的 DCIM 文件夹内：在此写入后，相机可能不再列出自己的文件。请选择 DCIM 以外的文件夹。"),
+    ZH_HANT("位於相機的 DCIM 資料夾內：在此寫入後，相機可能不再列出自己的檔案。請選擇 DCIM 以外的資料夾。"),
+    KO("카메라의 DCIM 폴더 안입니다. 여기에 기록하면 카메라가 자신의 파일을 목록에 보여 주지 않을 수 있습니다. DCIM 밖의 폴더를 고르세요."),
+    DE("Liegt im DCIM-Ordner einer Kamera: Die Kamera zeigt ihre eigenen Dateien eventuell nicht mehr an, sobald der Lauf hier schreibt. Wählen Sie einen Ordner außerhalb von DCIM."),
+    FR("Dans le dossier DCIM d'un appareil : l'appareil peut cesser de lister ses propres fichiers dès que l'exécution écrit ici. Choisissez un dossier hors de DCIM."),
+    ES("Dentro de la carpeta DCIM de una cámara: la cámara puede dejar de mostrar sus propios archivos cuando la ejecución escriba aquí. Elija una carpeta fuera de DCIM."),
+    PT("Dentro da pasta DCIM de uma câmera: a câmera pode deixar de listar os próprios arquivos quando a execução gravar aqui. Escolha uma pasta fora de DCIM."),
+    IT("Dentro la cartella DCIM di una fotocamera: la fotocamera può smettere di elencare i propri file quando l'esecuzione scrive qui. Scegli una cartella fuori da DCIM."),
+    NL("In de DCIM-map van een camera: de camera kan zijn eigen bestanden niet meer tonen zodra de run hier schrijft. Kies een map buiten DCIM."),
+    RU("Внутри папки DCIM камеры: камера может перестать показывать свои файлы, когда запуск запишет сюда данные. Выберите папку вне DCIM."),
+    TR("Bir kameranın DCIM klasörünün içinde: çalıştırma buraya yazınca kamera kendi dosyalarını listelemeyebilir. DCIM dışında bir klasör seçin."));
+
 SS_MSG(resume_previous,
     EN("Resume previous run"),
     JA("前回の実行を再開する"),

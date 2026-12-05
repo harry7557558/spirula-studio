@@ -736,6 +736,7 @@ void GuiApp::draw_dataset_source() {
                   FileDialog::Mode::Folder);
     }
     ImGui::PopID();
+    if (in_camera_folder(_workspace)) ui::TextColoredWrapped(kWarn, dmsg::output_in_camera_folder);
 
     // What is there already: what a run can pick up and what it would write
     // over. The output is often the input folder (images/ + masks/), so the

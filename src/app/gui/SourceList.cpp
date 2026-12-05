@@ -82,6 +82,18 @@ std::string fresh_workspace(const std::string& base) {
     return base;
 }
 
+// The outermost DCIM folder at or above `p`, or empty if there is none.
+fs::path camera_media_root(const fs::path& p) {
+    fs::path at;
+    for (const fs::path& part : p) {
+        at /= part;
+        std::string n = part.string();
+        for (char& c : n) c = (char)std::tolower((unsigned char)c);
+        if (n == "dcim") return at;
+    }
+    return {};
+}
+
 // Is this folder the `images/` of a dataset folder, rather than a folder of
 // photos that happens to hold them? (resolve_photo_folder is what put us here.)
 bool named_images(const fs::path& p) {
@@ -302,6 +314,11 @@ std::string workspace_base(const std::vector<PrepInput>& sources, bool& exact) {
         const fs::path dir = fs::path(sources[0].path).parent_path();
         base = (dir / (dir.filename().string() + "_dataset")).string();
     }
+    // Beside a camera card's DCIM/, not in it: the camera can stop listing its
+    // own videos once thousands of other files land there.
+    const fs::path dcim = camera_media_root(base);
+    if (!exact && !dcim.empty() && !dcim.parent_path().empty())
+        base = (dcim.parent_path() / fs::path(base).filename()).string();
     return base;
 }
 
@@ -328,6 +345,10 @@ bool workspace_named_by(const std::vector<PrepInput>& sources, const std::string
     return true;
 }
 
+
+bool in_camera_folder(const std::string& path) {
+    return !path.empty() && !camera_media_root(fs::path(path)).empty();
+}
 
 bool any_pano360(const std::vector<PrepInput>& sources) {
     for (const PrepInput& s : sources)
