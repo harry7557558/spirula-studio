@@ -2453,6 +2453,58 @@ SS_MSG(background_image_hint,
     RU("Эквиректангулярное изображение (PNG, JPEG, HDR или EXR)"),
     TR("Eş dikdörtgen görüntü (PNG veya JPEG)"));
 
+SS_MSG(image_up_y,
+    EN("Y up"), JA("Y 上"), ZH_HANS("Y 朝上"), ZH_HANT("Y 朝上"),
+    KO("Y 위"), DE("Y oben"), FR("Y dessus"), ES("Y arriba"),
+    PT("Y acima"), IT("Y su"), NL("Y boven"),
+    RU("Y вверх"), TR("Y yukarı"));
+SS_MSG(image_up_z,
+    EN("Z up"), JA("Z 上"), ZH_HANS("Z 朝上"), ZH_HANT("Z 朝上"),
+    KO("Z 위"), DE("Z oben"), FR("Z dessus"), ES("Z arriba"),
+    PT("Z acima"), IT("Z su"), NL("Z boven"),
+    RU("Z вверх"), TR("Z yukarı"));
+SS_MSG(image_up_help,
+    EN("The panorama's own up axis.\n- Y: a sky image Spirula wrote.\n"
+       "- Z: an ordinary lat-long panorama."),
+    JA("このパノラマ自身の上方向です。\n- Y: Spirula が書き出した空の画像。\n"
+       "- Z: 一般の正距円筒パノラマ。"),
+    ZH_HANS("这张全景图自己的上方向。\n- Y：Spirula 导出的天空图。\n"
+            "- Z：普通的经纬全景图。"),
+    ZH_HANT("這張全景圖自己的上方向。\n- Y：Spirula 匯出的天空圖。\n"
+            "- Z：普通的經緯全景圖。"),
+    KO("이 파노라마 자체의 위쪽 축입니다.\n- Y: Spirula가 내보낸 하늘 이미지.\n"
+       "- Z: 일반 정거원통 파노라마."),
+    DE("Die eigene Hochachse des Panoramas.\n- Y: ein von Spirula geschriebenes Himmelsbild.\n"
+       "- Z: ein gewöhnliches Lat-Long-Panorama."),
+    FR("L'axe vertical propre au panorama.\n- Y : une image de ciel écrite par Spirula.\n"
+       "- Z : un panorama lat-long ordinaire."),
+    ES("El eje vertical propio del panorama.\n- Y: una imagen de cielo escrita por Spirula.\n"
+       "- Z: un panorama lat-long normal."),
+    PT("O eixo vertical próprio do panorama.\n- Y: uma imagem de céu escrita pelo Spirula.\n"
+       "- Z: um panorama lat-long comum."),
+    IT("L'asse verticale proprio del panorama.\n- Y: un'immagine del cielo scritta da Spirula.\n"
+       "- Z: un normale panorama lat-long."),
+    NL("De eigen verticale as van het panorama.\n- Y: een hemelbeeld dat Spirula schreef.\n"
+       "- Z: een gewoon lat-long-panorama."),
+    RU("Собственная вертикальная ось панорамы.\n- Y: изображение неба, записанное Spirula.\n"
+       "- Z: обычная широтно-долготная панорама."),
+    TR("Panoramanın kendi yukarı ekseni.\n- Y: Spirula'nın yazdığı gökyüzü görüntüsü.\n"
+       "- Z: sıradan bir enlem-boylam panoraması."));
+SS_MSG(image_heading_help,
+    EN("Turns the panorama about its own pole, for a sun that should point elsewhere."),
+    JA("パノラマを極軸まわりに回し、太陽の向きを合わせます。"),
+    ZH_HANS("绕图的极轴旋转，让太阳落在该在的位置。"),
+    ZH_HANT("繞圖的極軸旋轉，讓太陽落在該在的位置。"),
+    KO("태양이 있어야 할 곳에 오도록 파노라마를 극축 둘레로 돌립니다."),
+    DE("Dreht das Panorama um seine Hochachse, damit die Sonne richtig steht."),
+    FR("Fait tourner le panorama autour de son axe, pour placer le soleil."),
+    ES("Gira el panorama sobre su eje vertical, para colocar el sol."),
+    PT("Gira o panorama em torno do seu eixo, para pôr o sol no lugar."),
+    IT("Ruota il panorama attorno al suo asse, per mettere il sole al posto giusto."),
+    NL("Draait het panorama om zijn as, zodat de zon goed staat."),
+    RU("Поворачивает панораму вокруг её оси, чтобы солнце встало на место."),
+    TR("Güneşi doğru yere koymak için panoramayı kendi ekseni çevresinde döndürür."));
+
 SS_MSG(background_sky_sh,
     EN("Sky from the checkpoint, SH {0}"),
     JA("チェックポイントの空、SH {0}"),

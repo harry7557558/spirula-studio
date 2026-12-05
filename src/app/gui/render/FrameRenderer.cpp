@@ -66,6 +66,18 @@ void camera_in(const CameraState& c, const spirula::Sim3& norm_to_world,
     }
 }
 
+// Turns the sampling about the image's own pole, so its horizon stays level.
+void heading_rows(float q[12], float degrees) {
+    if (degrees == 0.0f) return;
+    const double a = (double)degrees * 3.14159265358979323846 / 180.0;
+    const double c = std::cos(a), s = std::sin(a);
+    for (int k = 0; k < 4; k++) {
+        const double x = q[k], z = q[8 + k];
+        q[k]     = (float)(c * x + s * z);
+        q[8 + k] = (float)(-s * x + c * z);
+    }
+}
+
 // The camera's rays in a panorama's frame, rows as camera_in's: `up` at its
 // top and the world's +X (+Y when up is near X) at its centre, longitude
 // growing to the right -- Blender's and three.js's layout.
@@ -1265,10 +1277,20 @@ void FrameRenderer::composite() {
         glx::Uniform1i(_u[22 + i], 2 + i);
         glx::Uniform1i(_u[24 + i], sky[i] ? 1 : 0);
         float q[12] = {};
-        if (pano[i])
-            camera_in_panorama(_spec.cam, _spec.up, q);
-        else if (sky[i])
+        if (pano[i]) {
+            if (_spec.image_up == 0) {
+                // A Spirula sky image is written in the model's frame with +Y
+                // up, so it is sampled with the basis the model's own sky uses.
+                const int src = (i ? _spec.b : _spec.a).source;
+                if (src >= 0)
+                    camera_in(_spec.cam, _slots[(size_t)src]->view.norm_to_world, q);
+            } else {
+                camera_in_panorama(_spec.cam, _spec.up, q);
+            }
+            heading_rows(q, _spec.image_heading);
+        } else if (sky[i]) {
             camera_in(_spec.cam, _slots[(size_t)(i ? _spec.b : _spec.a).source]->view.norm_to_world, q);
+        }
         for (int r = 0; r < 3; r++)
             glx::Uniform3f(_u[26 + 3 * i + r], q[r * 4], q[r * 4 + 1], q[r * 4 + 2]);
     }

@@ -128,6 +128,8 @@ struct FrameSpec {
     float background[3] = {0, 0, 0};
     int backdrop = 0;                   // Backdrop (RenderProject.h)
     std::string image;                  // Sky: a panorama in place of the skies
+    int image_up = 0;                   // 0: +Y (a Spirula sky), 1: +Z (a lat-long)
+    float image_heading = 0.0f;         // degrees about that pole
     bool transparent = false;
 };
 

@@ -1063,6 +1063,26 @@ void RenderSession::draw_effects_section(float full) {
         if (!img_error.empty()) ui::TextColoredWrappedRaw(kErr, line);
         else ui::TextDisabledWrappedRaw(line);
     }
+    // A panorama's own axis and heading: Y up is what Spirula writes, Z up is
+    // an ordinary lat-long; the heading turns either about its pole.
+    if (sky_backdrop && !img.empty() && img_error.empty()) {
+        static const Msg* kImageUps[] = {&msg::image_up_y, &msg::image_up_z};
+        int u = std::clamp(_project.background_up, 0, 1);
+        ImGui::SetNextItemWidth(px(96.0f));
+        if (combo_msgs("##bgup", &u, kImageUps, 2)) {
+            _project.background_up = u;
+            project_changed();
+        }
+        ui::help_on_hover(msg::image_up_help);
+        ImGui::SameLine();
+        float heading = _project.background_heading;
+        ImGui::SetNextItemWidth(px(120.0f));
+        if (ui::SliderFloatRaw("##bgheading", &heading, 0.0f, 360.0f, "%.0f\xc2\xb0")) {
+            _project.background_heading = heading;
+            project_changed();
+        }
+        ui::help_on_hover(msg::image_heading_help);
+    }
 
     // The models, and how each is drawn.
     ui::SeparatorText(msg::sec_models);
