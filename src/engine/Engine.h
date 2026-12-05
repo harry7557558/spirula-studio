@@ -786,6 +786,15 @@ void engine_scene_set_background_sh(int slot, int sh_degree,
 // `params` is [7 * cells] floats (core/SphericalVoronoi.h); null clears it.
 void engine_scene_set_background_sv(int slot, int cells, int version, TorchTensorView params,
                                    int transfer = 0, bool is_linear = false);
+// A flat fill over the scene's sky; `rgb` is display-referred sRGB, and null
+// hands the scene back to the sky it carries.
+void engine_scene_set_background_color(int slot, const float rgb[3]);
+// An equirectangular picture over the scene's sky: `rgb` is display-referred
+// sRGB, 3 floats a texel, row-major, twice as wide as it is tall; null clears
+// it. +Z is up and +X sits at the middle column.
+void engine_scene_set_background_image(int slot, const float* rgb, int w, int h);
+// How far the picture is turned about the scene's +Z, in degrees.
+void engine_scene_set_background_heading(int slot, float degrees);
 
 // Overwrite one attribute array of a loaded slot in place, at the shape
 // engine_scene_set_data_3dgs uploaded it with. `field` names one of means /

@@ -11,6 +11,7 @@
 #include "app/gui/PreviewRenderer.h"
 #include "app/gui/HardwareSplatRenderer.h"
 #include "app/gui/ViewportInput.h"
+#include "app/gui/FileDialog.h"
 
 #include <array>
 #include <cstdint>
@@ -509,6 +510,13 @@ private:
     std::shared_ptr<const spirula::RegionOverlay> _roi_engine, _roi_preview;
     std::shared_ptr<const std::vector<uint8_t>> _roi_points_inside;
     bool _show_grid = false;         // axes + ground-plane grid overlay
+    // What shows behind the splats: 0 the model's sky, 1 a flat fill, 2 an
+    // equirectangular picture.
+    int _bg_mode = 0;
+    float _bg_color[3] = {0.12f, 0.12f, 0.13f};
+    std::string _bg_image;
+    float _bg_heading = 0.0f;   // degrees about the picture's pole
+    FileDialog _bg_dialog;
     float _frustum_scale = 1.0f;     // camera-frustum size multiplier
     float _point_px = 2.0f;          // preview cloud's point size, pixels across
     // 0 = auto (see render_scale), 1 = 50%, 2 = 75%, 3 = 100%

@@ -4,6 +4,7 @@
 #include "engine/Engine.h"
 #include "backend/api/BackendRuntime.h"
 #include "core/SphericalVoronoi.h"
+#include "core/ColorSpace.h"
 #include "engine/EngineCommon.h"
 #include "engine/EngineInternal.h"
 #include "engine/EngineState.h"
@@ -28,6 +29,14 @@ struct Scene {
     std::vector<float> cs_matrix;
     uint64_t cs_gen = 1;
     bool has_bg_sh = false;
+    // A flat fill, in working space, that outranks the sky while it is set.
+    bool has_bg_color = false;
+    float bg_color[3] = {0.0f, 0.0f, 0.0f};
+    // An equirectangular picture, in working space, that outranks both.
+    bool has_bg_image = false;
+    int bg_image_w = 0, bg_image_h = 0;
+    float bg_image_heading = 0.0f;
+    DeviceVector<float> bg_image;
     int bg_sh_degree = 0;
     int bg_transfer = 0;
     bool bg_is_linear = false;
@@ -286,6 +295,57 @@ void engine_scene_set_background_sv(int slot, int cells, int version, TorchTenso
     s.bg_sv_params = upload_dv<float>(buffer_name(slot, "bg_sv_params"), params);
 }
 
+// `rgb` is display-referred sRGB, as the colour picker gives it; null clears
+// the fill and the scene's sky shows again. The sky stays uploaded underneath,
+// so switching back is free.
+void engine_scene_set_background_color(int slot, const float rgb[3]) {
+    Scene& s = at(slot);
+    if (!rgb) {
+        s.has_bg_color = false;
+        return;
+    }
+    const auto t = s.cs_enabled ? (colorspace::Transfer)s.cs_transfer
+                                : colorspace::Transfer::Srgb;
+    for (int c = 0; c < 3; c++)
+        s.bg_color[c] = colorspace::display_to_working(std::clamp(rgb[c], 0.0f, 1.0f), t,
+                                                       s.cs_enabled && s.cs_is_linear);
+    s.has_bg_color = true;
+    s.has_bg_image = false;
+    s.bg_image = DeviceVector<float>{};
+}
+
+// `rgb` is display-referred sRGB, 3 floats a texel, row-major from the top;
+// null clears it. The scene converts into its own working space once, here.
+void engine_scene_set_background_image(int slot, const float* rgb, int w, int h) {
+    Scene& s = at(slot);
+    s.has_bg_image = false;
+    s.bg_image = DeviceVector<float>{};
+    s.bg_image_w = s.bg_image_h = 0;
+    if (!rgb || w < 2 || h < 1) return;
+    if (w % 2 != 0)
+        throw std::runtime_error(
+            "engine_scene_set_background_image: the image must be twice as wide as it is tall");
+    const auto t = s.cs_enabled ? (colorspace::Transfer)s.cs_transfer
+                                : colorspace::Transfer::Srgb;
+    const bool lin = s.cs_enabled && s.cs_is_linear;
+    std::vector<float> host((size_t)w * h * 3);
+    for (size_t i = 0; i < host.size(); i++)
+        host[i] = colorspace::display_to_working(std::clamp(rgb[i], 0.0f, 1.0f), t, lin);
+    TorchTensorView tv((uint64_t)(uintptr_t)host.data(), sizeof(float),
+                       {(int64_t)w * h * 3});
+    s.bg_image = upload_dv<float>(buffer_name(slot, "bg_image"), tv);
+    s.bg_image_w = w;
+    s.bg_image_h = h;
+    s.has_bg_image = true;
+    s.has_bg_color = false;
+}
+
+// Which axis the picture is up on, and how far it is turned about that axis.
+void engine_scene_set_background_heading(int slot, float degrees) {
+    Scene& s = at(slot);
+    s.bg_image_heading = degrees;
+}
+
 
 namespace {
 
@@ -360,7 +420,24 @@ void engine_scene_activate(int slot) {
         g_cs_gen = s.cs_gen;
     }
     auto& bg = engine().background;
-    if (s.has_bg_sh && s.bg_sh_coeffs.size() > 0) {
+    if (s.has_bg_image && s.bg_image.size() > 0) {
+        bg.mode = EngineBackground::Mode::Image;
+        bg.suppress = BackgroundSuppression::None;
+        bg.enabled = true;
+        bg.image_w = s.bg_image_w;
+        bg.image_h = s.bg_image_h;
+        bg.image_heading = s.bg_image_heading;
+        bg.image = s.bg_image;
+        bg.sh_coeffs = DeviceVector<float3>{};
+        bg.sv_params = DeviceVector<float>{};
+    } else if (s.has_bg_color) {
+        bg.mode = EngineBackground::Mode::Color;
+        bg.suppress = BackgroundSuppression::None;
+        bg.enabled = true;
+        bg.color = {s.bg_color[0], s.bg_color[1], s.bg_color[2]};
+        bg.sh_coeffs = DeviceVector<float3>{};
+        bg.sv_params = DeviceVector<float>{};
+    } else if (s.has_bg_sh && s.bg_sh_coeffs.size() > 0) {
         bg.mode = EngineBackground::Mode::Sh;
         bg.suppress = BackgroundSuppression::None;
         bg.enabled = true;
@@ -385,6 +462,7 @@ void engine_scene_activate(int slot) {
         bg.suppress = BackgroundSuppression::None;
         bg.sh_coeffs = DeviceVector<float3>{};
         bg.sv_params = DeviceVector<float>{};
+        bg.image = DeviceVector<float>{};
     }
 }
 
