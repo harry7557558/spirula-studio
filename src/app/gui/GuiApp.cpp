@@ -820,6 +820,7 @@ void GuiApp::draw_edit_exit_modal() {
     ui::TextWrapped(emsg::exit_body,
                     {doc ? fs::path(doc->source_path()).filename().string()
                          : std::string()});
+    e.draw_dense_choice();
     ImGui::BeginDisabled(!e.can_save_in_place());
     if (ui::Button(emsg::save_over)) {
         e.save_in_place();
