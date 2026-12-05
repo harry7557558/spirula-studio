@@ -415,6 +415,16 @@ void forward_3dgs(
             throw std::runtime_error("engine_forward: unknown primitive: " + primitive);
         }
 
+        // Backward launchers tell packed from [C, N] by non-null ids, and a
+        // pool slot first sized at nnz == 0 is null: keep a live 0-size view.
+        auto keep_packed = [](DeviceVector<int32_t>& ids, PoolSlot slot) {
+            if (ids.data_ptr()) return;
+            ids.resize(slot, 1);
+            ids = DeviceVector<int32_t>(TorchTensorView(
+                (uint64_t)ids.data_ptr(), sizeof(int32_t), {0LL}));
+        };
+        keep_packed(cam_ids, PoolSlot::ProjCameraIds);
+        keep_packed(gauss_ids, PoolSlot::ProjGaussianIds);
         engine().fwd.camera_ids = cam_ids;
         engine().fwd.gaussian_ids = gauss_ids;
         engine().fwd.aabb = vec_to_2d_aabb(aabb_vec);  // [nnz, 1] view for backward
