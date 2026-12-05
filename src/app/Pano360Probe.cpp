@@ -23,7 +23,9 @@ namespace {
 // About 0.5, 1.5 and 3 s in, at half size: what the verdict's thresholds were
 // measured on. Early, since the in-process decoder reads from the start.
 constexpr int64_t kFrames[] = {15, 45, 90};
-constexpr float kScale = 0.5f;
+#ifdef SS_HAVE_VIDEO
+constexpr float kScale = 0.5f;   // the half size those frames are decoded at
+#endif
 
 std::string lower_ext(const std::string& path) {
     std::string e = std::filesystem::path(path).extension().string();
