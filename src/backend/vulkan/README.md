@@ -135,7 +135,11 @@ grows.
   staging hop, mirroring CUDA's pinned fast path.
 - Pageable-host copies go through a persistently-mapped staging ring with
   timeline-based reclamation; sync copies wait, async-to-pageable degrades
-  to sync (same as CUDA).
+  to sync (same as CUDA). A sync copy into the device from pageable or
+  device memory submits every stream and then the copy, without a host
+  wait: one queue keeps it in order. Draining the queue for each one idled
+  the GPU 3 ms of a 27 ms step on a full-body rig (camera, ground truth and
+  scalar uploads), 28 s of a 237 s run.
 - `memset` = `vkCmdFillBuffer` with the byte replicated to a 32-bit word.
   Allocation sizes are rounded up to 4 so whole-tensor fills (the only
   pattern in the engine) never need a byte tail; non-4-aligned fills are
