@@ -923,6 +923,7 @@ void CompareView::draw_toolbar() {
         EditDoc* d = _edit.doc();
         const int linked = d ? d->linked_count() : 0;
         if (linked > 0) ui::TextDisabledWrapped(emsg::mesh_link_edits_help);
+        _edit.draw_dense_choice();
         // Waited for, so the pane reads back what was written; a save that
         // failed keeps the editor open with its error.
         auto save = [this, d, &finish] {

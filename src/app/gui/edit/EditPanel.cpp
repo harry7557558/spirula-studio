@@ -643,6 +643,7 @@ void EditSession::draw_panel() {
                              ImGuiCond_Appearing);
     if (ui::BeginPopupModal(msg::save_confirm_title)) {
         ui::TextWrapped(msg::save_confirm_body, {home});
+        draw_dense_choice();
         const int linked = d.linked_count();
         if (linked > 0) {
             // The other outputs of one run are the same surface; whether the
@@ -710,6 +711,28 @@ void EditSession::draw_panel() {
     }
 }
 
+void EditSession::draw_dense_choice() {
+    if (!_doc) return;
+    // Lists dense/ on disk, so not every frame; never while a save rewrites it.
+    const double now = ImGui::GetTime();
+    const bool stale = now - _dense_count_at > 1.0 || _dense_count_target != _save_target ||
+                       _dense_count_rev != _doc->placement_revision();
+    if (!busy() && stale) {
+        _dense_count_at = now;
+        _dense_count_target = _save_target;
+        _dense_count_rev = _doc->placement_revision();
+        try {
+            _dense_count = _doc->dense_to_move(_save_target);
+        } catch (const std::exception&) {
+            _dense_count = 0;
+        }
+    }
+    if (_dense_count <= 0) return;
+    _dense_asked_frame = ImGui::GetFrameCount();
+    ui::Checkbox(msg::move_dense_clouds, {(long long)_dense_count}, &_move_dense);
+    ui::help_on_hover(msg::move_dense_clouds_help);
+}
+
 // Training reads the cloud from disk, so an edit that is only in memory is
 // saved first -- over the original, or as a copy the run then starts from.
 void EditSession::draw_trainer_button(float full) {
@@ -743,6 +766,7 @@ void EditSession::draw_trainer_button(float full) {
     if (ui::BeginPopupModal(msg::to_trainer_title)) {
         _save_target = target;
         ui::TextWrapped(msg::to_trainer_body);
+        draw_dense_choice();
         ImGui::BeginDisabled(!can_save_in_place());
         if (ui::Button(msg::save_over)) {
             _train_after_save = true;
