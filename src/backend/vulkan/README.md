@@ -856,6 +856,14 @@ the engine level.
     chunks. Garden at 2594x1681, 2.5M splats: grid + rgb 4.65 ms ->
     1.31 ms a step. Reducing per subgroup instead cost more than v1 did:
     a tile's pixels spread over most of the levels.
+  - **Uniform depth and normal backward**: the same tile reduction
+    (`bilagrid_depth_bwd_tile`, `bilagrid_normal_bwd_tile`, shared
+    `bg_tile_reduce`) replaces v1 under the same condition when the input
+    gradient is discarded, as the engine always does. CUDA has a port in
+    `kernels/bilagrid/BilagridTileBwd.cuh`. Grid gradients match v1 to 2e-6
+    relative. A full-body capture rig at 300k splats with 8x8x4 geometry
+    grids: depth and normals 3.70 -> 1.59 ms a step, the run 260 s -> 237 s
+    (CUDA 252 s -> 233 s).
 - **Multi-scale per-pixel loss stack (phase 5, seventh slice)**:
   `kernels/PerPixelLoss.cpp` mirrors `compute_multi_scale_per_pixel_losses`
   (PerPixelLoss.cu) end to end — pyramid construction, per-scale grad
