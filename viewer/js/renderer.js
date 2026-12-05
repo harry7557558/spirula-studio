@@ -104,6 +104,7 @@ export class Renderer {
     this.hdr = null; this.hdrTex = null; this.hdrW = 0; this.hdrH = 0;
     this.model = null;   // { type, ... }
     this.sphere = null;  // { tex: cube texture, size, frame: 'model'|'upright' }
+    this.sphereShown = true;  // false: the fill colour, the sphere kept
   }
 
   // compile-time specialized program cache
@@ -460,7 +461,7 @@ export class Renderer {
     gl.viewport(0, 0, w, h);
     gl.clearColor(fill[0], fill[1], fill[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    if (!this.sphere) return;
+    if (!this.sphere || !this.sphereShown) return;
     const { prog, u } = this._prog('background', FULLSCREEN_VS, BACKGROUND_FS, { CAM_MODEL: cameraModel });
     gl.useProgram(prog);
     gl.disable(gl.DEPTH_TEST);

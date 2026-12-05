@@ -238,7 +238,9 @@ loaded as the background sphere, from a `?model=` URL's folder or from a
 dropped folder or file set. `&background=<url>` names an equirectangular
 image instead; `&bgframe=upright|model` overrides its orientation, which is
 the model's axes for `background.webp` and upright, +X at the centre, for
-anything else.
+anything else. The Show Image switch flips between the image and
+the background colour without unloading either; loading an image turns it
+on, picking a colour turns it off.
 
 `telemetry.html` is the IMU/GPS page. Its basemap fetches tiles from a public
 provider at view time, so that page needs network access and the provider's

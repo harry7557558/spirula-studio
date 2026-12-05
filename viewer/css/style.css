@@ -115,6 +115,7 @@ select:focus { border-color: var(--accent); }
 .toggle .track { position:absolute; inset:0; background: var(--slider-track); border-radius:9px; transition:.15s; }
 .toggle .track::after { content:''; position:absolute; left:2px; top:2px; width:14px; height:14px; border-radius:50%; background:#8a8ea2; transition:.15s; }
 .toggle input:checked + .track { background: var(--accent); }
+.toggle input:disabled + .track { opacity:.4; cursor:default; }
 .toggle input:checked + .track::after { transform: translateX(14px); background:#fff; }
 
 .btn {

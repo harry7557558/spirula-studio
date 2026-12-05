@@ -1030,6 +1030,14 @@ async function setBackgroundFile(file, frame, source) {
   try { renderer.setSphereImage(bitmap, sphereFrame(file.name, frame)); } finally { bitmap.close(); }
   sphereSource = source;
   setBGFileSilently(file);
+  showSphere(true);
+}
+
+// The image or the fill colour; the image stays loaded either way.
+function showSphere(on) {
+  renderer.sphereShown = on;
+  const sw = $('bg-show-image');
+  if (sw) { sw.checked = on && !!renderer.sphere; sw.disabled = !renderer.sphere; }
   dirty = true;
 }
 
@@ -1037,7 +1045,7 @@ function clearBackground() {
   renderer.clearSphere();
   sphereSource = null;
   $('bg_image').value = '';
-  dirty = true;
+  showSphere(false);
 }
 
 // `quiet`: a missing file is no error (the optional sky beside a model).
@@ -1135,11 +1143,13 @@ function wireControls() {
   bind('flat-shade','change', e => { opts.flatShade = e.target.checked; dirty=true; });
   bind('mesh-color','change', e => { opts.meshColor = e.target.checked; dirty=true; });
   bind('grid','change', e => { opts.showGrid = e.target.checked; dirty=true; });
-  // background: a fill colour, or an equirectangular image over it
+  // background: an equirectangular image, or a fill colour; the switch flips
+  // between them, and loading or picking one flips it to that side
   bind('bg-color','input', e => {
     opts.background = hexToRgb(e.target.value);
-    clearBackground();
+    showSphere(false);
   });
+  bind('bg-show-image','change', e => showSphere(e.target.checked));
   bind('bg_image', 'change', async e => {
     const file = e.target.files[0];
     if (!file) return;
