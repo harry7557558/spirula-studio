@@ -451,7 +451,7 @@ that was the difference.
 The CG path allocates no packed S, no Y, and no pair-entry lists, so VRAM
 stays linear in observations. Preprocessing also skips the pair-table sort (3.6 s -> 1.2 s
 there). Solver selection and the dense fallback are VRAM-aware: the budget
-is `--vram-budget` (default 90% of the device-local heap); `auto` picks
+is `--vram-budget` (default 90% of the device-local heap); GPU `auto` picks
 dense for small problems, CG when the dense estimate exceeds the budget,
 `n_dim > 8192`, or CG's estimated iteration costs under half the dense one's.
 That last test is about track length: the dense assembly is quadratic in it
@@ -483,7 +483,14 @@ block's largest diagonal and decouples it, where it used to cascade to NaN.
 
 `pickRealForDevice` steps down `double` -> `cpu`, and `cpu` is the same solver
 in fp64 on the host: same parameterization, same LM loop, same two linear
-solvers, same automatic selection between them, same `BAOverBudget` contract.
+solvers, and the same `BAOverBudget` contract. Host `auto` picks CG when
+its estimated iteration is cheaper than dense's; ties stay dense if it fits.
+GPU `auto` requires CG's estimate to be less than half of dense's. With
+observations available, both also pick CG when dense exceeds the dimension
+or memory limit.
+At the baseline's `n_dim > 8192` switch, the 64-thread benchmark measured
+4.13 s per dense Schur and linear step just before the switch and
+0.48–0.74 s per CG step just after it.
 Final costs match the fp64 GPU path to seven digits on real captures, and the
 assembled `S` and `g` match an independently written unreduced normal-equation
 reference to ~1e-15 (`sfm_ba_cpu_test`).

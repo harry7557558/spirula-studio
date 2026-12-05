@@ -735,6 +735,31 @@ void testLensPriorBuilder() {
     }
 }
 
+void testAutoCrossover() {
+    struct Case {
+        uint32_t images, points;
+        int free;
+        const char* expected;
+        const char* name;
+    };
+    for (const Case& c : {Case{16, 48, 10, "dense", "Auto keeps dense when cheaper than CG"},
+                          Case{24, 48, 10, "cg", "Auto picks CG when cheaper than dense"},
+                          // All 486 tracks span 27 views, giving equal estimates at n = 378.
+                          Case{27, 486, 8, "dense", "Auto keeps dense on an exact cost tie"}}) {
+        BAProblem p = makeProblem(8, c.images, c.points, c.images, 0.1, 29, c.free);
+        SolverOptions opt;
+        opt.real = RealCfg::CPU;
+        opt.solver = SolverSel::Auto;
+        opt.cg_fallback = CgFallback::Off;
+        opt.vram_budget_mb = 1024;
+        opt.verbose = false;
+        bacpu::Solver solver(p, opt);
+        solver.init();
+        report(c.name, p.num_obs == c.images * c.points &&
+                       std::strcmp(solver.stats().solver, c.expected) == 0 ? 0 : 1, 0.5);
+    }
+}
+
 // A full solve has to descend, and the two linear solvers have to agree on
 // where it lands.
 void testFullSolve(uint32_t model, uint32_t groups, uint32_t rig = 0) {
@@ -904,6 +929,7 @@ int run(int argc, char** argv) {
     testDenseSchurDeterminism();
     testIntrinsicsPrior();
     testLensPriorBuilder();
+    testAutoCrossover();
 
     if (!quick)
         for (uint32_t model : {3u, 6u, 7u, 8u})
