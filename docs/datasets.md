@@ -185,6 +185,9 @@ background"). Left unset it resolves per dataset: cut out when the only masks
 are the images' alpha; ignore otherwise. An explicit policy retains precedence. `config.json` records the
 resolved value. The dense panel and trainer use the same Mask mode control;
 Don't use masks disables both alpha and sidecar masks.
+A training image whose mask, once decoded, keeps no pixel at all has nothing
+to train on and reads as a PSNR of 0; the trainer names the first three it
+decodes and logs the total when training ends. Cut out never counts as empty.
 
 Which files carry alpha is read from their headers, then settled by decoding
 the first, middle and last of them: an RGBA export that is opaque everywhere is

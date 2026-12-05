@@ -177,6 +177,60 @@ void missing_file(const ImagePaths& paths, bool retry, std::atomic<int>& steps) 
     if (!retry) fs::rename(displaced, paths[0]);
 }
 
+// Masks of 0 or 255 for both images; `cut_out` trains masked pixels as empty.
+DataManager make_masked_manager(const ImagePaths& paths, const ImagePaths& masks, CacheMode mode,
+                                bool cut_out, std::vector<int32_t> train, std::vector<int32_t> val) {
+    DataManagerConfig cfg;
+    cfg.cache_mode = mode;
+    cfg.load_masks = true;
+    cfg.load_depths = cfg.load_normals = false;
+    cfg.segment_masks = cut_out;
+    cfg.seed = 42;
+    cfg.workers_rgb = 1;
+    cfg.prefetch_batches = 1;
+    std::vector<float> viewmats(32, 0.0f);
+    for (int i = 0; i < 4; ++i) viewmats[i * 5] = viewmats[16 + i * 5] = 1.0f;
+    return DataManager(cfg, {0, 0}, {0, 0}, {paths[0], paths[1]}, {masks[0], masks[1]}, {}, {},
+        {kWidth, kWidth}, {kHeight, kHeight}, {}, {}, std::move(viewmats),
+        {10, 10, 4, 4, 10, 10, 4, 4}, std::vector<float>(16, 0.0f),
+        {}, {}, {}, {}, {}, {}, {}, std::move(train), std::move(val));
+}
+
+void write_mask(const std::string& path, uint8_t value) {
+    std::array<uint8_t, kWidth * kHeight> pixels;
+    pixels.fill(value);
+    require(stbi_write_png(path.c_str(), kWidth, kHeight, 1, pixels.data(), kWidth) != 0,
+            "could not write mask fixture");
+}
+
+// Image 0's mask keeps nothing, image 1's everything; then a held-out image that keeps nothing.
+void empty_masks(const ImagePaths& paths, const fs::path& dir, CacheMode mode, std::atomic<int>& steps) {
+    const ImagePaths masks{(dir / "empty.png").string(), (dir / "full.png").string()};
+    write_mask(masks[0], 0);
+    write_mask(masks[1], 255);
+    {
+        auto manager = make_masked_manager(paths, masks, mode, false, {0, 1}, {});
+        for (int i = 0; i < 8; ++i, ++steps) manager.next_train_step();
+        require(manager.take_empty_masks() == std::vector<int32_t>{0},
+                "the fully masked training image was not reported, or the kept one was");
+        for (int i = 0; i < 8; ++i, ++steps) manager.next_train_step();
+        require(manager.take_empty_masks().empty(), "a fully masked image was reported twice");
+    }
+    {
+        auto manager = make_masked_manager(paths, masks, mode, true, {0, 1}, {});
+        for (int i = 0; i < 8; ++i, ++steps) manager.next_train_step();
+        require(manager.take_empty_masks().empty(), "a cut-out image trains as empty, not nothing");
+    }
+    {
+        const ImagePaths swapped{masks[1], masks[0]};
+        auto manager = make_masked_manager(paths, swapped, mode, false, {0}, {1});
+        for (int i = 0; i < 8; ++i, ++steps) manager.next_train_step();
+        DecodedBatch batch;
+        manager.fetch_one(1, batch);
+        require(manager.take_empty_masks().empty(), "a held-out image was reported as training");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -195,6 +249,8 @@ int main() {
         run_watched("missing-file retry", [&](auto& steps) { missing_file(paths, true, steps); });
         run_watched("missing-file abort", [&](auto& steps) { missing_file(paths, false, steps); });
         run_watched("DISK with holdout", [&](auto& steps) { train(paths, CacheMode::DISK, true, steps); });
+        run_watched("CPU fully masked", [&](auto& steps) { empty_masks(paths, dir, CacheMode::CPU, steps); });
+        run_watched("DISK fully masked", [&](auto& steps) { empty_masks(paths, dir, CacheMode::DISK, steps); });
         fs::remove_all(dir);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "FAIL %s\n", e.what());

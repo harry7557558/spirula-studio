@@ -395,6 +395,11 @@ private:
     // Swaps d's masks for what it shows of `roi`, ANDed with its own when
     // `own_masks`, written under `dir`. False, d untouched, without a region.
     bool apply_region_masks(ParsedDataset& d, bool own_masks, const std::filesystem::path& dir);
+    // Logs training images the DataManager found fully masked: the first few by
+    // name, the total when training ends. Region masks counted theirs up front.
+    void report_empty_masks(const std::vector<int32_t>& found);
+    bool _region_masks = false;
+    int64_t _empty_masks = 0;
     // What eval and the unsplit validation views decode with: one image at a time.
     DataManagerConfig scoring_dm_config(bool masks, const std::vector<uint8_t>& alpha,
                                         const std::vector<uint8_t>& turns) const;
