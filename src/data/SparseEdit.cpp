@@ -862,10 +862,11 @@ PlyLayout read_ply_layout(const fs::path& p) {
 void load3(const char* r, const int o[3], int bytes, bool swap, double v[3]) {
     for (int k = 0; k < 3; k++) {
         char b[8];
-        std::memcpy(b, r + o[k], (size_t)bytes);
-        if (swap) std::reverse(b, b + bytes);
+        const int n = bytes == 8 ? 8 : 4;
+        std::memcpy(b, r + o[k], (size_t)n);
+        if (swap) std::reverse(b, b + n);
         float f;
-        if (bytes == 8) std::memcpy(&v[k], b, 8);
+        if (n == 8) std::memcpy(&v[k], b, 8);
         else std::memcpy(&f, b, 4), v[k] = f;
     }
 }
@@ -874,10 +875,11 @@ void store3(char* r, const int o[3], int bytes, bool swap, const double v[3]) {
     for (int k = 0; k < 3; k++) {
         char b[8];
         const float f = (float)v[k];
-        if (bytes == 8) std::memcpy(b, &v[k], 8);
+        const int n = bytes == 8 ? 8 : 4;
+        if (n == 8) std::memcpy(b, &v[k], 8);
         else std::memcpy(b, &f, 4);
-        if (swap) std::reverse(b, b + bytes);
-        std::memcpy(r + o[k], b, (size_t)bytes);
+        if (swap) std::reverse(b, b + n);
+        std::memcpy(r + o[k], b, (size_t)n);
     }
 }
 
