@@ -95,7 +95,7 @@ bool snap_slider(const char* id, float* v, float lo, float hi, float step,
             const ImVec2 p = ImGui::GetCursorScreenPos();
             const float w = std::max(1.0f, ImGui::CalcItemWidth());
             const float h = ImGui::GetFrameHeight();
-            ImGui::InvisibleButton(id, ImVec2(w, h));
+            ui::InvisibleButtonRaw(id, ImVec2(w, h));
             float* drag = ImGui::GetStateStorage()->GetFloatRef(ImGui::GetID(id), *v);
             bool moved = false;
             if (ImGui::IsItemActivated()) {
