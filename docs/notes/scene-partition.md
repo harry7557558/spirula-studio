@@ -312,7 +312,8 @@ matches the full model.
    the nearest point over a footprint that grows as points come closer (so a
    sparse near floor still hides what lies behind it), fills holes from
    neighbours, keeps what nothing covers if its ray meets the region at all
-   (the sky past a bounded region does not), widens what is inside by a margin
+   (the sky past a bounded region does not, unless a skybox is trained:
+   then it is the skybox's only supervision), widens what is inside by a margin
    so the seam stays supervised, ANDs any existing mask, and writes the
    result under `<run>/roi_masks/` (`write_region_masks`). On Dataset A a
    third of the pixels drop out. A frame that shows none of the region keeps
