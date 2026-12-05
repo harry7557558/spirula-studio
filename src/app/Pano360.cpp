@@ -756,7 +756,7 @@ void pano360_remap(const Pano360Layout& l, const Pano360View& v,
             if (l.is_fisheye()) {
                 const double n = std::sqrt((double)x * x + (double)y * y + (double)z * z);
                 const double d[3] = {x / n, y / n, z / n};
-                float t[4], w;
+                float t[4], w = 0.0f;
                 const int taps = n > 0 ? fisheye_taps(l, d, t, w) : 0;
                 out.x[k] = taps ? t[0] : -1.0f;
                 out.y[k] = taps ? t[1] : -1.0f;
