@@ -87,6 +87,7 @@ static void test_dataset_preset() {
     s.sfm.prep.auto_rotate = false;
     s.sfm.prep.force_external_decode = true;
     s.sfm.prep.pano.mode = app::Pano360Mode::Equirect;
+    s.sfm.prep.pano.read = app::Pano360Read::Sphere;
     s.sfm.prep.pano.size = 2048;
     s.sfm.prep.pano.yaw = 10.0f;
     s.sfm.prep.pano.pitch = -20.0f;
@@ -233,6 +234,7 @@ static void test_dataset_preset() {
     CHECK_EQ(b.sfm.prep.auto_rotate, s.sfm.prep.auto_rotate);
     CHECK_EQ(b.sfm.prep.force_external_decode, s.sfm.prep.force_external_decode);
     CHECK(b.sfm.prep.pano.mode == s.sfm.prep.pano.mode);
+    CHECK(b.sfm.prep.pano.read == s.sfm.prep.pano.read);
     CHECK_EQ(b.sfm.prep.pano.size, s.sfm.prep.pano.size);
     CHECK_EQ(b.sfm.prep.pano.yaw, s.sfm.prep.pano.yaw);
     CHECK_EQ(b.sfm.prep.pano.pitch, s.sfm.prep.pano.pitch);

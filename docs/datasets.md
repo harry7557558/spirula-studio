@@ -882,8 +882,8 @@ rolled about 90 degrees), so either alone is complete; the first is the one
 standing upright and is the only one read. The 1008 px of side padding repeat
 the far side of the panorama from the other lens, so they are dropped. Its
 `PMOD` places it -- rows cut, then padding -- and both numbers have to agree
-about where the quarter turn lands; the 5.6K `PMOD` does not, so a 5.6K file
-is only ever the cube map.
+about where the quarter turn lands; the 5.6K `PMOD` does not, so the tags read
+a 5.6K file as the cube map.
 
 Each misread as the other is badly wrong. A cube map read as a panorama puts
 180 degrees of one track across 360, so its cube views come out with wedges
@@ -892,22 +892,42 @@ preview is the middle of one track stretched to 2:1. The column
 discontinuities cannot tell them apart: a panorama's padding ends at x=1008
 and x=4944, and so does each of a cube map's seam strips.
 
-So the frames decide (`app/Pano360Probe.h`). Three early frames of the first
-track, at 0.5, 1.5 and 3 s and half size, are read both ways
-(`pano360_evidence`):
+So the frames decide (`app/Pano360Probe.h`), for every file that says it is a
+.360 by its tags or its name, whatever the camera and size: firmware has
+changed the packing once without changing the tags, and could again. Each
+packing is placed on the tracks (`pano360_place`) -- as the tags place it
+where they fit, else a panorama from `PMOD`'s padding, or failing that a 2:1
+one as tall as the track -- and three early frames of the first track, at 0.5,
+1.5 and 3 s and half size, are read both ways (`pano360_evidence`):
 
 - **Seam echo.** In a cube map, the half strip after each cut is the other
   lens's copy of the half strip before it, so the gradients there correlate
-  across one strip's shift: 0.64-0.91 on the cube-map clips, 0.00-0.03 on the
-  panoramas, with either decoder.
+  across one strip's shift: 0.64-0.91 on the 8K cube maps, 0.00-0.03 on the
+  panoramas, with either decoder. A 5.6K cube map's 32 px strip is no such
+  copy: 0.00-0.22, and no better at full size.
 - **Padding wrap.** A panorama's padding repeats its far side 3936 px over:
-  0.53-0.69. A cube map's overcast sky and car bonnet can do as well (0.55), so
-  this decides only where no seam echoes.
+  0.53-0.69. A cube map's overcast sky and car bonnet can do as well (0.57), so
+  this decides only where no seam echoes; on the 5.6K files it stays at 0.18
+  or below.
 
-A start too dark or plain to show either stays undecided and is read as the
-cube map. The CLI decodes in process where it can and with ffmpeg otherwise; the
-GUI's source probe decodes in process only while the preview may use the
-device, and asks an undecided file again once it may.
+Thirteen clips, both decoders: every 8K one is decided by its frames and
+correctly, and the 5.6K ones (MAX, MAX TimeWarp, MAX 2 at 5.6K) mostly stay
+undecided. Undecided -- that, or a start too dark or plain to show either --
+keeps what the tags and shape say, the cube map where they fit both, and a
+tagged file they place as neither keeps its tracks as they are. The CLI
+decodes in process where it can and with ffmpeg otherwise; the GUI's source
+probe decodes in process only while the preview may use the device, and asks
+an undecided file again once it may.
+
+Where the frames get it wrong, say which: `--360-layout cubemap` or `pair`
+(`auto` by default), or the "(cube map)" and "(panorama pair)" entries of the
+GUI's "Unwrap into". The file is then read as asked whatever its tags say,
+placed as above, including a .360 the probe did not recognise at all. The one
+thing it cannot be asked is a cube map on tracks under three faces wide: the
+CLI refuses, and the GUI says so and keeps the file's own reading. The source
+preview's first view is what the run will write -- the panorama, or the views
+laid out where they meet on the sphere -- so a misread shows there before
+anything is extracted.
 
 The panorama numbers were measured, not documented: the padding boundaries fix
 the period at 3936; matching the two tracks against each other as one rotated
@@ -920,7 +940,7 @@ equirectangular camera model.
 
 `--360 faces` (the default) cuts **ten perspective views, five per lens**;
 `--360 equirect` makes one 2:1 panorama; the GUI offers the same two under
-"Unwrap into". (A MAX 2 is stitched already, so it gets **six** views instead
+"Unwrap into", each with the layout to read the tracks as. (A MAX 2 is stitched already, so it gets **six** views instead
 -- see below.) Faces are the default because a MAX file is **not stitched**:
 the two lenses meet at azimuth +-90 degrees -- the centre line of the side
 faces -- with real parallax across that seam, and no single camera model

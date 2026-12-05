@@ -1061,6 +1061,21 @@ SS_MSG(sam_decoded,
     RU("декодировано кадров: {0} за {1} мс ({2} в секунду)"),
     TR("çözülen kare: {0}, {1} ms (saniyede {2})"));
 
+SS_MSG(sam_360_no_cube_room,
+    EN("--360-layout cubemap needs tracks at least three times as wide as tall; these are {0} x {1}"),
+    JA("--360-layout cubemap には幅が高さの 3 倍以上のトラックが必要です。このファイルは {0} x {1} です"),
+    ZH_HANS("--360-layout cubemap 需要宽度至少为高度三倍的轨道；此文件为 {0} x {1}"),
+    ZH_HANT("--360-layout cubemap 需要寬度至少為高度三倍的軌道；此檔案為 {0} x {1}"),
+    KO("--360-layout cubemap 에는 너비가 높이의 3배 이상인 트랙이 필요합니다. 이 파일은 {0} x {1} 입니다"),
+    DE("--360-layout cubemap braucht Spuren, die mindestens dreimal so breit wie hoch sind; diese sind {0} x {1}"),
+    FR("--360-layout cubemap demande des pistes au moins trois fois plus larges que hautes ; celles-ci font {0} x {1}"),
+    ES("--360-layout cubemap necesita pistas al menos tres veces más anchas que altas; estas son de {0} x {1}"),
+    PT("--360-layout cubemap precisa de faixas pelo menos três vezes mais largas que altas; estas são {0} x {1}"),
+    IT("--360-layout cubemap richiede tracce larghe almeno tre volte l'altezza; queste sono {0} x {1}"),
+    NL("--360-layout cubemap vraagt sporen die minstens drie keer zo breed als hoog zijn; deze zijn {0} x {1}"),
+    RU("--360-layout cubemap требует дорожек шириной не меньше трёх высот; здесь {0} x {1}"),
+    TR("--360-layout cubemap en az yüksekliğinin üç katı genişlikte izler ister; bunlar {0} x {1}"));
+
 SS_MSG(sam_rotate_multiple_of_90,
     EN("--rotate must be a multiple of 90"),
     JA("--rotate は 90 の倍数でなければなりません"),

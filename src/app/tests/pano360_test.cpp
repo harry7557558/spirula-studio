@@ -112,6 +112,59 @@ void settle(int tw, int th, std::vector<uint32_t> pmod, const std::string& what)
            what + " a thumbnail is too small to say");
 }
 
+// Each packing placed on tracks whatever their tags say, which is what the
+// frames are read against and what --360-layout or the GUI's choice gets.
+void place() {
+    using P = app::Pano360Packing;
+    app::Pano360Layout l, strict, alt;
+    const app::Pano360Meta max = gopro({32, 1408, 1376});
+    app::pano360_detect(2, 4096, 1344, max, strict);
+    expect(app::pano360_place(P::Eac, 4096, 1344, max, l) && l == strict,
+           "a cube map that fits is placed as detected");
+    expect(app::pano360_place(P::Sphere, 4096, 1344, max, l) && l.face == 672 && l.margin == 704,
+           "a MAX's panorama takes PMOD's padding");
+    expect(app::pano360_place(P::Sphere, 2272, 736, {}, l) && l.face == 368 && l.margin == 400,
+           "untagged, a 2:1 panorama as tall as the track");
+    app::pano360_detect(2, 5952, 1920, gopro({48, 2016, 2016, 48}), strict, &alt);
+    expect(app::pano360_place(P::Sphere, 5952, 1920, gopro({48, 2016, 2016, 48}), l) && l == alt,
+           "a panorama that fits is placed as detected");
+    expect(app::pano360_place(P::Eac, 4000, 1000, gopro({}), l) && l.face == 1000 && l.strip == 500,
+           "a cube map past the strip ceiling is still placed");
+    expect(!app::pano360_place(P::Eac, 3840, 1920, {}, l), "but never under three faces wide");
+
+    // A panorama on taller tracks than it fills: the rows above and below it are no direction.
+    app::pano360_place(P::Sphere, 1000, 1000, {}, l);
+    float d[3];
+    expect(!app::pano360_direction(l, 0, 500, 10, d) && app::pano360_direction(l, 0, 500, 500, d),
+           "rows past a panorama's poles have no direction");
+}
+
+void choose() {
+    using R = app::Pano360Read;
+    using P = app::Pano360Packing;
+    app::Pano360Fit max;
+    const app::Pano360Meta tags = gopro({32, 1408, 1376});
+    app::pano360_detect(2, 4096, 1344, tags, max.found);
+    app::pano360_place(P::Eac, 4096, 1344, tags, max.eac);
+    app::pano360_place(P::Sphere, 4096, 1344, tags, max.sphere);
+    app::Pano360Layout out;
+    expect(max.choose(R::Auto, out) && out == max.found, "auto keeps the probe's");
+    expect(max.choose(R::Sphere, out) && out == max.sphere,
+           "a pair asked of a MAX is read as one, untested or not");
+    expect(max.choose(R::Eac, out) && out == max.eac, "asking what it is");
+
+    app::Pano360Fit wide;   // a 2:1 panorama pair: no room for three faces
+    app::pano360_place(P::Sphere, 3840, 1920, {}, wide.sphere);
+    wide.found = wide.sphere;
+    expect(!wide.choose(R::Eac, out) && out == wide.found, "no cube map without the room");
+
+    app::Pano360Fit unknown = max;   // tagged, and nothing told the packings apart
+    unknown.found = {};
+    expect(unknown.choose(R::Eac, out) && out == unknown.eac,
+           "an unrecognised .360 is read as the packing asked for");
+    expect(app::Pano360Fit{}.choose(R::Sphere, out) && !out.valid(), "no 360 file has nothing to refuse");
+}
+
 }  // namespace
 
 int main() {
@@ -135,6 +188,8 @@ int main() {
 
     settle(5952, 1920, {48, 2016, 2016, 48}, "8K high");
     settle(5888, 1920, {32, 1984, 1984, 32}, "8K standard");
+    place();
+    choose();
 
     std::printf(g_failures ? "\n%d FAILED\n" : "\nall passed\n", g_failures);
     return g_failures ? 1 : 0;

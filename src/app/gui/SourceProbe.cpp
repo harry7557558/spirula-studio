@@ -45,7 +45,7 @@ SourceProbeInfo probe(const std::string& path, const std::string& ffmpeg_exe,
     }
     if (!cancel.load() && out.video_tracks == 2 && is_pano360_path(path)) {
         const Pano360Probe p = probe_pano360(ffmpeg_exe, path, cancel, decode_gate_hook(gate));
-        out.pano360 = p.layout;
+        out.pano360_fit = p.fit;
         out.pano360_unsupported = p.unsupported;
         out.pano360_undecided = p.undecided;
         out.pano360_frames = (int)p.evidence.size();

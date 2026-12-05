@@ -142,9 +142,10 @@ void probe_sources(std::vector<PrepInput>& sources,
     // What a .360 actually holds: the extraction plan and the lens both follow
     // from the packing, not from the extension.
     for (PrepInput& s : sources) {
-        if (!s.is_video || s.pano360.valid() || !is_pano360_path(s.path)) continue;
+        if (!s.is_video || s.pano360_fit.any() || !is_pano360_path(s.path)) continue;
         const Pano360Probe p = probe_pano360(ffmpeg_exe, s.path, never, builtin);
-        s.pano360 = p.layout;
+        s.pano360_fit = p.fit;
+        s.pano360 = p.fit.found;
         s.pano360_unsupported = p.unsupported;
     }
     // A file with several lenses starts as a rig of its own; the row can
@@ -330,6 +331,38 @@ bool any_pano360(const std::vector<PrepInput>& sources) {
     return false;
 }
 
+bool any_pano360_fit(const std::vector<PrepInput>& sources) {
+    for (const PrepInput& s : sources)
+        if (s.pano360_fit.any()) return true;
+    return false;
+}
+
+bool apply_pano_read(std::vector<PrepInput>& sources, const app::Pano360Options& pano) {
+    bool changed = false;
+    for (PrepInput& s : sources) {
+        if (!s.pano360_fit.any()) continue;
+        app::Pano360Layout l;
+        s.pano360_fit.choose(pano.read, l);
+        if (l == s.pano360) continue;
+        s.pano360 = l;
+        changed = true;
+        // Tracks left as they are again: the lens a file of theirs has.
+        if (!l.valid()) {
+            s.camera_model = default_lens(s);
+            s.focal_factor = 0.0f;
+            s.lens_exact = false;
+        }
+    }
+    return changed;
+}
+
+bool pano_read_unfit(const std::vector<PrepInput>& sources, const app::Pano360Options& pano) {
+    app::Pano360Layout l;
+    for (const PrepInput& s : sources)
+        if (!s.pano360_fit.choose(pano.read, l)) return true;
+    return false;
+}
+
 bool any_fisheye_or_pano_lens(const std::vector<PrepInput>& sources,
                               const std::string& fallback) {
     for (const std::string& m :
@@ -489,14 +522,16 @@ void apply_capture_defaults(std::vector<PrepInput>& sources, SfmJob& sfm,
                             ColmapJob& colmap) {
     normalize_source_fps(sources, sfm.prep.video_fps);
     if (sources.empty()) return;
-    const bool dual = is_dual_lens(sources[0]);
+    apply_pano_read(sources, sfm.prep.pano);
+    const bool dual = is_dual_lens(sources[0]) ||
+                      (!sources[0].pano360.valid() && sources[0].video_tracks >= 2);
     sfm.pairs = kPairsPrefilter;
     apply_capture_order(sources, colmap);
     colmap.seq_loop_closure = true;   // if switched to sequential
     if (has_fisheye_lens(sources[0])) {
         colmap.camera_model = "THIN_PRISM_FISHEYE";
     }
-    // Several inputs are several cameras, and so is one dual-lens file.
+    // Several inputs are several cameras, and so is one file of two lenses.
     if (sources.size() > 1 || dual) {
         sfm.camera_mode = 1;
         colmap.camera_mode = 1;
@@ -538,6 +573,7 @@ void dataset_adapt_preset(const std::string& preset,
 void resolve_source_lenses(std::vector<PrepInput>& sources, SfmJob& sfm,
                            ColmapJob& colmap) {
     if (sources.empty()) return;
+    apply_pano_read(sources, sfm.prep.pano);
     if (any_pano360(sources)) {
         // Nothing on the panel can say "leave the packed tracks alone", and
         // the combo draws that state as "views", so a preset saved off a flat

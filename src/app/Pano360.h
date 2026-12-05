@@ -55,6 +55,12 @@ struct Pano360Meta {
 bool pano360_detect(int tracks, int width, int height, const Pano360Meta& meta,
                     Pano360Layout& out, Pano360Layout* alt = nullptr);
 
+// `packing` placed on two `width` x `height` tracks whatever the tags say: as
+// pano360_detect places it where they fit, else a panorama from PMOD's padding
+// or the shape. False only where a cube map's three faces do not fit across.
+bool pano360_place(Pano360Packing packing, int width, int height, const Pano360Meta& meta,
+                   Pano360Layout& out);
+
 // One grey frame of the first track at any width, read both ways: how well the
 // cube map's seam overlaps repeat one strip over (`strip`, as gradients) and the
 // panorama's padding its far side (`wrap`). False when the frame is too small.
@@ -96,12 +102,29 @@ void pano360_source(const Pano360Layout& l, float x, float y, float z, int& row,
 
 enum class Pano360Mode { Off, Faces, Equirect };
 
+// Which packing a file is read as. Stored in presets by number: append only.
+enum class Pano360Read { Auto, Eac, Sphere };
+
 struct Pano360Options {
     Pano360Mode mode = Pano360Mode::Off;
+    Pano360Read read = Pano360Read::Auto;
     int   size = 0;         // face side, or equirect width; 0 = from the layout
     // How the camera was held, degrees. Applied to the whole sphere, so a
     // 180 roll turns an inverted mount's views the right way up.
     float yaw = 0.0f, pitch = 0.0f, roll = 0.0f;
+};
+
+// What a probe made of a file: `found` is what Auto reads it as, and each
+// packing as pano360_place puts it on the tracks, so the user can overrule.
+struct Pano360Fit {
+    Pano360Layout found, eac, sphere;
+    bool any() const { return found.valid() || eac.valid() || sphere.valid(); }
+    bool operator==(const Pano360Fit& o) const {
+        return found == o.found && eac == o.eac && sphere == o.sphere;
+    }
+    bool operator!=(const Pano360Fit& o) const { return !(*this == o); }
+    // The layout `read` asks for; false, with `found`, where it has no room.
+    bool choose(Pano360Read read, Pano360Layout& out) const;
 };
 
 // One image per frame. The camera frame is x right, y down, z forward, `rot`

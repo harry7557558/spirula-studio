@@ -779,6 +779,8 @@ StepFields frames_fields(const PrepJob& job) {
         // The colours are baked into the frames, so another LUT is other frames.
         if (const std::string lut = input_lut(job, in); !lut.empty())
             add(f, "lut", scope, app::is_builtin_lut(lut) ? lut : norm_path(lut));
+        // Listed only for the newer packing, so a cube map's record from before compares equal.
+        if (in.pano360.sphere()) add(f, "pano_layout", scope, "pair");
         multi = multi || (!in.pano360.valid() && in.video_tracks >= 2);
         pano = pano || in.pano360.valid();
     }

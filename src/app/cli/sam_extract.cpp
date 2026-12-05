@@ -189,6 +189,7 @@ void usage() {
 
     std::fprintf(stderr, "\n%s\n", H::xh_360_section.get());
     help_row("    --360 <mode>", H::xh_360);
+    help_row("    --360-layout <l>", H::xh_360_layout);
     help_row("    --360-size <n>", H::xh_360_size);
     help_row("    --360-orient <y,p,r>", H::xh_360_orient);
 
@@ -349,6 +350,19 @@ bool parse_args(int argc, char** argv, Options& o) {
         }
         else if (a == "--ffmpeg") o.ffmpeg = next("--ffmpeg");
         else if (a == "--360") o.pano_mode = next("--360");
+        else if (a == "--360-layout") {
+            const std::string l = next("--360-layout");
+            if (l == "auto") o.pano.read = app::Pano360Read::Auto;
+            else if (l == "cubemap") o.pano.read = app::Pano360Read::Eac;
+            else if (l == "pair") o.pano.read = app::Pano360Read::Sphere;
+            else {
+                std::fprintf(stderr, "%s\n",
+                             spirula::i18n::format(
+                                 spirula::i18n::msg::cli::sam_unexpected_argument,
+                                 {"--360-layout " + l}).c_str());
+                return false;
+            }
+        }
         else if (a == "--360-size") o.pano.size = std::atoi(next("--360-size"));
         else if (a == "--360-orient") {
             const char* v = next("--360-orient");
@@ -494,7 +508,14 @@ int sam_cli_extract(int argc, char** argv) {
                 return true;
             };
         const app::Pano360Probe probe = app::pano360_probe(o.input, o.ffmpeg, builtin, never);
-        job.eac = probe.layout;
+        // A layout asked for is read as asked: only a cube map's room is checked.
+        if (!probe.fit.choose(o.pano.read, job.eac)) {
+            std::fprintf(stderr, "%s\n",
+                         spirula::i18n::format(spirula::i18n::msg::cli::sam_360_no_cube_room,
+                                               {probe.fit.sphere.track_w, probe.fit.sphere.track_h})
+                             .c_str());
+            return 2;
+        }
         if (job.eac.valid()) {
             o.pano.mode = o.pano_mode == "equirect" ? app::Pano360Mode::Equirect
                                                     : app::Pano360Mode::Faces;
@@ -504,12 +525,14 @@ int sam_cli_extract(int argc, char** argv) {
                 strip = std::max(strip, e.strip);
                 wrap += e.wrap / (float)probe.evidence.size();
             }
+            const bool asked = o.pano.read != app::Pano360Read::Auto;
             std::fprintf(stderr, "360: %d x %d tracks, %s%s -> %zu view(s) of %dx%d\n",
                          job.eac.track_w, job.eac.track_h,
                          job.eac.sphere() ? "panorama pair" : "cube map",
-                         probe.evidence.empty() ? ""
-                         : probe.undecided      ? " (frames did not tell)"
-                                                : " (by its frames)",
+                         asked                    ? " (as asked)"
+                         : probe.evidence.empty() ? ""
+                         : probe.undecided        ? " (frames did not tell)"
+                                                  : " (by its frames)",
                          job.views.size(), job.views[0].width, job.views[0].height);
             if (!probe.evidence.empty())
                 std::fprintf(stderr, "360: seam echo %.2f, padding wrap %.2f, %zu frame(s)\n",

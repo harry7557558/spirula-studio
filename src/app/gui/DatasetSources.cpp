@@ -124,9 +124,11 @@ void GuiApp::pump_source_probes() {
         _input_lens[path] = info.lens;
         s.pano360_unsupported = info.pano360_unsupported;
         // Changes once more only where frames settled what the tags left open.
-        if (info.pano360.valid() && s.pano360 != info.pano360) {
-            s.pano360 = info.pano360;
-            pano_changed = true;
+        if (s.pano360_fit != info.pano360_fit) {
+            const app::Pano360Layout was = s.pano360;
+            s.pano360_fit = info.pano360_fit;
+            s.pano360_fit.choose(_sfm_job.prep.pano.read, s.pano360);
+            pano_changed = pano_changed || s.pano360 != was;
         }
         // A file with several lenses starts as a rig of its own, once; the row
         // can still say otherwise.
@@ -600,7 +602,7 @@ void GuiApp::draw_dataset_source() {
         }
         if (masked && ImGui::IsItemHovered())
             ui::SetTooltip(dmsg::existing_masks_tooltip, {s.mask_dir});
-        if (s.pano360_unsupported) {
+        if (s.pano360_unsupported && !s.pano360.valid()) {
             ImGui::SameLine();
             ui::TextColored(kWarn, dmsg::pano360_unsupported);
             ui::help_on_hover(dmsg::pano360_unsupported_help);

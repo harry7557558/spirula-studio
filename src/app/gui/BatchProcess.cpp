@@ -734,6 +734,7 @@ bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
         DatasetSettings capture;
         apply_capture_defaults(sources, capture.sfm, capture.colmap);
         app::Pano360Options& pano = settings.sfm.prep.pano;
+        apply_pano_read(sources, pano);
         if (!any_pano360(sources)) {
             pano.mode = app::Pano360Mode::Off;
         } else {

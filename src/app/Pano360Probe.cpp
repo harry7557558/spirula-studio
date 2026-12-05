@@ -10,7 +10,9 @@
 #include "sfm/core/Telemetry.h"
 #endif
 
+#include <cctype>
 #include <cstdint>
+#include <filesystem>
 #include <iterator>
 #include <utility>
 
@@ -22,6 +24,12 @@ namespace {
 // measured on. Early, since the in-process decoder reads from the start.
 constexpr int64_t kFrames[] = {15, 45, 90};
 constexpr float kScale = 0.5f;
+
+std::string lower_ext(const std::string& path) {
+    std::string e = std::filesystem::path(path).extension().string();
+    for (char& c : e) c = (char)std::tolower((unsigned char)c);
+    return e;
+}
 
 void add_evidence(const Pano360Layout& eac, const Pano360Layout& sphere,
                   const std::vector<uint8_t>& grey, int w, int h,
@@ -107,24 +115,27 @@ Pano360Probe pano360_probe(const std::string& path, const std::string& ffmpeg_ex
     meta = Pano360Meta{pr.name, pr.mode};
 #endif
     const int w = tracks[0].first, h = tracks[0].second;
-    Pano360Layout sphere;
-    if (!pano360_detect(2, w, h, meta, out.layout, &sphere)) {
-        out.unsupported = pano360_unsupported(2, w, h, meta);
-        return out;
+    Pano360Fit& f = out.fit;
+    const bool detected = pano360_detect(2, w, h, meta, f.found);
+    if (detected || !meta.projection.empty() || lower_ext(path) == ".360") {
+        pano360_place(Pano360Packing::Eac, w, h, meta, f.eac);
+        pano360_place(Pano360Packing::Sphere, w, h, meta, f.sphere);
     }
-    if (!sphere.valid()) return out;
+    if (f.eac.valid() && f.sphere.valid()) {
 #ifdef SS_HAVE_VIDEO
-    out.evidence = builtin_evidence(path, out.layout, sphere, builtin, cancel);
+        out.evidence = builtin_evidence(path, f.eac, f.sphere, builtin, cancel);
 #else
-    (void)builtin;
+        (void)builtin;
 #endif
-    if (out.evidence.empty() && !cancel.load())
-        out.evidence = ffmpeg_evidence(path, ffmpeg_exe, out.layout, sphere, cancel);
-    switch (pano360_verdict(out.evidence)) {
-        case Pano360Verdict::Sphere: out.layout = sphere; break;
-        case Pano360Verdict::Undecided: out.undecided = true; break;
-        case Pano360Verdict::Eac: break;
+        if (out.evidence.empty() && !cancel.load())
+            out.evidence = ffmpeg_evidence(path, ffmpeg_exe, f.eac, f.sphere, cancel);
+        switch (pano360_verdict(out.evidence)) {
+            case Pano360Verdict::Sphere: f.found = f.sphere; break;
+            case Pano360Verdict::Eac: f.found = f.eac; break;
+            case Pano360Verdict::Undecided: out.undecided = true; break;
+        }
     }
+    out.unsupported = !f.found.valid() && !meta.projection.empty();
     return out;
 }
 

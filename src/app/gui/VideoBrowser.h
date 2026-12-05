@@ -49,9 +49,11 @@ public:
     ~VideoBrowser();
 
     // `src` reads frames as the run would; a valid `pano` adds the stitched
-    // view, turned as `orient` asks. A new `key` drops everything loaded.
+    // view, the panorama or the run's views as `orient.mode` asks and turned
+    // as it asks. A new `key` drops everything loaded but `playhead`.
     void set(const std::string& key, const PreviewSource& src,
-             const app::Pano360Layout& pano, const app::Pano360Options& orient);
+             const app::Pano360Layout& pano, const app::Pano360Options& orient,
+             double playhead = 0.0);
     void clear();
     const std::string& key() const { return _key; }
 
@@ -98,7 +100,8 @@ public:
 private:
     struct Gpu;   // the decoder kept open, where the build has one
 
-    // A picture of one instant: one per stream shown, or the stitched panorama.
+    // A picture of one instant: one per stream shown, the stitched panorama,
+    // or one per view of the run's plan.
     struct Want {
         long long index = -1;
         int side = 0;            // long edge asked for
@@ -123,6 +126,7 @@ private:
                        Frame& out, std::string& error);
     long long index_at(double seconds) const;
     int streams(bool stitched) const;
+    bool faces() const { return !_tiles.empty(); }
     void take_frames();
     // `active_lens` dims the lens a two-lens file is not extracting.
     void draw_frame(const ImVec2& box, const int* active_lens = nullptr);
@@ -133,6 +137,13 @@ private:
     app::Pano360Layout _pano;
     app::Pano360Options _orient;
     bool _stitched = true;          // 360 files: the panorama, not the tracks
+    // Faces mode: each view's place in the stitched picture, as fractions of it.
+    struct Tile {
+        float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    };
+    std::vector<Tile> _tiles;
+    float _grid_aspect = 2.0f;      // the stitched picture's width over height
+    float _grid_per_side = 1.0f;    // its long edge over a view's side
 
     std::shared_ptr<DecodeGate> _gate = std::make_shared<DecodeGate>();
     std::unique_ptr<Gpu> _gpu;

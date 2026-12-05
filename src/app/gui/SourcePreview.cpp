@@ -244,11 +244,12 @@ std::string SourcePreview::reload_key(const PreviewInput& in) const {
                     std::to_string(in.src.image_is_linear.has_value());
     // A video draws both lenses whichever is kept; a photo shows the one kept.
     if (in.kind == PreviewInput::Kind::Photos) k += '\n' + std::to_string(in.src.lens);
-    // The layout too: a MAX 2's can change once its frames have been read.
+    // The layout and what it is unwrapped into too: a MAX 2's layout can
+    // change once its frames have been read, or by the user's choice.
     if (in.pano.valid())
         k += '\n' + std::to_string(in.pano_orient.yaw) + ',' + std::to_string(in.pano_orient.pitch) +
              ',' + std::to_string(in.pano_orient.roll) + (in.pano.sphere() ? " sphere " : " eac ") +
-             std::to_string(in.pano.track_w);
+             std::to_string(in.pano.track_w) + " mode " + std::to_string((int)in.pano_orient.mode);
     return k;
 }
 
@@ -314,6 +315,8 @@ void SourcePreview::show(const PreviewInput& in) {
     _in.file_lenses = in.file_lenses;
     if (key == _key) return;
     const PreviewInput::Kind was = _in.kind;
+    // The same video seen another way keeps its place.
+    const double at = was == PreviewInput::Kind::Video && in.path == _in.path ? _video.playhead() : 0.0;
     clear();
     _in = in;
     _key = key;
@@ -323,7 +326,7 @@ void SourcePreview::show(const PreviewInput& in) {
                                                       : Tab::Photos;
     if (in.kind == PreviewInput::Kind::None) return;
     if (in.kind == PreviewInput::Kind::Video) {
-        _video.set(key, in.src, in.pano, in.pano_orient);
+        _video.set(key, in.src, in.pano, in.pano_orient, at);
         _sensors.load_video(key, in.path);
         return;
     }
@@ -736,9 +739,8 @@ void SourcePreview::draw_details() {
             if (!f.codec.empty()) row(pmsg::d_codec, f.codec);
         }
         if (_in.pano.valid())
-            row(pmsg::d_pano, std::string(_in.pano.sphere() ? "equirectangular" : "EAC") + ", " +
-                                  std::to_string(_in.pano.canvasW()) + " × " +
-                                  std::to_string(_in.pano.canvasH()));
+            row(pmsg::d_pano, format(_in.pano.sphere() ? pmsg::pano_pair_value : pmsg::pano_cube_value,
+                                     {(long long)_in.pano.canvasW(), (long long)_in.pano.canvasH()}));
         row(pmsg::d_lut, _in.lut.empty() ? std::string("-") : _in.lut);
         if (const std::shared_ptr<const SensorData> d = _sensors.data(); d && d->done) {
             if (!d->carrier.empty()) row(pmsg::d_telemetry, d->carrier);

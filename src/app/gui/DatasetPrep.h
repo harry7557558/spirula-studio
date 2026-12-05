@@ -162,10 +162,11 @@ struct PrepInput {
     // The camera folders found under this input, when it arrived with more
     // than one. Empty means the lens above describes all of it.
     std::vector<SubCamera> subcameras;
-    // The 360 packing this file was found to carry, when it carries one: two
-    // EAC tracks that the job's `pano` plan turns into ordinary views. Detected
-    // rather than asked for, so a capture that is not one cannot be warped.
+    // The 360 packing this file is read as, if any. Detected, so a capture
+    // that is not one cannot be warped; where its tags fit both packings, the
+    // job's `pano.read` picks one of the probe's two.
     app::Pano360Layout pano360;
+    app::Pano360Fit pano360_fit;   // app::Pano360Probe's
     // Set instead when the file says it IS a 360 packing this build cannot
     // place, for the line that says its tracks are being left as they are.
     bool pano360_unsupported = false;

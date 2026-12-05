@@ -248,6 +248,29 @@ int main() {
         b.prep.mask_prompt = "person; car";
         expect(frames_fields(a.prep) == frames_fields(b.prep),
                "a mask prompt is not part of the frames");
+        {
+            // A MAX 2 at 8K read either way: other frames, whichever said so.
+            SfmJob cube = made, pair = made;
+            PrepInput& in = cube.prep.inputs[0];
+            in.path = "/captures/max2.360";
+            in.pano360.packing = app::Pano360Packing::Eac;
+            in.pano360.track_w = 5952;
+            in.pano360.track_h = in.pano360.face = 1920;
+            in.pano360.strip = 96;
+            cube.prep.pano.mode = app::Pano360Mode::Faces;
+            pair.prep = cube.prep;
+            app::Pano360Layout& l = pair.prep.inputs[0].pano360;
+            l.packing = app::Pano360Packing::Sphere;
+            l.face = 984;
+            l.strip = 0;
+            l.margin = 1008;
+            expect(!(frames_fields(cube.prep) == frames_fields(pair.prep)),
+                   "the 360 layout read is part of the frames");
+            SfmJob asked = cube;
+            asked.prep.pano.read = app::Pano360Read::Eac;
+            expect(frames_fields(cube.prep) == frames_fields(asked.prep),
+                   "... not whether it was asked for");
+        }
         PrepJob photos;
         photos.workspace = ws.string();
         PrepInput p;

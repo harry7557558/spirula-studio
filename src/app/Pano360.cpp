@@ -163,6 +163,35 @@ bool pano360_detect(int tracks, int width, int height, const Pano360Meta& meta,
     return has_sphere;
 }
 
+bool pano360_place(Pano360Packing packing, int width, int height, const Pano360Meta& meta,
+                   Pano360Layout& out) {
+    out = Pano360Layout{};
+    if (width <= 0 || height <= 0) return false;
+    if (packing == Pano360Packing::Eac) {
+        if (eac_layout(width, height, out)) return true;
+        if (width < 3 * height) return false;
+        out.packing = Pano360Packing::Eac;
+        out.track_w = width;
+        out.track_h = out.face = height;
+        out.strip = (width - 3 * height) / 2;
+        return true;
+    }
+    if (sphere_layout(width, height, meta.mode, out)) return true;
+    // PMOD's second entry is the padding both sides together; without it, a
+    // 2:1 panorama as large as the track holds.
+    int face = 0;
+    if (meta.mode.size() >= 2 && meta.mode[1] > 0 && (int)meta.mode[1] < width)
+        face = (width - (int)meta.mode[1]) / 4;
+    if (face <= 0) face = std::min(width / 4, height / 2);
+    if (face <= 0) return false;
+    out.packing = Pano360Packing::Sphere;
+    out.track_w = width;
+    out.track_h = height;
+    out.face = face;
+    out.margin = (width - 4 * face) / 2;
+    return true;
+}
+
 bool pano360_unsupported(int tracks, int width, int height,
                          const Pano360Meta& meta) {
     Pano360Layout l;
@@ -234,11 +263,21 @@ Pano360Verdict pano360_verdict(const std::vector<Pano360Evidence>& frames) {
         strip = std::max(strip, e.strip);
         lead += (e.wrap - e.strip) / (float)frames.size();
     }
-    // Eight MAX 2 clips, three frames each: a cube map's strips echo at 0.64 or
-    // more, a panorama's at 0.03 or less, where the wrap leads by 0.5 or more.
+    // Thirteen clips, three frames each: an 8K cube map's strips echo at 0.64 or
+    // more, a panorama's at 0.03 or less where the wrap leads by 0.5 or more; a
+    // 5.6K cube map's echo at 0.22 or less and wrap at 0.18 or less.
     if (strip >= 0.2f) return Pano360Verdict::Eac;
     if (!frames.empty() && lead >= 0.3f) return Pano360Verdict::Sphere;
     return Pano360Verdict::Undecided;
+}
+
+bool Pano360Fit::choose(Pano360Read read, Pano360Layout& out) const {
+    out = found;
+    if (read == Pano360Read::Auto || !any()) return true;
+    const Pano360Layout& want = read == Pano360Read::Sphere ? sphere : eac;
+    if (!want.valid()) return false;
+    out = want;
+    return true;
 }
 
 std::vector<Eac360Slice> eac360_slices(const Pano360Layout& l) {
@@ -270,8 +309,9 @@ bool pano360_direction(const Pano360Layout& l, int row, float x, float y,
     if (l.sphere()) {
         // Only the first track: the second holds the same sphere on its side,
         // and nothing here knows which way round.
-        if (row != 0 || x < (float)l.margin ||
-            x >= (float)(l.track_w - l.margin))
+        const float row_y = y + (float)sphere_vpad(l);
+        if (row != 0 || x < (float)l.margin || x >= (float)(l.track_w - l.margin) ||
+            row_y < 0 || row_y >= 2.0f * l.face)
             return false;
         sphere_dir(l, x - l.margin, y, dir);
         return true;

@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <iterator>
+#include <string>
 
 namespace fs = std::filesystem;
 namespace i18n = spirula::i18n;
@@ -279,7 +281,7 @@ void GuiApp::draw_dataset_basics() {
             ui::Checkbox(dmsg::sync_lenses, &_sfm_job.prep.sync_tracks);
             ui::help_on_hover(dmsg::sync_lenses_help);
         }
-        if (any_pano360(_sources)) draw_pano360_options();
+        if (any_pano360(_sources) || any_pano360_fit(_sources)) draw_pano360_options();
         if (!backends().builtin_video) {
             // What the note says is a build-configuration diagnostic and
             // stays English; the sentence around it does not.
@@ -297,23 +299,70 @@ void GuiApp::draw_dataset_basics() {
     if (dataset_busy()) ui::help_on_hover_disabled(dmsg::step_locked);
 }
 
-// What a 360 capture is unwrapped into, drawn among the video settings only
-// when one was detected. The lens follows the choice exactly (apply_pano_lens),
-// so there is no camera model to pick here.
+// What a 360 capture is unwrapped into and which packing its tracks are read
+// as, drawn among the video settings only when one was detected. The lens
+// follows the choice exactly (apply_pano_lens), so there is no camera model to pick here.
 void GuiApp::draw_pano360_options() {
+    using app::Pano360Mode;
+    using app::Pano360Read;
+    struct Choice {
+        const i18n::Msg& label;
+        Pano360Mode mode;
+        Pano360Read read;
+    };
+    static const Choice kChoices[] = {
+        {dmsg::pano360_faces_auto, Pano360Mode::Faces, Pano360Read::Auto},
+        {dmsg::pano360_faces_cube, Pano360Mode::Faces, Pano360Read::Eac},
+        {dmsg::pano360_faces_pair, Pano360Mode::Faces, Pano360Read::Sphere},
+        {dmsg::pano360_equirect_auto, Pano360Mode::Equirect, Pano360Read::Auto},
+        {dmsg::pano360_equirect_cube, Pano360Mode::Equirect, Pano360Read::Eac},
+        {dmsg::pano360_equirect_pair, Pano360Mode::Equirect, Pano360Read::Sphere},
+    };
     app::Pano360Options& p = _sfm_job.prep.pano;
-    int mode = p.mode == app::Pano360Mode::Equirect ? 1 : 0;
+    auto read_as_360 = [&] {
+        return (size_t)std::count_if(_sources.begin(), _sources.end(),
+                                     [](const PrepInput& s) { return s.pano360.valid(); });
+    };
+    const bool equirect = p.mode == Pano360Mode::Equirect;
+    const int cur = (equirect ? 3 : 0) + std::clamp((int)p.read, 0, 2);
     ImGui::SetNextItemWidth(px(kFieldW));
-    if (ui::ComboWithHelp(dmsg::pano360_output, &mode, dmsg::pano360_output_help,
-        {{dmsg::pano360_output_faces, smsg::pano_faces_help},
-         {dmsg::pano360_output_equirect, smsg::pano_equirect_help}})) {
-        p.mode = mode == 1 ? app::Pano360Mode::Equirect : app::Pano360Mode::Faces;
-        // A face side and a panorama width are not the same number, so the one
-        // in the box is meaningless the moment the other is chosen.
-        reset_pano_size(_sources, _sfm_job.prep.pano);
-        apply_pano_lens(_sources, _sfm_job, _colmap_job);
+    if (ui::BeginCombo(dmsg::pano360_output, kChoices[cur].label.get())) {
+        for (int i = 0; i < (int)std::size(kChoices); i++) {
+            const Choice& c = kChoices[i];
+            if (ui::Selectable(c.label, i == cur) && i != cur) {
+                const size_t was = read_as_360();
+                p.mode = c.mode;
+                p.read = c.read;
+                apply_pano_read(_sources, p);
+                if (read_as_360() != was) {
+                    // An input became a 360 capture or stopped being one, which
+                    // settles what a probe landing would.
+                    apply_capture_defaults(_sources, _sfm_job, _colmap_job);
+                    normalize_source_lenses(_sources, _sfm_job.camera_model);
+                    reapply_dataset_builtin();
+                } else {
+                    // A face side and a panorama width are not the same number,
+                    // and either follows the packing, so the one in the box is stale.
+                    reset_pano_size(_sources, p);
+                    apply_pano_lens(_sources, _sfm_job, _colmap_job);
+                }
+            }
+            const i18n::Msg& read_help = c.read == Pano360Read::Eac      ? dmsg::pano360_read_cube_help
+                                         : c.read == Pano360Read::Sphere ? dmsg::pano360_read_pair_help
+                                                                         : dmsg::pano360_read_auto_help;
+            const std::string help =
+                std::string(c.mode == Pano360Mode::Equirect ? smsg::pano_equirect_help.get()
+                                                            : smsg::pano_faces_help.get()) +
+                "\n" + read_help.get();
+            ui::help_on_hover_raw(help.c_str());
+            if (i == cur) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    } else {
+        ui::help_on_hover(dmsg::pano360_output_help);
     }
-    if (mode == 1 && effective_engine() != Engine::BuiltIn)
+    if (pano_read_unfit(_sources, p)) ui::TextColoredWrapped(kWarn, dmsg::pano360_no_cube_room);
+    if (p.mode == Pano360Mode::Equirect && effective_engine() != Engine::BuiltIn)
         ui::TextColoredWrapped(kWarn, dmsg::pano360_colmap_warning);
 }
 

@@ -1,9 +1,10 @@
 #pragma once
 
 // Pano360Probe -- which 360 packing a video holds, asked of the file: its
-// track sizes and GoPro tags, then, where those fit both packings (a MAX 2 at
-// 8K, whose firmware decides and does not say), a few early frames of its
-// first track. docs/datasets.md "The MAX 2's two layouts".
+// track sizes and GoPro tags, then, for any file that says it is a .360 by its
+// tags or its name, a few early frames of its first track read both ways --
+// firmware has changed the packing without changing the tags before.
+// docs/datasets.md "The MAX 2's two layouts".
 
 #include "app/Pano360.h"
 
@@ -19,10 +20,11 @@ namespace app {
 using Pano360BuiltinGate = std::function<bool(const std::function<void()>& decode)>;
 
 struct Pano360Probe {
-    Pano360Layout layout;
-    bool unsupported = false;   // pano360_unsupported
-    // Both packings fit and no frame has told them apart yet, so `layout` is
-    // the cube map: the shape's own reading, and the MAX's.
+    Pano360Fit fit;
+    // Tagged as a 360 packing and read as none: the tracks are left as they are.
+    bool unsupported = false;
+    // No frame has told the packings apart yet, so `fit.found` is what the
+    // tags and shape say, the cube map where they fit both.
     bool undecided = false;
     std::vector<Pano360Evidence> evidence;   // per frame looked at
 };

@@ -44,6 +44,91 @@ constexpr double kIdleClose = 10.0;
 // whole length of the video early.
 constexpr int kThumbOrder[16] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
 
+// Where each view of an unturned faces plan sits, in its pixels: a cross per
+// lens around its axis face for a cube map; a panorama's six as those looking
+// up over those looking down, by azimuth. Anything else is one row.
+struct Box {
+    float x = 0, y = 0, w = 0, h = 0;
+};
+std::vector<Box> face_grid(const std::vector<app::Pano360View>& v, bool sphere) {
+    auto axis = [](const app::Pano360View& view, int c, float out[3]) {
+        for (int r = 0; r < 3; r++) out[r] = view.rot[3 * r + c];
+    };
+    auto dot = [](const float a[3], const float b[3]) {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    };
+    std::vector<Box> out(v.size());
+    if (!sphere && !v.empty() && v.size() % 5 == 0) {
+        bool ok = true;
+        float x = 0;
+        for (size_t g = 0; g < v.size() && ok; g += 5) {
+            float right[3], down[3];
+            axis(v[g], 0, right);
+            axis(v[g], 1, down);
+            size_t above = 0, below = 0, left = 0, rt = 0;   // 0: not met
+            for (size_t k = g + 1; k < g + 5; k++) {
+                float f[3];
+                axis(v[k], 2, f);
+                const float dx = dot(f, right), dy = dot(f, down);
+                (std::fabs(dx) > std::fabs(dy) ? (dx > 0 ? rt : left) : (dy > 0 ? below : above)) = k;
+            }
+            if (!above || !below || !left || !rt) {
+                ok = false;
+                break;
+            }
+            const Box size_of[5] = {{0, 0, (float)v[g].width, (float)v[g].height},
+                                    {0, 0, (float)v[above].width, (float)v[above].height},
+                                    {0, 0, (float)v[below].width, (float)v[below].height},
+                                    {0, 0, (float)v[left].width, (float)v[left].height},
+                                    {0, 0, (float)v[rt].width, (float)v[rt].height}};
+            // Each side view meets the axis face along its whole inner edge, as on
+            // the sphere; being wider than it, their corners overlap a little.
+            const float mid_w = size_of[0].w, mid_h = size_of[0].h;
+            const float mx = x + size_of[3].w, my = size_of[1].h;
+            auto at = [&](size_t k, const Box& b, float bx, float by) { out[k] = {bx, by, b.w, b.h}; };
+            at(g, size_of[0], mx, my);
+            at(above, size_of[1], mx + (mid_w - size_of[1].w) / 2, my - size_of[1].h);
+            at(below, size_of[2], mx + (mid_w - size_of[2].w) / 2, my + mid_h);
+            at(left, size_of[3], mx - size_of[3].w, my + (mid_h - size_of[3].h) / 2);
+            at(rt, size_of[4], mx + mid_w, my + (mid_h - size_of[4].h) / 2);
+            x = mx + mid_w + size_of[4].w;
+        }
+        if (ok) return out;
+    }
+    if (sphere && v.size() == 6) {
+        std::vector<std::pair<float, size_t>> up, down;
+        for (size_t k = 0; k < v.size(); k++) {
+            float f[3];
+            axis(v[k], 2, f);
+            (f[1] < 0 ? up : down).push_back({std::atan2(f[0], f[2]), k});
+        }
+        if (up.size() == 3) {
+            std::sort(up.begin(), up.end());
+            std::sort(down.begin(), down.end());
+            // The row whose first face is further left starts half a face before the other.
+            const float lead = (float)v[0].width * 0.5f;
+            const bool up_first = up[0].first < down[0].first;
+            float h = 0;
+            for (const auto& [az, k] : up) h = std::max(h, (float)v[k].height);
+            for (int row = 0; row < 2; row++) {
+                float x = (row == 0) == up_first ? 0.0f : lead;
+                for (const auto& [az, k] : row == 0 ? up : down) {
+                    out[k] = {x, row == 0 ? 0.0f : h, (float)v[k].width, (float)v[k].height};
+                    x += (float)v[k].width;
+                }
+            }
+            return out;
+        }
+    }
+    float x = 0, h = 0;
+    for (const app::Pano360View& view : v) h = std::max(h, (float)view.height);
+    for (size_t k = 0; k < v.size(); k++) {
+        out[k] = {x, (h - v[k].height) / 2, (float)v[k].width, (float)v[k].height};
+        x += (float)v[k].width;
+    }
+    return out;
+}
+
 // "00:01:23.4": the hour is always there, as the duration readouts elsewhere
 // in the interface have it.
 std::string clock_text(double s, bool tenths = true) {
@@ -178,15 +263,35 @@ void VideoBrowser::abort(bool on) {
 void VideoBrowser::drop_decoder() { _gpu->close(); }
 
 void VideoBrowser::set(const std::string& key, const PreviewSource& src,
-                       const app::Pano360Layout& pano, const app::Pano360Options& orient) {
+                       const app::Pano360Layout& pano, const app::Pano360Options& orient,
+                       double playhead) {
     if (key == _key) return;
     clear();
     _key = key;
+    _playhead = std::max(0.0, playhead);
     _src = src;
     _src.clip_start = _src.clip_end = 0.0;
     _pano = pano;
     _orient = orient;
     _stitched = pano.valid();
+    _tiles.clear();
+    _grid_aspect = 2.0f;
+    _grid_per_side = 1.0f;
+    if (pano.valid() && orient.mode == app::Pano360Mode::Faces) {
+        constexpr int kSide = 1024;
+        app::Pano360Options o;
+        o.mode = app::Pano360Mode::Faces;
+        o.size = kSide;
+        const std::vector<Box> boxes = face_grid(app::pano360_views(pano, o), pano.sphere());
+        float w = 0, h = 0;
+        for (const Box& b : boxes) w = std::max(w, b.x + b.w), h = std::max(h, b.y + b.h);
+        if (w > 0 && h > 0) {
+            for (const Box& b : boxes)
+                _tiles.push_back({b.x / w, b.y / h, (b.x + b.w) / w, (b.y + b.h) / h});
+            _grid_aspect = w / h;
+            _grid_per_side = std::max(w, h) / (float)kSide;
+        }
+    }
     _gpu_failed = false;
     _gpu_lost = false;
 }
@@ -260,7 +365,8 @@ long long VideoBrowser::index_at(double seconds) const {
 }
 
 int VideoBrowser::streams(bool stitched) const {
-    return stitched && _pano.valid() ? 1 : std::max(1, (int)_ui_facts.pictures.size());
+    if (stitched && _pano.valid()) return faces() ? (int)_tiles.size() : 1;
+    return std::max(1, (int)_ui_facts.pictures.size());
 }
 
 int VideoBrowser::current_frame() const {
@@ -376,7 +482,7 @@ VideoBrowser::Decoded VideoBrowser::decode(const PreviewSource& base, const Want
         return Decoded::Failed;
     }
     const bool stitched = w.stitched && _pano.valid();
-    const int n = stitched                    ? 1
+    const int n = stitched                    ? std::max(1, (int)s.look.views.size())
                   : s.look.packed_lenses >= 2 ? s.look.packed_lenses
                                               : std::max(1, s.tracks);
     out = Frame{};
@@ -461,8 +567,8 @@ void VideoBrowser::work() {
     const int src_long =
         f.pictures.empty() ? 0 : std::max(f.pictures[0].first, f.pictures[0].second);
 
-    // What one request decodes: the panorama for a 360 file, otherwise every
-    // track scaled on the GPU to about what is shown.
+    // What one request decodes: the panorama or the run's views for a 360
+    // file, otherwise every track scaled on the GPU to about what is shown.
     auto look_for = [&](const Want& w) {
         PreviewSource s = src;
         s.look.eac = app::Pano360Layout{};
@@ -470,8 +576,9 @@ void VideoBrowser::work() {
         s.look.scale = 1.0f;
         if (w.stitched && _pano.valid()) {
             app::Pano360Options o = _orient;
-            o.mode = app::Pano360Mode::Equirect;
-            o.size = w.side;
+            o.mode = faces() ? app::Pano360Mode::Faces : app::Pano360Mode::Equirect;
+            o.size = faces() ? std::max(32, 2 * (int)std::lround(w.side / _grid_per_side / 2.0f))
+                             : w.side;
             s.look.eac = _pano;
             s.look.views = app::pano360_views(_pano, o);
         } else if (src_long > w.side) {
@@ -664,8 +771,9 @@ VideoBrowser::Result VideoBrowser::draw(float height, double& clip_start, double
 
     // Which picture of a 360 file, and the decoder's state when it is waiting.
     if (_pano.valid()) {
-        if (ui::RadioButton(pmsg::view_stitched, _stitched)) _stitched = true;
-        ui::help_on_hover(pmsg::view_stitched_help);
+        if (ui::RadioButton(faces() ? pmsg::view_faces : pmsg::view_equirect, _stitched))
+            _stitched = true;
+        ui::help_on_hover(faces() ? pmsg::view_faces_help : pmsg::view_equirect_help);
         ImGui::SameLine();
         if (ui::RadioButton(pmsg::view_recorded, !_stitched)) _stitched = false;
         ui::help_on_hover(pmsg::view_recorded_help);
@@ -733,12 +841,13 @@ VideoBrowser::Result VideoBrowser::draw(float height, double& clip_start, double
     // over a second a frame, so it is asked only once the playhead rests.
     const bool gpu = can_play();
     const bool live = _playing || _drag != 0;
-    const int n_streams = streams(_stitched);
+    // The stitched picture is one, whatever views it is made of.
+    const bool one = _stitched && _pano.valid();
+    const int n_streams = one ? 1 : streams(false);
     const float fb = ImGui::GetIO().DisplayFramebufferScale.x;
     const float slot_w = (box.x / (float)n_streams) * std::max(fb, 1.0f);
     const float slot_h = box.y * std::max(fb, 1.0f);
-    const int shown = (int)std::ceil(std::max(slot_w, _stitched && _pano.valid()
-                                                          ? std::min(slot_w, slot_h * 2.0f)
+    const int shown = (int)std::ceil(std::max(slot_w, one ? std::min(slot_w, slot_h * _grid_aspect)
                                                           : std::min(slot_w, slot_h)) /
                                      128.0f) *
                       128;
@@ -882,47 +991,62 @@ void VideoBrowser::draw_frame(const ImVec2& box, const int* active_lens) {
             for (int s = 0; s < n; s++) tex[(size_t)s] = &t[(size_t)s];
     }
 
-    // Every stream in its own slot at one height, as a rig's frames are one
-    // instant -- sized from the file before any of them arrives, so a stream
-    // that is late leaves its place empty instead of moving the others.
-    std::vector<float> aspect((size_t)n, 1.0f);
-    for (int k = 0; k < n; k++) {
-        if (tex[(size_t)k]) aspect[(size_t)k] = (float)tex[(size_t)k]->w / (float)tex[(size_t)k]->h;
-        else if (stitched) aspect[(size_t)k] = 2.0f;
-        else if ((size_t)k < _ui_facts.pictures.size() && _ui_facts.pictures[(size_t)k].second > 0)
-            aspect[(size_t)k] = (float)_ui_facts.pictures[(size_t)k].first /
-                                (float)_ui_facts.pictures[(size_t)k].second;
-    }
-    const float total = std::accumulate(aspect.begin(), aspect.end(), 0.0f);
-    const float gap = px(4.0f);
-    const float s = std::max(1.0f, std::min((box.x - gap * (float)(n - 1)) / total, box.y));
-    float x = at.x + (box.x - (s * total + gap * (float)(n - 1))) * 0.5f;
-    const float y = at.y + (box.y - s) * 0.5f;
-    for (int k = 0; k < n; k++) {
-        const float w = s * aspect[(size_t)k];
-        const ImVec2 lo(x, y), hi(x + w, y + s);
-        if (tex[(size_t)k]) dl->AddImage(tex[(size_t)k]->id(), lo, hi);
-        else dl->AddRectFilled(lo, hi, IM_COL32(32, 33, 38, 255));
-        if (active_lens && n == 2 && !_pano.valid()) {
-            const bool enabled = (*active_lens < 0 || *active_lens == k);
-            if (!enabled) {
-                dl->AddRectFilled(lo, hi, IM_COL32(8, 8, 12, 180));
-                const char* dis_text = pmsg::camera_disabled.get();
-                const ImVec2 dts = ImGui::CalcTextSize(dis_text);
-                dl->AddText(ImVec2(lo.x + (w - dts.x) * 0.5f, lo.y + (s - dts.y) * 0.5f),
-                            IM_COL32(220, 220, 220, 180), dis_text);
-            }
-            const std::string cam_lbl = "cam" + std::to_string(k);
-            const char* clabel = cam_lbl.c_str();
-            const ImVec2 cts = ImGui::CalcTextSize(clabel);
-            const ImVec2 cpad(px(5.0f), px(2.0f));
-            const ImVec2 clo(hi.x - cts.x - 2 * cpad.x - px(6.0f), lo.y + px(6.0f));
-            const ImVec2 chi(hi.x - px(6.0f), lo.y + px(6.0f) + cts.y + 2 * cpad.y);
-            dl->AddRectFilled(clo, chi, enabled ? IM_COL32(0, 0, 0, 150) : IM_COL32(40, 20, 20, 180), px(3.0f));
-            dl->AddText(ImVec2(clo.x + cpad.x, clo.y + cpad.y),
-                        enabled ? IM_COL32(235, 235, 235, 255) : IM_COL32(180, 180, 180, 180), clabel);
+    if (stitched && faces()) {
+        // The run's views where they meet on the sphere, a hairline apart.
+        const float gh = std::max(1.0f, std::min(box.x / _grid_aspect, box.y));
+        const float gw = gh * _grid_aspect;
+        const ImVec2 o(at.x + (box.x - gw) * 0.5f, at.y + (box.y - gh) * 0.5f);
+        const float hair = px(1.0f);
+        for (int k = 0; k < n; k++) {
+            const Tile& t = _tiles[(size_t)k];
+            const ImVec2 lo(o.x + t.x0 * gw + hair, o.y + t.y0 * gh + hair);
+            const ImVec2 hi(o.x + t.x1 * gw - hair, o.y + t.y1 * gh - hair);
+            if (tex[(size_t)k]) dl->AddImage(tex[(size_t)k]->id(), lo, hi);
+            else dl->AddRectFilled(lo, hi, IM_COL32(32, 33, 38, 255));
         }
-        x += w + gap;
+    } else {
+        // Every stream in its own slot at one height, as a rig's frames are one
+        // instant -- sized from the file before any of them arrives, so a stream
+        // that is late leaves its place empty instead of moving the others.
+        std::vector<float> aspect((size_t)n, 1.0f);
+        for (int k = 0; k < n; k++) {
+            if (tex[(size_t)k]) aspect[(size_t)k] = (float)tex[(size_t)k]->w / (float)tex[(size_t)k]->h;
+            else if (stitched) aspect[(size_t)k] = 2.0f;
+            else if ((size_t)k < _ui_facts.pictures.size() && _ui_facts.pictures[(size_t)k].second > 0)
+                aspect[(size_t)k] = (float)_ui_facts.pictures[(size_t)k].first /
+                                    (float)_ui_facts.pictures[(size_t)k].second;
+        }
+        const float total = std::accumulate(aspect.begin(), aspect.end(), 0.0f);
+        const float gap = px(4.0f);
+        const float s = std::max(1.0f, std::min((box.x - gap * (float)(n - 1)) / total, box.y));
+        float x = at.x + (box.x - (s * total + gap * (float)(n - 1))) * 0.5f;
+        const float y = at.y + (box.y - s) * 0.5f;
+        for (int k = 0; k < n; k++) {
+            const float w = s * aspect[(size_t)k];
+            const ImVec2 lo(x, y), hi(x + w, y + s);
+            if (tex[(size_t)k]) dl->AddImage(tex[(size_t)k]->id(), lo, hi);
+            else dl->AddRectFilled(lo, hi, IM_COL32(32, 33, 38, 255));
+            if (active_lens && n == 2 && !_pano.valid()) {
+                const bool enabled = (*active_lens < 0 || *active_lens == k);
+                if (!enabled) {
+                    dl->AddRectFilled(lo, hi, IM_COL32(8, 8, 12, 180));
+                    const char* dis_text = pmsg::camera_disabled.get();
+                    const ImVec2 dts = ImGui::CalcTextSize(dis_text);
+                    dl->AddText(ImVec2(lo.x + (w - dts.x) * 0.5f, lo.y + (s - dts.y) * 0.5f),
+                                IM_COL32(220, 220, 220, 180), dis_text);
+                }
+                const std::string cam_lbl = "cam" + std::to_string(k);
+                const char* clabel = cam_lbl.c_str();
+                const ImVec2 cts = ImGui::CalcTextSize(clabel);
+                const ImVec2 cpad(px(5.0f), px(2.0f));
+                const ImVec2 clo(hi.x - cts.x - 2 * cpad.x - px(6.0f), lo.y + px(6.0f));
+                const ImVec2 chi(hi.x - px(6.0f), lo.y + px(6.0f) + cts.y + 2 * cpad.y);
+                dl->AddRectFilled(clo, chi, enabled ? IM_COL32(0, 0, 0, 150) : IM_COL32(40, 20, 20, 180), px(3.0f));
+                dl->AddText(ImVec2(clo.x + cpad.x, clo.y + cpad.y),
+                            enabled ? IM_COL32(235, 235, 235, 255) : IM_COL32(180, 180, 180, 180), clabel);
+            }
+            x += w + gap;
+        }
     }
 
     const std::string text =

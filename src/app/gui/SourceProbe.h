@@ -22,7 +22,7 @@ struct SourceProbeInfo {
     bool done = false;
     int video_tracks = 0;
     int width = 0, height = 0;
-    app::Pano360Layout pano360;
+    app::Pano360Fit pano360_fit;   // app::Pano360Probe's
     bool pano360_unsupported = false;
     bool pano360_undecided = false;   // app::Pano360Probe::undecided
     int pano360_frames = 0;           // of its frames, how many were looked at

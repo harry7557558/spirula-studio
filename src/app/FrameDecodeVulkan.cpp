@@ -151,6 +151,30 @@ bool convert_lut(const std::string& spec, video::ConvertOpts& conv,
     return true;
 }
 
+// One instant's converted tracks laid out as `l`'s canvas.
+bool build_canvas(const Pano360Layout& l, const std::vector<nn::Image>& img,
+                  std::vector<uint8_t>& canvas, std::string& error) {
+    for (size_t k = 0; k < img.size(); k++)
+        if (img[k].width != l.track_w || img[k].height != l.track_h) {
+            error = "track " + std::to_string(k) + " is not the size the"
+                    " 360 layout was detected at";
+            return false;
+        }
+    canvas.resize((size_t)l.canvasW() * l.canvasH() * 3);
+    pano360_canvas(l, img[0].data.data(), img.size() > 1 ? img[1].data.data() : nullptr,
+                   canvas.data());
+    return true;
+}
+
+void resample(const Pano360Layout& l, const Pano360Remap& map,
+              const std::vector<uint8_t>& canvas, nn::Image& out) {
+    out.width = map.width;
+    out.height = map.height;
+    out.channels = 3;
+    out.data.resize((size_t)map.width * map.height * 3);
+    pano360_apply(map, canvas.data(), l.canvasW(), l.canvasH(), 0, out.data.data());
+}
+
 // One instant's converted tracks as `look` writes `folder` of it: the lens cut
 // out of a packed frame, or the 360 canvas resampled through `map`.
 bool compose_frame(const FrameLook& look, int folder, std::vector<nn::Image>& img,
@@ -167,21 +191,8 @@ bool compose_frame(const FrameLook& look, int folder, std::vector<nn::Image>& im
         out = std::move(img[0]);
         return true;
     }
-    for (size_t k = 0; k < img.size(); k++)
-        if (img[k].width != look.eac.track_w || img[k].height != look.eac.track_h) {
-            error = "track " + std::to_string(k) + " is not the size the"
-                    " 360 layout was detected at";
-            return false;
-        }
-    canvas.resize((size_t)look.eac.canvasW() * look.eac.canvasH() * 3);
-    pano360_canvas(look.eac, img[0].data.data(),
-                   img.size() > 1 ? img[1].data.data() : nullptr, canvas.data());
-    out.width = map.width;
-    out.height = map.height;
-    out.channels = 3;
-    out.data.resize((size_t)map.width * map.height * 3);
-    pano360_apply(map, canvas.data(), look.eac.canvasW(), look.eac.canvasH(), 0,
-                  out.data.data());
+    if (!build_canvas(look.eac, img, canvas, error)) return false;
+    resample(look.eac, map, canvas, out);
     return true;
 }
 
@@ -614,11 +625,19 @@ struct FrameCursor::Impl {
     std::string input;
     int64_t at = -1;
     int64_t frames = 0;
-    // The last 360 resampling built, kept while the view asked for is the same.
-    Pano360Layout map_layout;
-    Pano360View map_view;
-    Pano360Remap map;
+    // The 360 resampling built for each folder, kept while its view is the
+    // same, and the canvas of the instant they read, so all views of one
+    // instant convert its tracks once.
+    struct Map {
+        Pano360Layout layout;
+        Pano360View view;
+        Pano360Remap remap;
+    };
+    std::vector<Map> maps;
     std::vector<uint8_t> canvas;
+    int64_t canvas_at = -1;
+    Pano360Layout canvas_layout;
+    std::string canvas_lut;
 
     void release() {
         for (size_t k = 0; k < pipe.size(); k++)
@@ -671,10 +690,10 @@ void FrameCursor::close() {
     m.held.clear();
     m.turns.clear();
     m.at = -1;
-    m.map = Pano360Remap{};
-    m.map_layout = Pano360Layout{};
+    m.maps.clear();
     m.canvas.clear();
     m.canvas.shrink_to_fit();
+    m.canvas_at = -1;
 }
 
 bool FrameCursor::is_open() const { return !_impl->pipe.empty(); }
@@ -788,27 +807,42 @@ bool FrameCursor::image(const FrameLook& look_in, int folder, nn::Image& out,
     if (pano) {
         reads.push_back(0);
         if (pano360_needs_track1(look.eac)) reads.push_back(1);
-        const Pano360View& v =
-            look.views[std::min((size_t)std::max(folder, 0), look.views.size() - 1)];
-        const Pano360Layout& l = look.eac;
-        const Pano360Layout& ml = m.map_layout;
-        const bool same_layout = ml == l;
-        const bool same_view = m.map_view.width == v.width && m.map_view.height == v.height &&
-                               m.map_view.fov == v.fov &&
-                               std::equal(v.rot, v.rot + 9, m.map_view.rot);
-        if (m.map.width == 0 || !same_layout || !same_view) {
-            pano360_remap(l, v, m.map);
-            m.map_layout = l;
-            m.map_view = v;
-        }
     } else {
         reads.push_back(look.packed_lenses >= 2 ? 0 : std::clamp(folder, 0, n - 1));
     }
-    std::vector<nn::Image> img(reads.size());
-    for (size_t i = 0; i < reads.size(); i++)
-        if (!m.pipe[(size_t)reads[i]]->toImage(m.held[(size_t)reads[i]], conv, img[i], error))
-            return false;
-    return compose_frame(look, folder, img, m.map, m.canvas, out, error);
+    auto convert = [&](std::vector<nn::Image>& img) {
+        img.resize(reads.size());
+        for (size_t i = 0; i < reads.size(); i++)
+            if (!m.pipe[(size_t)reads[i]]->toImage(m.held[(size_t)reads[i]], conv, img[i], error))
+                return false;
+        return true;
+    };
+    if (!pano) {
+        std::vector<nn::Image> img;
+        return convert(img) && compose_frame(look, folder, img, {}, m.canvas, out, error);
+    }
+    const Pano360Layout& l = look.eac;
+    const size_t f = std::min((size_t)std::max(folder, 0), look.views.size() - 1);
+    const Pano360View& v = look.views[f];
+    if (m.maps.size() <= f) m.maps.resize(f + 1);
+    Impl::Map& map = m.maps[f];
+    const bool same_view = map.view.width == v.width && map.view.height == v.height &&
+                           map.view.fov == v.fov && std::equal(v.rot, v.rot + 9, map.view.rot);
+    if (map.remap.width == 0 || map.layout != l || !same_view) {
+        pano360_remap(l, v, map.remap);
+        map.layout = l;
+        map.view = v;
+    }
+    if (m.canvas_at != m.at || m.canvas_layout != l || m.canvas_lut != look.lut) {
+        m.canvas_at = -1;
+        std::vector<nn::Image> img;
+        if (!convert(img) || !build_canvas(l, img, m.canvas, error)) return false;
+        m.canvas_at = m.at;
+        m.canvas_layout = l;
+        m.canvas_lut = look.lut;
+    }
+    resample(l, map.remap, m.canvas, out);
+    return true;
 }
 
 }  // namespace app

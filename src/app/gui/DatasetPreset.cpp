@@ -64,6 +64,7 @@ namespace {
     X("auto_rotate",                sfm.prep.auto_rotate)                     \
     X("force_external_decode",      sfm.prep.force_external_decode)           \
     X("pano_mode",                  sfm.prep.pano.mode)                       \
+    X("pano_read",                  sfm.prep.pano.read)                       \
     X("pano_size",                  sfm.prep.pano.size)                       \
     X("pano_yaw",                   sfm.prep.pano.yaw)                        \
     X("pano_pitch",                 sfm.prep.pano.pitch)                      \
@@ -269,6 +270,7 @@ void sanitize_dataset_settings(DatasetSettings& s) {
     PrepJob& p = s.sfm.prep;
     clamp_enum(p.photo_import, 0, kNumPhotoImports - 1);
     clamp_enum(p.pano.mode, 0, (int)app::Pano360Mode::Equirect);
+    clamp_enum(p.pano.read, 0, (int)app::Pano360Read::Sphere);
     clamp_to(p.pano.size, 0, 16384);
     p.video_fps = std::clamp(p.video_fps, 0.0f, 240.0f);
     p.adaptive_range = std::clamp(p.adaptive_range, 1.0f, 64.0f);

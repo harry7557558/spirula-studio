@@ -750,6 +750,21 @@ SS_MSG(xh_360,
     RU("GoPro MAX .360: faces (по умолчанию), десять видов без швов, по пять на объектив.\nequirect: панорама 2:1; off: исходные дорожки."),
     TR("GoPro MAX .360 dosyasının neye dönüşeceği: faces (dikişsiz on perspektif görünüm, objektif başına beş), equirect (tek 2:1 panorama) veya off (ham izler). Varsayılan: faces"));
 
+SS_MSG(xh_360_layout,
+    EN("track layout: auto (told from the first frames), cubemap (MAX, some MAX 2 firmware) or pair (a panorama per track, other MAX 2 8K firmware). Default: auto"),
+    JA("トラックの詰め方: auto（最初のフレームから判定）、cubemap（MAX、一部の MAX 2）、pair（トラックごとにパノラマ、ほかの MAX 2 8K）。既定は auto"),
+    ZH_HANS("轨道封装：auto（由开头几帧判断）、cubemap（MAX、部分 MAX 2 固件）或 pair（每条轨道一张全景，其他 MAX 2 8K 固件）。默认 auto"),
+    ZH_HANT("軌道封裝：auto（由開頭幾格判斷）、cubemap（MAX、部分 MAX 2 韌體）或 pair（每條軌道一張全景，其他 MAX 2 8K 韌體）。預設 auto"),
+    KO("트랙 배치: auto(처음 몇 프레임으로 판단), cubemap(MAX, 일부 MAX 2 펌웨어), pair(트랙마다 파노라마, 다른 MAX 2 8K 펌웨어). 기본값 auto"),
+    DE("Spurpackung: auto (an den ersten Frames erkannt), cubemap (MAX, manche MAX-2-Firmware) oder pair (ein Panorama je Spur, andere MAX 2 in 8K). Vorgabe: auto"),
+    FR("agencement des pistes : auto (d'après les premières images), cubemap (MAX, certains firmwares MAX 2) ou pair (un panorama par piste, autres MAX 2 en 8K). Défaut : auto"),
+    ES("empaquetado de pistas: auto (según los primeros fotogramas), cubemap (MAX, algunos firmwares de MAX 2) o pair (un panorama por pista, otras MAX 2 a 8K). Por defecto: auto"),
+    PT("empacotamento das faixas: auto (pelos primeiros quadros), cubemap (MAX, alguns firmwares da MAX 2) ou pair (um panorama por faixa, outras MAX 2 em 8K). Padrão: auto"),
+    IT("impacchettamento delle tracce: auto (dai primi fotogrammi), cubemap (MAX, alcuni firmware MAX 2) o pair (un panorama per traccia, altre MAX 2 a 8K). Predefinito: auto"),
+    NL("spoorverpakking: auto (uit de eerste frames), cubemap (MAX, sommige MAX 2-firmware) of pair (een panorama per spoor, andere MAX 2 in 8K). Standaard: auto"),
+    RU("упаковка дорожек: auto (по первым кадрам), cubemap (MAX, часть прошивок MAX 2) или pair (панорама в каждой дорожке, другие MAX 2 в 8K). По умолчанию auto"),
+    TR("iz paketlemesi: auto (ilk karelerden anlaşılır), cubemap (MAX, bazı MAX 2 yazılımları) veya pair (iz başına bir panorama, diğer MAX 2 8K). Varsayılan: auto"));
+
 SS_MSG(xh_360_size,
     EN("pixels a side for each face, or the width of the equirectangular "
        "image; default is from the source"),

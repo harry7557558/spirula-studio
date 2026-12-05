@@ -3045,21 +3045,19 @@ SS_MSG(camera_sharing_image_help,
        "kullanın."));
 
 SS_MSG(pano_faces_help,
-    EN("Extract ten views per frame, five from each lens. This avoids matching across the seam between lenses."),
-    JA("各フレームから10ビュー、各レンズから5ビュー取り出します。レンズ間の継ぎ目をまたぐ照合を避けます。"),
-    ZH_HANS("每帧提取 10 个视图，每个镜头 5 个。避免跨镜头接缝匹配。"),
-    ZH_HANT("每影格擷取 10 個視圖，每個鏡頭 5 個。避免跨鏡頭接縫配對。"),
-    KO("프레임마다 렌즈당 5개씩 10개의 뷰를 뽑습니다. 렌즈 경계를 넘는 매칭을 피합니다."),
-    DE("Erzeugt zehn Ansichten je Frame, fünf je Objektiv. Umgeht Treffer über die Naht zwischen Objektiven."),
-    FR("Extrait dix vues par image, cinq par objectif. Évite de faire des liens à travers la jonction des "
-       "objectifs."),
-    ES("Extrae diez vistas por fotograma, cinco por lente. Evita emparejar a través de la unión entre lentes."),
-    PT("Extrai dez vistas por quadro, cinco por lente. Evita parear através da junção entre lentes."),
-    IT("Estrae dieci viste per fotogramma, cinque per obiettivo. Evita abbinamenti attraverso la giunzione."),
-    NL("Haalt tien beelden per frame uit, vijf per lens. Vermijdt matches over de lensnaad."),
-    RU("Извлекает десять видов на кадр, по пять с объектива. Избегает сопоставлений через стык."),
-    TR("Kare başına lens başına beşten on görüntü çıkarır. Lensler arası birleşim çizgisi boyunca eşleştirmeyi "
-       "önler."));
+    EN("Cut each frame into pinhole views: ten from a cube map, five per lens so none crosses the lens seam, or six from a panorama pair."),
+    JA("各フレームをピンホールのビューに切り分けます。キューブマップからは 10 枚（レンズごとに 5 枚で継ぎ目をまたがない）、パノラマペアからは 6 枚です。"),
+    ZH_HANS("把每帧切成针孔视角：立方体贴图切十个，每镜头五个，不跨镜头接缝；全景对切六个。"),
+    ZH_HANT("把每格切成針孔視角：立方體貼圖切十個，每鏡頭五個，不跨鏡頭接縫；全景對切六個。"),
+    KO("각 프레임을 핀홀 뷰로 자릅니다. 큐브맵은 렌즈당 5개씩 10개로 렌즈 경계를 넘지 않고, 파노라마 쌍은 6개입니다."),
+    DE("Zerlegt jeden Frame in Lochkamera-Ansichten: zehn aus einer Cubemap, fünf je Objektiv ohne Naht dazwischen, oder sechs aus einem Panoramapaar."),
+    FR("Découpe chaque image en vues sténopé : dix depuis une cubemap, cinq par objectif sans traverser la jonction, ou six depuis une paire de panoramas."),
+    ES("Corta cada fotograma en vistas estenopeicas: diez de un cubemap, cinco por lente sin cruzar la unión, o seis de un par de panoramas."),
+    PT("Corta cada quadro em vistas pinhole: dez de um cubemap, cinco por lente sem cruzar a junção, ou seis de um par de panoramas."),
+    IT("Taglia ogni fotogramma in viste stenopeiche: dieci da una cubemap, cinque per obiettivo senza attraversare la giunzione, o sei da una coppia di panorami."),
+    NL("Snijdt elk frame in gaatjescamerabeelden: tien uit een cubemap, vijf per lens zonder de lensnaad te kruisen, of zes uit een panoramapaar."),
+    RU("Режет каждый кадр на виды-обскуры: десять из кубической карты, по пять на объектив, не пересекая стык, или шесть из пары панорам."),
+    TR("Her kareyi iğne deliği görünümlerine böler: küp haritadan on, lens başına beş ve lens birleşim çizgisini kesmeden, ya da panorama çiftinden altı."));
 
 SS_MSG(pano_equirect_help,
     EN("Keep one 360-degree image per frame. The lens seam remains. Requires the built-in engine."),
