@@ -11,6 +11,7 @@
 #include "app/FrameMask.h"
 #include "app/FramePick.h"
 #include "app/Pano360.h"
+#include "app/Pano360Probe.h"
 #include "app/gui/FilmReel.h"
 #include "app/gui/PrepProgress.h"
 #include "data/ImageColors.h"
@@ -666,16 +667,13 @@ bool ffmpeg_extract_frames(const std::string& ffmpeg_exe, const std::string& vid
                            const std::atomic<bool>& cancel,
                            const FfmpegStillOpts& opts = {});
 
-// The 360 packing a video carries, asked of the built-in demuxer where there is
-// one and of ffmpeg otherwise, so the answer does not depend on the decode path
-// the run will take. `unsupported`: app::pano360_unsupported.
-struct Pano360Probe {
-    app::Pano360Layout layout;
-    bool unsupported = false;
-};
+// The 360 packing a video carries (app/Pano360Probe.h). `builtin` lets its
+// frames be decoded in process where a MAX 2's tags fit both packings.
+using Pano360Probe = app::Pano360Probe;
 Pano360Probe probe_pano360(const std::string& ffmpeg_exe,
                            const std::string& path,
-                           const std::atomic<bool>& cancel);
+                           const std::atomic<bool>& cancel,
+                           const app::Pano360BuiltinGate& builtin = {});
 
 // How many video tracks a file carries (0 when it cannot be read).
 int probe_video_tracks(const std::string& ffmpeg_exe, const std::string& path,

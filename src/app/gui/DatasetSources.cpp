@@ -123,7 +123,8 @@ void GuiApp::pump_source_probes() {
             _input_size[path] = {info.width, info.height};
         _input_lens[path] = info.lens;
         s.pano360_unsupported = info.pano360_unsupported;
-        if (!s.pano360.valid() && info.pano360.valid()) {
+        // Changes once more only where frames settled what the tags left open.
+        if (info.pano360.valid() && s.pano360 != info.pano360) {
             s.pano360 = info.pano360;
             pano_changed = true;
         }

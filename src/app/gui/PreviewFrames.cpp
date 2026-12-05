@@ -173,6 +173,16 @@ bool load_ffmpeg_stills(const PreviewSource& src, double seconds,
     return true;
 }
 
+app::Pano360BuiltinGate decode_gate_hook(const std::shared_ptr<DecodeGate>& gate) {
+    if (!gate) return {};
+    return [gate](const std::function<void()>& decode) {
+        std::lock_guard<std::mutex> hold(gate->busy);
+        if (!gate->allowed.load()) return false;
+        decode();
+        return true;
+    };
+}
+
 PreviewSource gated(const PreviewSource& src, DecodeGate& gate,
                     std::unique_lock<std::mutex>& hold) {
     PreviewSource s = src;

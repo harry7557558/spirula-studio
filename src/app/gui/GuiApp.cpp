@@ -54,6 +54,7 @@ GuiApp::GuiApp() {
     // Before the first frame, so an entry that is gone is never drawn.
     _recent.start_probe(classify_recent_model);
     _recent_probed_at = 0.0;
+    _source_probe.set_gate(_source_view.gate());
     _batch = load_batch_list();
     apply_preset("3dgs");
     // Built-in when it is there, COLMAP when it is not; effective_engine()

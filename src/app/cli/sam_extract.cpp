@@ -11,6 +11,7 @@
 #include "app/FfmpegVideo.h"
 #include "app/FrameExtract.h"
 #include "app/FrameMaskSvg.h"
+#include "app/Pano360Probe.h"
 #include "app/LogLuts.h"
 #include "app/Tools.h"
 #include "app/cli/ModelLicense.h"
@@ -20,12 +21,14 @@
 #include "nn/core/Log.h"
 #include "birefnet/BiRefNet.h"
 #include "sam/Masking.h"
+#include "sam/Sam.h"
 #ifdef SS_TOOL_SFM
 #include "app/FrameTrack.h"
 #include "core/Env.h"
 #include "sfm/core/Telemetry.h"
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -481,33 +484,36 @@ int sam_cli_extract(int argc, char** argv) {
     // A 360 file is recognised by its packing, not by its name, and only then
     // is there anything for --360 to select.
     if (o.pano_mode != "off") {
-        std::vector<std::pair<int, int>> tracks;
-#ifdef SS_HAVE_VIDEO
-        std::string err;
-        tracks = app::video_track_sizes(o.input, err);
-#endif
-        if (tracks.empty()) {
-            app::VideoFacts facts;
-            const std::atomic<bool> never{false};
-            if (app::ffmpeg_probe_video(o.ffmpeg, o.input, facts, never))
-                tracks = facts.tracks;
-        }
-        app::Pano360Meta meta;
-#ifdef SS_TOOL_SFM
-        const sfm::VideoProjection pr = sfm::video_projection(o.input);
-        meta = app::Pano360Meta{pr.name, pr.mode};
-#endif
-        if (tracks.size() == 2 && tracks[0] == tracks[1] &&
-            app::pano360_detect(2, tracks[0].first, tracks[0].second, meta,
-                                job.eac)) {
+        const std::atomic<bool> never{false};
+        app::Pano360BuiltinGate builtin;
+        if (o.decoder != app::FrameDecoder::Ffmpeg)
+            builtin = [&](const std::function<void()>& decode) {
+                std::string err;
+                if (!sam::freeze_device(o.device, err)) return false;
+                decode();
+                return true;
+            };
+        const app::Pano360Probe probe = app::pano360_probe(o.input, o.ffmpeg, builtin, never);
+        job.eac = probe.layout;
+        if (job.eac.valid()) {
             o.pano.mode = o.pano_mode == "equirect" ? app::Pano360Mode::Equirect
                                                     : app::Pano360Mode::Faces;
             job.views = app::pano360_views(job.eac, o.pano);
-            std::fprintf(stderr, "360: %d x %d tracks -> %zu view(s) of %dx%d\n",
-                         job.eac.track_w, job.eac.track_h, job.views.size(),
-                         job.views[0].width, job.views[0].height);
-        } else {
-            job.eac = app::Pano360Layout{};
+            float strip = -1.0f, wrap = 0.0f;
+            for (const app::Pano360Evidence& e : probe.evidence) {
+                strip = std::max(strip, e.strip);
+                wrap += e.wrap / (float)probe.evidence.size();
+            }
+            std::fprintf(stderr, "360: %d x %d tracks, %s%s -> %zu view(s) of %dx%d\n",
+                         job.eac.track_w, job.eac.track_h,
+                         job.eac.sphere() ? "panorama pair" : "cube map",
+                         probe.evidence.empty() ? ""
+                         : probe.undecided      ? " (frames did not tell)"
+                                                : " (by its frames)",
+                         job.views.size(), job.views[0].width, job.views[0].height);
+            if (!probe.evidence.empty())
+                std::fprintf(stderr, "360: seam echo %.2f, padding wrap %.2f, %zu frame(s)\n",
+                             strip, wrap, probe.evidence.size());
         }
     }
     if (!o.model.empty()) {

@@ -18,8 +18,8 @@
 namespace sfm {
 
 // What a camera says its pictures ARE, rather than what their shape suggests:
-// a GoPro's PRJT ("EACO" on a MAX, "FSFB" on a MAX 2) and the PMOD beside it,
-// which for FSFB is the rows cut off a panorama and the padding at its sides.
+// a GoPro's PRJT ("EACO" on a MAX and a MAX 2 alike) and the PMOD beside it,
+// which places a MAX 2's panorama pair: the rows cut, then the side padding.
 struct VideoProjection {
     std::string name;
     std::vector<uint32_t> mode;

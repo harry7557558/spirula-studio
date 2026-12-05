@@ -792,9 +792,7 @@ bool FrameCursor::image(const FrameLook& look_in, int folder, nn::Image& out,
             look.views[std::min((size_t)std::max(folder, 0), look.views.size() - 1)];
         const Pano360Layout& l = look.eac;
         const Pano360Layout& ml = m.map_layout;
-        const bool same_layout = ml.packing == l.packing && ml.track_w == l.track_w &&
-                                 ml.track_h == l.track_h && ml.face == l.face &&
-                                 ml.strip == l.strip && ml.margin == l.margin;
+        const bool same_layout = ml == l;
         const bool same_view = m.map_view.width == v.width && m.map_view.height == v.height &&
                                m.map_view.fov == v.fov &&
                                std::equal(v.rot, v.rot + 9, m.map_view.rot);

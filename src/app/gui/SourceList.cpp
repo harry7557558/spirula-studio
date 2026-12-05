@@ -136,13 +136,14 @@ PrepInput make_source(const std::string& path, bool use_found_masks) {
 
 
 void probe_sources(std::vector<PrepInput>& sources,
-                   const std::string& ffmpeg_exe) {
+                   const std::string& ffmpeg_exe,
+                   const app::Pano360BuiltinGate& builtin) {
     static const std::atomic<bool> never{false};
     // What a .360 actually holds: the extraction plan and the lens both follow
     // from the packing, not from the extension.
     for (PrepInput& s : sources) {
         if (!s.is_video || s.pano360.valid() || !is_pano360_path(s.path)) continue;
-        const Pano360Probe p = probe_pano360(ffmpeg_exe, s.path, never);
+        const Pano360Probe p = probe_pano360(ffmpeg_exe, s.path, never, builtin);
         s.pano360 = p.layout;
         s.pano360_unsupported = p.unsupported;
     }

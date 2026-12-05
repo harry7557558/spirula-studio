@@ -16,9 +16,9 @@
 
 namespace app {
 
-// What a camera's two tracks hold. A MAX writes one equi-angular cube map
-// across both; a MAX 2 writes a whole panorama per track, each padded at the
-// sides by the other lens's copy of the far side.
+// What a camera's two tracks hold: one equi-angular cube map across both (a MAX,
+// some MAX 2 firmware), or a whole panorama per track padded at the sides by the
+// other lens's copy of the far side (other MAX 2 firmware).
 enum class Pano360Packing { Eac, Sphere };
 
 // Eac: a 3x2 cube map, a `strip`-wide overlap inserted at the lens seam down
@@ -32,6 +32,11 @@ struct Pano360Layout {
     int margin = 0;               // Sphere: cut off each side of a track
     bool valid() const { return face > 0; }
     bool sphere() const { return packing == Pano360Packing::Sphere; }
+    bool operator==(const Pano360Layout& o) const {
+        return packing == o.packing && track_w == o.track_w && track_h == o.track_h &&
+               face == o.face && strip == o.strip && margin == o.margin;
+    }
+    bool operator!=(const Pano360Layout& o) const { return !(*this == o); }
     int canvasW() const { return sphere() ? 4 * face : 3 * face; }
     int canvasH() const { return sphere() ? track_h : 2 * face; }
 };
@@ -44,11 +49,25 @@ struct Pano360Meta {
     std::vector<uint32_t> mode;
 };
 
-// Two equal video tracks their shape, or the camera's own numbers, say are a 360
-// packing: a MAX cube map (4096x1344 at 5.6K, 2272x736 at 3K) or a MAX 2
-// panorama pair (5952x1920), which only its own PMOD places.
+// Two equal tracks their shape (a cube map) or their PMOD (a panorama pair) say
+// are a 360 packing. A MAX 2 at 8K fits both with the same tags: `out` is then
+// the cube map and `alt` the panorama, for its frames to settle (Pano360Probe.h).
 bool pano360_detect(int tracks, int width, int height, const Pano360Meta& meta,
-                    Pano360Layout& out);
+                    Pano360Layout& out, Pano360Layout* alt = nullptr);
+
+// One grey frame of the first track at any width, read both ways: how well the
+// cube map's seam overlaps repeat one strip over (`strip`, as gradients) and the
+// panorama's padding its far side (`wrap`). False when the frame is too small.
+struct Pano360Evidence {
+    float strip = 0.0f, wrap = 0.0f;
+};
+bool pano360_evidence(const Pano360Layout& eac, const Pano360Layout& sphere,
+                      const uint8_t* grey, int width, int height, Pano360Evidence& out);
+
+// Which of the two a few frames' evidence settles on: the cube map, the
+// panorama, or neither yet (a dark or featureless start).
+enum class Pano360Verdict { Undecided, Eac, Sphere };
+Pano360Verdict pano360_verdict(const std::vector<Pano360Evidence>& frames);
 
 // The file says it is a 360 packing -- only a .360 names a projection -- and it
 // is not one this build can place. For the line that says the tracks are being

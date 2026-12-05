@@ -32,8 +32,9 @@ PrepInput make_source(const std::string& path, bool use_found_masks);
 
 // What only a probe can answer: the 360 packing a file carries and how many
 // lens tracks it holds. Asked once per input -- an input already probed costs
-// nothing.
-void probe_sources(std::vector<PrepInput>& sources, const std::string& ffmpeg_exe);
+// nothing. `builtin`: probe_pano360's.
+void probe_sources(std::vector<PrepInput>& sources, const std::string& ffmpeg_exe,
+                   const app::Pano360BuiltinGate& builtin = {});
 
 // The sub-folder under images/ each input's frames go into. A lone input keeps
 // images/ itself, which is the layout a one-video dataset has always had.

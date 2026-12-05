@@ -950,34 +950,9 @@ std::vector<std::vector<std::string>> input_sequences(const PrepJob& job,
 
 Pano360Probe probe_pano360(const std::string& ffmpeg_exe,
                            const std::string& path,
-                           const std::atomic<bool>& cancel) {
-    Pano360Probe out;
-    std::vector<std::pair<int, int>> tracks;
-#ifdef SS_HAVE_VIDEO
-    {
-        std::string err;
-        tracks = app::video_track_sizes(path, err);
-    }
-#endif
-    if (tracks.empty()) {
-        VideoFacts facts;
-        if (ffmpeg_probe_video(ffmpeg_exe, path, facts, cancel))
-            tracks = facts.tracks;
-    }
-    if (tracks.size() != 2 || tracks[0] != tracks[1]) return out;
-    app::Pano360Meta meta;
-#ifdef SS_TOOL_SFM
-    // What the camera says it wrote beats what the frame size suggests: two
-    // GoPro generations pack 5952x1920 differently and only the tag tells them
-    // apart.
-    const sfm::VideoProjection pr = sfm::video_projection(path);
-    meta = app::Pano360Meta{pr.name, pr.mode};
-#endif
-    const int w = tracks[0].first, h = tracks[0].second;
-    if (!app::pano360_detect(2, w, h, meta, out.layout))
-        out.unsupported = app::pano360_unsupported(2, w, h, meta);
-
-    return out;
+                           const std::atomic<bool>& cancel,
+                           const app::Pano360BuiltinGate& builtin) {
+    return app::pano360_probe(path, ffmpeg_exe, builtin, cancel);
 }
 
 namespace {

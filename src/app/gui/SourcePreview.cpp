@@ -244,9 +244,11 @@ std::string SourcePreview::reload_key(const PreviewInput& in) const {
                     std::to_string(in.src.image_is_linear.has_value());
     // A video draws both lenses whichever is kept; a photo shows the one kept.
     if (in.kind == PreviewInput::Kind::Photos) k += '\n' + std::to_string(in.src.lens);
+    // The layout too: a MAX 2's can change once its frames have been read.
     if (in.pano.valid())
         k += '\n' + std::to_string(in.pano_orient.yaw) + ',' + std::to_string(in.pano_orient.pitch) +
-             ',' + std::to_string(in.pano_orient.roll);
+             ',' + std::to_string(in.pano_orient.roll) + (in.pano.sphere() ? " sphere " : " eac ") +
+             std::to_string(in.pano.track_w);
     return k;
 }
 
@@ -734,7 +736,7 @@ void SourcePreview::draw_details() {
             if (!f.codec.empty()) row(pmsg::d_codec, f.codec);
         }
         if (_in.pano.valid())
-            row(pmsg::d_pano, std::string(_in.pano.sphere() ? "MAX 2" : "EAC") + ", " +
+            row(pmsg::d_pano, std::string(_in.pano.sphere() ? "equirectangular" : "EAC") + ", " +
                                   std::to_string(_in.pano.canvasW()) + " × " +
                                   std::to_string(_in.pano.canvasH()));
         row(pmsg::d_lut, _in.lut.empty() ? std::string("-") : _in.lut);

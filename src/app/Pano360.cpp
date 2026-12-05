@@ -132,9 +132,9 @@ bool sphere_layout(int width, int height, const std::vector<uint32_t>& mode,
 
 bool eac_layout(int width, int height, Pano360Layout& out) {
     const int strips = width - 3 * height;
-    // 64 px in both of a MAX's recording modes. A generous ceiling still
-    // rejects every other two-track file: an .insv is two square fisheyes.
-    if (strips < 0 || strips % 2 != 0 || strips > 128) return false;
+    // 64 px in both of a MAX's recording modes, 192 at a MAX 2's 8K. A quarter
+    // face still rejects every other two-track file: an .insv is two squares.
+    if (strips < 0 || strips % 2 != 0 || strips > height / 4) return false;
     out.packing = Pano360Packing::Eac;
     out.track_w = width;
     out.track_h = height;
@@ -146,14 +146,21 @@ bool eac_layout(int width, int height, Pano360Layout& out) {
 }  // namespace
 
 bool pano360_detect(int tracks, int width, int height, const Pano360Meta& meta,
-                    Pano360Layout& out) {
+                    Pano360Layout& out, Pano360Layout* alt) {
     out = Pano360Layout{};
+    if (alt) *alt = Pano360Layout{};
     if (tracks != 2 || width <= 0 || height <= 0) return false;
     if (!meta.projection.empty() && meta.projection != "EACO") return false;
     // The cube map is read off the shape, which every MAX mode fits and nothing
     // else does; the panorama pair needs numbers only the camera has.
-    if (eac_layout(width, height, out)) return true;
-    return sphere_layout(width, height, meta.mode, out);
+    Pano360Layout sphere;
+    const bool has_sphere = sphere_layout(width, height, meta.mode, sphere);
+    if (eac_layout(width, height, out)) {
+        if (alt && has_sphere) *alt = sphere;
+        return true;
+    }
+    out = sphere;
+    return has_sphere;
 }
 
 bool pano360_unsupported(int tracks, int width, int height,
@@ -163,6 +170,75 @@ bool pano360_unsupported(int tracks, int width, int height,
     // is a packing this build has not met -- not an ordinary two-lens file.
     return tracks == 2 && !meta.projection.empty() &&
            !pano360_detect(tracks, width, height, meta, l);
+}
+
+namespace {
+
+// Pearson correlation, accumulated a pair at a time.
+struct Corr {
+    double sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
+    long long n = 0;
+    void add(double a, double b) { sa += a, sb += b, saa += a * a, sbb += b * b, sab += a * b, n++; }
+    float value() const {
+        if (n < 2) return 0.0f;
+        const double va = saa - sa * sa / n, vb = sbb - sb * sb / n;
+        return va > 0 && vb > 0 ? (float)((sab - sa * sb / n) / std::sqrt(va * vb)) : 0.0f;
+    }
+};
+
+}  // namespace
+
+bool pano360_evidence(const Pano360Layout& eac, const Pano360Layout& sphere,
+                      const uint8_t* grey, int width, int height, Pano360Evidence& out) {
+    out = Pano360Evidence{};
+    if (!eac.valid() || eac.sphere() || !sphere.sphere() || width <= 0 || height <= 0)
+        return false;
+    const double k = (double)width / eac.track_w;
+    const int half = (int)std::lround(eac.strip * 0.5 * k);
+    const int margin = (int)std::lround(sphere.margin * k);
+    const int period = (int)std::lround(sphere.canvasW() * k);
+    const int y0 = std::max(1, height / 10), y1 = std::min(height - 1, height - height / 10);
+    if (half < 4 || y1 - y0 < 16 || margin < 8 || margin + period > width) return false;
+    auto at = [&](int x, int y) { return (double)grey[(size_t)y * width + x]; };
+    // Sky and ground correlate with anything, so the seams compare gradients.
+    auto grad = [&](int x, int y) {
+        return at(x + 1, y) - at(x - 1, y) + at(x, y + 1) - at(x, y - 1);
+    };
+    // Each lens's copy of a seam ends at the strip's middle, and the half strip
+    // after it is the other lens's copy of the half strip before it. The edge
+    // columns are left out: their gradients reach across the cut.
+    for (int seam = 0; seam < 2; seam++) {
+        const double cut = seam == 0 ? eac.face / 2 + eac.strip / 2.0
+                                     : eac.track_w - eac.face / 2 - eac.strip / 2.0;
+        const int x0 = (int)std::lround(cut * k);
+        if (x0 - 2 * half < 1 || x0 + half + 1 >= width) return false;
+        Corr c;
+        for (int y = y0; y < y1; y++)
+            for (int x = x0 + 1; x < x0 + half - 1; x++) c.add(grad(x, y), grad(x - 2 * half, y));
+        out.strip += 0.5f * c.value();
+    }
+    // The padding is the other lens's copy, so it repeats only coarsely.
+    Corr left, right;
+    for (int y = y0; y < y1; y++)
+        for (int x = 0; x < margin; x++) {
+            left.add(at(x, y), at(x + period, y));
+            right.add(at(width - 1 - x, y), at(width - 1 - x - period, y));
+        }
+    out.wrap = 0.5f * (left.value() + right.value());
+    return true;
+}
+
+Pano360Verdict pano360_verdict(const std::vector<Pano360Evidence>& frames) {
+    float strip = -1.0f, lead = 0.0f;
+    for (const Pano360Evidence& e : frames) {
+        strip = std::max(strip, e.strip);
+        lead += (e.wrap - e.strip) / (float)frames.size();
+    }
+    // Eight MAX 2 clips, three frames each: a cube map's strips echo at 0.64 or
+    // more, a panorama's at 0.03 or less, where the wrap leads by 0.5 or more.
+    if (strip >= 0.2f) return Pano360Verdict::Eac;
+    if (!frames.empty() && lead >= 0.3f) return Pano360Verdict::Sphere;
+    return Pano360Verdict::Undecided;
 }
 
 std::vector<Eac360Slice> eac360_slices(const Pano360Layout& l) {

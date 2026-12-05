@@ -47,6 +47,7 @@ class SourcePreview {
 public:
     SourcePreview() { _video.set_gate(_gate); }
     ~SourcePreview();
+    std::shared_ptr<DecodeGate> gate() const { return _gate; }
 
     // The input to show, every frame it is selected; cheap when unchanged.
     void show(const PreviewInput& in);

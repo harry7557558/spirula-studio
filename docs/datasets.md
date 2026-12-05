@@ -825,8 +825,9 @@ seam between the two tracks.
 
 ### The frame layout
 
-A `.360` is an MP4 with **two HEVC video tracks** (streams 0 and 5 for the
-video modes, 0 and 4 for timelapse -- enumerate them, do not hardcode).
+A `.360` is an MP4 with **two HEVC video tracks** (streams 0 and 5 on a MAX,
+0 and 4 on a MAX 2 or a MAX TimeWarp, 0 and 1 once GoPro's app has remuxed it --
+enumerate them, do not hardcode).
 Together they are a YouTube-style **EAC 3x2 cubemap**: the first track is the
 top row (LEFT, FRONT, RIGHT), the second the bottom (DOWN rot270, BACK rot90,
 UP rot270). Faces are square and as tall as a track. Each track carries three
@@ -835,8 +836,10 @@ two side faces, which is where the two lenses meet:
 
 | mode | track | face | strips | canvas |
 |---|---|---|---|---|
-| 5.6K | 4096x1344 | 1344 | 2 x 32 | 4032x2688 |
-| 3K   | 2272x736  | 736  | 2 x 32 | 2208x1472 |
+| 5.6K (MAX, MAX 2) | 4096x1344 | 1344 | 2 x 32 | 4032x2688 |
+| 3K (MAX)          | 2272x736  | 736  | 2 x 32 | 2208x1472 |
+| 8K (MAX 2, 10-bit) | 5952x1920 | 1920 | 2 x 96 | 5760x3840 |
+| 8K (MAX 2, 8-bit)  | 5888x1920 | 1920 | 2 x 64 | 5760x3840 |
 
 So `face = H` and `strip = (W - 3H)/2`, and the canvas is the frame with each
 strip cut at its middle -- which is exactly where each lens's copy of the seam
@@ -850,12 +853,24 @@ face=1344/strip=32 (1.24 against 1.50 for the constants in ffmpeg's
 unmerged `gopromax_opencl` patch, which are wrong). The canvas the filter
 graph builds is bit-identical to the one the in-process path assembles.
 
-### The MAX 2 layout, which is a different thing entirely
+### The MAX 2's two layouts
 
-A MAX 2 writes 5952x1920 tracks, which the arithmetic above happily reads as
-`face=1920, strip=96` -- and that is wrong. Its tracks are **not** a cube map
-between them. Each one is a whole **equirectangular panorama of the sphere**,
-already stitched, with the sides padded to fill the frame:
+A MAX 2 writes one of two things into the same two tracks, and nothing in the
+file says which: `PRJT` is "EACO" either way, `PMOD` is the same
+(`[48, 2016, 2016, 48]` at 5952, `[32, 1984, 1984, 32]` at 5888), and so is the
+frame size. By firmware, on the files met so far:
+
+| firmware | tracks | layout |
+|---|---|---|
+| H24.02.01.09.71 | 5952x1920 | cube map |
+| H24.02.01.14.00 | 4096x1344 | cube map (5.6K: no panorama fits its `PMOD`) |
+| H24.02.01.22.00 | 5888x1920 | cube map |
+| H24.02.01.12.70 | 5952x1920 | panorama pair |
+| H24.02.01.22.72 | 5952x1920 | panorama pair |
+
+The **cube map** is the MAX's own layout above, at 8K. The **panorama pair**
+holds a whole **equirectangular panorama of the sphere** in each track, already
+stitched, with the sides padded to fill the frame:
 
 ```
 5952 = 1008 + 3936 + 1008          3936 px = 360 deg, 10.933 px/deg
@@ -865,21 +880,41 @@ already stitched, with the sides padded to fill the frame:
 The two tracks hold the same sphere in different orientations (the second is
 rolled about 90 degrees), so either alone is complete; the first is the one
 standing upright and is the only one read. The 1008 px of side padding repeat
-the far side of the panorama from the other lens, so they are dropped.
+the far side of the panorama from the other lens, so they are dropped. Its
+`PMOD` places it -- rows cut, then padding -- and both numbers have to agree
+about where the quarter turn lands; the 5.6K `PMOD` does not, so a 5.6K file
+is only ever the cube map.
 
-Nothing about the frame size says where the panorama sits inside it, so the
-camera's own `PMOD` is what places it -- rows cut, then padding -- and both
-numbers have to agree about where the quarter turn lands or the file is
-refused. `PRJT` is "EACO" on both generations and cannot tell them apart; the
-MAX 2 writes a fourth `PMOD` entry and the MAX does not.
+Each misread as the other is badly wrong. A cube map read as a panorama puts
+180 degrees of one track across 360, so its cube views come out with wedges
+cut into their corners and two scenes split down the middle, and its stitched
+preview is the middle of one track stretched to 2:1. The column
+discontinuities cannot tell them apart: a panorama's padding ends at x=1008
+and x=4944, and so does each of a cube map's seam strips.
 
-These numbers were measured, not documented: the padding boundaries are the
-only strong column discontinuities in the frame (x=1008 and x=4944), which
-fixes the period at 3936; matching the two tracks against each other as one
-rotated sphere peaks at 175.6 degrees of elevation, which is what 10.933
-px/deg over 1920 rows predicts; and 60 frames of the cropped panorama
-reconstruct at **100% registered, 1.02 px mean reprojection** under the
-fixed-geometry equirectangular camera model, which no wrong projection does.
+So the frames decide (`app/Pano360Probe.h`). Three early frames of the first
+track, at 0.5, 1.5 and 3 s and half size, are read both ways
+(`pano360_evidence`):
+
+- **Seam echo.** In a cube map, the half strip after each cut is the other
+  lens's copy of the half strip before it, so the gradients there correlate
+  across one strip's shift: 0.64-0.91 on the cube-map clips, 0.00-0.03 on the
+  panoramas, with either decoder.
+- **Padding wrap.** A panorama's padding repeats its far side 3936 px over:
+  0.53-0.69. A cube map's overcast sky and car bonnet can do as well (0.55), so
+  this decides only where no seam echoes.
+
+A start too dark or plain to show either stays undecided and is read as the
+cube map. The CLI decodes in process where it can and with ffmpeg otherwise; the
+GUI's source probe decodes in process only while the preview may use the
+device, and asks an undecided file again once it may.
+
+The panorama numbers were measured, not documented: the padding boundaries fix
+the period at 3936; matching the two tracks against each other as one rotated
+sphere peaks at 175.6 degrees of elevation, which is what 10.933 px/deg over
+1920 rows predicts; and 60 frames of the cropped panorama reconstruct at
+**100% registered, 1.02 px mean reprojection** under the fixed-geometry
+equirectangular camera model.
 
 ### What it is unwrapped into
 
@@ -942,9 +977,10 @@ high`) -- about 4.4 px per degree, against 16.7 for a 1504 px face.
 
 ### A MAX 2's views
 
-A stitched panorama has no seam to keep views off, so faces mode gives it a
-plain **cube of six** at 100 degrees, and equirect mode hands the panorama
-over as it is. The cube is stood on a corner -- face centres at +-35.26
+A cube-map MAX 2 gets the ten views a MAX does. A panorama pair is stitched
+already and has no seam to keep views off, so faces mode gives it a plain
+**cube of six** at 100 degrees, and equirect mode hands the panorama over as
+it is. The cube is stood on a corner -- face centres at +-35.26
 degrees of elevation, 120 apart in azimuth -- rather than axis-aligned:
 
 - A panorama's poles are its own weak point, a few rows of source stretched
@@ -955,6 +991,25 @@ degrees of elevation, 120 apart in azimuth -- rather than axis-aligned:
   Measured on 38 frames of an 8K clip: **56% of images registered**
   axis-aligned, **74%** stood on a corner, at 0.61 px mean reprojection. The
   two faces that still lag are the ones looking at the operator and the mount.
+
+### Are the views pinhole?
+
+Yes. Every view is resampled from a projection the camera computed, so it is
+an ideal rectilinear camera, and reconstruction agrees. With the focal left
+free and OpenCV's distortion terms on top, 45 frames of each layout:
+
+| capture | pinhole | OpenCV k1, k2 | OpenCV |
+|---|---|---|---|
+| MAX 5.6K cube map, 440 views | 100%, 0.69 px | 0.005, -0.001 | 100%, 0.67 px |
+| MAX 2 8K cube map, 390 views | 80%, 0.50 px | 0.0002-0.008, below 0.004 | 80%, 0.50 px |
+| MAX 2 panorama, six views, 270 | 100%, 0.89 px | diverges (k1 0.44) | 54%, 0.76 px |
+
+(The 80% is the view of the car bonnet the camera rode on.) The MAX 2's three
+view shapes all settle within 0.3% of the planned focal. On a MAX the half
+views come out 3% shorter along the axis that points away from the lens --
+fy 728 against 752 for the views above and below, fx 729 for those beside --
+the lens's own calibration near its rim, which the per-shape cameras of
+`--camera-mode single` absorb without a distortion model.
 
 ### What it cannot do for you
 

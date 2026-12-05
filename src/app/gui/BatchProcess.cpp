@@ -698,7 +698,8 @@ std::vector<BatchIssue> batch_check_row(const BatchRow& row,
 bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
                              std::vector<PrepInput>& sources,
                              DatasetSettings& settings, std::string& workspace,
-                             std::string& error) {
+                             std::string& error,
+                             const app::Pano360BuiltinGate& builtin) {
     sources.clear();
     settings = DatasetSettings{};
     const bool from_file = !row.dataset_preset.path.empty();
@@ -712,7 +713,7 @@ bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
     }
     for (const std::string& p : row.sources)
         sources.push_back(make_source(p, settings.use_found_masks));
-    probe_sources(sources, ffmpeg_exe);
+    probe_sources(sources, ffmpeg_exe, builtin);
 
     if (!from_file) {
         // The capture's own answers first and the built-in over them, so a

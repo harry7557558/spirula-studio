@@ -1475,6 +1475,7 @@ dataset's views of a `.360` are then lenses of the track, at their own turns.
 | Insta360 `.insv` | the trailer's | gyro + accelerometer, 1 kHz | phone's, when paired | yes | accelerometer |
 | Insta360 `.lrv`, `.prx` | the trailer's, for the packed track | the original's | the original's | yes | accelerometer, else GPS |
 | GoPro MAX `.360` (cube map) | exact | gyro 800 Hz, accelerometer 200 Hz | yes | 2322 of 2330 frames | accelerometer (0.8 %) |
+| GoPro MAX 2 `.360` (cube map) | exact | gyro 794 Hz, accelerometer 198 Hz | yes | 1785 of 1799 frames | the lens calibration |
 | GoPro MAX 2 `.360` (panoramas) | exact | gyro does not calibrate to it | yes | 2166 of 2270 | no |
 | DJI Osmo 360 `.OSV` | not in the file | attitude, accelerometer 24 Hz | no | yes | no (5-7 %) |
 | DJI Osmo 360 II, Avata 360 `.OSV` | the file's | Osmo II: raw 1 kHz; Avata: attitude only | yes | yes | Osmo II: GPS |
@@ -1494,8 +1495,10 @@ first (`VideoPipeline::next`), and a sequence that has ended is shown out
 at once. The two decoders' tracks of that file are the same to the byte,
 with or without the count, in the GUI as on the command line.
 
-A GoPro MAX 2 tracks but its gyro never calibrates to the track: its panoramas
-may be levelled by the camera, which nothing here undoes. A track that is
+A GoPro MAX 2 that writes panoramas tracks but its gyro never calibrates to
+the track: they may be levelled by the camera, which nothing here undoes. One
+that writes the cube map (docs/datasets.md "The MAX 2's two layouts") tracks
+like a MAX. A track that is
 not in metres seeds the reconstruction as far as the matches bear it out
 and no further (section 5, "Which tracks are built on, and how far").
 
