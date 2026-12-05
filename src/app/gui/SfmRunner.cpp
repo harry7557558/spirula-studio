@@ -537,15 +537,29 @@ sfm::Manifest SfmRunner::build_manifest(const SfmJob& job, const PrepResult& pre
 // written; a factory value stated at another size is scaled to them when the
 // shape matches, and dropped when it does not.
 void SfmRunner::append_lens_rows(const SfmJob& job, const PrepResult& prep, sfm::Manifest& man) {
-    const std::vector<LensRow> rows = lens_rows(job.prep, job.camera_model);
+    // The photos as written, which is what the run will split.
+    std::map<std::string, PhotoScan> scans;
+    const PhotoGroupLookup photos = [&](const PrepInput&, int, const std::string& rel) -> const PhotoScan* {
+        const fs::path dir = rel.empty() ? fs::path(prep.image_dir) : fs::path(prep.image_dir) / rel;
+        auto it = scans.find(dir.string());
+        if (it == scans.end()) it = scans.emplace(dir.string(), scan_photo_groups(dir.string(), false)).first;
+        return &it->second;
+    };
+    const std::vector<LensRow> rows =
+        lens_rows(job.prep.inputs, job.prep.pano, job.camera_model, photos, job.camera_mode == 2);
     std::map<std::string, std::optional<FactoryFit>> fits;
     const FactoryLookup factory = [&](const PrepInput& in, const LensRow& r) -> const FactoryFit* {
-        if (r.track < 0 || !in.is_video) return nullptr;
-        const std::string key = in.path + '\n' + std::to_string(r.track) + '\n' + r.model;
+        const bool packed = !in.is_video && in.packed_lenses >= 2 && r.track >= 0;
+        const bool photo = !packed && !in.is_video && !r.group.first.empty();
+        if (!photo && !packed && (r.track < 0 || !in.is_video)) return nullptr;
+        const std::string path = photo ? r.group.first : packed ? first_packed_photo(in.path) : in.path;
+        if (path.empty()) return nullptr;
+        const int track = photo ? kPhotoTrack : r.track;
+        const std::string key = path + '\n' + std::to_string(track) + '\n' + r.model;
         auto it = fits.find(key);
         if (it == fits.end()) {
             FactoryFit f;
-            it = fits.emplace(key, fit_factory_lens(in.path, r.track, r.model, f)
+            it = fits.emplace(key, fit_factory_lens(path, track, r.model, f)
                                        ? std::optional<FactoryFit>(f)
                                        : std::nullopt).first;
         }
@@ -556,6 +570,11 @@ void SfmRunner::append_lens_rows(const SfmJob& job, const PrepResult& prep, sfm:
             .string();
     };
     const LensFrameSize frame_size = [&](const LensRow& r, int& w, int& h) {
+        if (r.group.width > 0) {
+            w = r.group.width;
+            h = r.group.height;
+            return true;
+        }
         return DatasetPrep::first_image_dims(dir_of(r), w, h);
     };
     const std::vector<LensResolved> res =
@@ -578,9 +597,19 @@ void SfmRunner::append_lens_rows(const SfmJob& job, const PrepResult& prep, sfm:
         };
         sfm::ManifestCamera c;
         c.prefix = row.prefix;
-        if (!row.prefix.empty()) c.model = row.model;
+        if (!row.prefix.empty() || row.split) c.model = row.model;
+        if (row.split) {
+            c.size[0] = row.group.width;
+            c.size[1] = row.group.height;
+            c.has_exif_camera = true;
+            c.exif_camera = row.group.exif_camera;
+            c.exif_focal = {row.group.focal_lo, row.group.focal_hi};
+        }
         double by = 1.0;
-        if (r.focal.error.empty() && r.focal_px > 0 && scale(r.focal_ref_w, r.focal_ref_h, by)) {
+        // An EXIF focal is the run's own reading, unless it is to be held.
+        const bool exif_only = r.focal.automatic && r.focal.exif && !r.exact;
+        if (r.focal.error.empty() && r.focal_px > 0 && !exif_only &&
+            scale(r.focal_ref_w, r.focal_ref_h, by)) {
             c.focal = r.focal_px * by;
             c.exact = r.exact;
             if (sized) {
@@ -600,8 +629,9 @@ void SfmRunner::append_lens_rows(const SfmJob& job, const PrepResult& prep, sfm:
         else if (r.factory_misfit_px > 0)
             log(fmt(lmsg::sfm_lens_misfit, {name, row.model, r.factory_misfit_px}));
         if (c.focal <= 0 && c.distortion.empty() && c.principal_point.empty()) continue;
-        auto same = std::find_if(man.cameras.begin(), man.cameras.end(),
-                                 [&](const sfm::ManifestCamera& m) { return m.prefix == c.prefix; });
+        auto same = std::find_if(man.cameras.begin(), man.cameras.end(), [&](const sfm::ManifestCamera& m) {
+            return m.prefix == c.prefix && !m.selects() && !c.selects();
+        });
         if (same == man.cameras.end()) {
             man.cameras.push_back(std::move(c));
             continue;
@@ -646,10 +676,11 @@ bool apply_known_lenses(const PrepJob& prep, const PrepResult* res, const PrepIn
         for (app::Pano360View& v : app::pano360_views(in.pano360, input_pano(prep, in)))
             if (!v.dir.empty()) views.push_back(v);
         if (views.size() != d.members.size()) return false;
-        // Faces of an EAC packing: five per lens, lens by lens; a stitched
-        // panorama's all share one centre. The rotations are refined all the
-        // same: a GoPro calibrates 0.1-0.5 deg off the cut ones, 6 px here.
-        const size_t per_lens = in.pano360.sphere() ? views.size() : views.size() / 2;
+        // Faces of an EAC packing: five per lens read, lens by lens; a panorama
+        // pair's share one centre. The rotations are refined all the same: a
+        // GoPro calibrates 0.1-0.5 deg off the cut ones, 6 px here.
+        const size_t per_lens = in.pano360.sphere() ? views.size()
+                                                    : views.size() / (size_t)std::max(1, in.pano360.lens_count());
         for (size_t m = 0; m < views.size(); m++) {
             sfm::RigMemberDef& md = d.members[m];
             md.has_ext = true;
@@ -765,7 +796,7 @@ std::vector<sfm::RigDef> SfmRunner::build_rigs(const PrepJob& prep, const PrepRe
             const PrepInput& a = prep.inputs[parts[0].first];
             const PrepInput& b = prep.inputs[parts[k].first];
             known = a.pano360.valid() == b.pano360.valid() &&
-                    a.pano360.packing == b.pano360.packing &&
+                    a.pano360.packing == b.pano360.packing && a.pano360.lenses == b.pano360.lenses &&
                     is_dual_lens(a) == is_dual_lens(b);
             sfm::RigDef probe;
             probe.members = d.members;

@@ -2131,9 +2131,46 @@ std::vector<LensCalibration> djmd_lenses(const uint8_t* sample, size_t n) {
 
 namespace {
 
-// One track per lens, in lens order or (stream type 4, an X5) reversed. A
-// track is the centred crop window of its lens's share of the string's frame,
-// scaled: an X5 keeps 5312 of 5376, which is 1.2 % of focal.
+// Lens `i` of `n` into a `lens_w` x `lens_h` picture: the centred crop window of
+// its share of the string's frame, scaled (an X5 keeps 5312 of 5376, 1.2 % of
+// focal), with the X4's 8000 x 6000 frame's own vertical margin taken off.
+void insta_fit_lens(LensCalibration& l, size_t i, size_t n, double lens_w, int lens_h,
+                    const InstaMeta& meta) {
+    const double frame_w = (double)l.width / (double)n;
+    const bool cropped = meta.crop_src_w == frame_w && meta.crop_dst_w > 0 &&
+                         meta.crop_dst_w <= frame_w;
+    const double window = cropped ? meta.crop_dst_w : frame_w;
+    const double s = lens_w / window, margin = 0.5 * (frame_w - window),
+                 margin_y = 0.5 * ((double)l.height - window);
+    l.cx = (l.cx - frame_w * (double)i - margin) * s;
+    l.cy = (l.cy - margin_y) * s;
+    l.fx *= s;
+    l.fy *= s;
+    l.width = (int)std::lround(lens_w);
+    l.height = lens_h;
+}
+
+// In track order, the rig frame made the first lens's, as a cam0-first rig expects.
+void insta_rig_from_first(std::vector<LensCalibration>& lenses) {
+    std::sort(lenses.begin(), lenses.end(),
+              [](const LensCalibration& a, const LensCalibration& b) { return a.track < b.track; });
+    Mat3 R0;
+    for (int k = 0; k < 9; k++) R0[(size_t)k] = lenses[0].rig_from_cam[k];
+    const Vec3 t0{lenses[0].rig_from_cam_t[0], lenses[0].rig_from_cam_t[1], lenses[0].rig_from_cam_t[2]};
+    for (LensCalibration& l : lenses) {
+        Mat3 R;
+        for (int k = 0; k < 9; k++) R[(size_t)k] = l.rig_from_cam[k];
+        R = mul(transpose(R0), R);
+        const Vec3 t = mul(transpose(R0),
+                           Vec3{l.rig_from_cam_t[0], l.rig_from_cam_t[1], l.rig_from_cam_t[2]} - t0);
+        for (int k = 0; k < 9; k++) l.rig_from_cam[k] = R[(size_t)k];
+        l.rig_from_cam_t[0] = t.x;
+        l.rig_from_cam_t[1] = t.y;
+        l.rig_from_cam_t[2] = t.z;
+    }
+}
+
+// One track per lens, in lens order or (stream type 4, an X5) reversed.
 std::vector<LensCalibration> insta_track_lenses(const Source& src, const Movie& mv) {
     uint64_t extra = 0;
     if (!insta_detect(src) || !insta_extra_size(src, extra)) return {};
@@ -2152,40 +2189,49 @@ std::vector<LensCalibration> insta_track_lenses(const Source& src, const Movie& 
         LensCalibration& l = lenses[i];
         l.track = (int)(!packed && meta.stream_type == 4 ? n - 1 - i : i);
         const Track& tk = *video[packed ? 0 : (size_t)l.track];
-        const double lens_w = packed ? (double)tk.width / (double)n : (double)tk.width;
-        const double frame_w = (double)l.width / (double)n;
-        const bool cropped = meta.crop_src_w == frame_w && meta.crop_dst_w > 0 &&
-                             meta.crop_dst_w <= frame_w;
-        const double window = cropped ? meta.crop_dst_w : frame_w;
-        // The square window sits in the middle of the lens's frame, which an X4
-        // states as 8000 x 6000: its own margin each way, or the centre lands
-        // 680 px high on a 3840 px lens.
-        const double s = lens_w / window, margin = 0.5 * (frame_w - window),
-                     margin_y = 0.5 * ((double)l.height - window);
-        l.cx = (l.cx - frame_w * (double)i - margin) * s;
-        l.cy = (l.cy - margin_y) * s;
-        l.fx *= s;
-        l.fy *= s;
-        l.width = (int)std::lround(lens_w);
-        l.height = tk.height;
+        insta_fit_lens(l, i, n, packed ? (double)tk.width / (double)n : (double)tk.width, tk.height, meta);
     }
-    std::sort(lenses.begin(), lenses.end(),
-              [](const LensCalibration& a, const LensCalibration& b) { return a.track < b.track; });
-    // The rig frame is the first track's lens, as a cam0-first rig expects.
-    Mat3 R0;
-    for (int k = 0; k < 9; k++) R0[(size_t)k] = lenses[0].rig_from_cam[k];
-    const Vec3 t0{lenses[0].rig_from_cam_t[0], lenses[0].rig_from_cam_t[1], lenses[0].rig_from_cam_t[2]};
-    for (LensCalibration& l : lenses) {
-        Mat3 R;
-        for (int k = 0; k < 9; k++) R[(size_t)k] = l.rig_from_cam[k];
-        R = mul(transpose(R0), R);
-        const Vec3 t = mul(transpose(R0),
-                           Vec3{l.rig_from_cam_t[0], l.rig_from_cam_t[1], l.rig_from_cam_t[2]} - t0);
-        for (int k = 0; k < 9; k++) l.rig_from_cam[k] = R[(size_t)k];
-        l.rig_from_cam_t[0] = t.x;
-        l.rig_from_cam_t[1] = t.y;
-        l.rig_from_cam_t[2] = t.z;
+    insta_rig_from_first(lenses);
+    return lenses;
+}
+
+// The width and height a JPEG's frame header states; false for any other file.
+bool jpeg_size(const Source& src, int& w, int& h) {
+    uint8_t b[9];
+    if (!src.read(0, b, 2) || b[0] != 0xFF || b[1] != 0xD8) return false;
+    for (uint64_t at = 2; at + 4 <= src.size();) {
+        if (!src.read(at, b, 4) || b[0] != 0xFF) return false;
+        const uint8_t m = b[1];
+        if (m == 0xFF) { at++; continue; }
+        const uint64_t len = (uint64_t)b[2] << 8 | b[3];
+        // Every SOF but the DHT, JPG and DAC markers that share the range.
+        if (m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
+            if (!src.read(at + 4, b, 5)) return false;
+            h = (int)((uint32_t)b[1] << 8 | b[2]);
+            w = (int)((uint32_t)b[3] << 8 | b[4]);
+            return w > 0 && h > 0;
+        }
+        if (m == 0xDA || len < 2) return false;
+        at += 2 + len;
     }
+    return false;
+}
+
+// An Insta360 photo (.insp): one JPEG with the lenses side by side, and after
+// it the trailer a video carries, calibration included.
+std::vector<LensCalibration> insta_photo_lenses(const Source& src) {
+    uint64_t extra = 0;
+    int w = 0, h = 0;
+    if (!insta_detect(src) || !insta_extra_size(src, extra) || !jpeg_size(src, w, h)) return {};
+    const InstaMeta meta = insta_read_meta(src, insta_records(src, extra));
+    std::vector<LensCalibration> lenses = insta360_lenses(insta_best_offset(meta));
+    const size_t n = lenses.size();
+    if (n < 2 || (double)w != (double)n * (double)h) return {};
+    for (size_t i = 0; i < n; i++) {
+        lenses[i].track = (int)i;
+        insta_fit_lens(lenses[i], i, n, (double)w / (double)n, h, meta);
+    }
+    insta_rig_from_first(lenses);
     return lenses;
 }
 
@@ -2218,7 +2264,8 @@ std::vector<LensCalibration> lenses_of(const Source& src) {
     Movie mv;
     bool is_mp4 = false;
     std::string error;
-    if (!read_movie(src, mv, is_mp4, error)) return {};
+    // An .insp reads as a movie with no tracks: the trailer is all it finds.
+    if (!read_movie(src, mv, is_mp4, error) || mv.tracks.empty()) return insta_photo_lenses(src);
     if (std::vector<LensCalibration> insta = insta_track_lenses(src, mv); !insta.empty()) return insta;
     std::vector<uint8_t> buf;
     for (const Track& tk : mv.tracks) {

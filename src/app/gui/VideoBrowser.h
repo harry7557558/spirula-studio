@@ -39,9 +39,9 @@ struct VideoSummary {
 };
 
 // One switch per lens of a two-lens input, named as the folders they are
-// written to, as every other list on the screen names them. `active_lens` is
-// PrepInput's; true when it changed.
-bool draw_lens_switches(int& active_lens, bool locked);
+// written to, as every other list on the screen names them -- or, `sphere`,
+// a 360 file's front and back. `active_lens` is PrepInput's; true when it changed.
+bool draw_lens_switches(int& active_lens, bool locked, bool sphere = false);
 
 class VideoBrowser {
 public:

@@ -270,7 +270,6 @@ static void per_input_unwrap() {
     max.path = "/captures/max.360";
     max.is_video = true;
     max.video_tracks = 2;
-    max.pano360.packing = app::Pano360Packing::Eac;
     max.pano360.track_w = 4096;
     max.pano360.track_h = max.pano360.face = 1344;
     max.pano360.strip = 64;

@@ -853,88 +853,87 @@ face=1344/strip=32 (1.24 against 1.50 for the constants in ffmpeg's
 unmerged `gopromax_opencl` patch, which are wrong). The canvas the filter
 graph builds is bit-identical to the one the in-process path assembles.
 
-### The MAX 2's two layouts
+### A MAX 2 that repeats one lens
 
-A MAX 2 writes one of two things into the same two tracks, and nothing in the
-file says which: `PRJT` is "EACO" either way, `PMOD` is the same
-(`[48, 2016, 2016, 48]` at 5952, `[32, 1984, 1984, 32]` at 5888), and so is the
-frame size. By firmware, on the files met so far:
+Some MAX 2 files hold only one lens's picture. The cube map is the usual one,
+but the second lens's half of it -- the outer half of each side face, the back
+face, and the halves of the down and up faces beside it -- repeats the first
+lens's picture turned 180 degrees about the vertical. Nothing in the file says
+so: `PRJT` is "EACO" and `PMOD` the same either way (`[48, 2016, 2016, 48]` at
+5952, `[32, 1984, 1984, 32]` at 5888), and so is the frame size. By firmware,
+on the files met so far:
 
-| firmware | tracks | layout |
+| firmware | tracks | lenses |
 |---|---|---|
-| H24.02.01.09.71 | 5952x1920 | cube map |
-| H24.02.01.14.00 | 4096x1344 | cube map (5.6K: no panorama fits its `PMOD`) |
-| H24.02.01.22.00 | 5888x1920 | cube map |
-| H24.02.01.12.70 | 5952x1920 | panorama pair |
-| H24.02.01.22.72 | 5952x1920 | panorama pair |
+| H24.02.01.09.71 | 5952x1920 | both |
+| H24.02.01.14.00 | 4096x1344 | both |
+| H24.02.01.22.00 | 5888x1920 | both |
+| H24.02.01.12.70 | 5952x1920 | one, repeated |
+| H24.02.01.22.72 | 5952x1920 | one, repeated |
 
-The **cube map** is the MAX's own layout above, at 8K. The **panorama pair**
-holds a whole **equirectangular panorama of the sphere** in each track, already
-stitched, with the sides padded to fill the frame:
+Measured on `Clip 2.360` (12.70) and the 22.72 sample:
 
-```
-5952 = 1008 + 3936 + 1008          3936 px = 360 deg, 10.933 px/deg
-1920 rows out of the 1968 a 2:1 panorama would want: +-87.8 deg of elevation
-```
+- In the first track, each outer half face is the opposite inner half face
+  again, 3936 px over -- two faces and a strip, which is 180 degrees of
+  azimuth on the cube. SIFT finds 500-1400 matches between those halves, and
+  10-38 (all at the seam strips) on the two-lens files.
+- In the second track, the two halves of the down face are each other turned
+  180 degrees about the nadir (a similarity fit: 178.9 degrees, fixed point
+  (1014, 981)), and likewise the up face about the zenith (-179.4 degrees,
+  (4959, 973)).
+- The back face is the front face, turned as the cube map stores the back:
+  1282 matches, a pure quarter-turn of pixel coordinates to 2.6 px.
 
-The two tracks hold the same sphere in different orientations (the second is
-rolled about 90 degrees), so either alone is complete; the first is the one
-standing upright and is the only one read. The 1008 px of side padding repeat
-the far side of the panorama from the other lens, so they are dropped. Its
-`PMOD` places it -- rows cut, then padding -- and both numbers have to agree
-about where the quarter turn lands; the 5.6K `PMOD` does not, so the tags read
-a 5.6K file as the cube map.
+Read as two lenses, such a file's back views are a second copy of the front
+ones posed facing the other way. A run that did so registered all its images
+at 0.62 px, but only by placing the back lens 4.8 units from the front one,
+behind the scene it copied. Its front views were sound: the front face as a
+pinhole of 1088 px on 2176 holds 0.57 px in its outer band over 67k
+observations, so the first track's middle 1920 px are a 90-degree face.
 
-Each misread as the other is badly wrong. A cube map read as a panorama puts
-180 degrees of one track across 360, so its cube views come out with wedges
-cut into their corners and two scenes split down the middle, and its stitched
-preview is the middle of one track stretched to 2:1. The column
-discontinuities cannot tell them apart: a panorama's padding ends at x=1008
-and x=4944, and so does each of a cube map's seam strips.
+Until this was understood, these files were read as a "panorama pair", a
+whole equirectangular panorama in each track. That put one lens's 184 degrees
+across 360 -- the numbers that seemed to place it (1008 = 960 + 48, 2016 =
+1920 + 96) are the cube map's own half faces and strips. The panorama-pair
+layout stays, for a file that is one: `--360-layout pair`, or the
+"(panorama pair)" entries of "Unwrap into". Auto never picks it -- the frames
+settle which lenses carry a picture, not the packing.
 
-So the frames decide (`app/Pano360Probe.h`), for every file that says it is a
-.360 by its tags or its name, whatever the camera and size: firmware has
-changed the packing once without changing the tags, and could again. Each
-packing is placed on the tracks (`pano360_place`) -- as the tags place it
-where they fit, else a panorama from `PMOD`'s padding, or failing that a 2:1
-one as tall as the track -- and three early frames of the first track, at 0.5,
-1.5 and 3 s and half size, are read both ways (`pano360_evidence`):
+The frames decide (`app/Pano360Probe.h`), for every file that says it is a
+.360 by its tags or its name: three early frames of the first track, at 0.5,
+1.5 and 3 s and half size, are read two ways (`pano360_evidence`):
 
-- **Seam echo.** In a cube map, the half strip after each cut is the other
-  lens's copy of the half strip before it, so the gradients there correlate
-  across one strip's shift: 0.64-0.91 on the 8K cube maps, 0.00-0.03 on the
-  panoramas, with either decoder. A 5.6K cube map's 32 px strip is no such
-  copy: 0.00-0.22, and no better at full size.
-- **Padding wrap.** A panorama's padding repeats its far side 3936 px over:
-  0.53-0.69. A cube map's overcast sky and car bonnet can do as well (0.57), so
-  this decides only where no seam echoes; on the 5.6K files it stays at 0.18
-  or below.
+- **Seam echo.** In a two-lens cube map, the half strip after each cut is the
+  other lens's copy of the half strip before it, so the gradients there
+  correlate across one strip's shift: 0.64-0.91 on the 8K files, 0.00-0.03 on
+  the repeated ones. A 5.6K cube map's 32 px strip is no such copy: 0.00-0.22.
+- **Lens repeat.** The second lens's outer half faces against the first
+  lens's half faces 180 degrees round, as 16 px block means with each block
+  row's mean taken out (sky over ground matches between any two halves):
+  0.52-0.81 on the repeated files, 0.21 or below on every two-lens one, echo
+  or not.
 
-Thirteen clips, both decoders: every 8K one is decided by its frames and
-correctly, and the 5.6K ones (MAX, MAX TimeWarp, MAX 2 at 5.6K) mostly stay
-undecided. Undecided -- that, or a start too dark or plain to show either --
-keeps what the tags and shape say, the cube map where they fit both, and a
-tagged file they place as neither keeps its tracks as they are. The CLI
-decodes in process where it can and with ffmpeg otherwise; the GUI's source
-probe decodes in process only while the preview may use the device, and asks
-an undecided file again once it may.
+An echo means two lenses; otherwise a repeat of 0.4 or more means one, and
+the back lens starts switched off. Anything else -- a 5.6K file, or a start
+too dark or plain to show either -- keeps both. The CLI decodes in process
+where it can and with ffmpeg otherwise; the GUI's source probe decodes in
+process only while the preview may use the device, and asks an undecided file
+again once it may.
 
-Where the frames get it wrong, say which: `--360-layout cubemap` or `pair`
-(`auto` by default), or the "(cube map)" and "(panorama pair)" entries of the
-GUI's "Unwrap into". The file is then read as asked whatever its tags say,
-placed as above, including a .360 the probe did not recognise at all. The one
-thing it cannot be asked is a cube map on tracks under three faces wide: the
-CLI refuses, and the GUI says so and keeps the file's own reading. The source
-preview's first view is what the run will write -- the panorama, or the views
-laid out where they meet on the sphere -- so a misread shows there before
-anything is extracted.
-
-The panorama numbers were measured, not documented: the padding boundaries fix
-the period at 3936; matching the two tracks against each other as one rotated
-sphere peaks at 175.6 degrees of elevation, which is what 10.933 px/deg over
-1920 rows predicts; and 60 frames of the cropped panorama reconstruct at
-**100% registered, 1.02 px mean reprojection** under the fixed-geometry
-equirectangular camera model.
+The lenses are switched as a dual fisheye's are: "Front lens" and "Back lens"
+beside the source preview's view buttons (`PrepInput::active_lens`), or
+`--360-lenses auto|both|front|back`. The front lens is the one the first
+track's middle face looks through. A lens switched off drops its five views,
+the others keeping their folders (`cam5`..`cam9` are the back lens's whichever
+is on), and a panorama goes black over its half -- which is masked: the fixed
+areas cut it, shown as "Lens off" in their "Fisheye border" column, a border
+computed from the sphere rather than fitted (`app/SphereLenses.h`,
+`equirect_lens_region`), and `sam extract` writes the same masks itself
+beside the frames. A dual fisheye stitched to a panorama would cut its lens
+the same way. The source preview's first view is what the run will write, so
+a misread shows there before anything is extracted. On the 6 s `Clip 2.360`
+panorama run: 12 frames, each masked to its front half, 12 of 12 registered
+at 1.07 px.
 
 ### What it is unwrapped into
 
@@ -942,8 +941,9 @@ equirectangular camera model.
 `--360 equirect` makes one 2:1 panorama; the GUI offers the same two under
 "Unwrap into", each with the layout to read the tracks as -- one row per 360
 video when there are several, each after the first starting as "same as
-above". (A MAX 2 is stitched already, so it gets **six** views instead
--- see below.) Faces are the default because a MAX file is **not stitched**:
+above". (A panorama pair gets **six** views; a file read with one lens, that
+lens's five, or a panorama whose other half is black and masked.) Faces are
+the default because a MAX file is **not stitched**:
 the two lenses meet at azimuth +-90 degrees -- the centre line of the side
 faces -- with real parallax across that seam, and no single camera model
 describes both sides of it.
@@ -997,23 +997,6 @@ lenses into one spherical camera, seam and all, and reconstruction downsamples
 it to `--max-image-size` (1600 px for the learned front ends at `--quality
 high`) -- about 4.4 px per degree, against 16.7 for a 1504 px face.
 
-### A MAX 2's views
-
-A cube-map MAX 2 gets the ten views a MAX does. A panorama pair is stitched
-already and has no seam to keep views off, so faces mode gives it a plain
-**cube of six** at 100 degrees, and equirect mode hands the panorama over as
-it is. The cube is stood on a corner -- face centres at +-35.26
-degrees of elevation, 120 apart in azimuth -- rather than axis-aligned:
-
-- A panorama's poles are its own weak point, a few rows of source stretched
-  around the whole frame. A face pointed straight up or down is a starburst
-  through most of its area. Stood on a corner, no face centre is near a pole
-  and the smear is confined to face corners.
-- Every face then holds some horizon, which is what carries the features.
-  Measured on 38 frames of an 8K clip: **56% of images registered**
-  axis-aligned, **74%** stood on a corner, at 0.61 px mean reprojection. The
-  two faces that still lag are the ones looking at the operator and the mount.
-
 ### Are the views pinhole?
 
 Yes. Every view is resampled from a projection the camera computed, so it is
@@ -1024,7 +1007,6 @@ free and OpenCV's distortion terms on top, 45 frames of each layout:
 |---|---|---|---|
 | MAX 5.6K cube map, 440 views | 100%, 0.69 px | 0.005, -0.001 | 100%, 0.67 px |
 | MAX 2 8K cube map, 390 views | 80%, 0.50 px | 0.0002-0.008, below 0.004 | 80%, 0.50 px |
-| MAX 2 panorama, six views, 270 | 100%, 0.89 px | diverges (k1 0.44) | 54%, 0.76 px |
 
 (The 80% is the view of the car bonnet the camera rode on.) The MAX 2's three
 view shapes all settle within 0.3% of the planned focal. On a MAX the half

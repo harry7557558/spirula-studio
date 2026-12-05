@@ -31,6 +31,14 @@ struct ManifestCamera {
     std::vector<double> params;      // complete COLMAP order, in source-image pixels
     std::vector<double> principal_point;   // cx, cy in pixels; empty = the centre
     bool exact = false;              // what is given is measured: held in every solve
+    // Only the images under `prefix` that also match, where given: a frame
+    // size, an EXIF camera ("Make-Model", "" for none), an EXIF focal range in
+    // pixels ([0, 0] for none). CameraOverride::admits.
+    int size[2] = {0, 0};
+    bool has_exif_camera = false;
+    std::string exif_camera;
+    std::vector<double> exif_focal;  // lo, hi
+    bool selects() const { return size[0] > 0 || has_exif_camera || !exif_focal.empty(); }
 };
 
 // One source video and the telemetry it carries. `telemetry` is the video

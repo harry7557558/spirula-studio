@@ -11,6 +11,7 @@
 #include "app/FrameMask.h"
 #include "app/FramePick.h"
 #include "app/Pano360.h"
+#include "app/SphereLenses.h"
 #include "app/Pano360Probe.h"
 #include "app/gui/FilmReel.h"
 #include "app/gui/PrepProgress.h"
@@ -667,7 +668,7 @@ std::string lens_setup(const PrepInput& in, int width = 0, int height = 0,
 // The video track the lens kept is decoded from; -1 for every track, which is
 // also a packed frame's case: its lens is cut out of the picture afterwards.
 inline int kept_track(const PrepInput& in) {
-    return in.packed_lenses >= 2 ? -1 : in.active_lens;
+    return in.packed_lenses >= 2 || in.pano360.valid() ? -1 : in.active_lens;
 }
 // A lens the default camera model does not fit.
 inline bool has_fisheye_lens(const PrepInput& in) {
@@ -676,6 +677,13 @@ inline bool has_fisheye_lens(const PrepInput& in) {
 }
 // The lenses of the first .insp under `dir`, or 0 when it holds none.
 int probe_packed_lenses(const std::string& dir);
+// The first .insp under `dir` (or `dir` itself), whose trailer states the lenses; "" for none.
+std::string first_packed_photo(const std::string& dir);
+// A 360 input unwrapped to a panorama with a lens switched off is black over
+// that half: its fixed areas cut it, a lens border known rather than fitted.
+void apply_lens_borders(std::vector<PrepInput>& inputs, const app::Pano360Options& pano);
+// The lens border apply_lens_borders gives `in`; nothing for an input it leaves.
+std::optional<app::MaskShape> input_lens_border(const app::Pano360Options& pano, const PrepInput& in);
 
 // ---- the ffmpeg fallback, for callers that are not a preparation run -------
 // A capture's length and one frame of it, without the built-in decoder or a

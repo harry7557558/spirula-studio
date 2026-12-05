@@ -612,9 +612,30 @@ void GuiApp::draw_sfm_advanced() {
     ui::help_on_hover(dmsg::extra_sfm_flags_help);
 }
 
+std::vector<LensRow> GuiApp::lens_table_rows() {
+    // Read as the import will write them: a re-encode bakes the turn in.
+    const bool turn = _photo_import == PhotoImport::ConvertJpeg;
+    const PhotoGroupLookup photos = [this, turn](const PrepInput& in, int sub,
+                                                 const std::string&) -> const PhotoScan* {
+        const fs::path dir = sub < 0 ? fs::path(in.path) : fs::path(in.path) / in.subcameras[(size_t)sub].rel;
+        std::error_code ec;
+        if (!in.scan.empty() || !fs::is_directory(dir, ec)) return nullptr;
+        return _photo_groups.get(dir.string(), turn);
+    };
+    return lens_rows(_sources, _sfm_job.prep.pano, _sfm_job.camera_model, photos,
+                     _sfm_job.camera_mode == 2);
+}
+
 std::vector<LensResolved> GuiApp::resolve_lens_table(const std::vector<LensRow>& rows) {
     // Only a file that states a calibration is worth a fit.
     const FactoryLookup factory = [this](const PrepInput& in, const LensRow& r) -> const FactoryFit* {
+        if (!in.is_video && in.packed_lenses >= 2 && r.track >= 0) {
+            auto it = _packed_first.find(in.path);
+            if (it == _packed_first.end()) it = _packed_first.emplace(in.path, first_packed_photo(in.path)).first;
+            return it->second.empty() ? nullptr : _factory_lenses.get(it->second, r.track, r.model);
+        }
+        if (!in.is_video && !r.group.first.empty())
+            return _factory_lenses.get(r.group.first, kPhotoTrack, r.model);
         if (r.track < 0 || !in.is_video) return nullptr;
         const TelemetryInfo t = _telemetry.get(in.path, true);
         if (!t.done || t.lenses <= 0) return nullptr;
@@ -634,8 +655,7 @@ std::vector<LensResolved> GuiApp::resolve_lens_table(const std::vector<LensRow>&
 // automatic value dimmed until something is typed into it.
 void GuiApp::draw_lens_table() {
     constexpr float kFocalW = 90.0f, kCentreW = 110.0f, kNameMaxW = 200.0f;
-    const std::vector<LensRow> rows =
-        lens_rows(_sources, _sfm_job.prep.pano, _sfm_job.camera_model);
+    const std::vector<LensRow> rows = lens_table_rows();
     ui::Text(dmsg::lens_table);
     ui::help_on_hover(dmsg::lens_table_help);
     if (rows.empty()) {
@@ -643,6 +663,45 @@ void GuiApp::draw_lens_table() {
         return;
     }
     const std::vector<LensResolved> res = resolve_lens_table(rows);
+    // "Canon-Canon EOS 5D Mark II" (make, model) reads as its model.
+    auto camera_name = [](const std::string& cam) {
+        const size_t dash = cam.find('-');
+        return cam.empty() ? std::string(dmsg::lens_group_no_exif.get())
+               : dash == std::string::npos ? cam
+                                           : cam.substr(dash + 1);
+    };
+    auto range = [](double lo, double hi, const char* unit) {
+        char buf[64];
+        if (lo == hi) std::snprintf(buf, sizeof buf, "%.4g %s", lo, unit);
+        else std::snprintf(buf, sizeof buf, "%.4g-%.4g %s", lo, hi, unit);
+        return std::string(buf);
+    };
+    // A photo folder's groups say only what sets them apart, and their count.
+    auto group_tail = [&](const LensRow& row) {
+        const PhotoGroup& g = row.group;
+        std::string t = g.dir.empty() ? std::string() : "/" + g.dir;
+        if (!row.split) return t;
+        bool sizes = false, cams = false, focals = false;
+        for (const LensRow& o : rows)
+            if (o.input == row.input && o.split && o.prefix == row.prefix) {
+                sizes = sizes || o.group.width != g.width || o.group.height != g.height;
+                cams = cams || o.group.exif_camera != g.exif_camera;
+                focals = focals || o.group.mm_lo != g.mm_lo || o.group.mm_hi != g.mm_hi;
+            }
+        char buf[64];
+        if (sizes) {
+            std::snprintf(buf, sizeof buf, " %d×%d", g.width, g.height);
+            t += buf;
+        }
+        if (cams) t += " " + camera_name(g.exif_camera);
+        if (focals && g.mm_hi > 0) t += " " + range(g.mm_lo, g.mm_hi, "mm");
+        return t + " (" + std::to_string(g.images) + ")";
+    };
+    // Past this many, a folder's groups fold under one row until it is opened.
+    constexpr size_t kManyGroups = 6;
+    std::map<std::pair<size_t, std::string>, size_t> groups_of;   // a folder's group rows
+    for (const LensRow& row : rows)
+        if (row.split) groups_of[{row.input, row.prefix}]++;
     // A long file name gives up its middle, so the lens folder after it shows.
     std::vector<std::string> names(rows.size()), shown(rows.size());
     float name_w = 0.0f;
@@ -652,7 +711,9 @@ void GuiApp::draw_lens_table() {
         if (path.filename().empty()) path = path.parent_path();
         std::string base = row.sub >= 0 && !row.prefix.empty() ? row.prefix
                                                                  : path.filename().string();
-        const std::string tail = row.lens.empty() ? std::string() : "/" + row.lens;
+        const std::string tail = row.lens.empty()    ? std::string()
+                                 : row.lens[0] == '@' ? group_tail(row)
+                                                      : "/" + row.lens;
         names[k] = base + tail;
         const size_t keep = std::min<size_t>(8, base.size());
         while (base.size() > keep + 1 &&
@@ -696,8 +757,11 @@ void GuiApp::draw_lens_table() {
         if (cell.automatic)
             t += "\n\n" + (cell.shown == "^"         ? std::string(dmsg::lens_auto_above.get())
                             : cell.factory            ? i18n::format(dmsg::lens_auto_factory, {worst})
+                            : cell.exif               ? std::string(dmsg::lens_auto_exif.get())
                             : r.factory_misfit_px > 0 ? i18n::format(dmsg::lens_auto_misfit, {worst})
                                                       : std::string(dmsg::lens_auto_none.get()));
+        if (cell.factory && r.factory_max_px > kFactoryLoosePx)
+            t += "\n" + i18n::format(dmsg::lens_factory_loose, {worst});
         ui::help_on_hover_raw(t.c_str());
     };
     // One text box; true with `text` when it was edited this frame.
@@ -714,13 +778,49 @@ void GuiApp::draw_lens_table() {
         const LensRow& row = rows[k];
         const LensResolved& r = res[k];
         PrepInput& in = _sources[row.input];
+        const size_t many = row.split ? groups_of[{row.input, row.prefix}] : 0;
+        if (many > kManyGroups) {
+            const std::string fold = in.path + "\n" + row.prefix;
+            const bool open = _lens_groups_open.count(fold) > 0;
+            if (k == 0 || rows[k - 1].input != row.input || rows[k - 1].prefix != row.prefix) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::PushID(fold.c_str());
+                if (ui::ArrowButtonRaw("##groups", open ? ImGuiDir_Down : ImGuiDir_Right)) {
+                    if (open) _lens_groups_open.erase(fold);
+                    else _lens_groups_open.insert(fold);
+                }
+                ImGui::PopID();
+                ImGui::SameLine();
+                fs::path path(in.path);
+                if (path.filename().empty()) path = path.parent_path();
+                const std::string name = row.prefix.empty() ? path.filename().string() : row.prefix;
+                ui::TextRaw(name + ": " + i18n::format(dmsg::lens_groups_many, {(long long)many}));
+                ui::help_on_hover(dmsg::lens_groups_many_help);
+            }
+            if (!open) continue;
+        }
         ImGui::TableNextRow();
         ImGui::PushID((int)k);
 
         ImGui::TableNextColumn();
         ImGui::AlignTextToFramePadding();
         ui::TextRaw(shown[k]);
-        if (ImGui::IsItemHovered()) ui::SetTooltipRaw(names[k] + "\n" + in.path);
+        if (ImGui::IsItemHovered()) {
+            std::string t = names[k] + "\n" + in.path;
+            const PhotoGroup& g = row.group;
+            if (g.width > 0) {
+                std::string focal = "-";
+                if (g.focal_hi > 0) {
+                    focal = range(std::round(g.focal_lo), std::round(g.focal_hi), "px");
+                    if (g.mm_hi > 0) focal += " (" + range(g.mm_lo, g.mm_hi, "mm") + ")";
+                }
+                t += "\n\n" + i18n::format(dmsg::lens_group_detail,
+                                            {(long long)g.images, (long long)g.width, (long long)g.height,
+                                             camera_name(g.exif_camera), focal});
+            }
+            ui::SetTooltipRaw(t);
+        }
 
         ImGui::TableNextColumn();
         std::string text;

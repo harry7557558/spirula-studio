@@ -781,6 +781,7 @@ bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
             setups.push_back(lens_setup(in, w, h, cam));
         }
         settle_follow(sources, stencil_rows(keys), setups);
+        apply_lens_borders(sources, settings.sfm.prep.pano);
     }
 
     workspace = batch_dataset_workspace(row);

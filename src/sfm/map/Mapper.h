@@ -6626,6 +6626,9 @@ private:
     // them, and de-registration proceeds from evidence (D36).
     void sanitizeCameras() {
         for (auto& kv : rec_.cameras) {
+            // A held lens never moved, and a given one may start far out: a
+            // maker's rational model runs k1 -6, k2 13.6 (a DJI M4E's).
+            if (opt_.held_cameras.count(kv.first)) continue;
             Camera& c = kv.second;
             const Camera& d = default_cams_.at(kv.first);
             int fixed = 0;
@@ -6636,9 +6639,10 @@ private:
             }
             // FullOpenCV's k4..k6 are the rational denominator, but in the same
             // normalized-radius units as k1..k3, so one threshold covers both.
-            for (double* k : {&c.k1, &c.k2, &c.k3, &c.k4, &c.k5, &c.k6, &c.p1, &c.p2,
-                              &c.sx1, &c.sy1})
-                if (std::fabs(*k) > opt_.max_extra_param) { *k = 0; fixed++; }
+            // Measured from the start, which is zero unless a lens was given.
+            for (double Camera::*k : {&Camera::k1, &Camera::k2, &Camera::k3, &Camera::k4, &Camera::k5,
+                                      &Camera::k6, &Camera::p1, &Camera::p2, &Camera::sx1, &Camera::sy1})
+                if (std::fabs(c.*k - d.*k) > opt_.max_extra_param) { c.*k = d.*k; fixed++; }
             // The mapper never has evidence to move the principal point far
             // from the center (COLMAP does not refine it at all during
             // mapping); a large excursion is BA absorbing something else.

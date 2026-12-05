@@ -724,20 +724,23 @@ void VideoBrowser::take_frames() {
     _cv.notify_all();
 }
 
-bool draw_lens_switches(int& active_lens, bool locked) {
+bool draw_lens_switches(int& active_lens, bool locked, bool sphere) {
     bool changed = false;
     for (int k = 0; k < 2; k++) {
         if (k) ImGui::SameLine();
         bool on = active_lens < 0 || active_lens == k;
         // The last lens left cannot go too.
         ImGui::BeginDisabled(locked || active_lens == k);
-        const std::string label = "cam" + std::to_string(k) + "##lens";
+        // A 360 file's are named for where they look, its folders being views.
+        const std::string label =
+            (sphere ? std::string(k ? pmsg::lens_back.get() : pmsg::lens_front.get())
+                    : "cam" + std::to_string(k)) + "##lens" + std::to_string(k);
         if (ui::CheckboxRaw(label.c_str(), &on)) {
             active_lens = on ? -1 : 1 - k;
             changed = true;
         }
         ImGui::EndDisabled();
-        ui::help_on_hover(pmsg::camera_toggle_help);
+        ui::help_on_hover(sphere ? pmsg::lens_sphere_toggle_help : pmsg::camera_toggle_help);
     }
     return changed;
 }
@@ -777,6 +780,10 @@ VideoBrowser::Result VideoBrowser::draw(float height, double& clip_start, double
         ImGui::SameLine();
         if (ui::RadioButton(pmsg::view_recorded, !_stitched)) _stitched = false;
         ui::help_on_hover(pmsg::view_recorded_help);
+        if (active_lens) {
+            ImGui::SameLine(0.0f, px(kSpaceXl));
+            r.lens_changed = draw_lens_switches(*active_lens, locked, true);
+        }
     } else if (f.pictures.size() > 1) {
         // First, so a caption too long for the pane is what the edge cuts off.
         if (active_lens && f.pictures.size() == 2) {

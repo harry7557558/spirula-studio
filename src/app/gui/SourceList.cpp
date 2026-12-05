@@ -145,6 +145,8 @@ void probe_sources(std::vector<PrepInput>& sources,
         if (!s.is_video || s.pano360_fit.any() || !is_pano360_path(s.path)) continue;
         const Pano360Probe p = probe_pano360(ffmpeg_exe, s.path, never, builtin);
         s.pano360_fit = p.fit;
+        // A back lens found repeating the front starts switched off.
+        if (p.fit.found.lenses == 1 && s.active_lens < 0) s.active_lens = 0;
         s.pano360 = p.fit.found;
         s.pano360_unsupported = p.unsupported;
     }
@@ -376,8 +378,8 @@ bool apply_pano_read(std::vector<PrepInput>& sources, app::Pano360Options& pano)
     bool changed = false;
     for (PrepInput& s : sources) {
         if (!s.pano360_fit.any()) continue;
-        app::Pano360Layout l;
-        s.pano360_fit.choose(input_pano(pano, s).read, l);
+        const app::Pano360Layout l =
+            s.pano360_fit.chosen(input_pano(pano, s).read, app::sphere_lenses_of(s.active_lens));
         if (l == s.pano360) continue;
         s.pano360 = l;
         changed = true;
@@ -392,9 +394,8 @@ bool apply_pano_read(std::vector<PrepInput>& sources, app::Pano360Options& pano)
 }
 
 bool pano_read_unfit(const std::vector<PrepInput>& sources, const app::Pano360Options& pano) {
-    app::Pano360Layout l;
     for (const PrepInput& s : sources)
-        if (!s.pano360_fit.choose(input_pano(pano, s).read, l)) return true;
+        if (!s.pano360_fit.fits(input_pano(pano, s).read)) return true;
     return false;
 }
 

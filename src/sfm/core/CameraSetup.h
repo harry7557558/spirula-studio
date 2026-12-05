@@ -71,6 +71,34 @@ struct CameraOverride {
     double cx = 0, cy = 0;
     // What was given is the lens, measured: no solve moves it.
     bool exact = false;
+    // Only images that also match these, where set: a frame size (to 2%), an
+    // EXIF camera ("Make-Model", "" for none) and an EXIF focal range in pixels
+    // (0 to 0 for none). How the GUI's lens table names one group of a folder.
+    bool has_size = false;
+    int width = 0, height = 0;
+    bool has_exif_camera = false;
+    std::string exif_camera;
+    bool has_exif_focal = false;
+    double exif_focal_lo = 0, exif_focal_hi = 0;
+    int selectors() const { return (int)has_size + (int)has_exif_camera + (int)has_exif_focal; }
+    bool admits(const FeatureSet& f) const {
+        if (has_size && (std::abs(f.width - width) > 0.02 * width ||
+                         std::abs(f.height - height) > 0.02 * height))
+            return false;
+        if (has_exif_camera) {
+            // FeatureSet::exif_camera ends in the frame size, which `size` says.
+            std::string cam = f.exif_camera;
+            const size_t dash = cam.rfind('-');
+            if (dash != std::string::npos && cam.find('x', dash) != std::string::npos) cam.resize(dash);
+            if (cam != exif_camera) return false;
+        }
+        if (has_exif_focal) {
+            if (exif_focal_hi <= 0) return f.exif_focal <= 0;
+            if (!(f.exif_focal >= exif_focal_lo * (1 - 1e-6) && f.exif_focal <= exif_focal_hi * (1 + 1e-6)))
+                return false;
+        }
+        return true;
+    }
 };
 
 // Which of the per-group settings a `PREFIX=VALUE` argument carries.
@@ -261,13 +289,16 @@ inline bool cameraPrefixMatches(const std::string& name, const std::string& pref
 }
 
 // The longest matching prefix wins, so "cam0=..." beats a bare default and
-// "rig/cam0=..." beats "rig=...".
-inline const CameraOverride* cameraOverrideFor(const std::string& name,
+// "rig/cam0=..." beats "rig=..."; at one prefix, the one naming more of the
+// image (CameraOverride::admits) wins.
+inline const CameraOverride* cameraOverrideFor(const std::string& name, const FeatureSet& f,
                                                const std::vector<CameraOverride>& ovr) {
     const CameraOverride* best = nullptr;
     for (const CameraOverride& o : ovr) {
-        if (!cameraPrefixMatches(name, o.prefix)) continue;
-        if (!best || o.prefix.size() > best->prefix.size()) best = &o;
+        if (!cameraPrefixMatches(name, o.prefix) || !o.admits(f)) continue;
+        if (!best || o.prefix.size() > best->prefix.size() ||
+            (o.prefix.size() == best->prefix.size() && o.selectors() > best->selectors()))
+            best = &o;
     }
     return best;
 }
@@ -392,7 +423,7 @@ inline CameraSetup buildCameras(const std::vector<ImageEntry>& images,
     std::map<std::string, std::set<size_t>> group_sizes;  // mode key -> buckets
     for (size_t i = 0; i < images.size(); i++) {
         const std::string& name = images[i].name;
-        const CameraOverride* ovr = detail::cameraOverrideFor(name, opt.overrides);
+        const CameraOverride* ovr = detail::cameraOverrideFor(name, feats[i], opt.overrides);
         const size_t bucket = dimBucket(feats[i].width, feats[i].height);
         char dims[64];
         snprintf(dims, sizeof dims, "r%zu", bucket);
@@ -409,7 +440,9 @@ inline CameraSetup buildCameras(const std::vector<ImageEntry>& images,
         if (mode != CameraMode::Image) group_sizes[group].insert(bucket);
         // An override splits the group it names off from everything else even
         // when the mode would have merged them (one folder holding two lenses).
-        if (ovr && !ovr->prefix.empty()) key += "|@" + ovr->prefix;
+        if (ovr && (!ovr->prefix.empty() || ovr->selectors()))
+            key += "|@" + ovr->prefix +
+                   (ovr->selectors() ? "#" + std::to_string(ovr - opt.overrides.data()) : "");
         base_key[i] = key;
     }
 
@@ -458,7 +491,7 @@ inline CameraSetup buildCameras(const std::vector<ImageEntry>& images,
     for (const auto& kv : first_image) {
         const uint32_t id = kv.first;
         const size_t i = kv.second;
-        const CameraOverride* ovr = detail::cameraOverrideFor(images[i].name, opt.overrides);
+        const CameraOverride* ovr = detail::cameraOverrideFor(images[i].name, feats[i], opt.overrides);
         const CamModel model = ovr && ovr->has_model ? ovr->model : opt.model;
         double focal = 0;
         bool known = false, given = false;

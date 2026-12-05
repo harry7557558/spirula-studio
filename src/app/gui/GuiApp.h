@@ -63,6 +63,7 @@
 #include <functional>
 #include <future>
 #include <map>
+#include <set>
 #include <optional>
 #include <string>
 #include <thread>
@@ -665,6 +666,8 @@ private:
     void draw_sfm_advanced();
     void draw_lens_table();
     std::vector<LensResolved> resolve_lens_table(const std::vector<LensRow>& rows);
+    // The table's rows, a photo folder split as the run will split it.
+    std::vector<LensRow> lens_table_rows();
     void draw_dataset_finish_command();
     void draw_feature_download();
     void draw_colmap_options();
@@ -1157,6 +1160,9 @@ private:
     // path, so re-choosing a file already read costs nothing.
     mutable TelemetryProbe _telemetry;   // a cache: asking queues the read
     FactoryLensProbe _factory_lenses;   // factory calibrations fitted per lens model
+    PhotoGroupProbe _photo_groups;      // each photo folder's camera groups
+    std::map<std::string, std::string> _packed_first;   // an .insp folder's first photo
+    std::set<std::string> _lens_groups_open;   // folders whose many groups are shown
     // The lens table's first focal while it is typed and not yet a number.
     std::string _lens_focal_typed;
     // The input the right-hand column previews: a row of _sources, or of

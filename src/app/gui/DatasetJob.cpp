@@ -170,6 +170,7 @@ void GuiApp::sync_dataset_jobs() {
     prep.photo_import = _photo_import;
     if (!_lidar.empty() && !_lidar_in_frame && prep.photo_import == PhotoImport::InPlace)
         prep.photo_import = PhotoImport::ConvertJpeg;
+    if (_border_enable) apply_lens_borders(prep.inputs, prep.pano);
     fill_masking(prep);
     _sfm_job.prep = prep;
     _sfm_job.lidar = lidar_job();

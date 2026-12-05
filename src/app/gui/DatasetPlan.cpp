@@ -739,7 +739,9 @@ StepFields frames_fields(const PrepJob& job) {
         const size_t index = input_index(job, in);
         if (index < job.source_content.size())
             add(f, "source_content", scope, job.source_content[index]);
-        if (in.active_lens >= 0) add(f, "active_lens", scope, lens_dirs(job, in).front());
+        // A 360 file's lens is half its sphere, listed as pano_lenses below.
+        if (in.active_lens >= 0 && !in.pano360.valid())
+            add(f, "active_lens", scope, lens_dirs(job, in).front());
         if (!in.is_video) continue;
         video = true;
         const bool every = every_frame(job, in);
@@ -781,6 +783,9 @@ StepFields frames_fields(const PrepJob& job) {
             add(f, "lut", scope, app::is_builtin_lut(lut) ? lut : norm_path(lut));
         // Listed only for the newer packing, so a cube map's record from before compares equal.
         if (in.pano360.sphere()) add(f, "pano_layout", scope, "pair");
+        // ... and only for one lens, for the same reason.
+        if (in.pano360.valid() && in.pano360.lenses != 3)
+            add(f, "pano_lenses", scope, in.pano360.lenses == 1 ? "front" : "back");
         // ... and only for a row unwrapped unlike the job, for the same reason.
         if (in.pano360.valid() && input_pano(job, in).mode != job.pano.mode)
             add(f, "pano_mode", scope, num((int)input_pano(job, in).mode));
@@ -923,6 +928,17 @@ StepFields model_fields(const SfmJob& job) {
         if (!prior.distortion.empty()) add(f, "distortion", scope, prior.distortion);
         if (!prior.centre.empty()) add(f, "centre", scope, prior.centre);
     }
+    // A photo folder's groups are rows only once it has been read, so their
+    // boxes are listed by the key they are kept under (PhotoGroup::key).
+    for (const PrepInput& in : p.inputs)
+        for (const auto& [key, prior] : in.lens_priors) {
+            if (key.empty() || key[0] != '@') continue;
+            const std::string scope = scope_of(in.subdir) + key;
+            if (!prior.focal.empty()) add(f, "focal_px", scope, prior.focal);
+            if (prior.exact >= 0) add(f, "focal_exact", scope, onoff(prior.exact != 0));
+            if (!prior.distortion.empty()) add(f, "distortion", scope, prior.distortion);
+            if (!prior.centre.empty()) add(f, "centre", scope, prior.centre);
+        }
     add(f, "distortion_refine", "", num(job.distortion_refine));
     add(f, "final_per_image_intrinsics", "", onoff(job.final_per_image_intrinsics));
     add(f, "final_free_rig", "", onoff(job.final_free_rig));

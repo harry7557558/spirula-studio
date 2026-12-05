@@ -809,6 +809,32 @@ int probe_packed_lenses(const std::string& dir) {
     return 0;
 }
 
+std::optional<app::MaskShape> input_lens_border(const app::Pano360Options& pano, const PrepInput& in) {
+    const app::Pano360Options o = input_pano(pano, in);
+    if (!in.pano360.valid() || o.mode != app::Pano360Mode::Equirect) return std::nullopt;
+    const std::vector<app::Pano360View> views = app::pano360_views(in.pano360, o);
+    return views.empty() ? std::nullopt : app::equirect_lens_region(views[0].rot, in.pano360.lenses);
+}
+
+void apply_lens_borders(std::vector<PrepInput>& inputs, const app::Pano360Options& pano) {
+    for (PrepInput& in : inputs)
+        if (const std::optional<app::MaskShape> border = input_lens_border(pano, in)) {
+            in.stencil.mask.border = *border;
+            in.stencil.detect_border = false;
+        }
+}
+
+std::string first_packed_photo(const std::string& dir) {
+    std::error_code ec;
+    if (fs::is_regular_file(dir, ec)) return lower_ext(dir) == ".insp" ? dir : std::string();
+    std::vector<fs::path> found;
+    for (fs::recursive_directory_iterator it(dir, kWalk, ec), end; !ec && it != end; it.increment(ec)) {
+        if (image_discovery::skip_cache(it)) continue;
+        if (it->is_regular_file(ec) && lower_ext(it->path().string()) == ".insp") found.push_back(it->path());
+    }
+    return found.empty() ? std::string() : std::min_element(found.begin(), found.end())->string();
+}
+
 // ---------------------------------------------------------------------------
 // The ffmpeg fallback, on its own
 // ---------------------------------------------------------------------------
@@ -910,8 +936,9 @@ std::vector<std::string> stencil_cameras(const PrepJob& job, const PrepInput& in
     for (const SubCamera& sc : in.subcameras) out.push_back(sc.rel);
     if (out.empty() && !in.pano360.valid() && !is_pano360_path(in.path))
         out = lens_dirs(job, in);
-    // The other lens of a file cut to one writes nothing, whatever it has drawn.
-    if (in.active_lens >= 0) return out;
+    // The other lens of a file cut to one writes nothing, whatever it has drawn
+    // (a 360 file's lens is half its sphere: its views stay rows).
+    if (in.active_lens >= 0 && !in.pano360.valid()) return out;
     for (const auto& [camera, cs] : in.stencil.cameras)
         if (std::find(out.begin(), out.end(), camera) == out.end()) out.push_back(camera);
     if (out.empty()) out.push_back("");

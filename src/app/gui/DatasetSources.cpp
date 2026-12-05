@@ -126,8 +126,15 @@ void GuiApp::pump_source_probes() {
         // Changes once more only where frames settled what the tags left open.
         if (s.pano360_fit != info.pano360_fit) {
             const app::Pano360Layout was = s.pano360;
+            // A back lens found repeating the front starts switched off, as a
+            // person would switch it, and a panorama then masks its half.
+            if (info.pano360_fit.found.lenses == 1 && s.pano360_fit.found.lenses != 1 &&
+                s.active_lens < 0)
+                s.active_lens = 0;
             s.pano360_fit = info.pano360_fit;
-            s.pano360_fit.choose(input_pano(_sfm_job.prep.pano, s).read, s.pano360);
+            s.pano360 = s.pano360_fit.chosen(input_pano(_sfm_job.prep.pano, s).read,
+                                             app::sphere_lenses_of(s.active_lens));
+            if (input_lens_border(_sfm_job.prep.pano, s)) _border_enable = true;
             pano_changed = pano_changed || s.pano360 != was;
         }
         // A file with several lenses starts as a rig of its own, once; the row

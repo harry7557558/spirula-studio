@@ -299,9 +299,9 @@ void GuiApp::draw_dataset_basics() {
     if (dataset_busy()) ui::help_on_hover_disabled(dmsg::step_locked);
 }
 
-// What a 360 capture is unwrapped into and how its tracks are read: one
-// control, or a row per 360 input, each after the first able to follow the one
-// above. The lens follows the choice exactly (apply_pano_lens).
+// What a 360 capture is unwrapped into and how its tracks are read (its lenses
+// are switched in the preview): one control, or a row per 360 input, each after
+// the first able to follow the one above. apply_pano_lens follows the choice.
 void GuiApp::draw_pano360_options() {
     using app::Pano360Mode;
     using app::Pano360Read;
@@ -310,6 +310,7 @@ void GuiApp::draw_pano360_options() {
         Pano360Mode mode;
         Pano360Read read;
     };
+    // Three reads a mode, in Pano360Read's order.
     static const Choice kChoices[] = {
         {dmsg::pano360_faces_auto, Pano360Mode::Faces, Pano360Read::Auto},
         {dmsg::pano360_faces_cube, Pano360Mode::Faces, Pano360Read::Eac},
@@ -318,6 +319,8 @@ void GuiApp::draw_pano360_options() {
         {dmsg::pano360_equirect_cube, Pano360Mode::Equirect, Pano360Read::Eac},
         {dmsg::pano360_equirect_pair, Pano360Mode::Equirect, Pano360Read::Sphere},
     };
+    static const i18n::Msg* const kReadHelp[] = {
+        &dmsg::pano360_read_auto_help, &dmsg::pano360_read_cube_help, &dmsg::pano360_read_pair_help};
     app::Pano360Options& p = _sfm_job.prep.pano;
     auto read_as_360 = [&] {
         return (size_t)std::count_if(_sources.begin(), _sources.end(),
@@ -331,6 +334,9 @@ void GuiApp::draw_pano360_options() {
         const size_t was = read_as_360();
         edit();
         apply_pano_read(_sources, p);
+        // A panorama now leaving a lens's half black has it cut as a fixed area.
+        for (const PrepInput& s : _sources)
+            if (input_lens_border(p, s)) _border_enable = true;
         if (read_as_360() != was) {
             // An input became a 360 capture or stopped being one, which
             // settles what a probe landing would.
@@ -365,6 +371,7 @@ void GuiApp::draw_pano360_options() {
         }
         for (int i = 0; i < (int)std::size(kChoices); i++) {
             const Choice& c = kChoices[i];
+
             const bool selected = !follows && i == cur;
             if (ui::Selectable(c.label, selected) && !selected) {
                 commit([&] {
@@ -379,13 +386,10 @@ void GuiApp::draw_pano360_options() {
                     }
                 });
             }
-            const i18n::Msg& read_help = c.read == Pano360Read::Eac      ? dmsg::pano360_read_cube_help
-                                         : c.read == Pano360Read::Sphere ? dmsg::pano360_read_pair_help
-                                                                         : dmsg::pano360_read_auto_help;
             const std::string help =
                 std::string(c.mode == Pano360Mode::Equirect ? smsg::pano_equirect_help.get()
                                                             : smsg::pano_faces_help.get()) +
-                "\n" + read_help.get();
+                "\n" + kReadHelp[(int)c.read]->get();
             ui::help_on_hover_raw(help.c_str());
             if (selected) ImGui::SetItemDefaultFocus();
         }

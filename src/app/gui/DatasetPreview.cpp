@@ -350,11 +350,19 @@ void GuiApp::draw_source_preview(float height) {
     };
     if (r.lens_changed && lenses) {
         if (_segment.is_open() || _geometry_panel.is_open()) close_native_previews();
+        // A 360 file's views follow its lenses, and a panorama masks the half off.
+        if (lenses->pano360.valid()) {
+            apply_pano_read(_sources, _sfm_job.prep.pano);
+            apply_pano_lens(_sources, _sfm_job, _colmap_job);
+            if (input_lens_border(_sfm_job.prep.pano, *lenses)) _border_enable = true;
+        }
         // seeds_from_clicks would move a click on the lens now off onto the other.
         if (lenses->active_lens >= 0) {
-            const std::string kept = "cam" + std::to_string(lenses->active_lens);
+            const std::vector<std::string> kept = lens_dirs(_sfm_job.prep.pano, *lenses);
             drop_clicks(*lenses, [&](const MaskClick& c) {
-                return c.camera != kept && c.camera.rfind(kept + "/", 0) != 0;
+                for (const std::string& k : kept)
+                    if (c.camera == k || c.camera.rfind(k + "/", 0) == 0) return false;
+                return !kept.empty();
             });
         }
     }

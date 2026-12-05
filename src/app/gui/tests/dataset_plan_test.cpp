@@ -250,27 +250,22 @@ int main() {
         expect(frames_fields(a.prep) == frames_fields(b.prep),
                "a mask prompt is not part of the frames");
         {
-            // A MAX 2 at 8K read either way: other frames, whichever said so.
-            SfmJob cube = made, pair = made;
+            // A MAX 2 at 8K read with one lens or two: other frames, whichever said so.
+            SfmJob cube = made, one = made;
             PrepInput& in = cube.prep.inputs[0];
             in.path = "/captures/max2.360";
-            in.pano360.packing = app::Pano360Packing::Eac;
             in.pano360.track_w = 5952;
             in.pano360.track_h = in.pano360.face = 1920;
             in.pano360.strip = 96;
             cube.prep.pano.mode = app::Pano360Mode::Faces;
-            pair.prep = cube.prep;
-            app::Pano360Layout& l = pair.prep.inputs[0].pano360;
-            l.packing = app::Pano360Packing::Sphere;
-            l.face = 984;
-            l.strip = 0;
-            l.margin = 1008;
-            expect(!(frames_fields(cube.prep) == frames_fields(pair.prep)),
-                   "the 360 layout read is part of the frames");
+            one.prep = cube.prep;
+            one.prep.inputs[0].pano360.lenses = 1;
+            expect(!(frames_fields(cube.prep) == frames_fields(one.prep)),
+                   "the lenses read are part of the frames");
             SfmJob asked = cube;
             asked.prep.pano.read = app::Pano360Read::Eac;
             expect(frames_fields(cube.prep) == frames_fields(asked.prep),
-                   "... not whether it was asked for");
+                   "... not whether they were asked for");
         }
         PrepJob photos;
         photos.workspace = ws.string();
@@ -1481,6 +1476,49 @@ int main() {
         r = resolve(f, same);
         expect(r[0].focal_px == 990.0 && r[0].focal_ref_w == 0 && r[0].distortion.factory,
                "a typed focal replaces the calibration's, and only that");
+        f.init_focal_px = 0.0f;
+        r = resolve(f, same);
+        expect(r[0].exact && r[1].exact, "a factory calibration starts held");
+        b.max_px = 8.5;
+        r = resolve(f, same);
+        expect(r[0].exact && r[1].exact, "... however loosely this model holds it");
+
+        // A photo folder the run splits: a row per group, its EXIF focal automatic.
+        SfmJob ph = video_job(ws);
+        ph.camera_model = "opencv";
+        ph.prep.inputs = {PrepInput{}};
+        ph.prep.inputs[0].path = "/photos/hall";
+        PhotoScan scan;
+        PhotoGroup land, port;
+        land.width = port.height = 5616;
+        land.height = port.width = 3744;
+        land.exif_camera = port.exif_camera = "Canon-Canon EOS 5D Mark II";
+        land.focal = port.focal = 3637;
+        land.focal_lo = port.focal_lo = 3637;
+        land.focal_hi = port.focal_hi = 3788;
+        land.images = 1083;
+        port.images = 190;
+        scan.groups = {land, port};
+        const PhotoGroupLookup look = [&](const PrepInput&, int, const std::string&) { return &scan; };
+        std::vector<LensRow> pr = lens_rows(ph.prep.inputs, ph.prep.pano, ph.camera_model, look);
+        expect(pr.size() == 2 && pr[0].split && pr[1].split && pr[0].group.width == 5616 &&
+                   pr[1].lens == "@" + port.key() && pr[0].prefix == pr[1].prefix,
+               "a folder of two frame sizes is a row per size");
+        expect(lens_rows(ph.prep.inputs, ph.prep.pano, ph.camera_model, look, true).size() == 1,
+               "... but one when every photo gets its own camera");
+        scan.collection = true;
+        expect(lens_rows(ph.prep.inputs, ph.prep.pano, ph.camera_model, look).size() == 1,
+               "... and when the run would give them one anyway");
+        scan.collection = false;
+        std::vector<LensResolved> prr =
+            resolve_lens_rows(pr, ph.prep.inputs, first_lens_prior(ph), {}, {});
+        expect(prr[0].focal.exif && prr[0].focal_px == 3637 && !prr[0].exact && prr[1].focal.exif &&
+                   prr[1].focal_ref_w == 3744,
+               "each group starts at its EXIF focal, not held");
+        SfmJob ph2 = ph;
+        ph2.prep.inputs[0].lens_priors["@" + port.key()].focal = "3900";
+        expect(!(model_fields(ph) == model_fields(ph2)),
+               "a group's typed box is part of the model, read or not");
 
         // What is typed is part of the model; what is automatic is not.
         SfmJob g = video_job(ws), h = g;

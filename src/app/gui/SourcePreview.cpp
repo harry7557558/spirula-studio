@@ -248,7 +248,7 @@ std::string SourcePreview::reload_key(const PreviewInput& in) const {
     // change once its frames have been read, or by the user's choice.
     if (in.pano.valid())
         k += '\n' + std::to_string(in.pano_orient.yaw) + ',' + std::to_string(in.pano_orient.pitch) +
-             ',' + std::to_string(in.pano_orient.roll) + (in.pano.sphere() ? " sphere " : " eac ") +
+             ',' + std::to_string(in.pano_orient.roll) + " lenses " + std::to_string(in.pano.lenses) + (in.pano.sphere() ? " sphere " : " eac ") +
              std::to_string(in.pano.track_w) + " mode " + std::to_string((int)in.pano_orient.mode);
     return k;
 }
@@ -739,7 +739,10 @@ void SourcePreview::draw_details() {
             if (!f.codec.empty()) row(pmsg::d_codec, f.codec);
         }
         if (_in.pano.valid())
-            row(pmsg::d_pano, format(_in.pano.sphere() ? pmsg::pano_pair_value : pmsg::pano_cube_value,
+            row(pmsg::d_pano, format(_in.pano.sphere()      ? pmsg::pano_pair_value
+                                     : _in.pano.lenses == 1 ? pmsg::pano_front_value
+                                     : _in.pano.lenses == 2 ? pmsg::pano_back_value
+                                                            : pmsg::pano_cube_value,
                                      {(long long)_in.pano.canvasW(), (long long)_in.pano.canvasH()}));
         row(pmsg::d_lut, _in.lut.empty() ? std::string("-") : _in.lut);
         if (const std::shared_ptr<const SensorData> d = _sensors.data(); d && d->done) {

@@ -764,6 +764,10 @@ std::string stageSignature(const SfmConfig& cfg, uint32_t cmd,
             for (double e : o.extra) out += "," + valueString(e);
             if (o.has_pp) out += ";pp=" + valueString(o.cx) + "," + valueString(o.cy);
             if (o.exact) out += ";exact";
+            if (o.has_size) out += ";size=" + std::to_string(o.width) + "x" + std::to_string(o.height);
+            if (o.has_exif_camera) out += ";exif=" + o.exif_camera;
+            if (o.has_exif_focal)
+                out += ";exif-focal=" + valueString(o.exif_focal_lo) + "," + valueString(o.exif_focal_hi);
             if (!o.params.empty()) {
                 out += ";params=";
                 appendParams(o.params);

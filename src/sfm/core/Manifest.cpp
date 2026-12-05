@@ -6,6 +6,7 @@
 #include "data/Yaml.h"
 #include "sfm/core/CameraSetup.h"
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 
@@ -138,6 +139,32 @@ Manifest manifest_read(const std::string& path) {
                         bad(path, "principal_point: expected finite numbers");
                     mc.principal_point.push_back(p.num);
                 }
+            }
+            if (const JsonValue* v = c.find("size")) {
+                int w = 0, h = 0;
+                char x = 0;
+                if (v->type == JsonValue::Type::String) {
+                    if (std::sscanf(v->str.c_str(), "%d%c%d", &w, &x, &h) != 3 || x != 'x') w = 0;
+                } else if (v->is_array() && v->arr.size() == 2 && v->arr[0].type == JsonValue::Type::Number &&
+                           v->arr[1].type == JsonValue::Type::Number) {
+                    w = (int)v->arr[0].num;
+                    h = (int)v->arr[1].num;
+                }
+                if (w <= 0 || h <= 0) bad(path, "size: expected WIDTHxHEIGHT");
+                mc.size[0] = w;
+                mc.size[1] = h;
+            }
+            if (const JsonValue* v = c.find("exif_camera")) {
+                mc.exif_camera = str_of(*v, path, "exif_camera");
+                mc.has_exif_camera = true;
+            }
+            if (const JsonValue* v = c.find("exif_focal")) {
+                if (v->type == JsonValue::Type::Number) mc.exif_focal = {v->num, v->num};
+                else if (v->is_array() && v->arr.size() == 2 && v->arr[0].type == JsonValue::Type::Number &&
+                         v->arr[1].type == JsonValue::Type::Number)
+                    mc.exif_focal = {v->arr[0].num, v->arr[1].num};
+                if (mc.exif_focal.size() != 2 || mc.exif_focal[0] < 0 || mc.exif_focal[1] < mc.exif_focal[0])
+                    bad(path, "exif_focal: expected [low, high] in pixels, or 0 for none");
             }
             if (const JsonValue* v = c.find("params")) {
                 CamModel model;
@@ -343,6 +370,15 @@ std::string manifest_write(const Manifest& m, bool json) {
                 for (double x : c.principal_point) p.arr.push_back(number(x));
                 e.obj.emplace_back("principal_point", std::move(p));
             }
+            if (c.size[0] > 0)
+                e.obj.emplace_back("size", text(std::to_string(c.size[0]) + "x" + std::to_string(c.size[1])));
+            if (c.has_exif_camera) e.obj.emplace_back("exif_camera", text(c.exif_camera));
+            if (c.exif_focal.size() == 2) {
+                JsonValue p;
+                p.type = JsonValue::Type::Array;
+                for (double x : c.exif_focal) p.arr.push_back(number(x));
+                e.obj.emplace_back("exif_focal", std::move(p));
+            }
             cams.arr.push_back(std::move(e));
         }
         root.obj.emplace_back("cameras", std::move(cams));
@@ -455,7 +491,7 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
     for (const ManifestCamera& c : m.cameras) {
         // The dataset-wide entry is the same thing --camera-model sets, so it
         // goes to the same field rather than becoming an override of everything.
-        if (c.prefix.empty()) {
+        if (c.prefix.empty() && !c.selects()) {
             if (!c.model.empty() && !seen.count("camera-model")) cfg.camera_model = c.model;
             if (c.focal > 0 && !seen.count("focal")) cfg.focal = c.focal;
             if (!c.distortion.empty() && !seen.count("distortion"))
@@ -494,6 +530,16 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
             o.cy = c.principal_point[1];
         }
         o.exact = c.exact;
+        o.has_size = c.size[0] > 0;
+        o.width = c.size[0];
+        o.height = c.size[1];
+        o.has_exif_camera = c.has_exif_camera;
+        o.exif_camera = c.exif_camera;
+        o.has_exif_focal = c.exif_focal.size() == 2;
+        if (o.has_exif_focal) {
+            o.exif_focal_lo = c.exif_focal[0];
+            o.exif_focal_hi = c.exif_focal[1];
+        }
         // Among equal-length prefixes the earliest entry wins
         // (cameraOverrideFor), and the command line's were pushed while argv
         // was parsed -- so appending here is what lets a flag beat the file.

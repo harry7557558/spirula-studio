@@ -441,6 +441,28 @@ static void test_insta360_proxy() {
     fs::remove_all(dir);
 }
 
+// An Insta360 photo (.insp): a JPEG with both lenses side by side, then the
+// trailer with an offset string, whose lenses it is cut into.
+static void test_insta360_photo() {
+    const std::string v3 =
+        "2_2.0_1600_1601_500_502_0.5_-0.2_90.5_0_0_0_0.2_2.0_-3.0_0.0003_-0.003_2000_1000_113_"
+        "2.0_1590_1591_1498_497_-0.6_-0.3_90.1_-0.0015_0.0_-0.032_0.19_2.0_-3.1_-0.002_-0.002_2000_1000_113_"
+        "197632";
+    Bytes jpeg = {0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x04, 0x00, 0x00,    // SOI, an empty APP1
+                  0xFF, 0xC0, 0x00, 0x11, 0x08, 0x01, 0xF4, 0x03, 0xE8};   // SOF0 1000 x 500
+    jpeg.resize(jpeg.size() + 15, 0);
+    put_raw(jpeg, insta_trailer(cat({pb_str(1, "SN1"), pb_str(2, "Insta360 X5"), pb_str(54, v3.c_str())}),
+                                {}, {}));
+    const std::vector<LensCalibration> ls = video_lenses(jpeg.data(), jpeg.size());
+    check(ls.size() == 2 && ls[0].track == 0 && ls[1].track == 1, "insta360 photo: a lens per half");
+    if (ls.size() != 2) return;
+    check(ls[0].width == 500 && ls[0].height == 500 && close_to(ls[0].fx, 1600 * 0.5, 1e-9) &&
+              close_to(ls[1].cx, (1498 - 1000) * 0.5, 1e-9),
+          "insta360 photo: each lens scaled to its half");
+    Bytes plain(jpeg.begin(), jpeg.begin() + 32);
+    check(video_lenses(plain.data(), plain.size()).empty(), "insta360 photo: none without the trailer");
+}
+
 static Bytes dji_sample(bool with_clip, uint64_t ts_us, float az, const char* proto = "dvtm_oq101.proto",
                         const char* product = "Osmo 360") {
     Bytes out;
@@ -1293,6 +1315,7 @@ static int cmdTelemetryTest(int argc, char** argv) {
     test_insta360(true);
     test_insta360_slotted();
     test_insta360_proxy();
+    test_insta360_photo();
     test_kandao();
     test_dji();
     test_xtra();

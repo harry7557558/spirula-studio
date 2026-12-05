@@ -5,6 +5,9 @@
 
 #ifdef SS_TOOL_SFM
 #include "data/DistortionFit.h"
+#include "sfm/core/CameraSetup.h"
+#include "sfm/core/Exif.h"
+#include "sfm/core/Image.h"
 #include "sfm/core/LensCalibration.h"
 #endif
 
@@ -12,9 +15,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <tuple>
 
 namespace dmsg = spirula::i18n::msg::dataset;
+namespace fs = std::filesystem;
 
 namespace gui {
 
@@ -118,9 +123,106 @@ const char* lens_coefficient_names(const std::string& model) {
     return c ? c->names : "";
 }
 
+std::string PhotoGroup::key() const {
+    return dir + "|" + std::to_string(width) + "x" + std::to_string(height) + "|" + exif_camera + "|" +
+           std::to_string(rank);
+}
+
+PhotoScan scan_photo_groups(const std::string& dir, bool turn) {
+    PhotoScan out;
+#ifdef SS_TOOL_SFM
+    std::vector<fs::path> files;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(dir, fs::directory_options::follow_directory_symlink, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        if (it->is_directory(ec) && it->path().filename() == "masks") {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (it->is_regular_file(ec) && is_image_file(it->path())) files.push_back(it->path());
+    }
+    std::sort(files.begin(), files.end());
+    // What the run's features will say of each, so sfm's own grouping applies.
+    std::vector<sfm::ImageEntry> images;
+    std::vector<sfm::FeatureSet> feats;
+    std::vector<size_t> file_of;
+    std::vector<double> mm;
+    for (size_t k = 0; k < files.size(); k++) {
+        const fs::path& f = files[k];
+        sfm::ExifData e = sfm::readExif(f.string());
+        int w = e.pixel_width, h = e.pixel_height;
+        if (!sfm::imageSize(f.string(), w, h) || w <= 0 || h <= 0) continue;
+        // A re-encode turns the pixels and rewrites the size EXIF states.
+        if (turn && e.orientation >= 5 && e.orientation <= 8) std::swap(w, h);
+        if (turn && e.orientation != 1) e.pixel_width = w, e.pixel_height = h;
+        fs::path rel = f.lexically_relative(dir);
+        sfm::FeatureSet fs_;
+        fs_.width = w;
+        fs_.height = h;
+        fs_.exif_focal = sfm::exifFocalPx(e, w, h);
+        fs_.exif_camera = sfm::exifCameraKey(e, w, h);
+        images.push_back({rel.replace_extension().generic_string(), 0});
+        feats.push_back(std::move(fs_));
+        file_of.push_back(k);
+        mm.push_back(e.focal_mm);
+    }
+    if (images.empty()) return out;
+    sfm::CameraSetupOptions opt;
+    opt.mode = sfm::CameraMode::Folder;
+    const sfm::CameraSetup cs = sfm::buildCameras(images, feats, opt);
+    out.collection = cs.mode_switched;
+    std::map<uint32_t, PhotoGroup> by_id;
+    std::map<uint32_t, std::vector<double>> focals;
+    for (size_t i = 0; i < images.size(); i++) {
+        PhotoGroup& g = by_id[cs.ids[i]];
+        if (g.images++ == 0) {
+            g.dir = sfm::detail::parentPath(images[i].name);
+            g.width = feats[i].width;
+            g.height = feats[i].height;
+            g.exif_camera = feats[i].exif_camera;
+            const size_t dash = g.exif_camera.rfind('-');
+            if (dash != std::string::npos) g.exif_camera.resize(dash);   // the size, said apart
+            g.first = files[file_of[i]].string();
+        }
+        if (feats[i].exif_focal > 0) focals[cs.ids[i]].push_back(feats[i].exif_focal);
+        if (mm[i] > 0) {
+            g.mm_lo = g.mm_lo > 0 ? std::min(g.mm_lo, mm[i]) : mm[i];
+            g.mm_hi = std::max(g.mm_hi, mm[i]);
+        }
+    }
+    for (auto& [id, g] : by_id) {
+        std::vector<double>& f = focals[id];
+        if (!f.empty()) {
+            std::sort(f.begin(), f.end());
+            g.focal = f[f.size() / 2];
+            g.focal_lo = f.front();
+            g.focal_hi = f.back();
+        }
+        out.groups.push_back(g);
+    }
+    // In folder order, then by size, camera and focal: what the rows are shown in.
+    std::sort(out.groups.begin(), out.groups.end(), [](const PhotoGroup& a, const PhotoGroup& b) {
+        return std::tie(a.dir, b.images, a.width, a.exif_camera, a.focal) <
+               std::tie(b.dir, a.images, b.width, b.exif_camera, b.focal);
+    });
+    for (size_t i = 0; i < out.groups.size(); i++)
+        for (size_t j = 0; j < i; j++) {
+            const PhotoGroup &a = out.groups[i], &b = out.groups[j];
+            if (a.dir == b.dir && a.width == b.width && a.height == b.height &&
+                a.exif_camera == b.exif_camera && b.focal < a.focal)
+                out.groups[i].rank++;
+        }
+#else
+    (void)dir;
+    (void)turn;
+#endif
+    return out;
+}
+
 std::vector<LensRow> lens_rows(const std::vector<PrepInput>& inputs,
                                const app::Pano360Options& pano,
-                               const std::string& camera_model) {
+                               const std::string& camera_model, const PhotoGroupLookup& photos,
+                               bool per_image) {
     std::vector<LensRow> out;
     const std::vector<CameraGroup> groups = camera_groups(inputs);
     const std::vector<std::string> models = camera_group_models(inputs, groups, camera_model);
@@ -134,11 +236,27 @@ std::vector<LensRow> lens_rows(const std::vector<PrepInput>& inputs,
         r.sub = g.sub;
         r.model = models[i];
         r.prefix = g.rel;
+        // A packed photo's EXIF focal is the whole frame's, and its lenses are folders.
+        const PhotoScan* scan =
+            !in.is_video && in.packed_lenses < 2 && photos ? photos(in, g.sub, g.rel) : nullptr;
+        if (scan && scan->groups.size() == 1) r.group = scan->groups[0];
+        const std::vector<std::string> dirs = g.sub >= 0 ? std::vector<std::string>() : lens_dirs(pano, in);
+        if (dirs.empty() && scan && scan->groups.size() > 1 && !per_image && !scan->collection) {
+            // A row per group, its boxes on the input under the group's key.
+            for (const PhotoGroup& pg : scan->groups) {
+                r.group = pg;
+                r.split = std::count_if(scan->groups.begin(), scan->groups.end(),
+                                        [&](const PhotoGroup& o) { return o.dir == pg.dir; }) > 1;
+                r.prefix = join(g.rel, pg.dir);
+                r.lens = "@" + (g.sub >= 0 ? g.rel + "/" : std::string()) + pg.key();
+                out.push_back(r);
+            }
+            continue;
+        }
         if (g.sub >= 0) {
             out.push_back(r);
             continue;
         }
-        const std::vector<std::string> dirs = lens_dirs(pano, in);
         if (dirs.empty()) {
             // One lens: a single-track video's is track 0.
             r.track = in.is_video ? 0 : -1;
@@ -148,7 +266,7 @@ std::vector<LensRow> lens_rows(const std::vector<PrepInput>& inputs,
         for (const std::string& d : dirs) {
             r.lens = d;
             r.prefix = join(g.rel, d);
-            r.track = in.is_video ? cam_track(d) : -1;
+            r.track = in.is_video || in.packed_lenses >= 2 ? cam_track(d) : -1;
             out.push_back(r);
         }
     }
@@ -161,13 +279,15 @@ std::vector<LensRow> lens_rows(const PrepJob& job, const std::string& camera_mod
 
 LensPrior& lens_prior(std::vector<PrepInput>& inputs, const LensRow& row) {
     PrepInput& in = inputs[row.input];
-    return row.sub >= 0 ? in.subcameras[(size_t)row.sub].lens_prior : in.lens_priors[row.lens];
+    const bool group = !row.lens.empty() && row.lens[0] == '@';
+    return row.sub >= 0 && !group ? in.subcameras[(size_t)row.sub].lens_prior : in.lens_priors[row.lens];
 }
 
 const LensPrior& lens_prior(const std::vector<PrepInput>& inputs, const LensRow& row) {
     static const LensPrior kNone;
     const PrepInput& in = inputs[row.input];
-    if (row.sub >= 0) return in.subcameras[(size_t)row.sub].lens_prior;
+    const bool group = !row.lens.empty() && row.lens[0] == '@';
+    if (row.sub >= 0 && !group) return in.subcameras[(size_t)row.sub].lens_prior;
     const auto it = in.lens_priors.find(row.lens);
     return it == in.lens_priors.end() ? kNone : it->second;
 }
@@ -207,6 +327,7 @@ std::vector<LensResolved> resolve_lens_rows(const std::vector<LensRow>& rows,
                 r.focal_px = above->focal_px;
                 r.focal_ref_w = above->focal_ref_w;
                 r.focal_ref_h = above->focal_ref_h;
+                r.focal.exif = above->focal.exif;
                 focal_inherited = true;
             } else {
                 r.focal.error = caret_error;
@@ -232,11 +353,19 @@ std::vector<LensResolved> resolve_lens_rows(const std::vector<LensRow>& rows,
                 // The input's own, as a scan's photographs bring it (LidarStep.h).
                 r.focal_px = (double)factor * w;
                 focal_legacy = true;
+            } else if (row.group.focal > 0 &&
+                       !(same_model && above->focal.exif && above->focal_px == row.group.focal &&
+                         above->focal_ref_w == row.group.width)) {
+                r.focal_px = row.group.focal;
+                r.focal.exif = true;
+                r.focal_ref_w = row.group.width;
+                r.focal_ref_h = row.group.height;
             } else if (same_model) {
                 r.focal_px = above->focal_px;
                 r.focal_ref_w = above->focal_ref_w;
                 r.focal_ref_h = above->focal_ref_h;
                 r.focal.factory = above->focal.factory;
+                r.focal.exif = above->focal.exif;
                 focal_inherited = true;
             }
             r.focal.shown = focal_inherited ? "^" : lens_number(r.focal_px);
@@ -332,6 +461,7 @@ std::vector<LensResolved> resolve_lens_rows(const std::vector<LensRow>& rows,
         // ---- exact: a held lens needs a focal to hold ----
         if (p.exact >= 0) r.exact = p.exact != 0;
         else if (focal_inherited) r.exact = above->exact;
+        else if (r.focal.factory) r.exact = true;
         else if (focal_legacy) r.exact = in.lens_exact;
         if (!(r.focal_px > 0)) r.exact = false;
     }
@@ -344,6 +474,31 @@ bool fit_factory_lens(const std::string& path, int track, const std::string& mod
 #ifdef SS_TOOL_SFM
     sfm::CamModel m;
     if (!sfm::parseCamModelName(model, m) || m == sfm::CamModel::Equirect) return false;
+    if (track == kPhotoTrack) {
+        // sfm's own reading and fit, which a run given only the photos uses.
+        int w = 0, h = 0;
+        sfm::LensCalibration l;
+        sfm::LensFit f;
+        if (!sfm::imageSize(path, w, h) || !sfm::djiPhotoLens(sfm::readXmpPacket(path), w, h, l) ||
+            !sfm::lensParams(l, m, f) || f.params.size() < 3)
+            return false;
+        sfm::Camera c = sfm::Camera::defaultFor(0, w, h, 0, m);
+        sfm::unpackColmap(c, f.params.data());
+        out.width = w;
+        out.height = h;
+        out.fx = c.fx;
+        out.fy = c.fy;
+        out.cx = c.cx;
+        out.cy = c.cy;
+        // The table's distortion is the model's BA order, as --distortion's.
+        const int n = sfm::camNumExtraParams(m);
+        double d[12];
+        sfm::packIntrinsics(c, d);
+        const int off = sfm::camInfo(m).ba_focal;
+        out.distortion.assign(d + off, d + off + std::max(n, 0));
+        out.max_px = f.max_px;
+        return true;
+    }
     for (const sfm::LensCalibration& l : sfm::video_lenses(path)) {
         if (l.track != track || l.width <= 0 || l.height <= 0) continue;
         out.width = l.width;
@@ -409,49 +564,17 @@ bool fit_factory_lens(const std::string& path, int track, const std::string& mod
     return false;
 }
 
-FactoryLensProbe::~FactoryLensProbe() {
-    {
-        std::lock_guard<std::mutex> lk(_mu);
-        _quit = true;
-    }
-    _cv.notify_all();
-    if (_worker.joinable()) _worker.join();
-}
-
 const FactoryFit* FactoryLensProbe::get(const std::string& path, int track,
                                         const std::string& model) {
-    const std::string key = path + '\n' + std::to_string(track) + '\n' + model;
-    std::unique_lock<std::mutex> lk(_mu);
-    auto it = _known.find(key);
-    if (it != _known.end()) return it->second->done && it->second->ok ? &it->second->fit : nullptr;
-    _known.emplace(key, std::make_shared<Entry>());
-    _queue.push_back({key, {path, track, model}});
-    if (!_worker.joinable()) _worker = std::thread([this] { run(); });
-    lk.unlock();
-    _cv.notify_one();
-    return nullptr;
+    return _cache.get(path + '\n' + std::to_string(track) + '\n' + model,
+                      [=](FactoryFit& out) { return fit_factory_lens(path, track, model, out); });
 }
 
-void FactoryLensProbe::run() {
-    for (;;) {
-        std::string key, path, model;
-        int track = -1;
-        {
-            std::unique_lock<std::mutex> lk(_mu);
-            _cv.wait(lk, [this] { return _quit || !_queue.empty(); });
-            if (_quit) return;
-            key = _queue.front().first;
-            std::tie(path, track, model) = _queue.front().second;
-            _queue.pop_front();
-        }
-        FactoryFit fit;
-        const bool ok = fit_factory_lens(path, track, model, fit);
-        std::lock_guard<std::mutex> lk(_mu);
-        const std::shared_ptr<Entry>& e = _known[key];
-        e->fit = std::move(fit);
-        e->ok = ok;
-        e->done = true;
-    }
+const PhotoScan* PhotoGroupProbe::get(const std::string& dir, bool turn) {
+    return _cache.get(dir + (turn ? "\nturn" : ""), [=](PhotoScan& out) {
+        out = scan_photo_groups(dir, turn);
+        return true;
+    });
 }
 
 }  // namespace gui

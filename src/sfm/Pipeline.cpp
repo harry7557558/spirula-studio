@@ -236,6 +236,22 @@ static void logLensPlan(const LensPlan& p) {
     L::out(Tag::Run, M::lens_calib_skipped, {p.prefix, lens, p.source, why});
 }
 
+// A photo's own calibration, in the words a video's gets (logLensPlan).
+static void logPhotoLensPlan(const PhotoLensPlan& p) {
+    const std::string model = camInfo(p.model).cli_name, cam = "camera " + std::to_string(p.camera);
+    if (p.use == LensUse::Used) {
+        const std::vector<double>& v = p.fit.params;
+        L::out(Tag::Match, M::lens_calib_used,
+               {cam, p.lens.lens, p.image, model, L::num(v[0], 2), L::num(v[1], 2), L::num(v[2], 2),
+                L::num(v[3], 2), L::num(p.fit.max_px, 2)});
+        return;
+    }
+    const std::string why = p.use == LensUse::Override      ? M::lens_skip_override.get()
+                            : p.use == LensUse::DatasetWide ? M::lens_skip_dataset.get()
+                                                            : spirula::i18n::format(M::lens_skip_model, {model});
+    L::out(Tag::Match, M::lens_calib_skipped, {cam, p.lens.lens, p.image, why});
+}
+
 SensorCaptures loadSensorCaptures(const SfmConfig& cfg, bool verbose) {
     SensorCaptures out;
     // --sensor-gauge none is the IMU's off switch; the GPS log is --metric-gps's.
@@ -2236,6 +2252,17 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
     // pairs below go into the list before it is written.
     if (calib) {
         calib->cameras = buildCameras(db.images, feats, calib->setup);
+        if (!calib->image_dir.empty()) {
+            const std::map<std::string, std::string> stem2name = imageStemMap(calib->image_dir);
+            const auto path_of = [&](const std::string& name) {
+                const auto it = stem2name.find(name);
+                return it == stem2name.end() ? std::string()
+                                             : (fs::path(calib->image_dir) / it->second).string();
+            };
+            for (const PhotoLensPlan& p :
+                 applyPhotoLenses(calib->cameras, db.images, feats, calib->setup, path_of))
+                logPhotoLensPlan(p);
+        }
         if (verbose) printCameraSetup(Tag::Match, calib->cameras, calib->setup, feats.size());
         if (calib->sensors)
             calib->priors = makeSensorPriors(cfg, *calib->sensors, db, calib->cameras.ids);

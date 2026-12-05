@@ -558,6 +558,61 @@ static int cmdManifestTest(int, char**) {
               "moved manifest produces identical extract signature");
     }
 
+    // ---- selectors: one group of a folder, as the GUI's lens table names it ----
+    {
+        write_file(dir + "/sel.yaml",
+                   "cameras:\n"
+                   "  - prefix: hall\n    size: 3744x5616\n    exif_camera: \"Canon-Canon EOS 5D Mark II\"\n"
+                   "    exif_focal: [3600, 3800]\n    focal: 3800\n    exact: true\n"
+                   "  - prefix: hall\n    exif_camera: \"Canon-Canon EOS 5D Mark II\"\n"
+                   "    exif_focal: [3600, 3800]\n    focal: 3700\n"
+                   "  - prefix: hall\n    exif_camera: \"\"\n    exif_focal: 0\n    focal: 3000\n");
+        const Manifest m = manifest_read(dir + "/sel.yaml");
+        check(m.cameras.size() == 3 && m.cameras[0].size[1] == 5616 && m.cameras[1].has_exif_camera &&
+                  m.cameras[1].exif_focal.size() == 2 && m.cameras[2].exif_focal[1] == 0,
+              "selectors read");
+        write_file(dir + "/sel2.yaml", manifest_write(m));
+        const Manifest back = manifest_read(dir + "/sel2.yaml");
+        check(back.cameras.size() == 3 && back.cameras[0].size[0] == 3744 &&
+                  back.cameras[1].exif_camera == "Canon-Canon EOS 5D Mark II" &&
+                  back.cameras[2].has_exif_camera && back.cameras[2].exif_camera.empty(),
+              "selectors round trip");
+        SfmConfig c;
+        std::string ci;
+        check(manifest_apply(m, c, {}, ci).empty() && c.finalize(CMD_AUTO).empty(), "selectors apply");
+        std::vector<ImageEntry> images = {{"hall/a", 0}, {"hall/b", 0}, {"hall/c", 0}, {"hall/d", 0},
+                                          {"yard/e", 0}};
+        std::vector<FeatureSet> feats(5);
+        for (FeatureSet& f : feats) {
+            f.width = 5616;
+            f.height = 3744;
+            f.exif_focal = 3637;
+            f.exif_camera = "Canon-Canon EOS 5D Mark II-5616x3744";
+        }
+        feats[1].exif_focal = 3788;                           // 25 mm: the same zoom setting
+        std::swap(feats[2].width, feats[2].height);           // portrait
+        feats[2].exif_camera = "Canon-Canon EOS 5D Mark II-3744x5616";
+        feats[3].exif_focal = 0;                              // EXIF stripped
+        feats[3].exif_camera.clear();
+        c.camera.mode = CameraMode::Folder;
+        c.camera.mode_explicit = true;
+        const CameraSetup s = buildCameras(images, feats, c.camera);
+        auto focal = [&](size_t i) { return s.cameras.at(s.ids[i]).focal(); };
+        check(s.ids[0] == s.ids[1] && focal(0) == 3700 && focal(2) == 3800 && s.held.count(s.ids[2]) &&
+                  !s.held.count(s.ids[0]) && focal(3) == 3000 && s.ids[3] != s.ids[0],
+              "each group of the folder takes its own entry, the larger selection winning");
+        check(focal(4) > 3600 && focal(4) < 3700 && s.ids[4] != s.ids[0],
+              "a folder no entry names keeps its EXIF focal");
+        SfmConfig plain;
+        check(manifest_apply(m, plain, {}, ci).empty() && plain.finalize(CMD_AUTO).empty() &&
+                  stageSignature(c, CMD_MATCH, dir) == stageSignature(plain, CMD_MATCH, dir),
+              "the signature is the entries'");
+        SfmConfig other = plain;
+        other.camera.overrides[0].height = 5610;
+        check(stageSignature(other, CMD_MATCH, dir) != stageSignature(plain, CMD_MATCH, dir),
+              "... and a selector is part of it");
+    }
+
     std::filesystem::remove_all(dir, ec);
     std::printf("manifest: 2 camera groups, YAML and JSON agree\n");
     std::printf("%s\n", fails == 0 ? "PASS" : "FAIL");

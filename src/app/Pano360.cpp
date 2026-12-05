@@ -2,6 +2,8 @@
 
 #include "app/Pano360.h"
 
+#include "app/SphereLenses.h"
+
 #include "core/HardwareThreads.h"
 #include "core/KandaoBox.h"
 
@@ -114,9 +116,9 @@ void cell_to_dir(int cell, float u, float v, float d[3]) {
 
 namespace {
 
-// A MAX 2 track is a whole panorama, a few rows short of the 2:1 its own pixel
-// scale asks for and padded at the sides to fill the frame. Neither follows
-// from the frame size, so PMOD states both -- a fourth entry is a MAX 2.
+// A MAX 2 track was once read as a whole panorama, a few rows short of the 2:1
+// its own scale asks for and padded at the sides: PMOD states both, a fourth
+// entry a MAX 2. The layout stays for a file that is one; docs/datasets.md.
 bool sphere_layout(int width, int height, const std::vector<uint32_t>& mode,
                    Pano360Layout& out) {
     if (mode.size() < 4 || mode[1] == 0 || (int)mode[1] >= width) return false;
@@ -146,21 +148,13 @@ bool eac_layout(int width, int height, Pano360Layout& out) {
 }  // namespace
 
 bool pano360_detect(int tracks, int width, int height, const Pano360Meta& meta,
-                    Pano360Layout& out, Pano360Layout* alt) {
+                    Pano360Layout& out) {
     out = Pano360Layout{};
-    if (alt) *alt = Pano360Layout{};
     if (tracks != 2 || width <= 0 || height <= 0) return false;
     if (!meta.projection.empty() && meta.projection != "EACO") return false;
-    // The cube map is read off the shape, which every MAX mode fits and nothing
-    // else does; the panorama pair needs numbers only the camera has.
-    Pano360Layout sphere;
-    const bool has_sphere = sphere_layout(width, height, meta.mode, sphere);
-    if (eac_layout(width, height, out)) {
-        if (alt && has_sphere) *alt = sphere;
-        return true;
-    }
-    out = sphere;
-    return has_sphere;
+    // The cube map by its shape, which every MAX mode fits; a panorama pair
+    // only where the shape is not one and PMOD places it.
+    return eac_layout(width, height, out) || sphere_layout(width, height, meta.mode, out);
 }
 
 bool pano360_place(Pano360Packing packing, int width, int height, const Pano360Meta& meta,
@@ -217,15 +211,16 @@ struct Corr {
 
 }  // namespace
 
-bool pano360_evidence(const Pano360Layout& eac, const Pano360Layout& sphere,
-                      const uint8_t* grey, int width, int height, Pano360Evidence& out) {
+bool pano360_evidence(const Pano360Layout& l, const uint8_t* grey, int width, int height,
+                      Pano360Evidence& out) {
     out = Pano360Evidence{};
-    if (!eac.valid() || eac.sphere() || !sphere.sphere() || width <= 0 || height <= 0)
-        return false;
-    const double k = (double)width / eac.track_w;
-    const int half = (int)std::lround(eac.strip * 0.5 * k);
-    const int margin = (int)std::lround(sphere.margin * k);
-    const int period = (int)std::lround(sphere.canvasW() * k);
+    if (!l.valid() || l.sphere() || width <= 0 || height <= 0) return false;
+    const double k = (double)width / l.track_w;
+    const int half = (int)std::lround(l.strip * 0.5 * k);
+    // The second lens's outer half face, and how far over the first lens holds
+    // the same directions turned 180 degrees: two faces and the strip.
+    const int margin = (int)std::lround(l.face * 0.5 * k);
+    const int period = (int)std::lround((2 * l.face + l.strip) * k);
     const int y0 = std::max(1, height / 10), y1 = std::min(height - 1, height - height / 10);
     if (half < 4 || y1 - y0 < 16 || margin < 8 || margin + period > width) return false;
     auto at = [&](int x, int y) { return (double)grey[(size_t)y * width + x]; };
@@ -237,8 +232,8 @@ bool pano360_evidence(const Pano360Layout& eac, const Pano360Layout& sphere,
     // after it is the other lens's copy of the half strip before it. The edge
     // columns are left out: their gradients reach across the cut.
     for (int seam = 0; seam < 2; seam++) {
-        const double cut = seam == 0 ? eac.face / 2 + eac.strip / 2.0
-                                     : eac.track_w - eac.face / 2 - eac.strip / 2.0;
+        const double cut = seam == 0 ? l.face / 2 + l.strip / 2.0
+                                     : l.track_w - l.face / 2 - l.strip / 2.0;
         const int x0 = (int)std::lround(cut * k);
         if (x0 - 2 * half < 1 || x0 + half + 1 >= width) return false;
         Corr c;
@@ -246,38 +241,57 @@ bool pano360_evidence(const Pano360Layout& eac, const Pano360Layout& sphere,
             for (int x = x0 + 1; x < x0 + half - 1; x++) c.add(grad(x, y), grad(x - 2 * half, y));
         out.strip += 0.5f * c.value();
     }
-    // The padding is the other lens's copy, so it repeats only coarsely.
-    Corr left, right;
-    for (int y = y0; y < y1; y++)
-        for (int x = 0; x < margin; x++) {
-            left.add(at(x, y), at(x + period, y));
-            right.add(at(width - 1 - x, y), at(width - 1 - x - period, y));
+    // A repeat runs through the second lens's calibration, so it matches only
+    // to a few pixels: compared as 16 px block means, each block row's mean
+    // taken out, as sky over ground matches between any two halves.
+    const int b = std::max(2, (int)std::lround(16 * k));
+    const int cols = margin / b, rows = (y1 - y0) / b;
+    if (cols < 2 || rows < 2) return false;
+    auto blocks = [&](int x0) {
+        std::vector<double> m((size_t)cols * rows, 0.0);
+        for (int r = 0; r < rows; r++) {
+            double row = 0;
+            for (int c = 0; c < cols; c++) {
+                double sum = 0;
+                for (int y = y0 + r * b; y < y0 + (r + 1) * b; y++)
+                    for (int x = x0 + c * b; x < x0 + (c + 1) * b; x++) sum += at(x, y);
+                m[(size_t)r * cols + c] = sum;
+                row += sum;
+            }
+            for (int c = 0; c < cols; c++) m[(size_t)r * cols + c] -= row / cols;
         }
-    out.wrap = 0.5f * (left.value() + right.value());
+        return m;
+    };
+    for (int side = 0; side < 2; side++) {
+        const int x0 = side == 0 ? 0 : width - cols * b;
+        const std::vector<double> a = blocks(x0), c = blocks(side == 0 ? x0 + period : x0 - period);
+        Corr r;
+        for (size_t i = 0; i < a.size(); i++) r.add(a[i], c[i]);
+        out.repeat += 0.5f * r.value();
+    }
     return true;
 }
 
 Pano360Verdict pano360_verdict(const std::vector<Pano360Evidence>& frames) {
-    float strip = -1.0f, lead = 0.0f;
+    float strip = -1.0f, repeat = 0.0f;
     for (const Pano360Evidence& e : frames) {
         strip = std::max(strip, e.strip);
-        lead += (e.wrap - e.strip) / (float)frames.size();
+        repeat += e.repeat / (float)frames.size();
     }
     // Thirteen clips, three frames each: an 8K cube map's strips echo at 0.64 or
-    // more, a panorama's at 0.03 or less where the wrap leads by 0.5 or more; a
-    // 5.6K cube map's echo at 0.22 or less and wrap at 0.18 or less.
-    if (strip >= 0.2f) return Pano360Verdict::Eac;
-    if (!frames.empty() && lead >= 0.3f) return Pano360Verdict::Sphere;
+    // more; a repeated lens repeats at 0.52 or more, any two-lens file at 0.21
+    // or less. docs/datasets.md "A MAX 2 that repeats one lens".
+    if (strip >= 0.2f) return Pano360Verdict::BothLenses;
+    if (!frames.empty() && repeat >= 0.4f) return Pano360Verdict::OneLens;
     return Pano360Verdict::Undecided;
 }
 
-bool Pano360Fit::choose(Pano360Read read, Pano360Layout& out) const {
-    out = found;
-    if (read == Pano360Read::Auto || !any()) return true;
-    const Pano360Layout& want = read == Pano360Read::Sphere ? sphere : eac;
-    if (!want.valid()) return false;
-    out = want;
-    return true;
+Pano360Layout Pano360Fit::chosen(Pano360Read read, int lenses) const {
+    const Pano360Layout& want = read == Pano360Read::Sphere ? sphere : read == Pano360Read::Eac ? eac : found;
+    Pano360Layout out = want.valid() ? want : found;
+    if (lenses > 0 && out.valid()) out.lenses = lenses;
+    else if (out.valid()) out.lenses = found.valid() ? found.lenses : 3;
+    return out;
 }
 
 std::vector<Eac360Slice> eac360_slices(const Pano360Layout& l) {
@@ -314,7 +328,7 @@ bool pano360_direction(const Pano360Layout& l, int row, float x, float y,
             row_y < 0 || row_y >= 2.0f * l.face)
             return false;
         sphere_dir(l, x - l.margin, y, dir);
-        return true;
+        return sphere_lens_kept(l.lenses, dir[2]);
     }
     int dst_x = -1;
     for (const Eac360Slice& s : eac360_slices(l))
@@ -328,7 +342,7 @@ bool pano360_direction(const Pano360Layout& l, int row, float x, float y,
     const float vf = 2.0f * y / face - 1.0f;
     cell_to_dir(row * 3 + col, (float)std::tan(kPi / 4 * uf),
                 (float)std::tan(kPi / 4 * vf), dir);
-    return true;
+    return sphere_lens_kept(l.lenses, dir[2]);
 }
 
 int pano360_default_size(const Pano360Layout& l, const Pano360Options& o) {
@@ -358,9 +372,9 @@ std::vector<Pano360View> pano360_views(const Pano360Layout& l,
 
     const int side = o.size > 0 ? o.size : pano360_default_size(l, o);
     if (l.sphere()) {
-        // A cube stood on a corner: its six faces still cover the sphere, but
-        // none is centred on a pole, where a panorama's own rows fan out into a
-        // starburst -- and every one of them holds some horizon.
+        // A cube stood on a corner, so no face centres on a pole, where a
+        // panorama's rows fan out into a starburst, and each holds horizon. A
+        // face looking into a lens not read is left out.
         const double tilt = std::asin(1.0 / std::sqrt(3.0));   // 35.26 degrees
         for (int k = 0; k < 6; k++) {
             const double up = (k % 2) ? -tilt : tilt;
@@ -377,13 +391,14 @@ std::vector<Pano360View> pano360_views(const Pano360Layout& l,
                                  ez[0] * ex[1] - ez[1] * ex[0]};
             const Mat3 r{{ex[0], ey[0], ez[0], ex[1], ey[1], ez[1],
                           ex[2], ey[2], ez[2]}};
+            const Mat3 m = mul(base, r);
+            if (!sphere_lens_kept(l.lenses, m(2, 2))) continue;
             Pano360View v;
-            v.dir = "cam" + std::to_string(views.size());
+            v.dir = "cam" + std::to_string(k);   // as with every face read
             v.width = v.height = side;
             // Wider than the 90 a cube face needs, so neighbours share the
             // features along their edge rather than meeting exactly on it.
             v.fov = 100.0f;
-            const Mat3 m = mul(base, r);
             std::memcpy(v.rot, m.m, sizeof v.rot);
             views.push_back(std::move(v));
         }
@@ -400,9 +415,12 @@ std::vector<Pano360View> pano360_views(const Pano360Layout& l,
     // half face exactly, and widening is free -- that axis parallels the seam.
     const int wide = 2 * (int)std::ceil(side / std::cos(av) / 2.0);
 
+    // A view keeps its folder with a lens off, as a dual fisheye's lens does:
+    // what is keyed by it -- a drawn area, a click -- still finds it.
+    int index = 0;
     auto push = [&](const Mat3& r, int w, int h) {
         Pano360View v;
-        v.dir = "cam" + std::to_string(views.size());
+        v.dir = "cam" + std::to_string(index++);
         v.width = w;
         v.height = h;
         v.fov = (float)(2.0 * std::atan(w * 0.5 / focal) * 180.0 / kPi);
@@ -411,6 +429,8 @@ std::vector<Pano360View> pano360_views(const Pano360Layout& l,
         views.push_back(std::move(v));
     };
     for (int lens = 0; lens < 2; lens++) {
+        index = 5 * lens;
+        if (!l.uses(lens)) continue;
         // The two lenses look along +z and -z, and the seam between them is the
         // z = 0 plane -- the centre line of the side faces (Pano360Layout).
         const Mat3 axis = lens == 0 ? Mat3{{1, 0, 0, 0, 1, 0, 0, 0, 1}}
@@ -430,8 +450,13 @@ std::vector<Pano360View> pano360_views(const Pano360Layout& l,
 
 namespace {
 
-// Where a direction in the camera frame reads from the canvas.
+// Where a direction in the camera frame reads from the canvas; -1 where it
+// belongs to a lens the layout does not read.
 void canvas_at(const Pano360Layout& l, float x, float y, float z, float& sx, float& sy) {
+    if (!sphere_lens_kept(l.lenses, z)) {
+        sx = sy = -1.0f;
+        return;
+    }
     if (l.sphere()) {
         const double n = std::sqrt((double)x * x + (double)y * y + (double)z * z);
         const double az = std::atan2((double)x, (double)z);
@@ -466,6 +491,10 @@ void pano360_source(const Pano360Layout& l, float x, float y, float z, int& row,
     float sx, sy;
     canvas_at(l, x, y, z, sx, sy);
     row = 0;
+    if (sx < 0.0f) {
+        tx = ty = -1.0f;
+        return;
+    }
     if (l.sphere()) {
         tx = sx + (float)l.margin;
         ty = sy;
@@ -528,6 +557,11 @@ void pano360_apply(const Pano360Remap& m, const uint8_t* canvas, int canvas_w,
             for (int i = 0; i < m.width; i++) {
                 const size_t k = (size_t)j * m.width + i;
                 const float fx = m.x[k], fy = m.y[k];
+                uint8_t* d = out + k * 3;
+                if (fx < 0.0f) {
+                    d[0] = d[1] = d[2] = 0;
+                    continue;
+                }
                 const int x0 = std::min((int)fx, canvas_w - 1);
                 const int y0i = std::min((int)fy, canvas_h - 1);
                 const int x1 = std::min(x0 + 1, canvas_w - 1);
@@ -537,7 +571,6 @@ void pano360_apply(const Pano360Remap& m, const uint8_t* canvas, int canvas_w,
                 const uint8_t* p01 = canvas + ((size_t)y0i * canvas_w + x1) * 3;
                 const uint8_t* p10 = canvas + ((size_t)y1i * canvas_w + x0) * 3;
                 const uint8_t* p11 = canvas + ((size_t)y1i * canvas_w + x1) * 3;
-                uint8_t* d = out + k * 3;
                 for (int c = 0; c < 3; c++) {
                     const float top = p00[c] + (p01[c] - p00[c]) * ax;
                     const float bot = p10[c] + (p11[c] - p10[c]) * ax;

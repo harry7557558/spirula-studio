@@ -110,6 +110,7 @@ struct LensPictures {
             const Vec3 d = rig.lens[k].bearing({x, y});
             int row = 0;
             pano360_source(eac, (float)d.x, (float)d.y, (float)d.z, row, sx, sy);
+            if (sx < 0.0f) return false;
             img = row;
             src_w = eac.track_w;
             src_h = eac.track_h;
@@ -148,9 +149,9 @@ struct LensPictures {
     }
 };
 
-// A 360 packing read as two fisheyes back to back, 190 degrees each: what
-// the tracker follows best, and exact -- the packing is a projection the
-// camera itself computed, so nothing about these two lenses is a guess.
+// A 360 packing read as two fisheyes back to back, 190 degrees each -- or the
+// one its layout reads: what the tracker follows best, and exact, since the
+// packing is a projection the camera itself computed.
 sfm::slam::TrackRig sphereRig(const Pano360Layout& l, LensPictures& pic) {
     const int side = 640;
     const double half = 95.0 * M_PI / 180.0;
@@ -163,6 +164,7 @@ sfm::slam::TrackRig sphereRig(const Pano360Layout& l, LensPictures& pic) {
     const int gw = pic.grey[0].first, gh = pic.grey[0].second;
     sfm::slam::TrackRig rig;
     for (int i = 0; i < 2; i++) {
+        if (!l.uses(i)) continue;
         sfm::slam::TrackLens lens;
         lens.cam = sfm::Camera::defaultFor(0, side, side, 0.5 * side / half,
                                            sfm::CamModel::OpenCVFisheye);
@@ -194,7 +196,7 @@ sfm::slam::TrackRig sphereRig(const Pano360Layout& l, LensPictures& pic) {
         pic.lens.push_back({side, side});
         rig.lens.push_back(std::move(lens));
     }
-    rig.full_sphere = true;
+    rig.full_sphere = l.lens_count() == 2;
     return rig;
 }
 
