@@ -1067,8 +1067,11 @@ void RenderSession::draw_effects_section(float full) {
     // an ordinary lat-long; the heading turns either about its pole.
     if (sky_backdrop && !img.empty() && img_error.empty()) {
         static const Msg* kImageUps[] = {&msg::image_up_y, &msg::image_up_z};
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float combo_w = px(72.0f);
+        const float room = ImGui::GetContentRegionAvail().x;
         int u = std::clamp(_project.background_up, 0, 1);
-        ImGui::SetNextItemWidth(px(96.0f));
+        ImGui::SetNextItemWidth(combo_w);
         if (combo_msgs("##bgup", &u, kImageUps, 2)) {
             _project.background_up = u;
             project_changed();
@@ -1076,8 +1079,11 @@ void RenderSession::draw_effects_section(float full) {
         ui::help_on_hover(msg::image_up_help);
         ImGui::SameLine();
         float heading = _project.background_heading;
-        ImGui::SetNextItemWidth(px(120.0f));
+        ImGui::SetNextItemWidth(std::max(1.0f, room - combo_w - style.ItemSpacing.x));
         if (ui::SliderFloatRaw("##bgheading", &heading, 0.0f, 360.0f, "%.0f\xc2\xb0")) {
+            // Shift snaps, so a horizon or a sun can be put on a round angle.
+            if (ImGui::GetIO().KeyShift) heading = std::round(heading / 45.0f) * 45.0f;
+            if (heading >= 360.0f) heading -= 360.0f;
             _project.background_heading = heading;
             project_changed();
         }
