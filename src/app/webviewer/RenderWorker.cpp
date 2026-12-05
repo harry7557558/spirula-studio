@@ -3,6 +3,7 @@
 #include "app/webviewer/RenderWorker.h"
 
 #include "backend/api/BackendRuntime.h"
+#include "external/stb_image.h"
 #include "engine/Engine.h"    // engine render + viewer entry points
 #include "core/Camera.h"    // camera_model_from_name
 #include "app/DepthColor.h"  // error_scale -- shared with the error pane
@@ -33,6 +34,84 @@ struct BackgroundView {
     BackgroundView& operator=(const BackgroundView&) = delete;
 };
 
+
+// ---------------------------------------------------------------------------
+// The viewport's own background
+// ---------------------------------------------------------------------------
+namespace {
+
+std::string g_bg_path;        // the pixels g_bg_rgb holds
+std::vector<float> g_bg_rgb;  // display sRGB, 3 a texel
+int g_bg_w = 0, g_bg_h = 0;
+std::string g_bg_uploaded;    // what the bound scene carries
+int g_bg_slot = -1;
+std::string g_bg_failed;      // a path that failed; not retried
+
+bool load_equirect(const std::string& path, std::vector<float>& rgb, int& w, int& h) {
+    int comp = 0;
+    if (stbi_is_hdr(path.c_str())) {
+        float* px = stbi_loadf(path.c_str(), &w, &h, &comp, 3);
+        if (!px) return false;
+        // Radiance comes back linear; the scene takes a display-referred
+        // picture, so encode it once, here.
+        rgb.resize((size_t)w * h * 3);
+        const float kInvGamma = 1.0f / 2.2f;
+        for (size_t i = 0; i < rgb.size(); i++) {
+            const float v = std::clamp(px[i], 0.0f, 1.0f);
+            rgb[i] = std::pow(v, kInvGamma);
+        }
+        stbi_image_free(px);
+        return true;
+    }
+    unsigned char* px = stbi_load(path.c_str(), &w, &h, &comp, 3);
+    if (!px) return false;
+    rgb.resize((size_t)w * h * 3);
+    for (size_t i = 0; i < rgb.size(); i++) rgb[i] = px[i] / 255.0f;
+    stbi_image_free(px);
+    return true;
+}
+
+}  // namespace
+
+// Applied before the scene is bound, so a flip shows on this frame. -1 leaves
+// whatever the scene carries (a shot, a pick).
+static void apply_background(int slot, const ViewRequest& q) {
+    if (q.bg_mode < 0) return;
+    if (q.bg_mode == 2) {
+        if (q.bg_image != g_bg_path && q.bg_image != g_bg_failed) {
+            g_bg_path = q.bg_image;
+            g_bg_rgb.clear();
+            g_bg_w = g_bg_h = 0;
+            if (!load_equirect(q.bg_image, g_bg_rgb, g_bg_w, g_bg_h)) {
+                g_bg_failed = q.bg_image;
+                g_bg_path.clear();
+            }
+            g_bg_uploaded.clear();
+            g_bg_slot = -1;
+        }
+        engine_scene_set_background_color(slot, nullptr);
+        engine_scene_set_background_heading(slot, q.bg_heading);
+        if (g_bg_w > 0 && (g_bg_uploaded != q.bg_image || g_bg_slot != slot)) {
+            try {
+                engine_scene_set_background_image(slot, g_bg_rgb.data(), g_bg_w, g_bg_h);
+                g_bg_uploaded = q.bg_image;
+                g_bg_slot = slot;
+            } catch (const std::exception&) {
+                g_bg_failed = q.bg_image;
+                g_bg_uploaded.clear();
+                g_bg_slot = -1;
+                engine_scene_set_background_image(slot, nullptr, 0, 0);
+            }
+        }
+        return;
+    }
+    if (!g_bg_uploaded.empty()) {
+        engine_scene_set_background_image(slot, nullptr, 0, 0);
+        g_bg_uploaded.clear();
+        g_bg_slot = -1;
+    }
+    engine_scene_set_background_color(slot, q.bg_mode == 1 ? q.bg_color : nullptr);
+}
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -246,7 +325,12 @@ struct RenderWorker::Impl {
         Ts.resize((size_t)npx);
         {
             std::lock_guard<std::mutex> lk(*hooks.engine_mutex);
-            if (cfg.scene_slot >= 0) engine_scene_activate(cfg.scene_slot);
+            if (cfg.scene_slot >= 0) {
+        // Before the activate, so a request that flips the fill shows it on
+        // this frame rather than the next.
+        apply_background(cfg.scene_slot, q);
+        engine_scene_activate(cfg.scene_slot);
+    }
             // The restore has to run whatever the render does.
             struct After {
                 const std::function<void()>& f;
@@ -617,7 +701,12 @@ struct RenderWorker::Impl {
             // Several models can be resident at once (a comparison viewer);
             // binding one is a pointer swap, so it is done per render rather
             // than by whoever last touched the engine.
-            if (cfg.scene_slot >= 0) engine_scene_activate(cfg.scene_slot);
+            if (cfg.scene_slot >= 0) {
+        // Before the activate, so a request that flips the fill shows it on
+        // this frame rather than the next.
+        apply_background(cfg.scene_slot, q);
+        engine_scene_activate(cfg.scene_slot);
+    }
 
             set_camera_params(W, H, q.model, "NONE",
                               tvp(vm, 4, {1, 4, 4}),

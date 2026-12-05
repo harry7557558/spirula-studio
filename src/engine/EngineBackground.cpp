@@ -12,6 +12,7 @@
 #include "engine/EngineInternal.h"
 #include "engine/EngineState.h"
 
+#include "kernels/background/BackgroundImage.cuh"
 #include "kernels/background/BackgroundSphericalHarmonics.cuh"
 #include "kernels/background/BackgroundSphericalVoronoi.cuh"
 #include "core/ColorSpace.h"
@@ -249,6 +250,13 @@ static void _bg_render_skybox(DeviceTensor3D<float3>& img, PoolSlot slot, bool w
     const int W = engine().camera.width;
     img.resize(slot, C_batch, H, W);
     BgShViews vs = _engine_bg_sh_views(C_batch);
+    if (bg.mode == EngineBackground::Mode::Image) {
+        render_background_image_forward(
+            W, H, engine().camera.model_str, engine().camera.distortion_str,
+            bg.image_w, bg.image_h, vs.viewmats, vs.intrins, vs.dist_coeffs,
+            _dv_tv(bg.image), bg.image_heading, _dt3d_tv(img));
+        return;
+    }
     if (bg.mode == EngineBackground::Mode::Sh) {
         render_background_sh_forward(
             W, H, engine().camera.model_str, engine().camera.distortion_str,
@@ -336,7 +344,8 @@ void _engine_background_chain_params(AppearanceChainParams& p) {
         p.bg_color[1] = bg.color.y;
         p.bg_color[2] = bg.color.z;
     } else if ((bg.mode == EngineBackground::Mode::Sh ||
-                bg.mode == EngineBackground::Mode::Sv) && !(draw && !p.bg_mask)) {
+                bg.mode == EngineBackground::Mode::Sv ||
+                bg.mode == EngineBackground::Mode::Image) && !(draw && !p.bg_mask)) {
         // A draw with no mask to keep it out covers every pixel, so the skybox
         // shows nowhere and gets no gradient. Read by this forward's chain only.
         _bg_render_skybox(bg.fwd_background, PoolSlot::EngBgSkyImage, false);
