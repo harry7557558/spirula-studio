@@ -228,7 +228,6 @@ FrameSpec Builder::build(double t, int W, int H, bool photo) {
     for (int k = 0; k < 3; k++) f.background[k] = p.background[k];
     f.backdrop = p.backdrop;
     f.image = p.background_image;
-    f.image_up = p.background_up;
     f.image_heading = p.background_heading;
     f.transparent = p.output.kind != OutputKind::Video &&
                     p.output.format == ImageFormat::PngAlpha;

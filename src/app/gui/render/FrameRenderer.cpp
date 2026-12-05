@@ -1278,15 +1278,9 @@ void FrameRenderer::composite() {
         glx::Uniform1i(_u[24 + i], sky[i] ? 1 : 0);
         float q[12] = {};
         if (pano[i]) {
-            if (_spec.image_up == 0) {
-                // A Spirula sky image is written in the model's frame with +Y
-                // up, so it is sampled with the basis the model's own sky uses.
-                const int src = (i ? _spec.b : _spec.a).source;
-                if (src >= 0)
-                    camera_in(_spec.cam, _slots[(size_t)src]->view.norm_to_world, q);
-            } else {
-                camera_in_panorama(_spec.cam, _spec.up, q);
-            }
+            // A lat-long is read the way this scene is: +Z up. A file written
+            // for a Y-up viewer is not our frame to guess.
+            camera_in_panorama(_spec.cam, _spec.up, q);
             heading_rows(q, _spec.image_heading);
         } else if (sky[i]) {
             camera_in(_spec.cam, _slots[(size_t)(i ? _spec.b : _spec.a).source]->view.norm_to_world, q);

@@ -1077,13 +1077,14 @@ void RenderSession::draw_effects_section(float full) {
             project_changed();
         }
         ui::help_on_hover(msg::background_help);
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!sky_backdrop);
-        if (ui::IconButtonRaw("##bgbrowse", Icon::Folder) && _pick)
-            _pick(Pick::Background,
-                  img.empty() ? std::string() : fs::u8path(img).parent_path().u8string(), "");
-        ImGui::EndDisabled();
-        ui::help_on_hover(msg::pick_background);
+        // The picker belongs to the image backdrop; the colour one has none.
+        if (sky_backdrop) {
+            ImGui::SameLine();
+            if (ui::IconButtonRaw("##bgbrowse", Icon::Folder) && _pick)
+                _pick(Pick::Background,
+                      img.empty() ? std::string() : fs::u8path(img).parent_path().u8string(), "");
+            ui::help_on_hover(msg::pick_background);
+        }
         if (sky_backdrop && !img.empty()) {
             ImGui::SameLine();
             if (ui::IconButtonRaw("##bgclear", Icon::Close)) {
@@ -1091,8 +1092,9 @@ void RenderSession::draw_effects_section(float full) {
                 project_changed();
             }
         }
-        // The colour, wherever it shows: behind a model with no sky too.
-        if (!sky_backdrop || ((img.empty() || !img_error.empty()) && !_sky_all)) {
+        // The colour, in the colour backdrop only: an image backdrop says
+        // nothing about it, and the line below already says what shows.
+        if (!sky_backdrop) {
             ImGui::SameLine();
             if (ui::ColorEdit3Raw("##bg", _project.background, ImGuiColorEditFlags_NoInputs))
                 project_changed();
@@ -1118,23 +1120,10 @@ void RenderSession::draw_effects_section(float full) {
         if (!img_error.empty()) ui::TextColoredWrappedRaw(kErr, line);
         else ui::TextDisabledWrappedRaw(line);
     }
-    // A panorama's own axis and heading: Y up is what Spirula writes, Z up is
-    // an ordinary lat-long; the heading turns either about its pole.
+    // A panorama is read with this scene's own up axis, so only where its
+    // middle column points is left to the user.
     if (sky_backdrop && !img.empty() && img_error.empty()) {
-        static const Msg* kImageUps[] = {&msg::image_up_y, &msg::image_up_z};
-        const ImGuiStyle& style = ImGui::GetStyle();
-        const float combo_w = px(72.0f);
-        const float room = ImGui::GetContentRegionAvail().x;
-        int u = std::clamp(_project.background_up, 0, 1);
-        ImGui::SetNextItemWidth(combo_w);
-        if (combo_msgs("##bgup", &u, kImageUps, 2)) {
-            _project.background_up = u;
-            project_changed();
-        }
-        ui::help_on_hover(msg::image_up_help);
-        ImGui::SameLine();
         float heading = _project.background_heading;
-        ImGui::SetNextItemWidth(std::max(1.0f, room - combo_w - style.ItemSpacing.x));
         if (snap_slider("##bgheading", &heading, 0.0f, 360.0f, 45.0f, "%.0f\xc2\xb0")) {
             _project.background_heading = heading;
             project_changed();

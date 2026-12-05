@@ -224,7 +224,6 @@ struct RenderProject {
     // The panorama's own axis convention: 0 is +Y up, what a Spirula sky image
     // (background.webp) is written in; 1 is +Z up, an ordinary lat-long.
     // `heading` turns either about its pole, for a sun that points elsewhere.
-    int background_up = 0;
     float background_heading = 0.0f;    // degrees
     // Which way is up, for an aimed key: +Z of the frame the model was
     // opened in, as the viewport shows it.
