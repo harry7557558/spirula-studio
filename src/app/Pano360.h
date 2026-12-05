@@ -10,40 +10,56 @@
 // step across the seam between the two tracks. docs/datasets.md records where
 // the layout numbers were measured.
 
+#include "sfm/core/Telemetry.h"   // LensCalibration, a plain struct
+
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace app {
 
-// What a camera's two tracks hold: one equi-angular cube map across both (a MAX,
-// a MAX 2), or a whole panorama per track padded at the sides (a layout no file
-// met so far holds: those once read so are cube maps repeating a lens).
-enum class Pano360Packing { Eac, Sphere };
+// What a camera's tracks hold: one equi-angular cube map across two (a MAX), a
+// panorama per track (no file met so far: those were cube maps repeating a
+// lens), or two fisheyes its maker calibrated, stitched here (.insv, .OSV ...).
+enum class Pano360Packing { Eac, Sphere, Fisheye };
 
-// Eac: a 3x2 cube map, a `strip`-wide overlap inserted at the lens seam down
-// the middle of each track's two side faces. Sphere: a whole panorama per
-// track, `margin` px of padding a side, the first upright. docs/datasets.md.
+// A Fisheye packing's lens: its calibration in its own picture's pixels, posed
+// in the rig (the first lens's frame), and where that picture is in the canvas.
+struct Pano360Lens {
+    sfm::LensCalibration cal;
+    int x = 0, y = 0;
+};
+
+// Eac: a 3x2 cube map, a `strip` of overlap at the seam down each track's side
+// faces. Sphere: a panorama per track, `margin` px of padding a side. Fisheye:
+// the two tracks side by side, or one holding both lenses. docs/datasets.md.
 struct Pano360Layout {
     Pano360Packing packing = Pano360Packing::Eac;
     int track_w = 0, track_h = 0;
-    int face = 0;                 // EAC face side, or the panorama's quarter
+    // EAC face side, the panorama's quarter, or a fisheye's pixels a quarter turn.
+    int face = 0;
     int strip = 0;                // Eac: inserted at each of the two split points
     int margin = 0;               // Sphere: cut off each side of a track
     // The lenses whose halves of the sphere are read (SphereLenses.h): bit 0
-    // looks along +z, the first track's middle, bit 1 along -z.
+    // looks along +z, the first track's middle or lens, bit 1 along -z.
     int lenses = 3;
+    std::vector<Pano360Lens> fisheye;
+    bool packed = false;          // Fisheye: both lenses in the one track
+    // The camera frame turned upright, row major: rig from level. Identity but
+    // for a fisheye, whose rig is its first lens and may lie on its side.
+    float level[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     bool valid() const { return face > 0; }
     bool sphere() const { return packing == Pano360Packing::Sphere; }
+    bool is_fisheye() const { return packing == Pano360Packing::Fisheye; }
     bool uses(int lens) const { return (lenses >> lens) & 1; }
     int lens_count() const { return (lenses & 1) + ((lenses >> 1) & 1); }
-    bool operator==(const Pano360Layout& o) const {
-        return packing == o.packing && track_w == o.track_w && track_h == o.track_h &&
-               face == o.face && strip == o.strip && margin == o.margin && lenses == o.lenses;
-    }
+    bool operator==(const Pano360Layout& o) const;
     bool operator!=(const Pano360Layout& o) const { return !(*this == o); }
-    int canvasW() const { return sphere() ? 4 * face : 3 * face; }
-    int canvasH() const { return sphere() ? track_h : 2 * face; }
+    int canvasW() const {
+        return is_fisheye() ? (packed ? track_w : 2 * track_w) : sphere() ? 4 * face : 3 * face;
+    }
+    int canvasH() const { return is_fisheye() || sphere() ? track_h : 2 * face; }
 };
 
 // What the camera itself says its two tracks are, when the file says: a GoPro's
@@ -78,6 +94,12 @@ bool pano360_evidence(const Pano360Layout& l, const uint8_t* grey, int width, in
 enum class Pano360Verdict { Undecided, BothLenses, OneLens };
 Pano360Verdict pano360_verdict(const std::vector<Pano360Evidence>& frames);
 
+// Two fisheye lenses their maker calibrated (sfm::video_lenses: lens k on track
+// k, or in slot k of one packed track), stitched at the seam between them.
+// False where they are not two fisheyes the tracks' sizes fit.
+bool pano360_fisheye(const std::vector<sfm::LensCalibration>& lenses,
+                     const std::vector<std::pair<int, int>>& tracks, Pano360Layout& out);
+
 // The file says it is a 360 packing -- only a .360 names a projection -- and it
 // is not one this build can place. For the line that says the tracks are being
 // left as they are, instead of quietly treating them as two ordinary lenses.
@@ -111,6 +133,9 @@ enum class Pano360Read { Auto, Eac, Sphere };
 struct Pano360Options {
     Pano360Mode mode = Pano360Mode::Off;
     Pano360Read read = Pano360Read::Auto;
+    // What a dual fisheye with its lenses calibrated is stitched into; Off
+    // keeps its lenses as recorded. The GUI's default for such an input.
+    Pano360Mode stitch = Pano360Mode::Off;
     int   size = 0;         // face side, or equirect width; 0 = from the layout
     // How the camera was held, degrees. Applied to the whole sphere, so a
     // 180 roll turns an inverted mount's views the right way up.
@@ -119,19 +144,19 @@ struct Pano360Options {
 
 // What a probe made of a file: `found` is what Auto reads it as, its lenses
 // as its frames say, and each packing as pano360_place puts it on the tracks,
-// so the user can overrule.
+// so the user can overrule. A dual fisheye has only `fisheye`, the stitch.
 struct Pano360Fit {
-    Pano360Layout found, eac, sphere;
-    bool any() const { return found.valid() || eac.valid() || sphere.valid(); }
+    Pano360Layout found, eac, sphere, fisheye;
+    bool any() const { return found.valid() || eac.valid() || sphere.valid() || fisheye.valid(); }
     bool operator==(const Pano360Fit& o) const {
-        return found == o.found && eac == o.eac && sphere == o.sphere;
+        return found == o.found && eac == o.eac && sphere == o.sphere && fisheye == o.fisheye;
     }
     bool operator!=(const Pano360Fit& o) const { return !(*this == o); }
     // The layout `read` asks for, reading `lenses` (0: those the frames said),
     // or `found` where that packing has no room (fits says which).
     Pano360Layout chosen(Pano360Read read, int lenses = 0) const;
     bool fits(Pano360Read read) const {
-        return read == Pano360Read::Auto || !any() ||
+        return read == Pano360Read::Auto || !any() || fisheye.valid() ||
                (read == Pano360Read::Sphere ? sphere : eac).valid();
     }
 };
@@ -147,20 +172,25 @@ struct Pano360View {
 };
 
 // Faces: five views per lens read, its axis face and the near half of its four
-// sides, so each is fed by ONE lens (docs/datasets.md); a panorama pair, six.
-// Equirect leaves a lens not read black (SphereLenses.h masks it).
+// sides, each fed by ONE lens (docs/datasets.md); a panorama pair, six. Equirect
+// leaves a lens not read black (SphereLenses.h). Both upright by `level`.
 std::vector<Pano360View> pano360_views(const Pano360Layout& l,
                                        const Pano360Options& o);
 
 // What `size` = 0 resolves to: the face side, or the panorama's width.
 int pano360_default_size(const Pano360Layout& l, const Pano360Options& o);
 
-// Where each output pixel reads from the canvas, negative where nothing is
-// read (it is black). Built once per view and reused for every frame; ~8 bytes
-// a pixel.
+// Where each output pixel reads from the canvas, negative where nothing is read
+// (black); ~8 bytes a pixel, built once per view. A stitch's seam band also
+// reads the other lens: `blend` holds that tap and its weight, by pixel, in order.
+struct Pano360Blend {
+    uint32_t at = 0;
+    float x = 0, y = 0, w = 0;
+};
 struct Pano360Remap {
     int width = 0, height = 0;
     std::vector<float> x, y;
+    std::vector<Pano360Blend> blend;
 };
 void pano360_remap(const Pano360Layout& l, const Pano360View& v,
                    Pano360Remap& out);
@@ -177,7 +207,9 @@ void pano360_canvas(const Pano360Layout& l, const uint8_t* track0,
                     const uint8_t* track1, uint8_t* out);
 
 // Whether the canvas needs the second track decoded at all.
-inline bool pano360_needs_track1(const Pano360Layout& l) { return !l.sphere(); }
+inline bool pano360_needs_track1(const Pano360Layout& l) {
+    return l.is_fisheye() ? !l.packed : !l.sphere();
+}
 
 // A 360 camera's one-image formats hold both fisheye circles side by side at 2:1
 // (an Insta360 .insp, .lrv, .prx, a DJI .lrf) or stacked at 1:2 (a QooCam .mp4), or one lens

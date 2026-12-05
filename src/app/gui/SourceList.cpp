@@ -128,6 +128,8 @@ PrepInput make_source(const std::string& path, bool use_found_masks) {
         if (!use_found_masks) s.mask_dir.clear();
         s.packed_lenses = probe_packed_lenses(s.path);
         if (s.packed_lenses >= 2) s.rig = kRigOwn;
+        // Insta360 photos can be stitched, as their videos are.
+        if (s.packed_lenses >= 2) s.pano360_fit.fisheye = packed_photo_stitch(first_packed_photo(s.path));
         s.heif = folder_has_heif(s.path);
     }
     s.camera_model = default_lens(s);
@@ -142,7 +144,7 @@ void probe_sources(std::vector<PrepInput>& sources,
     // What a .360 actually holds: the extraction plan and the lens both follow
     // from the packing, not from the extension.
     for (PrepInput& s : sources) {
-        if (!s.is_video || s.pano360_fit.any() || !is_pano360_path(s.path)) continue;
+        if (!s.is_video || s.pano360_fit.any() || !may_be_360(s.path)) continue;
         const Pano360Probe p = probe_pano360(ffmpeg_exe, s.path, never, builtin);
         s.pano360_fit = p.fit;
         // A back lens found repeating the front starts switched off.
@@ -343,8 +345,10 @@ void settle_source_pano(std::vector<PrepInput>& sources, app::Pano360Options& pa
     bool first = true;
     app::Pano360Mode mode = app::Pano360Mode::Off;   // the row above's; Off = the job's
     app::Pano360Read read = app::Pano360Read::Auto;
+    bool any_360 = false;
     for (PrepInput& s : sources) {
-        if (!s.pano360_fit.any() && !s.pano360.valid()) continue;
+        if (s.pano360_fit.fisheye.valid() || (!s.pano360_fit.any() && !s.pano360.valid())) continue;
+        any_360 = true;
         if (first) {
             // Nothing above it, so a row the removal of the one above promoted
             // keeps what it was read as by becoming the job's.
@@ -371,6 +375,26 @@ void settle_source_pano(std::vector<PrepInput>& sources, app::Pano360Options& pa
             read = s.pano_read;
         }
     }
+    // Dual fisheyes chain on their own, Off being "as recorded" and not "the
+    // job's": the first row's stitch is the job's, the rest as above.
+    bool first_fisheye = true;
+    app::Pano360Mode above = pano.stitch;
+    for (PrepInput& s : sources) {
+        if (!s.pano360_fit.fisheye.valid()) continue;
+        if (first_fisheye) {
+            if (!s.pano_follows) pano.stitch = s.stitch;
+            s.stitch = above = pano.stitch;
+            s.pano_follows = true;
+            first_fisheye = false;
+            continue;
+        }
+        if (!s.pano_follows && s.stitch == above) s.pano_follows = true;
+        if (s.pano_follows) s.stitch = above;
+        else above = s.stitch;
+    }
+    // With no .360 the job's mode is the first stitch's, so its size box
+    // speaks of what is stitched.
+    if (!any_360 && !first_fisheye && pano.stitch != app::Pano360Mode::Off) pano.mode = pano.stitch;
 }
 
 bool apply_pano_read(std::vector<PrepInput>& sources, app::Pano360Options& pano) {
@@ -378,9 +402,13 @@ bool apply_pano_read(std::vector<PrepInput>& sources, app::Pano360Options& pano)
     bool changed = false;
     for (PrepInput& s : sources) {
         if (!s.pano360_fit.any()) continue;
-        const app::Pano360Layout l =
-            s.pano360_fit.chosen(input_pano(pano, s).read, app::sphere_lenses_of(s.active_lens));
+        const app::Pano360Layout l = input_layout(pano, s);
         if (l == s.pano360) continue;
+        // A stitch has no lens circle to cut; as recorded again, its lenses do.
+        if (s.pano360_fit.fisheye.valid() && l.valid() != s.pano360.valid()) {
+            s.stencil.detect_border = !l.valid();
+            for (auto& [camera, cs] : s.stencil.cameras) cs.detect_border = cs.detect_border && !l.valid();
+        }
         s.pano360 = l;
         changed = true;
         // Tracks left as they are again: the lens a file of theirs has.

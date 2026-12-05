@@ -463,6 +463,60 @@ static void test_insta360_photo() {
     check(video_lenses(plain.data(), plain.size()).empty(), "insta360 photo: none without the trailer");
 }
 
+// A QooCam's LENS string: per lens a digit, then the record in hex, camera
+// from world turned `roll` degrees about z for the first, 180 about y after.
+static std::string kandao_lens_string(double roll_deg) {
+    std::string out;
+    for (int k = 0; k < 2; k++) {
+        Bytes r;
+        put_raw(r, Bytes{'K', 'a', 'N', 'D', 'a', 'O', 'C', '@', 'm', 'E', 'R', 'a', 0xff, '1', '3', (uint8_t)k});
+        auto u32 = [&](uint32_t v) {
+            for (int i = 0; i < 4; i++) r.push_back((uint8_t)(v >> (8 * i)));
+        };
+        auto f32 = [&](float v) {
+            uint32_t u;
+            std::memcpy(&u, &v, 4);
+            u32(u);
+        };
+        u32(13888);
+        u32(6944);
+        f32(2138.0f + (float)k);
+        f32(3472.0f + 6944.0f * (float)k);
+        f32(3470.0f);
+        for (float c : {-0.011f, 0.0019f, -0.0036f, 0.0002f}) f32(c);
+        for (int i = 0; i < 4; i++) f32(0);
+        const double a = roll_deg * M_PI / 180.0;
+        const float Rz[9] = {(float)std::cos(a), (float)-std::sin(a), 0, (float)std::sin(a), (float)std::cos(a), 0, 0, 0, 1};
+        const float Ry[9] = {-1, 0, 0, 0, 1, 0, 0, 0, -1};
+        for (float v : (k ? Ry : Rz)) f32(v);
+        while (r.size() < 133) r.push_back(0);
+        out += (char)('1' + k);
+        static const char* hex = "0123456789abcdef";
+        for (uint8_t b : r) {
+            out += hex[b >> 4];
+            out += hex[b & 15];
+        }
+    }
+    return out;
+}
+
+static void test_kandao_lenses() {
+    const std::vector<LensCalibration> ls = kandao_lenses(kandao_lens_string(1.0));
+    check(ls.size() == 2 && ls[0].form == LensForm::ThetaPoly && ls[0].width == 6944 &&
+              close_to(ls[0].fx, 2138, 1e-3) && close_to(ls[1].cx, 3472, 1e-3) &&
+              close_to(ls[0].k[2], -0.0036, 1e-6),
+          "kandao lenses: each in its own square, the second's centre off the frame both share");
+    if (ls.size() != 2) return;
+    // Camera from world: lens 1 in lens 0's frame is Rz(1 deg) Ry(180).
+    const double c = std::cos(M_PI / 180), sn = std::sin(M_PI / 180);
+    const double* R = ls[1].rig_from_cam;
+    check(close_to(R[0], -c, 1e-6) && close_to(R[1], -sn, 1e-6) && close_to(R[3], -sn, 1e-6) &&
+              close_to(R[4], c, 1e-6) && close_to(R[8], -1, 1e-6) && ls[1].has_pose,
+          "kandao lenses: the second posed as camera-from-world says");
+    check(kandao_lenses(kandao_lens_string(0).substr(0, 300)).empty() && kandao_lenses("1zz").empty(),
+          "kandao lenses: a short or foreign string gives none");
+}
+
 static Bytes dji_sample(bool with_clip, uint64_t ts_us, float az, const char* proto = "dvtm_oq101.proto",
                         const char* product = "Osmo 360") {
     Bytes out;
@@ -1317,6 +1371,7 @@ static int cmdTelemetryTest(int argc, char** argv) {
     test_insta360_proxy();
     test_insta360_photo();
     test_kandao();
+    test_kandao_lenses();
     test_dji();
     test_xtra();
     test_dji_avata();

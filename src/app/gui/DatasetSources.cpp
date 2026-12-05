@@ -132,8 +132,9 @@ void GuiApp::pump_source_probes() {
                 s.active_lens < 0)
                 s.active_lens = 0;
             s.pano360_fit = info.pano360_fit;
-            s.pano360 = s.pano360_fit.chosen(input_pano(_sfm_job.prep.pano, s).read,
-                                             app::sphere_lenses_of(s.active_lens));
+            // A first dual fisheye starts on the job's stitch, as a new row does.
+            settle_source_pano(_sources, _sfm_job.prep.pano);
+            s.pano360 = input_layout(_sfm_job.prep.pano, s);
             if (input_lens_border(_sfm_job.prep.pano, s)) _border_enable = true;
             pano_changed = pano_changed || s.pano360 != was;
         }

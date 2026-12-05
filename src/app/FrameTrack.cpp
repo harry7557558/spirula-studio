@@ -811,7 +811,7 @@ bool track_camera(const std::string& video, const std::vector<std::pair<int, int
     // are cut apart; two square tracks are the two lenses of a 360 camera;
     // anything else is followed through its first track alone.
     std::vector<int> tracks{std::max(track, 0)};
-    if (look.eac.valid() && track_sizes.size() >= 2) {
+    if (look.eac.valid() && track_sizes.size() >= (pano360_needs_track1(look.eac) ? 2u : 1u)) {
         pic.shape = TrackShape::Sphere;
         tracks = pano360_needs_track1(look.eac) ? std::vector<int>{0, 1} : std::vector<int>{0};
     } else if (look.packed_lenses >= 2) {

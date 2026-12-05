@@ -305,6 +305,8 @@ std::string encode_record_inputs(const RecordInputs& in,
             w.field("pano_mode", (int)s.pano_mode);
             w.field("pano_read", (int)s.pano_read);
         }
+        // A dual fisheye's own stitch, "as recorded" included.
+        if (!s.pano_follows && s.pano_mode == app::Pano360Mode::Off) w.field("stitch", (int)s.stitch);
         w.field("lut", s.lut);
         if (s.color) {
             w.key("color");
@@ -384,6 +386,11 @@ RecordInputs decode_record_inputs(const JsonValue& v,
                 s.pano_mode = (app::Pano360Mode)pano_mode;
                 s.pano_read = (app::Pano360Read)std::clamp(
                     (int)r.get_double("pano_read", 0.0), 0, (int)app::Pano360Read::Sphere);
+                s.pano_follows = false;
+            }
+            if (r.find("stitch")) {
+                s.stitch = (app::Pano360Mode)std::clamp((int)r.get_double("stitch", 0.0), 0,
+                                                        (int)app::Pano360Mode::Equirect);
                 s.pano_follows = false;
             }
             s.lut = text(r, "lut");

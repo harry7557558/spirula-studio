@@ -266,6 +266,7 @@ struct Options {
     std::string ffmpeg = "ffmpeg";
 
     std::string pano_mode = "faces";
+    bool pano_mode_given = false;   // a dual fisheye is stitched only when asked
     app::Pano360Options pano;
     int pano_lenses = 0;   // 0: as the frames say (SphereLenses.h bits)
 
@@ -353,7 +354,10 @@ bool parse_args(int argc, char** argv, Options& o) {
             }
         }
         else if (a == "--ffmpeg") o.ffmpeg = next("--ffmpeg");
-        else if (a == "--360") o.pano_mode = next("--360");
+        else if (a == "--360") {
+            o.pano_mode = next("--360");
+            o.pano_mode_given = true;
+        }
         else if (a == "--360-layout") {
             const std::string l = next("--360-layout");
             if (l == "auto") o.pano.read = app::Pano360Read::Auto;
@@ -534,7 +538,9 @@ int sam_cli_extract(int argc, char** argv) {
                              .c_str());
             return 2;
         }
-        job.eac = probe.fit.chosen(o.pano.read, o.pano_lenses);
+        // A dual fisheye's tracks are its lenses as recorded unless --360 says.
+        if (!probe.fit.fisheye.valid() || o.pano_mode_given)
+            job.eac = probe.fit.chosen(o.pano.read, o.pano_lenses);
         if (job.eac.valid()) {
             o.pano.mode = o.pano_mode == "equirect" ? app::Pano360Mode::Equirect
                                                     : app::Pano360Mode::Faces;
@@ -544,11 +550,15 @@ int sam_cli_extract(int argc, char** argv) {
                 strip = std::max(strip, e.strip);
                 repeat += e.repeat / (float)probe.evidence.size();
             }
-            const bool asked = o.pano.read != app::Pano360Read::Auto;
-            const char* lenses[] = {"", "front lens", "back lens", "both lenses"};
-            std::fprintf(stderr, "360: %d x %d tracks, %s, %s%s -> %zu view(s) of %dx%d\n",
-                         job.eac.track_w, job.eac.track_h,
-                         job.eac.sphere() ? "panorama pair" : "cube map", lenses[job.eac.lenses & 3],
+            const bool asked = o.pano.read != app::Pano360Read::Auto && !job.eac.is_fisheye();
+            const bool fisheye = job.eac.is_fisheye();
+            const char* lenses[] = {"", fisheye ? "cam0 lens" : "front lens",
+                                    fisheye ? "cam1 lens" : "back lens", "both lenses"};
+            std::fprintf(stderr, "360: %d x %d %s, %s, %s%s -> %zu view(s) of %dx%d\n",
+                         job.eac.track_w, job.eac.track_h, job.eac.packed ? "frames" : "tracks",
+                         fisheye ? "dual fisheye stitched by its calibration"
+                         : job.eac.sphere() ? "panorama pair" : "cube map",
+                         lenses[job.eac.lenses & 3],
                          asked                    ? " (as asked)"
                          : probe.evidence.empty() ? ""
                          : probe.undecided        ? " (frames did not tell)"

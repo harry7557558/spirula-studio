@@ -294,6 +294,8 @@ void GuiApp::draw_dataset_basics() {
     } else if (!_sources.empty()) {
         ImGui::BeginDisabled(dataset_locked(Stage::Frames));
         draw_skip_blurry();
+        // A folder of Insta360 photos stitches as its videos do.
+        if (any_pano360(_sources) || any_pano360_fit(_sources)) draw_pano360_options();
         ImGui::EndDisabled();
     }
     if (dataset_busy()) ui::help_on_hover_disabled(dmsg::step_locked);
@@ -350,9 +352,50 @@ void GuiApp::draw_pano360_options() {
             apply_pano_lens(_sources, _sfm_job, _colmap_job);
         }
     };
-    // The first 360 row's choice is the job's; a later one's may follow.
+    // A dual fisheye's: kept as recorded, or stitched by its own calibration.
+    struct Stitch {
+        const i18n::Msg& label;
+        const i18n::Msg& help;
+        Pano360Mode mode;
+    };
+    static const Stitch kStitch[] = {
+        {dmsg::stitch_fisheye, dmsg::stitch_fisheye_help, Pano360Mode::Off},
+        {dmsg::stitch_faces, smsg::pano_faces_help, Pano360Mode::Faces},
+        {dmsg::stitch_equirect, smsg::pano_equirect_help, Pano360Mode::Equirect},
+    };
     float combo_w = px(kFieldW);
+    auto stitch_combo = [&](const char* id, size_t row, bool first) {
+        PrepInput* in = &_sources[row];
+        const bool follows = !first && in->pano_follows;
+        const int cur = in->stitch == Pano360Mode::Equirect ? 2 : in->stitch == Pano360Mode::Faces ? 1 : 0;
+        const char* shown = follows ? dmsg::lens_same_as_above.get() : kStitch[cur].label.get();
+        ImGui::SetNextItemWidth(combo_w);
+        if (!ui::BeginComboRaw(id, shown)) {
+            if (follows) ui::help_on_hover_raw(kStitch[cur].label.get());
+            else ui::help_on_hover(dmsg::stitch_output_help);
+            return;
+        }
+        if (!first) {
+            if (ui::Selectable(dmsg::lens_same_as_above, follows) && !follows)
+                commit([&] { in->pano_follows = true; });
+            ui::help_on_hover(dmsg::stitch_same_as_above_help);
+            ImGui::Separator();
+        }
+        for (int i = 0; i < (int)std::size(kStitch); i++) {
+            const bool selected = !follows && i == cur;
+            if (ui::Selectable(kStitch[i].label, selected) && !selected)
+                commit([&] {
+                    in->stitch = kStitch[i].mode;
+                    if (first) p.stitch = kStitch[i].mode;
+                    else in->pano_follows = false;
+                });
+            ui::help_on_hover(kStitch[i].help);
+            if (selected) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    };
     auto combo = [&](const char* id, size_t row, bool first) {
+        if (_sources[row].pano360_fit.fisheye.valid()) return stitch_combo(id, row, first);
         PrepInput* in = &_sources[row];
         const bool follows = !first && in->pano_follows;
         const int cur = choice_of(input_pano(p, *in));
@@ -396,15 +439,35 @@ void GuiApp::draw_pano360_options() {
         ImGui::EndCombo();
     };
 
-    std::vector<size_t> rows;
-    for (size_t i = 0; i < _sources.size(); i++)
-        if (_sources[i].pano360_fit.any() || _sources[i].pano360.valid()) rows.push_back(i);
+    // .360 files and dual fisheyes are two lists, each chaining on its own.
+    std::vector<size_t> unwrap, stitch;
+    for (size_t i = 0; i < _sources.size(); i++) {
+        if (_sources[i].pano360_fit.fisheye.valid()) stitch.push_back(i);
+        else if (_sources[i].pano360_fit.any() || _sources[i].pano360.valid()) unwrap.push_back(i);
+    }
+    draw_pano360_rows(unwrap, dmsg::pano360_output, dmsg::pano360_output_help, combo_w, combo);
+    draw_pano360_rows(stitch, dmsg::stitch_output, dmsg::stitch_output_help, combo_w, combo);
+    std::vector<size_t> rows = unwrap;
+    rows.insert(rows.end(), stitch.begin(), stitch.end());
+    if (rows.empty()) return;
+    if (pano_read_unfit(_sources, p)) ui::TextColoredWrapped(kWarn, dmsg::pano360_no_cube_room);
+    bool equirect = false;
+    for (size_t i : rows) equirect = equirect || input_pano(p, _sources[i]).mode == Pano360Mode::Equirect;
+    if (equirect && effective_engine() != Engine::BuiltIn)
+        ui::TextColoredWrapped(kWarn, dmsg::pano360_colmap_warning);
+}
+
+// One list of rows under `label`: a single combo, or a row per input after the
+// label, each named, the first's being the job's.
+void GuiApp::draw_pano360_rows(const std::vector<size_t>& rows, const i18n::Msg& label,
+                               const i18n::Msg& help, float& combo_w,
+                               const std::function<void(const char*, size_t, bool)>& combo) {
     if (rows.empty()) return;
     if (rows.size() == 1) {
-        combo(ui::detail::label(dmsg::pano360_output), rows[0], true);
+        combo(ui::detail::label(label), rows[0], true);
     } else {
-        ui::Text(dmsg::pano360_output);
-        ui::help_on_hover(dmsg::pano360_output_help);
+        ui::Text(label);
+        ui::help_on_hover(help);
         ImGui::Indent();
         std::vector<std::string> names;
         float col = 0.0f;
@@ -427,12 +490,8 @@ void GuiApp::draw_pano360_options() {
             ImGui::PopID();
         }
         ImGui::Unindent();
+        combo_w = px(kFieldW);
     }
-    if (pano_read_unfit(_sources, p)) ui::TextColoredWrapped(kWarn, dmsg::pano360_no_cube_room);
-    bool equirect = false;
-    for (size_t i : rows) equirect = equirect || input_pano(p, _sources[i]).mode == Pano360Mode::Equirect;
-    if (equirect && effective_engine() != Engine::BuiltIn)
-        ui::TextColoredWrapped(kWarn, dmsg::pano360_colmap_warning);
 }
 
 // The size of those views, which is under Advanced because the default is

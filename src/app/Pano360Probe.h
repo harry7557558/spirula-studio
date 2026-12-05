@@ -4,7 +4,8 @@
 // a picture, asked of the file: its track sizes and GoPro tags, then, for any
 // file that says it is a .360 by its tags or its name, a few early frames of its
 // first track -- some MAX 2 files repeat one lens in the other's half, with
-// nothing in the tags. docs/datasets.md "A MAX 2 that repeats one lens".
+// nothing in the tags. docs/datasets.md "A MAX 2 that repeats one lens". A dual
+// fisheye whose file calibrates its lenses is one to stitch (builds with SfM).
 
 #include "app/Pano360.h"
 

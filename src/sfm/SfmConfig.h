@@ -79,6 +79,9 @@ struct TelemetryInput {
     // The camera track extraction left for these frames (sfm/slam/Trajectory.h);
     // `path` may then be empty: a video with a track and no telemetry.
     std::string track;
+    // Off: the frames are a stitch of the file's lenses, so its lens
+    // calibration is left out (core/LensCalibration.h).
+    bool lens = true;
 };
 
 // The aggregate. Sub-option structs are held unchanged so that library callers

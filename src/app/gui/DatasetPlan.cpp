@@ -742,6 +742,14 @@ StepFields frames_fields(const PrepJob& job) {
         // A 360 file's lens is half its sphere, listed as pano_lenses below.
         if (in.active_lens >= 0 && !in.pano360.valid())
             add(f, "active_lens", scope, lens_dirs(job, in).front());
+        // Photos stitched are other images; the job's mode and size say which.
+        if (!in.is_video && in.pano360.is_fisheye()) {
+            add(f, "pano_layout", scope, "stitch");
+            add(f, "pano_mode", scope, num((int)input_pano(job, in).mode));
+            if (in.pano360.lenses != 3)
+                add(f, "pano_lenses", scope, in.pano360.lenses == 1 ? "front" : "back");
+            pano = true;
+        }
         if (!in.is_video) continue;
         video = true;
         const bool every = every_frame(job, in);
@@ -783,6 +791,7 @@ StepFields frames_fields(const PrepJob& job) {
             add(f, "lut", scope, app::is_builtin_lut(lut) ? lut : norm_path(lut));
         // Listed only for the newer packing, so a cube map's record from before compares equal.
         if (in.pano360.sphere()) add(f, "pano_layout", scope, "pair");
+        if (in.pano360.is_fisheye()) add(f, "pano_layout", scope, "stitch");
         // ... and only for one lens, for the same reason.
         if (in.pano360.valid() && in.pano360.lenses != 3)
             add(f, "pano_lenses", scope, in.pano360.lenses == 1 ? "front" : "back");
@@ -1467,6 +1476,7 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
                 rows[i].pano_mode = rates.rows[i].pano_mode;
                 rows[i].pano_read = rates.rows[i].pano_read;
                 rows[i].pano_follows = rates.rows[i].pano_follows;
+                rows[i].stitch = rates.rows[i].stitch;
             }
         if (same_rows(clicks)) {
             job.mask_clicks = clicks.clicks;

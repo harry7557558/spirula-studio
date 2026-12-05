@@ -1413,6 +1413,21 @@ SS_MSG(err_packed_split_failed,
     RU("Не удалось разрезать {0} на изображения «рыбий глаз»."),
     TR("{0} balıkgözü görüntülerine ayrılamadı."));
 
+SS_MSG(err_packed_stitch_failed,
+    EN("{0} could not be stitched: its own lens calibration does not fit its size."),
+    JA("{0} をスティッチできませんでした。自身のレンズ校正がサイズに合いません。"),
+    ZH_HANS("无法拼接 {0}：它自带的镜头标定与其尺寸不符。"),
+    ZH_HANT("無法拼接 {0}：它自帶的鏡頭校準與其尺寸不符。"),
+    KO("{0} 을(를) 스티칭할 수 없었습니다. 자체 렌즈 보정이 크기에 맞지 않습니다."),
+    DE("{0} konnte nicht zusammengefügt werden: die eigene Objektivkalibrierung passt nicht zur Größe."),
+    FR("{0} n'a pas pu être assemblée : sa calibration d'objectif ne correspond pas à sa taille."),
+    ES("{0} no se pudo unir: su propia calibración de objetivo no encaja con su tamaño."),
+    PT("{0} não pôde ser unida: a sua calibração de lente não corresponde ao tamanho."),
+    IT("Impossibile unire {0}: la sua calibrazione dell'obiettivo non corrisponde alle dimensioni."),
+    NL("{0} kon niet worden samengevoegd: de eigen lenskalibratie past niet bij de grootte."),
+    RU("Не удалось сшить {0}: его калибровка объективов не подходит к размеру."),
+    TR("{0} birleştirilemedi: kendi lens kalibrasyonu boyutuna uymuyor."));
+
 SS_MSG(err_inputs_without_prompt,
     EN("Nothing to mask by for {0}. A clicked object prompts only the input it was drawn on, so either click the object on every input, or add a text prompt."),
     JA("{0} をマスクする手がかりがありません。クリックした対象はそれを描いた入力にしか効かないため、すべての入力で対象をクリックするか、文字のプロンプトを追加してください。"),

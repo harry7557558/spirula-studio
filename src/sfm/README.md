@@ -422,7 +422,10 @@ run's fisheye model, refitted from the lens's five radial terms to four. Any cam
 setting that covers a lens folder, from the command line or the manifest, wins
 instead; the `[run]` lines say which lens got what. `--sensor-gauge none` does not
 turn it off. Field map and measurements:
-`docs/notes/imu-gps-for-sfm.md` §2.3.
+`docs/notes/imu-gps-for-sfm.md` §2.3. A QooCam 3 Ultra `.mp4` states its two
+lenses too, in its `kvar` box's `LENS` string (a theta-polynomial focal,
+centre and k1..k4 per lens, with the rotation between them;
+`docs/datasets.md`), for the top and bottom halves of its stacked frame.
 
 Every line a default run prints is **localized**, in the language `--lang`,
 `SS_LANG` or the OS says, and carries a translated stage tag padded to a common
@@ -727,13 +730,15 @@ and what was measured.
 One capture's IMU or GPS, or one folder's EXIF position or drone
 attitude, is held back in the manifest -- the GUI writes these from each input
 row's switches, and a held-back half is dropped before anything reads it (the
-file's lens calibration is still used):
+file's lens calibration is still used, unless `lens: false` says the frames are
+a stitch of its lenses, which the GUI writes for a stitched dual fisheye):
 
 ```yaml
 captures:
   - prefix: clip1
     telemetry: /captures/clip1.insv
     gps: false          # imu: false likewise
+    lens: false         # a panorama stitched from the lenses
 exif:
   - prefix: drone       # "." for the whole capture
     gps: false

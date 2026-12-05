@@ -3198,6 +3198,21 @@ SS_MSG(pano_pair_value,
     RU("Пара панорам, {0} × {1}"),
     TR("Panorama çifti, {0} × {1}"));
 
+SS_MSG(pano_stitch_value,
+    EN("Two fisheye lenses stitched by the file's calibration, {0} × {1}"),
+    JA("ファイルのキャリブレーションでスティッチした魚眼レンズ 2 つ、{0} × {1}"),
+    ZH_HANS("按文件标定拼接的两个鱼眼镜头，{0} × {1}"),
+    ZH_HANT("按檔案校準拼接的兩個魚眼鏡頭，{0} × {1}"),
+    KO("파일의 보정으로 스티칭한 어안 렌즈 2개, {0} × {1}"),
+    DE("Zwei Fisheye-Objektive, mit der Kalibrierung der Datei zusammengefügt, {0} × {1}"),
+    FR("Deux objectifs fisheye assemblés par la calibration du fichier, {0} × {1}"),
+    ES("Dos objetivos ojo de pez unidos con la calibración del archivo, {0} × {1}"),
+    PT("Duas lentes olho de peixe unidas pela calibração do arquivo, {0} × {1}"),
+    IT("Due obiettivi fisheye uniti dalla calibrazione del file, {0} × {1}"),
+    NL("Twee fisheye-lenzen samengevoegd met de kalibratie van het bestand, {0} × {1}"),
+    RU("Два фишай-объектива, сшитые по калибровке из файла, {0} × {1}"),
+    TR("Dosyanın kalibrasyonuyla birleştirilmiş iki balıkgözü lens, {0} × {1}"));
+
 SS_MSG(pano_front_value,
     EN("Cube map, front lens only, {0} × {1}"),
     JA("キューブマップ、前レンズのみ、{0} × {1}"),

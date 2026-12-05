@@ -53,6 +53,9 @@ struct ManifestCapture {
     // The camera track extraction wrote for these frames; with one, `telemetry`
     // may be empty (a video that carries none).
     std::string track;
+    // False where the frames are not the file's lenses (a stitch of them), so
+    // its lens calibration is not theirs.
+    bool lens = true;
 };
 
 // What the images under `prefix` record about themselves that may be read:

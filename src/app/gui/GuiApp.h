@@ -382,6 +382,9 @@ private:
     bool colmap_available() const;
     Engine effective_engine() const;
     void draw_pano360_options();
+    void draw_pano360_rows(const std::vector<size_t>& rows, const spirula::i18n::Msg& label,
+                           const spirula::i18n::Msg& help, float& combo_w,
+                           const std::function<void(const char*, size_t, bool)>& combo);
     void draw_pano360_size();
     bool dataset_busy() const;
     bool native_work_busy() const;

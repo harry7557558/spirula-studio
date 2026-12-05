@@ -408,6 +408,10 @@ void GuiApp::draw_new_dataset() {
             _segment.close();
         } else {
             _segment.set_workspace(_workspace);
+            _segment.set_known_border(
+                _mask_preview_scan < 0 && _border_enable
+                    ? input_lens_border(_sfm_job.prep.pano, _sources[(size_t)_mask_preview_input])
+                    : std::nullopt);
             // Rows that read "same as above" of what it edits follow the edit.
             const StencilTable t = stencil_table();
             const int edited = panel_owner(t);

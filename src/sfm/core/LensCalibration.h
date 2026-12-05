@@ -9,6 +9,7 @@
 #include "sfm/core/CameraSetup.h"
 #include "sfm/core/Exif.h"
 #include "sfm/core/Image.h"
+#include "sfm/core/LensModel.h"
 #include "sfm/core/Telemetry.h"
 
 #include <algorithm>
@@ -21,44 +22,6 @@
 #include <vector>
 
 namespace sfm {
-
-// Where the maker's own model puts a camera-frame ray, in pixels of the frame
-// the calibration is stated in. False where the model has no image of it.
-inline bool lensProject(const LensCalibration& l, const Vec3& ray, Vec2& px) {
-    const double d = ray.norm();
-    if (!(d > 0)) return false;
-    double x, y;
-    if (l.form == LensForm::OpenCV) {
-        if (!(ray.z > 1e-9 * d)) return false;
-        const double mx = ray.x / ray.z, my = ray.y / ray.z, r2 = mx * mx + my * my;
-        const double num = 1 + r2 * (l.k[0] + r2 * (l.k[1] + r2 * l.k[2]));
-        const double den = 1 + r2 * (l.den[0] + r2 * (l.den[1] + r2 * l.den[2]));
-        if (!(den > 0)) return false;
-        const double R = num / den;
-        x = mx * R + 2 * l.p1 * mx * my + l.p2 * (r2 + 2 * mx * mx);
-        y = my * R + l.p1 * (r2 + 2 * my * my) + 2 * l.p2 * mx * my;
-    } else if (l.form == LensForm::Mei) {
-        const double w = l.xi * d + ray.z;
-        if (!(w > 1e-9 * d)) return false;
-        const double mx = ray.x / w, my = ray.y / w, r2 = mx * mx + my * my;
-        const double* c = l.mei;
-        const double R = 1 + r2 * (c[0] + r2 * (c[1] + r2 * (c[2] + r2 * (c[3] + r2 * c[4]))));
-        const double ta = c[5] + c[7] * r2, tb = c[6] + c[8] * r2;
-        x = mx * R + (r2 + 2 * mx * mx) * ta + 2 * mx * my * tb + r2 * (c[9] + c[11] * r2);
-        y = my * R + (r2 + 2 * my * my) * tb + 2 * mx * my * ta + r2 * (c[10] + c[12] * r2);
-    } else {
-        const double rho = std::hypot(ray.x, ray.y), th = std::atan2(rho, ray.z), t2 = th * th;
-        const double thd =
-            th * (1 + t2 * (l.k[0] + t2 * (l.k[1] + t2 * (l.k[2] + t2 * (l.k[3] + t2 * l.k[4])))));
-        const double s = rho > 1e-12 ? thd / rho : 0.0;
-        const double xp = s * ray.x, yp = s * ray.y, r2 = thd * thd;
-        x = xp + 2 * l.p1 * xp * yp + l.p2 * (r2 + 2 * xp * xp);
-        y = yp + l.p1 * (r2 + 2 * yp * yp) + 2 * l.p2 * xp * yp;
-    }
-    if (l.mirror) x = -x;
-    px = {l.fx * x + l.cx, l.fy * y + l.cy};
-    return true;
-}
 
 struct LensFit {
     std::vector<double> params;   // COLMAP order of the model asked for
@@ -374,6 +337,7 @@ inline std::vector<LensPlan> collectLensPlans(const std::vector<TelemetryInput>&
     namespace fs = std::filesystem;
     std::vector<LensPlan> out;
     for (const TelemetryInput& in : inputs) {
+        if (!in.lens) continue;
         for (const LensCalibration& l : read(in.path)) {
             LensPlan p;
             const std::string cam = "cam" + std::to_string(l.track);

@@ -1027,6 +1027,58 @@ the lens's own calibration near its rim, which the per-shape cameras of
 - **The operator.** Whoever is holding it is in the downward and rearward views
   of every frame of most captures, and wants masking out.
 
+### A dual fisheye, stitched by its own calibration
+
+A dual-fisheye file whose maker calibrated its lenses -- an Insta360 `.insv`
+(X4, X5, X4 Air, Antigravity A1) or its `.lrv`/`.prx` proxy, a DJI `.OSV`
+(Osmo 360, Osmo 360 II, Avata 360) or `.LRF`, an Xtra 360 `.XTV`/`.XRF`, a
+QooCam 3 Ultra `.mp4`, a folder of Insta360 `.insp` photos -- can be
+unwrapped the same two ways: "Stitch into" in Spirula Studio (one row per such
+input, "Fisheye lenses, as recorded" by default), `--360 faces|equirect` on
+the command line for a video (`off`, the lenses as recorded, unless asked).
+
+An `.insp` folder is stitched as it is imported, each photo through the
+calibration of the first photo of its size (each carries its own trailer),
+into a JPEG per view under the photo's name; its EXIF goes along, its focal
+dropped. A redo of the frames clears what the last cut or stitch wrote, since
+no photo of such a folder is ever moved there. A GoPro `.360` needs none of this: it is already a
+cube map, and its GPMF `LENS` is a serial, not a calibration.
+
+`app/Pano360.h` treats it as one more packing (`Fisheye`): the canvas is the
+two tracks side by side, or the one track of a proxy or a QooCam as it is,
+and a direction reads the lens whose axis it is nearer, through that lens's
+own model (`sfm/core/LensModel.h`, the same one the reconstruction refits).
+Within 2 degrees of the seam it reads both and blends. The stitch is at
+infinity: DJI states no baseline (its ladder's rung at infinity is the one
+read), and an Insta360's 32 mm between lenses doubles anything near the seam:
+1.8 degrees apart at a metre, 0.7 at the ceiling of a room. Faces are cut per lens as above, each
+lens's five fed by it alone.
+
+Which way is up is the first lens's picture's up, which every handheld here
+records upright. The two drones fly with their lenses vertical, so their
+calibration readers say up is the sky lens's axis: the A1's second track, the
+Avata 360's master lens. Anything else mounted sideways takes
+`--360-orient`.
+
+The lens switches work as on a `.360`: a lens off leaves its half of a
+panorama black and masked as a fixed area, and its faces out. The manifest
+marks a stitched capture `lens: false`, so its file's lens calibration is not
+applied to the views.
+
+A QooCam keeps its calibration in the `kvar` box's `LENS` string: per lens a
+digit, then 133 bytes in hex -- `KaNDaOC@mERa`, `ff 31 33`, the lens index,
+the u32 frame all lenses share side by side (13888 x 6944, each 6944 square),
+then floats f, cx, cy, theta k1..k4, 16 zero bytes, a rotation and a
+translation. The rotation is camera from world: read so, cables and a building
+edge meet across the seam to a pixel on three clips (firmware 1.0.0 and
+1.0.1); transposed, they slip 1.3 degrees. The translation's unit is not
+stated, so it is left out.
+
+Checked on one frame of every camera above, and end to end on 6 s of the X4
+with its second lens off: 12/12 frames masked and registered at 1.00 px. Twenty
+X5 `.insp` photos: as panoramas 20/20 at 1.06 px; as the first lens's five
+views, 100/100 at 0.44 px.
+
 ## Training after dataset creation
 
 On the GUI's New Dataset screen, enable **Start training after dataset creation**

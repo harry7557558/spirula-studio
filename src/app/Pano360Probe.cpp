@@ -23,7 +23,9 @@ namespace {
 // About 0.5, 1.5 and 3 s in, at half size: what the verdict's thresholds were
 // measured on. Early, since the in-process decoder reads from the start.
 constexpr int64_t kFrames[] = {15, 45, 90};
+#ifdef SS_HAVE_VIDEO
 constexpr float kScale = 0.5f;
+#endif
 
 std::string lower_ext(const std::string& path) {
     std::string e = std::filesystem::path(path).extension().string();
@@ -105,6 +107,12 @@ Pano360Probe pano360_probe(const std::string& path, const std::string& ffmpeg_ex
         VideoFacts facts;
         if (ffmpeg_probe_video(ffmpeg_exe, path, facts, cancel)) tracks = facts.tracks;
     }
+#ifdef SS_TOOL_SFM
+    // A dual fisheye its maker calibrated: stitching is the one packing it has.
+    if (!tracks.empty() && !cancel.load() &&
+        pano360_fisheye(sfm::video_lenses(path), tracks, out.fit.fisheye))
+        return out;
+#endif
     if (tracks.size() != 2 || tracks[0] != tracks[1]) return out;
     Pano360Meta meta;
 #ifdef SS_TOOL_SFM

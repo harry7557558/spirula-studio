@@ -724,17 +724,18 @@ void VideoBrowser::take_frames() {
     _cv.notify_all();
 }
 
-bool draw_lens_switches(int& active_lens, bool locked, bool sphere) {
+bool draw_lens_switches(int& active_lens, bool locked, bool sphere, bool front_back) {
     bool changed = false;
     for (int k = 0; k < 2; k++) {
         if (k) ImGui::SameLine();
         bool on = active_lens < 0 || active_lens == k;
         // The last lens left cannot go too.
         ImGui::BeginDisabled(locked || active_lens == k);
-        // A 360 file's are named for where they look, its folders being views.
+        // A .360's are named for where they look, its folders being views; a
+        // dual fisheye's keep the names its lenses have as recorded.
         const std::string label =
-            (sphere ? std::string(k ? pmsg::lens_back.get() : pmsg::lens_front.get())
-                    : "cam" + std::to_string(k)) + "##lens" + std::to_string(k);
+            (front_back ? std::string(k ? pmsg::lens_back.get() : pmsg::lens_front.get())
+                        : "cam" + std::to_string(k)) + "##lens" + std::to_string(k);
         if (ui::CheckboxRaw(label.c_str(), &on)) {
             active_lens = on ? -1 : 1 - k;
             changed = true;
@@ -782,7 +783,7 @@ VideoBrowser::Result VideoBrowser::draw(float height, double& clip_start, double
         ui::help_on_hover(pmsg::view_recorded_help);
         if (active_lens) {
             ImGui::SameLine(0.0f, px(kSpaceXl));
-            r.lens_changed = draw_lens_switches(*active_lens, locked, true);
+            r.lens_changed = draw_lens_switches(*active_lens, locked, true, !_pano.is_fisheye());
         }
     } else if (f.pictures.size() > 1) {
         // First, so a caption too long for the pane is what the edge cuts off.

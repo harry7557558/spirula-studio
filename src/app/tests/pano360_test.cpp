@@ -1,6 +1,7 @@
 // pano360 -- how a GoPro .360's two tracks are recognised (app/Pano360.h): the
 // shapes and tags of every mode met so far, the frame evidence that tells a
-// MAX 2 that repeats one lens in the other's half, and the lens mask's effect.
+// MAX 2 that repeats one lens in the other's half, and the lens mask's effect;
+// and how a calibrated dual fisheye is stitched.
 
 #include "app/Pano360.h"
 #include "app/SphereLenses.h"
@@ -248,6 +249,102 @@ void lenses() {
 
 }  // namespace
 
+// Two equidistant lenses back to back: f 500 on 2000 px squares, the second
+// turned 180 degrees about y, as every dual fisheye's calibration says.
+std::vector<sfm::LensCalibration> fisheye_lenses() {
+    std::vector<sfm::LensCalibration> out(2);
+    for (int k = 0; k < 2; k++) {
+        sfm::LensCalibration& l = out[(size_t)k];
+        l.form = sfm::LensForm::ThetaPoly;
+        l.fx = l.fy = 500;
+        l.cx = l.cy = 999.5;
+        l.width = l.height = 2000;
+        l.track = k;
+        l.has_pose = true;
+        if (k == 1) {
+            const double R[9] = {-1, 0, 0, 0, 1, 0, 0, 0, -1};
+            std::copy(R, R + 9, l.rig_from_cam);
+        }
+    }
+    return out;
+}
+
+void stitch() {
+    const std::vector<sfm::LensCalibration> lenses = fisheye_lenses();
+    app::Pano360Layout l;
+    expect(app::pano360_fisheye(lenses, {{2000, 2000}, {2000, 2000}}, l) && l.is_fisheye() &&
+               !l.packed && l.canvasW() == 4000 && l.face == 785 && app::pano360_needs_track1(l),
+           "stitch: two tracks, a quarter turn 785 px");
+    app::Pano360Layout side, stacked, bad;
+    expect(app::pano360_fisheye(lenses, {{4000, 2000}}, side) && side.packed &&
+               side.fisheye[1].x == 2000 && !app::pano360_needs_track1(side) &&
+               app::pano360_fisheye(lenses, {{2000, 4000}}, stacked) && stacked.fisheye[1].y == 2000 &&
+               !app::pano360_fisheye(lenses, {{1920, 1920}, {1920, 1920}}, bad),
+           "stitch: one track side by side or stacked; tracks of another size refused");
+
+    // Every direction reads back from where it is read.
+    int worst = 0, n = 0;
+    for (int i = 0; i < 400; i++) {
+        const float a = 0.37f * i, b = 0.11f * i;
+        float d[3] = {std::cos(a) * std::cos(b), std::sin(b), std::sin(a) * std::cos(b)};
+        int row = 0;
+        float tx = 0, ty = 0, back[3];
+        app::pano360_source(l, d[0], d[1], d[2], row, tx, ty);
+        if (tx < 0 || !app::pano360_direction(l, row, tx, ty, back)) {
+            worst = std::max(worst, 1000);
+            continue;
+        }
+        // The chord, in micro-radians: acos of a float dot cannot see one.
+        const float c = std::hypot(std::hypot(d[0] - back[0], d[1] - back[1]), d[2] - back[2]);
+        worst = std::max(worst, (int)std::lround(c * 1e6f));
+        n++;
+    }
+    expect(n == 400 && worst <= 20,
+           "stitch: " + std::to_string(n) + " of 400 directions to a track pixel and back, worst " +
+               std::to_string(worst) + " microradians");
+
+    // Lens 0 all 100, lens 1 all 200: each axis reads its own, the seam both.
+    std::vector<uint8_t> canvas((size_t)l.canvasW() * l.canvasH() * 3);
+    for (int y = 0; y < l.canvasH(); y++)
+        for (int x = 0; x < l.canvasW(); x++)
+            for (int c = 0; c < 3; c++) canvas[((size_t)y * l.canvasW() + x) * 3 + c] = x < 2000 ? 100 : 200;
+    app::Pano360Options o;
+    o.mode = app::Pano360Mode::Equirect;
+    o.size = 720;
+    auto run = [&](const app::Pano360Layout& lay, int x, int y) {
+        app::Pano360Remap m;
+        app::pano360_remap(lay, app::pano360_views(lay, o)[0], m);
+        std::vector<uint8_t> out((size_t)m.width * m.height * 3);
+        app::pano360_apply(m, canvas.data(), lay.canvasW(), lay.canvasH(), 1, out.data());
+        return std::make_pair((int)out[((size_t)y * m.width + x) * 3], m.blend.size());
+    };
+    // Columns 360 and 0 face +z and -z; 180 is half a pixel off the seam.
+    const auto front = run(l, 360, 180), back = run(l, 0, 180), seam = run(l, 180, 180);
+    expect(front.first == 100 && back.first == 200 && std::abs(seam.first - 150) <= 3 &&
+               seam.second > 0,
+           "stitch: front " + std::to_string(front.first) + ", back " + std::to_string(back.first) +
+               ", seam " + std::to_string(seam.first) + " over " + std::to_string(seam.second) + " px");
+    app::Pano360Layout one = l;
+    one.lenses = 1;
+    const auto off = run(one, 0, 180), on = run(one, 360, 180);
+    expect(off.first == 0 && on.first == 100 && off.second == 0,
+           "stitch: a lens off is black and blends nothing");
+
+    // A drone's up is its sky lens's axis: the panorama's top row looks along it.
+    std::vector<sfm::LensCalibration> drone = lenses;
+    for (sfm::LensCalibration& c : drone) c.rig_up[2] = 1;
+    app::Pano360Layout d;
+    app::pano360_fisheye(drone, {{2000, 2000}, {2000, 2000}}, d);
+    const app::Pano360View v = app::pano360_views(d, o)[0];
+    expect(v.rot[1] * 0 - v.rot[7] > 0.999f, "stitch: a stated up is the panorama's top");
+    o.mode = app::Pano360Mode::Faces;
+    o.size = 0;
+    const std::vector<app::Pano360View> faces = app::pano360_views(l, o);
+    expect(faces.size() == 10 && faces[0].rot[8] > 0.999f && faces[5].rot[8] < -0.999f &&
+               faces[5].dir == "cam5",
+           "stitch: five faces per lens, each lens's first on its axis");
+}
+
 int main() {
     // Shape alone, every mode met so far: a MAX, a MAX 2 at 5.6K and at 8K.
     detect(4096, 1344, kGoPro, 1344, 32, "MAX 5.6K");
@@ -269,6 +366,7 @@ int main() {
     choose();
     lenses();
     lens_region();
+    stitch();
 
     std::printf(g_failures ? "\n%d FAILED\n" : "\nall passed\n", g_failures);
     return g_failures ? 1 : 0;

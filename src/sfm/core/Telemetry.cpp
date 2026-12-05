@@ -1976,6 +1976,55 @@ std::vector<LensCalibration> insta360_lenses(const std::string& offset) {
     return out;
 }
 
+// Per lens a digit, then 133 bytes in hex: "KaNDaOC@mERa" ff "13", its index,
+// the lenses' side-by-side frame, f cx cy, theta k1..k4, 16 zero bytes, R, t.
+// Read off QooCam 3 Ultra firmware 1.0.0 and 1.0.1; docs/datasets.md.
+std::vector<LensCalibration> kandao_lenses(const std::string& hex) {
+    constexpr size_t kRec = 133;
+    std::vector<LensCalibration> out;
+    std::vector<Mat3> cam_from_world;
+    auto nibble = [](char c) {
+        return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                                            : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+    };
+    for (size_t at = 1; at + 2 * kRec <= hex.size(); at += 2 * kRec + 1) {
+        uint8_t b[kRec];
+        for (size_t i = 0; i < kRec; i++) {
+            const int hi = nibble(hex[at + 2 * i]), lo = nibble(hex[at + 2 * i + 1]);
+            if (hi < 0 || lo < 0) return {};
+            b[i] = (uint8_t)(hi << 4 | lo);
+        }
+        if (std::memcmp(b, "KaNDaOC@mERa", 12) != 0 || b[15] != out.size()) return {};
+        const int side = (int)le32(b + 20);
+        LensCalibration l;
+        l.lens = "kandao";
+        l.form = LensForm::ThetaPoly;
+        l.fx = l.fy = lef32(b + 24);
+        l.cx = lef32(b + 28) - (double)side * (double)out.size();
+        l.cy = lef32(b + 32);
+        for (int k = 0; k < 4; k++) l.k[k] = lef32(b + 36 + 4 * k);
+        l.width = l.height = side;
+        l.track = (int)out.size();
+        Mat3 R;
+        for (int k = 0; k < 9; k++) R[(size_t)k] = lef32(b + 68 + 4 * k);
+        const double v[] = {l.fx, l.cx, l.cy, l.k[0], l.k[1], l.k[2], l.k[3], R[0], R[4], R[8]};
+        for (double x : v)
+            if (!std::isfinite(x)) return {};
+        if (!(l.fx > 0) || side <= 0 || (int)le32(b + 16) < side * (int)(out.size() + 1)) return {};
+        cam_from_world.push_back(R);
+        out.push_back(l);
+    }
+    if (out.size() < 2) return {};
+    // R is camera from world: so read, distant edges meet across the seam to a
+    // pixel; transposed, 1.3 degrees off. t's unit is unstated: left out, as DJI's.
+    for (size_t i = 0; i < out.size(); i++) {
+        const Mat3 R = mul(cam_from_world[0], transpose(cam_from_world[i]));
+        for (int k = 0; k < 9; k++) out[i].rig_from_cam[k] = R[(size_t)k];
+        out[i].has_pose = true;
+    }
+    return out;
+}
+
 // The body's silhouette (DewarpParams 22, 23): an open contour across the
 // bottom of the frame, prefixed with a repeat of one of its points. Closed on
 // the far side from the axis, as telemetry-parser's occlusion_mask does.
@@ -2124,6 +2173,12 @@ std::vector<LensCalibration> djmd_lenses(const uint8_t* sample, size_t n) {
             for (int k = 0; k < 9; k++) l.rig_from_cam[k] = R[(size_t)k];
             l.has_pose = true;
         }
+        // An Avata 360 flies with the master lens to the sky (docs/datasets.md).
+        if (product == "DJI Avata360" || proto == "dvtm_AVATA360.proto") {
+            const LensCalibration& m = master_first ? out[0] : out[1];
+            for (LensCalibration& l : out)
+                for (int k = 0; k < 3; k++) l.rig_up[k] = m.rig_from_cam[3 * k + 2];
+        }
         return out;
     }
     return {};
@@ -2192,6 +2247,10 @@ std::vector<LensCalibration> insta_track_lenses(const Source& src, const Movie& 
         insta_fit_lens(l, i, n, packed ? (double)tk.width / (double)n : (double)tk.width, tk.height, meta);
     }
     insta_rig_from_first(lenses);
+    // An Antigravity A1 flies with its second track's lens to the sky.
+    if (n == 2 && meta.camera.find("Antigravity A1") != std::string::npos)
+        for (LensCalibration& l : lenses)
+            for (int k = 0; k < 3; k++) l.rig_up[k] = lenses[1].rig_from_cam[3 * k + 2];
     return lenses;
 }
 
@@ -2260,6 +2319,43 @@ void dji_fit_proxy(const Movie& mv, std::vector<LensCalibration>& lenses) {
     }
 }
 
+// A QooCam's lenses packed into its one track, stacked or side by side in
+// LENS_INDEX order (lens k is slot k, cam<k> its folder), each scaled whole.
+std::vector<LensCalibration> kandao_track_lenses(const Source& src, const Movie& mv) {
+    if (mv.kvar_size == 0) return {};
+    // LENS comes before the logs: the box's head holds it.
+    std::vector<uint8_t> head;
+    if (!src.readVec(mv.kvar_off, (size_t)std::min<uint64_t>(mv.kvar_size, 1 << 16), head)) return {};
+    const kandao::Field* f = nullptr;
+    const std::vector<kandao::Field> var = kandao::fields(head.data(), head.size());
+    if (!(f = kandao::find(var, "LENS"))) return {};
+    std::vector<LensCalibration> lenses = kandao_lenses(f->str());
+    const Track* video = nullptr;
+    for (const Track& tk : mv.tracks)
+        if (tk.handler == fourcc("vide") && tk.width > 0 && tk.height > 0) video = video ? video : &tk;
+    const size_t n = lenses.size();
+    if (!video || n < 2) return {};
+    const bool stacked = video->height > video->width;
+    // An export already stitched is 2:1 as well: only the camera's own frames.
+    std::vector<uint8_t> fixb;
+    if (mv.kfix_size > 0 && mv.kfix_size <= (1u << 20)) src.readVec(mv.kfix_off, (size_t)mv.kfix_size, fixb);
+    const std::vector<kandao::Field> fix = kandao::fields(fixb.data(), fixb.size());
+    if (kandao::byte_value(fix, "STITCHED") == 1 || kandao::byte_value(fix, "STEREO") == 1 ||
+        (!stacked && kandao::byte_value(fix, "STITCHED") != 0))
+        return {};
+    const int side = stacked ? video->height / (int)n : video->width / (int)n;
+    if ((stacked ? video->width : video->height) != side) return {};
+    for (LensCalibration& l : lenses) {
+        const double s = (double)side / l.width;
+        l.fx *= s;
+        l.fy *= s;
+        l.cx = (l.cx + 0.5) * s - 0.5;
+        l.cy = (l.cy + 0.5) * s - 0.5;
+        l.width = l.height = side;
+    }
+    return lenses;
+}
+
 std::vector<LensCalibration> lenses_of(const Source& src) {
     Movie mv;
     bool is_mp4 = false;
@@ -2280,7 +2376,7 @@ std::vector<LensCalibration> lenses_of(const Source& src) {
             return lenses;
         }
     }
-    return {};
+    return kandao_track_lenses(src, mv);
 }
 
 }  // namespace

@@ -189,6 +189,9 @@ struct PrepInput {
     app::Pano360Mode pano_mode = app::Pano360Mode::Off;
     app::Pano360Read pano_read = app::Pano360Read::Auto;
     bool pano_follows = true;
+    // A dual fisheye's stitch, Off for its lenses as recorded: settled, the
+    // first such row's being Pano360Options::stitch, the rest following as above.
+    app::Pano360Mode stitch = app::Pano360Mode::Off;
     app::Pano360Fit pano360_fit;   // app::Pano360Probe's
     // Set instead when the file says it IS a 360 packing this build cannot
     // place, for the line that says its tracks are being left as they are.
@@ -226,13 +229,20 @@ struct PrepInput {
 inline app::Pano360Options input_pano(const app::Pano360Options& job,
                                       const PrepInput& in) {
     app::Pano360Options o = job;
-    if (in.pano_mode != app::Pano360Mode::Off) {
+    if (in.pano360_fit.fisheye.valid()) {
+        o.mode = in.stitch;
+        o.read = app::Pano360Read::Auto;
+    } else if (in.pano_mode != app::Pano360Mode::Off) {
         o.mode = in.pano_mode;
         o.read = in.pano_read;
     }
     if (o.mode != job.mode) o.size = 0;
     return o;
 }
+
+// The layout `in` is read with: its read of a 360 file, a dual fisheye's
+// stitch where it is stitched, through the lenses its switches keep.
+app::Pano360Layout input_layout(const app::Pano360Options& job, const PrepInput& in);
 
 // One row of the "Camera / lens per input" list. `rel` is the prefix
 // `--camera-model PREFIX=MODEL` matches on, so the panel's rows and the
@@ -644,13 +654,20 @@ bool is_dual_fisheye_path(const std::string& path);
 // A GoPro MAX .360 by its name. The packing itself is what probe_pano360
 // confirms; this only decides whether it is worth asking.
 bool is_pano360_path(const std::string& path);
+// Whether probe_pano360 is worth asking at all: a .360, or a dual fisheye whose
+// file may calibrate its lenses (tracks, a proxy, a Kandao recording).
+bool may_be_360(const std::string& path);
 // An Insta360 .insp photo or a 360 proxy (.lrv, .prx, .lrf, .xrf): one or two
 // fisheye circles packed into each frame, which PrepInput::packed_lenses counts.
 bool is_packed_lens_path(const std::string& path);
 
-// Two fisheye lenses back to back, as tracks or packed into one frame, both kept.
+// The fisheye circles cut apart out of each frame: none once they are stitched.
+inline int cut_lenses(const PrepInput& in) { return in.pano360.valid() ? 0 : in.packed_lenses; }
+// Two fisheye lenses back to back, as tracks or packed into one frame, both
+// kept as recorded.
 inline bool is_dual_lens(const PrepInput& in) {
-    return in.active_lens < 0 && (is_dual_fisheye_path(in.path) || in.packed_lenses >= 2);
+    return in.active_lens < 0 && !in.pano360.valid() &&
+           (is_dual_fisheye_path(in.path) || in.packed_lenses >= 2);
 }
 // What a file says about its camera: the model and serial, and the factory
 // calibration's focal over the frame width, which a lens mode that crops the
@@ -670,15 +687,18 @@ std::string lens_setup(const PrepInput& in, int width = 0, int height = 0,
 inline int kept_track(const PrepInput& in) {
     return in.packed_lenses >= 2 || in.pano360.valid() ? -1 : in.active_lens;
 }
-// A lens the default camera model does not fit.
+// A lens the default camera model does not fit, kept as recorded.
 inline bool has_fisheye_lens(const PrepInput& in) {
-    return is_dual_fisheye_path(in.path) || is_packed_lens_path(in.path) ||
-           in.packed_lenses > 0;
+    return !in.pano360.valid() &&
+           (is_dual_fisheye_path(in.path) || is_packed_lens_path(in.path) || in.packed_lenses > 0);
 }
 // The lenses of the first .insp under `dir`, or 0 when it holds none.
 int probe_packed_lenses(const std::string& dir);
 // The first .insp under `dir` (or `dir` itself), whose trailer states the lenses; "" for none.
 std::string first_packed_photo(const std::string& dir);
+// The stitch one packed photo's own calibration gives it at its size; invalid
+// for a photo that states none, and in a build without the SfM library.
+app::Pano360Layout packed_photo_stitch(const std::string& photo);
 // A 360 input unwrapped to a panorama with a lens switched off is black over
 // that half: its fixed areas cut it, a lens border known rather than fitted.
 void apply_lens_borders(std::vector<PrepInput>& inputs, const app::Pano360Options& pano);

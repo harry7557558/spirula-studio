@@ -522,6 +522,7 @@ sfm::Manifest SfmRunner::build_manifest(const SfmJob& job, const PrepResult& pre
             if (in.is_video && in.path == pc.path && in.subdir == pc.subdir) {
                 c.imu = in.use_imu;
                 c.gps = in.use_gps;
+                c.lens = !in.pano360.is_fisheye();
             }
         man.captures.push_back(std::move(c));
     }
@@ -662,14 +663,17 @@ namespace {
 bool apply_known_lenses(const PrepJob& prep, const PrepResult* res, const PrepInput& in,
                         sfm::RigDef& d) {
     if (!in.subcameras.empty() || in.active_lens >= 0) return false;
-    if (in.packed_lenses == 2 && d.members.size() == 2) {
+    if (cut_lenses(in) == 2 && d.members.size() == 2) {
         d.kind = "dual-fisheye";
         return sfm::applyRigKind(d).empty();
     }
-    if (!in.is_video || !res) return false;
-    bool lockstep = false;
-    for (const PrepCapture& c : res->captures)
-        if (c.path == in.path && c.subdir == in.subdir) lockstep = c.lockstep;
+    // A stitched photo's views are of one instant by construction.
+    const bool stitched_photo = !in.is_video && in.pano360.valid();
+    if (!stitched_photo && (!in.is_video || !res)) return false;
+    bool lockstep = stitched_photo;
+    for (size_t k = 0; res && k < res->captures.size(); k++)
+        if (res->captures[k].path == in.path && res->captures[k].subdir == in.subdir)
+            lockstep = res->captures[k].lockstep;
     if (!lockstep) return false;
     if (in.pano360.valid()) {
         std::vector<app::Pano360View> views;
@@ -692,7 +696,7 @@ bool apply_known_lenses(const PrepJob& prep, const PrepResult* res, const PrepIn
         }
         return true;
     }
-    if (is_dual_fisheye_path(in.path) && d.members.size() == 2) {
+    if (is_dual_lens(in) && d.members.size() == 2) {
         d.kind = "dual-fisheye";
         return sfm::applyRigKind(d).empty();
     }

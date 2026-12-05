@@ -727,7 +727,7 @@ int images_per_instant(const PrepJob& job, const PrepInput& in, int tracks) {
         if (views > 0) return (int)views;
     }
     if (in.active_lens >= 0) return 1;
-    if (in.packed_lenses > 0) return in.packed_lenses;
+    if (cut_lenses(in) > 0) return cut_lenses(in);
     return std::max(tracks, 1);
 }
 #endif
@@ -763,7 +763,18 @@ bool is_pano360_path(const std::string& path) {
     return lower_ext(path) == ".360";
 }
 
+app::Pano360Layout input_layout(const app::Pano360Options& job, const PrepInput& in) {
+    const app::Pano360Options o = input_pano(job, in);
+    if (in.pano360_fit.fisheye.valid() && o.mode == app::Pano360Mode::Off) return {};
+    return in.pano360_fit.chosen(o.read, app::sphere_lenses_of(in.active_lens));
+}
+
 bool is_packed_lens_path(const std::string& path) { return app::packed_lens_path(path); }
+
+bool may_be_360(const std::string& path) {
+    return is_pano360_path(path) || is_dual_fisheye_path(path) ||
+           (is_packed_lens_path(path) && lower_ext(path) != ".insp") || app::kandao_recording(path);
+}
 
 LensCamera lens_camera(const std::string& path) {
     LensCamera out;
@@ -817,11 +828,17 @@ std::optional<app::MaskShape> input_lens_border(const app::Pano360Options& pano,
 }
 
 void apply_lens_borders(std::vector<PrepInput>& inputs, const app::Pano360Options& pano) {
-    for (PrepInput& in : inputs)
+    for (PrepInput& in : inputs) {
+        // A stitch's lens circles lie past its seam: nothing to find.
+        if (in.pano360.is_fisheye()) {
+            in.stencil.detect_border = false;
+            for (auto& [camera, cs] : in.stencil.cameras) cs.detect_border = false;
+        }
         if (const std::optional<app::MaskShape> border = input_lens_border(pano, in)) {
             in.stencil.mask.border = *border;
             in.stencil.detect_border = false;
         }
+    }
 }
 
 std::string first_packed_photo(const std::string& dir) {
@@ -833,6 +850,18 @@ std::string first_packed_photo(const std::string& dir) {
         if (it->is_regular_file(ec) && lower_ext(it->path().string()) == ".insp") found.push_back(it->path());
     }
     return found.empty() ? std::string() : std::min_element(found.begin(), found.end())->string();
+}
+
+app::Pano360Layout packed_photo_stitch(const std::string& photo) {
+    app::Pano360Layout out;
+#ifdef SS_TOOL_SFM
+    int w = 0, h = 0, ch = 0;
+    if (!photo.empty() && stbi_info(photo.c_str(), &w, &h, &ch))
+        app::pano360_fisheye(sfm::video_lenses(photo), {{w, h}}, out);
+#else
+    (void)photo;
+#endif
+    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -917,9 +946,9 @@ std::vector<std::string> lens_dirs(const app::Pano360Options& pano, const PrepIn
     // clicked prompt -- still finds it.
     if (in.active_lens >= 0 && !in.pano360.valid())
         return {"cam" + std::to_string(in.active_lens)};
-    for (int k = 0; in.packed_lenses >= 2 && k < in.packed_lenses; k++)
+    for (int k = 0; cut_lenses(in) >= 2 && k < cut_lenses(in); k++)
         out.push_back("cam" + std::to_string(k));
-    if (!out.empty() || !in.is_video) return out;
+    if (!out.empty() || (!in.is_video && !in.pano360.valid())) return out;
     if (in.pano360.valid()) {
         for (const app::Pano360View& v : app::pano360_views(in.pano360, input_pano(pano, in)))
             if (!v.dir.empty()) out.push_back(v.dir);
@@ -1605,7 +1634,7 @@ int64_t DatasetPrep::estimate_frames(const PrepJob& job, const PrepInput& in,
     const int per_frame = in.pano360.valid()
                               ? (int)app::pano360_views(in.pano360, input_pano(job, in)).size()
                           : in.active_lens >= 0 ? 1
-                                                : std::max(in.packed_lenses, 0);
+                                                : std::max(cut_lenses(in), 0);
 #ifdef SS_BUILD_SAM
     FrameSourceInfo source;
     std::string error;
@@ -2260,7 +2289,7 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
 
 static bool lockstep_extraction(const PrepJob& job, const PrepInput& in, bool streaming) {
     if (in.pano360.valid()) return input_pano(job, in).mode != app::Pano360Mode::Off;
-    if (in.packed_lenses >= 2) return true;
+    if (cut_lenses(in) >= 2) return true;
     return streaming && job.sync_tracks;
 }
 
@@ -2357,7 +2386,7 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
     }
     fx.slam_fallback = fx.skip;
     if (fx.slam) fx.slam_drawn = in.stencil;
-    fx.track_lenses = in.packed_lenses;
+    fx.track_lenses = cut_lenses(in);
     fx.track_file = track_file(job.workspace, in.subdir);
     fx.adaptive = job.adaptive_fps && !every && !fx.slam;
     fx.adaptive_range = job.adaptive_range;
@@ -2512,7 +2541,7 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
     std::unique_ptr<WritePace> pace;
     const int64_t clip = clip_length(in, source.fps > 1.0 ? source.fps : 30.0, source.frames);
     const int passes = fx.views.empty() && !fx.sync_tracks && kept_track(in) < 0 &&
-                               in.packed_lenses < 2 ? std::max(1, source.tracks) : 1;
+                               cut_lenses(in) < 2 ? std::max(1, source.tracks) : 1;
     sinks.progress = [&](int64_t written, int64_t decoded) {
         int64_t at = -1;
         if (plan_images > 0 && clip > 0) {
@@ -3193,10 +3222,73 @@ struct PhotoMove {
     fs::path from, to, fallback, mask_to;
     bool convert = false;
     int orientation = 1;   // EXIF, baked into the pixels by the re-encode
-    // A packed .insp: one JPEG per lens, `to` being the last of them.
+    // A packed .insp: one JPEG per lens, `to` being the last of them -- or,
+    // `stitch`, one per view of the stitch.
     std::vector<fs::path> split;
+    bool stitch = false;
     bool heif = false;     // converted to `to` whatever the import mode
 };
+
+// A packed photo folder stitched: per frame size, the views and their maps
+// out of the first photo of that size's own calibration, built once and shared.
+class PhotoStitch {
+public:
+    struct Plan {
+        app::Pano360Layout layout;
+        std::vector<app::Pano360View> views;
+        std::vector<app::Pano360Remap> maps;
+    };
+    PhotoStitch(const app::Pano360Options& pano, int lenses) : _pano(pano), _lenses(lenses) {}
+    // Null where the photo calibrates no stitch at its size.
+    std::shared_ptr<const Plan> plan_for(const fs::path& photo, int w, int h) {
+        std::lock_guard<std::mutex> lk(_mu);
+        auto it = _plans.find({w, h});
+        if (it != _plans.end()) return it->second;
+        auto plan = std::make_shared<Plan>();
+        plan->layout = packed_photo_stitch(photo.string());
+        if (plan->layout.valid() && plan->layout.track_w == w && plan->layout.track_h == h) {
+            plan->layout.lenses = _lenses;
+            plan->views = app::pano360_views(plan->layout, _pano);
+            plan->maps.resize(plan->views.size());
+            for (size_t k = 0; k < plan->views.size(); k++)
+                app::pano360_remap(plan->layout, plan->views[k], plan->maps[k]);
+        }
+        if (plan->views.empty()) plan.reset();
+        _plans[{w, h}] = plan;
+        return plan;
+    }
+
+private:
+    app::Pano360Options _pano;
+    int _lenses;
+    std::mutex _mu;
+    std::map<std::pair<int, int>, std::shared_ptr<const Plan>> _plans;
+};
+
+// A packed photo as `stitch` cuts its views, one JPEG each to `to` in view
+// order; the photo's EXIF goes along, but its focal, the whole frame's.
+bool stitch_packed_image(const fs::path& from, const std::vector<fs::path>& to, PhotoStitch& stitch) {
+    int w = 0, h = 0, ch = 0;
+    stbi_uc* px = stbi_load(from.string().c_str(), &w, &h, &ch, 3);
+    if (!px) return false;
+    const std::shared_ptr<const PhotoStitch::Plan> plan = stitch.plan_for(from, w, h);
+    bool ok = plan && plan->views.size() == to.size();
+    const std::vector<uint8_t> exif = ok ? sfm::readExifSegment(from.string()) : std::vector<uint8_t>{};
+    std::error_code ec;
+    std::vector<uint8_t> view;
+    for (size_t k = 0; ok && k < to.size(); k++) {
+        const app::Pano360Remap& m = plan->maps[k];
+        view.resize((size_t)m.width * m.height * 3);
+        // A packed layout's canvas is the photo itself.
+        app::pano360_apply(m, px, w, h, 1, view.data());
+        fs::create_directories(to[k].parent_path(), ec);
+        ok = write_jpeg_with_exif(to[k], m.width, m.height, 3, view.data(), exif, /*drop_focal=*/true);
+    }
+    stbi_image_free(px);
+    if (!ok)
+        for (const fs::path& f : to) fs::remove(f, ec);
+    return ok;
+}
 
 // A re-encoded photo takes the .jpg its bytes now are; the parsers match a
 // mask by stem (find_aux_file), so that is free. A name already spoken for --
@@ -3204,7 +3296,8 @@ struct PhotoMove {
 std::vector<PhotoMove> plan_photo_moves(const std::vector<fs::path>& files,
                                         const fs::path& from, const fs::path& to,
                                         const fs::path& mask_root, bool convert,
-                                        int kept_lens, std::vector<std::string>& notes) {
+                                        int kept_lens, std::vector<std::string>& notes,
+                                        const std::vector<std::string>* stitch_dirs = nullptr) {
     std::vector<PhotoMove> plan;
     plan.reserve(files.size());
     std::set<fs::path> taken, mask_taken;
@@ -3216,6 +3309,24 @@ std::vector<PhotoMove> plan_photo_moves(const std::vector<fs::path>& files,
         m.from = f;
         const fs::path rel = under_root(f, from);
         m.to = m.fallback = to / rel;
+        if (stitch_dirs && is_packed_lens_path(f.string())) {
+            // Stitched: a JPEG per view, each in its view's folder.
+            std::string stem = rel.stem().string();
+            for (size_t k = 0; k < stitch_dirs->size(); k++) {
+                const fs::path dir = (*stitch_dirs)[k].empty() ? to : to / (*stitch_dirs)[k];
+                fs::path cand = dir / rel.parent_path() / (stem + ".jpg");
+                if (k == 0 && taken.count(cand)) {
+                    stem += "_insp";
+                    cand = dir / rel.parent_path() / (stem + ".jpg");
+                }
+                taken.insert(cand);
+                m.split.push_back(cand);
+                m.to = cand;
+            }
+            m.stitch = true;
+            plan.push_back(std::move(m));
+            continue;
+        }
         if (is_packed_lens_path(f.string())) {
             // Always cut and re-encoded, whatever the import mode: nothing
             // downstream reads an .insp by that name.
@@ -3610,6 +3721,12 @@ bool DatasetPrep::gather_photos(const PrepJob& job, const PrepInput& in,
             error = fmt(*t.empty, {t.from.string()});
             return false;
         }
+        // Packed photos are always rewritten, never moved, so a redo may clear
+        // what the last cut or stitch left: its folders differ by the settings.
+        if (t.photos && job.redo_frames &&
+            std::all_of(files.begin(), files.end(),
+                        [](const fs::path& f) { return is_packed_lens_path(f.string()); }))
+            clear_generated(t.to, job.workspace);
         // Masks are never re-encoded: they are binary, and JPEG's ringing
         // around every edge is exactly what a mask cannot survive.
         const bool convert =
@@ -3621,8 +3738,17 @@ bool DatasetPrep::gather_photos(const PrepJob& job, const PrepInput& in,
         const fs::path derived_masks =
             convert && !with_masks ? fs::path(masks) : fs::path();
         std::vector<std::string> shape_notes;
-        const std::vector<PhotoMove> plan = plan_photo_moves(
-            files, t.from, t.to, derived_masks, convert, in.active_lens, shape_notes);
+        // A stitched folder's photos become its views; its masks stay as named.
+        std::vector<std::string> view_dirs;
+        std::unique_ptr<PhotoStitch> stitch;
+        if (t.photos && in.pano360.is_fisheye()) {
+            const app::Pano360Options o = input_pano(job, in);
+            for (const app::Pano360View& v : app::pano360_views(in.pano360, o)) view_dirs.push_back(v.dir);
+            stitch = std::make_unique<PhotoStitch>(o, in.pano360.lenses);
+        }
+        const std::vector<PhotoMove> plan =
+            plan_photo_moves(files, t.from, t.to, derived_masks, convert, in.active_lens, shape_notes,
+                             stitch ? &view_dirs : nullptr);
         for (const std::string& n : shape_notes) log(n, /*detail=*/false);
         bool any_split = false, any_heif = false;
         for (const PhotoMove& m : plan) {
@@ -3652,6 +3778,16 @@ bool DatasetPrep::gather_photos(const PrepJob& job, const PrepInput& in,
                     failure = fmt(lmsg::err_copy_failed,
                                   {m.from.string(), t.to.string(),
                                    dir_ec.message()});
+                return false;
+            }
+            if (m.stitch) {
+                if (stitch && stitch_packed_image(m.from, m.split, *stitch)) {
+                    tally.converted++;
+                    return true;
+                }
+                std::lock_guard<std::mutex> lk(notes_mu);
+                if (failure.empty())
+                    failure = fmt(lmsg::err_packed_stitch_failed, {m.from.string()});
                 return false;
             }
             if (!m.split.empty()) {
@@ -3827,7 +3963,7 @@ bool DatasetPrep::gather_photos(const PrepJob& job, const PrepInput& in,
 bool DatasetPrep::split_packed_frames(const PrepInput& in,
                                       const std::string& images,
                                       PrepResult& out, std::string& error) {
-    if (in.packed_lenses < 2) return true;
+    if (cut_lenses(in) < 2) return true;
     if (in.active_lens < 0) out.per_folder_cameras = true;
     // A review moves whole frames between images/ and images_skipped/, so
     // the lenses are cut apart only once it is over (run() calls again).

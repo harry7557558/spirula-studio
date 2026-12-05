@@ -6,6 +6,7 @@
 
 #include "core/HardwareThreads.h"
 #include "core/KandaoBox.h"
+#include "sfm/core/LensModel.h"
 
 #include <algorithm>
 #include <cctype>
@@ -56,6 +57,16 @@ Mat3 rotZ(double a) {
 }
 
 double rad(double deg) { return deg * kPi / 180.0; }
+
+Mat3 transpose(const Mat3& a) {
+    return {{a.m[0], a.m[3], a.m[6], a.m[1], a.m[4], a.m[7], a.m[2], a.m[5], a.m[8]}};
+}
+
+Mat3 level_of(const Pano360Layout& l) {
+    Mat3 m;
+    std::memcpy(m.m, l.level, sizeof m.m);
+    return m;
+}
 
 // Positive pitch tilts the view up, as everyone else spells it.
 Mat3 orientation(const Pano360Options& o) {
@@ -147,6 +158,152 @@ bool eac_layout(int width, int height, Pano360Layout& out) {
 
 }  // namespace
 
+bool Pano360Layout::operator==(const Pano360Layout& o) const {
+    if (packing != o.packing || track_w != o.track_w || track_h != o.track_h || face != o.face ||
+        strip != o.strip || margin != o.margin || lenses != o.lenses || packed != o.packed ||
+        fisheye.size() != o.fisheye.size() || std::memcmp(level, o.level, sizeof level) != 0)
+        return false;
+    for (size_t k = 0; k < fisheye.size(); k++) {
+        const sfm::LensCalibration &a = fisheye[k].cal, &b = o.fisheye[k].cal;
+        if (fisheye[k].x != o.fisheye[k].x || fisheye[k].y != o.fisheye[k].y || a.form != b.form ||
+            a.fx != b.fx || a.fy != b.fy || a.cx != b.cx || a.cy != b.cy || a.xi != b.xi ||
+            a.width != b.width || a.height != b.height || a.mirror != b.mirror ||
+            !std::equal(a.k, a.k + 5, b.k) || !std::equal(a.mei, a.mei + 13, b.mei) ||
+            a.p1 != b.p1 || a.p2 != b.p2 || !std::equal(a.rig_from_cam, a.rig_from_cam + 9, b.rig_from_cam))
+            return false;
+    }
+    return true;
+}
+
+namespace {
+
+// Lens k's view of rig direction d, in canvas pixels; false where its picture
+// does not show it.
+bool fisheye_tap(const Pano360Layout& l, int k, const double d[3], float& sx, float& sy) {
+    const Pano360Lens& lens = l.fisheye[(size_t)k];
+    const double* R = lens.cal.rig_from_cam;
+    const sfm::Vec3 c{R[0] * d[0] + R[3] * d[1] + R[6] * d[2], R[1] * d[0] + R[4] * d[1] + R[7] * d[2],
+                      R[2] * d[0] + R[5] * d[1] + R[8] * d[2]};
+    sfm::Vec2 p;
+    if (!sfm::lensProject(lens.cal, c, p) || !(p.x >= 0 && p.y >= 0 && p.x <= lens.cal.width - 1.0 &&
+                                               p.y <= lens.cal.height - 1.0))
+        return false;
+    sx = (float)(p.x + lens.x);
+    sy = (float)(p.y + lens.y);
+    return true;
+}
+
+// Each lens is read to the seam halfway between their axes, and both across
+// this band of it (degrees either side): every lens here sees 93 degrees or
+// more off its axis, so neither runs out inside it.
+constexpr double kSeamBand = 2.0;
+
+// Rig direction d as the stitch reads it: one tap, or two across the seam band
+// with `w` the second's weight. 0 where nothing is read: a lens switched off.
+int fisheye_taps(const Pano360Layout& l, const double d[3], float t[4], float& w) {
+    w = 0.0f;
+    int first = 0, second = -1;
+    if (l.lens_count() == 2) {
+        const double* R = l.fisheye[1].cal.rig_from_cam;
+        // Axis 0 is the rig's z; the seam is where d is as far from either.
+        const double s = d[2] - (R[2] * d[0] + R[5] * d[1] + R[8] * d[2]);
+        first = s >= 0 ? 0 : 1;
+        const double band = 2 * std::sin(rad(kSeamBand)), a = std::min(1.0, std::fabs(s) / band);
+        if (a < 1.0) {
+            second = 1 - first;
+            w = (float)(0.5 - 0.5 * a * a * (3 - 2 * a));
+        }
+    } else {
+        if (!sphere_lens_kept(l.lenses, (float)d[2])) return 0;
+        first = sphere_lens_of((float)d[2]);
+    }
+    if (!fisheye_tap(l, first, d, t[0], t[1])) {
+        if (second < 0 || !fisheye_tap(l, second, d, t[0], t[1])) return 0;
+        w = 0.0f;
+        return 1;
+    }
+    if (second < 0 || !fisheye_tap(l, second, d, t[2], t[3])) {
+        w = 0.0f;
+        return 1;
+    }
+    return 2;
+}
+
+// The rig turned upright: down where the body says up is not (its first
+// lens's picture's down where nothing says), forward the first lens's axis
+// made level, or its picture's up where that axis is near vertical.
+void fisheye_level(const sfm::LensCalibration& c, float out[9]) {
+    double up[3] = {c.rig_up[0], c.rig_up[1], c.rig_up[2]};
+    double n = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+    if (!(n > 0.5)) up[0] = 0, up[1] = -1, up[2] = 0, n = 1;
+    const double ey[3] = {-up[0] / n, -up[1] / n, -up[2] / n};
+    auto level = [&](const double v[3], double o[3]) {
+        const double dot = v[0] * ey[0] + v[1] * ey[1] + v[2] * ey[2];
+        for (int i = 0; i < 3; i++) o[i] = v[i] - dot * ey[i];
+        const double m = std::sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]);
+        for (int i = 0; i < 3; i++) o[i] /= m > 0 ? m : 1;
+        return m;
+    };
+    const double axis[3] = {0, 0, 1}, pic_up[3] = {0, -1, 0};
+    double ez[3];
+    if (level(axis, ez) < 0.3) level(pic_up, ez);
+    const double ex[3] = {ey[1] * ez[2] - ey[2] * ez[1], ey[2] * ez[0] - ey[0] * ez[2],
+                          ey[0] * ez[1] - ey[1] * ez[0]};
+    for (int r = 0; r < 3; r++) {
+        out[3 * r + 0] = (float)ex[r];
+        out[3 * r + 1] = (float)ey[r];
+        out[3 * r + 2] = (float)ez[r];
+    }
+}
+
+}  // namespace
+
+bool pano360_fisheye(const std::vector<sfm::LensCalibration>& lenses,
+                     const std::vector<std::pair<int, int>>& tracks, Pano360Layout& out) {
+    out = Pano360Layout{};
+    if (lenses.size() != 2 || tracks.empty()) return false;
+    for (size_t k = 0; k < 2; k++) {
+        const sfm::LensCalibration& c = lenses[k];
+        if (c.form == sfm::LensForm::OpenCV || c.track != (int)k || !(c.fx > 0) || c.width <= 0 ||
+            c.height <= 0)
+            return false;
+    }
+    const int w = lenses[0].width, h = lenses[0].height;
+    if (lenses[1].width != w || lenses[1].height != h) return false;
+    Pano360Layout l;
+    l.packing = Pano360Packing::Fisheye;
+    l.track_w = tracks[0].first;
+    l.track_h = tracks[0].second;
+    bool stacked = false;
+    if (tracks.size() == 2 && tracks[0] == tracks[1] && l.track_w == w && l.track_h == h) {
+        l.packed = false;
+    } else if (tracks.size() == 1 && l.track_w == 2 * w && l.track_h == h) {
+        l.packed = true;
+    } else if (tracks.size() == 1 && l.track_w == w && l.track_h == 2 * h) {
+        l.packed = stacked = true;
+    } else {
+        return false;
+    }
+    double f = 0;
+    for (int k = 0; k < 2; k++) {
+        Pano360Lens lens;
+        lens.cal = lenses[(size_t)k];
+        lens.cal.occlusion.clear();
+        lens.x = stacked ? 0 : k * w;
+        lens.y = stacked ? k * h : 0;
+        // Pixels a radian at the centre, which every default size scales from.
+        sfm::Vec2 p;
+        const double a = 1e-3;
+        if (!sfm::lensProject(lens.cal, {std::sin(a), 0, std::cos(a)}, p)) return false;
+        f += 0.5 * std::hypot(p.x - lens.cal.cx, p.y - lens.cal.cy) / a;
+        l.fisheye.push_back(std::move(lens));
+    }
+    l.face = (int)std::lround(f * kPi / 2);
+    fisheye_level(lenses[0], l.level);
+    out = std::move(l);
+    return out.valid();
+}
+
 bool pano360_detect(int tracks, int width, int height, const Pano360Meta& meta,
                     Pano360Layout& out) {
     out = Pano360Layout{};
@@ -214,7 +371,7 @@ struct Corr {
 bool pano360_evidence(const Pano360Layout& l, const uint8_t* grey, int width, int height,
                       Pano360Evidence& out) {
     out = Pano360Evidence{};
-    if (!l.valid() || l.sphere() || width <= 0 || height <= 0) return false;
+    if (!l.valid() || l.sphere() || l.is_fisheye() || width <= 0 || height <= 0) return false;
     const double k = (double)width / l.track_w;
     const int half = (int)std::lround(l.strip * 0.5 * k);
     // The second lens's outer half face, and how far over the first lens holds
@@ -287,6 +444,11 @@ Pano360Verdict pano360_verdict(const std::vector<Pano360Evidence>& frames) {
 }
 
 Pano360Layout Pano360Fit::chosen(Pano360Read read, int lenses) const {
+    if (fisheye.valid()) {
+        Pano360Layout out = fisheye;
+        if (lenses > 0) out.lenses = lenses;
+        return out;
+    }
     const Pano360Layout& want = read == Pano360Read::Sphere ? sphere : read == Pano360Read::Eac ? eac : found;
     Pano360Layout out = want.valid() ? want : found;
     if (lenses > 0 && out.valid()) out.lenses = lenses;
@@ -320,6 +482,29 @@ bool pano360_direction(const Pano360Layout& l, int row, float x, float y,
                        float dir[3]) {
     if (!l.valid() || row < 0 || row > 1 || y < 0 || y >= (float)l.track_h)
         return false;
+    if (l.is_fisheye()) {
+        if (l.packed && row != 0) return false;
+        const float cx = x + (l.packed ? 0.0f : (float)(row * l.track_w));
+        for (size_t k = 0; k < l.fisheye.size(); k++) {
+            const Pano360Lens& lens = l.fisheye[k];
+            const float lx = cx - (float)lens.x, ly = y - (float)lens.y;
+            if (lx < 0 || ly < 0 || lx >= (float)lens.cal.width || ly >= (float)lens.cal.height)
+                continue;
+            sfm::Vec3 c;
+            if (!sfm::lensUnproject(lens.cal, {lx, ly}, c)) return false;
+            const double* R = lens.cal.rig_from_cam;
+            const double d[3] = {R[0] * c.x + R[1] * c.y + R[2] * c.z, R[3] * c.x + R[4] * c.y + R[5] * c.z,
+                                 R[6] * c.x + R[7] * c.y + R[8] * c.z};
+            // Only where the stitch reads this lens for it, across the seam too.
+            float t[4], w;
+            const int n = fisheye_taps(l, d, t, w);
+            auto here = [&](int k) { return std::fabs(t[2 * k] - cx) <= 1.0f && std::fabs(t[2 * k + 1] - y) <= 1.0f; };
+            if (n == 0 || !(here(0) || (n == 2 && here(1)))) return false;
+            for (int i = 0; i < 3; i++) dir[i] = (float)d[i];
+            return true;
+        }
+        return false;
+    }
     if (l.sphere()) {
         // Only the first track: the second holds the same sphere on its side,
         // and nothing here knows which way round.
@@ -358,14 +543,17 @@ std::vector<Pano360View> pano360_views(const Pano360Layout& l,
                                        const Pano360Options& o) {
     std::vector<Pano360View> views;
     if (!l.valid() || o.mode == Pano360Mode::Off) return views;
-    const Mat3 base = orientation(o);
+    // The options turn the sphere about its upright axes.
+    const Mat3 level = level_of(l);
+    const Mat3 base = mul(mul(level, orientation(o)), transpose(level));
 
     if (o.mode == Pano360Mode::Equirect) {
         Pano360View v;
         v.width = o.size > 0 ? o.size : pano360_default_size(l, o);
         v.height = v.width / 2;
         v.fov = 0.0f;
-        std::memcpy(v.rot, base.m, sizeof v.rot);
+        const Mat3 r = mul(base, level);
+        std::memcpy(v.rot, r.m, sizeof v.rot);
         views.push_back(std::move(v));
         return views;
     }
@@ -415,6 +603,14 @@ std::vector<Pano360View> pano360_views(const Pano360Layout& l,
     // half face exactly, and widening is free -- that axis parallels the seam.
     const int wide = 2 * (int)std::ceil(side / std::cos(av) / 2.0);
 
+    // The lenses' axes with the level's down, as near as at right angles to
+    // them: a fisheye rig's first lens may lie on its side.
+    Mat3 frame{{1, 0, 0, 0, 1, 0, 0, 0, 1}};
+    if (l.is_fisheye()) {
+        float ey[3] = {level(0, 1), level(1, 1), 0.0f};
+        const float n = std::sqrt(ey[0] * ey[0] + ey[1] * ey[1]);
+        if (n > 0.3f) frame = {{ey[1] / n, ey[0] / n, 0, -ey[0] / n, ey[1] / n, 0, 0, 0, 1}};
+    }
     // A view keeps its folder with a lens off, as a dual fisheye's lens does:
     // what is keyed by it -- a drawn area, a click -- still finds it.
     int index = 0;
@@ -424,7 +620,7 @@ std::vector<Pano360View> pano360_views(const Pano360Layout& l,
         v.width = w;
         v.height = h;
         v.fov = (float)(2.0 * std::atan(w * 0.5 / focal) * 180.0 / kPi);
-        const Mat3 f = mul(base, r);
+        const Mat3 f = mul(mul(base, frame), r);
         std::memcpy(v.rot, f.m, sizeof v.rot);
         views.push_back(std::move(v));
     };
@@ -453,6 +649,18 @@ namespace {
 // Where a direction in the camera frame reads from the canvas; -1 where it
 // belongs to a lens the layout does not read.
 void canvas_at(const Pano360Layout& l, float x, float y, float z, float& sx, float& sy) {
+    if (l.is_fisheye()) {
+        const double n = std::sqrt((double)x * x + (double)y * y + (double)z * z);
+        const double d[3] = {x / n, y / n, z / n};
+        float t[4], w;
+        if (!(n > 0) || fisheye_taps(l, d, t, w) == 0) {
+            sx = sy = -1.0f;
+            return;
+        }
+        sx = t[0];
+        sy = t[1];
+        return;
+    }
     if (!sphere_lens_kept(l.lenses, z)) {
         sx = sy = -1.0f;
         return;
@@ -500,6 +708,12 @@ void pano360_source(const Pano360Layout& l, float x, float y, float z, int& row,
         ty = sy;
         return;
     }
+    if (l.is_fisheye()) {
+        row = !l.packed && sx >= (float)l.track_w ? 1 : 0;
+        tx = sx - (float)(row * l.track_w);
+        ty = sy;
+        return;
+    }
     row = sy >= (float)l.face ? 1 : 0;
     ty = sy - (float)(row * l.face);
     tx = sx;
@@ -513,6 +727,7 @@ void pano360_remap(const Pano360Layout& l, const Pano360View& v,
     out.height = v.height;
     out.x.resize((size_t)v.width * v.height);
     out.y.resize((size_t)v.width * v.height);
+    out.blend.clear();
     const Mat3 r{{v.rot[0], v.rot[1], v.rot[2], v.rot[3], v.rot[4], v.rot[5],
                   v.rot[6], v.rot[7], v.rot[8]}};
     const double focal = v.fov > 0.0f
@@ -537,9 +752,19 @@ void pano360_remap(const Pano360Layout& l, const Pano360View& v,
             const float y = r(1, 0) * dx + r(1, 1) * dy + r(1, 2) * dz;
             const float z = r(2, 0) * dx + r(2, 1) * dy + r(2, 2) * dz;
 
+            const size_t k = (size_t)j * v.width + i;
+            if (l.is_fisheye()) {
+                const double n = std::sqrt((double)x * x + (double)y * y + (double)z * z);
+                const double d[3] = {x / n, y / n, z / n};
+                float t[4], w;
+                const int taps = n > 0 ? fisheye_taps(l, d, t, w) : 0;
+                out.x[k] = taps ? t[0] : -1.0f;
+                out.y[k] = taps ? t[1] : -1.0f;
+                if (taps == 2) out.blend.push_back({(uint32_t)k, t[2], t[3], w});
+                continue;
+            }
             float sx, sy;
             canvas_at(l, x, y, z, sx, sy);
-            const size_t k = (size_t)j * v.width + i;
             out.x[k] = sx;
             out.y[k] = sy;
         }
@@ -552,31 +777,46 @@ void pano360_apply(const Pano360Remap& m, const uint8_t* canvas, int canvas_w,
         threads = std::max(1, (int)spirula::hardware_threads());
     threads = std::min(threads, std::max(1, m.height));
 
+    auto tap = [&](float fx, float fy, float rgb[3]) {
+        const int x0 = std::min((int)fx, canvas_w - 1);
+        const int y0i = std::min((int)fy, canvas_h - 1);
+        const int x1 = std::min(x0 + 1, canvas_w - 1);
+        const int y1i = std::min(y0i + 1, canvas_h - 1);
+        const float ax = fx - x0, ay = fy - y0i;
+        const uint8_t* p00 = canvas + ((size_t)y0i * canvas_w + x0) * 3;
+        const uint8_t* p01 = canvas + ((size_t)y0i * canvas_w + x1) * 3;
+        const uint8_t* p10 = canvas + ((size_t)y1i * canvas_w + x0) * 3;
+        const uint8_t* p11 = canvas + ((size_t)y1i * canvas_w + x1) * 3;
+        for (int c = 0; c < 3; c++) {
+            const float top = p00[c] + (p01[c] - p00[c]) * ax;
+            const float bot = p10[c] + (p11[c] - p10[c]) * ax;
+            rgb[c] = top + (bot - top) * ay;
+        }
+    };
     auto rows = [&](int y0, int y1) {
         for (int j = y0; j < y1; j++) {
             for (int i = 0; i < m.width; i++) {
                 const size_t k = (size_t)j * m.width + i;
-                const float fx = m.x[k], fy = m.y[k];
                 uint8_t* d = out + k * 3;
-                if (fx < 0.0f) {
+                if (m.x[k] < 0.0f) {
                     d[0] = d[1] = d[2] = 0;
                     continue;
                 }
-                const int x0 = std::min((int)fx, canvas_w - 1);
-                const int y0i = std::min((int)fy, canvas_h - 1);
-                const int x1 = std::min(x0 + 1, canvas_w - 1);
-                const int y1i = std::min(y0i + 1, canvas_h - 1);
-                const float ax = fx - x0, ay = fy - y0i;
-                const uint8_t* p00 = canvas + ((size_t)y0i * canvas_w + x0) * 3;
-                const uint8_t* p01 = canvas + ((size_t)y0i * canvas_w + x1) * 3;
-                const uint8_t* p10 = canvas + ((size_t)y1i * canvas_w + x0) * 3;
-                const uint8_t* p11 = canvas + ((size_t)y1i * canvas_w + x1) * 3;
-                for (int c = 0; c < 3; c++) {
-                    const float top = p00[c] + (p01[c] - p00[c]) * ax;
-                    const float bot = p10[c] + (p11[c] - p10[c]) * ax;
-                    d[c] = (uint8_t)(top + (bot - top) * ay + 0.5f);
-                }
+                float rgb[3];
+                tap(m.x[k], m.y[k], rgb);
+                for (int c = 0; c < 3; c++) d[c] = (uint8_t)(rgb[c] + 0.5f);
             }
+        }
+        // The seam band: each of these pixels is also read from the other lens.
+        const uint32_t lo = (uint32_t)((size_t)y0 * m.width), hi = (uint32_t)((size_t)y1 * m.width);
+        auto it = std::lower_bound(m.blend.begin(), m.blend.end(), lo,
+                                   [](const Pano360Blend& b, uint32_t at) { return b.at < at; });
+        for (; it != m.blend.end() && it->at < hi; ++it) {
+            float a[3], b[3];
+            tap(m.x[it->at], m.y[it->at], a);
+            tap(it->x, it->y, b);
+            uint8_t* d = out + (size_t)it->at * 3;
+            for (int c = 0; c < 3; c++) d[c] = (uint8_t)(a[c] + (b[c] - a[c]) * it->w + 0.5f);
         }
     };
 
@@ -598,6 +838,14 @@ void pano360_apply(const Pano360Remap& m, const uint8_t* canvas, int canvas_w,
 void pano360_canvas(const Pano360Layout& l, const uint8_t* track0,
                     const uint8_t* track1, uint8_t* out) {
     const int cw = l.canvasW();
+    if (l.is_fisheye()) {
+        const size_t row = (size_t)l.track_w * 3;
+        for (int y = 0; y < l.track_h; y++) {
+            std::memcpy(out + (size_t)y * cw * 3, track0 + (size_t)y * row, row);
+            if (!l.packed) std::memcpy(out + (size_t)y * cw * 3 + row, track1 + (size_t)y * row, row);
+        }
+        return;
+    }
     if (l.sphere()) {
         for (int y = 0; y < l.track_h; y++)
             std::memcpy(out + (size_t)y * cw * 3,
@@ -729,6 +977,14 @@ int file_packed_lenses(const std::string& path, int width, int height) {
 std::string pano360_graph(const Pano360Layout& l, const std::string& pre) {
     if (!l.valid()) return std::string();
     char buf[192];
+    if (l.is_fisheye()) {
+        std::string f = l.packed ? "[0:v:0]null[cv];[cv]" : "[0:v:0][0:v:1]hstack=inputs=2[cv];[cv]";
+        f += pre.empty() ? "null" : pre;
+        f += "[";
+        f += pano360_canvas_pad();
+        f += "]";
+        return f;
+    }
     if (l.sphere()) {
         std::snprintf(buf, sizeof buf, "[0:v:0]crop=%d:%d:%d:0[cv];[cv]",
                       l.canvasW(), l.track_h, l.margin);

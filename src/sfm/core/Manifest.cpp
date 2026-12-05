@@ -287,6 +287,7 @@ Manifest manifest_read(const std::string& path) {
             }
             mc.imu = flag_of(c, "imu", path, "captures");
             mc.gps = flag_of(c, "gps", path, "captures");
+            mc.lens = flag_of(c, "lens", path, "captures");
             m.captures.push_back(std::move(mc));
         }
     }
@@ -450,6 +451,7 @@ std::string manifest_write(const Manifest& m, bool json) {
             if (c.time_offset != 0) e.obj.emplace_back("time_offset", number(c.time_offset));
             if (!c.imu) e.obj.emplace_back("imu", boolean(false));
             if (!c.gps) e.obj.emplace_back("gps", boolean(false));
+            if (!c.lens) e.obj.emplace_back("lens", boolean(false));
             caps.arr.push_back(std::move(e));
         }
         root.obj.emplace_back("captures", std::move(caps));
@@ -548,7 +550,8 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
     for (const ManifestCapture& c : m.captures)
         cfg.telemetry_inputs.push_back(
             {c.prefix, c.telemetry.empty() ? std::string() : resolve(c.telemetry, base), c.fps,
-             c.time_offset, c.imu, c.gps, c.track.empty() ? std::string() : resolve(c.track, base)});
+             c.time_offset, c.imu, c.gps, c.track.empty() ? std::string() : resolve(c.track, base),
+             c.lens});
     for (const ManifestExif& x : m.exif) {
         if (!x.gps) cfg.exif_gps_off.push_back(x.prefix);
         if (!x.attitude) cfg.exif_attitude_off.push_back(x.prefix);

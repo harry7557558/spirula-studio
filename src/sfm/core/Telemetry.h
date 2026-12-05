@@ -167,6 +167,9 @@ struct LensCalibration {
     bool has_pose = false;
     double rig_from_cam[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     double rig_from_cam_t[3] = {0, 0, 0};
+    // Up in the rig frame when the body stands as its maker means it to (a
+    // drone in level flight); zero where that is the first lens's picture's up.
+    double rig_up[3] = {0, 0, 0};
     // Where the camera's own body hides the picture: a closed outline, x y
     // pairs in calibration pixels; empty when the file draws none.
     std::vector<double> occlusion;
@@ -176,9 +179,12 @@ std::vector<LensCalibration> djmd_lenses(const uint8_t* sample, size_t n);
 // lenses side by side, `width` the whole of it) and lens order; empty for a
 // string that is not one or a generation that states no lens model.
 std::vector<LensCalibration> insta360_lenses(const std::string& offset);
-// From the first djmd sample that holds a calibration, or an Insta360
-// trailer's newest offset string, scaled to the tracks (or the halves of a
-// proxy or an .insp photo); empty when neither.
+// A QooCam's kvar LENS string: its lenses in their own square frames, the
+// rig the first's; empty for a string that is not one.
+std::vector<LensCalibration> kandao_lenses(const std::string& hex);
+// From the first djmd sample that holds a calibration, an Insta360 trailer's
+// newest offset string or a QooCam's kvar box, scaled to the tracks (or the
+// halves of a proxy, an .insp photo or a stacked QooCam frame); empty for none.
 std::vector<LensCalibration> video_lenses(const std::string& path);
 std::vector<LensCalibration> video_lenses(const uint8_t* data, size_t size);
 

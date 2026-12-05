@@ -14,6 +14,7 @@
 #include "core/RelativePath.h"
 #include "data/Yaml.h"
 #include "sfm/Pipeline.h"
+#include "sfm/core/LensCalibration.h"
 #include "sfm/core/Exif.h"
 #include "sfm/core/Manifest.h"
 #include "sfm/core/Rig.h"
@@ -261,6 +262,7 @@ static int cmdManifestTest(int, char**) {
                    "    imu: false\n"
                    "  - prefix: b\n"
                    "    telemetry: b.mp4\n"
+                   "    lens: false\n"
                    "exif:\n"
                    "  - prefix: drone/\n"
                    "    attitude: false\n"
@@ -268,8 +270,8 @@ static int cmdManifestTest(int, char**) {
                    "    gps: false\n");
         const Manifest s = manifest_read(dir + "/sensors.yaml");
         check(s.captures.size() == 2 && !s.captures[0].imu && s.captures[0].gps &&
-                  s.captures[1].imu && s.captures[1].gps,
-              "a capture's IMU switch, both on when unsaid");
+                  s.captures[1].imu && s.captures[1].gps && s.captures[0].lens && !s.captures[1].lens,
+              "a capture's IMU and lens switches, on when unsaid");
         check(s.exif.size() == 2 && s.exif[0].prefix == "drone" && s.exif[0].gps &&
                   !s.exif[0].attitude && s.exif[1].prefix.empty() && !s.exif[1].gps,
               "a folder's EXIF switches; '.' is the whole capture");
@@ -281,8 +283,13 @@ static int cmdManifestTest(int, char**) {
         std::string sd;
         check(manifest_apply(s, sc, {}, sd).empty() && sc.telemetry_inputs.size() == 2 &&
                   !sc.telemetry_inputs[0].imu && sc.telemetry_inputs[0].gps &&
-                  sc.telemetry_inputs[1].imu,
+                  sc.telemetry_inputs[1].imu && !sc.telemetry_inputs[1].lens,
               "a capture's switches reach the config");
+        std::vector<TelemetryInput> stitched = sc.telemetry_inputs;
+        check(collectLensPlans({stitched[1]}, dir, [](const std::string&) {
+                  return std::vector<LensCalibration>(2);
+              }).empty(),
+              "a stitch's file lenses plan nothing");
         check(sc.exif_attitude_off == std::vector<std::string>{"drone"} &&
                   sc.exif_gps_off == std::vector<std::string>{""},
               "and a folder's, as prefixes");
