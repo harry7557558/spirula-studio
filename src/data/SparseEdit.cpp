@@ -7,9 +7,12 @@
 #include "data/Json.h"
 #include "data/JsonWrite.h"
 
+#include "dense/Clouds.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -17,6 +20,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -777,6 +781,218 @@ SparseBaseline load_baseline(const std::string& dataset_dir) {
     return b;
 }
 
+// A dense seed cloud is in the cameras' frame, so a saved move carries it along.
+struct Affine { double a[9]; double u[3]; };  // x' = a x + u, with a = s Q
+
+Affine affine_of(const Sim3& T) {
+    Affine f{};
+    const double zero[3] = {0, 0, 0};
+    T.apply(zero, f.u);
+    for (int k = 0; k < 3; k++) {
+        double e[3] = {0, 0, 0}, p[3];
+        e[k] = 1;
+        T.apply(e, p);
+        for (int r = 0; r < 3; r++) f.a[r * 3 + k] = p[r] - f.u[r];
+    }
+    return f;
+}
+
+double affine_scale2(const Affine& f) {
+    return f.a[0] * f.a[0] + f.a[3] * f.a[3] + f.a[6] * f.a[6];
+}
+
+Affine affine_inverse(const Affine& f) {
+    Affine g{};
+    const double n = affine_scale2(f);
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++) g.a[r * 3 + c] = f.a[c * 3 + r] / n;
+    for (int r = 0; r < 3; r++)
+        g.u[r] = -(g.a[r * 3] * f.u[0] + g.a[r * 3 + 1] * f.u[1] + g.a[r * 3 + 2] * f.u[2]);
+    return g;
+}
+
+Affine affine_then(const Affine& second, const Affine& first) {
+    Affine h{};
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++)
+            for (int k = 0; k < 3; k++) h.a[r * 3 + c] += second.a[r * 3 + k] * first.a[k * 3 + c];
+        h.u[r] = second.a[r * 3] * first.u[0] + second.a[r * 3 + 1] * first.u[1] +
+                 second.a[r * 3 + 2] * first.u[2] + second.u[r];
+    }
+    return h;
+}
+
+bool affine_is_identity(const Affine& f) {
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++)
+            if (std::fabs(f.a[r * 3 + c] - (r == c ? 1.0 : 0.0)) > 1e-10) return false;
+    return std::fabs(f.u[0]) < 1e-10 && std::fabs(f.u[1]) < 1e-10 && std::fabs(f.u[2]) < 1e-10;
+}
+
+int ply_bytes(const std::string& t) {
+    if (t == "char" || t == "uchar" || t == "int8" || t == "uint8") return 1;
+    if (t == "short" || t == "ushort" || t == "int16" || t == "uint16") return 2;
+    if (t == "int" || t == "uint" || t == "int32" || t == "uint32" || t == "float" ||
+        t == "float32") return 4;
+    if (t == "double" || t == "float64") return 8;
+    return 0;
+}
+
+// Where x,y,z (and nx,ny,nz) sit in one binary vertex record.
+struct PlyLayout {
+    uint64_t header = 0, count = 0;
+    size_t stride = 0;
+    int pos[3] = {0, 0, 0}, nrm[3] = {0, 0, 0};
+    int pos_bytes = 0, nrm_bytes = 0;
+    bool has_nrm = false;
+};
+
+PlyLayout read_ply_layout(const fs::path& p) {
+    const auto fail = [&](const char* why) { throw std::runtime_error(p.string() + ": " + why); };
+    std::ifstream in(p, std::ios::binary);
+    std::string line, format, element;
+    PlyLayout L;
+    int elements = 0, seen_pos = 0, seen_nrm = 0;
+    bool vertex_first = false;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::istringstream f(line);
+        std::string word, type, name;
+        f >> word;
+        if (word == "format") {
+            f >> format;
+        } else if (word == "element") {
+            uint64_t n = 0;
+            f >> element >> n;
+            if (element == "vertex") { vertex_first = elements == 0; L.count = n; }
+            elements++;
+        } else if (word == "property" && element == "vertex") {
+            f >> type;
+            if (type == "list") fail("list property on vertices");
+            f >> name;
+            const int bytes = ply_bytes(type);
+            if (!bytes) fail("unknown property type");
+            const int axis = name == "x" ? 0 : name == "y" ? 1 : name == "z" ? 2 : -1;
+            const int nax = name == "nx" ? 0 : name == "ny" ? 1 : name == "nz" ? 2 : -1;
+            if (axis >= 0) {
+                if (bytes < 4 || (L.pos_bytes && L.pos_bytes != bytes)) fail("coordinates must be float or double");
+                L.pos[axis] = (int)L.stride, L.pos_bytes = bytes, seen_pos |= 1 << axis;
+            }
+            if (nax >= 0) {
+                if (bytes < 4 || (L.nrm_bytes && L.nrm_bytes != bytes)) fail("normals must be float or double");
+                L.nrm[nax] = (int)L.stride, L.nrm_bytes = bytes, seen_nrm |= 1 << nax;
+            }
+            L.stride += (size_t)bytes;
+        } else if (word == "end_header") {
+            L.header = (uint64_t)in.tellg();
+            break;
+        }
+    }
+    if (!L.header) fail("no end_header");
+    if (format != "binary_little_endian") fail("only a binary little endian PLY can be moved");
+    if (!vertex_first || !L.count || seen_pos != 7) fail("vertices must come first and carry x, y, z");
+    L.has_nrm = seen_nrm == 7;
+    return L;
+}
+
+void load3(const char* r, const int o[3], int bytes, double v[3]) {
+    for (int k = 0; k < 3; k++) {
+        if (bytes == 8) {
+            std::memcpy(&v[k], r + o[k], 8);
+        } else {
+            float f;
+            std::memcpy(&f, r + o[k], 4);
+            v[k] = f;
+        }
+    }
+}
+
+void store3(char* r, const int o[3], int bytes, const double v[3]) {
+    for (int k = 0; k < 3; k++) {
+        if (bytes == 8) {
+            std::memcpy(r + o[k], &v[k], 8);
+        } else {
+            const float f = (float)v[k];
+            std::memcpy(r + o[k], &f, 4);
+        }
+    }
+}
+
+// Every other property of a vertex is copied byte for byte.
+void write_moved_cloud(const fs::path& src, const fs::path& dst, const PlyLayout& L,
+                       const Affine& d) {
+    BufferedInputFile in(src, std::ios::binary);
+    std::ofstream out(dst, std::ios::binary);
+    if (!in || !out) throw std::runtime_error("cannot move " + src.string());
+    std::vector<char> head((size_t)L.header);
+    in.read(head.data(), (std::streamsize)head.size());
+    out.write(head.data(), (std::streamsize)head.size());
+    const size_t per = std::max<size_t>(1, ((size_t)16 << 20) / L.stride);
+    std::vector<char> buf(per * L.stride);
+    const double unit = 1.0 / std::sqrt(affine_scale2(d));
+    for (uint64_t left = L.count; left;) {
+        const size_t n = (size_t)std::min<uint64_t>(per, left);
+        const size_t bytes = n * L.stride;
+        in.read(buf.data(), (std::streamsize)bytes);
+        if ((size_t)in.gcount() != bytes) throw std::runtime_error(src.string() + " is truncated");
+        for (size_t i = 0; i < n; i++) {
+            char* rec = buf.data() + i * L.stride;
+            double p[3], q[3];
+            load3(rec, L.pos, L.pos_bytes, p);
+            for (int r = 0; r < 3; r++)
+                q[r] = d.a[r * 3] * p[0] + d.a[r * 3 + 1] * p[1] + d.a[r * 3 + 2] * p[2] + d.u[r];
+            store3(rec, L.pos, L.pos_bytes, q);
+            if (!L.has_nrm) continue;
+            load3(rec, L.nrm, L.nrm_bytes, p);
+            for (int r = 0; r < 3; r++)
+                q[r] = (d.a[r * 3] * p[0] + d.a[r * 3 + 1] * p[1] + d.a[r * 3 + 2] * p[2]) * unit;
+            store3(rec, L.nrm, L.nrm_bytes, q);
+        }
+        out.write(buf.data(), (std::streamsize)bytes);
+        left -= n;
+    }
+    while (in.read(buf.data(), (std::streamsize)buf.size()) || in.gcount() > 0)
+        out.write(buf.data(), in.gcount());
+    out.flush();
+    if (!out) throw std::runtime_error("write failed: " + dst.string());
+}
+
+// Moves every cloud under dense/ from the placement `from` to `to`, all or none.
+void move_dense_clouds(const std::string& dataset_dir, const Sim3& from, const Sim3& to) {
+    const Affine d = affine_then(affine_of(to), affine_inverse(affine_of(from)));
+    if (affine_is_identity(d)) return;
+    std::vector<fs::path> files;
+    for (const dense::Cloud& c : dense::clouds(dataset_dir)) {
+        const std::string name = c.ply.filename().string();
+        if (name.size() < 13 || name.compare(name.size() - 13, 13, ".original.ply") != 0)
+            files.push_back(c.ply);
+    }
+    std::reverse(files.begin(), files.end());
+    std::vector<PlyLayout> layout;
+    for (const fs::path& f : files) layout.push_back(read_ply_layout(f));
+    std::vector<fs::path> part;
+    std::error_code ec;
+    try {
+        for (size_t i = 0; i < files.size(); i++) {
+            part.push_back(files[i].string() + ".moved.part");
+            write_moved_cloud(files[i], part.back(), layout[i], d);
+        }
+    } catch (...) {
+        for (const fs::path& p : part) fs::remove(p, ec);
+        throw;
+    }
+    // Oldest first with distinct times, so the default seed stays the same cloud.
+    const auto now = fs::file_time_type::clock::now();
+    for (size_t i = 0; i < files.size(); i++) {
+        fs::path backup = files[i];
+        backup.replace_extension(".original.ply");
+        const bool fresh = !fs::exists(backup, ec);
+        const auto before = fs::last_write_time(files[i], ec);
+        dense::commit_edit(files[i], part[i]);
+        if (fresh) fs::last_write_time(backup, before, ec);
+        fs::last_write_time(files[i], now - std::chrono::seconds((int64_t)(files.size() - 1 - i)), ec);
+    }
+}
 }  // namespace
 
 std::vector<std::string> sparse_write_filtered(const std::string& dataset_dir,
@@ -788,6 +1004,13 @@ std::vector<std::string> sparse_write_filtered(const std::string& dataset_dir,
     if (!base) base = &local;
     if (!base->loaded()) *base = load_baseline(dataset_dir);
     const SparseBaseline& b = *base;
+
+    // Dense seed clouds share the cameras' frame, so they move with them.
+    if (b.format == SparseFormat::Colmap) {
+        const Sim3 to = moved ? *moved : Sim3();
+        move_dense_clouds(dataset_dir, base->dense_moved, to);
+        base->dense_moved = to;
+    }
 
     std::vector<std::string> written;
     const std::set<std::string> drop = leaf_set(keep.drop_images);

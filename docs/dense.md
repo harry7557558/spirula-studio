@@ -272,6 +272,8 @@ point cleanup, but blocks placement edits. Use **Edit Reconstruction** to move
 sparse points and cameras together. Selecting a saved sparse model under
 **Starting points** loads that model's cameras, including camera deletions,
 along with its points. Dense saves preserve double-precision coordinates.
+Saving a moved reconstruction over the dataset also moves every cloud in
+`dense/` and keeps `<name>.original.ply` as a backup.
 
 ### Time and memory strip
 

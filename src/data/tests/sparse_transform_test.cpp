@@ -8,8 +8,10 @@
 #include "data/DatasetParser.h"
 #include "data/SparseEdit.h"
 #include "data/SeedPointCount.h"
+#include "dense/Clouds.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -296,6 +298,55 @@ int main() {
                 tag + ", selected copy");
         check(spirula::seed_point_count(copy) == (int64_t)p2.size(),
               tag + ": selected copy reports its filtered point count");
+    }
+
+    {
+        // Dense seed clouds share the cameras' frame, so a saved move carries them along.
+        const fs::path dir = root / "colmap_dense";
+        write_colmap(dir / "sparse" / "0", cams, pts, false);
+        const int64_t n = (int64_t)pts.size() / 3;
+        std::vector<uint8_t> rgb(pts.size());
+        for (size_t i = 0; i < rgb.size(); i++) rgb[i] = (uint8_t)(i * 7);
+        const auto put_cloud = [&](const char* rel) {
+            const fs::path p = dir / "dense" / rel;
+            fs::create_directories(p.parent_path());
+            spirula::write_ply_points(p.string(), pts.data(), rgb.data(), n, nullptr,
+                                      nullptr, spirula::PlyCoordinates::Float64);
+            return p;
+        };
+        const fs::path run = put_cloud("run.ply"), older = put_cloud("older.ply"),
+                       scratch = put_cloud(".work/live.ply");
+        const auto stamp = fs::file_time_type::clock::now();
+        fs::last_write_time(run, stamp - std::chrono::minutes(10), ec);
+        fs::last_write_time(older, stamp - std::chrono::minutes(70), ec);
+        const auto is_moved_by = [&](const fs::path& p, const Sim3& S) {
+            const ColmapPoints3D got = read_ply_points(p.string());
+            double worst = got.num() == n ? 0.0 : 1e9;
+            for (int64_t k = 0; k < std::min<int64_t>(n, got.num()); k++) {
+                double want[3];
+                S.apply(&pts[(size_t)k * 3], want);
+                for (int r = 0; r < 3; r++)
+                    worst = std::max(worst, std::fabs(got.xyz[(size_t)k * 3 + r] - want[r]));
+            }
+            return worst < 1e-9;
+        };
+        spirula::SparseBaseline base;
+        spirula::sparse_write_filtered(dir.string(), keep_all, &T, &base);
+        check(is_moved_by(run, T) && is_moved_by(older, T), "dense: every cloud moved by T");
+        check(is_moved_by(dir / "dense" / "run.original.ply", Sim3()),
+              "dense: the first move keeps the cloud as <stem>.original.ply");
+        check(is_moved_by(scratch, Sim3()), "dense: run scratch under a dot folder is left alone");
+        check(spirula::dense::default_cloud(dir.string()).relative == "run.ply",
+              "dense: the default seed is still the same cloud");
+        spirula::sparse_write_filtered(dir.string(), keep_all, &T2, &base);
+        check(is_moved_by(run, T2) && is_moved_by(older, T2),
+              "dense: a second save moves the baseline, not the first result");
+        check(is_moved_by(dir / "dense" / "run.original.ply", Sim3()),
+              "dense: a later move keeps the original backup");
+        const ColmapPoints3D got = read_ply_points(run.string());
+        check(got.rgb == rgb, "dense: colors survive a move");
+        spirula::sparse_write_filtered(dir.string(), keep_all, nullptr, &base);
+        check(is_moved_by(run, Sim3()), "dense: undoing the move in the session restores the cloud");
     }
 
     {

@@ -48,6 +48,7 @@ struct SparseBaseline {
     std::string meta;                // Nerfstudio / Metashape: the JSON text
     std::string ply_rel;
     ColmapPoints3D cloud;
+    Sim3 dense_moved;                // the placement already in dense/*.ply
     bool loaded() const { return format != SparseFormat::None; }
 };
 
