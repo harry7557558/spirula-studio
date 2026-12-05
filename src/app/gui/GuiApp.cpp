@@ -6,6 +6,9 @@
 #include "app/gui/Artwork.h"
 
 #include "app/AppPaths.h"
+#ifdef SS_BUILD_SAM
+#include "app/InferenceWorkerDevices.h"
+#endif
 #include "app/VulkanLayers.h"
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/Ui.h"
@@ -49,6 +52,9 @@ namespace gui {
 GuiApp::GuiApp() {
     init_dense();
     load_settings();
+#ifdef SS_BUILD_SAM
+    _workers_per_gpu = app::workers_per_gpu();
+#endif
     for (const std::string& product : app::vulkan_layers_turned_off())
         log(spirula::i18n::format(spirula::i18n::msg::log::vk_layer_turned_off, {product}));
     // Before the first frame, so an entry that is gone is never drawn.
@@ -282,6 +288,10 @@ void GuiApp::load_settings() {
         else if (k == "batch_command") _batch_cmd = unescape_setting(v);
         else if (k == "dataset_finish_command") _dataset_finish_command = unescape_setting(v);
         else if (k == "additional_gpus") _additional_gpus = unescape_setting(v);
+#ifdef SS_BUILD_SAM
+        else if (k == "workers_per_gpu")
+            set_ss_env("WORKERS_PER_GPU", std::to_string(std::clamp(atoi(v.c_str()), 1, 4)));
+#endif
         // accepted_license= is read from the file on demand (license_accepted).
         else if (k == "lang" && !v.empty()) saved_lang = v;
         else if (k == "ui_scale") _scale.set_user(std::clamp((float)atof(v.c_str()),
@@ -352,6 +362,9 @@ void GuiApp::save_settings() {
     std::fprintf(f, "dataset_finish_command=%s\n",
                  escape_setting(_dataset_finish_command).c_str());
     std::fprintf(f, "additional_gpus=%s\n", escape_setting(_additional_gpus).c_str());
+#ifdef SS_BUILD_SAM
+    std::fprintf(f, "workers_per_gpu=%u\n", _workers_per_gpu);
+#endif
     std::fprintf(f, "lang=%s\n", spirula::i18n::code(spirula::i18n::current()));
     std::fprintf(f, "ui_scale=%.3f\n", _scale.user());
     std::fprintf(f, "panel_w=%.1f\n", _panel_w);

@@ -78,6 +78,7 @@ void GuiApp::write_run_settings(std::ofstream& f) {
 #endif
 #ifdef SS_BUILD_SAM
     line("additional_gpus", _additional_gpus);
+    line("workers_per_gpu", std::to_string(_workers_per_gpu));
     line("worker_devices", resolved_worker_devices());
 #endif
 #ifndef SS_BACKEND_VULKAN
