@@ -1509,6 +1509,54 @@ SS_MSG(sfm_initial_focal,
     RU("Начальное фокусное расстояние для {0}: {1} px ({2} x {3} px ширины)"),
     TR("{0} için başlangıç odak uzaklığı: {1} px ({2} x {3} px genişlik)"));
 
+// {0} the lens folder, {1} why its box cannot be used (a whole sentence).
+SS_MSG(sfm_lens_ignored,
+    EN("Lens {0}: {1} That box is left out of the run."),
+    JA("レンズ {0}: {1} この欄は実行に使いません。"),
+    ZH_HANS("镜头 {0}：{1} 此栏不用于本次运行。"),
+    ZH_HANT("鏡頭 {0}：{1} 此欄不用於本次執行。"),
+    KO("렌즈 {0}: {1} 이 칸은 실행에 쓰지 않습니다."),
+    DE("Objektiv {0}: {1} Dieses Feld bleibt beim Lauf außen vor."),
+    FR("Objectif {0} : {1} Cette case n'est pas utilisée."),
+    ES("Objetivo {0}: {1} Esa casilla no se usa en la ejecución."),
+    PT("Lente {0}: {1} Essa caixa não é usada na execução."),
+    IT("Obiettivo {0}: {1} Quella casella non viene usata."),
+    NL("Lens {0}: {1} Dat vak wordt niet gebruikt."),
+    RU("Объектив {0}: {1} Это поле в запуске не используется."),
+    TR("Mercek {0}: {1} Bu kutu çalıştırmada kullanılmaz."));
+
+// {0} the lens folder, {1} the camera model, {2} the refit's worst error in px.
+SS_MSG(sfm_lens_factory,
+    EN("Lens {0} starts from its factory calibration, fitted to {1} (worst {2} px)"),
+    JA("レンズ {0} は工場キャリブレーションから始めます。{1} に当てはめ済み（最大 {2} px）"),
+    ZH_HANS("镜头 {0} 从出厂标定开始，已拟合为 {1}（最大 {2} px）"),
+    ZH_HANT("鏡頭 {0} 從出廠校正開始，已擬合為 {1}（最大 {2} px）"),
+    KO("렌즈 {0}은 공장 보정값에서 시작합니다. {1}에 맞춤(최대 {2} px)"),
+    DE("Objektiv {0} startet von seiner Werkskalibrierung, angepasst an {1} (höchstens {2} px)"),
+    FR("L'objectif {0} part de son étalonnage d'usine, ajusté à {1} (au pire {2} px)"),
+    ES("El objetivo {0} parte de su calibración de fábrica, ajustada a {1} (como mucho {2} px)"),
+    PT("A lente {0} parte da calibração de fábrica, ajustada a {1} (no máximo {2} px)"),
+    IT("L'obiettivo {0} parte dalla calibrazione di fabbrica, adattata a {1} (al massimo {2} px)"),
+    NL("Lens {0} begint bij zijn fabriekskalibratie, gepast op {1} (hoogstens {2} px)"),
+    RU("Объектив {0} начинает с заводской калибровки, подогнанной под {1} (до {2} px)"),
+    TR("Mercek {0} fabrika kalibrasyonundan başlar, {1} modeline uyduruldu (en çok {2} px)"));
+
+// {0} the lens folder, {1} the camera model, {2} the refit's worst error in px.
+SS_MSG(sfm_lens_misfit,
+    EN("Lens {0}: its factory calibration does not fit {1} (worst {2} px), so it is not used"),
+    JA("レンズ {0}: 工場キャリブレーションが {1} に合わないため（最大 {2} px）使いません"),
+    ZH_HANS("镜头 {0}：出厂标定与 {1} 不符（最大 {2} px），因此不使用"),
+    ZH_HANT("鏡頭 {0}：出廠校正與 {1} 不符（最大 {2} px），因此不使用"),
+    KO("렌즈 {0}: 공장 보정값이 {1}에 맞지 않아(최대 {2} px) 쓰지 않습니다"),
+    DE("Objektiv {0}: Die Werkskalibrierung passt nicht zu {1} (höchstens {2} px) und wird nicht verwendet"),
+    FR("Objectif {0} : son étalonnage d'usine ne convient pas à {1} (au pire {2} px), il n'est pas utilisé"),
+    ES("Objetivo {0}: su calibración de fábrica no encaja con {1} (como mucho {2} px), así que no se usa"),
+    PT("Lente {0}: a calibração de fábrica não se ajusta a {1} (no máximo {2} px), por isso não é usada"),
+    IT("Obiettivo {0}: la calibrazione di fabbrica non si adatta a {1} (al massimo {2} px), quindi non viene usata"),
+    NL("Lens {0}: de fabriekskalibratie past niet bij {1} (hoogstens {2} px) en wordt niet gebruikt"),
+    RU("Объектив {0}: заводская калибровка не подходит {1} (до {2} px), поэтому не используется"),
+    TR("Mercek {0}: fabrika kalibrasyonu {1} modeline uymuyor (en çok {2} px), bu yüzden kullanılmaz"));
+
 SS_MSG(sfm_the_capture,
     EN("the capture"),
     JA("この撮影"),

@@ -120,6 +120,7 @@ namespace {
     X("sfm_init_focal_px",          sfm.init_focal_px)                        \
     X("sfm_init_focal_exact",       sfm.init_focal_exact)                     \
     X("sfm_init_distortion",        sfm.init_distortion)                      \
+    X("sfm_init_centre",            sfm.init_centre)                          \
     X("sfm_distortion_refine",      sfm.distortion_refine)                    \
     X("sfm_final_per_image_intrinsics", sfm.final_per_image_intrinsics)       \
     X("sfm_final_free_rig",         sfm.final_free_rig)                       \

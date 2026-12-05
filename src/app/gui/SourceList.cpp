@@ -337,12 +337,47 @@ bool any_pano360_fit(const std::vector<PrepInput>& sources) {
     return false;
 }
 
-bool apply_pano_read(std::vector<PrepInput>& sources, const app::Pano360Options& pano) {
+void settle_source_pano(std::vector<PrepInput>& sources, app::Pano360Options& pano) {
+    bool first = true;
+    app::Pano360Mode mode = app::Pano360Mode::Off;   // the row above's; Off = the job's
+    app::Pano360Read read = app::Pano360Read::Auto;
+    for (PrepInput& s : sources) {
+        if (!s.pano360_fit.any() && !s.pano360.valid()) continue;
+        if (first) {
+            // Nothing above it, so a row the removal of the one above promoted
+            // keeps what it was read as by becoming the job's.
+            if (s.pano_mode != app::Pano360Mode::Off) {
+                pano.mode = s.pano_mode;
+                pano.read = s.pano_read;
+            }
+            s.pano_mode = app::Pano360Mode::Off;
+            s.pano_follows = true;
+            first = false;
+            continue;
+        }
+        const app::Pano360Mode above_mode = mode == app::Pano360Mode::Off ? pano.mode : mode;
+        const app::Pano360Read above_read = mode == app::Pano360Mode::Off ? pano.read : read;
+        // Choosing what the row above has is following it.
+        if (!s.pano_follows && (s.pano_mode == app::Pano360Mode::Off ||
+                                (s.pano_mode == above_mode && s.pano_read == above_read)))
+            s.pano_follows = true;
+        if (s.pano_follows) {
+            s.pano_mode = mode;
+            s.pano_read = read;
+        } else {
+            mode = s.pano_mode;
+            read = s.pano_read;
+        }
+    }
+}
+
+bool apply_pano_read(std::vector<PrepInput>& sources, app::Pano360Options& pano) {
+    settle_source_pano(sources, pano);
     bool changed = false;
     for (PrepInput& s : sources) {
         if (!s.pano360_fit.any()) continue;
         app::Pano360Layout l;
-        s.pano360_fit.choose(pano.read, l);
+        s.pano360_fit.choose(input_pano(pano, s).read, l);
         if (l == s.pano360) continue;
         s.pano360 = l;
         changed = true;
@@ -359,7 +394,7 @@ bool apply_pano_read(std::vector<PrepInput>& sources, const app::Pano360Options&
 bool pano_read_unfit(const std::vector<PrepInput>& sources, const app::Pano360Options& pano) {
     app::Pano360Layout l;
     for (const PrepInput& s : sources)
-        if (!s.pano360_fit.choose(pano.read, l)) return true;
+        if (!s.pano360_fit.choose(input_pano(pano, s).read, l)) return true;
     return false;
 }
 
@@ -377,7 +412,7 @@ bool any_fisheye_or_pano_lens(const std::vector<PrepInput>& sources,
 void reset_pano_size(const std::vector<PrepInput>& sources,
                      app::Pano360Options& pano) {
     for (const PrepInput& s : sources)
-        if (s.pano360.valid()) {
+        if (s.pano360.valid() && input_pano(pano, s).mode == pano.mode) {
             pano.size = app::pano360_default_size(s.pano360, pano);
             return;
         }
@@ -477,15 +512,18 @@ void apply_lens_to_sources(std::vector<PrepInput>& sources, SfmJob& sfm,
 
 void apply_pano_lens(std::vector<PrepInput>& sources, SfmJob& sfm,
                      ColmapJob& colmap) {
-    const app::Pano360Options& p = sfm.prep.pano;
-    if (p.mode == app::Pano360Mode::Off) return;
-    const bool faces = p.mode == app::Pano360Mode::Faces;
+    if (sfm.prep.pano.mode == app::Pano360Mode::Off) return;
     // All ten views share one focal length in PIXELS, and the factor is
     // resolved against the first image in the tree -- cam0, the view on the
     // lens axis, which is the 90-degree one this halves (build_manifest).
-    const float focal = faces ? 0.5f : 0.0f;
+    bool any_faces = false;
     for (PrepInput& s : sources) {
         if (!s.pano360.valid()) continue;
+        const app::Pano360Mode mode = input_pano(sfm.prep.pano, s).mode;
+        if (mode == app::Pano360Mode::Off) continue;
+        const bool faces = mode == app::Pano360Mode::Faces;
+        const float focal = faces ? 0.5f : 0.0f;
+        any_faces = any_faces || faces;
         s.camera_model = faces ? "pinhole" : "equirectangular";
         s.focal_factor = focal;
         // The faces' focal is the plan's own, exactly half the width.
@@ -498,9 +536,9 @@ void apply_pano_lens(std::vector<PrepInput>& sources, SfmJob& sfm,
     if (!sources.empty() && sources[0].pano360.valid())
         sfm.camera_model = sources[0].camera_model;
     // COLMAP has no spherical model; only the faces can reach that engine.
-    if (faces) {
+    if (any_faces) {
         colmap.camera_model = "PINHOLE";
-        colmap.init_focal_factor = focal;
+        colmap.init_focal_factor = 0.5f;
     }
     normalize_source_lenses(sources, sfm.camera_model);
 }
@@ -541,7 +579,9 @@ void apply_capture_defaults(std::vector<PrepInput>& sources, SfmJob& sfm,
         // one focal, one centre, no distortion -- so folder grouping would hand
         // bundle adjustment six copies of it to drift apart.
         bool all = true;
-        for (const PrepInput& s : sources) all = all && s.pano360.valid();
+        for (const PrepInput& s : sources)
+            all = all && s.pano360.valid() &&
+                  input_pano(sfm.prep.pano, s).mode == input_pano(sfm.prep.pano, sources[0]).mode;
         sfm.camera_mode = all ? 0 : 1;
         colmap.camera_mode = all ? 0 : 1;
         if (sfm.prep.pano.mode == app::Pano360Mode::Off)

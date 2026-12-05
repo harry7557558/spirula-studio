@@ -3290,17 +3290,19 @@ void RunContext::set_progress_dir(const std::string& dir) { progress::set_dir(di
 
 namespace {
 
-// --camera-model / --focal / --distortion: a bare value sets the dataset-wide
-// default (which is a table field), PREFIX=VALUE names one camera group
-// (which is not).
+// --camera-model / --focal / --distortion / --principal-point: a bare value
+// sets the dataset-wide default (a table field), PREFIX=VALUE names one camera
+// group (not one).
 bool cameraOverrideArg(SfmConfig& cfg, OverrideKind kind, const std::string& v,
                        std::set<std::string>& seen, std::string& err) {
-    const char* flag = kind == OverrideKind::Focal        ? "focal"
-                       : kind == OverrideKind::Distortion ? "distortion"
-                                                          : "camera-model";
-    const char* form = kind == OverrideKind::Focal        ? "F or PREFIX=F"
-                       : kind == OverrideKind::Distortion ? "k1,k2,... or PREFIX=k1,k2,..."
-                                                          : "MODEL or PREFIX=MODEL";
+    const char* flag = kind == OverrideKind::Focal            ? "focal"
+                       : kind == OverrideKind::Distortion     ? "distortion"
+                       : kind == OverrideKind::PrincipalPoint ? "principal-point"
+                                                              : "camera-model";
+    const char* form = kind == OverrideKind::Focal            ? "F or PREFIX=F"
+                       : kind == OverrideKind::Distortion     ? "k1,k2,... or PREFIX=k1,k2,..."
+                       : kind == OverrideKind::PrincipalPoint ? "CX,CY or PREFIX=CX,CY"
+                                                              : "MODEL or PREFIX=MODEL";
     if (!parseCameraOverride(v, kind, cfg.camera.overrides)) {
         err = std::string("bad --") + flag + " '" + v + "' (" + form + ")";
         return false;
@@ -3309,6 +3311,7 @@ bool cameraOverrideArg(SfmConfig& cfg, OverrideKind kind, const std::string& v,
     switch (kind) {
         case OverrideKind::Focal: cfg.focal = std::atof(v.c_str()); break;
         case OverrideKind::Distortion: cfg.distortion = v; break;
+        case OverrideKind::PrincipalPoint: cfg.principal_point = v; break;
         case OverrideKind::Model: {
             CamModel m;
             if (!parseCamModelName(v, m)) {
@@ -3327,6 +3330,7 @@ bool cameraOverrideName(const std::string& a, OverrideKind& kind) {
     if (a == "--camera-model") kind = OverrideKind::Model;
     else if (a == "--focal") kind = OverrideKind::Focal;
     else if (a == "--distortion") kind = OverrideKind::Distortion;
+    else if (a == "--principal-point") kind = OverrideKind::PrincipalPoint;
     else return false;
     return true;
 }

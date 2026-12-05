@@ -125,9 +125,22 @@ void GuiApp::sync_dataset_jobs() {
     }
     PrepJob prep;
     prep.inputs = _sources;
-    prep.lens_focal_px = _sfm_job.init_focal_px;
-    prep.lens_focal_exact = _sfm_job.init_focal_exact;
     prep.lens_model = _sfm_job.camera_model;
+    // Each input's camera track starts from its first row of the lens table,
+    // where that is typed or copied; a factory focal the track reads itself.
+    {
+        const std::vector<LensRow> rows =
+            lens_rows(_sources, _sfm_job.prep.pano, _sfm_job.camera_model);
+        const std::vector<LensResolved> res = resolve_lens_table(rows);
+        std::vector<bool> seen(prep.inputs.size(), false);
+        for (size_t k = 0; k < rows.size(); k++) {
+            if (seen[rows[k].input]) continue;
+            seen[rows[k].input] = true;
+            if (!res[k].focal.error.empty() || res[k].focal_ref_w > 0) continue;
+            prep.inputs[rows[k].input].track_focal_px = (float)res[k].focal_px;
+            prep.inputs[rows[k].input].track_focal_exact = res[k].exact;
+        }
+    }
     // The checkbox decides whether the run is given the stencils; the drawings
     // stay on _sources either way, so switching it off does not lose them.
     if (!_border_enable)

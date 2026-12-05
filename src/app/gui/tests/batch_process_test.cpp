@@ -1,5 +1,9 @@
 #include "app/gui/BatchProcess.h"
+#include "app/gui/DatasetPlan.h"
+#include "app/gui/DatasetRecord.h"
+#include "app/gui/SourceList.h"
 #include "app/gui/TrainPreset.h"
+#include "data/Json.h"
 #include "app/AppPaths.h"
 #include "core/SourcePath.h"
 #include "i18n/catalog/Gui.h"
@@ -258,6 +262,49 @@ static void running_task_forecast() {
     SS_CHECK(revised.task_remaining == 90.0 && revised.remaining == 190.0);
 }
 
+// A 360 row unwrapped unlike the job is other frames; following is not.
+static void per_input_unwrap() {
+    using namespace gui;
+    PrepJob job;
+    PrepInput max;
+    max.path = "/captures/max.360";
+    max.is_video = true;
+    max.video_tracks = 2;
+    max.pano360.packing = app::Pano360Packing::Eac;
+    max.pano360.track_w = 4096;
+    max.pano360.track_h = max.pano360.face = 1344;
+    max.pano360.strip = 64;
+    max.pano360_fit.found = max.pano360;
+    PrepInput other = max;
+    other.path = "/captures/max2.360";
+    other.subdir = "b";
+    max.subdir = "a";
+    job.inputs = {max, other};
+    job.pano.mode = app::Pano360Mode::Faces;
+    settle_source_pano(job.inputs, job.pano);
+    PrepJob own = job;
+    own.inputs[1].pano_follows = false;
+    own.inputs[1].pano_mode = app::Pano360Mode::Equirect;
+    settle_source_pano(own.inputs, own.pano);
+    SS_CHECK(input_pano(own, own.inputs[1]).mode == app::Pano360Mode::Equirect);
+    SS_CHECK(input_pano(own, own.inputs[0]).mode == app::Pano360Mode::Faces);
+    SS_CHECK(lens_dirs(own, own.inputs[1]).empty() && lens_dirs(own, own.inputs[0]).size() == 10);
+    SS_CHECK(!(frames_fields(job) == frames_fields(own)));
+    // Choosing what the row above has is following it.
+    PrepJob same = own;
+    same.inputs[1].pano_mode = app::Pano360Mode::Faces;
+    settle_source_pano(same.inputs, same.pano);
+    SS_CHECK(same.inputs[1].pano_follows && frames_fields(job) == frames_fields(same));
+    // A row the removal of the first promoted keeps what it was read as.
+    PrepJob promoted = own;
+    promoted.inputs.erase(promoted.inputs.begin());
+    settle_source_pano(promoted.inputs, promoted.pano);
+    SS_CHECK(promoted.pano.mode == app::Pano360Mode::Equirect && promoted.inputs[0].pano_follows);
+    const RecordInputs back = decode_record_inputs(json_parse(encode_record_inputs({own.inputs, {}})));
+    SS_CHECK(back.rows.size() == 2 && back.rows[0].pano_follows && !back.rows[1].pano_follows &&
+             back.rows[1].pano_mode == app::Pano360Mode::Equirect);
+}
+
 int main() {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path root = fs::temp_directory_path() /
@@ -274,6 +321,7 @@ int main() {
     queue_roundtrip(root);
     queue_save_denial();
     running_task_forecast();
+    per_input_unwrap();
     fs::remove_all(root);
     std::printf("batch_process_test: %d failures\n", failures);
     return failures ? 1 : 0;

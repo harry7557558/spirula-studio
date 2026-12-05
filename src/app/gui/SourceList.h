@@ -60,9 +60,14 @@ bool workspace_named_by(const std::vector<PrepInput>& sources, const std::string
 bool any_pano360(const std::vector<PrepInput>& sources);
 // An input the probe could place a 360 packing on, read as one or not.
 bool any_pano360_fit(const std::vector<PrepInput>& sources);
-// Each such input's `pano360` as `pano.read` picks it; true when one changed.
-bool apply_pano_read(std::vector<PrepInput>& sources, const app::Pano360Options& pano);
-// One `pano.read` asks for a cube map its tracks are too narrow to hold.
+// Keeps the 360 rows' "same as above" honest: the first row's choice is the
+// job's, a following row takes the one above's, and choosing what the row
+// above has is following it.
+void settle_source_pano(std::vector<PrepInput>& sources, app::Pano360Options& pano);
+// Each such input's `pano360` as its read (input_pano) picks it, settled
+// first; true when one changed.
+bool apply_pano_read(std::vector<PrepInput>& sources, app::Pano360Options& pano);
+// One input's read asks for a cube map its tracks are too narrow to hold.
 bool pano_read_unfit(const std::vector<PrepInput>& sources, const app::Pano360Options& pano);
 // `fallback` is the dataset-wide model, as camera_group_models takes it.
 bool any_fisheye_or_pano_lens(const std::vector<PrepInput>& sources,

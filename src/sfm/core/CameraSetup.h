@@ -66,12 +66,15 @@ struct CameraOverride {
     bool has_extra = false;
     std::vector<double> extra;
     std::vector<double> params;
+    // Principal point in pixels of the group's images; unset is the centre.
+    bool has_pp = false;
+    double cx = 0, cy = 0;
     // What was given is the lens, measured: no solve moves it.
     bool exact = false;
 };
 
-// Which of the three per-group settings a `PREFIX=VALUE` argument carries.
-enum class OverrideKind { Model, Focal, Distortion };
+// Which of the per-group settings a `PREFIX=VALUE` argument carries.
+enum class OverrideKind { Model, Focal, Distortion, PrincipalPoint };
 
 // "k1,k2,..." -> coefficients in the camera model's BA order. False on an empty
 // list or any token that is not wholly a number.
@@ -110,7 +113,11 @@ inline bool parseCameraOverride(const std::string& arg, OverrideKind kind,
     CamModel m = CamModel::OpenCV;
     double f = 0;
     std::vector<double> extra;
-    if (kind == OverrideKind::Focal) {
+    if (kind == OverrideKind::PrincipalPoint) {
+        if (!parseDistortion(value, extra) || extra.size() != 2 || !std::isfinite(extra[0]) ||
+            !std::isfinite(extra[1]))
+            return false;
+    } else if (kind == OverrideKind::Focal) {
         try {
             f = std::stod(value);
         } catch (const std::exception&) {
@@ -134,6 +141,11 @@ inline bool parseCameraOverride(const std::string& arg, OverrideKind kind,
         case OverrideKind::Focal: e->has_focal = true; e->focal = f; break;
         case OverrideKind::Distortion: e->has_extra = true; e->extra = std::move(extra); break;
         case OverrideKind::Model: e->has_model = true; e->model = m; break;
+        case OverrideKind::PrincipalPoint:
+            e->has_pp = true;
+            e->cx = extra[0];
+            e->cy = extra[1];
+            break;
     }
     return true;
 }
@@ -148,6 +160,9 @@ struct CameraSetupOptions {
     // Dataset-wide starting distortion, in the model's BA order; a group an
     // override names uses that instead. Empty = start at zero, as COLMAP does.
     std::vector<double> extra;
+    // Dataset-wide principal point, pixels; an override's own or params win.
+    bool has_pp = false;
+    double cx = 0, cy = 0;
     std::vector<CameraOverride> overrides;
     // Use the focal length EXIF recorded (features.bin v3) when no explicit
     // --focal covers the group. On by default: it is a measurement of the lens
@@ -476,6 +491,15 @@ inline CameraSetup buildCameras(const std::vector<ImageEntry>& images,
         if (ovr && ovr->has_extra) setExtraParams(out.cameras[id], ovr->extra);
         else if (!opt.extra.empty() && !(ovr && !ovr->params.empty()))
             setExtraParams(out.cameras[id], opt.extra);
+        if (!out.cameras[id].isSpherical()) {
+            if (ovr && ovr->has_pp) {
+                out.cameras[id].cx = ovr->cx;
+                out.cameras[id].cy = ovr->cy;
+            } else if (opt.has_pp && !(ovr && !ovr->params.empty())) {
+                out.cameras[id].cx = opt.cx;
+                out.cameras[id].cy = opt.cy;
+            }
+        }
         // A spherical camera has no focal length: the image dimensions are the
         // calibration, exactly, so it counts as known however the run was
         // invoked. That is what keeps both focal searches (the two-view one

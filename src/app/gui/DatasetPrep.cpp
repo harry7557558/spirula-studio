@@ -723,7 +723,7 @@ int64_t clip_length(const PrepInput& in, double src_fps, int64_t src_frames) {
 // plan, a lens each of a rig, one of a single camera.
 int images_per_instant(const PrepJob& job, const PrepInput& in, int tracks) {
     if (in.pano360.valid()) {
-        const size_t views = app::pano360_views(in.pano360, job.pano).size();
+        const size_t views = app::pano360_views(in.pano360, input_pano(job, in)).size();
         if (views > 0) return (int)views;
     }
     if (in.active_lens >= 0) return 1;
@@ -884,7 +884,7 @@ int probe_video_tracks(const std::string& ffmpeg_exe, const std::string& path,
     return 0;
 }
 
-std::vector<std::string> lens_dirs(const PrepJob& job, const PrepInput& in) {
+std::vector<std::string> lens_dirs(const app::Pano360Options& pano, const PrepInput& in) {
     std::vector<std::string> out;
     // One lens of the file keeps its own folder, so what is keyed by it -- the
     // file's lens calibration (sfm/core/LensCalibration.h), a drawn area, a
@@ -895,7 +895,7 @@ std::vector<std::string> lens_dirs(const PrepJob& job, const PrepInput& in) {
         out.push_back("cam" + std::to_string(k));
     if (!out.empty() || !in.is_video) return out;
     if (in.pano360.valid()) {
-        for (const app::Pano360View& v : app::pano360_views(in.pano360, job.pano))
+        for (const app::Pano360View& v : app::pano360_views(in.pano360, input_pano(pano, in)))
             if (!v.dir.empty()) out.push_back(v.dir);
         if (out.size() < 2) out.clear();
         return out;
@@ -1576,7 +1576,7 @@ int64_t DatasetPrep::estimate_frames(const PrepJob& job, const PrepInput& in,
     }
     // A 360 capture writes one image per view; its two tracks are one frame.
     const int per_frame = in.pano360.valid()
-                              ? (int)app::pano360_views(in.pano360, job.pano).size()
+                              ? (int)app::pano360_views(in.pano360, input_pano(job, in)).size()
                           : in.active_lens >= 0 ? 1
                                                 : std::max(in.packed_lenses, 0);
 #ifdef SS_BUILD_SAM
@@ -2232,7 +2232,7 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
 // ---------------------------------------------------------------------------
 
 static bool lockstep_extraction(const PrepJob& job, const PrepInput& in, bool streaming) {
-    if (in.pano360.valid()) return job.pano.mode != app::Pano360Mode::Off;
+    if (in.pano360.valid()) return input_pano(job, in).mode != app::Pano360Mode::Off;
     if (in.packed_lenses >= 2) return true;
     return streaming && job.sync_tracks;
 }
@@ -2289,7 +2289,7 @@ bool DatasetPrep::extract_video(const PrepJob& job, const PrepInput& in,
     out.captures.push_back(video_capture(job, in, true));
     return split_packed_frames(in, images, out, error);
 #else
-    const bool ok = in.pano360.valid() && job.pano.mode != app::Pano360Mode::Off
+    const bool ok = in.pano360.valid() && input_pano(job, in).mode != app::Pano360Mode::Off
                         ? extract_360_ffmpeg(job, in, images, out, error)
                         : extract_video_ffmpeg(job, in, images, out, error);
     if (ok) out.captures.push_back(video_capture(job, in, false));
@@ -2324,9 +2324,9 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
     fx.slam_lens.focal = in.focal_factor;
     fx.slam_lens.fisheye = stated_fisheye(in.camera_model.empty() ? job.lens_model : in.camera_model);
     fx.slam_lens.exact = in.lens_exact && in.focal_factor > 0;
-    if (!(in.focal_factor > 0) && job.lens_focal_px > 0) {
-        fx.slam_lens.focal_px = job.lens_focal_px;
-        fx.slam_lens.exact = job.lens_focal_exact;
+    if (!(in.focal_factor > 0) && in.track_focal_px > 0) {
+        fx.slam_lens.focal_px = in.track_focal_px;
+        fx.slam_lens.exact = in.track_focal_exact;
     }
     fx.slam_fallback = fx.skip;
     if (fx.slam) fx.slam_drawn = in.stencil;
@@ -2343,7 +2343,7 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
     fx.quality = 95;
     if (in.pano360.valid()) {
         const std::vector<app::Pano360View> views =
-            app::pano360_views(in.pano360, job.pano);
+            app::pano360_views(in.pano360, input_pano(job, in));
         if (!views.empty()) {
             fx.eac = in.pano360;
             fx.views = views;
@@ -2844,7 +2844,7 @@ bool DatasetPrep::extract_360_ffmpeg(const PrepJob& job, const PrepInput& in,
         return false;
     }
     const std::vector<app::Pano360View> views =
-        app::pano360_views(in.pano360, job.pano);
+        app::pano360_views(in.pano360, input_pano(job, in));
     if (views.empty()) {
         error = lmsg::err_ffmpeg_extract_failed.get();
         return false;

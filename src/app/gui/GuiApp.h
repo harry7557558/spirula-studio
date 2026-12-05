@@ -43,6 +43,7 @@
 #include "app/gui/SourceProbe.h"
 #include "app/gui/SourcePreview.h"
 #include "app/gui/StencilRows.h"
+#include "app/gui/LensTable.h"
 #include "app/gui/TelemetryProbe.h"
 #include "app/gui/Toasts.h"
 #include "app/gui/TrackView.h"
@@ -662,6 +663,8 @@ private:
     void open_mask_preview();
     void draw_color_space_options(bool with_point_color);
     void draw_sfm_advanced();
+    void draw_lens_table();
+    std::vector<LensResolved> resolve_lens_table(const std::vector<LensRow>& rows);
     void draw_dataset_finish_command();
     void draw_feature_download();
     void draw_colmap_options();
@@ -1153,6 +1156,9 @@ private:
     // What each input's IMU / GPS holds, read on its own thread and keyed by
     // path, so re-choosing a file already read costs nothing.
     mutable TelemetryProbe _telemetry;   // a cache: asking queues the read
+    FactoryLensProbe _factory_lenses;   // factory calibrations fitted per lens model
+    // The lens table's first focal while it is typed and not yet a number.
+    std::string _lens_focal_typed;
     // The input the right-hand column previews: a row of _sources, or of
     // _lidar when `_source_sel_scan`. Kept by path, so a row removed or moved
     // above it does not move the selection onto another file.

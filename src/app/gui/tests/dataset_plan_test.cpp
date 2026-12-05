@@ -5,6 +5,7 @@
 #include "app/LidarDataset.h"
 #include "app/gui/DatasetPlan.h"
 #include "app/gui/SfmRunner.h"
+#include "data/Json.h"
 #include "sfm/core/Resume.h"
 #include "dense/Artifact.h"
 #include "data/JsonWrite.h"
@@ -1415,6 +1416,82 @@ int main() {
         fs::remove_all(new_parent);
     }
 
+    {
+        // The lens table: a row per lens folder, "^" and automatic values.
+        SfmJob j = video_job(ws);
+        const std::vector<LensRow> rows = lens_rows(j.prep, j.camera_model);
+        expect(rows.size() == 2 && rows[0].prefix == "cam0" && rows[1].prefix == "cam1" &&
+                   rows[0].track == 0 && rows[1].track == 1,
+               "a dual-fisheye clip has a lens row per track");
+        auto resolve = [&](const SfmJob& job, const FactoryLookup& factory = {}) {
+            return resolve_lens_rows(lens_rows(job.prep, job.camera_model), job.prep.inputs,
+                                     first_lens_prior(job), factory, {});
+        };
+        j.init_focal_px = 1000.0f;
+        std::vector<LensResolved> r = resolve(j);
+        expect(r[0].focal_px == 1000.0 && !r[0].focal.automatic && r[1].focal.shown == "^" &&
+                   r[1].focal.automatic && r[1].focal_px == 1000.0,
+               "a lens of the same model and no calibration follows the row above");
+        expect(r[0].coeffs.size() == 8 && r[0].distortion.shown == "0" && r[1].distortion.shown == "^",
+               "distortion starts at zero, then follows");
+        j.prep.inputs[0].lens_priors["cam1"].focal = "0";
+        r = resolve(j);
+        expect(r[1].focal_px == 0.0 && !r[1].focal.automatic, "a typed 0 stops following");
+        j.init_focal_exact = true;
+        j.prep.inputs[0].lens_priors["cam1"].focal = "^";
+        r = resolve(j);
+        expect(r[0].exact && r[1].exact, "a copied focal copies Exact");
+        j.init_distortion = "0.1,0.2";
+        r = resolve(j);
+        expect(!r[0].distortion.error.empty() &&
+                   r[0].distortion.error.find("8") != std::string::npos &&
+                   r[0].distortion.error.find("sy1") != std::string::npos,
+               "a wrong coefficient count names the model's count and order");
+        j.init_distortion = "0";
+        j.init_centre = "^";
+        r = resolve(j);
+        expect(r[0].distortion.error.empty() && !r[0].centre.error.empty(),
+               "0 is no distortion; the first row has nothing above to copy");
+        j.init_centre = "1.5,-2";
+        r = resolve(j);
+        expect(r[0].dx == 1.5 && r[0].dy == -2.0 && r[1].centre.shown == "^" && r[1].dx == 1.5,
+               "a centre offset reads as dx,dy");
+
+        // Factory calibrations fill what is not typed, and "^" where they agree.
+        SfmJob f = video_job(ws);
+        FactoryFit a, b;
+        a.width = b.width = 3840;
+        a.height = b.height = 3840;
+        a.fx = a.fy = 1000.0;
+        a.cx = a.cy = 1921.0;
+        a.distortion.assign(8, 0.01);
+        b = a;
+        const FactoryLookup same = [&](const PrepInput&, const LensRow& row) -> const FactoryFit* {
+            return row.track == 0 ? &a : &b;
+        };
+        r = resolve(f, same);
+        expect(r[0].focal.factory && r[0].focal_px == 1000.0 && r[0].dx == 1.0 &&
+                   r[1].focal.shown == "^" && r[1].distortion.shown == "^",
+               "an identical calibration below reads as ^");
+        b.fx = b.fy = 1010.0;
+        r = resolve(f, same);
+        expect(r[1].focal.factory && r[1].focal_px == 1010.0 && r[1].focal_ref_w == 3840,
+               "a lens with its own calibration shows it");
+        f.init_focal_px = 990.0f;
+        r = resolve(f, same);
+        expect(r[0].focal_px == 990.0 && r[0].focal_ref_w == 0 && r[0].distortion.factory,
+               "a typed focal replaces the calibration's, and only that");
+
+        // What is typed is part of the model; what is automatic is not.
+        SfmJob g = video_job(ws), h = g;
+        h.prep.inputs[0].lens_priors["cam1"].distortion = "0";
+        expect(!(model_fields(g) == model_fields(h)), "a typed lens box is part of the model");
+        const RecordInputs back = decode_record_inputs(
+            json_parse(encode_record_inputs({h.prep.inputs, {}})));
+        expect(back.rows.size() == 1 && back.rows[0].lens_priors.count("cam1") &&
+                   back.rows[0].lens_priors.at("cam1").distortion == "0",
+               "the record keeps the lens table's rows");
+    }
     fs::remove_all(ws);
     std::printf(g_failures ? "\nFAILED: %d\n" : "\nall passed\n", g_failures);
     return g_failures ? 1 : 0;

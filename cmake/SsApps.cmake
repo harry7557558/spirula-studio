@@ -881,6 +881,7 @@ if(SS_BUILD_GUI)
     add_executable(dataset_plan_test
         ${SS_SRC}/app/gui/tests/dataset_plan_test.cpp
         ${SS_SRC}/app/gui/DatasetPlan.cpp
+        ${SS_SRC}/app/gui/LensTable.cpp
         ${SS_SRC}/app/gui/SfmOptions.cpp
         ${SS_SRC}/app/gui/DatasetRecord.cpp
         ${SS_SRC}/app/gui/DatasetPrep.cpp

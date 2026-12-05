@@ -940,7 +940,9 @@ equirectangular camera model.
 
 `--360 faces` (the default) cuts **ten perspective views, five per lens**;
 `--360 equirect` makes one 2:1 panorama; the GUI offers the same two under
-"Unwrap into", each with the layout to read the tracks as. (A MAX 2 is stitched already, so it gets **six** views instead
+"Unwrap into", each with the layout to read the tracks as -- one row per 360
+video when there are several, each after the first starting as "same as
+above". (A MAX 2 is stitched already, so it gets **six** views instead
 -- see below.) Faces are the default because a MAX file is **not stitched**:
 the two lenses meet at azimuth +-90 degrees -- the centre line of the side
 faces -- with real parallax across that seam, and no single camera model
@@ -1229,8 +1231,8 @@ proxies, GoPro `.360`, which is followed as
 the sphere it packs); any other video is tracked through a lens the pass works
 out for itself and corrects as it goes -- focal, radial terms and centre.
 A focal given by hand is where that starts (`--slam-focal <px>`, with
-`--slam-fisheye`; the GUI's per-input "Focal (x width)" and lens model, or
-"Initial focal length (px)" under Advanced), and
+`--slam-fisheye`; in the GUI the input's lens model and the focal of its
+first row under Advanced > Mapping > "Starting intrinsics"), and
 is held as given with `--slam-lens-exact` (the GUI's "Exact" beside it),
 which the reconstruction then holds too. Areas drawn as never scene (the
 fixed areas of an input, `--slam-mask` with shapes as `sam mask --shape`

@@ -5,6 +5,7 @@
 #include "app/CubeLut.h"
 #include "app/LogLuts.h"
 #include "app/gui/GuiAppShared.h"
+#include "app/gui/LensTable.h"
 #include "app/gui/OptionSearch.h"
 #include "app/gui/ProgressView.h"
 #include "app/gui/SfmOptions.h"
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <filesystem>
 #include <cstdio>
 #include <cstdlib>
@@ -526,19 +528,7 @@ void GuiApp::draw_sfm_advanced() {
     sfm_options_fold(_sfm_job, dmsg::sfm_mapper_options, sfm_mapper_options(_sfm_job.mapper),
                      _mapper_filter);
 
-    ImGui::SetNextItemWidth(px(kFieldW));
-    ui::InputFloat(dmsg::initial_focal_px, &_sfm_job.init_focal_px, 0, 0, "%.4g");
-    ui::help_on_hover(dmsg::initial_focal_px_help);
-    ImGui::SameLine();
-    ImGui::BeginDisabled(_sfm_job.init_focal_px <= 0.0f);
-    ui::Checkbox(dmsg::focal_exact, &_sfm_job.init_focal_exact);
-    ImGui::EndDisabled();
-    ui::help_on_hover(dmsg::focal_exact_help);
-
-    ImGui::SetNextItemWidth(px(kFieldW));
-    ui::InputTextWithHint(dmsg::initial_distortion, dmsg::initial_distortion_hint,
-                          &_sfm_job.init_distortion);
-    ui::help_on_hover(dmsg::initial_distortion_help);
+    draw_lens_table();
 
     ImGui::SetNextItemWidth(px(kFieldW));
     ui::ComboWithHelp(dmsg::sfm_distortion_refinement, &_sfm_job.distortion_refine,
@@ -620,6 +610,183 @@ void GuiApp::draw_sfm_advanced() {
     ui::InputTextWithHintRaw("##sfmextra", dmsg::extra_sfm_flags_hint,
                              &_sfm_job.extra_args);
     ui::help_on_hover(dmsg::extra_sfm_flags_help);
+}
+
+std::vector<LensResolved> GuiApp::resolve_lens_table(const std::vector<LensRow>& rows) {
+    // Only a file that states a calibration is worth a fit.
+    const FactoryLookup factory = [this](const PrepInput& in, const LensRow& r) -> const FactoryFit* {
+        if (r.track < 0 || !in.is_video) return nullptr;
+        const TelemetryInfo t = _telemetry.get(in.path, true);
+        if (!t.done || t.lenses <= 0) return nullptr;
+        return _factory_lenses.get(in.path, r.track, r.model);
+    };
+    const LensFrameSize size = [this](const LensRow& r, int& w, int& h) {
+        const PrepInput& in = _sources[r.input];
+        if (r.sub < 0) return input_pixel_size(in.path, in.is_video, w, h);
+        return input_pixel_size((fs::path(in.path) / in.subcameras[(size_t)r.sub].rel).string(),
+                                false, w, h);
+    };
+    return resolve_lens_rows(rows, _sources, first_lens_prior(_sfm_job), factory, size);
+}
+
+// The starting intrinsics, a row per lens (LensTable.h). The first row is the
+// job's, which a preset saves; the rest are kept on the inputs. A box shows its
+// automatic value dimmed until something is typed into it.
+void GuiApp::draw_lens_table() {
+    constexpr float kFocalW = 90.0f, kCentreW = 110.0f, kNameMaxW = 200.0f;
+    const std::vector<LensRow> rows =
+        lens_rows(_sources, _sfm_job.prep.pano, _sfm_job.camera_model);
+    ui::Text(dmsg::lens_table);
+    ui::help_on_hover(dmsg::lens_table_help);
+    if (rows.empty()) {
+        if (any_pano360(_sources)) ui::TextDisabledWrapped(dmsg::lens_table_none);
+        return;
+    }
+    const std::vector<LensResolved> res = resolve_lens_table(rows);
+    // A long file name gives up its middle, so the lens folder after it shows.
+    std::vector<std::string> names(rows.size()), shown(rows.size());
+    float name_w = 0.0f;
+    for (size_t k = 0; k < rows.size(); k++) {
+        const LensRow& row = rows[k];
+        fs::path path(_sources[row.input].path);
+        if (path.filename().empty()) path = path.parent_path();
+        std::string base = row.sub >= 0 && !row.prefix.empty() ? row.prefix
+                                                                 : path.filename().string();
+        const std::string tail = row.lens.empty() ? std::string() : "/" + row.lens;
+        names[k] = base + tail;
+        const size_t keep = std::min<size_t>(8, base.size());
+        while (base.size() > keep + 1 &&
+               ImGui::CalcTextSize((base + "..." + tail).c_str()).x > px(kNameMaxW))
+            base.erase(keep, 1);
+        shown[k] = base.size() + tail.size() < names[k].size() ? base.insert(keep, "...") + tail
+                                                                 : names[k];
+        name_w = std::max(name_w, ImGui::CalcTextSize(shown[k].c_str()).x);
+    }
+
+    const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoSavedSettings;
+    if (!ImGui::BeginTable("##lens_table", 5, flags)) return;
+    ui::TableSetupColumn(dmsg::lens_col_lens, ImGuiTableColumnFlags_WidthFixed, name_w);
+    ui::TableSetupColumn(dmsg::lens_col_focal, ImGuiTableColumnFlags_WidthFixed, px(kFocalW));
+    ui::TableSetupColumn(dmsg::focal_exact, ImGuiTableColumnFlags_WidthFixed);
+    ui::TableSetupColumn(dmsg::lens_col_distortion, ImGuiTableColumnFlags_WidthStretch);
+    ui::TableSetupColumn(dmsg::lens_col_centre, ImGuiTableColumnFlags_WidthFixed, px(kCentreW));
+    ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+    static const Msg* const kHelp[] = {&dmsg::lens_table_help, &dmsg::lens_col_focal_help,
+                                       &dmsg::focal_exact_help, &dmsg::lens_col_distortion_help,
+                                       &dmsg::lens_col_centre_help};
+    for (int c = 0; c < 5; c++) {
+        if (!ImGui::TableSetColumnIndex(c)) continue;
+        ImGui::TableHeader(ImGui::TableGetColumnName(c));
+        ui::help_on_hover(*kHelp[c]);
+    }
+
+    // A box's tooltip: its value when the box is too narrow for it, what the
+    // column takes, then where an automatic value came from.
+    auto cell_help = [&](const LensCell& cell, const Msg& help, const std::string& extra,
+                         const LensResolved& r) {
+        if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) return;
+        std::string t;
+        if (ImGui::CalcTextSize(cell.shown.c_str()).x > ImGui::GetItemRectSize().x)
+            t = cell.shown + "\n\n";
+        t += help.get();
+        if (!extra.empty()) t += "\n" + extra;
+        char worst[16];
+        std::snprintf(worst, sizeof worst, "%.2f",
+                      cell.factory ? r.factory_max_px : r.factory_misfit_px);
+        if (cell.automatic)
+            t += "\n\n" + (cell.shown == "^"         ? std::string(dmsg::lens_auto_above.get())
+                            : cell.factory            ? i18n::format(dmsg::lens_auto_factory, {worst})
+                            : r.factory_misfit_px > 0 ? i18n::format(dmsg::lens_auto_misfit, {worst})
+                                                      : std::string(dmsg::lens_auto_none.get()));
+        ui::help_on_hover_raw(t.c_str());
+    };
+    // One text box; true with `text` when it was edited this frame.
+    auto box = [&](const char* id, const LensCell& cell, std::string& text) {
+        text = cell.shown;
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (cell.automatic) ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+        const bool edited = ui::InputTextRaw(id, &text);
+        if (cell.automatic) ImGui::PopStyleColor();
+        return edited;
+    };
+    bool focal_typing = false;
+    for (size_t k = 0; k < rows.size(); k++) {
+        const LensRow& row = rows[k];
+        const LensResolved& r = res[k];
+        PrepInput& in = _sources[row.input];
+        ImGui::TableNextRow();
+        ImGui::PushID((int)k);
+
+        ImGui::TableNextColumn();
+        ImGui::AlignTextToFramePadding();
+        ui::TextRaw(shown[k]);
+        if (ImGui::IsItemHovered()) ui::SetTooltipRaw(names[k] + "\n" + in.path);
+
+        ImGui::TableNextColumn();
+        std::string text;
+        if (box("##focal", r.focal, text)) {
+            if (k > 0) {
+                lens_prior(_sources, row).focal = text;
+            } else {
+                // The first row's is a number the job keeps; 0 is its automatic one.
+                char* end = nullptr;
+                const double v = std::strtod(text.c_str(), &end);
+                const bool blank = text.find_first_not_of(" \t") == std::string::npos;
+                if (blank || (end && *end == '\0' && v >= 0.0 && std::isfinite(v))) {
+                    _sfm_job.init_focal_px = blank ? 0.0f : (float)v;
+                    _lens_focal_typed.clear();
+                } else {
+                    _lens_focal_typed = text;
+                }
+            }
+        }
+        if (k == 0) focal_typing = ImGui::IsItemActive() && !_lens_focal_typed.empty();
+        cell_help(r.focal, dmsg::lens_col_focal_help, {}, r);
+
+        ImGui::TableNextColumn();
+        bool exact = r.exact;
+        ImGui::BeginDisabled(!(r.focal_px > 0));
+        if (ui::CheckboxRaw("##exact", &exact)) {
+            if (k > 0) {
+                lens_prior(_sources, row).exact = exact ? 1 : 0;
+            } else {
+                _sfm_job.init_focal_exact = exact;
+                if (!exact) in.lens_exact = false;
+            }
+        }
+        ImGui::EndDisabled();
+        ui::help_on_hover_disabled(dmsg::focal_exact_help);
+
+        ImGui::TableNextColumn();
+        if (box("##distortion", r.distortion, text))
+            (k > 0 ? lens_prior(_sources, row).distortion : _sfm_job.init_distortion) = text;
+        const int n = lens_coefficient_count(row.model);
+        std::string coeffs;
+        for (int m = 0; n > 0 && m < kNumSfmCameraModels; m++)
+            if (row.model == kSfmCameraModels[m])
+                coeffs = i18n::format(dmsg::lens_coeff_list, {sfm_camera_model_labels()[(size_t)m]->get(),
+                                                              lens_coefficient_names(row.model)});
+        cell_help(r.distortion, dmsg::lens_col_distortion_help, coeffs, r);
+
+        ImGui::TableNextColumn();
+        if (box("##centre", r.centre, text))
+            (k > 0 ? lens_prior(_sources, row).centre : _sfm_job.init_centre) = text;
+        cell_help(r.centre, dmsg::lens_col_centre_help, {}, r);
+        ImGui::PopID();
+    }
+    ImGui::EndTable();
+    if (!focal_typing) _lens_focal_typed.clear();
+
+    // What cannot be used, as it is typed: the run leaves such a box out.
+    for (size_t k = 0; k < rows.size(); k++) {
+        std::string focal_error = res[k].focal.error;
+        if (k == 0 && focal_typing)
+            focal_error = _lens_focal_typed == "^" ? dmsg::lens_caret_first.get()
+                                                   : dmsg::lens_focal_bad.get();
+        const std::string* errors[] = {&focal_error, &res[k].distortion.error, &res[k].centre.error};
+        for (const std::string* e : errors)
+            if (!e->empty()) ui::TextColoredWrappedRaw(kErr, names[k] + ": " + *e);
+    }
 }
 
 void GuiApp::draw_dataset_finish_command() {

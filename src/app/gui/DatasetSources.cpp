@@ -127,7 +127,7 @@ void GuiApp::pump_source_probes() {
         if (s.pano360_fit != info.pano360_fit) {
             const app::Pano360Layout was = s.pano360;
             s.pano360_fit = info.pano360_fit;
-            s.pano360_fit.choose(_sfm_job.prep.pano.read, s.pano360);
+            s.pano360_fit.choose(input_pano(_sfm_job.prep.pano, s).read, s.pano360);
             pano_changed = pano_changed || s.pano360 != was;
         }
         // A file with several lenses starts as a rig of its own, once; the row

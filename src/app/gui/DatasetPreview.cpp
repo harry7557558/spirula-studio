@@ -216,7 +216,7 @@ PreviewInput GuiApp::source_preview_input() const {
     in.src = preview_source((size_t)i);
     in.src.clip_start = in.src.clip_end = 0.0;
     in.pano = s.pano360;
-    in.pano_orient = _sfm_job.prep.pano;
+    in.pano_orient = input_pano(_sfm_job.prep.pano, s);
     in.mask_dir = s.mask_dir;
     in.mask_flipped = _use_found_masks && _flip_found_masks;
     in.kept_fps = input_fps(_sources, _sfm_job.prep.video_fps, (size_t)i);

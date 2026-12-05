@@ -146,6 +146,8 @@ struct SfmConfig {
     // Starting distortion coefficients, "k1,k2,..." in the camera model's BA
     // order. Empty starts at zero, as COLMAP does.
     std::string distortion;
+    // "cx,cy" in pixels; empty is the image centre.
+    std::string principal_point;
     // Whether camera_mode is pinned, by an explicit --camera-mode or a
     // manifest's (D20). Unpinned, buildCameras may still switch a Folder
     // default to Image for a set that is plainly a photo collection (D48).
@@ -364,6 +366,8 @@ struct SfmConfig {
       focal)                                                                                       \
     F(distortion, "distortion", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced, "camera", 0, 0,    \
       "", distortion)                                                                              \
+    F(principal_point, "principal-point", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced,          \
+      "camera", 0, 0, "", principal_point)                                                         \
     F(camera.exif_focal, "exif-focal", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced, "camera",   \
       0, 0, "", exif_focal)                                                                        \
     F(camera.exact, "exact-intrinsics", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced, "camera",  \

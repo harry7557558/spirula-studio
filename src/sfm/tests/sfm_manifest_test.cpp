@@ -479,6 +479,47 @@ static int cmdManifestTest(int, char**) {
     }
 
     {
+        // A principal point, per group from the manifest and the CLI, and dataset-wide.
+        const std::string pp = dir + "/pp.yaml";
+        write_file(pp, "cameras:\n  - prefix: cam0\n    focal: 1000\n"
+                       "    principal_point: [1210, 1180]\n    exact: true\n");
+        Manifest m = manifest_read(pp);
+        check(m.cameras.size() == 1 && m.cameras[0].principal_point ==
+                                           std::vector<double>({1210, 1180}),
+              "a manifest principal point is read");
+        for (bool json : {false, true}) {
+            write_file(dir + "/pp_roundtrip.yaml", manifest_write(m, json));
+            check(manifest_read(dir + "/pp_roundtrip.yaml").cameras[0].principal_point ==
+                      m.cameras[0].principal_point,
+                  "a principal point round trips through YAML and JSON");
+        }
+        SfmConfig c;
+        std::string ci;
+        parseCameraOverride("cam1=1300,1250", OverrideKind::PrincipalPoint, c.camera.overrides);
+        c.principal_point = "1100,1105";
+        check(manifest_apply(m, c, {}, ci).empty() && c.finalize(CMD_AUTO).empty(),
+              "principal points reach the camera setup");
+        std::vector<ImageEntry> images = {{"cam0/a.jpg", 0}, {"cam1/a.jpg", 0}, {"a.jpg", 0}};
+        std::vector<FeatureSet> feats(3);
+        for (FeatureSet& f : feats) f.width = f.height = 2464;
+        const CameraSetup s = buildCameras(images, feats, c.camera);
+        const Camera& c0 = s.cameras.at(s.ids[0]);
+        const Camera& c1 = s.cameras.at(s.ids[1]);
+        const Camera& c2 = s.cameras.at(s.ids[2]);
+        check(c0.cx == 1210 && c0.cy == 1180 && c0.fx == 1000 && s.held.count(s.ids[0]),
+              "a manifest group's principal point starts it, held with its focal");
+        check(c1.cx == 1300 && c1.cy == 1250 && c2.cx == 1100 && c2.cy == 1105,
+              "a CLI group's and the dataset-wide principal point start theirs");
+        SfmConfig bad;
+        check(!parseCameraOverride("cam0=1,2,3", OverrideKind::PrincipalPoint, bad.camera.overrides),
+              "a principal point is two numbers");
+        const auto before = stageSignature(c, CMD_MATCH);
+        c.camera.overrides[0].cy += 1;
+        check(stageSignature(c, CMD_MATCH) != before,
+              "a group's principal point is part of the match signature");
+    }
+
+    {
         // Moving a dataset + sibling video keeps manifest paths and extract signatures working.
         const std::filesystem::path old_parent = std::filesystem::path(dir) / "old_parent";
         const std::filesystem::path old_ws = old_parent / "dataset";

@@ -130,6 +130,15 @@ Manifest manifest_read(const std::string& path) {
                     mc.distortion.push_back(d.num);
                 }
             }
+            if (const JsonValue* v = c.find("principal_point")) {
+                if (!v->is_array() || v->arr.size() != 2)
+                    bad(path, "principal_point: expected [cx, cy]");
+                for (const JsonValue& p : v->arr) {
+                    if (p.type != JsonValue::Type::Number || !std::isfinite(p.num))
+                        bad(path, "principal_point: expected finite numbers");
+                    mc.principal_point.push_back(p.num);
+                }
+            }
             if (const JsonValue* v = c.find("params")) {
                 CamModel model;
                 if (mc.model.empty() || !parseCamModelName(mc.model, model))
@@ -328,6 +337,12 @@ std::string manifest_write(const Manifest& m, bool json) {
                 for (double x : c.params) p.arr.push_back(number(x));
                 e.obj.emplace_back("params", std::move(p));
             }
+            if (c.principal_point.size() == 2) {
+                JsonValue p;
+                p.type = JsonValue::Type::Array;
+                for (double x : c.principal_point) p.arr.push_back(number(x));
+                e.obj.emplace_back("principal_point", std::move(p));
+            }
             cams.arr.push_back(std::move(e));
         }
         root.obj.emplace_back("cameras", std::move(cams));
@@ -447,6 +462,11 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
                 cfg.camera.extra = c.distortion;
             if (!c.params.empty() && cfg.camera_model == c.model)
                 cfg.camera.params = c.params;
+            if (c.principal_point.size() == 2 && !seen.count("principal-point")) {
+                cfg.camera.has_pp = true;
+                cfg.camera.cx = c.principal_point[0];
+                cfg.camera.cy = c.principal_point[1];
+            }
             if (c.exact) cfg.camera.exact = true;
             continue;
         }
@@ -468,6 +488,11 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
             o.extra = c.distortion;
         }
         o.params = c.params;
+        if (c.principal_point.size() == 2) {
+            o.has_pp = true;
+            o.cx = c.principal_point[0];
+            o.cy = c.principal_point[1];
+        }
         o.exact = c.exact;
         // Among equal-length prefixes the earliest entry wins
         // (cameraOverrideFor), and the command line's were pushed while argv

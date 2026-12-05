@@ -349,14 +349,25 @@ pixel units. Existing CLI camera overrides retain precedence. Bundle adjustment
 still refines focal lengths; `--no-refine-extra-params --no-final-extra-params`
 holds distortion and the principal point at their supplied values.
 
+`principal_point: [cx, cy]` on a manifest camera, or `--principal-point
+[PREFIX=]CX,CY`, starts that group's principal point there instead of the
+image centre, in pixels of its images; `params` and a group's own setting win
+over a dataset-wide one. The finishing pass still refines it unless the
+camera is held.
+
 `exact: true` on a manifest camera that gives a `focal`, `distortion` or
 `params` says the lens was measured: that camera's intrinsics are held in
 every solve (`CameraSetup::held`), no focal search touches it, and the
 match database carries the flag to `map`. `--exact-intrinsics` says the same
-of the dataset-wide `--focal`, `--distortion` or parameters. Spirula Studio
-writes one or the other for an "Exact" box ticked beside a focal: an input's
-own, or the "Initial focal length" under Advanced. A wrong value held bends
-the model, and nothing will say so.
+of the dataset-wide `--focal`, `--distortion` or parameters. A wrong value
+held bends the model, and nothing will say so.
+
+Spirula Studio writes its "Starting intrinsics" table (Advanced > Mapping) as
+one manifest camera per lens folder: focal, distortion in the model's order,
+principal point and `exact`. A box left empty takes the file's factory
+calibration (below) refitted to the row's model -- the fisheye models by the
+same refit `spirula sfm` uses, the pinhole family by `data/DistortionFit` --
+else the row above's when the model matches, else nothing.
 
 A DJI `.OSV` (Avata 360, Osmo 360, Osmo 360 II) or Xtra 360 `.XTV` named by
 `--telemetry` or a manifest capture supplies the same thing unasked: its clip
