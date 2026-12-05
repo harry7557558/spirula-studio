@@ -84,6 +84,61 @@ bool combo_msgs(const char* id, int* cur, const Msg* const* items, int n) {
     return ui::ComboRaw(id, cur, v);
 }
 
+// A stepping drag under the app's own slider skin. The drag stays unquantized:
+// Shift quantizes only what is shown, so the pointer carries the value across a
+// step. Written to move into Ui.h unchanged.
+bool snap_slider(const char* id, float* v, float lo, float hi, float step,
+                 const char* fmt) {
+    return ui::detail::track_slider(
+        false, 0.0,
+        [&] {
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = std::max(1.0f, ImGui::CalcItemWidth());
+            const float h = ImGui::GetFrameHeight();
+            ImGui::InvisibleButton(id, ImVec2(w, h));
+            float* drag = ImGui::GetStateStorage()->GetFloatRef(ImGui::GetID(id), *v);
+            bool moved = false;
+            if (ImGui::IsItemActivated()) {
+                *drag = std::clamp(lo + (ImGui::GetIO().MousePos.x - p.x) / w * (hi - lo), lo, hi);
+                moved = true;
+            } else if (ImGui::IsItemActive() && ImGui::GetIO().MouseDelta.x != 0.0f) {
+                *drag = std::clamp(*drag + ImGui::GetIO().MouseDelta.x / w * (hi - lo), lo, hi);
+                moved = true;
+            }
+            if (moved) {
+                const bool snap = step > 0.0f && ImGui::GetIO().KeyShift;
+                *v = snap ? std::clamp(std::round(*drag / step) * step, lo, hi) : *drag;
+            }
+            // Tick marks at every stop: what tells a snapping field from an
+            // ordinary slider.
+            if (step > 0.0f) {
+                const float pad = 2.0f;
+                const float usable = std::max(1.0f, w - 2.0f * pad);
+                const float grab = std::min(ImGui::GetStyle().GrabMinSize, usable);
+                const int stops = (int)std::floor((hi - lo) / step) + 1;
+                if (stops <= 60) {
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    const ImU32 col = ImGui::GetColorU32(ImGuiCol_Text, 0.55f);
+                    for (int k = 0; k < stops; k++) {
+                        const float at = lo + (float)k * step;
+                        if (at > hi) break;
+                        const float x = p.x + pad + 0.5f * grab +
+                                        std::clamp((at - lo) / (hi - lo), 0.0f, 1.0f) * (usable - grab);
+                        dl->AddLine(ImVec2(x, p.y + h - 6.0f), ImVec2(x, p.y + h - 1.0f), col, 1.0f);
+                    }
+                }
+            }
+            char text[32];
+            std::snprintf(text, sizeof text, fmt, *v);
+            const ImVec2 ts = ImGui::CalcTextSize(text);
+            ImGui::GetWindowDrawList()->AddText(
+                ImVec2(p.x + (w - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f),
+                ImGui::GetColorU32(ImGuiCol_Text), text);
+            return moved;
+        },
+        [&] { return ui::detail::slider_fraction(*v, lo, hi, 0); });
+}
+
 }  // namespace
 
 
@@ -1080,10 +1135,7 @@ void RenderSession::draw_effects_section(float full) {
         ImGui::SameLine();
         float heading = _project.background_heading;
         ImGui::SetNextItemWidth(std::max(1.0f, room - combo_w - style.ItemSpacing.x));
-        if (ui::SliderFloatRaw("##bgheading", &heading, 0.0f, 360.0f, "%.0f\xc2\xb0")) {
-            // Shift snaps, so a horizon or a sun can be put on a round angle.
-            if (ImGui::GetIO().KeyShift) heading = std::round(heading / 45.0f) * 45.0f;
-            if (heading >= 360.0f) heading -= 360.0f;
+        if (snap_slider("##bgheading", &heading, 0.0f, 360.0f, 45.0f, "%.0f\xc2\xb0")) {
             _project.background_heading = heading;
             project_changed();
         }
