@@ -100,6 +100,17 @@ for A/B testing):
   forces one width on every kernel: A/B timing, and on RDNA a stand-in for
   wave64-only GCN (docs/testing.md). A device whose narrowest compute
   subgroup is over 64 is refused in `probe_device`.
+- Pipeline cache: compute pipelines are created through one `VkPipelineCache`,
+  loaded from `vk-pipeline-cache-<vendorID>-<deviceID>.bin` in the app cache
+  directory (`app::cache_dir()`) and written back at exit when its serialized
+  size changed, merged with what another process saved meanwhile (a process
+  that finds the save lock taken skips its save). On MoltenVK it holds the
+  SPIR-V -> MSL translation: on an M3 the first training step took 4.1 s
+  without it and 0.06 s with it, nearly all of the difference in SPIRV-Cross.
+  The header carries a build key from the blobs' names, sizes and ends, so a
+  rebuild usually starts afresh (stale entries never match), and a payload hash
+  (a damaged file is dropped; MoltenVK throws on some bad payloads).
+  `SS_VK_PIPELINE_CACHE=<file>` moves it, `=0` turns it off.
 
 ## Memory model
 
