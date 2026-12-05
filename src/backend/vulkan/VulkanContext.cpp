@@ -724,6 +724,13 @@ uint64_t Context::submit(VkCommandBuffer cb) {
     return value;
 }
 
+bool Context::reached(uint64_t value) {
+    uint64_t current = 0;
+    return vkGetSemaphoreCounterValue(_device, _timeline, &current) ==
+               VK_SUCCESS &&
+           current >= value;
+}
+
 bool Context::wait(uint64_t value) {
     if (value == 0) return true;
     // Spin on the counter before the blocking wait to save the park/wake
