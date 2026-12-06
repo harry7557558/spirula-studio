@@ -295,7 +295,9 @@ __global__ void fused_adamtr_rgb_sh_optim_kernel(
     const float eps_tr,
     const float sh_reg_weight,
     const float grad_scale,
-    const int step
+    const int step,
+    const uint32_t sb_first,
+    const float sb_lr
 ) {
     const int64_t idx = (int64_t)blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -308,9 +310,23 @@ __global__ void fused_adamtr_rgb_sh_optim_kernel(
         float x = param[idx];
         float v = grad[idx];
         if constexpr (zero_grad) grad[idx] = 0.0f;
-        v = grad_scale * v + sh_reg_weight * x;
         float m_val = exp_avg[idx];
         float v_val = exp_avg_sq[idx];
+
+        // A lobe cell (SbOptimCells): its own rate, no regularizer, no
+        // trust region.
+        if (sb_first != 0xffffffffu && (uint64_t)(idx % (3 * num_sh)) >= sb_first) {
+            v *= grad_scale;
+            m_val = beta1 * m_val + (1.0f - beta1) * v;
+            v_val = beta2 * v_val + (1.0f - beta2) * v * v;
+            const float d = -(sb_lr / bias_correction1) * m_val /
+                            (sqrtf(v_val / bias_correction2) + eps);
+            param[idx] = x + (isfinite(d) ? d : 0.0f);
+            exp_avg[idx] = m_val;
+            exp_avg_sq[idx] = v_val;
+            return;
+        }
+        v = grad_scale * v + sh_reg_weight * x;
 
         // SH stays in coefficient space -- the DC reparameterization does not
         // extend here, because linearizing it about the DC colour needs
@@ -359,7 +375,6 @@ void fused_adamtr_linear_rgb_sh_optim(
     SbOptimCells sb,
     float grad_scale, bool zero_grad
 ) {
-    sh_only_cells(sb, "fused_adamtr_linear_rgb_sh_optim");
     int64_t colors_numel = _tv_numel(colors);
     const int64_t num_gs = colors_numel / 3;
     if (num_gs == 0)
@@ -368,6 +383,7 @@ void fused_adamtr_linear_rgb_sh_optim(
     if (num_sh == 0)
         return;
     const int64_t num_params = num_gs * num_sh * 3;
+    const uint32_t sb_first = sb.first_in(3 * num_sh);
 
     auto kfn = zero_grad ? fused_adamtr_rgb_sh_optim_kernel<true,  true>
                          : fused_adamtr_rgb_sh_optim_kernel<true,  false>;
@@ -389,7 +405,8 @@ void fused_adamtr_linear_rgb_sh_optim(
         eps_tr,
         2.0f * sh_reg_weight / (float)(3 * num_gs),
         grad_scale,
-        step
+        step,
+        sb_first, sb.lr
     );
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
@@ -412,7 +429,6 @@ void fused_adamtr_rgb_sh_optim(
     SbOptimCells sb,
     float grad_scale, bool zero_grad
 ) {
-    sh_only_cells(sb, "fused_adamtr_rgb_sh_optim");
     int64_t colors_numel = _tv_numel(colors);
     const int64_t num_gs = colors_numel / 3;
     if (num_gs == 0)
@@ -421,6 +437,7 @@ void fused_adamtr_rgb_sh_optim(
     if (num_sh == 0)
         return;
     const int64_t num_params = num_gs * num_sh * 3;
+    const uint32_t sb_first = sb.first_in(3 * num_sh);
 
     auto kfn = zero_grad ? fused_adamtr_rgb_sh_optim_kernel<false, true>
                          : fused_adamtr_rgb_sh_optim_kernel<false, false>;
@@ -442,7 +459,8 @@ void fused_adamtr_rgb_sh_optim(
         eps_tr,
         2.0f * sh_reg_weight / (float)(3 * num_gs),
         grad_scale,
-        step
+        step,
+        sb_first, sb.lr
     );
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }

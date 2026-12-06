@@ -30,6 +30,12 @@ struct _ShColorTrust {
     }
 };
 
+// A cell of a row's lobes (SbOptimCells): its own rate, no regularizer, no
+// trust region. sb_first is UINT32_MAX for rows without.
+__device__ __forceinline__ bool _sb_lobe_cell(int64_t idx, int stride, uint32_t sb_first) {
+    return sb_first != 0xffffffffu && (uint64_t)(idx % stride) >= sb_first;
+}
+
 // ================
 // Fused appearance optimizer
 // ================
@@ -47,7 +53,9 @@ __global__ void fused_adam_with_steps_kernel(
     const float decay_offset,
     const float grad_scale,
     const int64_t numel,
-    const int stride
+    const int stride,
+    const uint32_t sb_first,
+    const float sb_lr
 ) {
     static constexpr float eps = 1e-15f;
     static constexpr float beta1 = 0.9f;
@@ -55,6 +63,7 @@ __global__ void fused_adam_with_steps_kernel(
 
     const int64_t idx = (int64_t)blockIdx.x * (int64_t)blockDim.x + (int64_t)threadIdx.x;
     if (idx >= numel) return;
+    const bool lobe = _sb_lobe_cell(idx, stride, sb_first);
 
     float step = (float)(steps ? steps[idx / stride] : scalar_step);
     float inv_bias_correction1 = 1.0f / (1.0f - powf(beta1, step));
@@ -67,7 +76,8 @@ __global__ void fused_adam_with_steps_kernel(
     if constexpr (zero_grad)
         grad[idx] = 0.0f;
     v *= grad_scale;
-    v += decay * (fmaxf(x - decay_offset, 0.0f) + fminf(x + decay_offset, 0.0f));
+    if (!lobe)
+        v += decay * (fmaxf(x - decay_offset, 0.0f) + fminf(x + decay_offset, 0.0f));
     float g1 = exp_avg[idx];
     float g2 = exp_avg_sq[idx];
     // Self-heal: a moment that is already non-finite would otherwise pin this
@@ -78,7 +88,7 @@ __global__ void fused_adam_with_steps_kernel(
     g1 = beta1 * g1 + (1.0f - beta1) * v;
     g2 = beta2 * g2 + (1.0f - beta2) * v * v;
 
-    float x_new = x - lr * inv_bias_correction1 * g1 /
+    float x_new = x - (lobe ? sb_lr : lr) * inv_bias_correction1 * g1 /
                           (sqrtf(g2 * inv_bias_correction2) + eps);
 
     // For the per-photo appearance tables (PPISP, bilagrid) one non-finite
@@ -103,11 +113,11 @@ void fused_adam_step(
     SbOptimCells sb,
     float grad_scale, bool zero_grad
 ) {
-    sh_only_cells(sb, "fused_adam_step");
     int64_t param_numel = param.numel();
     if (param_numel == 0 || num_splats == 0)
         return;
     int stride = (int)(param_numel / num_splats);
+    const uint32_t sb_first = sb.first_in(stride);
 
     // l2_reg weighs each RGB coefficient of a row alike (its channel mean, averaged over splats), so an
     // SH row's penalty per coefficient does not depend on the degree.
@@ -124,7 +134,8 @@ void fused_adam_step(
         l2_reg_offset,
         grad_scale,
         num_splats*stride,
-        stride
+        stride,
+        sb_first, sb.lr
     );
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
@@ -192,7 +203,9 @@ __global__ void fused_adam_with_steps_8bit_kernel(
     const float grad_scale,
     [[maybe_unused]] const ColorTrustState ct,
     const int64_t numel,
-    const int stride
+    const int stride,
+    const uint32_t sb_first,
+    const float sb_lr
 ) {
     using QState = QuantizedAdamState<QUANT_BITS, BLOCK_SIZE>;
     static constexpr float eps = 1e-15f;
@@ -201,6 +214,7 @@ __global__ void fused_adam_with_steps_8bit_kernel(
 
     const int64_t idx = (int64_t)blockIdx.x * BLOCK_SIZE + (int64_t)threadIdx.x;
     bool inside = (idx < numel);
+    const bool lobe = _sb_lobe_cell(idx, stride, sb_first);
 
     float step = (float)(steps ? steps[idx / stride] : scalar_step);
     float inv_bias_correction1 = 1.0f / (1.0f - powf(beta1, step));
@@ -214,11 +228,12 @@ __global__ void fused_adam_with_steps_8bit_kernel(
         if (inside) grad[idx] = 0.0f;
     }
     v *= grad_scale;
-    v += decay * (fmaxf(x - decay_offset, 0.0f) + fminf(x + decay_offset, 0.0f));
+    if (!lobe)
+        v += decay * (fmaxf(x - decay_offset, 0.0f) + fminf(x + decay_offset, 0.0f));
 
     [[maybe_unused]] _ShColorTrust trust;
     if constexpr (color_trust_linear) {
-        if (inside) {
+        if (inside && !lobe) {
             trust = _ShColorTrust::make(ct, idx, stride);
             v *= trust.scale;
         }
@@ -239,9 +254,10 @@ __global__ void fused_adam_with_steps_8bit_kernel(
     g1 = beta1 * g1 + (1.0f - beta1) * v;
     g2 = beta2 * g2 + (1.0f - beta2) * v*v;
 
-    float delta = -lr * inv_bias_correction1 * g1 /
+    float delta = -(lobe ? sb_lr : lr) * inv_bias_correction1 * g1 /
                   (sqrtf(g2 * inv_bias_correction2) + eps);
-    if constexpr (color_trust_linear) delta = trust.clamp_step(delta);
+    if constexpr (color_trust_linear)
+        if (!lobe) delta = trust.clamp_step(delta);
     x += delta;
     if (inside) param[idx] = x;
 
@@ -298,11 +314,11 @@ void fused_adam_step_quantized(
     SbOptimCells sb,
     float grad_scale, bool zero_grad
 ) {
-    sh_only_cells(sb, "fused_adam_step_quantized");
     int64_t param_numel = param.numel();
     if (param_numel == 0 || num_splats == 0)
         return;
     int stride = (int)(param_numel / num_splats);
+    const uint32_t sb_first = sb.first_in(stride);
     constexpr int BLOCK_SIZE = 256;
 
     #define _ARGS_TAIL \
@@ -310,7 +326,7 @@ void fused_adam_step_quantized(
         lr, step, per_splat_steps.data_ptr(), \
         2.0f*l2_reg/(float)(num_splats*3), l2_reg_offset, \
         grad_scale, color_trust, \
-        num_splats*stride, stride
+        num_splats*stride, stride, sb_first, sb.lr
 
     #define _PICK_Q(BITS) \
         (zero_grad \
@@ -374,7 +390,9 @@ __global__ void fused_adam_with_steps_qq_kernel(
     const float grad_scale,
     [[maybe_unused]] const ColorTrustState ct,
     const int64_t numel,
-    const int stride
+    const int stride,
+    const uint32_t sb_first,
+    const float sb_lr
 ) {
     using QState     = QuantizedAdamState<OPTIM_BITS, BLOCK_SIZE>;
     using QValue     = QuantizedTensor<VALUE_BITS, BLOCK_SIZE>;
@@ -384,6 +402,7 @@ __global__ void fused_adam_with_steps_qq_kernel(
 
     const int64_t idx = (int64_t)blockIdx.x * BLOCK_SIZE + (int64_t)threadIdx.x;
     bool inside = (idx < numel);
+    const bool lobe = _sb_lobe_cell(idx, stride, sb_first);
 
     float step = (float)(steps ? steps[idx / stride] : scalar_step);
     float inv_bias_correction1 = 1.0f / (1.0f - powf(beta1, step));
@@ -408,11 +427,12 @@ __global__ void fused_adam_with_steps_qq_kernel(
         if (inside && grad) grad[idx] = 0.0f;   // quantized grad is zeroed via _alloc_grad_buffers
     }
     v *= grad_scale;
-    v += decay * (fmaxf(x - decay_offset, 0.0f) + fminf(x + decay_offset, 0.0f));
+    if (!lobe)
+        v += decay * (fmaxf(x - decay_offset, 0.0f) + fminf(x + decay_offset, 0.0f));
 
     [[maybe_unused]] _ShColorTrust trust;
     if constexpr (color_trust_linear) {
-        if (inside) {
+        if (inside && !lobe) {
             trust = _ShColorTrust::make(ct, idx, stride);
             v *= trust.scale;
         }
@@ -430,9 +450,10 @@ __global__ void fused_adam_with_steps_qq_kernel(
     g1 = beta1 * g1 + (1.0f - beta1) * v;
     g2 = beta2 * g2 + (1.0f - beta2) * v * v;
 
-    float delta = -lr * inv_bias_correction1 * g1 /
+    float delta = -(lobe ? sb_lr : lr) * inv_bias_correction1 * g1 /
                   (sqrtf(g2 * inv_bias_correction2) + eps);
-    if constexpr (color_trust_linear) delta = trust.clamp_step(delta);
+    if constexpr (color_trust_linear)
+        if (!lobe) delta = trust.clamp_step(delta);
     x += delta;
 
     // ---- value bounds block-reduce (float2 min/max) ----
@@ -518,10 +539,10 @@ void fused_adam_step_quantized_value(
     SbOptimCells sb,
     float grad_scale, bool zero_grad
 ) {
-    sh_only_cells(sb, "fused_adam_step_quantized_value");
     if (param_numel == 0 || num_splats == 0)
         return;
     int stride = (int)(param_numel / num_splats);
+    const uint32_t sb_first = sb.first_in(stride);
     constexpr int BLOCK_SIZE = 256;
 
     #define _ARGS_TAIL_QQ \
@@ -529,7 +550,7 @@ void fused_adam_step_quantized_value(
         lr, step, per_splat_steps.data_ptr(), \
         2.0f*l2_reg/(float)(num_splats*3), l2_reg_offset, \
         grad_scale, color_trust, \
-        num_splats*stride, stride
+        num_splats*stride, stride, sb_first, sb.lr
 
     // 16 instantiations: (optim_bits in {4, 8}) x (value_bits in {8, 16}) x
     // (zero_grad) x (color_trust_linear). Throw on any other combination.

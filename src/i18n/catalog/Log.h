@@ -2794,26 +2794,6 @@ SS_MSG(bad_sb_lobes,
     NL("sb_lobes moet tussen 0 en {0} liggen"),
     RU("sb_lobes должен быть от 0 до {0}"),
     TR("sb_lobes 0 ile {0} arasında olmalı"));
-SS_MSG(sb_lobes_need_vulkan,
-    EN("spherical-beta lobes (--sb-lobes) need the Vulkan build of spirula"),
-    JA("球面ベータのローブ（--sb-lobes）には Vulkan 版の spirula が必要です"),
-    ZH_HANS("球面 Beta 波瓣（--sb-lobes）需要 Vulkan 版本的 spirula"),
-    ZH_HANT("球面 Beta 波瓣（--sb-lobes）需要 Vulkan 版本的 spirula"),
-    KO("구면 베타 로브(--sb-lobes)에는 Vulkan 빌드의 spirula가 필요합니다"),
-    DE("sphärische Beta-Keulen (--sb-lobes) brauchen den Vulkan-Build von "
-       "spirula"),
-    FR("les lobes bêta sphériques (--sb-lobes) nécessitent la version Vulkan "
-       "de spirula"),
-    ES("los lóbulos beta esféricos (--sb-lobes) requieren la compilación "
-       "Vulkan de spirula"),
-    PT("os lóbulos beta esféricos (--sb-lobes) exigem a compilação Vulkan do "
-       "spirula"),
-    IT("i lobi beta sferici (--sb-lobes) richiedono la build Vulkan di spirula"),
-    NL("sferische bètalobben (--sb-lobes) vereisen de Vulkan-build van "
-       "spirula"),
-    RU("сферическим бета-лепесткам (--sb-lobes) нужна сборка spirula с Vulkan"),
-    TR("küresel beta lobları (--sb-lobes) spirula'nın Vulkan derlemesini "
-       "gerektirir"));
 SS_MSG(warn_init_ply_ignored,
     EN("warning: --resume restores the checkpoint's own splats, so --init-ply "
        "is ignored"),

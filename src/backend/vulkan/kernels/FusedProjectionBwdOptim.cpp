@@ -107,7 +107,7 @@ void launch_fpbo_vk(
     // The row holds the model's every band; the kernel's degree is capped at
     // the runtime warmup degree (mirrors the CUDA dispatcher).
     const uint32_t num_sh_buffer = (uint32_t)(wb.raw_stride(5) / 3);
-    const vkk::ColorSpec cs = vkk::color_spec(color, num_sh_buffer);
+    const ColorSpec cs = color_spec(color, num_sh_buffer);
     const int sh_degree = (int)cs.sh_degree;
 
     const uint32_t C = (uint32_t)std::get<2>(viewmats)[0];

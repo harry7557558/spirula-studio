@@ -24,6 +24,7 @@
 #include <random>
 #include <utility>
 #include <vector>
+#include "backend/tests/LobeRows.h"
 #include "backend/tests/ScreenRows.h"
 
 using backend::MemcpyKind;
@@ -174,6 +175,7 @@ int main(int argc, char** argv) {
         bool per_splat_steps;
         bool densify;
         bool surfel = false;   // 2dgs: 3dgut's optimizer with the surfel scales
+        int lobes = 0;         // spherical-beta lobes after the stored SH 4 bands
     };
     // Rows 1 and 2 differ only in the tier, so the NONE fast path is read
     // against a distorted neighbour.
@@ -190,6 +192,13 @@ int main(int argc, char** argv) {
         {0, true, 0, 0, 4, 1, true, false, false, 31, false, false},
         {2, false, 0, 2, 3, 0, false, false, true, 7, false, true, true},
         {2, true, 3, 0, 1, 1, false, false, true, 7, false, false, true},
+        // Lobes, last so the configs above keep their draws; the bands
+        // below SH 4 leave warmup cells between the active ones and the lobes.
+        {0, false, 0, 1, 4, 0, false, false, false, 31, false, true, false, 2},
+        {2, true, 1, 0, 1, 1, true, false, true, 7, false, false, false, 2},
+        {1, false, 0, 2, 0, 1, false, true, false, 0, true, false, false, 2},
+        {0, true, 3, 0, 3, 0, false, false, true, 31, false, true, false, 2},
+        {2, false, 0, 0, 2, 1, false, false, false, 7, false, true, true, 2},
     };
 
     // The float ranges the surfel rows write, held to zero violations: the
@@ -206,14 +215,17 @@ int main(int argc, char** argv) {
         float* d_scales = upload(scales);
         float* d_opac = upload(opac);
         float* d_dc = upload(dc);
-        float* d_sh = upload(sh);
+        // The colour rows: SH 4, then the config's lobes.
+        const int K = NUM_SH + 2 * cfg.lobes;
+        float* d_sh = upload(cfg.lobes ? lobe_rows::append(sh, N, NUM_SH, cfg.lobes, 7301u)
+                                       : sh);
         std::vector<DeviceTensorFloatND> splats = {
             DeviceTensorFloatND(ttv(d_means, {N, 3, 1})),
             DeviceTensorFloatND(ttv(d_quats, {N, 4, 1})),
             DeviceTensorFloatND(ttv(d_scales, {N, 3, 1})),
             DeviceTensorFloatND(ttv(d_opac, {N, 1, 1})),
             DeviceTensorFloatND(ttv(d_dc, {N, 3, 1})),
-            DeviceTensorFloatND(ttv(d_sh, {N, NUM_SH * 3, 1})),
+            DeviceTensorFloatND(ttv(d_sh, {N, K * 3, 1})),
         };
         std::vector<DeviceTensorFloatND> splats_fwd = splats;
         std::optional<TorchTensorView> q_val_packed, q_val_bounds;
@@ -223,7 +235,7 @@ int main(int argc, char** argv) {
         float *d_shq_b = nullptr, *d_shv_b = nullptr;
         std::optional<TorchTensorView> shq_tv, shq_b_tv, shv_tv, shv_b_tv;
         // FPBO layout: whole 256-splat blocks of whole u32 words.
-        const int64_t cells = sh_fpbo_cells(N, NUM_SH);
+        const int64_t cells = sh_fpbo_cells(N, K);
         if (level1) {
             // Zero packed + zero bounds is the codec's documented valid
             // initial state (decodes to exactly (0, 0) on both backends).
@@ -250,7 +262,7 @@ int main(int argc, char** argv) {
             shv_b_tv = ttv(d_shv_b, {NB, 2});
             // Forward reads the SH values via the codec (FPBO layout).
             splats_fwd[5] = DeviceTensorFloatND(
-                ttv(nullptr, {N, NUM_SH * 3, 1}));
+                ttv(nullptr, {N, K * 3, 1}));
             q_val_packed = shv_tv;
             q_val_bounds = shv_b_tv;
         }
@@ -263,11 +275,11 @@ int main(int argc, char** argv) {
             auto fn = cfg.prim == 0   ? projection_3dgs_packed_forward
                       : cfg.prim == 1 ? projection_mip_packed_forward
                                       : projection_3dgut_packed_forward;
-            auto out = fn(N, ColorBasis{cfg.max_deg, 0}, splats_fwd, ttv(d_vm, {C, 16}),
+            auto out = fn(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats_fwd, ttv(d_vm, {C, 16}),
                           ttv(d_intr, {C, 4}), W, H, cams[cfg.cam],
                           dist_fixture::kTierNames[cfg.dist],
                           dist_tv(cfg.dist), radii, q_val_packed,
-                          q_val_bounds, (uint32_t)NUM_SH, level1 ? 16 : 32,
+                          q_val_bounds, (uint32_t)K, level1 ? 16 : 32,
                           level1 ? 0 : 256);
             cam_ids = std::get<0>(out);
             gauss_ids = std::get<1>(out);
@@ -277,11 +289,11 @@ int main(int argc, char** argv) {
             auto fn = cfg.prim == 0   ? projection_3dgs_forward
                       : cfg.prim == 1 ? projection_mip_forward
                                       : projection_3dgut_forward;
-            auto out = fn(N, ColorBasis{cfg.max_deg, 0}, splats_fwd, ttv(d_vm, {C, 16}),
+            auto out = fn(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats_fwd, ttv(d_vm, {C, 16}),
                           ttv(d_intr, {C, 4}), W, H, cams[cfg.cam],
                           dist_fixture::kTierNames[cfg.dist],
                           dist_tv(cfg.dist), radii, q_val_packed,
-                          q_val_bounds, (uint32_t)NUM_SH, level1 ? 16 : 32,
+                          q_val_bounds, (uint32_t)K, level1 ? 16 : 32,
                           level1 ? 0 : 256);
             aabb_2d = std::get<0>(out);
         }
@@ -315,7 +327,7 @@ int main(int argc, char** argv) {
         }
 
         // --- world-space gradients (vw_mask) ---
-        const int wch[6] = {3, 4, 3, 1, 3, 3 * NUM_SH};
+        const int wch[6] = {3, 4, 3, 1, 3, 3 * K};
         std::vector<DeviceTensorFloatND> v_world;
         for (int c = 0; c < 6; c++) {
             if (c < 5 && (cfg.vw_mask >> c) & 1) {
@@ -430,7 +442,7 @@ int main(int argc, char** argv) {
             if (cfg.packed && call == 1)
                 backend::memcpy_sync(gauss_ids.data_ptr(), gauss_host.data(),
                                      n_isect * 4, MemcpyKind::HostToDevice);
-            fn(N, ColorBasis{cfg.max_deg, 0}, splats, ttv(d_vm, {C, 16}),
+            fn(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats, ttv(d_vm, {C, 16}),
                ttv(d_intr, {C, 4}), W, H, cams[cfg.cam],
                dist_fixture::kTierNames[cfg.dist], dist_tv(cfg.dist),
                cam_ids, gauss_ids, aabb_2d, v_world,
@@ -466,7 +478,7 @@ int main(int argc, char** argv) {
         readback_f(acc_f, d_opac, N);
         readback_f(acc_f, d_dc, N * 3);
         if (!level1)
-            readback_f(acc_f, d_sh, N * NUM_SH * 3);
+            readback_f(acc_f, d_sh, N * K * 3);
         if (cfg.non_sh) {
             const int prims[5] = {3, 4, 3, 1, 3};
             for (int c = 0; c < 5; c++) {
@@ -485,8 +497,8 @@ int main(int argc, char** argv) {
             readback_qadam(acc_c, d_shq, cells, 8);
             readback_u16(acc_c, d_shv, cells);
         } else {
-            readback_f(acc_f, g1_ptrs[5], N * NUM_SH * 3);
-            readback_f(acc_f, g2_ptrs[5], N * NUM_SH * 3);
+            readback_f(acc_f, g1_ptrs[5], N * K * 3);
+            readback_f(acc_f, g2_ptrs[5], N * K * 3);
         }
         if (cfg.densify)
             readback_f(acc_f, d_ds, N);

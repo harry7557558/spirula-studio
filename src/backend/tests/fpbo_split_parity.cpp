@@ -450,9 +450,7 @@ static int run(int lobes) {
 
 int main() {
     int failures = run(0);
-#ifdef SS_BACKEND_VULKAN
     failures += run(2);
-#endif
     std::printf("fpbo_split_parity: %s\n", failures ? "FAILED" : "PASSED");
     return failures ? 1 : 0;
 }

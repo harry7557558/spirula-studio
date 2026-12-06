@@ -1099,9 +1099,6 @@ std::string train_config_error(const TrainConfig& c) {
          c.densify_score_blend_world_grad != 0.0f || !(c.densify_score_power > 0.0f) ||
          !(c.densify_loss_map_power > 0.0f)))
         return lmsg::learned_score_needs.get();
-#ifndef SS_BACKEND_VULKAN
-    if (c.sb_lobes > 0) return lmsg::sb_lobes_need_vulkan.get();
-#endif
     return {};
 }
 

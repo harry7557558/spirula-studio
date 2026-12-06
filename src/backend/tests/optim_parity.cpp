@@ -1,20 +1,15 @@
 // Backend parity tool for the optimizer launch APIs (fused Adam fp32 /
-// quantized-state / doubly-quantized, AdaGrad, float_add_into,
-// increment_int32_inplace, densify_update_weight). The SAME source builds
-// under both backends:
+// quantized-state / doubly-quantized, also on rows with spherical-beta
+// lobes, AdaGrad, float_add_into, increment_int32_inplace,
+// densify_update_weight). The SAME source builds under both backends:
 //
 //   CUDA build:   ./optim_parity dump ref.bin
 //   Vulkan build: ./optim_parity compare ref.bin   (per device)
 //
-// Ref format: [nf, floats..., nc, int32 codes...]. Floats compare with the
-// usual fast-math tolerance. Quantized packed cells are decoded host-side
-// into their integer codes and compare as the codes channel with a +-1
-// allowance (the Vulkan backend emulates log1pf/expm1f, which can move a
-// borderline cell by one quantization step).
-//
-// densify_update_weight's Median mode draws hash14 randomness whose float
-// arithmetic is contraction-sensitive (can differ CUDA vs Vulkan), so for
-// that mode only the deterministic count channel (accum.y) is compared.
+// Ref format: [nf, floats..., nc, int32 codes...]. Quantized cells compare as
+// integer codes, +-1 (Vulkan emulates log1pf/expm1f). densify_update_weight's
+// Median mode compares only its count channel: its hash14 draws are
+// contraction-sensitive.
 
 #include <kernels/optim/Optimizer.cuh>
 #include <kernels/densify/Densify.cuh>
@@ -296,6 +291,92 @@ int main(int argc, char** argv) {
         backend::memcpy_sync(got.data(), d_data, ni * 4,
                              MemcpyKind::DeviceToHost);
         for (auto v : got) codes.push_back(v);
+    }
+
+    // ---- rows with spherical-beta lobes (SbOptimCells), own draws ----
+    // SH 1 then two lobes: the lobe cells take their own rate and neither
+    // the regularizer nor the colour trust region.
+    {
+        std::mt19937 lrng(7501u);
+        auto lf = [&](float lo, float hi) {
+            return lo + (hi - lo) * (float)(lrng() & 0xffffff) / 16777215.0f;
+        };
+        const int64_t RS = 3 * (3 + 2 * 2), RN = N * RS;
+        const SbOptimCells sb{9, 2.5e-3f};
+        std::vector<float> dc(3 * N), opacs(N);
+        for (auto& v : dc) v = lf(-1.5f, 1.5f);
+        for (auto& v : opacs) v = lf(-4.f, 4.f);
+        ColorTrustState lct{};
+        lct.enabled = true;
+        lct.eps_tr = 1e-4f;
+        lct.features_dc = upload(dc);
+        lct.opacities = upload(opacs);
+        auto rand_vec = [&](int64_t n, float lo, float hi) {
+            std::vector<float> v((size_t)n);
+            for (auto& x : v) x = lf(lo, hi);
+            return v;
+        };
+        auto rand_bytes = [&](int64_t n) {
+            std::vector<uint8_t> v((size_t)n);
+            for (auto& x : v) x = (uint8_t)(lrng() & 0xff);
+            return v;
+        };
+        const int64_t rb = (RN + 255) / 256;
+        auto qadam_bounds = [&]() {
+            std::vector<float> b((size_t)(4 * rb));
+            for (int64_t i = 0; i < rb; i++) {
+                b[4 * i] = lf(-2.f, -0.5f);
+                b[4 * i + 1] = lf(0.5f, 2.f);
+                b[4 * i + 2] = lf(0.f, 5.f);
+                b[4 * i + 3] = lf(20.f, 30.f);
+            }
+            return b;
+        };
+
+        float* d_param = upload(rand_vec(RN, -2.f, 2.f));
+        float* d_grad = upload(rand_vec(RN, -1.f, 1.f));
+        float* d_g1 = upload(rand_vec(RN, -0.1f, 0.1f));
+        float* d_g2 = upload(rand_vec(RN, 0.f, 0.01f));
+        fused_adam_step(N, ttv(d_param, {N, RS, 1}), ttv(d_grad, {N, RS, 1}),
+                        ttv(d_g1, {N, RS, 1}), ttv(d_g2, {N, RS, 1}), 3e-3f, 7,
+                        DeviceVector<int32_t>{}, 0.01f, 0.1f, sb, 0.5f, false);
+        backend::device_synchronize();
+        readback_f(acc, d_param, RN);
+        readback_f(acc, d_g1, RN);
+        readback_f(acc, d_g2, RN);
+
+        float* q_param = upload(rand_vec(RN, -2.f, 2.f));
+        float* q_grad = upload(rand_vec(RN, -1.f, 1.f));
+        uint8_t* q_packed = upload(rand_bytes(2 * RN));
+        float* q_bounds = upload(qadam_bounds());
+        fused_adam_step_quantized(N, ttv(q_param, {N, RS, 1}), ttv(q_grad, {N, RS, 1}),
+                                  q_packed, (float4*)q_bounds, 1e-2f, 12,
+                                  DeviceVector<int32_t>{}, 0.01f, 0.1f, 8, lct, sb,
+                                  1.f, false);
+        backend::device_synchronize();
+        readback_f(acc, q_param, RN);
+        readback_f(acc, q_bounds, 4 * rb);
+        append_qadam_codes(codes, readback_b(q_packed, 2 * RN), RN, 8);
+
+        std::vector<float> vb((size_t)(2 * rb));
+        for (int64_t i = 0; i < rb; i++) {
+            vb[2 * i] = lf(-1.f, -0.1f);
+            vb[2 * i + 1] = lf(0.1f, 1.f);
+        }
+        float* v_grad = upload(rand_vec(RN, -1.f, 1.f));
+        uint8_t* v_opt = upload(rand_bytes(2 * RN));
+        float* v_ob = upload(qadam_bounds());
+        uint8_t* v_val = upload(rand_bytes(2 * RN));
+        float* v_vb = upload(vb);
+        fused_adam_step_quantized_value(
+            N, RN, ttv(v_grad, {N, RS, 1}), nullptr, nullptr, v_opt, (float4*)v_ob,
+            v_val, (float2*)v_vb, 1e-2f, 9, DeviceVector<int32_t>{}, 0.01f, 0.1f,
+            8, 16, lct, sb, 1.f, false);
+        backend::device_synchronize();
+        readback_f(acc, v_ob, 4 * rb);
+        readback_f(acc, v_vb, 2 * rb);
+        append_qadam_codes(codes, readback_b(v_opt, 2 * RN), RN, 8);
+        append_qtensor_codes(codes, readback_b(v_val, 2 * RN), RN, 16);
     }
 
     // ---- densify_update_weight ----

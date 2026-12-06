@@ -1,9 +1,8 @@
-// Spherical-beta lobes on the Vulkan backend, held to an independent host
-// model (core/SphericalBeta.h, in double): the projection forward's colour in
-// fp32 and through both value-codec layouts, the projection backward's
-// gradients against central differences, and the grad-quant and fused (FPBO)
-// backwards against the plain one. Self-checking. The CUDA kernels carry no
-// lobes, so a CUDA build only reports that.
+// Spherical-beta lobes held to an independent host model
+// (core/SphericalBeta.h, in double), on either backend: the projection
+// forward's colour in fp32 and through both value-codec layouts, the
+// projection backward's gradients against central differences, and the
+// grad-quant and fused (FPBO) backwards against the plain one. Self-checking.
 //
 //   ./sb_parity
 
@@ -22,8 +21,6 @@
 #include <string>
 #include <vector>
 #include "backend/tests/ScreenRows.h"
-
-#ifdef SS_BACKEND_VULKAN
 
 using backend::MemcpyKind;
 namespace sb = spirula::sb;
@@ -508,12 +505,3 @@ int main() {
     std::printf("sb_parity: %s\n", g_failures ? "FAILED" : "PASSED");
     return g_failures ? 1 : 0;
 }
-
-#else
-
-int main() {
-    std::printf("sb_parity: skipped (spherical-beta lobes are Vulkan-only)\n");
-    return 0;
-}
-
-#endif

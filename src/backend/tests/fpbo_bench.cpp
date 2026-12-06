@@ -1,5 +1,5 @@
 // Fixed projected inputs for timing FPBO, quantized projection backward,
-// or quantized SH Adam. Same source on both backends; lobes are Vulkan-only.
+// or quantized SH Adam. Same source on both backends.
 //
 // ./fpbo_bench [num_splats] [iters] [sh_degree=3] [sb_lobes=0] [fpbo|qgrad|adam]
 

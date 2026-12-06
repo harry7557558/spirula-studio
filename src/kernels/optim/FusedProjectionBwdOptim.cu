@@ -1,6 +1,7 @@
 #include "kernels/optim/FusedProjectionBwdOptim.cuh"
 
 #include "kernels/projection/CameraVariants.cuh"
+#include "primitives/ColorDispatch.cuh"
 
 #include <core/Common.cuh>
 
@@ -56,6 +57,7 @@ void fused_projection_bwd_optimizer_3dgs_kernel_wrapper(
     const float lr_opacs,
     const float lr_features_dc,
     const float lr_features_sh,
+    const float lr_features_sb,
     const float max_gauss_ratio,
     const float scale_regularization_weight,
     const float mcmc_opacity_reg_weight,
@@ -107,6 +109,7 @@ template<
 inline void launch_fused_projection_bwd_optimizer_3dgs_kernel(
     // fwd inputs
     const int64_t N,
+    const ColorBasis& color,
     const uint32_t num_sh_buffer,
     std::vector<DeviceTensorFloatND> splats_world,
     TorchTensorView viewmats,  // [..., C, 4, 4]
@@ -141,6 +144,7 @@ inline void launch_fused_projection_bwd_optimizer_3dgs_kernel(
     const float lr_opacs,
     const float lr_features_dc,
     const float lr_features_sh,
+    const float lr_features_sb,
     const float max_gauss_ratio,
     const float scale_regularization_weight,
     const float mcmc_opacity_reg_weight,
@@ -184,10 +188,12 @@ inline void launch_fused_projection_bwd_optimizer_3dgs_kernel(
     const float* viewmats_ptr = (const float*)std::get<0>(viewmats);
     const float4* intrins_ptr = (const float4*)std::get<0>(intrins);
     const int32_t* steps_ptr = steps.has_value() ? (const int32_t*)std::get<0>(steps.value()) : nullptr;
+    typename SplatPrimitive::WorldBuffer world(splats_world);
+    world.set_color(color, num_sh_buffer);
 
     #define _LAUNCH_ARGS ( \
             (cudaStream_t)0, C, N, num_sh_buffer, \
-            splats_world, viewmats_ptr, intrins_ptr, dist_coeffs, \
+            world, viewmats_ptr, intrins_ptr, dist_coeffs, \
             image_width, image_height, \
             packed ? camera_id_bounds.data_ptr() : nullptr, \
             packed ? camera_ids.data_ptr() : nullptr, \
@@ -204,7 +210,7 @@ inline void launch_fused_projection_bwd_optimizer_3dgs_kernel(
             radii.data_ptr(), \
             densify_score.data_ptr(), \
             lr_means, lr_quats, lr_scales, lr_opacs, lr_features_dc, lr_features_sh, \
-            max_gauss_ratio, scale_regularization_weight, \
+            lr_features_sb, max_gauss_ratio, scale_regularization_weight, \
             mcmc_opacity_reg_weight, mcmc_scale_reg_weight, erank_reg_weight, erank_reg_weight_s3, quat_norm_reg_weight, surfel, dc_reg_weight, sh_reg_weight, \
             max_screen_size, max_screen_size_penalty, \
             eps_tr, \
@@ -241,7 +247,7 @@ template<template<int> class PrimT>
 static inline void _fused_projection_bwd_optimizer_dispatch(
     // fwd inputs
     const int64_t num_splats,
-    const int max_sh_degree,
+    const ColorBasis& color,
     std::vector<DeviceTensorFloatND> splats_world,
     TorchTensorView viewmats,
     TorchTensorView intrins,
@@ -275,6 +281,7 @@ static inline void _fused_projection_bwd_optimizer_dispatch(
     const float lr_opacs,
     const float lr_features_dc,
     const float lr_features_sh,
+    const float lr_features_sb,
     const float max_gauss_ratio,
     const float scale_regularization_weight,
     const float mcmc_opacity_reg_weight,
@@ -297,15 +304,12 @@ static inline void _fused_projection_bwd_optimizer_dispatch(
     std::optional<TorchTensorView> steps_view = std::get_if<TorchTensorView>(&step) ?
         (std::optional<TorchTensorView>)std::get<TorchTensorView>(step) : std::nullopt;
 
-    // Buffer's actual SH coef count (3 * (buffer_sh_degree*(buffer_sh_degree+2))).
-    // The launch dispatch below caps the kernel's *template* sh degree at the
-    // runtime sh_degree_to_use; the packed SH-Adam buffer is sized for the
-    // model's max degree (engine().num_sh) and must be indexed with that
-    // stride regardless of warmup.
-    const int _buf_sh_deg = typename PrimT<0>::WorldBuffer(splats_world).sh_degree();
-    const uint32_t num_sh_buffer = (uint32_t)(_buf_sh_deg * (_buf_sh_deg + 2));
+    // The packed SH-Adam buffer is sized for the whole row (engine().num_sh,
+    // lobes included) and is indexed with that stride whatever the warmup.
+    const uint32_t num_sh_buffer =
+        (uint32_t)typename PrimT<0>::WorldBuffer(splats_world).row_coeffs();
     #define _ARGS ( \
-        num_splats, num_sh_buffer, \
+        num_splats, color, num_sh_buffer, \
         splats_world, \
         viewmats, \
         intrins, \
@@ -334,6 +338,7 @@ static inline void _fused_projection_bwd_optimizer_dispatch(
         lr_opacs, \
         lr_features_dc, \
         lr_features_sh, \
+        lr_features_sb, \
         max_gauss_ratio, \
         scale_regularization_weight, \
         mcmc_opacity_reg_weight, \
@@ -349,44 +354,35 @@ static inline void _fused_projection_bwd_optimizer_dispatch(
         scalar_step, \
         steps_view \
     )
-    // Match projection_*_backward: cap kernel-template SH degree at the
-    // runtime sh_degree_to_use so forward/backward agree on which bands
-    // contribute (otherwise SH backward computes a spurious gradient on
-    // unused bands, which propagates through `v_viewdir` into `v_mean`).
-    int sh_degree = typename PrimT<0>::WorldBuffer(splats_world).sh_degree();
-    sh_degree = std::min(sh_degree, max_sh_degree);
-    // Pack (use_scale_agnostic_mean, color_trust_linear) into a 2-bit key.
-    // LEVEL also becomes a template arg so each kernel.cu compiles ONE
-    // specialization. LEVEL collapses the prior (QUANT_BITS, VALUE_BITS) axes
-    // down to 2 valid combos:
-    //   0 = off (32-bit value, fp32 optim)
-    //   1 = light (16-bit value, 8-bit packed optim)
+    // (use_scale_agnostic_mean, color_trust_linear) as a 2-bit key. LEVEL is
+    // a template argument too: 0 = fp32 value and optim state, 1 = 16-bit
+    // value and 8-bit packed optim state.
     const int dispatch_key =
         (int)use_scale_agnostic_mean
         | ((int)color_trust_linear << 1);
-    // Validate up front: bits == 32 / packed-not-allocated -> LEVEL must be 0;
-    // any non-zero level requires the optim+value packed buffers to be live.
     if (quantization_level < 0 || quantization_level > 1)
         throw std::runtime_error(
             "fused_projection_bwd_optimizer: quantization_level must be "
             "0 or 1; got " + std::to_string(quantization_level));
-    #define LAUNCH_LEVEL(n, sam, ctl, level) \
-        if (sh_degree == (n) && dispatch_key == ((int)(sam) | ((int)(ctl) << 1)) \
-            && quantization_level == (level)) \
-            return (void)launch_fused_projection_bwd_optimizer_3dgs_kernel< \
-                PrimT<n>, sam, ctl, level> _ARGS;
-    #define LAUNCH_LEVELS(n, sam, ctl) \
-        LAUNCH_LEVEL(n, sam, ctl, 0) \
-        LAUNCH_LEVEL(n, sam, ctl, 1)
-    #define LAUNCH(n) \
-        LAUNCH_LEVELS(n, false, false) \
-        LAUNCH_LEVELS(n, true,  false) \
-        LAUNCH_LEVELS(n, false, true) \
-        LAUNCH_LEVELS(n, true,  true)
-    LAUNCH(3) LAUNCH(2) LAUNCH(1) LAUNCH(0) LAUNCH(4)
-    #undef LAUNCH
-    #undef LAUNCH_LEVELS
-    #undef LAUNCH_LEVEL
+    // The evaluated bands are capped at the warmup degree, as the forward's
+    // (unused bands would put a spurious gradient into v_mean).
+    dispatch_color<PrimT>(color, num_sh_buffer, [&](auto prim) {
+        using P = decltype(prim);
+        #define LAUNCH_LEVEL(sam, ctl, level) \
+            if (dispatch_key == ((int)(sam) | ((int)(ctl) << 1)) \
+                && quantization_level == (level)) \
+                return launch_fused_projection_bwd_optimizer_3dgs_kernel< \
+                    P, sam, ctl, level> _ARGS;
+        #define LAUNCH_LEVELS(sam, ctl) \
+            LAUNCH_LEVEL(sam, ctl, 0) \
+            LAUNCH_LEVEL(sam, ctl, 1)
+        LAUNCH_LEVELS(false, false)
+        LAUNCH_LEVELS(true,  false)
+        LAUNCH_LEVELS(false, true)
+        LAUNCH_LEVELS(true,  true)
+        #undef LAUNCH_LEVELS
+        #undef LAUNCH_LEVEL
+    });
     #undef _ARGS
 }
 
@@ -428,7 +424,7 @@ void fused_projection_bwd_optimizer_3dgs(
     const float lr_opacs,
     const float lr_features_dc,
     const float lr_features_sh,
-    [[maybe_unused]] const float lr_features_sb,  // SH-only primitive
+    const float lr_features_sb,
     const float max_gauss_ratio,
     const float scale_regularization_weight,
     const float mcmc_opacity_reg_weight,
@@ -447,16 +443,15 @@ void fused_projection_bwd_optimizer_3dgs(
     std::variant<int32_t, TorchTensorView> step,
     int quantization_level
 ) {
-    const int max_sh_degree = sh_only_degree(color, "fused_projection_bwd_optimizer_3dgs");
     _fused_projection_bwd_optimizer_dispatch<Vanilla3DGS>(
-        num_splats, max_sh_degree, splats_world, viewmats, intrins, image_width, image_height,
+        num_splats, color, splats_world, viewmats, intrins, image_width, image_height,
         camera_model, distortion, dist_coeffs, camera_ids, gaussian_ids, aabb,
         v_splats_world, v_splats_screen,
         g1_splats_world, g2_splats_world, sh_packed, sh_quant_bounds,
         sh_value_packed, sh_value_bounds,
         non_sh, visit, depth,
         radii, densify_score, lr_means, lr_quats, lr_scales, lr_opacs, lr_features_dc,
-        lr_features_sh, max_gauss_ratio, scale_regularization_weight,
+        lr_features_sh, lr_features_sb, max_gauss_ratio, scale_regularization_weight,
         mcmc_opacity_reg_weight, mcmc_scale_reg_weight,
         erank_reg_weight, erank_reg_weight_s3, quat_norm_reg_weight, surfel,
         dc_reg_weight, sh_reg_weight,
@@ -498,7 +493,7 @@ void fused_projection_bwd_optimizer_mip(
     const float lr_opacs,
     const float lr_features_dc,
     const float lr_features_sh,
-    [[maybe_unused]] const float lr_features_sb,  // SH-only primitive
+    const float lr_features_sb,
     const float max_gauss_ratio,
     const float scale_regularization_weight,
     const float mcmc_opacity_reg_weight,
@@ -517,16 +512,15 @@ void fused_projection_bwd_optimizer_mip(
     std::variant<int32_t, TorchTensorView> step,
     int quantization_level
 ) {
-    const int max_sh_degree = sh_only_degree(color, "fused_projection_bwd_optimizer_mip");
     _fused_projection_bwd_optimizer_dispatch<MipSplatting>(
-        num_splats, max_sh_degree, splats_world, viewmats, intrins, image_width, image_height,
+        num_splats, color, splats_world, viewmats, intrins, image_width, image_height,
         camera_model, distortion, dist_coeffs, camera_ids, gaussian_ids, aabb,
         v_splats_world, v_splats_screen,
         g1_splats_world, g2_splats_world, sh_packed, sh_quant_bounds,
         sh_value_packed, sh_value_bounds,
         non_sh, visit, depth,
         radii, densify_score, lr_means, lr_quats, lr_scales, lr_opacs, lr_features_dc,
-        lr_features_sh, max_gauss_ratio, scale_regularization_weight,
+        lr_features_sh, lr_features_sb, max_gauss_ratio, scale_regularization_weight,
         mcmc_opacity_reg_weight, mcmc_scale_reg_weight,
         erank_reg_weight, erank_reg_weight_s3, quat_norm_reg_weight, surfel,
         dc_reg_weight, sh_reg_weight,
@@ -568,7 +562,7 @@ void fused_projection_bwd_optimizer_3dgut(
     const float lr_opacs,
     const float lr_features_dc,
     const float lr_features_sh,
-    [[maybe_unused]] const float lr_features_sb,  // SH-only primitive
+    const float lr_features_sb,
     const float max_gauss_ratio,
     const float scale_regularization_weight,
     const float mcmc_opacity_reg_weight,
@@ -587,16 +581,15 @@ void fused_projection_bwd_optimizer_3dgut(
     std::variant<int32_t, TorchTensorView> step,
     int quantization_level
 ) {
-    const int max_sh_degree = sh_only_degree(color, "fused_projection_bwd_optimizer_3dgut");
     _fused_projection_bwd_optimizer_dispatch<Vanilla3DGUT>(
-        num_splats, max_sh_degree, splats_world, viewmats, intrins, image_width, image_height,
+        num_splats, color, splats_world, viewmats, intrins, image_width, image_height,
         camera_model, distortion, dist_coeffs, camera_ids, gaussian_ids, aabb,
         v_splats_world, v_splats_screen,
         g1_splats_world, g2_splats_world, sh_packed, sh_quant_bounds,
         sh_value_packed, sh_value_bounds,
         non_sh, visit, depth,
         radii, densify_score, lr_means, lr_quats, lr_scales, lr_opacs, lr_features_dc,
-        lr_features_sh, max_gauss_ratio, scale_regularization_weight,
+        lr_features_sh, lr_features_sb, max_gauss_ratio, scale_regularization_weight,
         mcmc_opacity_reg_weight, mcmc_scale_reg_weight,
         erank_reg_weight, erank_reg_weight_s3, quat_norm_reg_weight, surfel,
         dc_reg_weight, sh_reg_weight,

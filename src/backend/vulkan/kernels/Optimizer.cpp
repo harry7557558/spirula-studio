@@ -100,9 +100,8 @@ int64_t optim_slice_cells(int64_t stride) {
     return n > 0 ? n : grain;
 }
 
-// The lobe fields of a per-cell optimizer's params, and the SH regularizer
-// rescaled to average over a row's SH cells only, as FPBO does; the lobes
-// take none. Returns the SH cells' decay.
+// The lobe fields of a per-cell optimizer's params, and in *decay the SH
+// cells' regularizer per RGB coefficient; the lobes take none.
 struct SbFields {
     uint32_t first;
     float lr;
@@ -111,15 +110,8 @@ struct SbFields {
 SbFields sb_fields(const SbOptimCells& sb, int64_t num_splats, int64_t stride,
                    float l2_reg, float* decay) {
     *decay = 2.0f * l2_reg / (float)(num_splats * 3);  // per RGB coefficient, as fused_adam_step
-    if (sb.first_cell < 0)
-        return {0xffffffffu, 0.0f};
-    const int64_t lobe_cells = stride - sb.first_cell;
-    if (sb.first_cell > stride || lobe_cells % 6 != 0)
-        throw std::runtime_error(
-            "optimizer: spherical-beta cells " +
-            std::to_string(sb.first_cell) + ".." + std::to_string(stride) +
-            " are not whole lobes");
-    return {(uint32_t)sb.first_cell, sb.lr};
+    const uint32_t first = sb.first_in(stride);
+    return {first, sb.first_cell < 0 ? 0.0f : sb.lr};
 }
 
 }  // namespace

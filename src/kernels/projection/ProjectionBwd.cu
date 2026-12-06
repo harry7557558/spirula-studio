@@ -1,6 +1,7 @@
 #include "kernels/projection/ProjectionBwd.cuh"
 
 #include "kernels/projection/CameraVariants.cuh"
+#include "primitives/ColorDispatch.cuh"
 
 #include <core/Common.cuh>
 #include <optional>
@@ -48,6 +49,7 @@ template<typename SplatPrimitive>
 inline void launch_projection_projection_fused_bwd_kernel(
     // fwd inputs
     int64_t N,
+    const ColorBasis& color,
     const std::vector<DeviceTensorFloatND> &splats_world_tuple,
     TorchTensorView viewmats,  // [C, 4, 4]
     TorchTensorView intrins,   // [C, 4], fx, fy, cx, cy
@@ -73,6 +75,7 @@ inline void launch_projection_projection_fused_bwd_kernel(
     const int64_t sh_bounds_stride
 ) {
     typename SplatPrimitive::WorldBuffer splats_world(splats_world_tuple);
+    splats_world.set_color(color, num_sh_buffer);
     uint32_t C = (uint32_t)std::get<2>(viewmats)[0]; // number of cameras
     const float* viewmats_ptr = (const float*)std::get<0>(viewmats);
     const float4* intrins_ptr = (const float4*)std::get<0>(intrins);
@@ -125,10 +128,50 @@ inline void launch_projection_projection_fused_bwd_kernel(
 
 
 
-// ================
-// Vanilla3DGS
-// ================
-
+// The backward for one primitive family; the exports below name each.
+template<template<int> class PrimT>
+static void projection_backward(
+    // fwd inputs
+    const int64_t num_splats,
+    const ColorBasis color,
+    const std::vector<DeviceTensorFloatND> &splats_world,
+    TorchTensorView viewmats,  // [C, 4, 4]
+    TorchTensorView intrins,   // [C, 4], fx, fy, cx, cy
+    const uint32_t image_width,
+    const uint32_t image_height,
+    const std::string& camera_model,
+    const std::string& distortion,
+    const TorchTensorView dist_coeffs,
+    // fwd outputs
+    const DeviceVector<int32_t> camera_ids,  // [nnz] or null
+    const DeviceVector<int32_t> gaussian_ids,  // [nnz] or null
+    const DeviceTensor2D<uint2> aabb,  // [C, N]
+    // grad outputs
+    const std::vector<DeviceTensorFloatND> &v_splats_screen,
+    // returns
+    const std::vector<DeviceTensorFloatND> &v_splats_world,
+    DeviceTensor2D<float>* v_viewmats,
+    // SH VALUE-quant. Nulls + sh_value_bits=32 leaves the bwd on the fp32
+    // SH path (callers without value-quant active pass std::nullopt + 32).
+    const std::optional<TorchTensorView> sh_value_packed,
+    const std::optional<TorchTensorView> sh_value_bounds,
+    const uint32_t num_sh_buffer,
+    const int sh_value_bits,
+    const int64_t sh_bounds_stride
+) {
+    const uint8_t* vp = sh_value_packed.has_value()
+        ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr;
+    const float2* vb = sh_value_bounds.has_value()
+        ? (const float2*)std::get<0>(sh_value_bounds.value()) : nullptr;
+    const uint32_t row = typename PrimT<0>::WorldBuffer(splats_world).row_coeffs(num_sh_buffer);
+    dispatch_color<PrimT>(color, row, [&](auto prim) {
+        launch_projection_projection_fused_bwd_kernel<decltype(prim)>(
+            num_splats, color, splats_world, viewmats, intrins, image_width, image_height,
+            cmt(camera_model), cdt(distortion), dist_coeffs,
+            camera_ids, gaussian_ids, aabb, v_splats_screen, v_splats_world, v_viewmats,
+            vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride);
+    });
+}
 
 /*[AutoHeaderGeneratorExport]*/
 void projection_3dgs_backward(
@@ -160,27 +203,12 @@ void projection_3dgs_backward(
     const int sh_value_bits,
     const int64_t sh_bounds_stride
 ) {
-    const int max_sh_degree = sh_only_degree(color, "projection_3dgs_backward");
-    int sh_degree = Vanilla3DGS<0>::WorldBuffer(splats_world).sh_degree();
-    sh_degree = min(sh_degree, max_sh_degree);
-    const uint8_t* vp = sh_value_packed.has_value()
-        ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr;
-    const float2* vb = sh_value_bounds.has_value()
-        ? (const float2*)std::get<0>(sh_value_bounds.value()) : nullptr;
-    #define LAUNCH(n) if (sh_degree == (n)) \
-        return launch_projection_projection_fused_bwd_kernel<Vanilla3DGS<n>>( \
-            num_splats, splats_world, viewmats, intrins, image_width, image_height, cmt(camera_model), cdt(distortion), dist_coeffs, \
-            camera_ids, gaussian_ids, aabb, v_splats_screen, \
-            v_splats_world, v_viewmats, \
-            vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride);
-    LAUNCH(3) LAUNCH(2) LAUNCH(1) LAUNCH(0) LAUNCH(4)
-    #undef LAUNCH
+    projection_backward<Vanilla3DGS>(
+        num_splats, color, splats_world, viewmats, intrins, image_width, image_height,
+        camera_model, distortion, dist_coeffs, camera_ids, gaussian_ids, aabb,
+        v_splats_screen, v_splats_world, v_viewmats, sh_value_packed, sh_value_bounds,
+        num_sh_buffer, sh_value_bits, sh_bounds_stride);
 }
-
-
-// ================
-// MipSplatting
-// ================
 
 /*[AutoHeaderGeneratorExport]*/
 void projection_mip_backward(
@@ -212,28 +240,12 @@ void projection_mip_backward(
     const int sh_value_bits,
     const int64_t sh_bounds_stride
 ) {
-    const int max_sh_degree = sh_only_degree(color, "projection_mip_backward");
-    int sh_degree = MipSplatting<0>::WorldBuffer(splats_world).sh_degree();
-    sh_degree = min(sh_degree, max_sh_degree);
-    const uint8_t* vp = sh_value_packed.has_value()
-        ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr;
-    const float2* vb = sh_value_bounds.has_value()
-        ? (const float2*)std::get<0>(sh_value_bounds.value()) : nullptr;
-    #define LAUNCH(n) if (sh_degree == (n)) \
-        return launch_projection_projection_fused_bwd_kernel<MipSplatting<n>>( \
-            num_splats, splats_world, viewmats, intrins, image_width, image_height, cmt(camera_model), cdt(distortion), dist_coeffs, \
-            camera_ids, gaussian_ids, aabb, v_splats_screen, \
-            v_splats_world, v_viewmats, \
-            vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride);
-    LAUNCH(3) LAUNCH(2) LAUNCH(1) LAUNCH(0) LAUNCH(4)
-    #undef LAUNCH
+    projection_backward<MipSplatting>(
+        num_splats, color, splats_world, viewmats, intrins, image_width, image_height,
+        camera_model, distortion, dist_coeffs, camera_ids, gaussian_ids, aabb,
+        v_splats_screen, v_splats_world, v_viewmats, sh_value_packed, sh_value_bounds,
+        num_sh_buffer, sh_value_bits, sh_bounds_stride);
 }
-
-
-
-// ================
-// Vanilla3DGUT
-// ================
 
 /*[AutoHeaderGeneratorExport]*/
 void projection_3dgut_backward(
@@ -265,19 +277,9 @@ void projection_3dgut_backward(
     const int sh_value_bits,
     const int64_t sh_bounds_stride
 ) {
-    const int max_sh_degree = sh_only_degree(color, "projection_3dgut_backward");
-    int sh_degree = Vanilla3DGUT<0>::WorldBuffer(splats_world).sh_degree();
-    sh_degree = min(sh_degree, max_sh_degree);
-    const uint8_t* vp = sh_value_packed.has_value()
-        ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr;
-    const float2* vb = sh_value_bounds.has_value()
-        ? (const float2*)std::get<0>(sh_value_bounds.value()) : nullptr;
-    #define LAUNCH(n) if (sh_degree == (n)) \
-        return launch_projection_projection_fused_bwd_kernel<Vanilla3DGUT<n>>( \
-            num_splats, splats_world, viewmats, intrins, image_width, image_height, cmt(camera_model), cdt(distortion), dist_coeffs, \
-            camera_ids, gaussian_ids, aabb, v_splats_screen, \
-            v_splats_world, v_viewmats, \
-            vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride);
-    LAUNCH(3) LAUNCH(2) LAUNCH(1) LAUNCH(0) LAUNCH(4)
-    #undef LAUNCH
+    projection_backward<Vanilla3DGUT>(
+        num_splats, color, splats_world, viewmats, intrins, image_width, image_height,
+        camera_model, distortion, dist_coeffs, camera_ids, gaussian_ids, aabb,
+        v_splats_screen, v_splats_world, v_viewmats, sh_value_packed, sh_value_bounds,
+        num_sh_buffer, sh_value_bits, sh_bounds_stride);
 }

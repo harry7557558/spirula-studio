@@ -319,6 +319,41 @@ int main(int argc, char** argv) {
         }
     }
 
+    // ---- the SH variant on rows with lobes (SbOptimCells), own draws ----
+    {
+        std::mt19937 lrng(7401u);
+        auto lf = [&](float lo, float hi) {
+            return lo + (hi - lo) * (float)(lrng() & 0xffffff) / 16777215.0f;
+        };
+        const int64_t Ksh = 8, K = Ksh + 2 * 2;  // SH 2, then two lobes
+        std::vector<float> dc(3 * N), opacs(N), sh(3 * K * N), sg1(3 * K * N),
+            sg2(3 * K * N), sgrad(3 * K * N);
+        for (auto& v : dc) v = lf(-1.5f, 1.5f);
+        for (auto& v : opacs) v = lf(-4.f, 4.f);
+        for (auto& v : sh) v = lf(-0.5f, 0.5f);
+        for (auto& v : sg1) v = lf(-0.02f, 0.02f);
+        for (auto& v : sg2) v = lf(0.f, 4e-4f);
+        for (auto& v : sgrad) v = lf(-0.1f, 0.1f);
+        for (int is_linear = 0; is_linear < 2; is_linear++) {
+            float* d_sp = upload(sh);
+            float* d_sg = upload(sgrad);
+            float* d_sg1 = upload(sg1);
+            float* d_sg2 = upload(sg2);
+            auto sfn = is_linear ? fused_adamtr_linear_rgb_sh_optim
+                                 : fused_adamtr_rgb_sh_optim;
+            sfn(ttv(d_sp, {N, K, 3}), ttv(d_sg, {N, K, 3}),
+                ttv(d_sg1, {N, K, 3}), ttv(d_sg2, {N, K, 3}),
+                ttv(upload(dc), {N, 3}), ttv(upload(opacs), {N, 1}), 1.25e-4f,
+                0.9f, 0.999f, 1e-15f, 1e-4f, /*sh_reg=*/0.01f, 7,
+                SbOptimCells{(int32_t)(3 * Ksh), 2.5e-3f}, 0.5f, is_linear == 1);
+            backend::device_synchronize();
+            readback_f(acc, d_sp, 3 * K * N);
+            readback_f(acc, d_sg, 3 * K * N);
+            readback_f(acc, d_sg1, 3 * K * N);
+            readback_f(acc, d_sg2, 3 * K * N);
+        }
+    }
+
     if (dumping) {
         std::ofstream f(argv[2], std::ios::binary);
         int64_t nf = (int64_t)acc.size(), nc = (int64_t)codes.size();

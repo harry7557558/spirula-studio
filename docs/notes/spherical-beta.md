@@ -3,9 +3,8 @@
 Spherical beta (SB) is the view-dependent colour of Deformable Beta Splatting
 (Liu et al., SIGGRAPH 2025): a few explicit specular lobes per splat in place
 of, or on top of, the SH bands. The Gaussian kernel and the 3dgs / mip / 3dgut
-primitives are unchanged; only the colour a splat shows the camera is. CUDA
-builds render lobes (`kernels/projection/ProjectionLobes.cu` adds them after
-the projection) but train only on Vulkan: the CUDA backward refuses them.
+primitives are unchanged; only the colour a splat shows the camera is. Both
+backends render and train them.
 
 ## The model
 
@@ -42,12 +41,42 @@ What does know the split:
 
 | what | where |
 |---|---|
-| colour and its VJP | `src/shaders/spherical_beta.slang` (one lobe), `backend/vulkan/shaders/view_color.slang` (the row, fp32 or codec), shared by projection fwd / bwd / grad-quant / FPBO |
-| per-cell optimizers | `sb_cells.slang` + `SbOptimCells`: own rate, no regularizer, no colour trust region; FPBO the same per splat |
+| colour and its VJP | `src/shaders/spherical_beta.slang` (one lobe); the row, fp32 or codec, in `backend/vulkan/shaders/view_color.slang` (Vulkan) and `row_to_color_*` in `src/shaders/harmonics.slang` (CUDA), shared by projection fwd / bwd / grad-quant / FPBO |
+| per-cell optimizers | `SbOptimCells` (`sb_cells.slang` on Vulkan): own rate, no regularizer, no colour trust region; FPBO the same per splat |
 | the file | `checkpoint/SplatPly.{h,cpp}`, `EngineCheckpoint.cpp` |
 | a placement baked on save | `checkpoint/SplatTransform.cpp`: the axis turns with the model |
 | seeding, resume, merge | `TrainerCore.cpp`, `checkpoint/Adapt.cpp`, `checkpoint/SplatMerge.cpp` |
 | the standalone viewer | `viewer/src/viewer.cpp` activates lobes at load, `viewer/js/shaders.js` adds them |
+
+## On CUDA
+
+Vulkan folds the lobe count into a specialization constant, as it does the
+SH degree. CUDA instantiates its kernels per SH degree, and a lobe-count axis
+on top would multiply FPBO's 1200 instantiations. Instead each primitive gets
+one more, `PrimT<kDynamicColor>` (`core/ColorBasis.h`), whose world buffer and
+splats carry a `ColorSpec` -- the active bands, the lobes and where they start
+-- and evaluate the row at that basis (`row_to_color_*`). Every row with lobes
+takes it, whatever the degree; SH-only rows keep their kernel per degree, so
+they compile and run as before. `primitives/ColorDispatch.cuh` makes that
+choice for every launcher. In the dynamic kernels the register gradient row
+is the widest a row can be (`ColorBasis::kMaxCoeffs`), indexed as
+`features_sh` is.
+
+What that costs, `fpbo_bench 2000000 40 <sh> <lobes>` on an RTX 5070
+(quantization level 1, ms per call):
+
+| | FPBO | qgrad | adam |
+|---|---|---|---|
+| SH 3 (kernel per degree) | 3.79 | 5.13 | 3.89 |
+| SH 0 + 2 lobes | 3.26 | 2.05 | 1.05 |
+| SH 0 + 4 lobes | 4.71 | 2.54 | 2.13 |
+| SH 3 + 2 lobes | 10.09 | 6.34 | 5.09 |
+
+The run-time degree puts the SH registers in local memory, which is what
+SH 3 + 2 lobes pays for; the published SH 0 + 2 lobes costs less than SH 3.
+SH-only rows run as before. bonsai at 30k steps with 2 lobes, the recipe
+below on one machine the same day: CUDA 30.02 / 31.31 / 0.932 (psnr /
+cc_psnr / ssim), Vulkan 30.06 / 31.38 / 0.932.
 
 ## Training
 
@@ -115,13 +144,18 @@ file written by hand.
 
 ## Tests
 
-- `sb_parity` (Vulkan): the projection forward against a double-precision
-  host model in fp32 and through both codec layouts at 8 and 16 bits; the
-  projection backward against central differences (lobes, mean, DC); the
-  grad-quant accumulator within half a quantum of the plain backward; FPBO's
-  in-kernel gradient against the plain one.
+- `sb_parity` (both backends): the projection forward against a
+  double-precision host model in fp32 and through both codec layouts at 8 and
+  16 bits; the projection backward against central differences (lobes, mean,
+  DC); the grad-quant accumulator within half a quantum of the plain backward;
+  FPBO's in-kernel gradient against the plain one.
 - `fpbo_split_parity` runs again with lobes: one step of FPBO and of the
   split-batch optimizers must agree at both quantization levels.
+- The dump-compare tools hold the two backends together on rows with lobes:
+  `projection_parity` (plain, packed, both codecs, 2DGS), `proj_bwd_parity`,
+  `projqgrad_parity`, `fpbo_parity` (both levels, the SH warmup's zero cells
+  between the bands and the lobes), `optim_parity` and `optimgeo_parity`
+  (the per-cell optimizers). Their rows come from `backend/tests/LobeRows.h`.
 - `splat_transform_render`, `spherical_beta_test`: above.
 
 ## Results

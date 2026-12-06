@@ -183,7 +183,7 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
     // fwd inputs
     const uint32_t C,
     const uint32_t N,
-    const uint32_t num_sh_buffer,  // stride into sh_packed; may exceed template num_sh during SH warmup
+    const uint32_t num_sh_buffer,  // float3 per features_sh row: past the active bands in the SH warmup
     typename SplatPrimitive::WorldBuffer splats_world,
     const float *__restrict__ viewmats, // [C, 4, 4]
     const float4 *__restrict__ intrins,  // [C, 4], fx, fy, cx, cy
@@ -227,6 +227,7 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
     const float lr_opacs,
     const float lr_features_dc,
     const float lr_features_sh,
+    const float lr_features_sb,
     const float max_gauss_ratio,
     const float scale_regularization_weight,
     const float mcmc_opacity_reg_weight,
@@ -256,8 +257,16 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
     typename SplatPrimitive::World splat_world;
     if (inside) splat_world.load(splats_world, gid);
 
-    constexpr int num_sh = SplatPrimitive::World::num_sh();
-    float v_sh_coeffs[num_sh == 0 ? 1 : 3*num_sh];
+    // The register gradient row, indexed as a features_sh row: a fixed
+    // degree's bands, or a kDynamicColor row whole, lobes at sb_base.
+    using World = typename SplatPrimitive::World;
+    constexpr bool dyn_color = SplatPrimitive::dynamic_color;
+    constexpr int kShCap = World::max_sh_coeffs();
+    constexpr int kSbCap = World::max_sb_coeffs();
+    const auto shape = SplatPrimitive::row_shape(splats_world, num_sh_buffer);
+    [[maybe_unused]] const int num_sh = shape.sh_coeffs;
+    const int v_row_floats = dyn_color ? 3 * (int)num_sh_buffer : 3 * kShCap;
+    float v_sh_coeffs[kShCap + kSbCap == 0 ? 1 : 3 * (kShCap + kSbCap)];
 
     typename SplatPrimitive::World v_splat_world = SplatPrimitive::World::zero();
     if (inside) v_splat_world.atomicLoad(v_splats_world, gid);
@@ -265,7 +274,7 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
     v_splat_world.opacity = 0.0f;
     v_splat_world.features_sh = &v_sh_coeffs[0];
     #pragma unroll
-    for (int i = 0; i < 3*num_sh; ++i)
+    for (int i = 0; i < v_row_floats; ++i)
         v_splat_world.features_sh[i] = 0.0f;
 
     float3x3 v_R = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
@@ -696,6 +705,7 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
     // TODO: more cache-friendly memory access pattern
     [[maybe_unused]] int i = 0;
     [[maybe_unused]] float lr_sh = lr_features_sh * inv_bias_correction1;
+    [[maybe_unused]] float lr_sb = lr_features_sb * inv_bias_correction1;
     [[maybe_unused]] float* v_sh_ptr = v_splat_world.features_sh;
     float* sh_ptr = splats_world.features_sh(gid);
     [[maybe_unused]] const float reg_weight = sh_reg_weight;  // per coefficient, as fused_adam_step
@@ -760,17 +770,25 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
             g1_sh_ptr[i] = g1_feature_sh;
             g2_sh_ptr[i] = g2_feature_sh;
         }
-    } else if constexpr (num_sh > 0) {
+        // Lobes: their own rate, no regularizer, no trust region.
+        if constexpr (dyn_color) {
+            for (int k = 3 * shape.sb_base; k < 3 * (int)num_sh_buffer; ++k) {
+                const float v = v_sh_ptr[k];
+                const float g1 = beta1 * g1_sh_ptr[k] + (1.f - beta1) * v;
+                const float g2 = beta2 * g2_sh_ptr[k] + (1.f - beta2) * v * v;
+                sh_ptr[k] -= lr_sb * g1 / (sqrtf(g2 * inv_bias_correction2) + eps);
+                g1_sh_ptr[k] = g1;
+                g2_sh_ptr[k] = g2;
+            }
+        }
+    } else if constexpr (kShCap + kSbCap > 0) {
         // Joint (u, sqrt(g2)) AoS quantization for SH momentum, via the shared
         // QuantizedAdamState codec. Each cell = one (splat, coef, channel)
         // triple holds 2 bytes (u, sqrt_g2). The codec dequantizes and rebuilds
         // ordinary (g1, g2) so the Adam math below is unchanged.
         using SHQState = QuantizedAdamState<QUANT_BITS, BLOCK_SIZE>;
-        // Index into the packed buffer must use the BUFFER's full SH stride
-        // (engine().num_sh = model max). The template `num_sh` here equals
-        // SplatPrimitive::num_sh(), which during SH warmup is capped at the
-        // runtime sh_degree_to_use and is strictly less than num_sh_buffer --
-        // using it as the stride would corrupt neighboring splats' bytes.
+        // The packed buffer's stride is the whole row (engine().num_sh), not
+        // the active bands `num_sh`, which the SH warmup caps below it.
         const ShQuantAddr sha = sh_quant_addr(num_sh_buffer, 0);
         const int64_t sh_base = sha.base(gid);
         uint8_t* sh_packed_rw = const_cast<uint8_t*>(sh_packed);
@@ -791,9 +809,14 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
         // Held until after the block-wide bounds reduce the encode ranges come
         // from. Kept as the codec's (u, log_s) primitives rather than
         // (g1, g2) so reduce and encode share one g1g2_to_us per cell.
-        float sh_updated_vals[3 * num_sh];
-        float u_sh_vals[3 * num_sh];
-        float s_sh_vals[3 * num_sh];
+        float sh_updated_vals[3 * kShCap];
+        float u_sh_vals[3 * kShCap];
+        float s_sh_vals[3 * kShCap];
+        // Their counterparts for the lobe cells (kDynamicColor only).
+        [[maybe_unused]] float sb_updated_vals[kSbCap == 0 ? 1 : 3 * kSbCap];
+        [[maybe_unused]] float u_sb_vals[kSbCap == 0 ? 1 : 3 * kSbCap];
+        [[maybe_unused]] float s_sb_vals[kSbCap == 0 ? 1 : 3 * kSbCap];
+        [[maybe_unused]] const int sb_cells = 6 * shape.sb_lobes;
 
     if (inside) {
         #pragma unroll
@@ -882,14 +905,41 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
             mm.z = fminf(fminf(fminf(mm.z, us_x.y), us_y.y), us_z.y);
             mm.w = fmaxf(fmaxf(fmaxf(mm.w, us_x.y), us_y.y), us_z.y);
         }
-        // SH-degree warmup: when num_sh_buffer > num_sh, the inactive cells
-        // (j in [num_sh, num_sh_buffer)) are zero-encoded after the reduce
-        // below so they decode to ~0 once they become active in a later
-        // step. That zero-encode is endpoint-safe only if BOTH bounds cover
-        // 0 -- expand the per-thread bound here so the block reduction
-        // produces a bound that includes 0. Done only in inside threads so
-        // outside-thread sentinels pass through the reduce unchanged.
-        if (num_sh_buffer > (uint32_t)num_sh) {
+        if constexpr (dyn_color) {
+            for (int k = 0; k < sb_cells; ++k) {
+                const int64_t cell = sha.cell(sh_base, 3 * shape.sb_base + k);
+                const float2 g1g2 = SHQState::decode_g1g2(sh_packed, cell, quant_bounds);
+                float x;
+                if constexpr (VALUE_BITS == 32)
+                    x = sh_ptr[3 * shape.sb_base + k];
+                else if constexpr (VALUE_BITS == 8)
+                    x = SHValReader8::decode_v(sh_value_packed, cell, sh_value_old_mm);
+                else
+                    x = SHValReader16::decode_v(sh_value_packed, cell, sh_value_old_mm);
+                const float v = v_sh_ptr[3 * shape.sb_base + k];
+                const float g1 = beta1 * g1g2.x + (1.f - beta1) * v;
+                const float g2 = beta2 * g1g2.y + (1.f - beta2) * v * v;
+                const float x_new = x - lr_sb * g1 / (sqrtf(g2 * inv_bias_correction2) + eps);
+                if constexpr (VALUE_BITS == 32) {
+                    sh_ptr[3 * shape.sb_base + k] = x_new;
+                } else {
+                    sb_updated_vals[k] = x_new;
+                    sh_value_new_mm.x = fminf(sh_value_new_mm.x, x_new);
+                    sh_value_new_mm.y = fmaxf(sh_value_new_mm.y, x_new);
+                }
+                const float2 us = SHQState::g1g2_to_us(g1, g2);
+                u_sb_vals[k] = us.x;
+                s_sb_vals[k] = us.y;
+                mm.x = fminf(mm.x, us.x);
+                mm.y = fmaxf(mm.y, us.x);
+                mm.z = fminf(mm.z, us.y);
+                mm.w = fmaxf(mm.w, us.y);
+            }
+        }
+        // SH warmup: the inactive cells between the active bands and the
+        // lobes zero-encode after the reduce, exact only if both bounds
+        // cover 0. Inside threads only, so the sentinels pass through.
+        if (shape.sb_base > num_sh) {
             if constexpr (VALUE_BITS != 32) {
                 sh_value_new_mm.x = fminf(sh_value_new_mm.x, 0.0f);
                 sh_value_new_mm.y = fmaxf(sh_value_new_mm.y, 0.0f);
@@ -984,20 +1034,31 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
                     }
                 }
             }
-            // Inactive warmup bands, and the pad cell an odd cell count
-            // leaves in the last word: both take the zero encode, which
-            // the 0-inclusive fresh bounds make exact.
+            // Inactive warmup bands, then the lobes, then the pad cell an
+            // odd cell count leaves in the last word. Warm and pad cells take
+            // the zero encode, which the 0-inclusive fresh bounds make exact.
             const int R = 3 * (int)num_sh_buffer;
-            for (int c = 3 * num_sh; c < R + (R & 1); ++c) {
+            const int c_sb = 3 * shape.sb_base;
+            auto emit = [&](int c, uint32_t st, uint32_t vv) {
                 if ((c & 1) == 0) {
-                    pend_s = warm_st;
-                    pend_v = warm_vv;
+                    pend_s = st;
+                    pend_v = vv;
                 } else {
-                    st_w[w] = pend_s | (warm_st << 16);
-                    vv_w[w] = pend_v | (warm_vv << 16);
+                    st_w[w] = pend_s | (st << 16);
+                    vv_w[w] = pend_v | (vv << 16);
                     w += 256;
                 }
+            };
+            for (int c = 3 * num_sh; c < c_sb; ++c)
+                emit(c, warm_st, warm_vv);
+            if constexpr (dyn_color) {
+                for (int k = 0; k < sb_cells; ++k)
+                    emit(c_sb + k,
+                         SHQState::encode_us_code(u_sb_vals[k], s_sb_vals[k], mm),
+                         SHValReader16::encode_v_code(sb_updated_vals[k], sh_value_new_mm));
             }
+            if (R & 1)
+                emit(R, warm_st, warm_vv);
         }
     }
 }
@@ -1058,6 +1119,7 @@ void fused_projection_bwd_optimizer_3dgs_kernel_wrapper(
     const float lr_opacs,
     const float lr_features_dc,
     const float lr_features_sh,
+    const float lr_features_sb,
     const float max_gauss_ratio,
     const float scale_regularization_weight,
     const float mcmc_opacity_reg_weight,
@@ -1104,7 +1166,7 @@ void fused_projection_bwd_optimizer_3dgs_kernel_wrapper(
         non_sh, visit, depth,
         radii, densify_score,
         lr_means, lr_quats, lr_scales, lr_opacs, lr_features_dc, lr_features_sh,
-        max_gauss_ratio,
+        lr_features_sb, max_gauss_ratio,
         scale_regularization_weight / (float)N,
         mcmc_opacity_reg_weight / (float)N,
         mcmc_scale_reg_weight / (float)N,
