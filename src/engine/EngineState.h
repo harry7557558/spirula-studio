@@ -462,7 +462,7 @@ struct BilagridNormal {
 // skyboxes of the world ray direction, and carry the only persistent state here.
 struct EngineBackground {
     // The base fill; `suppress` draws over it outside a bound mask's segments.
-    enum class Mode { None = 0, Color = 1, Sh = 2, Sv = 3 };
+    enum class Mode { None = 0, Color = 1, Sh = 2, Sv = 3, Image = 4 };
     Mode mode    = Mode::None;
     BackgroundSuppression suppress = BackgroundSuppression::None;
     bool enabled = false;               // mode != None || suppress != None
@@ -482,6 +482,12 @@ struct EngineBackground {
 
     // Color mode: the user's colour in the working space the blend wants.
     float3 color         = {0.0f, 0.0f, 0.0f};
+
+    // Image mode: an equirectangular picture in the working space, +Z up and
+    // +X at its middle column, three floats a texel.
+    int image_w = 0, image_h = 0;
+    float image_heading = 0.0f;   // degrees about the pole
+    DeviceVector<float> image;
 
     // SH mode config
     int  sh_degree       = 0;            // 0..4

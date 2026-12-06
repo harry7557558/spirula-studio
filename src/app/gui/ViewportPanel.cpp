@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include "core/Env.h"
 
 namespace msg = spirula::i18n::msg::gui;
@@ -628,6 +629,10 @@ void ViewportPanel::build_request(ViewRequest& q, int W, int H) const {
     q.grid_dist = nav_dist() / _m2s_scale;
     model_point(_cam.target, q.grid_target);
     q.cam_size_scale = _frustum_scale;
+    q.bg_mode = _bg_mode;
+    q.bg_image = _bg_image;
+    q.bg_heading = _bg_heading;
+    for (int k = 0; k < 3; k++) q.bg_color[k] = _bg_color[k];
 }
 
 // The grid's cell size, as the control row shows it; "" with the grid off.
@@ -1855,6 +1860,56 @@ void ViewportPanel::draw_options(bool engine) {
                 if (ui::Checkbox(msg::viewport_mesh_color, &_mesh_color_on)) _dirty = true;
                 ui::help_on_hover(msg::viewport_mesh_color_help);
             }
+        }
+        ImGui::TreePop();
+    }
+
+    // ---- what shows behind the model ----
+    if (_mode != Mode::Hardware &&
+        ui::TreeNodeEx(msg::viewport_sec_background, ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::SetNextItemWidth(px(120.0f));
+        if (ui::ComboRaw("##bgmode", &_bg_mode,
+                         {&msg::viewport_bg_sky, &msg::viewport_bg_solid,
+                          &msg::viewport_bg_image}))
+            _dirty = true;
+        ui::help_on_hover(msg::viewport_bg_help);
+        if (_bg_mode == 1) {
+            ImGui::SameLine();
+            if (ui::ColorEdit3Raw("##bgcol", _bg_color, ImGuiColorEditFlags_NoInputs))
+                _dirty = true;
+        } else if (_bg_mode == 2) {
+            ImGui::SameLine();
+            if (ui::IconButtonRaw("##bgimage_pick", Icon::Folder)) {
+                std::string dir;
+                if (!_bg_image.empty()) {
+                    std::error_code ec;
+                    dir = std::filesystem::path(_bg_image).parent_path().string();
+                    if (!std::filesystem::is_directory(dir, ec)) dir.clear();
+                }
+                _bg_dialog.open(msg::viewport_bg_image.get(), FileDialog::Mode::File,
+                                {".png", ".jpg", ".jpeg", ".hdr", ".exr"}, dir);
+            }
+            ui::help_on_hover(msg::viewport_bg_image_help);
+            if (_bg_dialog.draw()) {
+                _bg_image = _bg_dialog.result();
+                _dirty = true;
+            }
+            // The name alone; the whole path is in the hover text.
+            std::string name;
+            if (!_bg_image.empty()) name = std::filesystem::path(_bg_image).filename().string();
+            std::string shown = name;
+            while (shown.size() > 1 && ImGui::CalcTextSize(shown.c_str()).x > px(150.0f))
+                shown.pop_back();
+            if (shown != name) shown += "\xe2\x80\xa6";
+            ImGui::SameLine();
+            ui::TextRaw(shown.empty() ? std::string("-") : shown);
+            if (!name.empty() && ImGui::IsItemHovered()) ui::SetTooltipRaw(_bg_image.c_str());
+            // Where the picture's middle column points; how it is read is
+            // the scene's own business.
+            ImGui::SetNextItemWidth(-1.0f);
+            if (ui::SliderFloatRaw("##bgheading", &_bg_heading, 0.0f, 360.0f, "%.0f\xc2\xb0"))
+                _dirty = true;
+            ui::help_on_hover(msg::viewport_bg_heading_help);
         }
         ImGui::TreePop();
     }

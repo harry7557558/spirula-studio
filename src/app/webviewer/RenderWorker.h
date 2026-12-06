@@ -116,6 +116,13 @@ struct ViewRequest {
     // pixel (render resolution), read from the ray-depth channel the render
     // already downloads -- no extra VRAM or render pass.
     int pick_px = -1, pick_py = -1;
+    // A flat fill behind the splats instead of the scene's own sky, in display
+    // sRGB. -1 leaves the scene's background alone, so a request with no
+    // opinion cannot make it flicker. 2 draws the picture in `bg_image`.
+    int bg_mode = -1;   // -1 leave, 0 the model's sky, 1 the fill, 2 an image
+    float bg_color[3] = {0.0f, 0.0f, 0.0f};
+    std::string bg_image;   // equirectangular; used by bg_mode 2
+    float bg_heading = 0.0f;   // degrees about the image's pole
 
     // ---- per-request overrides of the static config ----
     // A viewer looking at a finished model can legitimately want to see it
