@@ -151,22 +151,33 @@ void GuiApp::draw_stencil_rows(const MaskingPanel& p) {
     const float name_w = std::min(base_w, px(150.0f));
     const float rest = std::max(px(240.0f), ImGui::GetContentRegionAvail().x - name_w - cam_w -
                                                 8.0f * style.CellPadding.x);
-    const float border_w = std::min(rest * 0.55f, px(230.0f));
-    const float combo_w = std::floor(border_w * 0.56f);
-    const float slider_w = border_w - combo_w - style.ItemSpacing.x;
+    // Room for the offset slider only when some row cuts its border, and a
+    // camera column only when some row names one.
+    bool any_cut = false;
+    for (size_t r = 0; r < rows.size(); r++) {
+        const bool scan = rows[r].input >= t.inputs;
+        any_cut = any_cut || ((scan || !input_lens_border(_sfm_job.prep.pano, _sources[rows[r].input])) &&
+                              row_stencil(owners, rows[r]).detect_border);
+    }
+    const bool cams = cam_w > 0.0f;
+    const float full_w = std::min(rest * 0.55f, px(230.0f));
+    const float combo_w = std::floor(full_w * 0.56f);
+    const float border_w = any_cut ? full_w : combo_w;
+    const float slider_w = full_w - combo_w - style.ItemSpacing.x;
     const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoSavedSettings;
-    if (!ImGui::BeginTable("##stencil_rows", 4, flags)) return;
+    if (!ImGui::BeginTable("##stencil_rows", cams ? 4 : 3, flags)) return;
     ui::TableSetupColumn(dmsg::stencil_rows_input, ImGuiTableColumnFlags_WidthFixed, name_w);
-    ui::TableSetupColumnRaw("##camera", ImGuiTableColumnFlags_WidthFixed, cam_w);
+    if (cams) ui::TableSetupColumnRaw("##camera", ImGuiTableColumnFlags_WidthFixed, cam_w);
     ui::TableSetupColumn(dmsg::stencil_rows_border, ImGuiTableColumnFlags_WidthFixed, border_w);
     ui::TableSetupColumn(dmsg::stencil_areas_preset, ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
-    for (int c = 0; c < 4; c++) {
+    const int border_col = cams ? 2 : 1;
+    for (int c = 0; c < border_col + 2; c++) {
         if (!ImGui::TableSetColumnIndex(c)) continue;
         ImGui::TableHeader(ImGui::TableGetColumnName(c));
         if (c == 0) ui::help_on_hover(dmsg::stencil_rows_help);
-        if (c == 2) ui::help_on_hover(dmsg::stencil_border_help);
-        if (c == 3) ui::help_on_hover(dmsg::stencil_areas_help);
+        if (c == border_col) ui::help_on_hover(dmsg::stencil_border_help);
+        if (c == border_col + 1) ui::help_on_hover(dmsg::stencil_areas_help);
     }
 
     for (size_t r = 0; r < rows.size(); r++) {
@@ -200,10 +211,12 @@ void GuiApp::draw_stencil_rows(const MaskingPanel& p) {
             ui::TextRaw(t.names[row.input]);
             if (ImGui::IsItemHovered()) ui::SetTooltipRaw(path);
         }
-        ImGui::TableNextColumn();
-        if (!row.camera.empty()) {
-            ImGui::AlignTextToFramePadding();
-            ui::TextDisabledRaw(row.camera);
+        if (cams) {
+            ImGui::TableNextColumn();
+            if (!row.camera.empty()) {
+                ImGui::AlignTextToFramePadding();
+                ui::TextDisabledRaw(row.camera);
+            }
         }
 
         ImGui::TableNextColumn();

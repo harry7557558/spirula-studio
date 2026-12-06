@@ -192,6 +192,8 @@ struct PrepInput {
     // A dual fisheye's stitch, Off for its lenses as recorded: settled, the
     // first such row's being Pano360Options::stitch, the rest following as above.
     app::Pano360Mode stitch = app::Pano360Mode::Off;
+    // Its own view width in px, 0 for input_pano_size's.
+    int pano_size = 0;
     app::Pano360Fit pano360_fit;   // app::Pano360Probe's
     // Set instead when the file says it IS a 360 packing this build cannot
     // place, for the line that says its tracks are being left as they are.
@@ -225,7 +227,7 @@ struct PrepInput {
 
 // The unwrap `in` is read with: the job's, with this file's own mode and
 // packing where it has one. A face side is no panorama width, so a mode other
-// than the job's takes its own default size.
+// than the job's takes its own default size, unless the file has its own.
 inline app::Pano360Options input_pano(const app::Pano360Options& job,
                                       const PrepInput& in) {
     app::Pano360Options o = job;
@@ -237,12 +239,16 @@ inline app::Pano360Options input_pano(const app::Pano360Options& job,
         o.read = in.pano_read;
     }
     if (o.mode != job.mode) o.size = 0;
+    if (in.pano_size > 0) o.size = in.pano_size;
     return o;
 }
 
 // The layout `in` is read with: its read of a 360 file, a dual fisheye's
 // stitch where it is stitched, through the lenses its switches keep.
 app::Pano360Layout input_layout(const app::Pano360Options& job, const PrepInput& in);
+// The width in px its views come out at: its own, else the job's, else what its
+// own packing and mode make, so inputs of different resolutions never share one.
+int input_pano_size(const app::Pano360Options& job, const PrepInput& in);
 
 // One row of the "Camera / lens per input" list. `rel` is the prefix
 // `--camera-model PREFIX=MODEL` matches on, so the panel's rows and the
@@ -366,7 +372,7 @@ struct PrepJob {
 
     // ---- video extraction ----
     // What a 360 capture (PrepInput::pano360) becomes, unless the input says
-    // otherwise (input_pano); size and orientation are the job's alone.
+    // otherwise (input_pano); size 0 leaves each input its own (input_pano_size).
     app::Pano360Options pano;
 
     // Kept frames per second, 0 = every frame; PrepInput::fps overrides it

@@ -62,9 +62,9 @@ bool workspace_named_by(const std::vector<PrepInput>& sources, const std::string
 bool any_pano360(const std::vector<PrepInput>& sources);
 // An input the probe could place a 360 packing on, read as one or not.
 bool any_pano360_fit(const std::vector<PrepInput>& sources);
-// Keeps the 360 rows' "same as above" honest: the first row's choice is the
-// job's, a following row takes the one above's, and choosing what the row
-// above has is following it.
+// Keeps the 360 rows' "same as above" honest: each kind's first row's choice
+// is the job's, a row follows only one of its kind straight above it, and
+// choosing what the row above has is following it.
 void settle_source_pano(std::vector<PrepInput>& sources, app::Pano360Options& pano);
 // Each such input's `pano360` as its read (input_pano) picks it, settled
 // first; true when one changed.
@@ -74,8 +74,6 @@ bool pano_read_unfit(const std::vector<PrepInput>& sources, const app::Pano360Op
 // `fallback` is the dataset-wide model, as camera_group_models takes it.
 bool any_fisheye_or_pano_lens(const std::vector<PrepInput>& sources,
                               const std::string& fallback);
-void reset_pano_size(const std::vector<PrepInput>& sources,
-                     app::Pano360Options& pano);
 
 // The pixel size of an input's frames: the video's own, or the first photo in
 // the folder. False when nothing could be measured -- a path being typed, a
@@ -90,8 +88,8 @@ bool sources_look_equirect(const std::vector<PrepInput>& sources,
                            const std::string& ffmpeg_exe);
 
 // What keeps "same as above" (an empty per-input model) honest: the first row
-// always holds a real model, a row repeating the one above is emptied, and
-// `camera_model` comes back as the first row's -- the dataset-wide one.
+// and each row below one of the other kind (360 views or flat) hold a real model,
+// a row repeating the one above is emptied, `camera_model` is the first row's.
 void normalize_source_lenses(std::vector<PrepInput>& sources,
                              std::string& camera_model);
 
@@ -113,6 +111,11 @@ void apply_lens_to_sources(std::vector<PrepInput>& sources, SfmJob& sfm,
 // of view it was cut at, and a panorama is the spherical model.
 void apply_pano_lens(std::vector<PrepInput>& sources, SfmJob& sfm,
                      ColmapJob& colmap);
+
+// Camera sharing for 360 inputs: one camera when every input is a 360 one
+// unwrapped in one mode at one width, else one per folder.
+void apply_pano_sharing(const std::vector<PrepInput>& sources, SfmJob& sfm,
+                        ColmapJob& colmap);
 
 // What the first input's Sequential switch decides for COLMAP, which has one
 // matcher for the run: temporal for a video in order, by content otherwise.

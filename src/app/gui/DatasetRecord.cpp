@@ -307,6 +307,7 @@ std::string encode_record_inputs(const RecordInputs& in,
         }
         // A dual fisheye's own stitch, "as recorded" included.
         if (!s.pano_follows && s.pano_mode == app::Pano360Mode::Off) w.field("stitch", (int)s.stitch);
+        if (s.pano_size > 0) w.field("pano_size", s.pano_size);
         w.field("lut", s.lut);
         if (s.color) {
             w.key("color");
@@ -393,6 +394,7 @@ RecordInputs decode_record_inputs(const JsonValue& v,
                                                         (int)app::Pano360Mode::Equirect);
                 s.pano_follows = false;
             }
+            s.pano_size = std::clamp((int)r.get_double("pano_size", 0.0), 0, 16384);
             s.lut = text(r, "lut");
             if (const auto* color = r.find("color"); color && color->is_object()) {
                 s.color = spirula::ImageColor{text(*color, "gamut"), std::nullopt};

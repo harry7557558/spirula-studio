@@ -1556,9 +1556,9 @@ inline bool InputInt(const Msg& m, int* v, int step = 0, int step_fast = 0) {
     ::gui::form_label(m.get());
     return detail::input_int(detail::label("", m.id), v, step, step_fast);
 }
-inline bool InputIntRaw(const char* id, int* v) {
+inline bool InputIntRaw(const char* id, int* v, int step = 0, int step_fast = 0) {
     id = detail::field_id(id);
-    return detail::input_int(id, v, 0, 0);
+    return detail::input_int(id, v, step, step_fast);
 }
 inline bool InputFloat(const Msg& m, float* v, float step = 0.0f,
                        float step_fast = 0.0f, const char* fmt = "%.3f") {

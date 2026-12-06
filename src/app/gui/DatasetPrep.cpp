@@ -769,6 +769,11 @@ app::Pano360Layout input_layout(const app::Pano360Options& job, const PrepInput&
     return in.pano360_fit.chosen(o.read, app::sphere_lenses_of(in.active_lens));
 }
 
+int input_pano_size(const app::Pano360Options& job, const PrepInput& in) {
+    const app::Pano360Options o = input_pano(job, in);
+    return o.size > 0 ? o.size : app::pano360_default_size(input_layout(job, in), o);
+}
+
 bool is_packed_lens_path(const std::string& path) { return app::packed_lens_path(path); }
 
 bool may_be_360(const std::string& path) {
