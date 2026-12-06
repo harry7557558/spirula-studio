@@ -1,0 +1,59 @@
+// run_name -- "Run name" wildcards (app/RunName.h) expand to the folder the
+// trainer creates, and an empty field still gives <dataset>_<time>.
+
+#include "app/RunName.h"
+
+#include <cstdio>
+#include <string>
+
+namespace {
+
+int g_failures = 0;
+
+void expect(const std::string& got, const std::string& want, const char* what) {
+    const bool ok = got == want;
+    std::printf("%s  %s: \"%s\"\n", ok ? "ok  " : "BAD ", what, got.c_str());
+    if (!ok) { std::printf("      want \"%s\"\n", want.c_str()); g_failures++; }
+}
+
+std::string name(TrainConfig cfg, const std::string& pattern, const std::string& seed = "sparse") {
+    cfg.output_dir_name = pattern;
+    return spirula::expand_run_name(cfg, {"20260101-120000", seed});
+}
+
+}  // namespace
+
+int main() {
+    using spirula::compact_count;
+    expect(compact_count(10000000), "10M", "10M");
+    expect(compact_count(1500000), "1.5M", "1.5M");
+    expect(compact_count(250000), "250K", "250K");
+    expect(compact_count(999), "999", "below a thousand");
+    expect(compact_count(30000), "30K", "steps");
+
+    TrainConfig cfg;
+    cfg.data = "/scans/city";
+    cfg.cap_max = 10000000;
+    cfg.num_iterations = 30000;
+
+    expect(name(cfg, ""), "city_20260101-120000", "empty is the old default");
+    expect(name(cfg, "<dataset>_<seed>_<max>", "dense"), "city_dense_10M", "dense run");
+    expect(name(cfg, "<dataset>_<seed>_<max>"), "city_sparse_10M", "sparse run");
+    expect(name(cfg, "plain"), "plain", "no wildcards");
+    expect(name(cfg, "<dataset>_<steps>_<primitive>"), "city_30K_3dgs", "config field");
+    expect(name(cfg, "<cap-max>"), "10000000", "CLI spelling");
+    expect(name(cfg, "<dataset>_<nope>"), "city__nope_", "unknown token: brackets made safe");
+    expect(name(cfg, "<dataset>_<resume>_x"), "city_x", "empty value drops a separator");
+    expect(name(cfg, "<resume>"), "city_20260101-120000", "all empty falls back");
+    expect(name(cfg, "<dataset>_<seed>", "my:cloud"), "city_my_cloud", "unsafe characters");
+
+    TrainConfig custom = cfg;
+    custom.seed_pointcloud = "edits/cleaned.ply";
+    expect(spirula::run_seed_label(custom, false), "cleaned", "custom seed file");
+    expect(spirula::run_seed_label(cfg, true), "dense", "automatic dense seed");
+    custom.seed_pointcloud = "sparse";
+    expect(spirula::run_seed_label(custom, false), "sparse", "sparse keyword");
+
+    std::printf("%s\n", g_failures ? "FAILED" : "all passed");
+    return g_failures ? 1 : 0;
+}

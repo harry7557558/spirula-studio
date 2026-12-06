@@ -125,34 +125,19 @@ SS_MSG(output_dir_name,
     IT("Nome dell'esecuzione"), NL("Runnaam"), RU("Имя запуска"),
     TR("Çalıştırma adı"));
 SS_MSG(output_dir_name_help,
-    EN("Name of this run's folder inside the output prefix. Leave empty to get "
-       "a name built from the dataset name and the current time."),
-    JA("出力フォルダの中に作られる、この実行のフォルダ名です。空にすると、デー"
-       "タセット名と現在時刻から名前が作られます。"),
-    ZH_HANS("本次运行在输出文件夹中的目录名。留空则根据数据集名称和当前时间自"
-            "动生成。"),
-    ZH_HANT("本次執行在輸出資料夾中的目錄名。留空則依資料集名稱和目前時間自動"
-            "產生。"),
-    KO("출력 폴더 안에 만들어지는 이번 실행의 폴더 이름입니다. 비워 두면 데이"
-       "터셋 이름과 현재 시각으로 이름을 만듭니다."),
-    DE("Name des Ordners dieses Laufs im Ausgabeordner. Leer lassen, um einen "
-       "Namen aus Datensatzname und aktueller Zeit zu erhalten."),
-    FR("Nom du dossier de cette exécution dans le dossier de sortie. Laisser "
-       "vide pour un nom construit à partir du nom du jeu de données et de l'heure."),
-    ES("Nombre de la carpeta de esta ejecución dentro de la carpeta de salida. "
-       "Déjelo vacío para obtener un nombre formado por el nombre del conjunto "
-       "de datos y la hora actual."),
-    PT("Nome da pasta desta execução dentro da pasta de saída. Deixe vazio para "
-       "obter um nome formado pelo nome do conjunto de dados e a hora atual."),
-    IT("Nome della cartella di questa esecuzione dentro la cartella di output. "
-       "Lasciare vuoto per un nome costruito dal nome del set di dati e dall'ora "
-       "attuale."),
-    NL("Naam van de map van deze run in de uitvoermap. Laat leeg voor een naam "
-       "die uit de datasetnaam en de huidige tijd wordt opgebouwd."),
-    RU("Имя папки этого запуска внутри папки вывода. Оставьте пустым, чтобы имя "
-       "составилось из названия набора данных и текущего времени."),
-    TR("Bu çalıştırmanın çıktı klasörü içindeki klasör adı. Veri kümesi adı ve "
-       "o anki saatten oluşan bir ad için boş bırakın."));
+    EN("Subfolder for this run; empty gives <dataset>_<time>. Wildcards:\n- <dataset>: dataset folder; <time>: start time\n- <seed>: starting points, sparse, dense or random\n- <max>: max splats, as 10M; <steps>: training steps, as 30K\n- Any setting's flag name, such as <primitive> or <quality>"),
+    JA("この実行のサブフォルダ名。空欄なら <dataset>_<time>。ワイルドカード:\n- <dataset>: データセットのフォルダー、<time>: 開始時刻\n- <seed>: 初期点群（sparse、dense、random）\n- <max>: 最大スプラット数（例 10M）、<steps>: 学習ステップ数（例 30K）\n- 各設定のフラグ名（<primitive>、<quality> など）"),
+    ZH_HANS("本次运行的子文件夹名，留空则为 <dataset>_<time>。通配符：\n- <dataset>：数据集文件夹；<time>：开始时间\n- <seed>：初始点云（sparse、dense 或 random）\n- <max>：最大 splat 数（如 10M）；<steps>：训练步数（如 30K）\n- 任一设置的参数名，如 <primitive> 或 <quality>"),
+    ZH_HANT("本次執行的子資料夾名，留空則為 <dataset>_<time>。萬用字元：\n- <dataset>：資料集資料夾；<time>：開始時間\n- <seed>：初始點雲（sparse、dense 或 random）\n- <max>：最大 splat 數（如 10M）；<steps>：訓練步數（如 30K）\n- 任一設定的參數名，如 <primitive> 或 <quality>"),
+    KO("이번 실행의 하위 폴더. 비우면 <dataset>_<time>. 와일드카드:\n- <dataset>: 데이터셋 폴더, <time>: 시작 시각\n- <seed>: 시작 점(sparse, dense 또는 random)\n- <max>: 최대 스플랫 수(예: 10M), <steps>: 학습 단계(예: 30K)\n- 설정의 플래그 이름(예: <primitive>, <quality>)"),
+    DE("Unterordner dieses Laufs; leer ergibt <dataset>_<time>. Platzhalter:\n- <dataset>: Datensatzordner; <time>: Startzeit\n- <seed>: Startpunkte, sparse, dense oder random\n- <max>: max. Splats, etwa 10M; <steps>: Trainingsschritte, etwa 30K\n- Flag-Name einer Einstellung, etwa <primitive> oder <quality>"),
+    FR("Sous-dossier de l’exécution ; vide donne <dataset>_<time>. Jokers :\n- <dataset> : dossier de données ; <time> : heure de début\n- <seed> : points de départ, sparse, dense ou random\n- <max> : splats max, ex. 10M ; <steps> : étapes, ex. 30K\n- Nom d’option d’un réglage, comme <primitive> ou <quality>"),
+    ES("Subcarpeta de la ejecución; vacío da <dataset>_<time>. Comodines:\n- <dataset>: carpeta de datos; <time>: hora de inicio\n- <seed>: puntos iniciales, sparse, dense o random\n- <max>: splats máximos, p. ej. 10M; <steps>: pasos, p. ej. 30K\n- Nombre de opción de un ajuste, como <primitive> o <quality>"),
+    PT("Subpasta da execução; vazio dá <dataset>_<time>. Curingas:\n- <dataset>: pasta de dados; <time>: hora de início\n- <seed>: pontos iniciais, sparse, dense ou random\n- <max>: splats máximos, ex. 10M; <steps>: passos, ex. 30K\n- Nome da opção de uma configuração, como <primitive> ou <quality>"),
+    IT("Sottocartella dell’esecuzione; vuoto dà <dataset>_<time>. Segnaposto:\n- <dataset>: cartella dei dati; <time>: ora di inizio\n- <seed>: punti iniziali, sparse, dense o random\n- <max>: splat massimi, es. 10M; <steps>: passi, es. 30K\n- Nome dell’opzione di un’impostazione, come <primitive> o <quality>"),
+    NL("Submap van deze run; leeg geeft <dataset>_<time>. Jokertekens:\n- <dataset>: datasetmap; <time>: starttijd\n- <seed>: startpunten, sparse, dense of random\n- <max>: max. splats, bijv. 10M; <steps>: trainingsstappen, bijv. 30K\n- Optienaam van een instelling, zoals <primitive> of <quality>"),
+    RU("Подпапка запуска; пусто даёт <dataset>_<time>. Шаблоны:\n- <dataset>: папка данных; <time>: время запуска\n- <seed>: начальные точки, sparse, dense или random\n- <max>: макс. сплатов, напр. 10M; <steps>: шаги, напр. 30K\n- Имя флага любого параметра, напр. <primitive> или <quality>"),
+    TR("Çalıştırmanın alt klasörü; boşsa <dataset>_<time>. Joker karakterler:\n- <dataset>: veri klasörü; <time>: başlangıç saati\n- <seed>: başlangıç noktaları, sparse, dense veya random\n- <max>: en fazla splat, ör. 10M; <steps>: adımlar, ör. 30K\n- Bir ayarın bayrak adı, ör. <primitive> veya <quality>"));
 
 SS_MSG(num_iterations,
     EN("Training steps"), JA("学習ステップ数"), ZH_HANS("训练步数"),

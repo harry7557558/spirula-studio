@@ -526,6 +526,11 @@ add_executable(frame_clock_test ${SS_SRC}/app/tests/frame_clock_test.cpp)
 ss_configure_app(frame_clock_test)
 add_test(NAME frame_clock_test COMMAND frame_clock_test)
 
+# "Run name" wildcards against the folder names they expand to.
+add_executable(run_name_test ${SS_SRC}/app/tests/run_name_test.cpp)
+ss_configure_app(run_name_test)
+add_test(NAME run_name_test COMMAND run_name_test)
+
 add_executable(model_download_test
     ${SS_SRC}/app/tests/model_download_test.cpp
     ${SS_SRC}/app/gui/ModelCache.cpp

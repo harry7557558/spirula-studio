@@ -2,6 +2,7 @@
 
 #include "app/TrainerCore.h"
 #include "app/EarlyStopping.h"
+#include "app/RunName.h"
 #include "checkpoint/RegionCameras.h"
 #include "app/ForecastTrace.h"
 #include "backend/api/BackendRuntime.h"
@@ -1713,14 +1714,13 @@ void TrainerSession::setup_engine_steps() {
     // ---- Output dir ----------------------------------------------------
     if (!out_dir_override.empty()) {
         out_dir = fs::path(out_dir_override);
-    } else if (!cfg.output_dir_name.empty()) {
-        out_dir = fs::path(cfg.output_dir_prefix) / cfg.output_dir_name;
     } else {
         std::time_t t = std::time(nullptr);
         char stamp[32];
         std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", std::localtime(&t));
+        const bool dense = spirula::dense::is_dense_seed(cfg.data, cfg.seed_pointcloud);
         out_dir = fs::path(cfg.output_dir_prefix) /
-                  (fs::path(cfg.data).stem().string() + "_" + stamp);
+                  spirula::expand_run_name(cfg, {stamp, spirula::run_seed_label(cfg, dense)});
     }
     fs::create_directories(out_dir);
     if (write_config_json) {

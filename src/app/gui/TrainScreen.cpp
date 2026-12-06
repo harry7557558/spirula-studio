@@ -4,6 +4,7 @@
 
 #include "app/CrashLog.h"
 #include "app/RunLog.h"
+#include "app/RunName.h"
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/ProgressView.h"
 #include "app/gui/Ui.h"
@@ -13,6 +14,7 @@
 #include "data/RegionMesh.h"
 #include "data/ScenePartition.h"
 #include "dense/Artifact.h"
+#include "dense/Clouds.h"
 #include "external/stb_image.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/Render.h"
@@ -553,9 +555,13 @@ void GuiApp::draw_basic_options() {
         _cfg_ui.touched.insert("output_dir_name");
     ui::help_on_hover_disabled(msg::opt_run_name_help);
     {
-        std::string run = _cfg.output_dir_name.empty()
-            ? fs::path(_cfg.data).stem().string() + "_<time>"
-            : _cfg.output_dir_name;
+        // As TrainerSession::load_dataset() picks the dense cloud by itself.
+        const bool dense = _cfg.seed_pointcloud.empty()
+            ? _cfg.resume.empty() && (_cfg.init_ply.empty() || _cfg.init_ply_add_points) &&
+                  _cfg.random_init != "always" && dense_cloud_present()
+            : spirula::dense::is_dense_seed(_cfg.data, _cfg.seed_pointcloud);
+        const std::string run = spirula::expand_run_name(
+            _cfg, {"<time>", spirula::run_seed_label(_cfg, dense)});
         ui::TextColoredWrappedRaw(
             kDim, "-> " + (fs::path(_cfg.output_dir_prefix) / run).string());
     }
