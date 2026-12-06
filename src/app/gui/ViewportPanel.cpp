@@ -1200,6 +1200,16 @@ void ViewportPanel::handle_input(float /*item_h*/) {
         float dt = std::min(io.DeltaTime, 0.1f);
         if (_cam.keyboard_tick(dt, keys)) _dirty = true, _frame_anim = false;
     }
+    // Alt+1..4 pick a navigation mode, on every screen that shows this view.
+    // Shift+1..5 already goes to a saved view, and Ctrl+1..5 saves one.
+    if ((hovered || _dragging) && !io.WantTextInput && io.KeyAlt && !io.KeyCtrl &&
+        !io.KeyShift && !io.KeySuper) {
+        for (int i = 0; i < 4; i++)
+            if (ImGui::IsKeyPressed((ImGuiKey)(ImGuiKey_1 + i), false)) {
+                set_nav_mode(i);
+                break;
+            }
+    }
     // The numeric-pad views every 3D package shares: 1 front, 3 right, 7 top,
     // Ctrl for the far side, 5 for perspective / orthographic.
     if (hovered && !io.WantTextInput && !io.KeyAlt && !io.KeyShift) {
@@ -1701,6 +1711,14 @@ void ViewportPanel::draw_controls(bool engine, const ImVec2& avail) {
     ImGui::PopStyleColor(kOverlayColors);
     // The image is laid out where the overlay was not: from the top.
     ImGui::SetCursorScreenPos(origin);
+}
+
+void ViewportPanel::set_nav_mode(int mode) {
+    const int m = std::clamp(mode, 0, 3);
+    if ((int)_cam.mode == m) return;
+    _cam.mode = (NavCamera::Mode)m;
+    _auto_nav_mode = false;
+    _nav_edits++;
 }
 
 void ViewportPanel::draw_options(bool engine) {
