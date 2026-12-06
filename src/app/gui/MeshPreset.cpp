@@ -20,6 +20,8 @@ namespace {
     X("data_format",       data_format)                                       \
     X("quiet",             quiet)                                             \
     X("tsdf",              tsdf)                                              \
+    X("ground_masks",      ground_masks)                                      \
+    X("ground_prompt",     ground_prompt)                                     \
     X("texture_size",      texture_size)                                      \
     X("merge_factor",      merge_factor)                                      \
     X("floater_min_faces", floater_min_faces)                                 \
