@@ -35,7 +35,7 @@ struct Module {
     VkShaderModule handle = VK_NULL_HANDLE;
     uint32_t local_x = 0;  // workgroup X, 0 when not a literal
 };
-std::map<std::string, Module> g_modules;                 // by blob name + dispatch mode
+std::map<std::string, Module> g_modules;                 // by variant blob + dispatch mode
 std::map<uint32_t, VkPipelineLayout> g_layouts;          // by push size
 std::map<std::string, VkPipeline> g_pipelines;           // by full key
 
@@ -213,15 +213,9 @@ const SpirvBlob* find_blob(const char* name) {
     return nullptr;
 }
 
-// Entries whose source uses an adaptive feature embed variant blobs under
-// dotted suffixes (see shaders/spirv_tool.cpp): ".atomicadd" (native
-// OpAtomicFAddEXT instead of the CAS loop), ".int8" (native byte access
-// instead of u32-word packing), ".noint64" (no Int64 capability, for
-// devices WITHOUT shaderInt64). spirv_tool.cpp compiles every subset of an
-// entry's applicable features, so the largest device-desired subset that
-// exists is exactly desired-intersect-applicable — probing subsets from
-// largest to smallest and taking the first hit is correct. The choice is
-// per-device-fixed, so caching modules under the base name stays correct.
+// Variant blob suffixes (shaders/spirv_tool.cpp builds every subset of an
+// entry's applicable ones, so the largest desired subset found is exactly
+// desired-intersect-applicable): native float add, byte access, no Int64.
 constexpr const char* kFeatureSuffixes[] = {".atomicadd", ".int8",
                                             ".noint64"};
 constexpr uint32_t kNumFeatures = 3;
@@ -269,8 +263,9 @@ uint32_t subgroup_width(const std::string& entry) {
     return std::min(std::max(want, caps.subgroup_min), caps.subgroup_max);
 }
 
-// Entries that load their CAS-loop blob where native float add is slow
-// (Capabilities::slow_float_atomic_add).
+// Entries that take their CAS-loop blob where native float add is slow
+// (Capabilities::slow_float_atomic_add) while the float-add selector is off
+// (SS_VK_FLOAT_ADD=fixed) or the device has no timestamps.
 constexpr const char* kCasFloatAddEntries[] = {
     "rasterize_bwd.rasterize_bwd_2d",
     "appearance_chain.appearance_bwd",
@@ -283,10 +278,10 @@ bool prefers_cas_float_add(const std::string& entry) {
     return false;
 }
 
-const SpirvBlob* find_variant_blob(const std::string& name) {
+const SpirvBlob* find_variant_blob(const std::string& name, bool native_fadd) {
     const Capabilities& caps = Context::get().caps();
     const bool desired[kNumFeatures] = {
-        caps.float32_atomic_add && !prefers_cas_float_add(name),  // .atomicadd
+        native_fadd,              // .atomicadd
         caps.shader_int8,         // .int8
         !caps.shader_int64,       // .noint64
     };
@@ -325,16 +320,18 @@ uint32_t spirv_local_size_x(const uint32_t* words, size_t n) {
     return 0;
 }
 
-const Module* get_module(const std::string& name, bool dispatch_base) {
-    const std::string key = name + (dispatch_base ? "|base" : "");
-    auto it = g_modules.find(key);
-    if (it != g_modules.end()) return &it->second;
-    const SpirvBlob* blob = find_variant_blob(name);
+const Module* get_module(const std::string& name, bool dispatch_base,
+                         bool native_fadd) {
+    const SpirvBlob* blob = find_variant_blob(name, native_fadd);
     if (!blob) {
         set_error("no embedded SPIR-V blob with this entry name (rerun "
                   "shaders/spirv_tool.cpp?)", VK_SUCCESS);
         return nullptr;
     }
+    const std::string key =
+        std::string(blob->name) + (dispatch_base ? "|base" : "");
+    auto it = g_modules.find(key);
+    if (it != g_modules.end()) return &it->second;
     // Driver shader compilers can crash outright on a blob they dislike;
     // under SS_VK_VERBOSE the last line printed names the culprit.
     if (spirula::env("VK_VERBOSE")) {
@@ -390,8 +387,9 @@ VkPipelineLayout get_layout(uint32_t push_size) {
 // keep the pipeline without it, so a launch that never splits is unchanged.
 VkPipeline get_pipeline(const std::string& blob_name, const SpecList& spec,
                         uint32_t push_size, bool dispatch_base,
-                        VkPipelineLayout* out_layout) {
+                        bool native_fadd, VkPipelineLayout* out_layout) {
     std::string key = blob_name;
+    if (!native_fadd) key += "|cas";
     key += '|';
     key += std::to_string(push_size);
     for (uint32_t i = 0; i < spec.count; i++) {
@@ -408,7 +406,7 @@ VkPipeline get_pipeline(const std::string& blob_name, const SpecList& spec,
     auto it = g_pipelines.find(key);
     if (it != g_pipelines.end()) return it->second;
 
-    const Module* module = get_module(blob_name, dispatch_base);
+    const Module* module = get_module(blob_name, dispatch_base, native_fadd);
     if (!module) return VK_NULL_HANDLE;
 
     VkSpecializationMapEntry entries[SpecList::kMax + 1];
@@ -469,6 +467,17 @@ VkPipeline get_pipeline(const std::string& blob_name, const SpecList& spec,
 
 }  // namespace
 
+FloatAdd resolve_float_add(const char* entry_name, FloatAdd fadd,
+                           uint64_t groups, double work) {
+    if (!Context::get().caps().float32_atomic_add) return FloatAdd::Cas;
+    if (fadd != FloatAdd::Auto) return fadd;
+    return choose_float_add(entry_name,
+                            prefers_cas_float_add(entry_name)
+                                ? FloatAdd::Cas
+                                : FloatAdd::Native,
+                            groups, work);
+}
+
 bool supports_workgroup_size(const char* entry_name, uint32_t threads) {
     const auto& caps = Context::get().caps();
     const uint32_t width = subgroup_width(entry_name);
@@ -483,7 +492,7 @@ namespace {
 bool record_dispatch(Stream stream, const char* entry_name,
                      const SpecList& spec, const uint32_t* base,
                      uint32_t groups_x, uint32_t groups_y, uint32_t groups_z,
-                     const void* params, uint32_t params_size) {
+                     const void* params, uint32_t params_size, FloatAdd fadd) {
     Context& ctx = Context::get();
     if (!ctx.ok()) return false;
     if (groups_x == 0 || groups_y == 0 || groups_z == 0) return true;
@@ -502,8 +511,11 @@ bool record_dispatch(Stream stream, const char* entry_name,
 
     uint32_t push_size = (params_size + 3u) / 4u * 4u;
     VkPipelineLayout layout = VK_NULL_HANDLE;
-    VkPipeline pipeline =
-        get_pipeline(entry_name, spec, push_size, base != nullptr, &layout);
+    fadd = resolve_float_add(entry_name, fadd,
+                             (uint64_t)groups_x * groups_y * groups_z);
+    const bool native = fadd == FloatAdd::Native;
+    VkPipeline pipeline = get_pipeline(entry_name, spec, push_size,
+                                       base != nullptr, native, &layout);
     if (pipeline == VK_NULL_HANDLE) return false;
 
     StreamImpl* s = stream_impl(stream);
@@ -525,11 +537,13 @@ bool record_dispatch(Stream stream, const char* entry_name,
     }
     int ts = gpu_ts_begin(cb, entry_name);  // GPU-timestamp timing (profile)
     const int dt = dispatch_ts_begin(cb, entry_name);
+    const int ft = float_add_ts_begin(cb, entry_name, fadd);
     if (base)
         vkCmdDispatchBase(cb, base[0], base[1], base[2], groups_x, groups_y,
                           groups_z);
     else
         vkCmdDispatch(cb, groups_x, groups_y, groups_z);
+    float_add_ts_end(cb, ft, s, base, groups_x, groups_y, groups_z);
     dispatch_ts_end(cb, dt);
     gpu_ts_end(cb, ts);
     stream_barrier(cb);
@@ -540,17 +554,17 @@ bool record_dispatch(Stream stream, const char* entry_name,
 
 bool dispatch(Stream stream, const char* entry_name, const SpecList& spec,
               uint32_t groups_x, uint32_t groups_y, uint32_t groups_z,
-              const void* params, uint32_t params_size) {
+              const void* params, uint32_t params_size, FloatAdd fadd) {
     return record_dispatch(stream, entry_name, spec, nullptr, groups_x,
-                           groups_y, groups_z, params, params_size);
+                           groups_y, groups_z, params, params_size, fadd);
 }
 
 bool dispatch_range(Stream stream, const char* entry_name,
                     const SpecList& spec, const uint32_t base[3],
                     const uint32_t count[3], const void* params,
-                    uint32_t params_size) {
+                    uint32_t params_size, FloatAdd fadd) {
     return record_dispatch(stream, entry_name, spec, base, count[0], count[1],
-                           count[2], params, params_size);
+                           count[2], params, params_size, fadd);
 }
 
 void pipelines_shutdown() {
