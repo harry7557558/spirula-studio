@@ -41,6 +41,7 @@ namespace bacpu {
 class Solver {
     static constexpr uint32_t kCamBlk = kMaxCamDof * (kMaxCamDof + 1) / 2;
     static constexpr uint32_t kDenseMaxDim = 8192;
+    static constexpr double kAutoCgCostFactor = 1.0;
     static constexpr uint32_t kNoSlot = 0xFFFFFFFFu;
     static uint32_t pidx(uint32_t r, uint32_t c) { return r * (r + 1) / 2 + c; }
 
@@ -471,9 +472,8 @@ private:
         return b / (1024.0 * 1024.0);
     }
 
-    // One LM iteration of each path in seconds on 8 cores, fitted where dense
-    // assembly's quadratic cost in track length shows: 7.4 s dense against 1.5 s
-    // CG, same cost, on 1068 images averaging 70 a track (GPU's: Solver.h).
+    // Across the baseline's n > 8192 switch, Schur + linear fell from 4.13
+    // to 0.48–0.74 s per step at 64 threads (7.58 to 1.28–2.29 s at 16).
     double denseSeconds() const {
         double t2 = 0;
         for (uint32_t p = 0; p < nPts_; p++) {
@@ -507,8 +507,9 @@ private:
                                       "[cpu] warning: no observations, falling back to dense");
                 break;
             case SolverSel::Auto:
+                // If dense fits, use CG only when it is estimated cheaper than dense.
                 useCG_ = cgOk && (n_ > kDenseMaxDim || denseMB > budget ||
-                                  cgSeconds() < 0.5 * denseSeconds());
+                                  cgSeconds() < kAutoCgCostFactor * denseSeconds());
                 break;
         }
         if (useCG_ && planCoarse(P_, kTcMaxDim, tcK_, tcN_, tcEntries_)) {
