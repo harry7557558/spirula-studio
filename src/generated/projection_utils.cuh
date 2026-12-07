@@ -7398,383 +7398,459 @@ struct FootprintRay_0
 
 inline __device__ int footprint_rays_coverage(float3  mean_11, Matrix<float, 3, 3>  M_4, float opacity_11, bool surfel_1, float3  o_1, float3  d0_0, float3  d1_0, float3  d2_0, float3  d3_0)
 {
-    bool _S1506;
-    if((dot_1(d0_0, d0_0)) == 0.0f)
+    float _S1506;
+    bool _S1507;
+    float _S1508 = dot_1(d0_0, d0_0);
+    bool _S1509;
+    if(_S1508 == 0.0f)
     {
-        _S1506 = true;
+        _S1509 = true;
     }
     else
     {
-        _S1506 = (dot_1(d1_0, d1_0)) == 0.0f;
+        _S1509 = (dot_1(d1_0, d1_0)) == 0.0f;
     }
-    if(_S1506)
+    if(_S1509)
     {
-        _S1506 = true;
+        _S1509 = true;
     }
     else
     {
-        _S1506 = (dot_1(d2_0, d2_0)) == 0.0f;
+        _S1509 = (dot_1(d2_0, d2_0)) == 0.0f;
     }
-    if(_S1506)
+    if(_S1509)
     {
-        _S1506 = true;
+        _S1509 = true;
     }
     else
     {
-        _S1506 = (dot_1(d3_0, d3_0)) == 0.0f;
+        _S1509 = (dot_1(d3_0, d3_0)) == 0.0f;
     }
-    if(_S1506)
+    if(_S1509)
     {
         return int(1);
     }
-    int _S1507;
-    float3  _S1508 = mul_2(M_4, o_1 - mean_11);
-    float3  _S1509 = mul_2(M_4, d0_0);
-    float3  _S1510 = mul_2(M_4, d1_0);
-    float3  _S1511 = mul_2(M_4, d2_0);
-    float3  _S1512 = mul_2(M_4, d3_0);
-    float _S1513 = 2.0f * (F32_log((opacity_11 / 0.00392156885936856f)));
+    int _S1510;
+    float3  _S1511 = o_1 - mean_11;
+    float3  _S1512 = mul_2(M_4, _S1511);
+    float3  _S1513 = mul_2(M_4, d0_0);
+    float3  _S1514 = mul_2(M_4, d1_0);
+    float3  _S1515 = mul_2(M_4, d2_0);
+    float3  _S1516 = mul_2(M_4, d3_0);
+    float _S1517 = 2.0f * (F32_log((opacity_11 / 0.00392156885936856f)));
     for(;;)
     {
-        float3  _S1514 = _S1509 * make_float3 ((F32_rsqrt(((F32_max((dot_1(_S1509, _S1509)), (9.99999991097578965e-38f)))))));
+        for(;;)
+        {
+            float3  n_6 = cross_0(d0_0, d1_0);
+            float _S1518 = dot_1(d1_0, d1_0);
+            if((dot_1(n_6, n_6)) > (9.999999960041972e-13f * _S1508 * _S1518))
+            {
+                _S1509 = (dot_1(n_6, _S1511)) > 0.0f;
+            }
+            else
+            {
+                _S1509 = false;
+            }
+            if(_S1509)
+            {
+                _S1510 = int(0);
+                break;
+            }
+            for(;;)
+            {
+                float3  n_7 = cross_0(d1_0, d2_0);
+                float _S1519 = dot_1(n_7, n_7);
+                float _S1520 = 9.999999960041972e-13f * _S1518;
+                float _S1521 = dot_1(d2_0, d2_0);
+                _S1506 = _S1521;
+                if(_S1519 > (_S1520 * _S1521))
+                {
+                    _S1509 = (dot_1(n_7, _S1511)) > 0.0f;
+                }
+                else
+                {
+                    _S1509 = false;
+                }
+                if(_S1509)
+                {
+                    _S1510 = int(0);
+                    break;
+                }
+                _S1510 = int(2);
+                break;
+            }
+            if(_S1510 != int(2))
+            {
+                break;
+            }
+            float3  n_8 = cross_0(d2_0, d3_0);
+            float _S1522 = dot_1(d3_0, d3_0);
+            if((dot_1(n_8, n_8)) > (9.999999960041972e-13f * _S1506 * _S1522))
+            {
+                _S1509 = (dot_1(n_8, _S1511)) > 0.0f;
+            }
+            else
+            {
+                _S1509 = false;
+            }
+            if(_S1509)
+            {
+                _S1510 = int(0);
+                break;
+            }
+            for(;;)
+            {
+                float3  n_9 = cross_0(d3_0, d0_0);
+                if((dot_1(n_9, n_9)) > (9.999999960041972e-13f * _S1522 * _S1508))
+                {
+                    _S1509 = (dot_1(n_9, _S1511)) > 0.0f;
+                }
+                else
+                {
+                    _S1509 = false;
+                }
+                if(_S1509)
+                {
+                    _S1510 = int(0);
+                    break;
+                }
+                _S1510 = int(2);
+                break;
+            }
+            if(_S1510 != int(2))
+            {
+                break;
+            }
+            _S1510 = int(1);
+            break;
+        }
+        bool _S1523 = _S1510 != int(1);
+        _S1507 = _S1523;
+        if(_S1523)
+        {
+            break;
+        }
+        break;
+    }
+    bool _S1524 = !_S1507;
+    for(;;)
+    {
+        float3  _S1525 = _S1513 * make_float3 ((F32_rsqrt(((F32_max((dot_1(_S1513, _S1513)), (9.99999991097578965e-38f)))))));
         FootprintRay_0 k_15;
         if(surfel_1)
         {
-            float _S1515 = _S1514.z;
-            float _S1516 = _S1508.z;
-            (&k_15)->c_3 = make_float3 (_S1508.x * _S1515 - _S1516 * _S1514.x, _S1508.y * _S1515 - _S1516 * _S1514.y, 0.0f);
-            (&k_15)->w_0 = make_float3 (_S1515, 0.0f, 0.0f);
-            (&k_15)->f_0 = - _S1516 * _S1515;
+            float _S1526 = _S1525.z;
+            float _S1527 = _S1512.z;
+            (&k_15)->c_3 = make_float3 (_S1512.x * _S1526 - _S1527 * _S1525.x, _S1512.y * _S1526 - _S1527 * _S1525.y, 0.0f);
+            (&k_15)->w_0 = make_float3 (_S1526, 0.0f, 0.0f);
+            (&k_15)->f_0 = - _S1527 * _S1526;
         }
         else
         {
-            (&k_15)->c_3 = cross_0(_S1508, _S1514);
-            (&k_15)->w_0 = _S1514;
-            (&k_15)->f_0 = - dot_1(_S1508, _S1514);
+            (&k_15)->c_3 = cross_0(_S1512, _S1525);
+            (&k_15)->w_0 = _S1525;
+            (&k_15)->f_0 = - dot_1(_S1512, _S1525);
         }
-        FootprintRay_0 _S1517 = k_15;
-        float3  _S1518 = _S1510 * make_float3 ((F32_rsqrt(((F32_max((dot_1(_S1510, _S1510)), (9.99999991097578965e-38f)))))));
+        FootprintRay_0 _S1528 = k_15;
+        float3  _S1529 = _S1514 * make_float3 ((F32_rsqrt(((F32_max((dot_1(_S1514, _S1514)), (9.99999991097578965e-38f)))))));
         FootprintRay_0 k_16;
         if(surfel_1)
         {
-            float _S1519 = _S1518.z;
-            float _S1520 = _S1508.z;
-            (&k_16)->c_3 = make_float3 (_S1508.x * _S1519 - _S1520 * _S1518.x, _S1508.y * _S1519 - _S1520 * _S1518.y, 0.0f);
-            (&k_16)->w_0 = make_float3 (_S1519, 0.0f, 0.0f);
-            (&k_16)->f_0 = - _S1520 * _S1519;
+            float _S1530 = _S1529.z;
+            float _S1531 = _S1512.z;
+            (&k_16)->c_3 = make_float3 (_S1512.x * _S1530 - _S1531 * _S1529.x, _S1512.y * _S1530 - _S1531 * _S1529.y, 0.0f);
+            (&k_16)->w_0 = make_float3 (_S1530, 0.0f, 0.0f);
+            (&k_16)->f_0 = - _S1531 * _S1530;
         }
         else
         {
-            (&k_16)->c_3 = cross_0(_S1508, _S1518);
-            (&k_16)->w_0 = _S1518;
-            (&k_16)->f_0 = - dot_1(_S1508, _S1518);
+            (&k_16)->c_3 = cross_0(_S1512, _S1529);
+            (&k_16)->w_0 = _S1529;
+            (&k_16)->f_0 = - dot_1(_S1512, _S1529);
         }
-        FootprintRay_0 _S1521 = k_16;
-        float3  _S1522 = _S1511 * make_float3 ((F32_rsqrt(((F32_max((dot_1(_S1511, _S1511)), (9.99999991097578965e-38f)))))));
+        FootprintRay_0 _S1532 = k_16;
+        float3  _S1533 = _S1515 * make_float3 ((F32_rsqrt(((F32_max((dot_1(_S1515, _S1515)), (9.99999991097578965e-38f)))))));
         FootprintRay_0 k_17;
         if(surfel_1)
         {
-            float _S1523 = _S1522.z;
-            float _S1524 = _S1508.z;
-            (&k_17)->c_3 = make_float3 (_S1508.x * _S1523 - _S1524 * _S1522.x, _S1508.y * _S1523 - _S1524 * _S1522.y, 0.0f);
-            (&k_17)->w_0 = make_float3 (_S1523, 0.0f, 0.0f);
-            (&k_17)->f_0 = - _S1524 * _S1523;
+            float _S1534 = _S1533.z;
+            float _S1535 = _S1512.z;
+            (&k_17)->c_3 = make_float3 (_S1512.x * _S1534 - _S1535 * _S1533.x, _S1512.y * _S1534 - _S1535 * _S1533.y, 0.0f);
+            (&k_17)->w_0 = make_float3 (_S1534, 0.0f, 0.0f);
+            (&k_17)->f_0 = - _S1535 * _S1534;
         }
         else
         {
-            (&k_17)->c_3 = cross_0(_S1508, _S1522);
-            (&k_17)->w_0 = _S1522;
-            (&k_17)->f_0 = - dot_1(_S1508, _S1522);
+            (&k_17)->c_3 = cross_0(_S1512, _S1533);
+            (&k_17)->w_0 = _S1533;
+            (&k_17)->f_0 = - dot_1(_S1512, _S1533);
         }
-        FootprintRay_0 _S1525 = k_17;
-        float3  _S1526 = _S1512 * make_float3 ((F32_rsqrt(((F32_max((dot_1(_S1512, _S1512)), (9.99999991097578965e-38f)))))));
+        FootprintRay_0 _S1536 = k_17;
+        float3  _S1537 = _S1516 * make_float3 ((F32_rsqrt(((F32_max((dot_1(_S1516, _S1516)), (9.99999991097578965e-38f)))))));
         FootprintRay_0 k_18;
         if(surfel_1)
         {
-            float _S1527 = _S1526.z;
-            float _S1528 = _S1508.z;
-            (&k_18)->c_3 = make_float3 (_S1508.x * _S1527 - _S1528 * _S1526.x, _S1508.y * _S1527 - _S1528 * _S1526.y, 0.0f);
-            (&k_18)->w_0 = make_float3 (_S1527, 0.0f, 0.0f);
-            (&k_18)->f_0 = - _S1528 * _S1527;
+            float _S1538 = _S1537.z;
+            float _S1539 = _S1512.z;
+            (&k_18)->c_3 = make_float3 (_S1512.x * _S1538 - _S1539 * _S1537.x, _S1512.y * _S1538 - _S1539 * _S1537.y, 0.0f);
+            (&k_18)->w_0 = make_float3 (_S1538, 0.0f, 0.0f);
+            (&k_18)->f_0 = - _S1539 * _S1538;
         }
         else
         {
-            (&k_18)->c_3 = cross_0(_S1508, _S1526);
-            (&k_18)->w_0 = _S1526;
-            (&k_18)->f_0 = - dot_1(_S1508, _S1526);
+            (&k_18)->c_3 = cross_0(_S1512, _S1537);
+            (&k_18)->w_0 = _S1537;
+            (&k_18)->f_0 = - dot_1(_S1512, _S1537);
         }
-        FootprintRay_0 _S1529 = k_18;
-        float3  _S1530 = _S1517.c_3;
-        float3  _S1531 = _S1517.w_0;
-        float3  _S1532 = _S1521.c_3;
-        float3  _S1533 = _S1521.w_0;
-        float _S1534 = dot_1(_S1532, _S1532) - _S1513 * dot_1(_S1533, _S1533);
-        float3  _S1535 = _S1525.c_3;
-        float3  _S1536 = _S1525.w_0;
-        float _S1537 = dot_1(_S1535, _S1535) - _S1513 * dot_1(_S1536, _S1536);
-        float3  _S1538 = _S1529.c_3;
-        float3  _S1539 = _S1529.w_0;
-        float _S1540 = dot_1(_S1538, _S1538) - _S1513 * dot_1(_S1539, _S1539);
-        if((dot_1(_S1530, _S1530) - _S1513 * dot_1(_S1531, _S1531)) <= 0.0f)
+        FootprintRay_0 _S1540 = k_18;
+        float3  _S1541 = _S1528.c_3;
+        float3  _S1542 = _S1528.w_0;
+        float3  _S1543 = _S1532.c_3;
+        float3  _S1544 = _S1532.w_0;
+        float _S1545 = dot_1(_S1543, _S1543) - _S1517 * dot_1(_S1544, _S1544);
+        float3  _S1546 = _S1536.c_3;
+        float3  _S1547 = _S1536.w_0;
+        float _S1548 = dot_1(_S1546, _S1546) - _S1517 * dot_1(_S1547, _S1547);
+        float3  _S1549 = _S1540.c_3;
+        float3  _S1550 = _S1540.w_0;
+        float _S1551 = dot_1(_S1549, _S1549) - _S1517 * dot_1(_S1550, _S1550);
+        if((dot_1(_S1541, _S1541) - _S1517 * dot_1(_S1542, _S1542)) <= 0.0f)
         {
-            _S1506 = (_S1517.f_0) > 0.0f;
+            _S1509 = (_S1528.f_0) > 0.0f;
         }
         else
         {
-            _S1506 = false;
+            _S1509 = false;
         }
-        int _S1541 = int(_S1506);
-        if(_S1534 <= 0.0f)
+        int _S1552 = int(_S1509);
+        if(_S1545 <= 0.0f)
         {
-            _S1506 = (_S1521.f_0) > 0.0f;
+            _S1509 = (_S1532.f_0) > 0.0f;
         }
         else
         {
-            _S1506 = false;
+            _S1509 = false;
         }
-        int _S1542 = _S1541 + int(_S1506);
-        if(_S1537 <= 0.0f)
+        int _S1553 = _S1552 + int(_S1509);
+        if(_S1548 <= 0.0f)
         {
-            _S1506 = (_S1525.f_0) > 0.0f;
+            _S1509 = (_S1536.f_0) > 0.0f;
         }
         else
         {
-            _S1506 = false;
+            _S1509 = false;
         }
-        int _S1543 = _S1542 + int(_S1506);
-        if(_S1540 <= 0.0f)
+        int _S1554 = _S1553 + int(_S1509);
+        if(_S1551 <= 0.0f)
         {
-            _S1506 = (_S1529.f_0) > 0.0f;
+            _S1509 = (_S1540.f_0) > 0.0f;
         }
         else
         {
-            _S1506 = false;
+            _S1509 = false;
         }
-        int inside_1 = _S1543 + int(_S1506);
+        int inside_1 = _S1554 + int(_S1509);
         if(inside_1 != int(0))
         {
             if(inside_1 == int(4))
             {
-                _S1507 = int(2);
+                _S1510 = int(2);
             }
             else
             {
-                _S1507 = int(1);
+                _S1510 = int(1);
             }
             break;
         }
         for(;;)
         {
-            float3  dc_0 = _S1521.c_3 - _S1517.c_3;
-            float3  dw_0 = _S1521.w_0 - _S1517.w_0;
-            float lin_0 = dot_1(_S1517.c_3, dc_0) - _S1513 * dot_1(_S1517.w_0, dw_0);
-            float quad_0 = dot_1(dc_0, dc_0) - _S1513 * dot_1(dw_0, dw_0);
+            float3  dc_0 = _S1532.c_3 - _S1528.c_3;
+            float3  dw_0 = _S1532.w_0 - _S1528.w_0;
+            float lin_0 = dot_1(_S1528.c_3, dc_0) - _S1517 * dot_1(_S1528.w_0, dw_0);
+            float quad_0 = dot_1(dc_0, dc_0) - _S1517 * dot_1(dw_0, dw_0);
             if(lin_0 < 0.0f)
             {
-                _S1506 = (- lin_0) < quad_0;
+                _S1509 = (- lin_0) < quad_0;
             }
             else
             {
-                _S1506 = false;
+                _S1509 = false;
             }
-            if(!_S1506)
+            if(!_S1509)
             {
-                _S1506 = false;
+                _S1509 = false;
                 break;
             }
             float s_12 = - lin_0 / quad_0;
-            float3  c_4 = _S1517.c_3 + make_float3 (s_12) * dc_0;
-            float3  w_1 = _S1517.w_0 + make_float3 (s_12) * dw_0;
-            if((dot_1(c_4, c_4) - _S1513 * dot_1(w_1, w_1)) <= 0.0f)
+            float3  c_4 = _S1528.c_3 + make_float3 (s_12) * dc_0;
+            float3  w_1 = _S1528.w_0 + make_float3 (s_12) * dw_0;
+            if((dot_1(c_4, c_4) - _S1517 * dot_1(w_1, w_1)) <= 0.0f)
             {
-                _S1506 = (_S1517.f_0 + s_12 * (_S1521.f_0 - _S1517.f_0)) > 0.0f;
+                _S1509 = (_S1528.f_0 + s_12 * (_S1532.f_0 - _S1528.f_0)) > 0.0f;
             }
             else
             {
-                _S1506 = false;
+                _S1509 = false;
             }
             break;
         }
-        if(_S1506)
+        if(_S1509)
         {
-            _S1506 = true;
+            _S1509 = true;
         }
         else
         {
             for(;;)
             {
-                float3  dc_1 = _S1525.c_3 - _S1521.c_3;
-                float3  dw_1 = _S1525.w_0 - _S1521.w_0;
-                float lin_1 = dot_1(_S1521.c_3, dc_1) - _S1513 * dot_1(_S1521.w_0, dw_1);
-                float quad_1 = dot_1(dc_1, dc_1) - _S1513 * dot_1(dw_1, dw_1);
+                float3  dc_1 = _S1536.c_3 - _S1532.c_3;
+                float3  dw_1 = _S1536.w_0 - _S1532.w_0;
+                float lin_1 = dot_1(_S1532.c_3, dc_1) - _S1517 * dot_1(_S1532.w_0, dw_1);
+                float quad_1 = dot_1(dc_1, dc_1) - _S1517 * dot_1(dw_1, dw_1);
                 if(lin_1 < 0.0f)
                 {
-                    _S1506 = (- lin_1) < quad_1;
+                    _S1509 = (- lin_1) < quad_1;
                 }
                 else
                 {
-                    _S1506 = false;
+                    _S1509 = false;
                 }
-                if(!_S1506)
+                if(!_S1509)
                 {
-                    _S1506 = false;
+                    _S1509 = false;
                     break;
                 }
                 float s_13 = - lin_1 / quad_1;
-                float3  c_5 = _S1521.c_3 + make_float3 (s_13) * dc_1;
-                float3  w_2 = _S1521.w_0 + make_float3 (s_13) * dw_1;
-                if((dot_1(c_5, c_5) - _S1513 * dot_1(w_2, w_2)) <= 0.0f)
+                float3  c_5 = _S1532.c_3 + make_float3 (s_13) * dc_1;
+                float3  w_2 = _S1532.w_0 + make_float3 (s_13) * dw_1;
+                if((dot_1(c_5, c_5) - _S1517 * dot_1(w_2, w_2)) <= 0.0f)
                 {
-                    _S1506 = (_S1521.f_0 + s_13 * (_S1525.f_0 - _S1521.f_0)) > 0.0f;
+                    _S1509 = (_S1532.f_0 + s_13 * (_S1536.f_0 - _S1532.f_0)) > 0.0f;
                 }
                 else
                 {
-                    _S1506 = false;
+                    _S1509 = false;
                 }
                 break;
             }
         }
-        if(_S1506)
+        if(_S1509)
         {
-            _S1506 = true;
+            _S1509 = true;
         }
         else
         {
             for(;;)
             {
-                float3  dc_2 = _S1529.c_3 - _S1525.c_3;
-                float3  dw_2 = _S1529.w_0 - _S1525.w_0;
-                float lin_2 = dot_1(_S1525.c_3, dc_2) - _S1513 * dot_1(_S1525.w_0, dw_2);
-                float quad_2 = dot_1(dc_2, dc_2) - _S1513 * dot_1(dw_2, dw_2);
+                float3  dc_2 = _S1540.c_3 - _S1536.c_3;
+                float3  dw_2 = _S1540.w_0 - _S1536.w_0;
+                float lin_2 = dot_1(_S1536.c_3, dc_2) - _S1517 * dot_1(_S1536.w_0, dw_2);
+                float quad_2 = dot_1(dc_2, dc_2) - _S1517 * dot_1(dw_2, dw_2);
                 if(lin_2 < 0.0f)
                 {
-                    _S1506 = (- lin_2) < quad_2;
+                    _S1509 = (- lin_2) < quad_2;
                 }
                 else
                 {
-                    _S1506 = false;
+                    _S1509 = false;
                 }
-                if(!_S1506)
+                if(!_S1509)
                 {
-                    _S1506 = false;
+                    _S1509 = false;
                     break;
                 }
                 float s_14 = - lin_2 / quad_2;
-                float3  c_6 = _S1525.c_3 + make_float3 (s_14) * dc_2;
-                float3  w_3 = _S1525.w_0 + make_float3 (s_14) * dw_2;
-                if((dot_1(c_6, c_6) - _S1513 * dot_1(w_3, w_3)) <= 0.0f)
+                float3  c_6 = _S1536.c_3 + make_float3 (s_14) * dc_2;
+                float3  w_3 = _S1536.w_0 + make_float3 (s_14) * dw_2;
+                if((dot_1(c_6, c_6) - _S1517 * dot_1(w_3, w_3)) <= 0.0f)
                 {
-                    _S1506 = (_S1525.f_0 + s_14 * (_S1529.f_0 - _S1525.f_0)) > 0.0f;
+                    _S1509 = (_S1536.f_0 + s_14 * (_S1540.f_0 - _S1536.f_0)) > 0.0f;
                 }
                 else
                 {
-                    _S1506 = false;
+                    _S1509 = false;
                 }
                 break;
             }
         }
-        if(_S1506)
+        if(_S1509)
         {
-            _S1506 = true;
+            _S1509 = true;
         }
         else
         {
             for(;;)
             {
-                float3  dc_3 = _S1517.c_3 - _S1529.c_3;
-                float3  dw_3 = _S1517.w_0 - _S1529.w_0;
-                float lin_3 = dot_1(_S1529.c_3, dc_3) - _S1513 * dot_1(_S1529.w_0, dw_3);
-                float quad_3 = dot_1(dc_3, dc_3) - _S1513 * dot_1(dw_3, dw_3);
+                float3  dc_3 = _S1528.c_3 - _S1540.c_3;
+                float3  dw_3 = _S1528.w_0 - _S1540.w_0;
+                float lin_3 = dot_1(_S1540.c_3, dc_3) - _S1517 * dot_1(_S1540.w_0, dw_3);
+                float quad_3 = dot_1(dc_3, dc_3) - _S1517 * dot_1(dw_3, dw_3);
                 if(lin_3 < 0.0f)
                 {
-                    _S1506 = (- lin_3) < quad_3;
+                    _S1509 = (- lin_3) < quad_3;
                 }
                 else
                 {
-                    _S1506 = false;
+                    _S1509 = false;
                 }
-                if(!_S1506)
+                if(!_S1509)
                 {
-                    _S1506 = false;
+                    _S1509 = false;
                     break;
                 }
                 float s_15 = - lin_3 / quad_3;
-                float3  c_7 = _S1529.c_3 + make_float3 (s_15) * dc_3;
-                float3  w_4 = _S1529.w_0 + make_float3 (s_15) * dw_3;
-                if((dot_1(c_7, c_7) - _S1513 * dot_1(w_4, w_4)) <= 0.0f)
+                float3  c_7 = _S1540.c_3 + make_float3 (s_15) * dc_3;
+                float3  w_4 = _S1540.w_0 + make_float3 (s_15) * dw_3;
+                if((dot_1(c_7, c_7) - _S1517 * dot_1(w_4, w_4)) <= 0.0f)
                 {
-                    _S1506 = (_S1529.f_0 + s_15 * (_S1517.f_0 - _S1529.f_0)) > 0.0f;
+                    _S1509 = (_S1540.f_0 + s_15 * (_S1528.f_0 - _S1540.f_0)) > 0.0f;
                 }
                 else
                 {
-                    _S1506 = false;
+                    _S1509 = false;
                 }
                 break;
             }
         }
-        if(_S1506)
+        if(_S1509)
         {
-            _S1507 = int(1);
+            _S1510 = int(1);
             break;
         }
-        if((dot_1(cross_0(_S1509, _S1510), _S1508)) <= 0.0f)
-        {
-            _S1506 = (dot_1(cross_0(_S1510, _S1511), _S1508)) <= 0.0f;
-        }
-        else
-        {
-            _S1506 = false;
-        }
-        if(_S1506)
-        {
-            _S1506 = (dot_1(cross_0(_S1511, _S1512), _S1508)) <= 0.0f;
-        }
-        else
-        {
-            _S1506 = false;
-        }
-        if(_S1506)
-        {
-            _S1506 = (dot_1(cross_0(_S1512, _S1509), _S1508)) <= 0.0f;
-        }
-        else
-        {
-            _S1506 = false;
-        }
-        _S1507 = int(_S1506);
+        _S1510 = int(_S1524);
         break;
     }
-    return _S1507;
+    return _S1510;
 }
 
 inline __device__ bool aabb_reaches_micro_tile(float4  aabb_0, float bx0_0, float by0_0, float size_0)
 {
-    bool _S1544;
+    bool _S1555;
     if((aabb_0.x) <= (bx0_0 + size_0 - 0.5f))
     {
-        _S1544 = (aabb_0.z) >= (bx0_0 + 0.5f);
+        _S1555 = (aabb_0.z) >= (bx0_0 + 0.5f);
     }
     else
     {
-        _S1544 = false;
+        _S1555 = false;
     }
-    if(_S1544)
+    if(_S1555)
     {
-        _S1544 = (aabb_0.y) <= (by0_0 + size_0 - 0.5f);
+        _S1555 = (aabb_0.y) <= (by0_0 + size_0 - 0.5f);
     }
     else
     {
-        _S1544 = false;
+        _S1555 = false;
     }
-    if(_S1544)
+    if(_S1555)
     {
-        _S1544 = (aabb_0.w) >= (by0_0 + 0.5f);
+        _S1555 = (aabb_0.w) >= (by0_0 + 0.5f);
     }
     else
     {
-        _S1544 = false;
+        _S1555 = false;
     }
-    return _S1544;
+    return _S1555;
 }
 
 inline __device__ float2  abs_0(float2  x_33)
@@ -7798,8 +7874,8 @@ inline __device__ float2  abs_0(float2  x_33)
 
 inline __device__ bool slab_misses_box(float3  slab_0, float2  centre_1, float2  half_extent_0)
 {
-    float2  _S1545 = float2 {slab_0.x, slab_0.y};
-    return (F32_abs((dot_0(_S1545, centre_1) - slab_0.z))) > (1.0f + dot_0(abs_0(_S1545), half_extent_0));
+    float2  _S1556 = float2 {slab_0.x, slab_0.y};
+    return (F32_abs((dot_0(_S1556, centre_1) - slab_0.z))) > (1.0f + dot_0(abs_0(_S1556), half_extent_0));
 }
 
 inline __device__ float view_radius_3dgs(float3  mean_12, float3  log_scale_1, float logit_opacity_0, float3  campos_0)

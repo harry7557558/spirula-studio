@@ -262,23 +262,25 @@ inline __device__ bool footprint_masked(uint2 tile_min, uint2 tile_max) {
         for (int bx = (int)(tile_min).x & ~(kIsectBlock - 1); bx < (int)(tile_max).x; \
              bx += kIsectBlock)
 
-// How the footprint meets the part of block (bx, by) inside the range. single:
-// its box lies in one tile, which it then covers as far as binning goes. A block
-// of four tiles or fewer goes straight to its tiles.
+// How the footprint meets block (bx, by), decided on the splat's uncut rows so a
+// band sees what the whole image does; box is its part in the range. single: one
+// tile, covered as far as binning goes. Four tiles or fewer go straight to tiles.
 inline __device__ int footprint_block(
     const FootprintSplat& s, const FootprintDevice& fp, const float* block_quads,
-    uint32_t tile_width, const BinTile& bt, uint2 tile_min, uint2 tile_max, bool single,
-    int bx, int by, int4& box
+    uint32_t tile_width, const BinTile& bt, uint2 tile_min, uint2 tile_max, uint2 rows,
+    bool single, int bx, int by, int4& box
 ) {
-    box = {max(bx, (int)tile_min.x), max(by, (int)tile_min.y),
-           min(bx + kIsectBlock, (int)tile_max.x), min(by + kIsectBlock, (int)tile_max.y)};
+    const int4 whole = {max(bx, (int)tile_min.x), max(by, (int)rows.x),
+                        min(bx + kIsectBlock, (int)tile_max.x), min(by + kIsectBlock, (int)rows.y)};
+    box = {whole.x, max(whole.y, (int)tile_min.y), whole.z, min(whole.w, (int)tile_max.y)};
     if (single) return 2;
-    if ((box.z - box.x) * (box.w - box.y) <= 4) return 1;
+    if ((whole.z - whole.x) * (whole.w - whole.y) <= 4) return 1;
     const int block_width = ((int)tile_width + kIsectBlock - 1) / kIsectBlock;
     return footprint_box(
         s, fp,
         block_quads + 12 * ((int64_t)(by / kIsectBlock) * block_width + bx / kIsectBlock),
-        {(float)box.x * bt.x, (float)box.y * bt.y}, {(float)box.z * bt.x, (float)box.w * bt.y});
+        {(float)whole.x * bt.x, (float)whole.y * bt.y},
+        {(float)whole.z * bt.x, (float)whole.w * bt.y});
 }
 
 // World-space rays bounding every tile, then every block of kIsectBlock tiles a
@@ -421,6 +423,7 @@ __global__ void __launch_bounds__(256, 4) intersect_tile_kernel(
     const bool by_rows =
         (tile_max.y-tile_min.y)*bt.ix <= (tile_max.x-tile_min.x)*bt.iy;
     const bool single = tile_max.x - tile_min.x == 1 && tile_max.y - tile_min.y == 1;
+    const uint2 rows = {tile_min.y, tile_max.y};
     {
         const int image_row = (int)iid_c * (int)tile_height;
         const int y0 = clamp(band_row0 - image_row, (int)tile_min.y, (int)tile_max.y);
@@ -451,7 +454,7 @@ __global__ void __launch_bounds__(256, 4) intersect_tile_kernel(
             SS_FOOTPRINT_BLOCKS(tile_min, tile_max) {
                 int4 box;
                 const int cover = footprint_block(fs, fp, block_quads, tile_width, bt, tile_min,
-                                                  tile_max, single, bx, by, box);
+                                                  tile_max, rows, single, bx, by, box);
                 if (cover == 0) continue;
                 for (int y = box.y; y < box.w; ++y)
                     for (int x = box.x; x < box.z; ++x) {
@@ -563,7 +566,7 @@ __global__ void __launch_bounds__(256, 4) intersect_tile_kernel(
         SS_FOOTPRINT_BLOCKS(tile_min, tile_max) {
             int4 box;
             const int cover = footprint_block(fs, fp, block_quads, tile_width, bt, tile_min,
-                                              tile_max, single, bx, by, box);
+                                              tile_max, rows, single, bx, by, box);
             if (cover == 0) continue;
             for (int y = box.y; y < box.w; ++y) {
                 for (int x = box.x; x < box.z && cur_idx < max_idx; ++x) {

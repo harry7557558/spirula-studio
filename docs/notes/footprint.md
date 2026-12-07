@@ -120,6 +120,14 @@ and bins exactly:
   edge crosses it, or it holds the footprint's centre. Exact for a quad with
   straight edges, which a pinhole's tile is, so a pinhole derives its rays in
   the kernel.
+- **The centre is tested in world space, and a pole edge has no side.** A
+  panorama's tile or block that touches the top or bottom row has one edge
+  shrunk to the pole, two equal rays whose cross product is pure rounding.
+  Contracted into a multiply-add it took a sign and dropped splats lying wholly
+  inside such a block; on a 3840 x 1920 panorama the bands then counted more
+  pairs than the image and the render stopped. `rays_quad_holds` skips an edge
+  under 1e-6 radians and works on the world rays, which the splat's own frame
+  (scales of 1e16 on a thin splat) would distort.
 - **A lens bends a tile's edges.** On a 230 degree fisheye 256 px wide, the
   corner-ray quad of a 64 px tile misses the tile by 7 px.
   `pixel_rect_quad` moves each edge that bows outward to twice the bow of its
@@ -127,7 +135,9 @@ and bins exactly:
   anything; a tile without a quad keeps every splat whose box reaches it.
 - **Blocks of 4 x 4 tiles go first.** Footprint and quad are both convex, so
   four corners inside means every tile of the block is hit, and a miss means
-  none is. A box inside one tile needs no test at all.
+  none is. A box inside one tile needs no test at all. A block is decided on
+  the splat's whole row span even when a band of rows is being binned, so the
+  bands always add up to the image (`footprint_block`).
 - **The write pass reuses the count's tests.** A range of 32 tiles or fewer
   has its hits kept as a bit mask in the slot the cumulative counts used,
   which the scan no longer needs: it runs in place. On a 10M-splat fisheye
