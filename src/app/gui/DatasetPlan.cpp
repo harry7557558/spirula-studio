@@ -731,6 +731,16 @@ bool blur_rule_applies(const PrepJob& job) {
 StepFields frames_fields(const PrepJob& job) {
     StepFields f;
     bool video = false, rate = false, multi = false, pano = false;
+    // The job's width is the first input's of the job's mode, as records from
+    // before inputs had their own list it; an input of another is listed.
+    int pano_size = job.pano.size;
+    for (const PrepInput& in : job.inputs)
+        if (pano_size <= 0 && in.pano360.valid() && input_pano(job, in).mode == job.pano.mode)
+            pano_size = input_pano_size(job.pano, in);
+    const auto own_size = [&](const std::string& scope, const PrepInput& in) {
+        const int size = input_pano_size(job.pano, in);
+        if (size != pano_size) add(f, "pano_size", scope, num(size));
+    };
     for (const PrepInput& in : job.inputs) {
         if (input_in_dataset(job, in)) continue;
         const std::string scope = scope_of(in.subdir);
@@ -746,6 +756,7 @@ StepFields frames_fields(const PrepJob& job) {
         if (!in.is_video && in.pano360.is_fisheye()) {
             add(f, "pano_layout", scope, "stitch");
             add(f, "pano_mode", scope, num((int)input_pano(job, in).mode));
+            own_size(scope, in);
             if (in.pano360.lenses != 3)
                 add(f, "pano_lenses", scope, in.pano360.lenses == 1 ? "front" : "back");
             pano = true;
@@ -798,6 +809,8 @@ StepFields frames_fields(const PrepJob& job) {
         // ... and only for a row unwrapped unlike the job, for the same reason.
         if (in.pano360.valid() && input_pano(job, in).mode != job.pano.mode)
             add(f, "pano_mode", scope, num((int)input_pano(job, in).mode));
+        // ... and only for a row sized unlike the job, for the same reason.
+        if (in.pano360.valid() && input_pano(job, in).mode != app::Pano360Mode::Off) own_size(scope, in);
         multi = multi || (!in.pano360.valid() && in.video_tracks >= 2);
         pano = pano || in.pano360.valid();
     }
@@ -837,7 +850,7 @@ StepFields frames_fields(const PrepJob& job) {
     if (multi) add(f, "sync_tracks", "", onoff(job.sync_tracks));
     if (pano) {
         add(f, "pano_mode", "", num((int)job.pano.mode));
-        add(f, "pano_size", "", num(job.pano.size));
+        add(f, "pano_size", "", num(pano_size));
         add(f, "pano_orient", "",
             num(job.pano.yaw) + "," + num(job.pano.pitch) + "," + num(job.pano.roll));
     }
@@ -1477,6 +1490,7 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
                 rows[i].pano_read = rates.rows[i].pano_read;
                 rows[i].pano_follows = rates.rows[i].pano_follows;
                 rows[i].stitch = rates.rows[i].stitch;
+                rows[i].pano_size = rates.rows[i].pano_size;
             }
         if (same_rows(clicks)) {
             job.mask_clicks = clicks.clicks;

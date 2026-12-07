@@ -217,7 +217,7 @@ Variant axes follow the CUDA instantiation structure
   constants on ONE SPIR-V module, folded at pipeline creation. Pipelines are
   created lazily and cached by (entry point, spec-constant tuple, device
   capability set). So is **kSbLobes**, the spherical-beta lobe count, which
-  only this backend has (below).
+  CUDA reads at run time instead (below).
 
 ### The lens-distortion tier (`kDistortion`)
 
@@ -255,13 +255,13 @@ accumulator, densify's copies -- treats the row as opaque cells, so the lobes
 ride through them unchanged. What knows the split:
 `backend/vulkan/shaders/view_color.slang` (the colour and its VJP, shared by
 the whole projection family through `ColorRow`), the per-cell optimizers
-(`sb_cells.slang`: their own rate, the regularizer on the amplitude only, no
-colour trust region), and FPBO, whose writeback walks the row's cells in
-order across the active bands, the warmup's zero bands and the lobes.
-Launchers resolve the lobes' first coefficient once (`vkk::color_spec`) and
-pass it as `sb_base`; `kShDegree` is the warmup's degree, so the stored bands
-cannot be inferred from it. The CUDA kernels carry no lobes and refuse a
-launch that asks for any.
+(`sb_cells.slang`: their own rate, no regularizer, no colour trust region),
+and FPBO, whose writeback walks the row's cells in order across the active
+bands, the warmup's zero bands and the lobes. Launchers resolve the lobes'
+first coefficient once (`color_spec`, core/ColorBasis.h) and pass it as
+`sb_base`; `kShDegree` is the warmup's degree, so the stored bands cannot be
+inferred from it. CUDA evaluates the same row through one run-time-basis
+instantiation per primitive (`kDynamicColor`) rather than a spec constant.
 
 ## Shaders: build and shipping
 

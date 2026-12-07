@@ -2244,19 +2244,19 @@ SS_MSG(sb_lobes,
     NL("Glanslobben (SB)"), RU("Лепестки бликов (SB)"),
     TR("Parlama lobları (SB)"));
 SS_MSG(sb_lobes_help,
-    EN("Spherical-beta lobes per splat, from Deformable Beta Splatting: each adds a sharp highlight that follows the camera, for six numbers.\n- 2 is the published setting. Unless the SH degree is set as well it drops to 0, so the lobes replace the SH bands.\n- Vulkan builds only; viewers that do not know the lobes show the base color."),
-    JA("Deformable Beta Splatting の球面ベータのローブを、スプラットごとにいくつ持たせるかです。\n- ローブ1つは6つの数値で、カメラに合わせて動く鋭いハイライトを加えます。 論文の設定は 2 です。\n- SH の次数も指定しない限り次数は 0 になり、ローブが SH の帯を置き換えます。 Vulkan 版のみ。\n- ローブに対応しないビューアでは基本色だけが表示されます。"),
-    ZH_HANS("每个泼溅带多少个球面 Beta 波瓣（来自 Deformable Beta Splatting）：每个波瓣用六个数，加上一处随相机移动的锐利高光。\n- 论文的设置是 2。 除非同时设置了 SH 阶数，否则它会降为 0，由波瓣取代 SH 频带。 仅限 Vulkan 版本；\n- 不认识波瓣的查看器只显示基础颜色。"),
-    ZH_HANT("每個潑濺帶多少個球面 Beta 波瓣（來自 Deformable Beta Splatting）：每個波瓣用六個數，加上一處隨相機移動的銳利高光。\n- 論文的設定是 2。 除非同時設定了 SH 階數，否則它會降為 0，由波瓣取代 SH 頻帶。 僅限 Vulkan 版本；\n- 不認得波瓣的檢視器只顯示基礎顏色。"),
-    KO("스플랫마다 둘 구면 베타 로브의 수입니다(Deformable Beta Splatting).\n- 로브 하나는 숫자 여섯 개로 카메라를 따라 움직이는 날카로운 하이라이트를 더합니다. 논문의 설정은 2입니다.\n- SH 차수도 지정하지 않으면 차수는 0이 되어 로브가 SH 대역을 대신합니다.\n- Vulkan 빌드 전용이며, 로브를 모르는 뷰어는 기본 색만 보여 줍니다."),
-    DE("Sphärische Beta-Keulen je Splat, aus Deformable Beta Splatting: jede fügt für sechs Zahlen ein scharfes Glanzlicht hinzu, das der Kamera folgt.\n- 2 ist die veröffentlichte Einstellung.\n- Sofern der SH-Grad nicht ebenfalls gesetzt ist, sinkt er auf 0, und die Keulen ersetzen die SH-Bänder.\n- Nur Vulkan-Builds; Betrachter, die die Keulen nicht kennen, zeigen die Grundfarbe."),
-    FR("Lobes bêta sphériques par splat, issus de Deformable Beta Splatting : chacun ajoute, pour six nombres, un reflet net qui suit la caméra.\n- 2 est le réglage publié. Sauf si le degré SH est aussi fixé, il passe à 0 et les lobes remplacent les bandes SH.\n- Builds Vulkan uniquement ; les visionneuses qui ignorent les lobes montrent la couleur de base."),
-    ES("Lóbulos beta esféricos por splat, de Deformable Beta Splatting: cada uno añade, por seis números, un brillo nítido que sigue a la cámara.\n- 2 es el ajuste publicado.\n- Salvo que también se fije el grado SH, este baja a 0 y los lóbulos sustituyen a las bandas SH.\n- Solo en las compilaciones Vulkan; los visores que no conocen los lóbulos muestran el color base."),
-    PT("Lóbulos beta esféricos por splat, de Deformable Beta Splatting: cada um acrescenta, por seis números, um brilho nítido que acompanha a câmera.\n- 2 é a configuração publicada.\n- A menos que o grau SH também seja definido, ele cai para 0 e os lóbulos substituem as bandas SH.\n- Apenas nas compilações Vulkan; visualizadores que não conhecem os lóbulos mostram a cor base."),
-    IT("Lobi beta sferici per splat, da Deformable Beta Splatting: ognuno aggiunge, per sei numeri, un riflesso netto che segue la fotocamera.\n- 2 è l'impostazione pubblicata.\n- Se non si imposta anche il grado SH, questo scende a 0 e i lobi sostituiscono le bande SH. Solo nelle build Vulkan;\n- i visualizzatori che non conoscono i lobi mostrano il colore base."),
-    NL("Sferische bètalobben per splat, uit Deformable Beta Splatting: elke lob voegt voor zes getallen een scherpe glans toe die de camera volgt.\n- 2 is de gepubliceerde instelling.\n- Tenzij de SH-graad ook is ingesteld, zakt die naar 0 en vervangen de lobben de SH-banden. Alleen in Vulkan-builds;\n- viewers die de lobben niet kennen tonen de basiskleur."),
-    RU("Сферические бета-лепестки на сплат из Deformable Beta Splatting: каждый за шесть чисел добавляет резкий блик, следующий за камерой.\n- В статье используется 2. Если порядок SH не задан явно, он падает до 0, и лепестки заменяют полосы SH.\n- Только в сборках Vulkan; просмотрщики, не знающие лепестков, показывают базовый цвет."),
-    TR("Deformable Beta Splatting'ten splat başına küresel beta lobları: her biri altı sayı karşılığında kamerayı izleyen keskin bir parlama ekler.\n- Yayımlanan ayar 2'dir. SH derecesi de ayarlanmadıkça 0'a düşer ve loblar SH bantlarının yerini alır.\n- Yalnızca Vulkan derlemeleri; lobları tanımayan görüntüleyiciler temel rengi gösterir."));
+    EN("Spherical-beta lobes per splat, from Deformable Beta Splatting: each adds a sharp highlight that follows the camera, for six numbers.\n- 2 is the published setting. Unless the SH degree is set as well it drops to 0, so the lobes replace the SH bands.\n- Viewers that do not know the lobes show the base color."),
+    JA("Deformable Beta Splatting の球面ベータのローブを、スプラットごとにいくつ持たせるかです。\n- ローブ1つは6つの数値で、カメラに合わせて動く鋭いハイライトを加えます。 論文の設定は 2 です。\n- SH の次数も指定しない限り次数は 0 になり、ローブが SH の帯を置き換えます。\n- ローブに対応しないビューアでは基本色だけが表示されます。"),
+    ZH_HANS("每个泼溅带多少个球面 Beta 波瓣（来自 Deformable Beta Splatting）：每个波瓣用六个数，加上一处随相机移动的锐利高光。\n- 论文的设置是 2。 除非同时设置了 SH 阶数，否则它会降为 0，由波瓣取代 SH 频带。\n- 不认识波瓣的查看器只显示基础颜色。"),
+    ZH_HANT("每個潑濺帶多少個球面 Beta 波瓣（來自 Deformable Beta Splatting）：每個波瓣用六個數，加上一處隨相機移動的銳利高光。\n- 論文的設定是 2。 除非同時設定了 SH 階數，否則它會降為 0，由波瓣取代 SH 頻帶。\n- 不認得波瓣的檢視器只顯示基礎顏色。"),
+    KO("스플랫마다 둘 구면 베타 로브의 수입니다(Deformable Beta Splatting).\n- 로브 하나는 숫자 여섯 개로 카메라를 따라 움직이는 날카로운 하이라이트를 더합니다. 논문의 설정은 2입니다.\n- SH 차수도 지정하지 않으면 차수는 0이 되어 로브가 SH 대역을 대신합니다.\n- 로브를 모르는 뷰어는 기본 색만 보여 줍니다."),
+    DE("Sphärische Beta-Keulen je Splat, aus Deformable Beta Splatting: jede fügt für sechs Zahlen ein scharfes Glanzlicht hinzu, das der Kamera folgt.\n- 2 ist die veröffentlichte Einstellung.\n- Sofern der SH-Grad nicht ebenfalls gesetzt ist, sinkt er auf 0, und die Keulen ersetzen die SH-Bänder.\n- Betrachter, die die Keulen nicht kennen, zeigen die Grundfarbe."),
+    FR("Lobes bêta sphériques par splat, issus de Deformable Beta Splatting : chacun ajoute, pour six nombres, un reflet net qui suit la caméra.\n- 2 est le réglage publié. Sauf si le degré SH est aussi fixé, il passe à 0 et les lobes remplacent les bandes SH.\n- Les visionneuses qui ignorent les lobes montrent la couleur de base."),
+    ES("Lóbulos beta esféricos por splat, de Deformable Beta Splatting: cada uno añade, por seis números, un brillo nítido que sigue a la cámara.\n- 2 es el ajuste publicado.\n- Salvo que también se fije el grado SH, este baja a 0 y los lóbulos sustituyen a las bandas SH.\n- Los visores que no conocen los lóbulos muestran el color base."),
+    PT("Lóbulos beta esféricos por splat, de Deformable Beta Splatting: cada um acrescenta, por seis números, um brilho nítido que acompanha a câmera.\n- 2 é a configuração publicada.\n- A menos que o grau SH também seja definido, ele cai para 0 e os lóbulos substituem as bandas SH.\n- Visualizadores que não conhecem os lóbulos mostram a cor base."),
+    IT("Lobi beta sferici per splat, da Deformable Beta Splatting: ognuno aggiunge, per sei numeri, un riflesso netto che segue la fotocamera.\n- 2 è l'impostazione pubblicata.\n- Se non si imposta anche il grado SH, questo scende a 0 e i lobi sostituiscono le bande SH.\n- I visualizzatori che non conoscono i lobi mostrano il colore base."),
+    NL("Sferische bètalobben per splat, uit Deformable Beta Splatting: elke lob voegt voor zes getallen een scherpe glans toe die de camera volgt.\n- 2 is de gepubliceerde instelling.\n- Tenzij de SH-graad ook is ingesteld, zakt die naar 0 en vervangen de lobben de SH-banden.\n- Viewers die de lobben niet kennen tonen de basiskleur."),
+    RU("Сферические бета-лепестки на сплат из Deformable Beta Splatting: каждый за шесть чисел добавляет резкий блик, следующий за камерой.\n- В статье используется 2. Если порядок SH не задан явно, он падает до 0, и лепестки заменяют полосы SH.\n- Просмотрщики, не знающие лепестков, показывают базовый цвет."),
+    TR("Deformable Beta Splatting'ten splat başına küresel beta lobları: her biri altı sayı karşılığında kamerayı izleyen keskin bir parlama ekler.\n- Yayımlanan ayar 2'dir. SH derecesi de ayarlanmadıkça 0'a düşer ve loblar SH bantlarının yerini alır.\n- Lobları tanımayan görüntüleyiciler temel rengi gösterir."));
 SS_MSG(sh_degree_warmup_every,
     EN("Color detail warm-up interval"), JA("色の細かさを上げる間隔"),
     ZH_HANS("颜色细节提升间隔"), ZH_HANT("顏色細節提升間隔"),
@@ -8834,6 +8834,54 @@ SS_MSG(features_sh_lr_help,
     TR("Bakışa bağlı rengin ne kadar hızlı değiştiği. Yansımaların rengi alıp "
        "götürmemesi için temel renk oranının epey altında tutulur."));
 
+SS_MSG(sh_relative_step,
+    EN("Tie view-dependent color to base color"),
+    JA("視点依存色を基本色に連動"),
+    ZH_HANS("视角相关颜色随基础颜色变化"), ZH_HANT("視角相關顏色隨基礎顏色變化"),
+    KO("시점 의존 색을 기본 색에 연동"),
+    DE("Blickabhängige Farbe an Grundfarbe koppeln"),
+    FR("Lier la couleur dépendante de la vue à la couleur de base"),
+    ES("Vincular el color dependiente de la vista al color base"),
+    PT("Vincular a cor dependente da vista à cor base"),
+    IT("Lega il colore dipendente dalla vista al colore base"),
+    NL("Kijkafhankelijke kleur aan basiskleur koppelen"),
+    RU("Связать цвет по ракурсу с базовым цветом"),
+    TR("Bakışa bağlı rengi temel renge bağla"));
+SS_MSG(sh_relative_step_help,
+    EN("Linear splat colors only. Scales view-dependent color steps by base "
+       "color: removes false-color patches on dark surfaces in new views, but "
+       "softens reflections."),
+    JA("リニアのスプラット色のみ。視点依存色の変化を基本色に比例させます。新しい"
+       "視点で暗い面に出る偽色のむらを除きますが、反射は弱まります。"),
+    ZH_HANS("仅用于线性泼溅颜色。视角相关颜色按基础颜色的比例变化：消除新视角下"
+            "暗面的伪色斑块，但反射会变柔和。"),
+    ZH_HANT("僅用於線性潑濺顏色。視角相關顏色按基礎顏色的比例變化：消除新視角下"
+            "暗面的偽色斑塊，但反射會變柔和。"),
+    KO("선형 스플랫 색 전용. 시점 의존 색의 변화를 기본 색에 비례시킵니다. 새 "
+       "시점에서 어두운 면의 거짓 색 얼룩을 없애지만 반사는 부드러워집니다."),
+    DE("Nur bei linearen Splat-Farben. Blickabhängige Farbe ändert sich "
+       "proportional zur Grundfarbe: keine Falschfarbflecken auf dunklen Flächen, "
+       "aber weichere Reflexe."),
+    FR("Couleurs linéaires seulement. La couleur selon la vue varie avec la "
+       "couleur de base : supprime les fausses couleurs sur les surfaces sombres, "
+       "adoucit les reflets."),
+    ES("Solo colores de splat lineales. El color según la vista cambia en "
+       "proporción al color base: quita manchas de falso color en superficies "
+       "oscuras, suaviza reflejos."),
+    PT("Só cores de splat lineares. A cor por vista muda em proporção à cor "
+       "base: remove manchas de cor falsa em superfícies escuras, suaviza reflexos."),
+    IT("Solo colori splat lineari. Il colore secondo la vista varia in "
+       "proporzione al colore base: toglie macchie di falsi colori sulle superfici "
+       "scure, ammorbidisce i riflessi."),
+    NL("Alleen lineaire splatkleuren. Kijkafhankelijke kleur verandert naar "
+       "verhouding van de basiskleur: geen valse kleurvlekken op donkere vlakken, "
+       "wel zachtere reflecties."),
+    RU("Только для линейных цветов сплатов. Цвет по ракурсу меняется "
+       "пропорционально базовому: убирает пятна ложного цвета на тёмных "
+       "поверхностях, смягчает отражения."),
+    TR("Yalnız doğrusal splat renkleri. Bakışa bağlı renk temel renkle orantılı "
+       "değişir: koyu yüzeylerdeki yanlış renk lekelerini giderir, yansımaları "
+       "yumuşatır."));
 SS_MSG(features_sb_lr,
     EN("Highlight lobe rate"), JA("ハイライトのローブの学習率"),
     ZH_HANS("高光波瓣学习率"), ZH_HANT("高光波瓣學習率"),

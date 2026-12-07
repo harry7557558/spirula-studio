@@ -214,10 +214,8 @@ int main(int argc, char** argv) {
             run(dir, 140003, {3, 0}, 8, true, true, true);
             for (bool fused : {false, true})
                 for (int bits : {8, 16}) run(dir, 70003, {3, 0}, bits, fused, true);
-#ifdef SS_BACKEND_VULKAN
             run(dir, 70003, {2, 3}, 32, false, true);
             run(dir, 70003, {2, 3}, 8, true, true);
-#endif
         }
         engine_reset();
     } catch (const std::exception& e) {

@@ -787,6 +787,7 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     cfg.optim.split_batch     = c.split_batch;
     cfg.optim.color_is_linear = st.splat_linear;
     cfg.optim.use_color_trust_region = st.splat_linear;
+    cfg.optim.sh_relative_step = st.splat_linear && c.sh_relative_step;
     cfg.optim.eps_tr = 1e-6f * std::pow(0.01f, (float)step / std::max(max_steps_lr, 1));
 
     // ---- densify -------------------------------------------------------
@@ -1099,9 +1100,6 @@ std::string train_config_error(const TrainConfig& c) {
          c.densify_score_blend_world_grad != 0.0f || !(c.densify_score_power > 0.0f) ||
          !(c.densify_loss_map_power > 0.0f)))
         return lmsg::learned_score_needs.get();
-#ifndef SS_BACKEND_VULKAN
-    if (c.sb_lobes > 0) return lmsg::sb_lobes_need_vulkan.get();
-#endif
     return {};
 }
 
@@ -1273,9 +1271,11 @@ bool TrainerSession::apply_region_masks(ParsedDataset& d, bool own_masks,
     to_region.s = 1.0 / rs;
     for (int r = 0; r < 3; r++) to_region.t[r] = ds.center[(size_t)r];
     bool reused = false;
+    // Rays past the region are mostly sky, the only pixels a skybox learns from.
+    const Region* cut = cfg.background_mode == "skybox" ? nullptr : roi.get();
     d.mask_filenames = cached_region_masks(d, xyz.data(), (int64_t)inside.size(), inside.data(),
                                            dir.string(), cfg.flip_mask, roi_mask_cache,
-                                           &stats, roi.get(), to_region, &reused);
+                                           &stats, cut, to_region, &reused);
     char pct[16];
     std::snprintf(pct, sizeof pct, "%.0f", 100.0 * stats.masked_share);
     log(lfmt(reused ? lmsg::region_masks_reused : lmsg::region_masks, {(long long)d.num_cameras, pct}));

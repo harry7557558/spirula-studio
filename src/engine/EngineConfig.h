@@ -210,6 +210,9 @@ struct OptimConfig {
     bool  use_color_trust_region          = false;
     bool  color_is_linear                 = false;   // gradient gets divided by linear->sRGB Jacobian
     float eps_tr                          = 1e-6f;
+    // Linear colour: SH steps in the DC's encoded space, so it cannot outrun
+    // the DC on dark splats (docs/notes/color-transfer.md).
+    bool  sh_relative_step                = false;
 };
 
 

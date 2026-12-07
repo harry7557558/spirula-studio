@@ -137,14 +137,15 @@ void GuiApp::draw_dataset_form(float height, bool running) {
         ui::EndCard();
     }
 
-    ui::BeginCard("##dscard_advanced");
-    ImGui::BeginDisabled(dataset_locked(Stage::Features));
-    if (effective_engine() == Engine::BuiltIn) draw_sfm_advanced();
-    else                                       draw_colmap_options();
-    ImGui::EndDisabled();
-    // Tool locations are settings of the application, not of the run.
-    draw_tool_locations();
-    ui::EndCard();
+    // The fold sits between the cards; each part of Advanced is its own card.
+    ImGui::Spacing();
+    _ds_advanced = ui::CollapsingHeader(dmsg::section_advanced);
+    if (_ds_advanced) {
+        draw_frames_advanced();
+        const bool locked = dataset_locked(Stage::Features);
+        if (effective_engine() == Engine::BuiltIn) draw_sfm_advanced(locked);
+        else                                       draw_colmap_options(locked);
+    }
 
     ImGui::EndChild();
 

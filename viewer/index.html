@@ -24,13 +24,17 @@
       <div class="sub">3D Gaussian Splats (<b>.ply</b>) &nbsp;·&nbsp; Meshes (<b>.ply .obj .gltf .glb .stl</b>)<br>
       Datasets: <b>COLMAP</b> · <b>Nerfstudio</b> · <b>Metashape</b> — drop the folder or its files.<br>
       Drag &amp; drop, or click to browse. For textured .gltf/.obj drop the model plus its <b>.bin/.mtl/image</b> files together.</div>
-      <button type="button" class="btn" id="browse-files">Browse files</button>
+      <div class="browse-row">
+        <button type="button" class="btn" id="browse-files">Browse files</button>
+        <button type="button" class="btn" id="browse-folder" title="A model's folder brings its background.webp too">Browse folder</button>
+      </div>
     </div>
     <div id="overlay"></div>
     <div id="cam-tooltip"></div>
     <div id="toast"></div>
     <div id="nav-legend"></div>
-    <input autocomplete="off" type="file" id="file-input" multiple accept=".ply,.obj,.gltf,.glb,.stl,.bin,.mtl,.png,.jpg,.jpeg,.json,.xml,.psx,.txt" style="display:none">
+    <input autocomplete="off" type="file" id="file-input" multiple accept=".ply,.obj,.gltf,.glb,.stl,.bin,.mtl,.png,.jpg,.jpeg,.webp,.json,.xml,.psx,.txt" style="display:none">
+    <input autocomplete="off" type="file" id="folder-input" webkitdirectory style="display:none">
   </div>
 
   <div id="panel">
@@ -113,14 +117,13 @@
           <option value="4">uncharted2</option>
         </select>
       </div>
-      <div class="row">
+      <div class="row", id="sh-row", style="display:none">
         <div class="label"><span>SH Degree</span><span class="val" id="v-shdeg">0</span></div>
         <input autocomplete="off" type="range" id="shdeg" min="0" max="0" step="1" value="0">
       </div>
       <div class="row" id="sb-row" style="display:none">
-        <div class="label"><span>Highlight lobes (SB)</span>
-          <label class="toggle"><input autocomplete="off" type="checkbox" id="show-lobes" checked><span class="track"></span></label>
-        </div>
+        <div class="label"><span>Highlight lobes (SB)</span><span class="val" id="v-sblobes">0</span></div>
+        <input autocomplete="off" type="range" id="sblobes" min="0" max="0" step="1" value="0">
       </div>
       <div class="row">
         <div class="label"><span>Exposure</span><span class="val" id="v-exposure">1.00</span></div>
@@ -210,7 +213,16 @@
         </div>
       </div>
       <div class="row">
-        <div class="label"><span>Background</span></div>
+        <div class="label"><span>Background Spherical Image</span></div>
+        <input type="file" id="bg_image" name="bg_image">
+      </div>
+      <div class="row">
+        <div class="label"><span>Show Image</span>
+          <label class="toggle" title="Loading an image turns this on; picking a color turns it off"><input autocomplete="off" type="checkbox" id="bg-show-image" disabled><span class="track"></span></label>
+        </div>
+      </div>
+      <div class="row">
+        <div class="label"><span>Background Color</span></div>
         <input autocomplete="off" type="color" id="bg-color" value="#0a0b0e">
       </div>
     </div>

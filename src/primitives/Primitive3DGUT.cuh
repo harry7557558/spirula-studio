@@ -6,10 +6,6 @@ namespace Slang3DGS {
 #include "generated/set_namespace.cuh"
 #include "generated/primitive_3dgs.cuh"
 }
-namespace SlangHarmonics {
-#include "generated/set_namespace.cuh"
-#include "generated/harmonics.cuh"
-}
 #endif
 
 #include "primitives/PrimitiveBase3DGS.cuh"
@@ -87,42 +83,10 @@ struct Eval3DPrimitive : public _BasePrimitive3DGUT<sh_degree> {
             int64_t  sh_pair_pitch = 0
         ) {
             project_geom<camera_model, distortion>(cam, proj, aabb, sorting_depth, radius);
-            if (aabb.z > aabb.x && aabb.w > aabb.y) {
-                if constexpr (VALUE_BITS == 32) {
-                    if constexpr (sh_degree == 0) proj.rgb = SlangHarmonics::sh0_to_color
-                        (this->mean, cam.R, cam.t, this->features_dc, (float3*)this->features_sh);
-                    else if constexpr (sh_degree == 1) proj.rgb = SlangHarmonics::sh1_to_color
-                        (this->mean, cam.R, cam.t, this->features_dc, (float3*)this->features_sh);
-                    else if constexpr (sh_degree == 2) proj.rgb = SlangHarmonics::sh2_to_color
-                        (this->mean, cam.R, cam.t, this->features_dc, (float3*)this->features_sh);
-                    else if constexpr (sh_degree == 3) proj.rgb = SlangHarmonics::sh3_to_color
-                        (this->mean, cam.R, cam.t, this->features_dc, (float3*)this->features_sh);
-                    else if constexpr (sh_degree == 4) proj.rgb = SlangHarmonics::sh4_to_color
-                        (this->mean, cam.R, cam.t, this->features_dc, (float3*)this->features_sh);
-                } else if constexpr (VALUE_BITS == 8) {
-                    if constexpr (sh_degree == 0) proj.rgb = SlangHarmonics::sh0_to_color_q8
-                        (this->mean, cam.R, cam.t, this->features_dc, sh_packed, sh_bounds, sh_base, sh_bounds_stride, sh_pair_pitch);
-                    else if constexpr (sh_degree == 1) proj.rgb = SlangHarmonics::sh1_to_color_q8
-                        (this->mean, cam.R, cam.t, this->features_dc, sh_packed, sh_bounds, sh_base, sh_bounds_stride, sh_pair_pitch);
-                    else if constexpr (sh_degree == 2) proj.rgb = SlangHarmonics::sh2_to_color_q8
-                        (this->mean, cam.R, cam.t, this->features_dc, sh_packed, sh_bounds, sh_base, sh_bounds_stride, sh_pair_pitch);
-                    else if constexpr (sh_degree == 3) proj.rgb = SlangHarmonics::sh3_to_color_q8
-                        (this->mean, cam.R, cam.t, this->features_dc, sh_packed, sh_bounds, sh_base, sh_bounds_stride, sh_pair_pitch);
-                    else if constexpr (sh_degree == 4) proj.rgb = SlangHarmonics::sh4_to_color_q8
-                        (this->mean, cam.R, cam.t, this->features_dc, sh_packed, sh_bounds, sh_base, sh_bounds_stride, sh_pair_pitch);
-                } else if constexpr (VALUE_BITS == 16) {
-                    if constexpr (sh_degree == 0) proj.rgb = SlangHarmonics::sh0_to_color_q16
-                        (this->mean, cam.R, cam.t, this->features_dc, (uint16_t*)sh_packed, sh_bounds, sh_base, sh_bounds_stride, sh_pair_pitch);
-                    else if constexpr (sh_degree == 1) proj.rgb = SlangHarmonics::sh1_to_color_q16
-                        (this->mean, cam.R, cam.t, this->features_dc, (uint16_t*)sh_packed, sh_bounds, sh_base, sh_bounds_stride, sh_pair_pitch);
-                    else if constexpr (sh_degree == 2) proj.rgb = SlangHarmonics::sh2_to_color_q16
-                        (this->mean, cam.R, cam.t, this->features_dc, (uint16_t*)sh_packed, sh_bounds, sh_base, sh_bounds_stride, sh_pair_pitch);
-                    else if constexpr (sh_degree == 3) proj.rgb = SlangHarmonics::sh3_to_color_q16
-                        (this->mean, cam.R, cam.t, this->features_dc, (uint16_t*)sh_packed, sh_bounds, sh_base, sh_bounds_stride, sh_pair_pitch);
-                    else if constexpr (sh_degree == 4) proj.rgb = SlangHarmonics::sh4_to_color_q16
-                        (this->mean, cam.R, cam.t, this->features_dc, (uint16_t*)sh_packed, sh_bounds, sh_base, sh_bounds_stride, sh_pair_pitch);
-                }
-            }
+            if (aabb.z > aabb.x && aabb.w > aabb.y)
+                proj.rgb = this->template view_color<VALUE_BITS>(
+                    cam.R, cam.t, sh_packed, sh_bounds, sh_base,
+                    sh_bounds_stride, sh_pair_pitch);
         }
 
         template<CameraModelType camera_model, CameraDistortionType distortion,
@@ -147,67 +111,10 @@ struct Eval3DPrimitive : public _BasePrimitive3DGUT<sh_degree> {
                 &v_world.mean, &v_world.quat, &v_world.scale, &v_world.opacity,
                 &v_R, &v_t
             );
-            // SH: atomic for global memory, add for local/shared memory
-            #define _ARGS_F32 ( \
-                this->mean, cam.R, cam.t, this->features_dc, (float3*)this->features_sh, \
-                v_proj.rgb, &v_world.features_dc, (float3*)v_world.features_sh, \
-                &v_world.mean, &v_R, &v_t \
-            );
-            #define _ARGS_Q8 ( \
-                this->mean, cam.R, cam.t, this->features_dc, sh_packed, sh_bounds, sh_base, sh_bounds_stride, sh_pair_pitch, \
-                v_proj.rgb, &v_world.features_dc, (float3*)v_world.features_sh, \
-                &v_world.mean, &v_R, &v_t \
-            );
-            #define _ARGS_Q16 ( \
-                this->mean, cam.R, cam.t, this->features_dc, (uint16_t*)sh_packed, sh_bounds, sh_base, sh_bounds_stride, sh_pair_pitch, \
-                v_proj.rgb, &v_world.features_dc, (float3*)v_world.features_sh, \
-                &v_world.mean, &v_R, &v_t \
-            );
-            if constexpr (atomic) {
-                if constexpr (VALUE_BITS == 32) {
-                    if constexpr (sh_degree == 0) SlangHarmonics::sh0_to_color_vjp_atomic _ARGS_F32
-                    else if constexpr (sh_degree == 1) SlangHarmonics::sh1_to_color_vjp_atomic _ARGS_F32
-                    else if constexpr (sh_degree == 2) SlangHarmonics::sh2_to_color_vjp_atomic _ARGS_F32
-                    else if constexpr (sh_degree == 3) SlangHarmonics::sh3_to_color_vjp_atomic _ARGS_F32
-                    else if constexpr (sh_degree == 4) SlangHarmonics::sh4_to_color_vjp_atomic _ARGS_F32
-                } else if constexpr (VALUE_BITS == 8) {
-                    if constexpr (sh_degree == 0) SlangHarmonics::sh0_to_color_q8_vjp_atomic _ARGS_Q8
-                    else if constexpr (sh_degree == 1) SlangHarmonics::sh1_to_color_q8_vjp_atomic _ARGS_Q8
-                    else if constexpr (sh_degree == 2) SlangHarmonics::sh2_to_color_q8_vjp_atomic _ARGS_Q8
-                    else if constexpr (sh_degree == 3) SlangHarmonics::sh3_to_color_q8_vjp_atomic _ARGS_Q8
-                    else if constexpr (sh_degree == 4) SlangHarmonics::sh4_to_color_q8_vjp_atomic _ARGS_Q8
-                } else if constexpr (VALUE_BITS == 16) {
-                    if constexpr (sh_degree == 0) SlangHarmonics::sh0_to_color_q16_vjp_atomic _ARGS_Q16
-                    else if constexpr (sh_degree == 1) SlangHarmonics::sh1_to_color_q16_vjp_atomic _ARGS_Q16
-                    else if constexpr (sh_degree == 2) SlangHarmonics::sh2_to_color_q16_vjp_atomic _ARGS_Q16
-                    else if constexpr (sh_degree == 3) SlangHarmonics::sh3_to_color_q16_vjp_atomic _ARGS_Q16
-                    else if constexpr (sh_degree == 4) SlangHarmonics::sh4_to_color_q16_vjp_atomic _ARGS_Q16
-                }
-            }
-            else {
-                if constexpr (VALUE_BITS == 32) {
-                    if constexpr (sh_degree == 0) SlangHarmonics::sh0_to_color_vjp_inplace _ARGS_F32
-                    else if constexpr (sh_degree == 1) SlangHarmonics::sh1_to_color_vjp_inplace _ARGS_F32
-                    else if constexpr (sh_degree == 2) SlangHarmonics::sh2_to_color_vjp_inplace _ARGS_F32
-                    else if constexpr (sh_degree == 3) SlangHarmonics::sh3_to_color_vjp_inplace _ARGS_F32
-                    else if constexpr (sh_degree == 4) SlangHarmonics::sh4_to_color_vjp_inplace _ARGS_F32
-                } else if constexpr (VALUE_BITS == 8) {
-                    if constexpr (sh_degree == 0) SlangHarmonics::sh0_to_color_q8_vjp_inplace _ARGS_Q8
-                    else if constexpr (sh_degree == 1) SlangHarmonics::sh1_to_color_q8_vjp_inplace _ARGS_Q8
-                    else if constexpr (sh_degree == 2) SlangHarmonics::sh2_to_color_q8_vjp_inplace _ARGS_Q8
-                    else if constexpr (sh_degree == 3) SlangHarmonics::sh3_to_color_q8_vjp_inplace _ARGS_Q8
-                    else if constexpr (sh_degree == 4) SlangHarmonics::sh4_to_color_q8_vjp_inplace _ARGS_Q8
-                } else if constexpr (VALUE_BITS == 16) {
-                    if constexpr (sh_degree == 0) SlangHarmonics::sh0_to_color_q16_vjp_inplace _ARGS_Q16
-                    else if constexpr (sh_degree == 1) SlangHarmonics::sh1_to_color_q16_vjp_inplace _ARGS_Q16
-                    else if constexpr (sh_degree == 2) SlangHarmonics::sh2_to_color_q16_vjp_inplace _ARGS_Q16
-                    else if constexpr (sh_degree == 3) SlangHarmonics::sh3_to_color_q16_vjp_inplace _ARGS_Q16
-                    else if constexpr (sh_degree == 4) SlangHarmonics::sh4_to_color_q16_vjp_inplace _ARGS_Q16
-                }
-            }
-            #undef _ARGS_F32
-            #undef _ARGS_Q8
-            #undef _ARGS_Q16
+            // Colour: atomic into the global gradient row, else a register row.
+            this->template view_color_vjp<atomic, VALUE_BITS>(
+                cam.R, cam.t, v_proj.rgb, v_world, v_R, v_t, sh_packed,
+                sh_bounds, sh_base, sh_bounds_stride, sh_pair_pitch);
         }
 
     };

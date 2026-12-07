@@ -1,6 +1,7 @@
 #include "kernels/projection/ProjectionBwdQuantGrad.cuh"
 
 #include "kernels/projection/CameraVariants.cuh"
+#include "primitives/ColorDispatch.cuh"
 
 #include <core/Common.cuh>
 #include <optional>
@@ -69,6 +70,7 @@ __global__ static void qg_camera_id_bounds_kernel(
 template<typename SplatPrimitive>
 static inline void launch_projection_bwd_quantgrad(
     int64_t N,
+    const ColorBasis& color,
     const uint32_t num_sh_buffer,
     const std::vector<DeviceTensorFloatND>& splats_world_tuple,
     TorchTensorView viewmats,
@@ -90,6 +92,7 @@ static inline void launch_projection_bwd_quantgrad(
     const int sh_value_bits
 ) {
     typename SplatPrimitive::WorldBuffer  splats_world(splats_world_tuple);
+    splats_world.set_color(color, num_sh_buffer);
     typename SplatPrimitive::WorldBuffer  v_splats_world(v_splats_world_tuple);
     typename SplatPrimitive::ScreenBuffer v_splats_screen(v_splats_screen_tuple);
 
@@ -141,12 +144,11 @@ static inline void launch_projection_bwd_quantgrad(
 }
 
 
-// Shared per-primitive dispatch: cap sh_degree at the runtime warmup degree and
-// pick the PrimT<sh_degree> specialization.
+// Shared per-primitive dispatch (primitives/ColorDispatch.cuh).
 template<template<int> class PrimT>
 static inline void _projection_bwd_quantgrad_dispatch(
     const int64_t num_splats,
-    const int max_sh_degree,
+    const ColorBasis& color,
     const std::vector<DeviceTensorFloatND>& splats_world,
     TorchTensorView viewmats,
     TorchTensorView intrins,
@@ -167,18 +169,16 @@ static inline void _projection_bwd_quantgrad_dispatch(
     const int sh_value_bits,
     const int64_t sh_value_bounds_stride
 ) {
-    int sh_degree = typename PrimT<0>::WorldBuffer(splats_world).sh_degree();
-    sh_degree = min(sh_degree, max_sh_degree);
     const uint8_t* vp = sh_value_packed.has_value() ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr;
     const float2*  vb = sh_value_bounds.has_value() ? (const float2*)std::get<0>(sh_value_bounds.value()) : nullptr;
-    #define LAUNCH(n) if (sh_degree == (n)) \
-        return launch_projection_bwd_quantgrad<PrimT<n>>( \
-            num_splats, num_sh_buffer, splats_world, viewmats, intrins, \
-            image_width, image_height, cmt(camera_model), cdt(distortion), dist_coeffs, \
-            camera_ids, gaussian_ids, aabb, v_splats_screen, v_splats_world, \
+    const uint32_t row = typename PrimT<0>::WorldBuffer(splats_world).row_coeffs(num_sh_buffer);
+    dispatch_color<PrimT>(color, row, [&](auto prim) {
+        launch_projection_bwd_quantgrad<decltype(prim)>(
+            num_splats, color, num_sh_buffer, splats_world, viewmats, intrins,
+            image_width, image_height, cmt(camera_model), cdt(distortion), dist_coeffs,
+            camera_ids, gaussian_ids, aabb, v_splats_screen, v_splats_world,
             gq, vp, vb, sh_value_bounds_stride, sh_value_bits);
-    LAUNCH(3) LAUNCH(2) LAUNCH(1) LAUNCH(0) LAUNCH(4)
-    #undef LAUNCH
+    });
 }
 
 
@@ -206,9 +206,8 @@ void projection_3dgs_backward_quantgrad(
     const int sh_value_bits,
     const int64_t sh_value_bounds_stride
 ) {
-    const int max_sh_degree = sh_only_degree(color, "projection_3dgs_backward_quantgrad");
     _projection_bwd_quantgrad_dispatch<Vanilla3DGS>(
-        num_splats, max_sh_degree, splats_world, viewmats, intrins,
+        num_splats, color, splats_world, viewmats, intrins,
         image_width, image_height, camera_model, distortion, dist_coeffs,
         camera_ids, gaussian_ids, aabb, v_splats_screen, v_splats_world,
         gq, sh_value_packed, sh_value_bounds, num_sh_buffer, sh_value_bits, sh_value_bounds_stride);
@@ -239,9 +238,8 @@ void projection_mip_backward_quantgrad(
     const int sh_value_bits,
     const int64_t sh_value_bounds_stride
 ) {
-    const int max_sh_degree = sh_only_degree(color, "projection_mip_backward_quantgrad");
     _projection_bwd_quantgrad_dispatch<MipSplatting>(
-        num_splats, max_sh_degree, splats_world, viewmats, intrins,
+        num_splats, color, splats_world, viewmats, intrins,
         image_width, image_height, camera_model, distortion, dist_coeffs,
         camera_ids, gaussian_ids, aabb, v_splats_screen, v_splats_world,
         gq, sh_value_packed, sh_value_bounds, num_sh_buffer, sh_value_bits, sh_value_bounds_stride);
@@ -272,9 +270,8 @@ void projection_3dgut_backward_quantgrad(
     const int sh_value_bits,
     const int64_t sh_value_bounds_stride
 ) {
-    const int max_sh_degree = sh_only_degree(color, "projection_3dgut_backward_quantgrad");
     _projection_bwd_quantgrad_dispatch<Vanilla3DGUT>(
-        num_splats, max_sh_degree, splats_world, viewmats, intrins,
+        num_splats, color, splats_world, viewmats, intrins,
         image_width, image_height, camera_model, distortion, dist_coeffs,
         camera_ids, gaussian_ids, aabb, v_splats_screen, v_splats_world,
         gq, sh_value_packed, sh_value_bounds, num_sh_buffer, sh_value_bits, sh_value_bounds_stride);

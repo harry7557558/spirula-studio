@@ -740,7 +740,6 @@ bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
         } else {
             if (pano.mode == app::Pano360Mode::Off)
                 pano.mode = capture.sfm.prep.pano.mode;
-            if (pano.size <= 0) reset_pano_size(sources, pano);
             settings.sfm.camera_mode = capture.sfm.camera_mode;
             settings.colmap.camera_mode = capture.colmap.camera_mode;
         }
