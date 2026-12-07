@@ -241,6 +241,7 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
     const float max_screen_size,
     const float max_screen_size_penalty,
     const float eps_tr,
+    const bool sh_relative_step,
     const int32_t scalar_step,
     const int32_t* __restrict__ steps
 ) {
@@ -715,6 +716,9 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
     // ~1.1 against a median c_dc of ~0.02, and the reparameterized SH diverged.
     float3 c_dc = make_float3(0.0f);
     float3 clip_dc = make_float3(0.0f);
+    // sh_relative_step: stepped in the DC's encoded space instead, linearized
+    // about the DC colour, behind the DC rail scaled by the two learning rates.
+    float3 sh_step = make_float3(1.0f);  // d(dc)/dx per channel
     if constexpr (color_trust_linear) {
         if (inside) {
             c_dc = kSh0 * splat_world.features_dc + 0.5f;
@@ -724,6 +728,14 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
                 4.0f * eps_tr * c_dc_clamped.x * inv_opac,
                 4.0f * eps_tr * c_dc_clamped.y * inv_opac,
                 4.0f * eps_tr * c_dc_clamped.z * inv_opac));
+            if (sh_relative_step) {
+                sh_step = make_float3(
+                    SlangPixelWise::splat_dc_encode_inv_grad(splat_world.features_dc.x),
+                    SlangPixelWise::splat_dc_encode_inv_grad(splat_world.features_dc.y),
+                    SlangPixelWise::splat_dc_encode_inv_grad(splat_world.features_dc.z));
+                clip_dc = make_float3(kSh0 * sqrtf(2.0f * eps_tr * inv_opac) *
+                                      (lr_features_sh / fmaxf(lr_features_dc, 1e-30f)));
+            }
         }
     }
 
@@ -754,9 +766,11 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
             // Channel index 0/1/2 within (band, channel) layout.
             const int ch = i % 3;
             [[maybe_unused]] const float c_ch = (ch == 0) ? c_dc.x : (ch == 1) ? c_dc.y : c_dc.z;
+            [[maybe_unused]] const float step = (ch == 0) ? sh_step.x : (ch == 1) ? sh_step.y : sh_step.z;
             if constexpr (color_trust_linear) {
                 // v_sh_coeff /= SlangPixelWise::linear_rgb_to_srgb_grad(c_ch);
-                v_sh_coeff *= __expf(c_ch);
+                if (sh_relative_step) v_sh_coeff *= step;
+                else v_sh_coeff *= __expf(c_ch);
             }
             float g1_feature_sh = beta1 * g1_sh_ptr[i] + (1.f - beta1) * v_sh_coeff;
             float g2_feature_sh = beta2 * g2_sh_ptr[i] + (1.f - beta2) * v_sh_coeff*v_sh_coeff;
@@ -764,7 +778,7 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
             if constexpr (color_trust_linear) {
                 float clip = (ch == 0) ? clip_dc.x : (ch == 1) ? clip_dc.y : clip_dc.z;
                 delta = fminf(fmaxf(delta, -clip), clip);
-                delta = isfinite(delta) ? delta : 0.0f;
+                delta = isfinite(delta) ? delta * step : 0.0f;
             }
             sh_ptr[i] = sh_coeff + delta;
             g1_sh_ptr[i] = g1_feature_sh;
@@ -848,9 +862,13 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
                 v_sh_ptr[3*j+2] + reg_weight * sh_coeff.z
             );
             if constexpr (color_trust_linear) {
-                v_sh_coeff.x /= SlangPixelWise::linear_rgb_to_srgb_grad(c_dc.x);
-                v_sh_coeff.y /= SlangPixelWise::linear_rgb_to_srgb_grad(c_dc.y);
-                v_sh_coeff.z /= SlangPixelWise::linear_rgb_to_srgb_grad(c_dc.z);
+                if (sh_relative_step) {
+                    v_sh_coeff = v_sh_coeff * sh_step;
+                } else {
+                    v_sh_coeff.x /= SlangPixelWise::linear_rgb_to_srgb_grad(c_dc.x);
+                    v_sh_coeff.y /= SlangPixelWise::linear_rgb_to_srgb_grad(c_dc.y);
+                    v_sh_coeff.z /= SlangPixelWise::linear_rgb_to_srgb_grad(c_dc.z);
+                }
             }
             float3 g1_updated = beta1 * g1_feature_sh + (1.f - beta1) * v_sh_coeff;
             float3 g2_updated = beta2 * g2_feature_sh + (1.f - beta2) * make_float3(v_sh_coeff.x*v_sh_coeff.x, v_sh_coeff.y*v_sh_coeff.y, v_sh_coeff.z*v_sh_coeff.z);
@@ -864,9 +882,9 @@ __global__ void fused_projection_bwd_optimizer_3dgs_kernel
                 sh_delta.x = fminf(fmaxf(sh_delta.x, -clip_dc.x), clip_dc.x);
                 sh_delta.y = fminf(fmaxf(sh_delta.y, -clip_dc.y), clip_dc.y);
                 sh_delta.z = fminf(fmaxf(sh_delta.z, -clip_dc.z), clip_dc.z);
-                sh_delta.x = isfinite(sh_delta.x) ? sh_delta.x : 0.0f;
-                sh_delta.y = isfinite(sh_delta.y) ? sh_delta.y : 0.0f;
-                sh_delta.z = isfinite(sh_delta.z) ? sh_delta.z : 0.0f;
+                sh_delta.x = isfinite(sh_delta.x) ? sh_delta.x * sh_step.x : 0.0f;
+                sh_delta.y = isfinite(sh_delta.y) ? sh_delta.y * sh_step.y : 0.0f;
+                sh_delta.z = isfinite(sh_delta.z) ? sh_delta.z * sh_step.z : 0.0f;
             }
             float3 sh_updated = sh_coeff + sh_delta;
             if constexpr (VALUE_BITS == 32) {
@@ -1133,6 +1151,7 @@ void fused_projection_bwd_optimizer_3dgs_kernel_wrapper(
     const float max_screen_size,
     const float max_screen_size_penalty,
     const float eps_tr,
+    const bool sh_relative_step,
     const int32_t scalar_step,
     const int32_t* __restrict__ steps
 ) {
@@ -1177,6 +1196,6 @@ void fused_projection_bwd_optimizer_3dgs_kernel_wrapper(
         2.0f * dc_reg_weight / 3.0f,
         2.0f * sh_reg_weight / (float)(3*N),
         max_screen_size, max_screen_size_penalty,
-        eps_tr,
+        eps_tr, sh_relative_step,
         scalar_step, steps);
 }

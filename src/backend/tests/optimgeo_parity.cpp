@@ -309,8 +309,8 @@ int main(int argc, char** argv) {
             sfn(ttv(d_sp, {N, K, 3}), ttv(d_sg, {N, K, 3}),
                 ttv(d_sg1, {N, K, 3}), ttv(d_sg2, {N, K, 3}),
                 ttv(d_p, {N, 3}), ttv(d_o, {N, 1}), 1.25e-4f, 0.9f, 0.999f,
-                1e-15f, 1e-4f, /*sh_reg=*/0.01f, 7, SbOptimCells{}, 0.5f,
-                is_linear == 1);
+                1e-15f, 1e-4f, /*sh_relative_step=*/false, /*sh_reg=*/0.01f, 7,
+                SbOptimCells{}, 0.5f, is_linear == 1);
             backend::device_synchronize();
             readback_f(acc, d_sp, 3 * K * N);
             readback_f(acc, d_sg, 3 * K * N);
@@ -334,7 +334,9 @@ int main(int argc, char** argv) {
         for (auto& v : sg1) v = lf(-0.02f, 0.02f);
         for (auto& v : sg2) v = lf(0.f, 4e-4f);
         for (auto& v : sgrad) v = lf(-0.1f, 0.1f);
-        for (int is_linear = 0; is_linear < 2; is_linear++) {
+        // 0 display-encoded, 1 linear, 2 linear with sh_relative_step
+        for (int mode = 0; mode < 3; mode++) {
+            const int is_linear = mode != 0;
             float* d_sp = upload(sh);
             float* d_sg = upload(sgrad);
             float* d_sg1 = upload(sg1);
@@ -344,7 +346,7 @@ int main(int argc, char** argv) {
             sfn(ttv(d_sp, {N, K, 3}), ttv(d_sg, {N, K, 3}),
                 ttv(d_sg1, {N, K, 3}), ttv(d_sg2, {N, K, 3}),
                 ttv(upload(dc), {N, 3}), ttv(upload(opacs), {N, 1}), 1.25e-4f,
-                0.9f, 0.999f, 1e-15f, 1e-4f, /*sh_reg=*/0.01f, 7,
+                0.9f, 0.999f, 1e-15f, 1e-4f, mode == 2, /*sh_reg=*/0.01f, 7,
                 SbOptimCells{(int32_t)(3 * Ksh), 2.5e-3f}, 0.5f, is_linear == 1);
             backend::device_synchronize();
             readback_f(acc, d_sp, 3 * K * N);

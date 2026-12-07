@@ -478,7 +478,7 @@ static void run(ColorBasis basis, bool eval3d, const char* cam) {
            1e-4f, 1e-3f, 5e-3f, 5e-2f, 2.5e-3f, 1e-4f, 2.5e-3f,
            /*max_gauss_ratio=*/10.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, /*surfel=*/false,
            /*dc_reg=*/0.f, /*sh_reg=*/0.f, /*max_screen_size=*/1e9f, 0.f,
-           false, false, 1e-6f, (int32_t)1, /*quantization_level=*/0);
+           false, false, 1e-6f, false, (int32_t)1, /*quantization_level=*/0);
         backend::device_synchronize();
         const std::vector<float> m1 = download<float>(g1_rows, N * 3 * s.K);
         std::vector<double> got, want;

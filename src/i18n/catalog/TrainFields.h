@@ -8834,6 +8834,54 @@ SS_MSG(features_sh_lr_help,
     TR("Bakışa bağlı rengin ne kadar hızlı değiştiği. Yansımaların rengi alıp "
        "götürmemesi için temel renk oranının epey altında tutulur."));
 
+SS_MSG(sh_relative_step,
+    EN("Tie view-dependent color to base color"),
+    JA("視点依存色を基本色に連動"),
+    ZH_HANS("视角相关颜色随基础颜色变化"), ZH_HANT("視角相關顏色隨基礎顏色變化"),
+    KO("시점 의존 색을 기본 색에 연동"),
+    DE("Blickabhängige Farbe an Grundfarbe koppeln"),
+    FR("Lier la couleur dépendante de la vue à la couleur de base"),
+    ES("Vincular el color dependiente de la vista al color base"),
+    PT("Vincular a cor dependente da vista à cor base"),
+    IT("Lega il colore dipendente dalla vista al colore base"),
+    NL("Kijkafhankelijke kleur aan basiskleur koppelen"),
+    RU("Связать цвет по ракурсу с базовым цветом"),
+    TR("Bakışa bağlı rengi temel renge bağla"));
+SS_MSG(sh_relative_step_help,
+    EN("Linear splat colors only. Scales view-dependent color steps by base "
+       "color: removes false-color patches on dark surfaces in new views, but "
+       "softens reflections."),
+    JA("リニアのスプラット色のみ。視点依存色の変化を基本色に比例させます。新しい"
+       "視点で暗い面に出る偽色のむらを除きますが、反射は弱まります。"),
+    ZH_HANS("仅用于线性泼溅颜色。视角相关颜色按基础颜色的比例变化：消除新视角下"
+            "暗面的伪色斑块，但反射会变柔和。"),
+    ZH_HANT("僅用於線性潑濺顏色。視角相關顏色按基礎顏色的比例變化：消除新視角下"
+            "暗面的偽色斑塊，但反射會變柔和。"),
+    KO("선형 스플랫 색 전용. 시점 의존 색의 변화를 기본 색에 비례시킵니다. 새 "
+       "시점에서 어두운 면의 거짓 색 얼룩을 없애지만 반사는 부드러워집니다."),
+    DE("Nur bei linearen Splat-Farben. Blickabhängige Farbe ändert sich "
+       "proportional zur Grundfarbe: keine Falschfarbflecken auf dunklen Flächen, "
+       "aber weichere Reflexe."),
+    FR("Couleurs linéaires seulement. La couleur selon la vue varie avec la "
+       "couleur de base : supprime les fausses couleurs sur les surfaces sombres, "
+       "adoucit les reflets."),
+    ES("Solo colores de splat lineales. El color según la vista cambia en "
+       "proporción al color base: quita manchas de falso color en superficies "
+       "oscuras, suaviza reflejos."),
+    PT("Só cores de splat lineares. A cor por vista muda em proporção à cor "
+       "base: remove manchas de cor falsa em superfícies escuras, suaviza reflexos."),
+    IT("Solo colori splat lineari. Il colore secondo la vista varia in "
+       "proporzione al colore base: toglie macchie di falsi colori sulle superfici "
+       "scure, ammorbidisce i riflessi."),
+    NL("Alleen lineaire splatkleuren. Kijkafhankelijke kleur verandert naar "
+       "verhouding van de basiskleur: geen valse kleurvlekken op donkere vlakken, "
+       "wel zachtere reflecties."),
+    RU("Только для линейных цветов сплатов. Цвет по ракурсу меняется "
+       "пропорционально базовому: убирает пятна ложного цвета на тёмных "
+       "поверхностях, смягчает отражения."),
+    TR("Yalnız doğrusal splat renkleri. Bakışa bağlı renk temel renkle orantılı "
+       "değişir: koyu yüzeylerdeki yanlış renk lekelerini giderir, yansımaları "
+       "yumuşatır."));
 SS_MSG(features_sb_lr,
     EN("Highlight lobe rate"), JA("ハイライトのローブの学習率"),
     ZH_HANS("高光波瓣学习率"), ZH_HANT("高光波瓣學習率"),

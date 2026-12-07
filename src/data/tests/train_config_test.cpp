@@ -204,6 +204,40 @@ static void background_options() {
     check(train_mask_preserves_background(cfg), "preserve_background: explicit true wins");
 }
 
+static void sh_relative_step_options() {
+    TrainConfig cfg;
+    check(cfg.sh_relative_step, "sh_relative_step defaults on");
+    cfg.sh_relative_step = false;
+    train_resolve_macros(cfg, {"sh_relative_step"});
+    check(cfg.features_sh_lr == TrainConfig().features_sh_lr,
+          "sh_relative_step: display-encoded colour keeps its SH rate");
+
+    TrainConfig hdr;
+    train_apply_preset(hdr, "hdr");
+    cfg = hdr;
+    train_resolve_macros(cfg, {});
+    check(cfg.sh_relative_step && cfg.features_sh_lr == hdr.features_sh_lr,
+          "sh_relative_step: hdr trains with it at the preset's SH rate");
+    cfg.sh_relative_step = false;
+    train_resolve_macros(cfg, {"sh_relative_step"}, nullptr, &hdr);
+    check(cfg.features_sh_lr == 0.0001f, "sh_relative_step: off lowers the SH rate");
+    cfg.sh_relative_step = true;
+    train_resolve_macros(cfg, {"sh_relative_step"}, nullptr, &hdr);
+    check(cfg.features_sh_lr == hdr.features_sh_lr, "sh_relative_step: back on restores it");
+    cfg.sh_relative_step = false;
+    cfg.features_sh_lr = 0.0005f;
+    train_resolve_macros(cfg, {"sh_relative_step", "features_sh_lr"}, nullptr, &hdr);
+    check(cfg.features_sh_lr == 0.0005f, "sh_relative_step: a rate set by hand wins");
+
+    spirula::RunState st;
+    cfg = hdr;
+    check(!spirula::build_step_config(cfg, st, 0).optim.sh_relative_step,
+          "sh_relative_step: inert without linear splat colour");
+    st.splat_linear = true;
+    check(spirula::build_step_config(cfg, st, 0).optim.sh_relative_step,
+          "sh_relative_step: reaches the optimizer with linear splat colour");
+}
+
 static void step_config_loss_map_gating() {
     TrainConfig cfg;
     spirula::RunState st;
@@ -304,6 +338,7 @@ int main() {
     test_suppress_initial_scales();
     background_export_height();
     mask_mode_resolution();
+    sh_relative_step_options();
     step_config_loss_map_gating();
     validation_and_early_stop_options();
     if (failures) return 1;
