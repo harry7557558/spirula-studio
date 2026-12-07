@@ -205,7 +205,11 @@ int select_sharpest_frames(const std::string& cand_dir,
         if (options.eac.valid()) {
             mo.eac = options.eac;
             mo.eac.margin = 0;
-            if (options.eac.sphere()) {
+            if (options.eac.is_fisheye()) {
+                // Both lenses side by side, as one packed frame.
+                mo.eac.track_w = options.eac.canvasW();
+                mo.eac.packed = true;
+            } else if (options.eac.sphere()) {
                 mo.eac.track_w = options.eac.canvasW();
             } else {
                 mo.eac.strip = 0;

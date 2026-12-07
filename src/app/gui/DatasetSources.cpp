@@ -126,8 +126,16 @@ void GuiApp::pump_source_probes() {
         // Changes once more only where frames settled what the tags left open.
         if (s.pano360_fit != info.pano360_fit) {
             const app::Pano360Layout was = s.pano360;
+            // A back lens found repeating the front starts switched off, as a
+            // person would switch it, and a panorama then masks its half.
+            if (info.pano360_fit.found.lenses == 1 && s.pano360_fit.found.lenses != 1 &&
+                s.active_lens < 0)
+                s.active_lens = 0;
             s.pano360_fit = info.pano360_fit;
-            s.pano360_fit.choose(_sfm_job.prep.pano.read, s.pano360);
+            // A first dual fisheye starts on the job's stitch, as a new row does.
+            settle_source_pano(_sources, _sfm_job.prep.pano);
+            s.pano360 = input_layout(_sfm_job.prep.pano, s);
+            if (input_lens_border(_sfm_job.prep.pano, s)) _border_enable = true;
             pano_changed = pano_changed || s.pano360 != was;
         }
         // A file with several lenses starts as a rig of its own, once; the row
@@ -728,6 +736,7 @@ void GuiApp::draw_dataset_source() {
                   FileDialog::Mode::Folder);
     }
     ImGui::PopID();
+    if (in_camera_folder(_workspace)) ui::TextColoredWrapped(kWarn, dmsg::output_in_camera_folder);
 
     // What is there already: what a run can pick up and what it would write
     // over. The output is often the input folder (images/ + masks/), so the

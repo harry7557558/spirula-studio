@@ -5,10 +5,16 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <string>
+#include <vector>
+#include "core/AtomicFile.h"
 #include "core/Env.h"
+#include "core/FileLock.h"
 
 namespace backend {
 namespace vk {
@@ -32,6 +38,173 @@ struct Module {
 std::map<std::string, Module> g_modules;                 // by blob name + dispatch mode
 std::map<uint32_t, VkPipelineLayout> g_layouts;          // by push size
 std::map<std::string, VkPipeline> g_pipelines;           // by full key
+
+// On disk across runs: MoltenVK's SPIR-V -> MSL translation is ~4 s of the
+// first training step on an M3, and VkPipelineCache keeps its output. Header:
+// magic, a build key (a rebuild starts afresh), a hash of the payload.
+VkPipelineCache g_cache = VK_NULL_HANDLE;
+bool g_cache_tried = false;
+std::string g_cache_path;
+size_t g_cache_loaded_size = 0;
+uint64_t g_cache_key = 0;
+constexpr char kCacheMagic[8] = {'S', 'S', 'V', 'K', 'P', 'C', '0', '3'};
+constexpr size_t kCacheHeader = sizeof(kCacheMagic) + 2 * sizeof(uint64_t);
+constexpr uint64_t kCacheMaxBytes = 512ull << 20;
+
+struct Fnv {  // FNV-1a, 64-bit
+    uint64_t h = 1469598103934665603ull;
+    void mix(uint64_t v) { h = (h ^ v) * 1099511628211ull; }
+};
+
+// Drivers key their entries by the SPIR-V itself, so a stale entry is only
+// dead weight: names, sizes and the ends of each blob are enough to drop it.
+uint64_t blobs_key() {
+    Fnv f;
+    for (size_t i = 0; i < g_spirv_blob_count; i++) {
+        const SpirvBlob& b = g_spirv_blobs[i];
+        for (const char* p = b.name; *p; p++) f.mix((unsigned char)*p);
+        const size_t words = b.size_bytes / 4, ends = std::min<size_t>(words, 64);
+        f.mix(words);
+        for (size_t w = 0; w < ends; w++) f.mix(b.data[w] ^ (uint64_t(b.data[words - 1 - w]) << 32));
+    }
+    return f.h;
+}
+
+uint64_t payload_hash(const char* data, size_t size) {
+    Fnv f;
+    f.mix(size);
+    size_t i = 0;
+    for (uint64_t v; i + 8 <= size; i += 8) {
+        std::memcpy(&v, data + i, 8);
+        f.mix(v);
+    }
+    for (; i < size; i++) f.mix((unsigned char)data[i]);
+    return f.h;
+}
+
+// SS_VK_PIPELINE_CACHE=<file> moves it, =0 turns it off. The default sits in
+// app::cache_dir() (not linkable here), one file per GPU model.
+std::string cache_path() {
+    if (const char* v = spirula::env("VK_PIPELINE_CACHE"))
+        return !v[0] || (v[0] == '0' && !v[1]) ? std::string() : std::string(v);
+    namespace fs = std::filesystem;
+    fs::path dir;
+#ifdef _WIN32
+    if (const char* base = std::getenv("LOCALAPPDATA"); base && *base) dir = base;
+#else
+    if (const char* x = std::getenv("XDG_CACHE_HOME"); x && *x)
+        dir = x;
+    else if (const char* home = std::getenv("HOME"); home && *home)
+        dir = fs::path(home) / ".cache";
+#endif
+    if (dir.empty()) return std::string();
+    std::error_code ec;
+    fs::path app = dir / "spirula-studio";
+    if (!fs::exists(app, ec) && fs::is_directory(dir / "spirulae-splat", ec))
+        app = dir / "spirulae-splat";
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(Context::get().physical(), &props);
+    char name[64];
+    std::snprintf(name, sizeof(name), "vk-pipeline-cache-%04x-%04x.bin",
+                  props.vendorID, props.deviceID);
+    return (app / name).string();
+}
+
+// The Vulkan payload, or empty when missing, too large, from another build or
+// damaged: MoltenVK throws std::length_error on some bad payloads instead of
+// failing. Vulkan itself ignores data from another driver or device.
+std::vector<char> read_cache_file() {
+    try {
+        std::error_code ec;
+        const uint64_t size = std::filesystem::file_size(g_cache_path, ec);
+        if (ec || size <= kCacheHeader || size > kCacheMaxBytes) return {};
+        std::ifstream in(g_cache_path, std::ios::binary);
+        char header[kCacheHeader];
+        uint64_t key = 0, hash = 0;
+        if (!in.read(header, kCacheHeader) ||
+            std::memcmp(header, kCacheMagic, sizeof(kCacheMagic)) != 0)
+            return {};
+        std::memcpy(&key, header + sizeof(kCacheMagic), sizeof(key));
+        std::memcpy(&hash, header + sizeof(kCacheMagic) + sizeof(key), sizeof(hash));
+        if (key != g_cache_key) return {};
+        std::vector<char> data(size_t(size - kCacheHeader));
+        if (!in.read(data.data(), (std::streamsize)data.size()) ||
+            hash != payload_hash(data.data(), data.size()))
+            return {};
+        return data;
+    } catch (...) {
+        return {};
+    }
+}
+
+VkPipelineCache create_cache(VkDevice dev, const std::vector<char>& data) {
+    VkPipelineCacheCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    ci.initialDataSize = data.size();
+    ci.pInitialData = data.empty() ? nullptr : data.data();
+    VkPipelineCache cache = VK_NULL_HANDLE;
+    try {
+        if (vkCreatePipelineCache(dev, &ci, nullptr, &cache) != VK_SUCCESS)
+            return VK_NULL_HANDLE;
+    } catch (...) {
+        return VK_NULL_HANDLE;
+    }
+    return cache;
+}
+
+// Caller holds g_pipeline_mutex. VK_NULL_HANDLE (no cache) is always valid.
+VkPipelineCache pipeline_cache() {
+    if (g_cache_tried) return g_cache;
+    g_cache_tried = true;
+    try {
+        g_cache_path = cache_path();
+    } catch (...) {
+        g_cache_path.clear();  // no place to keep it: run without a cache
+    }
+    if (g_cache_path.empty()) return VK_NULL_HANDLE;
+    g_cache_key = blobs_key();
+    VkDevice dev = Context::get().device();
+    std::vector<char> data = read_cache_file();
+    g_cache = create_cache(dev, data);
+    if (g_cache == VK_NULL_HANDLE && !data.empty()) {
+        data.clear();  // unreadable payload: start empty, overwrite at exit
+        g_cache = create_cache(dev, data);
+    }
+    if (g_cache != VK_NULL_HANDLE &&
+        vkGetPipelineCacheData(dev, g_cache, &g_cache_loaded_size, nullptr) != VK_SUCCESS)
+        g_cache_loaded_size = 0;
+    return g_cache;
+}
+
+// Saves when the serialized size changed (the run added pipelines), merged with
+// what another process saved meanwhile. A process that finds the save lock
+// taken skips its save rather than drop the other's entries or wait.
+void save_cache(VkDevice dev) {
+    size_t size = 0;
+    if (vkGetPipelineCacheData(dev, g_cache, &size, nullptr) != VK_SUCCESS ||
+        size == g_cache_loaded_size || size > kCacheMaxBytes - kCacheHeader)
+        return;
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(g_cache_path).parent_path(), ec);
+    const spirula::FileLock lock(g_cache_path + ".lock");  // throws when taken
+    if (VkPipelineCache other = create_cache(dev, read_cache_file())) {
+        const VkResult merged = vkMergePipelineCaches(dev, g_cache, 1, &other);
+        vkDestroyPipelineCache(dev, other, nullptr);
+        if (merged != VK_SUCCESS) return;  // keep their entries on disk
+    }
+    if (vkGetPipelineCacheData(dev, g_cache, &size, nullptr) != VK_SUCCESS ||
+        size > kCacheMaxBytes - kCacheHeader)
+        return;
+    std::vector<char> data(size);
+    if (vkGetPipelineCacheData(dev, g_cache, &size, data.data()) != VK_SUCCESS) return;
+    const uint64_t hash = payload_hash(data.data(), size);
+    spirula::AtomicOutputFile out(g_cache_path);
+    out.stream().write(kCacheMagic, sizeof(kCacheMagic));
+    out.stream().write(reinterpret_cast<const char*>(&g_cache_key), sizeof(g_cache_key));
+    out.stream().write(reinterpret_cast<const char*>(&hash), sizeof(hash));
+    out.stream().write(data.data(), (std::streamsize)size);
+    out.close_checked();
+    out.commit();
+}
 
 const SpirvBlob* find_blob(const char* name) {
     for (size_t i = 0; i < g_spirv_blob_count; i++)
@@ -284,7 +457,7 @@ VkPipeline get_pipeline(const std::string& blob_name, const SpecList& spec,
     }
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkResult r = vkCreateComputePipelines(Context::get().device(),
-                                          VK_NULL_HANDLE, 1, &pci, nullptr,
+                                          pipeline_cache(), 1, &pci, nullptr,
                                           &pipeline);
     if (r != VK_SUCCESS) {
         set_error("vkCreateComputePipelines failed", r);
@@ -383,6 +556,14 @@ bool dispatch_range(Stream stream, const char* entry_name,
 void pipelines_shutdown() {
     VkDevice dev = Context::get().device();
     std::lock_guard<std::mutex> lock(g_pipeline_mutex);
+    if (g_cache != VK_NULL_HANDLE) {
+        try {  // runs inside ~Context, which must not throw
+            save_cache(dev);
+        } catch (...) {
+        }
+        vkDestroyPipelineCache(dev, g_cache, nullptr);
+        g_cache = VK_NULL_HANDLE;
+    }
     for (auto& kv : g_pipelines) vkDestroyPipeline(dev, kv.second, nullptr);
     for (auto& kv : g_layouts)
         vkDestroyPipelineLayout(dev, kv.second, nullptr);

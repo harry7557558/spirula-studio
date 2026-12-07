@@ -298,6 +298,13 @@ std::string PointsDoc::copy_dir(int target) const {
     return dense.empty() ? std::string() : (fs::path(dense) / "dense").string();
 }
 
+int PointsDoc::dense_to_move(int target) const {
+    const std::vector<SaveTarget> t = save_targets();
+    if (target < 0 || target >= (int)t.size() || !t[(size_t)target].folder) return 0;
+    const spirula::Sim3 moved = file_placement();
+    return (int)spirula::sparse_dense_to_move(_dataset_dir, &moved, _baseline).size();
+}
+
 void PointsDoc::save(int target, const std::string& path,
                      std::atomic<int>* progress) {
     const std::vector<SaveTarget> t = save_targets();
@@ -314,7 +321,7 @@ void PointsDoc::save(int target, const std::string& path,
         const spirula::Sim3 moved = file_placement();
         std::error_code ec;
         if (fs::equivalent(path, _dataset_dir, ec)) {
-            spirula::sparse_write_filtered(_dataset_dir, keep, &moved, &_baseline);
+            spirula::sparse_write_filtered(_dataset_dir, keep, &moved, &_baseline, _move_dense);
         } else if (fs::equivalent(fs::path(path).parent_path(), fs::path(_dataset_dir) / "sparse", ec)) {
             spirula::sparse_write_model(_dataset_dir, path, keep, &moved, &_baseline);
         } else {

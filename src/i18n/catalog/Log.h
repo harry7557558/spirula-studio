@@ -1413,6 +1413,21 @@ SS_MSG(err_packed_split_failed,
     RU("Не удалось разрезать {0} на изображения «рыбий глаз»."),
     TR("{0} balıkgözü görüntülerine ayrılamadı."));
 
+SS_MSG(err_packed_stitch_failed,
+    EN("{0} could not be stitched: its own lens calibration does not fit its size."),
+    JA("{0} をスティッチできませんでした。自身のレンズ校正がサイズに合いません。"),
+    ZH_HANS("无法拼接 {0}：它自带的镜头标定与其尺寸不符。"),
+    ZH_HANT("無法拼接 {0}：它自帶的鏡頭校準與其尺寸不符。"),
+    KO("{0} 을(를) 스티칭할 수 없었습니다. 자체 렌즈 보정이 크기에 맞지 않습니다."),
+    DE("{0} konnte nicht zusammengefügt werden: die eigene Objektivkalibrierung passt nicht zur Größe."),
+    FR("{0} n'a pas pu être assemblée : sa calibration d'objectif ne correspond pas à sa taille."),
+    ES("{0} no se pudo unir: su propia calibración de objetivo no encaja con su tamaño."),
+    PT("{0} não pôde ser unida: a sua calibração de lente não corresponde ao tamanho."),
+    IT("Impossibile unire {0}: la sua calibrazione dell'obiettivo non corrisponde alle dimensioni."),
+    NL("{0} kon niet worden samengevoegd: de eigen lenskalibratie past niet bij de grootte."),
+    RU("Не удалось сшить {0}: его калибровка объективов не подходит к размеру."),
+    TR("{0} birleştirilemedi: kendi lens kalibrasyonu boyutuna uymuyor."));
+
 SS_MSG(err_inputs_without_prompt,
     EN("Nothing to mask by for {0}. A clicked object prompts only the input it was drawn on, so either click the object on every input, or add a text prompt."),
     JA("{0} をマスクする手がかりがありません。クリックした対象はそれを描いた入力にしか効かないため、すべての入力で対象をクリックするか、文字のプロンプトを追加してください。"),
@@ -1508,6 +1523,54 @@ SS_MSG(sfm_initial_focal,
     NL("Beginbrandpuntsafstand voor {0}: {1} px ({2} x {3} px breed)"),
     RU("Начальное фокусное расстояние для {0}: {1} px ({2} x {3} px ширины)"),
     TR("{0} için başlangıç odak uzaklığı: {1} px ({2} x {3} px genişlik)"));
+
+// {0} the lens folder, {1} why its box cannot be used (a whole sentence).
+SS_MSG(sfm_lens_ignored,
+    EN("Lens {0}: {1} That box is left out of the run."),
+    JA("レンズ {0}: {1} この欄は実行に使いません。"),
+    ZH_HANS("镜头 {0}：{1} 此栏不用于本次运行。"),
+    ZH_HANT("鏡頭 {0}：{1} 此欄不用於本次執行。"),
+    KO("렌즈 {0}: {1} 이 칸은 실행에 쓰지 않습니다."),
+    DE("Objektiv {0}: {1} Dieses Feld bleibt beim Lauf außen vor."),
+    FR("Objectif {0} : {1} Cette case n'est pas utilisée."),
+    ES("Objetivo {0}: {1} Esa casilla no se usa en la ejecución."),
+    PT("Lente {0}: {1} Essa caixa não é usada na execução."),
+    IT("Obiettivo {0}: {1} Quella casella non viene usata."),
+    NL("Lens {0}: {1} Dat vak wordt niet gebruikt."),
+    RU("Объектив {0}: {1} Это поле в запуске не используется."),
+    TR("Mercek {0}: {1} Bu kutu çalıştırmada kullanılmaz."));
+
+// {0} the lens folder, {1} the camera model, {2} the refit's worst error in px.
+SS_MSG(sfm_lens_factory,
+    EN("Lens {0} starts from its factory calibration, fitted to {1} (worst {2} px)"),
+    JA("レンズ {0} は工場キャリブレーションから始めます。{1} に当てはめ済み（最大 {2} px）"),
+    ZH_HANS("镜头 {0} 从出厂标定开始，已拟合为 {1}（最大 {2} px）"),
+    ZH_HANT("鏡頭 {0} 從出廠校正開始，已擬合為 {1}（最大 {2} px）"),
+    KO("렌즈 {0}은 공장 보정값에서 시작합니다. {1}에 맞춤(최대 {2} px)"),
+    DE("Objektiv {0} startet von seiner Werkskalibrierung, angepasst an {1} (höchstens {2} px)"),
+    FR("L'objectif {0} part de son étalonnage d'usine, ajusté à {1} (au pire {2} px)"),
+    ES("El objetivo {0} parte de su calibración de fábrica, ajustada a {1} (como mucho {2} px)"),
+    PT("A lente {0} parte da calibração de fábrica, ajustada a {1} (no máximo {2} px)"),
+    IT("L'obiettivo {0} parte dalla calibrazione di fabbrica, adattata a {1} (al massimo {2} px)"),
+    NL("Lens {0} begint bij zijn fabriekskalibratie, gepast op {1} (hoogstens {2} px)"),
+    RU("Объектив {0} начинает с заводской калибровки, подогнанной под {1} (до {2} px)"),
+    TR("Mercek {0} fabrika kalibrasyonundan başlar, {1} modeline uyduruldu (en çok {2} px)"));
+
+// {0} the lens folder, {1} the camera model, {2} the refit's worst error in px.
+SS_MSG(sfm_lens_misfit,
+    EN("Lens {0}: its factory calibration does not fit {1} (worst {2} px), so it is not used"),
+    JA("レンズ {0}: 工場キャリブレーションが {1} に合わないため（最大 {2} px）使いません"),
+    ZH_HANS("镜头 {0}：出厂标定与 {1} 不符（最大 {2} px），因此不使用"),
+    ZH_HANT("鏡頭 {0}：出廠校正與 {1} 不符（最大 {2} px），因此不使用"),
+    KO("렌즈 {0}: 공장 보정값이 {1}에 맞지 않아(최대 {2} px) 쓰지 않습니다"),
+    DE("Objektiv {0}: Die Werkskalibrierung passt nicht zu {1} (höchstens {2} px) und wird nicht verwendet"),
+    FR("Objectif {0} : son étalonnage d'usine ne convient pas à {1} (au pire {2} px), il n'est pas utilisé"),
+    ES("Objetivo {0}: su calibración de fábrica no encaja con {1} (como mucho {2} px), así que no se usa"),
+    PT("Lente {0}: a calibração de fábrica não se ajusta a {1} (no máximo {2} px), por isso não é usada"),
+    IT("Obiettivo {0}: la calibrazione di fabbrica non si adatta a {1} (al massimo {2} px), quindi non viene usata"),
+    NL("Lens {0}: de fabriekskalibratie past niet bij {1} (hoogstens {2} px) en wordt niet gebruikt"),
+    RU("Объектив {0}: заводская калибровка не подходит {1} (до {2} px), поэтому не используется"),
+    TR("Mercek {0}: fabrika kalibrasyonu {1} modeline uymuyor (en çok {2} px), bu yüzden kullanılmaz"));
 
 SS_MSG(sfm_the_capture,
     EN("the capture"),
@@ -2354,6 +2417,66 @@ SS_MSG(region_masks_reused,
     RU("Область интереса: для {0} изображений повторно использованы маски прошлого запуска; исключено {1}% пикселей"),
     TR("İlgi bölgesi: {0} görüntü için önceki çalıştırmanın maskeleri yeniden kullanıldı; piksellerin %{1}'i dışarıda"));
 
+SS_MSG(warn_region_masks_empty,
+    EN("warning: images that show none of the region of interest, or mask it all out: {0} of {1}\n- Their steps train nothing and count as a PSNR of 0."),
+    JA("警告: 関心領域がまったく写っていない、またはすべてマスクで除外された画像: {1} 枚中 {0} 枚\n- これらのステップは何も学習せず、PSNR は 0 として数えられます。"),
+    ZH_HANS("警告：完全没有拍到感兴趣区域或其被蒙版全部排除的图像：{0} / {1}\n- 这些步骤不训练任何内容，PSNR 记为 0。"),
+    ZH_HANT("警告：完全沒有拍到感興趣區域或其被遮罩全部排除的影像：{0} / {1}\n- 這些步驟不訓練任何內容，PSNR 記為 0。"),
+    KO("경고: 관심 영역이 전혀 보이지 않거나 마스크로 모두 제외된 이미지: {0} / {1}\n- 해당 단계는 아무것도 학습하지 않으며 PSNR은 0으로 집계됩니다."),
+    DE("Warnung: Bilder, die nichts vom Interessenbereich zeigen oder ihn ganz ausmaskieren: {0} von {1}\n- Ihre Schritte trainieren nichts und zählen als PSNR 0."),
+    FR("Avertissement : images qui ne montrent rien de la région d'intérêt ou la masquent entièrement : {0} sur {1}\n- Leurs étapes n'entraînent rien et comptent comme un PSNR de 0."),
+    ES("Aviso: imágenes que no muestran nada de la región de interés o la enmascaran por completo: {0} de {1}\n- Sus pasos no entrenan nada y cuentan como un PSNR de 0."),
+    PT("Aviso: imagens que não mostram nada da região de interesse ou a mascaram por inteiro: {0} de {1}\n- Os seus passos não treinam nada e contam como um PSNR de 0."),
+    IT("Avviso: immagini che non mostrano nulla della regione di interesse o la mascherano del tutto: {0} su {1}\n- I loro passi non addestrano nulla e contano come un PSNR di 0."),
+    NL("Waarschuwing: beelden die niets van het interessegebied tonen of het helemaal wegmaskeren: {0} van {1}\n- Hun stappen trainen niets en tellen als een PSNR van 0."),
+    RU("Предупреждение: изображения, где области интереса совсем не видно или она целиком закрыта маской: {0} из {1}\n- Их шаги ничему не обучают, и их PSNR считается равным 0."),
+    TR("Uyarı: ilgi bölgesini hiç göstermeyen ya da tamamen maskeleyen görüntüler: {0} / {1}\n- Bu adımlar hiçbir şey eğitmez ve PSNR değerleri 0 sayılır."));
+
+SS_MSG(warn_mask_empty,
+    EN("warning: every pixel of '{0}' is masked out.\n- Its steps train nothing and count as a PSNR of 0."),
+    JA("警告: '{0}' はすべての画素がマスクで除外されています。\n- そのステップは何も学習せず、PSNR は 0 として数えられます。"),
+    ZH_HANS("警告：'{0}' 的所有像素都被蒙版排除。\n- 它的步骤不训练任何内容，PSNR 记为 0。"),
+    ZH_HANT("警告：'{0}' 的所有像素都被遮罩排除。\n- 它的步驟不訓練任何內容，PSNR 記為 0。"),
+    KO("경고: '{0}'의 모든 픽셀이 마스크로 제외되었습니다.\n- 해당 단계는 아무것도 학습하지 않으며 PSNR은 0으로 집계됩니다."),
+    DE("Warnung: Jedes Pixel von '{0}' ist ausmaskiert.\n- Seine Schritte trainieren nichts und zählen als PSNR 0."),
+    FR("Avertissement : tous les pixels de '{0}' sont masqués.\n- Ses étapes n'entraînent rien et comptent comme un PSNR de 0."),
+    ES("Aviso: todos los píxeles de '{0}' están enmascarados.\n- Sus pasos no entrenan nada y cuentan como un PSNR de 0."),
+    PT("Aviso: todos os píxeis de '{0}' estão mascarados.\n- Os seus passos não treinam nada e contam como um PSNR de 0."),
+    IT("Avviso: tutti i pixel di '{0}' sono mascherati.\n- I suoi passi non addestrano nulla e contano come un PSNR di 0."),
+    NL("Waarschuwing: elke pixel van '{0}' is weggemaskeerd.\n- Zijn stappen trainen niets en tellen als een PSNR van 0."),
+    RU("Предупреждение: все пиксели '{0}' закрыты маской.\n- Его шаги ничему не обучают, и их PSNR считается равным 0."),
+    TR("Uyarı: '{0}' görüntüsünün tüm pikselleri maskelenmiş.\n- Adımları hiçbir şey eğitmez ve PSNR değerleri 0 sayılır."));
+
+SS_MSG(warn_masks_empty_more,
+    EN("warning: more images have every pixel masked out; their total follows when training ends."),
+    JA("警告: ほかにもすべての画素がマスクで除外された画像があります。合計は学習の終了時に示します。"),
+    ZH_HANS("警告：还有更多图像的所有像素都被蒙版排除；总数将在训练结束时给出。"),
+    ZH_HANT("警告：還有更多影像的所有像素都被遮罩排除；總數將在訓練結束時列出。"),
+    KO("경고: 모든 픽셀이 마스크로 제외된 이미지가 더 있습니다. 합계는 학습이 끝날 때 표시됩니다."),
+    DE("Warnung: Weitere Bilder sind vollständig ausmaskiert; ihre Gesamtzahl folgt am Ende des Trainings."),
+    FR("Avertissement : d'autres images ont tous leurs pixels masqués ; leur total suit à la fin de l'entraînement."),
+    ES("Aviso: más imágenes tienen todos los píxeles enmascarados; su total se indica al terminar el entrenamiento."),
+    PT("Aviso: mais imagens têm todos os píxeis mascarados; o total é indicado no fim do treino."),
+    IT("Avviso: altre immagini hanno tutti i pixel mascherati; il totale segue alla fine dell'addestramento."),
+    NL("Waarschuwing: meer beelden zijn volledig weggemaskeerd; het totaal volgt aan het einde van de training."),
+    RU("Предупреждение: есть и другие изображения, все пиксели которых закрыты маской; их общее число будет указано по окончании обучения."),
+    TR("Uyarı: tüm pikselleri maskelenmiş başka görüntüler de var; toplamları eğitim bitince verilecek."));
+
+SS_MSG(warn_masks_empty_total,
+    EN("warning: training images with every pixel masked out: {0}"),
+    JA("警告: すべての画素がマスクで除外された学習画像: {0}"),
+    ZH_HANS("警告：所有像素都被蒙版排除的训练图像：{0}"),
+    ZH_HANT("警告：所有像素都被遮罩排除的訓練影像：{0}"),
+    KO("경고: 모든 픽셀이 마스크로 제외된 학습 이미지: {0}"),
+    DE("Warnung: Trainingsbilder, deren Pixel alle ausmaskiert sind: {0}"),
+    FR("Avertissement : images d'entraînement dont tous les pixels sont masqués : {0}"),
+    ES("Aviso: imágenes de entrenamiento con todos los píxeles enmascarados: {0}"),
+    PT("Aviso: imagens de treino com todos os píxeis mascarados: {0}"),
+    IT("Avviso: immagini di addestramento con tutti i pixel mascherati: {0}"),
+    NL("Waarschuwing: trainingsbeelden met elke pixel weggemaskeerd: {0}"),
+    RU("Предупреждение: обучающие изображения, все пиксели которых закрыты маской: {0}"),
+    TR("Uyarı: tüm pikselleri maskelenmiş eğitim görüntüleri: {0}"));
+
 SS_MSG(err_partition_part,
     EN("--partition needs --partition-part between 0 and {0}"),
     JA("--partition には 0 から {0} までの --partition-part が必要です"),
@@ -2671,26 +2794,6 @@ SS_MSG(bad_sb_lobes,
     NL("sb_lobes moet tussen 0 en {0} liggen"),
     RU("sb_lobes должен быть от 0 до {0}"),
     TR("sb_lobes 0 ile {0} arasında olmalı"));
-SS_MSG(sb_lobes_need_vulkan,
-    EN("spherical-beta lobes (--sb-lobes) need the Vulkan build of spirula"),
-    JA("球面ベータのローブ（--sb-lobes）には Vulkan 版の spirula が必要です"),
-    ZH_HANS("球面 Beta 波瓣（--sb-lobes）需要 Vulkan 版本的 spirula"),
-    ZH_HANT("球面 Beta 波瓣（--sb-lobes）需要 Vulkan 版本的 spirula"),
-    KO("구면 베타 로브(--sb-lobes)에는 Vulkan 빌드의 spirula가 필요합니다"),
-    DE("sphärische Beta-Keulen (--sb-lobes) brauchen den Vulkan-Build von "
-       "spirula"),
-    FR("les lobes bêta sphériques (--sb-lobes) nécessitent la version Vulkan "
-       "de spirula"),
-    ES("los lóbulos beta esféricos (--sb-lobes) requieren la compilación "
-       "Vulkan de spirula"),
-    PT("os lóbulos beta esféricos (--sb-lobes) exigem a compilação Vulkan do "
-       "spirula"),
-    IT("i lobi beta sferici (--sb-lobes) richiedono la build Vulkan di spirula"),
-    NL("sferische bètalobben (--sb-lobes) vereisen de Vulkan-build van "
-       "spirula"),
-    RU("сферическим бета-лепесткам (--sb-lobes) нужна сборка spirula с Vulkan"),
-    TR("küresel beta lobları (--sb-lobes) spirula'nın Vulkan derlemesini "
-       "gerektirir"));
 SS_MSG(warn_init_ply_ignored,
     EN("warning: --resume restores the checkpoint's own splats, so --init-ply "
        "is ignored"),

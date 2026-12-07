@@ -117,6 +117,30 @@ struct BpTileParams {
 };
 static_assert(sizeof(BpTileParams) == 8 * 8 + 8 * 4, "layout");
 
+// Depth / normal tile backward (grid-grad only). Mirror slang
+// bilagrid_depth.BdTileParams / bilagrid_normal.BnTileParams.
+struct BdTileParams {
+    uint64_t fp32, q16, vbounds, depth, scalars, v_output, v_bilagrid, grid_indices;
+    int32_t N, L, H, W, h, w, has_grid_indices, _pad0;
+};
+static_assert(sizeof(BdTileParams) == 8 * 8 + 8 * 4, "layout");
+
+struct BnTileParams {
+    uint64_t fp32, q16, vbounds, normal_in, v_output, v_bilagrid, grid_indices;
+    int32_t N, L, H, W, h, w, has_grid_indices, _pad0;
+};
+static_assert(sizeof(BnTileParams) == 7 * 8 + 8 * 4, "layout");
+
+// kBptTile / kBgTile in the shaders. The tile kernels are exact for any grid,
+// but their row passes grow with cells a tile and levels, so v1 takes the rest.
+constexpr int kTileBwd = 16, kTileBwdMaxL = 8;
+
+bool tile_bwd_fits(int L, int H, int W, int h, int w) {
+    return L <= kTileBwdMaxL && W > 1 && H > 1 && w > 1 && h > 1 &&
+           (int64_t)(kTileBwd - 1) * (W - 1) <= w - 1 &&
+           (int64_t)(kTileBwd - 1) * (H - 1) <= h - 1;
+}
+
 struct BpSampleParams {
     uint64_t fp32, q16, vbounds, image_indices, coords, rgb, out_or_vout,
         v_bilagrid, v_coords, v_rgb;
@@ -751,11 +775,7 @@ void bilagrid_ppisp_uniform_sample_backward_v1(
     const int* grid_indices
 ) {
     (void)stream;
-    // kBptTile in shaders/bilagrid_ppisp.slang. Exact for any grid; its row
-    // passes grow with cells a tile and levels, so v1 takes the rest.
-    constexpr int kTile = 16, kMaxL = 8;
-    if (v_rgb != nullptr && L <= kMaxL && W > 1 && H > 1 && w > 1 && h > 1 &&
-        (int64_t)(kTile - 1) * (W - 1) <= w - 1 && (int64_t)(kTile - 1) * (H - 1) <= h - 1) {
+    if (v_rgb != nullptr && tile_bwd_fits(L, H, W, h, w)) {
         ReaderPtrs r = unpack_reader(bilagrid);
         BpTileParams p{};
         p.fp32 = r.fp32; p.q16 = r.q16; p.vbounds = r.vbounds;
@@ -766,8 +786,8 @@ void bilagrid_ppisp_uniform_sample_backward_v1(
         p.grid_indices = vkk::or_fallback(grid_indices);
         p.N = N; p.L = L; p.H = H; p.W = W; p.h = h; p.w = w;
         p.has_grid_indices = grid_indices != nullptr ? 1 : 0;
-        const uint32_t gx = (uint32_t)((w + kTile - 1) / kTile);
-        const uint32_t gy = (uint32_t)((h + kTile - 1) / kTile);
+        const uint32_t gx = (uint32_t)((w + kTileBwd - 1) / kTileBwd);
+        const uint32_t gy = (uint32_t)((h + kTileBwd - 1) / kTileBwd);
         check_grid_dims(gx, gy, (uint32_t)N, "ppisp_bwd_tile");
         vkk::dispatch_budgeted("bilagrid_ppisp.bilagrid_ppisp_bwd_tile",
                                backend::vk::SpecList{r.vq, 0u, 0u, 0u, (uint32_t)rgb.f},
@@ -1024,6 +1044,24 @@ void bilagrid_depth_uniform_sample_backward_v1(
     backend::Stream stream, const int* grid_indices
 ) {
     (void)stream;
+    if (v_depth == nullptr && tile_bwd_fits(L, H, W, h, w)) {
+        ReaderPtrs r = unpack_reader(bilagrid);
+        BdTileParams p{};
+        p.fp32 = r.fp32; p.q16 = r.q16; p.vbounds = r.vbounds;
+        p.depth = (uint64_t)depth;
+        p.scalars = (uint64_t)scalars;
+        p.v_output = (uint64_t)v_output;
+        p.v_bilagrid = (uint64_t)v_bilagrid;
+        p.grid_indices = vkk::or_fallback(grid_indices);
+        p.N = N; p.L = L; p.H = H; p.W = W; p.h = h; p.w = w;
+        p.has_grid_indices = grid_indices != nullptr ? 1 : 0;
+        const uint32_t gx = (uint32_t)((w + kTileBwd - 1) / kTileBwd);
+        const uint32_t gy = (uint32_t)((h + kTileBwd - 1) / kTileBwd);
+        check_grid_dims(gx, gy, (uint32_t)N, "depth_bwd_tile");
+        vkk::dispatch_budgeted("bilagrid_depth.bilagrid_depth_bwd_tile", spec2(r.vq, false),
+                               gx, gy, (uint32_t)N, &p, sizeof(p), (double)N * h * w);
+        return;
+    }
     launch_depth_bwd_v1(bilagrid, depth, scalars, nullptr, v_output,
                         v_bilagrid, v_depth, N, L, H, W, 1, h, w, 1, 1,
                         target_tile_size, 1, grid_indices, false);
@@ -1096,6 +1134,24 @@ void bilagrid_normal_uniform_sample_backward_v1(
     const int* grid_indices
 ) {
     (void)stream;
+    if (v_rgb == nullptr && tile_bwd_fits(L, H, W, h, w)) {
+        ReaderPtrs r = unpack_reader(bilagrid);
+        BnTileParams p{};
+        p.fp32 = r.fp32; p.q16 = r.q16; p.vbounds = r.vbounds;
+        p.normal_in = (uint64_t)rgb;
+        p.v_output = (uint64_t)v_output;
+        p.v_bilagrid = (uint64_t)v_bilagrid;
+        p.grid_indices = vkk::or_fallback(grid_indices);
+        p.N = N; p.L = L; p.H = H; p.W = W; p.h = h; p.w = w;
+        p.has_grid_indices = grid_indices != nullptr ? 1 : 0;
+        const uint32_t gx = (uint32_t)((w + kTileBwd - 1) / kTileBwd);
+        const uint32_t gy = (uint32_t)((h + kTileBwd - 1) / kTileBwd);
+        check_grid_dims(gx, gy, (uint32_t)N, "normal_bwd_tile");
+        vkk::dispatch_budgeted("bilagrid_normal.bilagrid_normal_bwd_tile",
+                               backend::vk::SpecList{r.vq, 0u}, gx, gy, (uint32_t)N, &p,
+                               sizeof(p), (double)N * h * w);
+        return;
+    }
     launch_family_bwd_v1(kNormalEntries, bilagrid, rgb, nullptr, v_output,
                          v_bilagrid, v_rgb, N, L, H, W, 1, h, w, 1, 1,
                          target_tile_size, 1, grid_indices, false);

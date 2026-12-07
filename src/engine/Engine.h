@@ -534,6 +534,8 @@ double engine_take_data_wait_seconds();
 // Answer the DataDecodeError a managed step threw: true re-runs the decode
 // the worker is parked on, false abandons the pipeline. See DataManager.h.
 void engine_resolve_data_error(bool retry);
+// Training images newly found to keep no pixel of their mask (DataManager::take_empty_masks).
+std::vector<int32_t> engine_take_empty_masks();
 
 // Render one eval image by dataset index, using the training decode and warp path.
 // The installed GT remains available to the host-copy functions. Returns face count.

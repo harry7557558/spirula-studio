@@ -386,8 +386,10 @@ float[LossIndex::length] per_pixel_losses_reduce(
     // image loss
     losses[LossIndex::RgbLoss] = 
         raw_losses[RawLossIndex::RgbLoss] / max(raw_losses[RawLossIndex::MaskTotal], 1);
-    losses[LossIndex::RgbPSNR] = -10.0 * log10(
-        raw_losses[RawLossIndex::RgbL2] / max(raw_losses[RawLossIndex::MaskTotal], 1));
+    // 0 (left out of the reduce) when every pixel is masked. The floor keeps log10's
+    // derivative finite: inf times psnr's zero weight is NaN.
+    losses[LossIndex::RgbPSNR] = raw_losses[RawLossIndex::MaskTotal] > 0.0 ? -10.0 * log10(max(
+        raw_losses[RawLossIndex::RgbL2] / max(raw_losses[RawLossIndex::MaskTotal], 1), 1e-10)) : 0.0;
 
     // depth supervision loss - Pearson correlation
     losses[LossIndex::DepthSup] = (

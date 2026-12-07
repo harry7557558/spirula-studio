@@ -125,5 +125,7 @@ a `ColorBasis` (`core/ColorBasis.h`) says what one splat's colour row holds --
 SH bands, then spherical-beta lobes -- and travels with the row through the
 engine and the launch APIs. On Vulkan the projection family evaluates it in
 one place, `backend/vulkan/shaders/view_color.slang`, with the lobe count a
-specialization constant like the SH degree; the CUDA kernels take SH only and
-refuse lobes. [notes/spherical-beta.md](notes/spherical-beta.md).
+specialization constant like the SH degree. On CUDA a row with lobes takes one
+more instantiation per primitive, `kDynamicColor`, which reads its SH degree
+and lobes at run time (`primitives/ColorDispatch.cuh`); SH-only rows keep a
+kernel per degree. [notes/spherical-beta.md](notes/spherical-beta.md).

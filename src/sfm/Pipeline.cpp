@@ -236,6 +236,22 @@ static void logLensPlan(const LensPlan& p) {
     L::out(Tag::Run, M::lens_calib_skipped, {p.prefix, lens, p.source, why});
 }
 
+// A photo's own calibration, in the words a video's gets (logLensPlan).
+static void logPhotoLensPlan(const PhotoLensPlan& p) {
+    const std::string model = camInfo(p.model).cli_name, cam = "camera " + std::to_string(p.camera);
+    if (p.use == LensUse::Used) {
+        const std::vector<double>& v = p.fit.params;
+        L::out(Tag::Match, M::lens_calib_used,
+               {cam, p.lens.lens, p.image, model, L::num(v[0], 2), L::num(v[1], 2), L::num(v[2], 2),
+                L::num(v[3], 2), L::num(p.fit.max_px, 2)});
+        return;
+    }
+    const std::string why = p.use == LensUse::Override      ? M::lens_skip_override.get()
+                            : p.use == LensUse::DatasetWide ? M::lens_skip_dataset.get()
+                                                            : spirula::i18n::format(M::lens_skip_model, {model});
+    L::out(Tag::Match, M::lens_calib_skipped, {cam, p.lens.lens, p.image, why});
+}
+
 SensorCaptures loadSensorCaptures(const SfmConfig& cfg, bool verbose) {
     SensorCaptures out;
     // --sensor-gauge none is the IMU's off switch; the GPS log is --metric-gps's.
@@ -2236,6 +2252,17 @@ int matchFeatureDir(const std::string& featdir, const SfmConfig& cfg, PairMode m
     // pairs below go into the list before it is written.
     if (calib) {
         calib->cameras = buildCameras(db.images, feats, calib->setup);
+        if (!calib->image_dir.empty()) {
+            const std::map<std::string, std::string> stem2name = imageStemMap(calib->image_dir);
+            const auto path_of = [&](const std::string& name) {
+                const auto it = stem2name.find(name);
+                return it == stem2name.end() ? std::string()
+                                             : (fs::path(calib->image_dir) / it->second).string();
+            };
+            for (const PhotoLensPlan& p :
+                 applyPhotoLenses(calib->cameras, db.images, feats, calib->setup, path_of))
+                logPhotoLensPlan(p);
+        }
         if (verbose) printCameraSetup(Tag::Match, calib->cameras, calib->setup, feats.size());
         if (calib->sensors)
             calib->priors = makeSensorPriors(cfg, *calib->sensors, db, calib->cameras.ids);
@@ -3290,17 +3317,19 @@ void RunContext::set_progress_dir(const std::string& dir) { progress::set_dir(di
 
 namespace {
 
-// --camera-model / --focal / --distortion: a bare value sets the dataset-wide
-// default (which is a table field), PREFIX=VALUE names one camera group
-// (which is not).
+// --camera-model / --focal / --distortion / --principal-point: a bare value
+// sets the dataset-wide default (a table field), PREFIX=VALUE names one camera
+// group (not one).
 bool cameraOverrideArg(SfmConfig& cfg, OverrideKind kind, const std::string& v,
                        std::set<std::string>& seen, std::string& err) {
-    const char* flag = kind == OverrideKind::Focal        ? "focal"
-                       : kind == OverrideKind::Distortion ? "distortion"
-                                                          : "camera-model";
-    const char* form = kind == OverrideKind::Focal        ? "F or PREFIX=F"
-                       : kind == OverrideKind::Distortion ? "k1,k2,... or PREFIX=k1,k2,..."
-                                                          : "MODEL or PREFIX=MODEL";
+    const char* flag = kind == OverrideKind::Focal            ? "focal"
+                       : kind == OverrideKind::Distortion     ? "distortion"
+                       : kind == OverrideKind::PrincipalPoint ? "principal-point"
+                                                              : "camera-model";
+    const char* form = kind == OverrideKind::Focal            ? "F or PREFIX=F"
+                       : kind == OverrideKind::Distortion     ? "k1,k2,... or PREFIX=k1,k2,..."
+                       : kind == OverrideKind::PrincipalPoint ? "CX,CY or PREFIX=CX,CY"
+                                                              : "MODEL or PREFIX=MODEL";
     if (!parseCameraOverride(v, kind, cfg.camera.overrides)) {
         err = std::string("bad --") + flag + " '" + v + "' (" + form + ")";
         return false;
@@ -3309,6 +3338,7 @@ bool cameraOverrideArg(SfmConfig& cfg, OverrideKind kind, const std::string& v,
     switch (kind) {
         case OverrideKind::Focal: cfg.focal = std::atof(v.c_str()); break;
         case OverrideKind::Distortion: cfg.distortion = v; break;
+        case OverrideKind::PrincipalPoint: cfg.principal_point = v; break;
         case OverrideKind::Model: {
             CamModel m;
             if (!parseCamModelName(v, m)) {
@@ -3327,6 +3357,7 @@ bool cameraOverrideName(const std::string& a, OverrideKind& kind) {
     if (a == "--camera-model") kind = OverrideKind::Model;
     else if (a == "--focal") kind = OverrideKind::Focal;
     else if (a == "--distortion") kind = OverrideKind::Distortion;
+    else if (a == "--principal-point") kind = OverrideKind::PrincipalPoint;
     else return false;
     return true;
 }

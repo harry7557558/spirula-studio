@@ -349,14 +349,68 @@ pixel units. Existing CLI camera overrides retain precedence. Bundle adjustment
 still refines focal lengths; `--no-refine-extra-params --no-final-extra-params`
 holds distortion and the principal point at their supplied values.
 
+`principal_point: [cx, cy]` on a manifest camera, or `--principal-point
+[PREFIX=]CX,CY`, starts that group's principal point there instead of the
+image centre, in pixels of its images; `params` and a group's own setting win
+over a dataset-wide one. The finishing pass still refines it unless the
+camera is held.
+
 `exact: true` on a manifest camera that gives a `focal`, `distortion` or
 `params` says the lens was measured: that camera's intrinsics are held in
 every solve (`CameraSetup::held`), no focal search touches it, and the
 match database carries the flag to `map`. `--exact-intrinsics` says the same
-of the dataset-wide `--focal`, `--distortion` or parameters. Spirula Studio
-writes one or the other for an "Exact" box ticked beside a focal: an input's
-own, or the "Initial focal length" under Advanced. A wrong value held bends
-the model, and nothing will say so.
+of the dataset-wide `--focal`, `--distortion` or parameters. A wrong value
+held bends the model, and nothing will say so.
+
+A manifest camera can also name one group of a folder rather than all of it:
+`size: WxH` (to 2%), `exif_camera: "Make-Model"` (as the `[match]` camera list
+spells it; `""` for photos with none) and `exif_focal: [low, high]` (EXIF
+focal in pixels; `0` for none) admit only the images that also match. Among
+entries of one prefix the one naming more of an image wins, and each selected
+set is a camera of its own (`CameraOverride::admits`):
+
+```yaml
+cameras:
+  - prefix: exterior
+    size: 3744x5616
+    exif_camera: "Canon-Canon EOS 5D Mark II"
+    exif_focal: [3637, 3637]
+    focal: 3700
+    exact: true
+```
+
+The grouping itself is unchanged: one camera per folder (`--camera-mode`),
+split by frame size, and by EXIF camera and focal cluster unless
+`--no-exif-groups` (on by default) -- `--exif-focal-tol` is the cluster's
+relative gap. Photos without EXIF form their own group in each folder rather
+than join one whose lens they may not share.
+
+Spirula Studio writes its "Starting intrinsics" table (Advanced > Mapping) as
+one manifest camera per lens folder, or per group of a photo folder the run
+will split (with the selectors above): focal, distortion in the model's order,
+principal point and `exact`. A box left empty takes the file's factory
+calibration (below) refitted to the row's model -- the fisheye models by the
+same refit `spirula sfm` uses, the pinhole family by `data/DistortionFit`, a
+DJI photo's by `lensParams` -- with Exact ticked whatever the refit's error
+(the tooltip names it past 2 px); else the photos' EXIF focal, Exact off and
+left to the run, which reads it itself; else the row above's when the model
+matches; else nothing. An Insta360 `.insp` photo ends in the trailer a video
+does, offset string included: `video_lenses` cuts its lenses out of the
+halves of the JPEG as it does a proxy's (an X5's refit to the thin-prism
+fisheye within 0.7-3.7 px), and the GUI reads a photo folder's first `.insp`
+for its `cam0`/`cam1` rows.
+
+A DJI photo states its own lens in its XMP: `drone-dji:DewarpDataK6` (the
+rational OpenCV model) or `DewarpData` (k1 k2 p1 p2 k3), as
+`date;fx,fy,cx,cy,...` with `cx`, `cy` an offset from the centre of the frame
+`CalibratedOpticalCenterX/Y` halves (`djiPhotoLens`). At matching, each camera
+group whose first photo carries one starts there -- exactly in `full-opencv`,
+refitted to any other model with its worst error logged -- unless a setting
+covers the group or the picture says it was dewarped (`DewarpFlag 1`). On 60
+photos of a Matrice 4E: `opencv` refits it to 8.5 px worst and registers all
+at 0.88 px; `full-opencv --exact-intrinsics` holds it as stated, 0.86 px. The
+mapper's runaway check now measures distortion from where it started, and
+skips a held camera: it used to zero the K6 model's k1 -6.0, k2 13.6.
 
 A DJI `.OSV` (Avata 360, Osmo 360, Osmo 360 II) or Xtra 360 `.XTV` named by
 `--telemetry` or a manifest capture supplies the same thing unasked: its clip
@@ -368,7 +422,10 @@ run's fisheye model, refitted from the lens's five radial terms to four. Any cam
 setting that covers a lens folder, from the command line or the manifest, wins
 instead; the `[run]` lines say which lens got what. `--sensor-gauge none` does not
 turn it off. Field map and measurements:
-`docs/notes/imu-gps-for-sfm.md` §2.3.
+`docs/notes/imu-gps-for-sfm.md` §2.3. A QooCam 3 Ultra `.mp4` states its two
+lenses too, in its `kvar` box's `LENS` string (a theta-polynomial focal,
+centre and k1..k4 per lens, with the rotation between them;
+`docs/datasets.md`), for the top and bottom halves of its stacked frame.
 
 Every line a default run prints is **localized**, in the language `--lang`,
 `SS_LANG` or the OS says, and carries a translated stage tag padded to a common
@@ -673,13 +730,15 @@ and what was measured.
 One capture's IMU or GPS, or one folder's EXIF position or drone
 attitude, is held back in the manifest -- the GUI writes these from each input
 row's switches, and a held-back half is dropped before anything reads it (the
-file's lens calibration is still used):
+file's lens calibration is still used, unless `lens: false` says the frames are
+a stitch of its lenses, which the GUI writes for a stitched dual fisheye):
 
 ```yaml
 captures:
   - prefix: clip1
     telemetry: /captures/clip1.insv
     gps: false          # imu: false likewise
+    lens: false         # a panorama stitched from the lenses
 exif:
   - prefix: drone       # "." for the whole capture
     gps: false

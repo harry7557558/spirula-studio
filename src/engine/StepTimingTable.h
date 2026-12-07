@@ -22,6 +22,7 @@
   X("bilagrid_affine.bilagrid_affine_fwd",           Appearance,  Pixels) \
   X("bilagrid_affine.bilagrid_sample_bwd",           Appearance,  Pixels) \
   X("bilagrid_affine.bilagrid_sample_fwd",           Appearance,  Pixels) \
+  X("bilagrid_depth.bilagrid_depth_bwd_tile",        Geometry,    Pixels) \
   X("bilagrid_depth.bilagrid_depth_bwd_v1_depth",    Geometry,    Pixels) \
   X("bilagrid_depth.bilagrid_depth_bwd_v1_grid",     Geometry,    Pixels) \
   X("bilagrid_depth.bilagrid_depth_bwd_v2",          Geometry,    Pixels) \
@@ -30,6 +31,7 @@
   X("bilagrid_loglinear.bilagrid_loglinear_bwd_v1_rgb",  Appearance, Pixels) \
   X("bilagrid_loglinear.bilagrid_loglinear_bwd_v2",  Appearance,  Pixels) \
   X("bilagrid_loglinear.bilagrid_loglinear_fwd",     Appearance,  Pixels) \
+  X("bilagrid_normal.bilagrid_normal_bwd_tile",      Geometry,    Pixels) \
   X("bilagrid_normal.bilagrid_normal_bwd_v1_grid",   Geometry,    Pixels) \
   X("bilagrid_normal.bilagrid_normal_bwd_v1_normal", Geometry,    Pixels) \
   X("bilagrid_normal.bilagrid_normal_bwd_v2",        Geometry,    Pixels) \

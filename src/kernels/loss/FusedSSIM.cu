@@ -1202,9 +1202,12 @@ __global__ void __launch_bounds__(256) _ssim_bt_kernel(
     constexpr int NW = (S * S + kThreads - 1) / kThreads;
     __shared__ float sm[2 * L * L + 5 * L * S];
     __shared__ float smap[T * T];
+    // get_pix_mask over the L tile, one bit a pixel: it was evaluated ~10x per pixel.
+    __shared__ uint32_t keep_bits[(L * L + 31) / 32];
     const int tid = threadIdx.x;
     const int b = blockIdx.z;
     const int sx0 = blockIdx.x * T, sy0 = blockIdx.y * T;
+    auto kept = [&](int i) { return ((keep_bits[i >> 5] >> (i & 31)) & 1u) != 0u; };
     float* lm_out = map_mode != 0 ? loss_map : nullptr;
     const float grad = dL_dmap / (3.0f * B * W * H);
     float* tile = sm;                       // [L][L][2]
@@ -1216,6 +1219,15 @@ __global__ void __launch_bounds__(256) _ssim_bt_kernel(
     float* scr = adjb + 3 * S * S;          // [S][T][3]
     float val = 0.0f;
 
+    for (int i0 = 0; i0 < L * L; i0 += kThreads) {
+        const int i = i0 + tid;
+        const bool k = i < L * L &&
+            get_pix_mask(img1, img2, sat, masks, b, sy0 + i / L - 2 * HALO,
+                         sx0 + i % L - 2 * HALO, B_mask, H_mask, W_mask, H, W);
+        const uint32_t bits = __ballot_sync(0xffffffffu, k);
+        if ((tid & 31) == 0 && i < L * L) keep_bits[i >> 5] = bits;
+    }
+
     for (int ci = 0; ci < 3; ++ci) {
         float m[NW][5];   // pass 0's window sums
         float gb[NW][3];  // the blurred branch's adjoints
@@ -1224,8 +1236,7 @@ __global__ void __launch_bounds__(256) _ssim_bt_kernel(
             __syncthreads();
             for (int i = tid; i < L * L; i += kThreads) {
                 int gy = sy0 + i / L - 2 * HALO, gx = sx0 + i % L - 2 * HALO;
-                bool keep = get_pix_mask(img1, img2, sat, masks, b, gy, gx,
-                                         B_mask, H_mask, W_mask, H, W);
+                bool keep = kept(i);
                 float X = 0.0f;
                 if (keep && (unsigned)gx < (unsigned)W && (unsigned)gy < (unsigned)H)
                     X = pass == 0 ? get_pix_value(img1, b, gy, gx, ci, H, W)
@@ -1294,8 +1305,7 @@ __global__ void __launch_bounds__(256) _ssim_bt_kernel(
                 float w0 = e0 / (e0 + e1), w1 = 1.0f - w0;
                 // ln 2 off, so two equal branches score what either does.
                 float Sv = top + (__logf(e0 + e1) - 0.69314718f) / BT_TEMP;
-                bool cmask = !in || get_pix_mask(img1, img2, sat, masks, b, cy, cx,
-                                                  B_mask, H_mask, W_mask, H, W);
+                bool cmask = !in || kept(ly * L + lx + HALO);
                 if (lx >= HALO && lx < HALO + T && ly >= 2 * HALO && ly < 2 * HALO + T && in) {
                     if (lm_out) {
                         float lm = Sv;
@@ -1360,8 +1370,7 @@ __global__ void __launch_bounds__(256) _ssim_bt_kernel(
                     for (int j = 0; j < 3; ++j) a[j] += scr[((ty + HALO + d) * T + tx) * 3 + j] * w;
                 }
                 size_t pix = ((size_t)b * H + py) * W + px, o = pix * 3 + ci;
-                bool keep = get_pix_mask(img1, img2, sat, masks, b, py, px,
-                                         B_mask, H_mask, W_mask, H, W);
+                bool keep = kept((ty + 2 * HALO) * L + tx + 2 * HALO);
                 float Y = get_pix_value(img2, b, py, px, ci, H, W);
                 if (br == 0) {
                     float X = get_pix_value(img1, b, py, px, ci, H, W);

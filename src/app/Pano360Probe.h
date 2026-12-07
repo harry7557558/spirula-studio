@@ -1,10 +1,11 @@
 #pragma once
 
-// Pano360Probe -- which 360 packing a video holds, asked of the file: its
-// track sizes and GoPro tags, then, for any file that says it is a .360 by its
-// tags or its name, a few early frames of its first track read both ways --
-// firmware has changed the packing without changing the tags before.
-// docs/datasets.md "The MAX 2's two layouts".
+// Pano360Probe -- which 360 packing a video holds and which of its lenses carry
+// a picture, asked of the file: its track sizes and GoPro tags, then, for any
+// file that says it is a .360 by its tags or its name, a few early frames of its
+// first track -- some MAX 2 files repeat one lens in the other's half, with
+// nothing in the tags. docs/datasets.md "A MAX 2 that repeats one lens". A dual
+// fisheye whose file calibrates its lenses is one to stitch (builds with SfM).
 
 #include "app/Pano360.h"
 
@@ -23,8 +24,8 @@ struct Pano360Probe {
     Pano360Fit fit;
     // Tagged as a 360 packing and read as none: the tracks are left as they are.
     bool unsupported = false;
-    // No frame has told the packings apart yet, so `fit.found` is what the
-    // tags and shape say, the cube map where they fit both.
+    // No frame has said whether the second lens repeats the first yet, so
+    // `fit.found` is what the tags and shape say: both lenses.
     bool undecided = false;
     std::vector<Pano360Evidence> evidence;   // per frame looked at
 };
