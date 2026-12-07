@@ -419,7 +419,7 @@ void test_distance_thresholds() {
 
 void test_parallel_component_margins() {
     std::printf("\nParallel component margins\n");
-    constexpr int w = 1103, h = 913;
+    static constexpr int w = 1103, h = 913;
     using Rect = std::array<int, 4>;
     auto make_result = [](const std::vector<Rect>& rects) {
         sam::Mask mask = rect_mask(w, h, 0, 0, -1, -1);
