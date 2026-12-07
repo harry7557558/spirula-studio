@@ -1,6 +1,7 @@
 #include "app/TrainerCore.h"
 #include "config/TrainConfigJson.h"
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -236,6 +237,13 @@ static void sh_relative_step_options() {
     st.splat_linear = true;
     check(spirula::build_step_config(cfg, st, 0).optim.sh_relative_step,
           "sh_relative_step: reaches the optimizer with linear splat colour");
+
+    // The colour trust region: wide enough at the start for a light to
+    // travel stops, where it always ended by the last step.
+    const float tr0 = spirula::build_step_config(cfg, st, 0).optim.eps_tr;
+    const float tr1 = spirula::build_step_config(cfg, st, cfg.num_iterations).optim.eps_tr;
+    check(std::fabs(tr0 / 1e-4f - 1.0f) < 1e-3f && std::fabs(tr1 / 1e-8f - 1.0f) < 1e-3f,
+          "colour trust region runs from 1e-4 to 1e-8");
 }
 
 static void step_config_loss_map_gating() {

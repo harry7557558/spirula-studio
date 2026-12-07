@@ -66,9 +66,9 @@ struct LossConfig {
     // unpowered loss map (DensifyConfig::learned_score): the forward renders
     // that map and the loss divides by it. Needs loss_map_accum_mode Avg.
     bool  learned_score          = false;
-    // Positive: a pixel above this in every channel of BOTH the render and the
-    // reference leaves the photometric loss (value, map, gradient, SSIM), the
-    // way a masked pixel does. Negative (default) keeps every pixel.
+    // Positive: a photo channel at or above this only bounds the render from
+    // below, as does the ring beside it; SSIM drops the pixel. Negative
+    // (default) compares every pixel (docs/notes/color-transfer.md).
     float saturation_threshold   = -1.0f;
     // Divide the photometric weights (RGB / YUV supervision and SSIM) by
     // 0.5 / max(mean sRGB luma of this step's reference pixels, 1/255), so a

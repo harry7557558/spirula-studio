@@ -49,6 +49,7 @@ struct PplParams {
         v_render_normal, v_depth_normal, v_ref_normal, v_render_Ts,
         v_rgb_dist, v_depth_dist, v_normal_dist, v_median_depth,
         v_median_normal;
+    uint64_t clip_keep;
     float weights[kNW];
     int32_t B;
     uint32_t ppi;
@@ -60,7 +61,7 @@ struct PplParams {
     float saturation_threshold;
     uint32_t in_flags, out_flags, wgs_per_row;
 };
-static_assert(sizeof(PplParams) == 30 * 8 + (kNW + 15) * 4, "layout");
+static_assert(sizeof(PplParams) == 31 * 8 + (kNW + 15) * 4, "layout");
 
 // in_flags bits (mirror multi_scale_loss.slang)
 constexpr uint32_t kInCam = 1u << 0;
@@ -69,6 +70,7 @@ constexpr uint32_t kInLossMap = 1u << 15;
 constexpr uint32_t kInRenderRgbFmtShift = 16;
 constexpr uint32_t kInRefRgbFmtShift = 18;
 constexpr uint32_t kInSegIgnMask = 1u << 20;
+constexpr uint32_t kInClipKeep = 1u << 21;
 
 struct PplReduceParams {
     uint64_t raw_losses, io, out;
@@ -313,7 +315,7 @@ PplParams build_ppl_params(
     const TorchTensorView& normal_dist, const TorchTensorView& median_depth,
     const TorchTensorView& median_normal, const TorchTensorView& ref_alpha,
     bool has_mask, bool segment_and_ignore_mask, float saturation_threshold,
-    const std::array<float, kNW>& loss_weights,
+    const float* clip_keep, const std::array<float, kNW>& loss_weights,
     const TorchTensorView& camera_indices
 ) {
     PplParams p{};
@@ -341,6 +343,8 @@ PplParams build_ppl_params(
     set_in(median_normal, p.median_normal);
     if (_has(ref_alpha)) in_flags |= kInRefAlpha;
     if (segment_and_ignore_mask) in_flags |= kInSegIgnMask;
+    if (clip_keep) in_flags |= kInClipKeep;
+    p.clip_keep = vkk::or_fallback(clip_keep);
     in_flags |= (uint32_t)pixel_format(render_rgb) << kInRenderRgbFmtShift;
     in_flags |= (uint32_t)pixel_format(ref_rgb) << kInRefRgbFmtShift;
     p.ref_alpha = vkk::or_fallback(std::get<0>(ref_alpha));
@@ -379,12 +383,39 @@ void reduce_dispatch(const char* entry, long num_train_images,
 // Fused SSIM inplace (mirrors FusedSSIM.cu's memory-efficient inplace path)
 // ---------------------------------------------------------------------------
 
+// [B,H,W] Gaussian share of each SSIM window that is kept: unmasked and, with
+// `sat` positive, not clipped in the photo `img2`. Lives in SsimMaskWeight.
+static float* keep_coverage_vk(const TorchTensorView& img1, const TorchTensorView& img2,
+                               const TorchTensorView& mask, float sat) {
+    const auto& s = std::get<2>(img1);
+    const int B = (int)s[0], H = (int)s[1], W = (int)s[2];
+    float* cov = DevicePool::global().acquire_reused<float>(
+        PoolSlot::SsimMaskWeight, (size_t)B * H * W);
+    SsimCovParams cp{};
+    cp.masks = vkk::or_fallback(std::get<0>(mask));
+    cp.img1 = std::get<0>(img1);
+    cp.img2 = std::get<0>(img2);
+    cp.out = (uint64_t)cov;
+    cp.B = B; cp.H = H; cp.W = W;
+    if (_has(mask)) {
+        const auto& ms = std::get<2>(mask);
+        if (ms.size() >= 3) {
+            cp.Bm = (int32_t)ms[0]; cp.Hm = (int32_t)ms[1]; cp.Wm = (int32_t)ms[2];
+        }
+    }
+    cp.sat = sat;
+    cp.fmts = (uint32_t)pixel_format(img1) | ((uint32_t)pixel_format(img2) << 2);
+    dispatch_tiles("fused_ssim.ssim_mask_cov", W, H, B, &cp, sizeof(cp));
+    return cov;
+}
+
 void launch_fused_ssim_inplace(
     const TorchTensorView& img1, const TorchTensorView& img2,
     const TorchTensorView& mask, float dL_dmap,
     const TorchTensorView& dL_dimg1, float* ssim_buf,
     const TorchTensorView& ssim_loss_map, float ssim_loss_map_weight,
-    int ssim_loss_map_mode, float saturation_threshold, float blur_tolerance
+    int ssim_loss_map_mode, float saturation_threshold, float blur_tolerance,
+    const float* clip_keep = nullptr
 ) {
     const auto& s = std::get<2>(img1);
     int B = (int)s[0], H = (int)s[1], W = (int)s[2];
@@ -412,22 +443,14 @@ void launch_fused_ssim_inplace(
         p.flags |= kSsimHasMask;
     }
     p.sat = saturation_threshold;
-    if (_has(mask) || saturation_threshold > 0.0f) {
+    if (clip_keep && !_has(mask)) {
+        // Without an image mask the clip coverage is the whole coverage.
+        p.mask_w = (uint64_t)clip_keep;
+        p.flags |= kSsimHasCov;
+    } else if (_has(mask) || saturation_threshold > 0.0f) {
         // Coverage is what turns the dropped window sums into means over the
         // observed pixels; with nothing dropped the kernel skips the divide.
-        const size_t n = (size_t)B * H * W;
-        float* cov = DevicePool::global().acquire_reused<float>(PoolSlot::SsimMaskWeight, n);
-        SsimCovParams cp{};
-        cp.masks = p.masks;
-        cp.img1 = p.img1;
-        cp.img2 = p.img2;
-        cp.out = (uint64_t)cov;
-        cp.B = B; cp.H = H; cp.W = W;
-        cp.Bm = p.Bm; cp.Hm = p.Hm; cp.Wm = p.Wm;
-        cp.sat = saturation_threshold;
-        cp.fmts = fmts;
-        dispatch_tiles("fused_ssim.ssim_mask_cov", W, H, B, &cp, sizeof(cp));
-        p.mask_w = (uint64_t)cov;
+        p.mask_w = (uint64_t)keep_coverage_vk(img1, img2, mask, saturation_threshold);
         p.flags |= kSsimHasCov;
     }
     p.dL_dmap = dL_dmap;
@@ -487,7 +510,8 @@ float fused_ssim_inplace_vk(
     const TorchTensorView& mask, float dL_dmap,
     const TorchTensorView& dL_dimg1, bool return_ssim_val,
     const TorchTensorView& ssim_loss_map, float ssim_loss_map_weight,
-    int ssim_loss_map_mode, float saturation_threshold, float blur_tolerance
+    int ssim_loss_map_mode, float saturation_threshold, float blur_tolerance,
+    const float* clip_keep
 ) {
     float* ssim_buf = nullptr;
     if (return_ssim_val) {
@@ -498,7 +522,7 @@ float fused_ssim_inplace_vk(
     launch_fused_ssim_inplace(img1, img2, mask, dL_dmap, dL_dimg1, ssim_buf,
                               ssim_loss_map, ssim_loss_map_weight,
                               ssim_loss_map_mode, saturation_threshold,
-                              blur_tolerance);
+                              blur_tolerance, clip_keep);
     if (return_ssim_val) {
         float val;
         backend::memcpy_sync(&val, ssim_buf, sizeof(float),
@@ -513,14 +537,15 @@ float fused_ssim_inplace_async_vk(
     const TorchTensorView& mask, float dL_dmap,
     const TorchTensorView& dL_dimg1, const TorchTensorView& ssim_loss_map,
     float ssim_loss_map_weight, int ssim_loss_map_mode,
-    float saturation_threshold, float blur_tolerance, AsyncReadout<float>& readout
+    float saturation_threshold, float blur_tolerance, AsyncReadout<float>& readout,
+    const float* clip_keep
 ) {
     float* ssim_buf = DevicePool::global().acquire<float>(PoolSlot::SsimScalar, 1);
     backend::memset_async(ssim_buf, 0, sizeof(float), backend::kDefaultStream);
     launch_fused_ssim_inplace(img1, img2, mask, dL_dmap, dL_dimg1, ssim_buf,
                               ssim_loss_map, ssim_loss_map_weight,
                               ssim_loss_map_mode, saturation_threshold,
-                              blur_tolerance);
+                              blur_tolerance, clip_keep);
     const float* prev = readout.read_previous();
     float val = prev ? prev[0] : 0.0f;
     readout.issue(ssim_buf);
@@ -1184,6 +1209,13 @@ LossValues compute_multi_scale_per_pixel_losses(
             loss_map_ptr = _fptr(loss_map_scale);
         }
 
+        // The per-pixel terms' blown-highlight ring, and SSIM's coverage.
+        const float* clip_keep =
+            saturation_threshold > 0.0f && _has(ref_rgb_s[scale])
+                ? keep_coverage_vk(render_rgb_s[scale], ref_rgb_s[scale],
+                                     TorchTensorView{}, saturation_threshold)
+                : nullptr;
+
         // Forward: per-pixel raw losses (+ optional loss-map fold), then the
         // weighted reduce.
         PplParams fp = build_ppl_params(
@@ -1192,7 +1224,8 @@ LossValues compute_multi_scale_per_pixel_losses(
             depth_normal_s[scale], ref_normal_s[scale], render_Ts_s[scale],
             rgb_dist_s[scale], depth_dist_s[scale], normal_dist_s[scale],
             median_depth_s[scale], median_normal_s[scale], ref_alpha_s[scale],
-            has_mask, segment_and_ignore_mask, saturation_threshold, loss_weights_0, camera_indices);
+            has_mask, segment_and_ignore_mask, saturation_threshold, clip_keep,
+            loss_weights_0, camera_indices);
         if (_per_pixel_write && loss_map_ptr) {
             fp.loss_map = (uint64_t)loss_map_ptr;
             fp.in_flags |= kInLossMap;
@@ -1266,7 +1299,7 @@ LossValues compute_multi_scale_per_pixel_losses(
                 depth_dist_s[scale], normal_dist_s[scale],
                 median_depth_s[scale], median_normal_s[scale],
                 ref_alpha_s[scale], has_mask, segment_and_ignore_mask, saturation_threshold,
-                loss_weights_0, camera_indices);
+                clip_keep, loss_weights_0, camera_indices);
             bp.losses = (uint64_t)v_raw_losses;
             uint32_t out_flags = 0;
             const TorchTensorView* gs[13] = {
@@ -1297,14 +1330,15 @@ LossValues compute_multi_scale_per_pixel_losses(
             ssim_val = fused_ssim_inplace_async_vk(
                 render_rgb_s[scale], ref_rgb_s[scale], ref_alpha_s[scale],
                 -w_ssim, scale_grads.v_render_rgb, loss_map_scale, _map_w,
-                _ssim_mode, saturation_threshold, ssim_blur, ssim_readout);
+                _ssim_mode, saturation_threshold, ssim_blur, ssim_readout,
+                clip_keep);
         } else if (_ssim || _ssim_mode != (int)SsimLossMapMode::SsimNone) {
             fused_ssim_inplace_vk(
                 render_rgb_s[scale], ref_rgb_s[scale], ref_alpha_s[scale],
                 _ssim ? -w_ssim : 0.0f,
                 _ssim ? scale_grads.v_render_rgb : TorchTensorView{},
                 /*return_ssim_val=*/false, loss_map_scale, _map_w, _ssim_mode,
-                saturation_threshold, ssim_blur);
+                saturation_threshold, ssim_blur, clip_keep);
         }
         TorchTensorView scielab_map = _scielab_map ? loss_map_scale : TorchTensorView{};
         if (_scielab && scale == 0) {

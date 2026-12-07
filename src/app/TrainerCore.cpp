@@ -788,7 +788,9 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     cfg.optim.color_is_linear = st.splat_linear;
     cfg.optim.use_color_trust_region = st.splat_linear;
     cfg.optim.sh_relative_step = st.splat_linear && c.sh_relative_step;
-    cfg.optim.eps_tr = 1e-6f * std::pow(0.01f, (float)step / std::max(max_steps_lr, 1));
+    // Wide while colours still have stops to travel (a light seeded at white),
+    // down to 1e-8 by the end (docs/notes/color-transfer.md).
+    cfg.optim.eps_tr = 1e-4f * std::pow(1e-4f, (float)step / std::max(max_steps_lr, 1));
 
     // ---- densify -------------------------------------------------------
     cfg.densify.refine_start_iter             = c.refine_start_iter;
@@ -1585,12 +1587,12 @@ static void check_cuda_runtime() {
 }
 #endif  // SS_BACKEND_VULKAN
 
-// PPISP exposure seeds: 0.5 x EXIF EV (a bracketed +1 EV measures x2^0.49 in
-// the sRGB render) per POST-split slot, centred per group: all-factor images
-// together, the rest by folder and factor set (docs/datasets.md).
+// PPISP exposure seeds: `ev_scale` x EXIF EV per POST-split slot, centred per
+// group (docs/datasets.md). The scale is 1 for a gain on linear light, 0.5 on
+// the sRGB render, where a bracketed +1 EV measures x2^0.49.
 static std::vector<float> exif_exposure_evs(const ParsedDataset& ds,
                                             const PostSplitCameras& post,
-                                            bool arithmetic_mean,
+                                            bool arithmetic_mean, float ev_scale,
                                             int& n_found, int& n_groups) {
     const int64_t n = ds.num_cameras;
     constexpr unsigned kAll = sfm::kExifTime | sfm::kExifAperture | sfm::kExifIso;
@@ -1602,7 +1604,7 @@ static std::vector<float> exif_exposure_evs(const ParsedDataset& ds,
         const unsigned parts = sfm::exifExposureParts(e);
         double v;
         if (!sfm::exifExposureEv(e, v)) continue;
-        gain[i] = 0.5 * v;
+        gain[i] = ev_scale * v;
         const std::string dir =
             parts == kAll ? std::string()
                           : fs::path(ds.image_filenames[i]).parent_path().string();
@@ -1971,8 +1973,11 @@ void TrainerSession::setup_engine_steps() {
         std::vector<float> exif_ev;
         if (cfg.ppisp_exposure_from_exif) {
             int n_exif = 0, n_groups = 0;
+            const bool linear_gain =
+                cfg.apply_ppisp_before_color_space && color.splat_linear;
             exif_ev = exif_exposure_evs(ds, post,
                                         cfg.ppisp_exposure_arithmetic_mean,
+                                        linear_gain ? 1.0f : 0.5f,
                                         n_exif, n_groups);
             if (n_exif > 0)
                 log(lfmt(lmsg::ppisp_exif_exposure,

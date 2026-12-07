@@ -64,9 +64,12 @@ at 5.
 
 - **DC** is stepped on `x = splat_dc_encode(dc)`, a log of the colour, so a
   step is a relative change. A rail of `kSh0 * sqrt(2 * eps_tr / opacity)` in
-  `x` bounds it, and `eps_tr` falls 100x over the run. At the default rate the
-  rail starts about 10x under `--features-dc-lr` and ends 100x under it, so
-  the rail sets the DC's pace more than the rate does.
+  `x` bounds it, and `eps_tr` falls from 1e-4 to 1e-8 over the run. At the
+  default rate the rail starts just under `--features-dc-lr` and ends 100x
+  under it, so it is the rail that sets the DC's pace late in a run. It used
+  to start 10x lower: an opaque splat's colour could then move 3.4 stops in a
+  whole run, less than a light seeded at white has to
+  ([below](#blown-highlights)).
 - **SH** is stepped in that encoded space too, linearized about the splat's
   DC colour and paced against the DC: `--sh-relative-step`, on by default.
 
@@ -122,7 +125,9 @@ positions. One run each unless marked; the ACES capture's 15 views move
 
 The walks are level within that noise, and the densely covered scenes give up
 0.1 to 0.4 dB of view-dependent detail, which is what `--sh-relative-step 0`
-buys back for a capture that orbits its subject. Off the street walk's path,
+buys back for a capture that orbits its subject. (These predate the wider DC
+rail [below](#blown-highlights), which returns most of it with the option
+on: room 32.40, garden 28.35, bonsai 33.04, kitchen 32.16.) Off the street walk's path,
 the stray chroma in raised views (band-passed, blotches a few percent of the
 frame wide) falls from 2.8 to 2.1, where the `3dgs` preset has 2.15.
 
@@ -196,6 +201,123 @@ it is below white the splat still gets pushed down.
 `filmic` reaches 1.0 only at infinity, so its inverse is capped at
 `kTransferWhite` (11.2, borrowed from Hable) rather than diverging. That is
 the only place the curves are not exact inverses of each other.
+
+## Blown highlights
+
+A photo records a light up to its ceiling and no further, and the pixels
+around a blown one carry that light's spill (flare, bloom, the demosaic, a
+JPEG's chroma blur) in an amount the photo cannot bound. A capture whose
+exposure varies, bracketed or not, shows the same light blown in most frames
+and whole in a few, so what the loss makes of the blown frames decides how
+bright the light comes out. `--loss-saturation-threshold` (0.98 in the `hdr`
+preset, off elsewhere) states what those pixels measure:
+
+- **A photo channel at or above the threshold bounds the render from below
+  only.** The per-pixel terms compare the photo with the render clipped to it
+  in that channel (`censor_clipped`, `shaders/per_pixel_losses.slang`). The
+  pixel's other channels are still measurements.
+- **Around it the pull from above fades to 5%.** The measure is the share of
+  the 11x11 SSIM window that is blown photo, a map the SSIM pass builds for
+  itself anyway: full pull under 0.002, 5% from 0.02 on, which is about three
+  pixels beside a blown region and two beside a single blown pixel. The pull
+  from below is untouched.
+- **SSIM, S-CIELAB and FLIP** drop a pixel whose photo is blown in any
+  channel, as they drop a masked one, and leave the ring alone: the structure
+  beside a blown area (a branch against the sky) is still theirs to hold.
+
+A pixel used to leave the loss only when render and photo were both over the
+threshold in all three channels. Measured on three five-bracket captures:
+
+- Typically 20% to 50% of the pixels inside blown regions have a channel
+  under 0.8 (a sodium lamp's blue, a tinted sky), so they stayed in, and
+  their blown channels were held at exactly white in every bright frame.
+- 50% to 85% of the three pixels beside a blown region are over 0.8 and
+  unblown. A light many times over white has to spill onto them, a splat
+  being no sharper than a pixel, and a bright frame's display values move
+  with radiance several times faster than a dark frame's. The bright frames'
+  rings pulled lights down harder than the dark frames pulled them up, and
+  lights settled near the middle exposure's white.
+
+Once the loss lets a light rise it has stops to travel, which is why the DC
+rail [above](#linear-storage-and-the-optimizer) starts 10x wider than it
+did.
+
+How bright lights come out, `hdr` preset, 30k steps, measured 2026-12-07:
+the model's radiance over the radiance the photos imply (a response curve
+fitted to the brackets, EXIF exposure, one gain fitted on mid-tones), at
+training poses of the two darkest brackets. "Lights" is the flux over the
+bright regions of the photo; the last two columns are pixels by how far over
+the middle bracket's white the photo puts them. Before / after:
+
+| capture | lights, darkest bracket | lights, next bracket | 1x to 2x white | 2x to 4x white |
+|---|---|---|---|---|
+| night street walk, 5 brackets | 0.36 / 0.63 | 0.56 / 0.89 | 0.34 / 0.60 | 0.22 / 0.51 |
+| night alley walk, 5 brackets | 0.18 / 0.42 | 0.53 / 1.30 | 0.27 / 0.92 | 0.07 / 0.16 |
+| daytime square walk, 5 brackets | 0.22 / 0.32 | 0.38 / 0.50 | 0.38 / 0.55 | 0.22 / 0.35 |
+
+A light still comes out short of the photos where only the darkest frames
+hold it, and one blown in every frame is only known to be at least the
+darkest frame's ceiling: nothing in the capture says more.
+
+Brackets are not what it takes, a varying exposure is. The street walk with
+one photo per position, its exposure drawn from the middle three brackets
+(138 photos, 1.5 stops either way), scored against the darkest bracket it
+never trained on: lights at 0.41 / 0.62 and 0.68 / 0.90 for the two darkest
+brackets. At a single exposure (the middle bracket alone) every frame blows
+the lights, and they stay about where they were, 0.39 / 0.46; held-out views
+at that exposure score the same, 25.07 / 25.01 dB.
+
+The threshold is in display code values. A capture whose white sits lower
+(legal-range video, a file pulled down in a raw developer) needs it set
+there, and an input that already holds values over white (a merged EXR)
+should turn it off with `--loss-saturation-threshold -1`: its bright pixels
+are measurements, not ceilings.
+
+What did not move the lights, each measured on the street walk with the
+loss as it was: the wider rail alone; exposure as a gain on linear light
+(`--apply-ppisp-before-color-space`, whose EXIF seeds were half what a
+linear gain needs and are now full), free or frozen at EXIF; no bilateral
+grid. Linear exposure also trails the display-space gain once the loss is
+fixed (0.44 against 0.59 of the lights' flux), presumably because a phone's
+tone curve is not the sRGB one and the display-space gain with the grid
+absorbs the difference.
+
+Held-out views are scored at the model's own exposure after a colour fit
+(`alcc_`), and the render is clipped to [0, 1] before the fit. A held-out
+photo three stops under shows lights that the clipped render has lost, so
+that score falls as the lights become right. Scored instead with one gain
+per photo and the clip after it (a plain pinhole render, so the levels are
+low; the comparison is what counts), the darkest brackets gain on every
+capture and the brightest give a little back to the ring. Held-out PSNR and
+LPIPS-A, before / after, as the trainer scores them and with one gain per
+photo:
+
+| capture, bracket | alcc_psnr | LPIPS-A | psnr, one gain | LPIPS-A, one gain |
+|---|---|---|---|---|
+| street, darkest | 30.00 / 28.36 | 0.299 / 0.313 | 24.79 / 24.85 | 0.459 / 0.447 |
+| street, middle | 24.66 / 24.40 | 0.387 / 0.389 | 18.66 / 18.46 | 0.467 / 0.462 |
+| street, brightest | 21.28 / 21.17 | 0.349 / 0.351 | 15.20 / 15.21 | 0.408 / 0.409 |
+| alley, darkest | 44.33 / 43.43 | 0.045 / 0.044 | 34.93 / 35.75 | 0.167 / 0.144 |
+| alley, middle | 30.13 / 30.61 | 0.224 / 0.220 | 23.63 / 23.76 | 0.320 / 0.305 |
+| alley, brightest | 22.91 / 22.40 | 0.318 / 0.327 | 14.80 / 14.79 | 0.427 / 0.430 |
+| daytime square, darkest | 21.57 / 20.79 | 0.396 / 0.418 | 18.21 / 18.65 | 0.436 / 0.413 |
+| daytime square, middle | 19.03 / 18.21 | 0.398 / 0.418 | 15.28 / 15.65 | 0.390 / 0.381 |
+| daytime square, brightest | 17.96 / 17.52 | 0.419 / 0.429 | 14.56 / 14.41 | 0.399 / 0.409 |
+
+Over all held-out views the trainer's `alcc_psnr` and LPIPS-A go from
+25.17 / 0.357 to 24.56 / 0.364 on the street walk, 32.55 / 0.186 to
+32.20 / 0.186 on the alley and 19.36 / 0.403 to 18.66 / 0.420 on the square.
+Captures with little blown do not lose, and the wider rail helps the densely
+covered ones:
+
+| capture | alcc_psnr before / after | LPIPS-A before / after |
+|---|---|---|
+| interior walk | 24.06 / 24.04 | 0.296 / 0.293 |
+| 16-bit ACES2065-1 interior (4 and 2 runs) | 24.68 / 24.85 | 0.250 / 0.232 |
+| room | 32.28 / 32.40 | 0.144 / 0.143 |
+| garden | 28.18 / 28.35 | 0.120 / 0.119 |
+| bonsai | 32.78 / 33.04 | 0.118 / 0.117 |
+| kitchen | 32.17 / 32.16 | 0.089 / 0.090 |
 
 ## What else the pair decides
 
