@@ -50,6 +50,10 @@ int main() {
     expect(name(cfg, "<dataset>_<nope>"), "city__nope_", "unknown token: brackets made safe");
     expect(name(cfg, "<dataset>_<resume>_x"), "city_x", "empty value drops a separator");
     expect(name(cfg, "<resume>"), "city_20260101-120000", "all empty falls back");
+    expect(name(cfg, "run_<apply-loss-for-mask>"), "run", "unset setting is empty, as set");
+    TrainConfig masked = cfg;
+    masked.apply_loss_for_mask = true;
+    expect(name(masked, "run_<apply-loss-for-mask>"), "run_true", "a setting as set");
     expect(name(cfg, "<dataset>_<seed>", "my:cloud"), "city_my_cloud", "unsafe characters");
 
     TrainConfig custom = cfg;

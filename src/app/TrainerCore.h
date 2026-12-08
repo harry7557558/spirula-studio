@@ -254,6 +254,7 @@ public:
     std::string roi_mask_cache;
 
     // Filled by load_dataset().
+    TrainConfig cfg_as_set;   // cfg before load_dataset() resolves it; names the run
     ParsedDataset ds;
     PostSplitCameras post;
     bool has_mask = false;

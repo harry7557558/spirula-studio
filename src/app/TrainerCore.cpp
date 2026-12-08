@@ -1385,6 +1385,7 @@ void TrainerSession::seed_at_random() {
 }
 
 void TrainerSession::load_dataset() {
+    cfg_as_set = cfg;
     // Written back into cfg, so config.json names the cloud this run used.
     if (cfg.seed_pointcloud.empty() && cfg.resume.empty() && cfg.random_init != "always" &&
         (cfg.init_ply.empty() || cfg.init_ply_add_points)) {
@@ -1718,9 +1719,11 @@ void TrainerSession::setup_engine_steps() {
         std::time_t t = std::time(nullptr);
         char stamp[32];
         std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", std::localtime(&t));
+        // Settings as set, so the name is the GUI's preview; <seed> is what was used.
         const bool dense = spirula::dense::is_dense_seed(cfg.data, cfg.seed_pointcloud);
         out_dir = fs::path(cfg.output_dir_prefix) /
-                  spirula::expand_run_name(cfg, {stamp, spirula::run_seed_label(cfg, dense, random_seeded)});
+                  spirula::expand_run_name(cfg_as_set,
+                      {stamp, spirula::run_seed_label(cfg, dense, random_seeded)});
     }
     fs::create_directories(out_dir);
     if (write_config_json) {
