@@ -217,6 +217,7 @@ inline __device__ bool footprint_load_ellipse(
 // footprint_rays_coverage of the pixel box [lo, hi], once the slab has had its
 // say on it. quad: its rays from tile_quad_rays_kernel; an undistorted pinhole
 // (planar) takes the rays of its corners instead, which bound it exactly.
+template <bool panorama>
 inline __device__ int footprint_box(
     const FootprintSplat& s, const FootprintDevice& fp, const float* quad, float2 lo, float2 hi
 ) {
@@ -235,17 +236,21 @@ inline __device__ int footprint_box(
     } else {
         for (int k = 0; k < 4; k++) q[k] = ((const float3*)quad)[k];
     }
+    if constexpr (panorama)
+        return SlangProjectionUtils::footprint_panorama_rays_coverage(
+            s.mean, s.M, s.opacity, fp.surfel, s.o, q[0], q[1], q[2], q[3]);
     return SlangProjectionUtils::footprint_rays_coverage(
         s.mean, s.M, s.opacity, fp.surfel, s.o, q[0], q[1], q[2], q[3]);
 }
 
+template <bool panorama>
 inline __device__ int footprint_tile(
     const FootprintSplat& s, const FootprintDevice& fp, const float* tile_quads,
     uint32_t tile_width, const BinTile& bt, int x, int y
 ) {
     const float2 lo = {(float)x * bt.x, (float)y * bt.y};
-    return footprint_box(s, fp, tile_quads + 12 * ((int64_t)y * tile_width + x), lo,
-                         {lo.x + bt.x, lo.y + bt.y});
+    return footprint_box<panorama>(
+        s, fp, tile_quads + 12 * ((int64_t)y * tile_width + x), lo, {lo.x + bt.x, lo.y + bt.y});
 }
 
 // Whether the counting pass records the hit tiles of this range as a bit mask
@@ -262,23 +267,27 @@ inline __device__ bool footprint_masked(uint2 tile_min, uint2 tile_max) {
         for (int bx = (int)(tile_min).x & ~(kIsectBlock - 1); bx < (int)(tile_max).x; \
              bx += kIsectBlock)
 
-// How the footprint meets the part of block (bx, by) inside the range. single:
-// its box lies in one tile, which it then covers as far as binning goes. A block
-// of four tiles or fewer goes straight to its tiles.
+// Classify the block on the splat's full row span so bands agree with the
+// whole-image count. Single-tile splats are covered. Other ranges of up to
+// four tiles are tested tile by tile.
+template <bool panorama>
 inline __device__ int footprint_block(
     const FootprintSplat& s, const FootprintDevice& fp, const float* block_quads,
-    uint32_t tile_width, const BinTile& bt, uint2 tile_min, uint2 tile_max, bool single,
-    int bx, int by, int4& box
+    uint32_t tile_width, const BinTile& bt, uint2 tile_min, uint2 tile_max, uint2 full_rows,
+    bool single, int bx, int by, int4& box
 ) {
-    box = {max(bx, (int)tile_min.x), max(by, (int)tile_min.y),
-           min(bx + kIsectBlock, (int)tile_max.x), min(by + kIsectBlock, (int)tile_max.y)};
+    const int4 whole = {max(bx, (int)tile_min.x), max(by, (int)full_rows.x),
+                        min(bx + kIsectBlock, (int)tile_max.x),
+                        min(by + kIsectBlock, (int)full_rows.y)};
+    box = {whole.x, max(whole.y, (int)tile_min.y), whole.z, min(whole.w, (int)tile_max.y)};
     if (single) return 2;
-    if ((box.z - box.x) * (box.w - box.y) <= 4) return 1;
+    if ((whole.z - whole.x) * (whole.w - whole.y) <= 4) return 1;
     const int block_width = ((int)tile_width + kIsectBlock - 1) / kIsectBlock;
-    return footprint_box(
+    return footprint_box<panorama>(
         s, fp,
         block_quads + 12 * ((int64_t)(by / kIsectBlock) * block_width + bx / kIsectBlock),
-        {(float)box.x * bt.x, (float)box.y * bt.y}, {(float)box.z * bt.x, (float)box.w * bt.y});
+        {(float)whole.x * bt.x, (float)whole.y * bt.y},
+        {(float)whole.z * bt.x, (float)whole.w * bt.y});
 }
 
 // World-space rays bounding every tile, then every block of kIsectBlock tiles a
@@ -330,7 +339,7 @@ struct WidenToI64 {
 
 // Four blocks an SM: at the 127 registers nvcc picks, the exact count took 5.5
 // ms on a 10M-splat fisheye view against 4.2 here (6.6 at six blocks, spilling).
-template<bool is_counting_pass, bool is_ellipse>
+template<bool is_counting_pass, bool is_ellipse, bool panorama = false>
 __global__ void __launch_bounds__(256, 4) intersect_tile_kernel(
     const uint32_t I,  // or 1 in packed mode
     const uint32_t N,  // or nnz in packed mode
@@ -416,11 +425,11 @@ __global__ void __launch_bounds__(256, 4) intersect_tile_kernel(
     tile_min.y = (uint32_t)min(max(0, (int)floorf((ymin + 0.5f) * bt.inv_y)), (int)tile_height);
     tile_max.x = (uint32_t)min(max(0, (int)ceilf((xmax + 0.5f) * bt.inv_x)), (int)tile_width);
     tile_max.y = (uint32_t)min(max(0, (int)ceilf((ymax + 0.5f) * bt.inv_y)), (int)tile_height);
-    // The sweep direction is chosen on the whole box and the rows cut to the
-    // band after, so a banded splat keeps the tiles the whole image gives it.
+    // Choose the sweep direction and save the full block row span before clipping.
     const bool by_rows =
         (tile_max.y-tile_min.y)*bt.ix <= (tile_max.x-tile_min.x)*bt.iy;
     const bool single = tile_max.x - tile_min.x == 1 && tile_max.y - tile_min.y == 1;
+    const uint2 full_rows = {tile_min.y, tile_max.y};
     {
         const int image_row = (int)iid_c * (int)tile_height;
         const int y0 = clamp(band_row0 - image_row, (int)tile_min.y, (int)tile_max.y);
@@ -450,13 +459,15 @@ __global__ void __launch_bounds__(256, 4) intersect_tile_kernel(
             int n = 0;
             SS_FOOTPRINT_BLOCKS(tile_min, tile_max) {
                 int4 box;
-                const int cover = footprint_block(fs, fp, block_quads, tile_width, bt, tile_min,
-                                                  tile_max, single, bx, by, box);
+                const int cover = footprint_block<panorama>(
+                    fs, fp, block_quads, tile_width, bt, tile_min, tile_max, full_rows, single,
+                    bx, by, box);
                 if (cover == 0) continue;
                 for (int y = box.y; y < box.w; ++y)
                     for (int x = box.x; x < box.z; ++x) {
                         if (live && !live[(int64_t)y * tile_width + x]) continue;
-                        if (cover != 2 && footprint_tile(fs, fp, tile_quads, tile_width, bt, x, y) == 0)
+                        if (cover != 2 && footprint_tile<panorama>(
+                                fs, fp, tile_quads, tile_width, bt, x, y) == 0)
                             continue;
                         ++n;
                         if (masked)
@@ -562,13 +573,15 @@ __global__ void __launch_bounds__(256, 4) intersect_tile_kernel(
         const float* block_quads = fp.block_quads + 12 * iid * (int64_t)(block_width * block_height);
         SS_FOOTPRINT_BLOCKS(tile_min, tile_max) {
             int4 box;
-            const int cover = footprint_block(fs, fp, block_quads, tile_width, bt, tile_min,
-                                              tile_max, single, bx, by, box);
+            const int cover = footprint_block<panorama>(
+                fs, fp, block_quads, tile_width, bt, tile_min, tile_max, full_rows, single,
+                bx, by, box);
             if (cover == 0) continue;
             for (int y = box.y; y < box.w; ++y) {
                 for (int x = box.x; x < box.z && cur_idx < max_idx; ++x) {
                     if (live && !live[(int64_t)y * tile_width + x]) continue;
-                    if (cover != 2 && footprint_tile(fs, fp, tile_quads, tile_width, bt, x, y) == 0)
+                    if (cover != 2 && footprint_tile<panorama>(
+                            fs, fp, tile_quads, tile_width, bt, x, y) == 0)
                         continue;
                     int64_t tile_id = iid * tile_width * tile_height + int64_t(y) * tile_width + int64_t(x);
                     isect_ids[cur_idx] = ((tile_id - key_tile_base) << 32) | (int64_t)depth_u32;
@@ -841,6 +854,8 @@ std::tuple<
     intersect_check_image_size(image_width, image_height);
 
     const bool exact = footprint.means != nullptr;
+    const CameraModelType camera_model = exact ? cmt(footprint.camera_model) : CameraModelType::PINHOLE;
+    const bool panorama = camera_model == CameraModelType::EQUIRECTANGULAR;
     if (exact && ellipse.data == nullptr)
         throw std::runtime_error("tile intersect: exact footprints read the opacity from the screen rows");
     FootprintDevice fp;
@@ -853,7 +868,7 @@ std::tuple<
         fp.viewmats = footprint.viewmats;
         fp.intrins = (const float4*)std::get<0>(intrins);
         fp.surfel = footprint.surfel;
-        fp.planar = footprint_planar(cmt(footprint.camera_model), cdt(footprint.distortion));
+        fp.planar = footprint_planar(camera_model, cdt(footprint.distortion));
     }
     // Ray quads of the tile grid as it stands, then of its blocks. A planar view
     // needs none: its footprints are ellipses, or tested on rays it derives.
@@ -868,7 +883,7 @@ std::tuple<
         #define _QUADS(D) tile_quad_rays_kernel<CameraDistortionType::D> \
             <<<_LAUNCH_ARGS_1D(n_tile + n_block, 256)>>>( \
                 I, footprint.viewmats, (const float4*)std::get<0>(intrins), dist_buf, \
-                (int)cmt(footprint.camera_model), tile_width, tile_height, bt, \
+                (int)camera_model, tile_width, tile_height, bt, \
                 (float)image_width, (float)image_height, (float3*)tile_quads.data_ptr())
         if (cd == CameraDistortionType::None) _QUADS(None);
         else if (cd == CameraDistortionType::OpenCV) _QUADS(OpenCV);
@@ -896,6 +911,8 @@ std::tuple<
         if (exact) tile_masks.resize(PoolSlot::IsectCumTiles, total_count);
         (by_ellipse ?
             intersect_tile_kernel<true, true> :
+         panorama ?
+            intersect_tile_kernel<true, false, true> :
             intersect_tile_kernel<true, false>
         )<<<_LAUNCH_ARGS_1D(I*N, 256)>>>(
             packed ? 1 : I, N,
@@ -1031,6 +1048,8 @@ std::tuple<
 
         (by_ellipse ?
             intersect_tile_kernel<false, true> :
+         panorama ?
+            intersect_tile_kernel<false, false, true> :
             intersect_tile_kernel<false, false>
         )<<<_LAUNCH_ARGS_1D(I*N, 256)>>>(
             packed ? 1 : I, N,
