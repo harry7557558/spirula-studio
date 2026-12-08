@@ -2105,17 +2105,19 @@ std::future<void> TrainerSession::write_checkpoint(int step, bool full, bool per
         std::snprintf(suffix, sizeof suffix, "_step-%09d", step);
         basename += suffix;
     }
-    const std::string camera_hash = roi_cameras ? save_region_cameras(out_dir.string(), *roi_cameras) : "";
+    const CheckpointExport files{
+        cfg.background_export_height, basename, cfg.export_y_up, cfg.background_export_y_up,
+        roi_cameras ? save_region_cameras(out_dir.string(), *roi_cameras) : ""};
     const std::string root = out_dir.string();
     if (periodic) {
         const auto vram = _forecast.vram(false);
         auto save = engine_try_save_checkpoint_async(engine_mutex, vram.peak_mean,
-            root, full, step, cfg.background_export_height, basename, cfg.export_y_up, camera_hash);
+                                                     root, full, step, files);
         _perf.checkpoint(step, save.pending.valid(), save.reason);
         if (save.pending.valid()) return std::move(save.pending);
     }
     std::lock_guard<std::mutex> lk(engine_mutex);
-    engine_save_checkpoint(root, full, step, cfg.background_export_height, basename, cfg.export_y_up, camera_hash);
+    engine_save_checkpoint(root, full, step, files);
     return {};
 }
 

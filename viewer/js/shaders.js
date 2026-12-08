@@ -786,7 +786,7 @@ void main() {
 
 // ---------------------------------------------------------------------------
 // BACKGROUND SPHERE. Equirectangular: longitude across with +Z at the centre
-// and +X a quarter turn right, +Y at the top (as background.webp); cube faces
+// and +X a quarter turn right, +Y at the top (the sphere frame); cube faces
 // as GL samples them, so a face texel (u, v) in [-1,1] looks along faceDir.
 // ---------------------------------------------------------------------------
 const SPHERE_GLSL = /* glsl */`

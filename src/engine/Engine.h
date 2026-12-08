@@ -838,18 +838,19 @@ std::string engine_vram_report();
 // SS_PROFILE is set.
 void engine_profile_capture_vram();
 
-// Writes basename.ply/.tar and, for SH backgrounds, background.webp.
-// An empty basename selects the legacy splat.ply/state.tar names.
+// How a save names and orients its files.
+struct CheckpointExport {
+    int background_height = 512;   // pixels; background.webp is twice as wide
+    std::string basename;          // empty: the legacy splat.ply/state.tar names
+    bool y_up = false;             // PLY in SuperSplat's Y-up convention
+    bool background_y_up = false;  // background.webp upright as SuperSplat shows the Y-up PLY
+    std::string region_camera_hash;
+};
+
+// Writes basename.ply/.tar and, for skybox backgrounds, background.webp.
 // full_dump includes optimizer state for resume; otherwise saves appearance only.
-void engine_save_checkpoint(
-    std::string output_dir,
-    bool full_dump,
-    int step,
-    int background_export_height = 512,
-    std::string basename = "",
-    bool y_up = false,
-    std::string region_camera_hash = ""
-);
+void engine_save_checkpoint(std::string output_dir, bool full_dump, int step,
+                            const CheckpointExport& files = {});
 
 struct CheckpointSubmission {
     std::future<void> pending;
@@ -859,9 +860,7 @@ struct CheckpointSubmission {
 // Captures under engine_mutex. An invalid future means the caller must save synchronously.
 CheckpointSubmission engine_try_save_checkpoint_async(
     std::mutex& engine_mutex, double projected_device_peak,
-    const std::string& output_dir, bool full_dump, int step,
-    int background_export_height, const std::string& basename,
-    bool y_up, const std::string& region_camera_hash);
+    const std::string& output_dir, bool full_dump, int step, const CheckpointExport& files);
 
 // Requires seeded world buffers and initialized appearance channels; returns the saved step.
 int engine_load_checkpoint(std::string input_dir, bool restore_projective_depth = true);

@@ -236,9 +236,12 @@ also deep-link a hosted model: `index.html?model=<url>` (external
 A `background.webp` beside the model (the sky Spirula trained with it) is
 loaded as the background sphere, from a `?model=` URL's folder or from a
 dropped folder or file set. `&background=<url>` names an equirectangular
-image instead; `&bgframe=upright|model` overrides its orientation, which is
-the model's axes for `background.webp` and upright, +X at the centre, for
-anything else. The Show Image switch flips between the image and
+image instead; `&bgframe=upright|model|supersplat` overrides its orientation.
+By default a WebP carrying Spirula's `SPRL` sky tag is upright as SuperSplat
+shows the Y-up PLY (`supersplat`), an untagged `background.webp` is in the
+model's training axes (`model`), and anything else is upright with +X at the
+centre. The two Spirula frames follow a Y-up PLY's turned axes, so the sky
+lines up with either export. The Show Image switch flips between the image and
 the background colour without unloading either; loading an image turns it
 on, picking a colour turns it off.
 

@@ -110,6 +110,9 @@ static void background_export_height() {
     for (const auto& [key, value] : train_config_json_pairs(cfg))
         if (std::string(key) == "background_export_height") saved = value == "768";
     check(saved, "background export height is serialized");
+    check(cfg.background_export_y_up, "background exports Y-up by default");
+    train_config_from_json(json_parse(R"({"background_export_y_up": false})"), cfg);
+    check(!cfg.background_export_y_up, "training-axes background loads from saved config");
     for (int height : {1, 512, 768, 8192}) {
         cfg.background_export_height = height;
         check(spirula::train_config_error(cfg).empty(), "valid background export height accepted");

@@ -103,7 +103,7 @@ export class Renderer {
     this.emptyVao = gl.createVertexArray();
     this.hdr = null; this.hdrTex = null; this.hdrW = 0; this.hdrH = 0;
     this.model = null;   // { type, ... }
-    this.sphere = null;  // { tex: cube texture, size, frame: 'model'|'upright' }
+    this.sphere = null;  // { tex: cube texture, size, frame: 'model'|'supersplat'|'upright' }
     this.sphereShown = true;  // false: the fill colour, the sphere kept
   }
 
@@ -281,7 +281,7 @@ export class Renderer {
 
     this.model = {
       type:'splat', count:N, shDegree:data.shDegree, shRest:data.shRest,
-      sbLobes:data.sbLobes|0,
+      sbLobes:data.sbLobes|0, yUp:!!data.yUp,
       posT, rotT, scaleT, colT, shT, shChunkLayers, lay, shLay,
       sbT, sbChunkLayers, sbLay, indexBuf, vao,
     };
@@ -480,12 +480,16 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
   }
 
-  // World (z up) -> sphere frame. 'model': the model's own axes, as Spirula
-  // writes background.webp. 'upright': z up, +X at the image centre, as the
-  // desktop renderer places a panorama.
+  // World (z up) -> sphere frame. 'model': training axes (untagged background.webp);
+  // 'supersplat': upright as SuperSplat shows the Y-up PLY. Both follow a Y-up PLY's
+  // turned axes. 'upright': z up, +X at the image centre, as the desktop renderer places one.
   _sphereFrame(U) {
-    if (this.sphere.frame === 'model') return mat3.transpose(U);
-    return [0,0,1, -1,0,0, 0,1,0];
+    const frame = this.sphere.frame;
+    if (frame === 'upright') return [0,0,1, -1,0,0, 0,1,0];
+    let toSky = mat3.transpose(U);
+    if (this.model?.type === 'splat' && this.model.yUp) toSky = mat3.mul([-1,0,0, 0,0,-1, 0,-1,0], toSky);
+    if (frame === 'supersplat') toSky = mat3.mul([-1,0,0, 0,0,-1, 0,1,0], toSky);
+    return toSky;
   }
 
   // An equirectangular ImageBitmap (or canvas) becomes the background sphere.

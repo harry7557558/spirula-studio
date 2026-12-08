@@ -93,7 +93,7 @@ async function boot() {
   const bgFrame = params.get('bgframe');
   try {
     if (bgUrl) await fetchBackground(bgUrl, bgFrame, 'user', false);
-    else if (url && model) await fetchBackground(url.slice(0, url.lastIndexOf('/') + 1) + MODEL_SKY, 'model', 'model', true);
+    else if (url && model) await fetchBackground(url.slice(0, url.lastIndexOf('/') + 1) + MODEL_SKY, null, 'model', true);
   } catch (e) { showToast('Background image: ' + e.message); }
 }
 
@@ -452,7 +452,7 @@ async function modelBackground(entries) {
   const dir = m ? m.path.slice(0, m.path.lastIndexOf('/') + 1).toLowerCase() : '';
   const sky = entries.find(e => e.path.toLowerCase() === dir + MODEL_SKY);
   try {
-    if (sky) await setBackgroundFile(await sky.getFile(), 'model', 'model');
+    if (sky) await setBackgroundFile(await sky.getFile(), null, 'model');
     else if (sphereSource === 'model') clearBackground();
   } catch (e) { showToast('Background image: ' + e.message); }
 }
@@ -1011,17 +1011,36 @@ function pinchState(pointers) {
 }
 
 const MODEL_SKY = 'background.webp';
+const SKY_FRAMES = ['model', 'supersplat', 'upright'];
 let sphereSource = null;   // 'user' | 'model' | null
 
-// Spirula's own sky is in the model's axes; any other panorama is upright.
-function sphereFrame(name, frame) {
-  if (frame === 'model' || frame === 'upright') return frame;
-  return name.toLowerCase() === MODEL_SKY ? 'model' : 'upright';
+// The payload of a WebP's 'SPRL' chunk (checkpoint/BackgroundExport.h), or ''.
+async function webpSkyTag(file) {
+  const bytes = async (at, n) => new Uint8Array(await file.slice(at, at + n).arrayBuffer());
+  const fourcc = (b) => String.fromCharCode(...b.subarray(0, 4));
+  const head = await bytes(0, 12);
+  if (head.length < 12 || fourcc(head) !== 'RIFF' || fourcc(head.subarray(8)) !== 'WEBP') return '';
+  for (let at = 12; at + 8 <= file.size;) {
+    const h = await bytes(at, 8);
+    const size = new DataView(h.buffer).getUint32(4, true);
+    if (fourcc(h) === 'SPRL') return new TextDecoder().decode(await bytes(at + 8, Math.min(size, 256)));
+    at += 8 + size + (size & 1);
+  }
+  return '';
+}
+
+// A frame the caller names, else the one Spirula's sky tags itself with. An
+// untagged background.webp is in the model's axes; any other panorama is upright.
+async function sphereFrame(file, frame) {
+  if (SKY_FRAMES.includes(frame)) return frame;
+  if (await webpSkyTag(file) === 'sky_frame supersplat_y_up') return 'supersplat';
+  return file.name.toLowerCase() === MODEL_SKY ? 'model' : 'upright';
 }
 
 async function setBackgroundFile(file, frame, source) {
+  const sky = await sphereFrame(file, frame);
   const bitmap = await loadEquiBitmap(file, renderer.maxTex);
-  try { renderer.setSphereImage(bitmap, sphereFrame(file.name, frame)); } finally { bitmap.close(); }
+  try { renderer.setSphereImage(bitmap, sky); } finally { bitmap.close(); }
   sphereSource = source;
   setBGFileSilently(file);
   showSphere(true);

@@ -107,14 +107,17 @@ float3 eval_sh_direction(int degree, float3 dir, float3 dc, const float3* coeffs
 
 constexpr float kPi = 3.14159265358979323846f;
 
-// The world direction at the centre of equirectangular pixel (px, py).
-static void equirect_dir(int px, int py, int width, int height, float dir[3]) {
+// The world direction at the centre of equirectangular pixel (px, py): +Y up,
+// +Z at the centre, +X to its right. For y_up, the world SuperSplat shows the
+// Y-up PLY in, native (x, z, -y), sampled as it does, with -X to the right.
+static void equirect_dir(int px, int py, int width, int height, bool y_up, float dir[3]) {
     const float lat = (0.5f - ((float)py + 0.5f) / (float)height) * kPi;
     const float lon = (((float)px + 0.5f) / (float)width - 0.5f) * (2.0f * kPi);
     const float cl = std::cos(lat);
-    dir[0] = cl * std::sin(lon);
-    dir[1] = std::sin(lat);
-    dir[2] = cl * std::cos(lon);
+    const float x = cl * std::sin(lon), y = std::sin(lat), z = cl * std::cos(lon);
+    dir[0] = y_up ? -x : x;
+    dir[1] = y_up ? -z : y;
+    dir[2] = y_up ? y : z;
 }
 
 static bool equirect_size_ok(int width, int height) {
@@ -125,7 +128,7 @@ static bool equirect_size_ok(int width, int height) {
 template<class Eval>
 static bool render_equirectangular(int width, int height, std::vector<uint8_t>& out_rgb8,
                                    int transfer, bool is_linear, const float* color_matrix,
-                                   Eval eval) {
+                                   bool y_up, Eval eval) {
     if (!equirect_size_ok(width, height)) return false;
 
     colorspace::Mat3 matrix{1, 0, 0, 0, 1, 0, 0, 0, 1};
@@ -138,7 +141,7 @@ static bool render_equirectangular(int width, int height, std::vector<uint8_t>& 
     for (int py = 0; py < height; ++py) {
         for (int px = 0; px < width; ++px) {
             float dir[3], rgb[3];
-            equirect_dir(px, py, width, height, dir);
+            equirect_dir(px, py, width, height, y_up, dir);
             eval(px, py, dir, rgb);
             for (float& v : rgb) v = std::max(v + 0.5f, 0.0f);
             if (!is_linear)
@@ -158,8 +161,8 @@ static bool render_equirectangular(int width, int height, std::vector<uint8_t>& 
 bool render_background_sh_equirectangular(const float3* coeffs, int degree,
                                           int width, int height,
                                           std::vector<uint8_t>& out_rgb8,
-                                          int transfer,
-                                          bool is_linear, const float* color_matrix) {
+                                          int transfer, bool is_linear,
+                                          const float* color_matrix, bool y_up) {
     if (!coeffs || degree < 0 || degree > 4) return false;
     for (int i = 0; i < (degree + 1) * (degree + 1); ++i)
         if (!std::isfinite(coeffs[i].x) || !std::isfinite(coeffs[i].y) || !std::isfinite(coeffs[i].z))
@@ -167,7 +170,7 @@ bool render_background_sh_equirectangular(const float3* coeffs, int degree,
     const float3 dc = coeffs[0];
     const float3* higher = coeffs + 1;
     return render_equirectangular(
-        width, height, out_rgb8, transfer, is_linear, color_matrix,
+        width, height, out_rgb8, transfer, is_linear, color_matrix, y_up,
         [&](int, int, const float* d, float* rgb) {
             const float3 c = eval_sh_direction(degree, make_float3(d[0], d[1], d[2]), dc, higher);
             rgb[0] = c.x; rgb[1] = c.y; rgb[2] = c.z;
@@ -188,12 +191,12 @@ static bool skybox_valid(const Skybox& sky) {
 
 bool render_skybox_equirectangular(const Skybox& sky, int width, int height,
                                    std::vector<uint8_t>& out_rgb8, int transfer,
-                                   bool is_linear, const float* color_matrix) {
+                                   bool is_linear, const float* color_matrix, bool y_up) {
     if (!skybox_valid(sky)) return false;
     if (sky.format == Skybox::Format::Sh)
         return render_background_sh_equirectangular(
             reinterpret_cast<const float3*>(sky.data.data()), sky.size, width, height,
-            out_rgb8, transfer, is_linear, color_matrix);
+            out_rgb8, transfer, is_linear, color_matrix, y_up);
     if (!equirect_size_ok(width, height)) return false;
     // Evaluated a tile at a time first, so each tile visits only nearby cells.
     constexpr int kTile = 16;
@@ -212,7 +215,7 @@ bool render_skybox_equirectangular(const Skybox& sky, int width, int height,
             for (int py = y0; py < y1; ++py)
                 for (int px = x0; px < x1; ++px) {
                     float d[3];
-                    equirect_dir(px, py, width, height, d);
+                    equirect_dir(px, py, width, height, y_up, d);
                     dirs.insert(dirs.end(), d, d + 3);
                 }
             const int n = (int)dirs.size() / 3;
@@ -225,7 +228,7 @@ bool render_skybox_equirectangular(const Skybox& sky, int width, int height,
         }
     }
     return render_equirectangular(
-        width, height, out_rgb8, transfer, is_linear, color_matrix,
+        width, height, out_rgb8, transfer, is_linear, color_matrix, y_up,
         [&](int px, int py, const float*, float* rgb) {
             std::copy_n(&image[((size_t)py * width + px) * 3], 3, rgb);
         });
@@ -251,11 +254,14 @@ bool export_background_sh_webp(std::ostream& out, const float3* coeffs, int degr
 }
 
 bool export_skybox_webp(std::ostream& out, const Skybox& sky, int width, int height,
-                        int transfer, bool is_linear, const float* color_matrix) {
+                        int transfer, bool is_linear, const float* color_matrix, bool y_up) {
     std::vector<uint8_t> rgb8, encoded;
+    const spirula::WebpChunk tag{{kSkyFrameTag[0], kSkyFrameTag[1], kSkyFrameTag[2],
+                                  kSkyFrameTag[3]}, kSkyFrameYUp};
     return render_skybox_equirectangular(sky, width, height, rgb8, transfer, is_linear,
-                                         color_matrix) &&
-        spirula::encode_webp_lossless(rgb8.data(), rgb8.size(), width, height, 3, encoded) &&
+                                         color_matrix, y_up) &&
+        spirula::encode_webp_lossless(rgb8.data(), rgb8.size(), width, height, 3, encoded,
+                                      y_up ? &tag : nullptr) &&
         bool(out.write(reinterpret_cast<const char*>(encoded.data()), (std::streamsize)encoded.size()));
 }
 
@@ -387,7 +393,7 @@ bool load_background_sh(const fs::path& ckpt_dir,
 
 bool export_background_from_checkpoint(const fs::path& ckpt_dir,
                                        const fs::path& out_path,
-                                       int width, int height) {
+                                       int width, int height, bool y_up) {
     int transfer = 0;
     bool is_linear = false;
     Skybox sky;
@@ -410,7 +416,7 @@ bool export_background_from_checkpoint(const fs::path& ckpt_dir,
     }
     std::ofstream out(dst, std::ios::binary);
     if (!out || !export_skybox_webp(out, sky, width, height, transfer, is_linear,
-                                    matrix.empty() ? nullptr : matrix.data()))
+                                    matrix.empty() ? nullptr : matrix.data(), y_up))
         return false;
     out.close();
     return !out.fail();

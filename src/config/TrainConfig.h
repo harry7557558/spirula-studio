@@ -203,6 +203,7 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(std::string, background_skybox_format, "sv_1", "splats", "advanced", "sh|sv|sv_1") \
     X(int, background_sv_cells, 256, "splats", "advanced", "")               \
     X(int, background_export_height, 512, "splats", "basic", "")          \
+    X(bool, background_export_y_up, true, "splats", "basic", "")          \
     X(int, background_noise_warmup, 2000, "splats", "expert", "")            \
     X(float, background_noise_pre_warmup, 0.25f, "splats", "expert", "")     \
     X(bool, background_match_luminance, false, "splats", "advanced", "")     \
