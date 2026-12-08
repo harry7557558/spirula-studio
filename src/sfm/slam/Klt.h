@@ -16,7 +16,7 @@ struct Pyramid {
     std::vector<std::vector<uint8_t>> level;
     std::vector<int> w, h;
 
-    // Halves by 2x2 means until `levels` or a side under 48 px.
+    // Halves by 2x2 means until `levels` or a side under 40 px.
     void build(const uint8_t* src, int width, int height, int levels);
     int levels() const { return (int)level.size(); }
     bool empty() const { return level.empty(); }
@@ -37,6 +37,11 @@ struct KltOptions {
 // rotation's prediction, or `from` -- and `ok[i]` is 0 where the point was lost.
 void trackPoints(const Pyramid& a, const Pyramid& b, const std::vector<Pt>& from,
                  std::vector<Pt>& to, std::vector<uint8_t>& ok, const KltOptions& opt);
+
+// Where picture `a` sits in `b`, as one shift in level-0 pixels (a point at p
+// in `a` is near p + shift in `b`), searched on the coarsest level over 40 %
+// of the frame either way and refined to two pixels. False when none matches.
+bool coarseShift(const Pyramid& a, const Pyramid& b, Pt& shift);
 
 // The strongest corner of every `spacing`-pixel cell that holds none of
 // `taken`, best first, at most `max_count`. `mask` is w*h, nonzero = usable.

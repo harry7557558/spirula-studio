@@ -698,7 +698,8 @@ std::vector<BatchIssue> batch_check_row(const BatchRow& row,
 bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
                              std::vector<PrepInput>& sources,
                              DatasetSettings& settings, std::string& workspace,
-                             std::string& error) {
+                             std::string& error,
+                             const app::Pano360BuiltinGate& builtin) {
     sources.clear();
     settings = DatasetSettings{};
     const bool from_file = !row.dataset_preset.path.empty();
@@ -712,7 +713,7 @@ bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
     }
     for (const std::string& p : row.sources)
         sources.push_back(make_source(p, settings.use_found_masks));
-    probe_sources(sources, ffmpeg_exe);
+    probe_sources(sources, ffmpeg_exe, builtin);
 
     if (!from_file) {
         // The capture's own answers first and the built-in over them, so a
@@ -733,12 +734,12 @@ bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
         DatasetSettings capture;
         apply_capture_defaults(sources, capture.sfm, capture.colmap);
         app::Pano360Options& pano = settings.sfm.prep.pano;
+        apply_pano_read(sources, pano);
         if (!any_pano360(sources)) {
             pano.mode = app::Pano360Mode::Off;
         } else {
             if (pano.mode == app::Pano360Mode::Off)
                 pano.mode = capture.sfm.prep.pano.mode;
-            if (pano.size <= 0) reset_pano_size(sources, pano);
             settings.sfm.camera_mode = capture.sfm.camera_mode;
             settings.colmap.camera_mode = capture.colmap.camera_mode;
         }
@@ -779,6 +780,7 @@ bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
             setups.push_back(lens_setup(in, w, h, cam));
         }
         settle_follow(sources, stencil_rows(keys), setups);
+        apply_lens_borders(sources, settings.sfm.prep.pano);
     }
 
     workspace = batch_dataset_workspace(row);

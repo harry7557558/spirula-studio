@@ -244,10 +244,14 @@ map/         Mapper, Bundle, CorrespondenceGraph, Merge, Profile,
                Atoms (atoms reconstructed concurrently, one context per worker)
                Bottomup (the merge tree, and the schedule around it)
                TrackPriors (a camera track as a PriorSource), PoseChain
-                 (a seeded path relaxed onto the loops it closes)
+                 (a seeded path relaxed onto the loops it closes), PathSeed
+                 (a track's chunks seeded and laid together), GlobalPaths
+                 (the same chunks as where the global position solve starts)
 slam/        the camera tracker extraction runs before choosing frames:
-               Klt, LocalBundle, Tracker, InertialAlign, LensSearch,
-               Trajectory (its output, and the file) -- docs/notes/slam-pass.md
+               Klt, LocalBundle, Tracker, Gaps (which of a chunk's maps stay
+               one chunk), Slips (where a map's unit changed under it),
+               InertialAlign, LensSearch, Trajectory (its output, and the
+               file) -- docs/notes/slam-pass.md
 shaders/     common/ (Real, df, dmath, linalg, camera, loss), ba/, sift/, match/
 tests/       one executable per file
 ```
@@ -345,14 +349,83 @@ pixel units. Existing CLI camera overrides retain precedence. Bundle adjustment
 still refines focal lengths; `--no-refine-extra-params --no-final-extra-params`
 holds distortion and the principal point at their supplied values.
 
-A DJI Avata 360 `.OSV` named by `--telemetry` or a manifest capture supplies
-the same thing unasked: its clip header holds each lens's factory calibration,
-and `cam0`/`cam1` (tracks 0 and 1) get it as a `params` entry in the run's
-fisheye model, refitted from the lens's five radial terms to four. Any camera
+`principal_point: [cx, cy]` on a manifest camera, or `--principal-point
+[PREFIX=]CX,CY`, starts that group's principal point there instead of the
+image centre, in pixels of its images; `params` and a group's own setting win
+over a dataset-wide one. The finishing pass still refines it unless the
+camera is held.
+
+`exact: true` on a manifest camera that gives a `focal`, `distortion` or
+`params` says the lens was measured: that camera's intrinsics are held in
+every solve (`CameraSetup::held`), no focal search touches it, and the
+match database carries the flag to `map`. `--exact-intrinsics` says the same
+of the dataset-wide `--focal`, `--distortion` or parameters. A wrong value
+held bends the model, and nothing will say so.
+
+A manifest camera can also name one group of a folder rather than all of it:
+`size: WxH` (to 2%), `exif_camera: "Make-Model"` (as the `[match]` camera list
+spells it; `""` for photos with none) and `exif_focal: [low, high]` (EXIF
+focal in pixels; `0` for none) admit only the images that also match. Among
+entries of one prefix the one naming more of an image wins, and each selected
+set is a camera of its own (`CameraOverride::admits`):
+
+```yaml
+cameras:
+  - prefix: exterior
+    size: 3744x5616
+    exif_camera: "Canon-Canon EOS 5D Mark II"
+    exif_focal: [3637, 3637]
+    focal: 3700
+    exact: true
+```
+
+The grouping itself is unchanged: one camera per folder (`--camera-mode`),
+split by frame size, and by EXIF camera and focal cluster unless
+`--no-exif-groups` (on by default) -- `--exif-focal-tol` is the cluster's
+relative gap. Photos without EXIF form their own group in each folder rather
+than join one whose lens they may not share.
+
+Spirula Studio writes its "Starting intrinsics" table (Advanced > Mapping) as
+one manifest camera per lens folder, or per group of a photo folder the run
+will split (with the selectors above): focal, distortion in the model's order,
+principal point and `exact`. A box left empty takes the file's factory
+calibration (below) refitted to the row's model -- the fisheye models by the
+same refit `spirula sfm` uses, the pinhole family by `data/DistortionFit`, a
+DJI photo's by `lensParams` -- with Exact ticked whatever the refit's error
+(the tooltip names it past 2 px); else the photos' EXIF focal, Exact off and
+left to the run, which reads it itself; else the row above's when the model
+matches; else nothing. An Insta360 `.insp` photo ends in the trailer a video
+does, offset string included: `video_lenses` cuts its lenses out of the
+halves of the JPEG as it does a proxy's (an X5's refit to the thin-prism
+fisheye within 0.7-3.7 px), and the GUI reads a photo folder's first `.insp`
+for its `cam0`/`cam1` rows.
+
+A DJI photo states its own lens in its XMP: `drone-dji:DewarpDataK6` (the
+rational OpenCV model) or `DewarpData` (k1 k2 p1 p2 k3), as
+`date;fx,fy,cx,cy,...` with `cx`, `cy` an offset from the centre of the frame
+`CalibratedOpticalCenterX/Y` halves (`djiPhotoLens`). At matching, each camera
+group whose first photo carries one starts there -- exactly in `full-opencv`,
+refitted to any other model with its worst error logged -- unless a setting
+covers the group or the picture says it was dewarped (`DewarpFlag 1`). On 60
+photos of a Matrice 4E: `opencv` refits it to 8.5 px worst and registers all
+at 0.88 px; `full-opencv --exact-intrinsics` holds it as stated, 0.86 px. The
+mapper's runaway check now measures distortion from where it started, and
+skips a held camera: it used to zero the K6 model's k1 -6.0, k2 13.6.
+
+A DJI `.OSV` (Avata 360, Osmo 360, Osmo 360 II) or Xtra 360 `.XTV` named by
+`--telemetry` or a manifest capture supplies the same thing unasked: its clip
+header holds each lens's factory calibration, read where telemetry-parser reads
+it (the Osmo 360 and Xtra 360 keep it elsewhere and record their master lens to
+track 1), and `cam0`/`cam1` (tracks 0 and 1, or the left and right halves of
+an `.LRF`/`.XRF` proxy, resized to them) get it as a `params` entry in the
+run's fisheye model, refitted from the lens's five radial terms to four. Any camera
 setting that covers a lens folder, from the command line or the manifest, wins
 instead; the `[run]` lines say which lens got what. `--sensor-gauge none` does not
 turn it off. Field map and measurements:
-`docs/notes/imu-gps-for-sfm.md` §2.3.
+`docs/notes/imu-gps-for-sfm.md` §2.3. A QooCam 3 Ultra `.mp4` states its two
+lenses too, in its `kvar` box's `LENS` string (a theta-polynomial focal,
+centre and k1..k4 per lens, with the rotation between them;
+`docs/datasets.md`), for the top and bottom halves of its stacked frame.
 
 Every line a default run prints is **localized**, in the language `--lang`,
 `SS_LANG` or the OS says, and carries a translated stage tag padded to a common
@@ -617,7 +690,7 @@ algebra (D74).
 
 `--telemetry VIDEO` fixes the same gauge from the **video's own sensors**,
 which is the default whenever the GUI extracted the frames from a file that
-carries them (Insta360 `.insv`, GoPro `.360`/`.mp4`, DJI `.OSV`, CAMM, a
+carries them (Insta360 `.insv`, GoPro `.360`/`.mp4`, DJI `.OSV`, Xtra `.XTV`, CAMM, a
 QooCam 3 Ultra `.mp4`): its
 manifest lists one `captures:` entry per video, and the frame stems carry the
 source frame index, which is how a frame gets its time on the sensor clock.
@@ -657,13 +730,15 @@ and what was measured.
 One capture's IMU or GPS, or one folder's EXIF position or drone
 attitude, is held back in the manifest -- the GUI writes these from each input
 row's switches, and a held-back half is dropped before anything reads it (the
-file's lens calibration is still used):
+file's lens calibration is still used, unless `lens: false` says the frames are
+a stitch of its lenses, which the GUI writes for a stitched dual fisheye):
 
 ```yaml
 captures:
   - prefix: clip1
     telemetry: /captures/clip1.insv
     gps: false          # imu: false likewise
+    lens: false         # a panorama stitched from the lenses
 exif:
   - prefix: drone       # "." for the whole capture
     gps: false
@@ -840,7 +915,7 @@ optical axis (`refine: axial`).
 Insta360 X, DJI Osmo 360 and a PortalCam's two fisheyes all calibrate within
 0.8-1.4 degrees of that rotation, so it is refined; the Osmo and the PortalCam,
 measured against something metric, put the baseline within a millimetre of
-the axis. Spirula Studio sets it for an `.insv` or `.OSV` whose tracks were
+the axis. Spirula Studio sets it for an `.insv`, `.OSV` or `.XTV` whose tracks were
 extracted in lockstep, starts a `.360`'s views at the rotations it cut them at
 (the views of one lens sharing its centre), and offers
 it for two photo folders on one rig. `docs/notes/sfm-rig-constraints.md`,
@@ -933,7 +1008,8 @@ What the run does with it, in the order it happens:
 `--final-free-rig` (off) runs one last bundle adjustment with the rig set
 aside, for a mount that flexed or lenses that did not fire together. Without
 `--rig` or manifest `rigs:`, image poses are optimized without shared rig-frame
-constraints.
+constraints. After `--final-per-image-intrinsics` it holds each image's
+intrinsics as that pass fitted them: refit here, they would lack its lens prior.
 
 Extraction is where a video's lenses become a rig or not. `spirula sam extract
 --sync` (Spirula Studio: "Synchronize lenses") decodes a multi-track file in
@@ -1014,6 +1090,54 @@ a cut in the walk costs what it always cost, a second model to merge, and
 never a folded one. What the sequence cannot repair is a neighbour that was
 itself placed wrongly: the chain then follows it, as a tracker's would.
 
+**The other mappers.** Under `--mapper bottom-up` a sequence's images are
+cut into atoms *along it* -- stretches of consecutive positions that share
+their ends (`partitionAlongSequences`) -- instead of by content, which put a
+place and its look-alike in one atom to be folded there; images outside
+every sequence are cut by content as before, and each atom is built with
+the rules above. Under `--mapper global` the first tree the rotations are
+laid through takes neighbours along a sequence before any other pair
+(`RotationAverageOptions::preferred`), so a look-alike far along the walk
+meets the averaging as an outlier and not as its start. Neither changes a
+capture with nothing repeated in it: the same 441 images, one model.
+
+With a camera track, bottom-up cuts its atoms about the track's chunks
+(`partitionAboutStretches`): a chunk is whole in one atom and is never cut;
+a short chunk and the frames of a blind stretch ride with the chunk they
+match most, up to a leaf's worth; an atom borrows the images outside it
+that match it most, which is what a merge aligns on. Each atom then starts
+from its own chunks as the flat mapper does (`sfm/map/PathSeed.h`).
+
+The global mapper keeps its own schedule and takes its start from the
+chunks (`sfm/map/GlobalPaths.h`):
+
+- **Turns.** The turns along each path enter the rotation average as edges
+  where no pair was accepted, and the tree it is first laid through follows
+  the path. The average is then checked against the track: where it turns
+  the camera otherwise than the track does between frames one and four
+  apart on the path, by over 6 degrees for a tenth of them, the map's frames
+  take the track's turns and the average only that map's orientation
+  (`turnOntoPaths`), and every pair is judged again by the rotations as they
+  then stand.
+- **Places.** The position solve starts from the chunks instead of from
+  random places (`startFromPaths`): each map of each stretch is turned onto
+  the rotations and laid as it was followed -- the largest first, each next
+  one by one scale and one shift on the rays to points already placed,
+  three rounds with rays far off weighed down -- and a camera no stretch
+  holds is placed from the points around it. From there the solve is capped
+  at 50 rounds for 150. Nothing is held: every camera moves as before.
+- **Pairs.** What a path contradicts was already refused at verification,
+  below.
+- A camera the solve flings out (over fifty times the reach of nine in ten)
+  is left out of the first model and registered by the assembly: one such,
+  a million times the rest's reach, had the model refined at that size.
+
+Where the average contradicts the track on over half the path's frames,
+the pairs themselves cannot be trusted -- look-alikes that also face alike,
+a hall of identical gates, pass every test of rotation and the position
+solve then draws the laps into one -- and the global mapper builds on the
+chunks as the flat mapper does, saying so in the log.
+
 `--overlap` is the one number: the matcher's window along each sequence
 (matched whatever `--pairs` chose, so the pairs the mapper trusts exist) and
 how far apart two images still count as neighbours in mapping. The run
@@ -1053,7 +1177,24 @@ captures:
 ```
 
 Frame stems carry the source frame index, as for telemetry, which is how an
-image finds its pose. With a track (`map/TrackPriors.h`, a `PriorSource` over
+image finds its pose. A video cut from a longer recording starts seconds
+into its sensor log; the track says where (`imu` line), and the capture's
+log is read from there.
+
+`--track-use` says which chunks a run goes by at all: `all` (the default);
+`auto`, those that are firm (below) and any other in which the tracker found
+no slip of scale -- a stretch where the camera's speed and the scene's depth
+stepped together fourfold, which is a map's unit changing under it and not
+the operator slowing; `firm`; `none`, the run as if nothing had been
+tracked. A chunk left out has its frames un-posed where the tracks are read
+(`loadTracks`), so none of the three uses below sees it; the lens the track
+found still starts the camera. Of fourteen clips with no IMU none came out
+better in shape without its track -- a forest path registered a third of
+its images, two clips of a hall of look-alike gates folded -- and none did
+better for leaving its slipped chunks out, which is why `all` is the default
+(`docs/notes/slam-pass.md`, section 5).
+
+With a track (`map/TrackPriors.h`, a `PriorSource` over
 the one the telemetry or EXIF GPS already gave):
 
 - **Pairs** (`--track-pairs`, on): each frame against the next six of its
@@ -1070,12 +1211,22 @@ the one the telemetry or EXIF GPS already gave):
   genuine pairs agreeing to 0.1-3 degrees. Matches that did not move between
   two cameras the track has well apart are removed too -- a look-alike seen
   from the same spot a floor away, or the operator -- and the pair with them
-  when too few others are left.
+  when too few others are left. A chunk that is **not firm** vetoes too, by
+  its turns alone and inside one of its maps (`PriorSource::pairRotation`):
+  a pair whose own geometry is turned more than five sigma (ten degrees at
+  least) from the track's, and which cannot be fitted near the track's turn
+  either, is dropped; the sigma is a degree, 0.15 degrees a second apart and
+  6 % of the turn between the two, for a lens that was solved. Nothing is
+  fitted by such a rotation: a pair that passes keeps its own geometry. On
+  a symmetric subject walked round four times, 1,608 of 3,199 pairs went
+  this way, nine in ten of them turned over 45 degrees, and the fold went
+  with them; on ordinary walks, 5 to 17 % of the pairs checked.
 - **Mapping** (`--track-seed`, on): each chunk of eight frames or more is
   placed at its tracked poses (`Mapper::seedFromPoses`), triangulated and
   refined from four times the reprojection tolerance down, and its loops
-  closed (`map/PoseChain.h`); the models then go through the ordinary
-  assembly, which merges chunks and registers what no track covers.
+  closed (`map/PoseChain.h`); chunks are laid together (below) and the
+  models then go through the ordinary assembly, which registers what no
+  track covers.
   Consecutive frames stay tied by the step the track saw through every later
   solve, frames 8, 64 and 512 apart by the turn and the displacement between
   them, and every frame's up to gravity's; an image so tied is not dropped
@@ -1085,21 +1236,57 @@ the one the telemetry or EXIF GPS already gave):
 `seedFromPoses` takes any poses, in path order: an earlier model's would do
 as well as a track's.
 
-Only a **firm** chunk is built on (`TrackPriors::firm`): followed through the
-file's own lens calibration and put in metres by its accelerometer (or, where
-that gives no scale, its GPS). Any
-other is **advisory** -- a lens the tracker had to find or assume, or a path
-no accelerometer could scale: it proposes pairs, a searched lens starts the
-folder's camera where no setting covers it, and that is all. Nothing is
-verified against it, seeded from it or tied to it. A camera-only path's unit
-wanders two- or threefold in minutes, and a hand-held phone clip that pans
-tracks in a dozen or more chunks: seeded, each became a model of its own
-that would not merge (18 models where the mapper alone builds one), and
-even its vetoes alone cost that clip 36 frames the mapper otherwise places.
+A **firm** chunk (`TrackPriors::firm`) is built on in all of this: one
+followed through the file's own lens calibration and put in metres by its
+accelerometer (or, where that gives no scale, its GPS). **Any other chunk is
+seeded and no more** -- a lens the tracker had to find, a path nothing could
+scale: a phone clip. Its poses are right from frame to frame and loose in
+scale over minutes, so only the frames its maps posed are placed, as a path
+whose unit wanders (`SeedDrift::scale_step`: loops closed before the solve,
+the chain relaxed with a scale at every node, a map started again in place
+a free join), and solved loose alone: what is built on it solves it tight.
+No step of it is tied in a solve, no image held, no pair vetoed against it.
+And it is kept only as far as the pictures bear it out -- half its images
+still registered, a tenth at most still tied to structure elsewhere, and cut
+where the model's own verified pairs do not hold it together. A lens the
+tracker found starts the folder's camera where no setting covers it
+(`docs/notes/slam-pass.md`, section 5).
+
+**Chunks are what a mapper registers** (`map/PathSeed.h`,
+`PriorSource::stretches`). A video in several chunks has no scale and no
+place between them, so each chunk that went somewhere is seeded alone,
+largest first -- a model publishes its lens and the next starts from it --
+and one that does not stand as a path is seeded again map by map, since its
+joins were guesses. The units are then laid beside one another the way an
+image is registered against a model: the largest starts, and each other is
+aligned to what is already laid by the similarity the points both
+triangulated agree on (`Mapper::alignByStructure`, forty points at least),
+the strongest link first and those next on the path before any other, and
+merged into it under the ordinary merge's tests. What no unit covers -- the
+frames of a blind stretch, a chunk that turned on the spot -- is grown into
+from the result image by image, and the assembly does the rest.
+
+Where the frames were declared in order (`--sequence`), look-alikes are
+expected, and the rules tighten as they do for images: only units the path
+passes straight between are laid together, on what was seen within twenty
+frames of the passage and no further than fifteen steps from where the path
+left off; a path's open ties to structure elsewhere are not held against
+it; and only the largest model starts the reconstruction, the rest being
+grown into along the sequence -- two models' merge is judged on their pairs,
+four in five of which are look-alikes there.
+
+A firm chunk is one walk in the assembly's consistency split
+(`Mapper::splitInconsistent`): each of its frames is tied to the next the
+model holds, so a landing whose only pairs are the operator's jacket no
+longer cuts a followed path in three.
+
+The seeded models start the reconstruction under the flat mapper and, atom
+by atom, under `bottom-up`; `global` starts its one solve from the chunks
+instead (above).
 
 What the seeded models leave uncovered -- other folders, photographs,
-advisory videos -- is grown into from them as the mapper grows any model,
-largest first, before anything else is seeded.
+frames no map posed -- is grown into from them as the mapper grows any
+model, largest first, before anything else is seeded.
 
 Firm chunks of one place -- two walks through the same building -- are
 **joined** before the assembly: a vote in metres over the points both
@@ -1205,16 +1392,17 @@ it.
   model's own order (`opencv`: `k1,k2,p1,p2`; `radial`: `k1,k2`). It takes
   `PREFIX=k1,k2,...` for one group, as `--camera-model` and `--focal` do, and it
   travels to `map` inside `matches.bin` with the rest of the camera setup.
-- `--final-per-image-intrinsics` (off) adds one pass after those, in which every
-  registered image gets its own camera copied from the group it was in (D73).
-  Sharing a camera is what makes a focal observable while the model is being
-  built; a finished model can afford to let each frame depart from the group,
-  which is what follows a lens that drifted — a zoom that crept, a focus that
-  breathed. `sanitizeCameras` deliberately does *not* run here: it clamps a
-  camera back towards its group's default, and a camera of one image has no
-  group left to be clamped to. The solve is much larger — every image owns up to
-  twelve intrinsics columns of the reduced system — so on anything but a small
-  capture `--ba-solver auto` lands on CG.
+- `--final-per-image-intrinsics` (off) gives each registered image a copy of
+  its shared camera, then refines those copies. Stills can still adjust all
+  their free terms without a prior. For a fisheye, a soft prior pulls the focal
+  and distortion back towards the lens before the split, mainly where the
+  image's tracks don't constrain it. The same reference is used in every
+  round; principal point is not part of the prior. The full prior weighs ten
+  equivalent observations at the reference lens circle. This solve uses the
+  host when it carries a prior; `--ba-solver` still selects the linear solver.
+  `SS_SFM_LENS_PRIOR=<weight>` overrides the observation count; `0` disables
+  the prior. A weight above 1,000,000 aborts this pass and keeps the shared
+  intrinsics.
 
 The last assembly pass, before those, is the seam weld (`--seam-weld`, 0.25). Two
 registration fronts that meet on thin support leave every point there twice, metres
@@ -1369,7 +1557,7 @@ PASS/FAIL and returns 0/1 — the same convention as `src/backend/tests/`.
 | `sfm_block_scale_test` | the block scale statistic on synthetic tracks: a hover, a loop, a stalled receiver, a rig, two fronts, the seam-jump mask over a model-space discontinuity, the noise gate | no |
 | `sfm_gps_scale_test` | the block scale check during growth (`--gps-scale-band`) on a corridor with a hover and a loop, true scale and with its GPS tail stretched | yes |
 | `sfm_prior_test` | pose priors in bundle adjustment: Jacobians against central differences, device against host, a gauge recovered from priors alone (`--no-gpu` keeps to the host) | yes |
-| `sfm_slam_test` | the camera tracker's parts on synthetic data: feature tracking, the window bundle and its focal, the lens search, the track file and frame plan, the Insta360 lens string; a drifted loop closed with look-alike ties refused; two models of one building laid on each other with the floor above as the rival; a track as a prior source, firm and advisory; the accelerometer alignment of a track that leans, one whose unit grows twentyfold and one that took a lift; GPS scaling a track the accelerometer cannot, and refusing a receiver that never moves | no |
+| `sfm_slam_test` | the camera tracker's parts on synthetic data: feature tracking and the whole-picture shift that finds a map again, the window bundle and its focal, the lens search, the track file and frame plan (a walk, a short pass, an orbit, the calmest frame), the Insta360 lens string; a drifted loop closed with look-alike ties refused; two models of one building laid on each other with the floor above as the rival; a track as a prior source, firm and advisory, the turn an image-only chunk refuses a pair by, and the stretches a mapper seeds from it, through an atom's renumbering too; atoms cut about followed stretches; which of a chunk's maps stay one chunk across their blind gaps (how far the camera can have moved against the scene's depth, how far it turned, whether it goes on as fast); a slip of a map's unit told from a pause by the depth; the global position solve started from followed stretches; the accelerometer alignment of a track that leans, one whose unit grows twentyfold and one that took a lift; GPS scaling a track the accelerometer cannot, and refusing a receiver that never moves | no |
 | `sfm_sensor_prior_test` | the fixed-rotation two-view and PnP estimators on scenes with equipment and outliers; the telemetry source's calibration, rotations and factors on the synthetic walk | no |
 
 `sfm_ransac_test --bench` measures 3,000 shuffled correspondences per pair for

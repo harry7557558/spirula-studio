@@ -50,6 +50,9 @@ struct TrackPriorOptions {
     double veto_path = 0.005;
     double rot_sigma_deg = 0.4;      // a relative rotation's floor
     double rot_drift_deg_s = 0.05;   // ... and its growth with the time between the frames
+    // The same of a chunk followed by its pictures alone, inside one map: and
+    // a share of the turn itself, a solved lens being a few per cent out.
+    double free_rot_deg = 1.0, free_rot_deg_s = 0.15, free_rot_turn = 0.06;
     double step_sigma = 0.06;        // of a step's length, the odometry factor's sigma
     // What holds a model to the track's *shape*, across strides of 8, 64 and
     // 512 kept frames: steps alone, 0.4 deg each, let bundle adjustment turn
@@ -58,6 +61,9 @@ struct TrackPriorOptions {
     double hold_path = 0.004;        // a displacement's, this share of the path between
     double hold_up_deg = 1.0;        // each frame's up against the model's, where gravity set it
     double hold_tilt_deg = 5.0;      // ... and the tilt past which a registration is refused
+    // A path with no scale in metres: its unit wanders by a fiftieth a step,
+    // and a place may be a quarter of the way between off.
+    double free_step = 0.05, free_rate = 0.25, free_scale_step = 0.02;
     int window = 6;                  // kept frames either side matched along the path
     int revisit_neighbours = 12;     // other passes' frames proposed per image
 };
@@ -75,6 +81,8 @@ public:
         bool metric = false;
         bool weak = false;       // interpolated or bridged, not posed on the map
         bool guessed = false;    // tracked through a lens the file did not calibrate
+        int piece = -1;          // which of the chunk's maps posed it; -1 where the file does not say
+        int video = -1;          // which track file's video it is a frame of
     };
 
     TrackPriors(const std::vector<TrackFile>& tracks, const std::vector<std::string>& names,
@@ -100,6 +108,7 @@ public:
                 claimed[i] = 1;
                 placed_[i].lens = lens;
                 placed_[i].index = idx;
+                placed_[i].video = (int)videos_.size() - 1;
                 videos_.back().push_back(i);
                 slam::TrackedFrame fr;
                 if (!slam::poseAt(tr, idx, fr)) continue;
@@ -119,6 +128,7 @@ public:
                 p.depth = fr.depth;
                 p.weak = fr.status != slam::FrameStatus::Tracked;
                 p.guessed = !tr.lens_from_file;
+                p.piece = tr.pieced ? fr.piece : -1;
             }
             chunk_base += (int)tr.chunks.size();
         }
@@ -131,8 +141,23 @@ public:
         for (std::vector<uint32_t>& c : chunks_) std::sort(c.begin(), c.end(), in_order);
         for (std::vector<uint32_t>& v : videos_) std::sort(v.begin(), v.end(), in_order);
         rank_.assign(placed_.size(), 0);
-        for (const std::vector<uint32_t>& c : chunks_)
-            for (uint32_t k = 0; k < c.size(); k++) rank_[c[k]] = k;
+        next_.assign(placed_.size(), ~0u);
+        for (const std::vector<uint32_t>& c : chunks_) {
+            // The next image of the same lens: any of a firm chunk's, and
+            // elsewhere where one map posed both.
+            std::map<int, uint32_t> last;
+            for (uint32_t k = 0; k < c.size(); k++) {
+                rank_[c[k]] = k;
+                const Placed& p = placed_[c[k]];
+                auto it = last.find(p.lens);
+                if (it != last.end()) {
+                    const Placed& q = placed_[it->second];
+                    if (firm(c[k]) || (!p.weak && !q.weak && p.piece == q.piece && p.piece >= 0))
+                        next_[it->second] = c[k];
+                }
+                last[p.lens] = c[k];
+            }
+        }
     }
 
     bool tracked(uint32_t img) const { return img < placed_.size() && placed_[img].chunk >= 0; }
@@ -268,6 +293,23 @@ public:
         return true;
     }
 
+    // A chunk that is not firm still says how the camera turned inside one
+    // of its maps: drift, and a share of the turn for a lens that was solved.
+    bool pairRotation(uint32_t i, uint32_t j, Mat3& R_ji, double& sigma, bool& fit) const override {
+        fit = true;
+        if (relativeRotation(i, j, R_ji, sigma)) return true;
+        if (!sameChunk(i, j)) return false;
+        const Placed& a = placed_[i];
+        const Placed& b = placed_[j];
+        if (a.weak || b.weak || a.piece < 0 || a.piece != b.piece) return false;
+        fit = false;
+        R_ji = mul(b.pose.R, transpose(a.pose.R));
+        const double turn = so3Log(R_ji).norm() * 180.0 / M_PI, dt = std::fabs(b.t - a.t);
+        sigma = std::sqrt(opt_.free_rot_deg * opt_.free_rot_deg + std::pow(opt_.free_rot_deg_s * dt, 2) +
+                          std::pow(opt_.free_rot_turn * turn, 2)) * M_PI / 180.0;
+        return true;
+    }
+
     // A firm chunk's own accuracy, not the search radius of placeSigma: level,
     // a share of the path between; in height, the walk gravity leaves it. The
     // sigma is the one along the displacement, so a floor apart is sure.
@@ -305,7 +347,44 @@ public:
         return out;
     }
 
+    // One stretch a chunk; of one that is not firm, the frames a map posed.
+    std::vector<FollowedStretch> stretches() const override {
+        std::vector<FollowedStretch> out = base_ ? base_->stretches() : std::vector<FollowedStretch>();
+        for (const std::vector<uint32_t>& chunk : chunks_) {
+            if (chunk.empty()) continue;
+            FollowedStretch s;
+            s.firm = firm(chunk.front());
+            s.path = placed_[chunk.front()].video;
+            s.drift.step = s.firm ? opt_.loop_step_metric : opt_.free_step;
+            s.drift.rate = s.firm ? opt_.loop_rate_metric : opt_.free_rate;
+            if (s.firm) {
+                s.drift.up_step = opt_.loop_up_step;
+                s.drift.up_rate = opt_.loop_up_rate;
+                s.drift.turn_deg = opt_.loop_turn_deg;
+                s.drift.step_rot = opt_.loop_step_rot;
+            } else {
+                s.drift.scale_step = opt_.free_scale_step;
+            }
+            std::vector<double> depths;
+            for (uint32_t img : chunk) {
+                const Placed& p = placed_[img];
+                if (!s.firm && (p.weak || p.piece < 0)) continue;
+                s.poses.push_back({img, p.pose});
+                s.map.push_back(s.firm ? 0 : p.piece);
+                if (p.depth > 0) depths.push_back(p.depth);
+            }
+            if (s.poses.empty()) continue;
+            if (!depths.empty()) {
+                std::nth_element(depths.begin(), depths.begin() + (std::ptrdiff_t)(depths.size() / 2), depths.end());
+                s.depth = depths[depths.size() / 2];
+            }
+            out.push_back(std::move(s));
+        }
+        return out;
+    }
+
     bool holds(uint32_t img) const override { return firm(img) || (base_ && base_->holds(img)); }
+    uint32_t nextOnPath(uint32_t img) const override { return img < next_.size() ? next_[img] : ~0u; }
 
     // Each firm chunk fitted onto the model's cameras says how many metres a
     // model unit is and which way is up; the chunks are weighed by their frames.
@@ -559,7 +638,7 @@ private:
     std::vector<Placed> placed_;
     std::vector<std::vector<uint32_t>> chunks_;
     std::vector<std::vector<uint32_t>> videos_;   // per track file, its images in frame order
-    std::vector<uint32_t> rank_;
+    std::vector<uint32_t> rank_, next_;
     int last_steps_ = 0;
 };
 

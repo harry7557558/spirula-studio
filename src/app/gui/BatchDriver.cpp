@@ -420,7 +420,7 @@ bool GuiApp::launch_batch_dataset(BatchTask& task, const BatchRow& row) {
     DatasetSettings settings;
     std::string workspace, error;
     if (!batch_build_dataset_job(row, _ffmpeg_exe, sources, settings, workspace,
-                                 error)) {
+                                 error, decode_gate_hook(_source_view.gate()))) {
         fail_batch_task(task, error);
         return false;
     }

@@ -35,6 +35,8 @@ int batch_quantile_positive_radix_select(
     backend::Stream stream);
 
 static std::vector<float> g_tight, g_loose;
+// Finite inputs give finite outputs; the compare alone would pass NaN on both backends.
+static int64_t g_nonfinite = 0;
 
 template <typename T>
 T* upload(const std::vector<T>& host) {
@@ -273,6 +275,7 @@ void run_ms_cfg(Rng& r, const MsCfg& c) {
     backend::device_synchronize();
 
     const bool gt_scaled = c.Hd != 0 || c.Hn != 0;
+    const size_t tight_from = g_tight.size(), loose_from = g_loose.size();
 
     readback_f(g_tight, (const float*)std::get<0>(grads.v_render_rgb), 3 * np);
     if (!c.minimal) {
@@ -310,6 +313,13 @@ void run_ms_cfg(Rng& r, const MsCfg& c) {
     g_loose.push_back(lv.ssim);
     g_loose.push_back(lv.delta_e);
     g_loose.push_back(lv.flip);
+
+    int64_t nonfinite = 0;
+    for (size_t i = tight_from; i < g_tight.size(); i++) nonfinite += !std::isfinite(g_tight[i]);
+    for (size_t i = loose_from; i < g_loose.size(); i++) nonfinite += !std::isfinite(g_loose[i]);
+    if (nonfinite)
+        std::fprintf(stderr, "msloss_parity: cfg %s has %lld non-finite outputs\n", c.name, (long long)nonfinite);
+    g_nonfinite += nonfinite;
 
     (void)n_grads;
     std::printf("msloss_parity: cfg %-12s done\n", c.name);
@@ -519,6 +529,13 @@ int main(int argc, char** argv) {
         c.seg_ign = true;
         run_ms_cfg(tri, c);
     }
+    // Every pixel masked on one scale, where no zeroing pass follows (an image a
+    // region of interest never shows): PSNR's backward must stay finite there.
+    Rng empty(260733u);
+    MsCfg empty_cfg{"empty_mask", 2, 32, 40, 1, 0, 0, 0, 0, 0, 0, true, false, false,
+                    (int)DensifyLossMapMode::LossFull, 0.9f, 0.5f, -1.0f};
+    empty_cfg.mask_pattern = 2;
+    run_ms_cfg(empty, empty_cfg);
 
     auto write_all = [&](const char* path) {
         std::ofstream f(path, std::ios::binary);
@@ -533,7 +550,7 @@ int main(int argc, char** argv) {
         write_all(argv[2]);
         std::printf("msloss_parity: dumped %zu + %zu floats to %s\n",
                     g_tight.size(), g_loose.size(), argv[2]);
-        return 0;
+        return g_nonfinite ? 1 : 0;
     }
 
     if (const char* dump_got = std::getenv("MSLOSS_DUMP_GOT"))
@@ -599,7 +616,7 @@ int main(int argc, char** argv) {
         (long long)nf, fmax, (long long)fviol, 100.0 * ffrac, frms,
         (long long)nl, lmax, (long long)lviol, 100.0 * lfrac, lrms);
     bool pass = ffrac <= 5e-3 && frms <= 5e-3 &&
-                lfrac <= 2e-2 && lrms <= 5e-2;
+                lfrac <= 2e-2 && lrms <= 5e-2 && g_nonfinite == 0;
     std::printf(pass ? "msloss_parity: PASSED\n" : "msloss_parity: FAILED\n");
     return pass ? 0 : 1;
 }

@@ -202,6 +202,8 @@ struct Track {
         return (samples.size() > 1 && duration > 0 && timescale > 0)
                    ? (double)samples.size() / ((double)duration / timescale) : 0.0;
     }
+    // DJI's dvtm protobuf, which an Xtra 360 tags `xtmd`.
+    bool dvtm() const { return sample_type == fourcc("djmd") || sample_type == fourcc("xtmd"); }
 };
 
 struct Movie {
@@ -947,7 +949,8 @@ struct DjiLayout {
 // https://github.com/Kemerd/OpenOSV/blob/c09a2bfa017d0799553f01c58ccdd6063ac281cd/docs/FORMAT.md
 DjiLayout dji_layout(const std::string& proto) {
     DjiLayout l;
-    if (proto == "dvtm_oq101.proto") {
+    // The Xtra 360 (dh2501) writes the Osmo 360's message tree, field for field.
+    if (proto == "dvtm_oq101.proto" || proto == "dvtm_dh2501.proto") {
         l.verified = true;
     } else if (proto == "dvtm_AVATA360.proto") {
         l.clip_focal = 0; l.clip_rate = 8; l.clip_fps = 9;
@@ -970,7 +973,8 @@ DjiLayout dji_layout(const std::string& proto) {
 
 std::string dji_camera_name(const DjiClip& c) {
     if (c.product.empty()) return "DJI";
-    return c.product.rfind("DJI", 0) == 0 ? c.product : "DJI " + c.product;
+    const bool branded = c.product.rfind("DJI", 0) == 0 || c.product.rfind("XTRA", 0) == 0;
+    return branded ? c.product : "DJI " + c.product;
 }
 
 // A PbField points into the buffer it was parsed from, so a sub-message's
@@ -1031,7 +1035,7 @@ bool read_dji(const Source& src, const Track& tk, Telemetry& out, std::string& e
     std::vector<DjiBatch> raw_batches, attitude_batches;
     for (const Sample& sm : tk.samples) {
         if (sm.size < 2 || sm.size > (16u << 20)) continue;
-        if (!src.readVec(sm.offset, sm.size, buf)) { error = "truncated djmd sample"; return false; }
+        if (!src.readVec(sm.offset, sm.size, buf)) { error = "truncated dvtm sample"; return false; }
         const auto top = pb_fields(buf.data(), buf.size());
         if (top.empty()) continue;
         if (!have_clip) {
@@ -1616,7 +1620,7 @@ bool read_carrier(const Source& src, Telemetry& out, std::string& error,
     for (const Track& tk : mv.tracks) {
         if (tk.sample_type == fourcc("gpmd")) { if (!read_gpmf(src, tk, out, error)) return false; }
         else if (tk.sample_type == fourcc("camm")) { if (!read_camm(src, tk, out, error)) return false; }
-        else if (tk.sample_type == fourcc("djmd")) { if (!read_dji(src, tk, out, error)) return false; }
+        else if (tk.dvtm()) { if (!read_dji(src, tk, out, error)) return false; }
         if (out.carrier != TelemetryCarrier::None) break;
     }
     if (out.carrier == TelemetryCarrier::None && mv.kvar_size > 0) return read_kandao(src, mv, out, error);
@@ -1831,7 +1835,7 @@ int dji_color_mode(const uint8_t* sample, size_t n, std::string& proto) {
     proto = pb_string(pb_find(pb_sub(pb_find(pb_sub(pb_find(top, 1)), 1)), 1));
     const auto stream = pb_sub(pb_find(top, 2));
     std::vector<PbField> color;
-    if (proto == "dvtm_ac204.proto" || proto == "dvtm_oq101.proto")
+    if (proto == "dvtm_ac204.proto" || proto == "dvtm_oq101.proto" || proto == "dvtm_dh2501.proto")
         color = pb_sub(pb_find(stream, 4));
     else if (proto == "dvtm_AVATA360.proto" || proto == "dvtm_eagle4_wa530.proto")
         color = pb_sub(pb_find(pb_sub(pb_find(stream, 2)), 4));
@@ -1861,7 +1865,7 @@ VideoLogProfile video_log_profile(const std::string& path) {
 
     std::vector<uint8_t> buf;
     for (const Track& tk : mv.tracks) {
-        if (tk.sample_type != fourcc("djmd") || tk.samples.empty()) continue;
+        if (!tk.dvtm() || tk.samples.empty()) continue;
         const Sample& sm = tk.samples[0];
         if (sm.size < 2 || sm.size > (16u << 20) || !src.readVec(sm.offset, sm.size, buf)) continue;
         // dvtm_library.proto's ColorMode: 2 D-Log, 19 D-Log M (22 D-Log2, 9 HLG).
@@ -1972,26 +1976,152 @@ std::vector<LensCalibration> insta360_lenses(const std::string& offset) {
     return out;
 }
 
-// PanoDewarpParams entries 3 and 4 (native_refine_far slave, master); the
-// other 22 are empty on every clip read. Track by the measured fit of each set
-// to each track's frames: docs/notes/imu-gps-for-sfm.md §2.3.
+// Per lens a digit, then 133 bytes in hex: "KaNDaOC@mERa" ff "13", its index,
+// the lenses' side-by-side frame, f cx cy, theta k1..k4, 16 zero bytes, R, t.
+// Read off QooCam 3 Ultra firmware 1.0.0 and 1.0.1; docs/datasets.md.
+std::vector<LensCalibration> kandao_lenses(const std::string& hex) {
+    constexpr size_t kRec = 133;
+    std::vector<LensCalibration> out;
+    std::vector<Mat3> cam_from_world;
+    auto nibble = [](char c) {
+        return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                                            : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+    };
+    for (size_t at = 1; at + 2 * kRec <= hex.size(); at += 2 * kRec + 1) {
+        uint8_t b[kRec];
+        for (size_t i = 0; i < kRec; i++) {
+            const int hi = nibble(hex[at + 2 * i]), lo = nibble(hex[at + 2 * i + 1]);
+            if (hi < 0 || lo < 0) return {};
+            b[i] = (uint8_t)(hi << 4 | lo);
+        }
+        if (std::memcmp(b, "KaNDaOC@mERa", 12) != 0 || b[15] != out.size()) return {};
+        const int side = (int)le32(b + 20);
+        LensCalibration l;
+        l.lens = "kandao";
+        l.form = LensForm::ThetaPoly;
+        l.fx = l.fy = lef32(b + 24);
+        l.cx = lef32(b + 28) - (double)side * (double)out.size();
+        l.cy = lef32(b + 32);
+        for (int k = 0; k < 4; k++) l.k[k] = lef32(b + 36 + 4 * k);
+        l.width = l.height = side;
+        l.track = (int)out.size();
+        Mat3 R;
+        for (int k = 0; k < 9; k++) R[(size_t)k] = lef32(b + 68 + 4 * k);
+        const double v[] = {l.fx, l.cx, l.cy, l.k[0], l.k[1], l.k[2], l.k[3], R[0], R[4], R[8]};
+        for (double x : v)
+            if (!std::isfinite(x)) return {};
+        if (!(l.fx > 0) || side <= 0 || (int)le32(b + 16) < side * (int)(out.size() + 1)) return {};
+        cam_from_world.push_back(R);
+        out.push_back(l);
+    }
+    if (out.size() < 2) return {};
+    // R is camera from world: so read, distant edges meet across the seam to a
+    // pixel; transposed, 1.3 degrees off. t's unit is unstated: left out, as DJI's.
+    for (size_t i = 0; i < out.size(); i++) {
+        const Mat3 R = mul(cam_from_world[0], transpose(cam_from_world[i]));
+        for (int k = 0; k < 9; k++) out[i].rig_from_cam[k] = R[(size_t)k];
+        out[i].has_pose = true;
+    }
+    return out;
+}
+
+// The body's silhouette (DewarpParams 22, 23): an open contour across the
+// bottom of the frame, prefixed with a repeat of one of its points. Closed on
+// the far side from the axis, as telemetry-parser's occlusion_mask does.
+static std::vector<double> dji_body_outline(const std::vector<PbField>& d, const LensCalibration& l) {
+    auto floats = [&](uint32_t num) {
+        std::vector<double> v;
+        const PbField* f = pb_find(d, num);
+        if (f && f->wire == 2)
+            for (size_t i = 0; i + 4 <= f->len; i += 4) v.push_back((double)lef32(f->data + i));
+        return v;
+    };
+    const std::vector<double> xs = floats(22), ys = floats(23);
+    std::vector<std::pair<double, double>> pts;
+    for (size_t i = 0; i < std::min(xs.size(), ys.size()); i++) {
+        if (!std::isfinite(xs[i]) || !std::isfinite(ys[i])) return {};
+        pts.push_back({xs[i], ys[i]});
+    }
+    bool zero = true;
+    for (const auto& p : pts) zero = zero && p.first == 0 && p.second == 0;
+    if (pts.size() < 3 || zero) return {};
+    bool ring = false;
+    for (size_t j = 1; j < pts.size(); j++) {
+        if (pts[j] != pts[0]) continue;
+        if (j + 1 == pts.size()) {
+            pts.pop_back();
+            ring = true;
+        } else {
+            pts.erase(pts.begin());
+        }
+        break;
+    }
+    if (!ring) {
+        auto angle = [&](const std::pair<double, double>& p) { return std::atan2(p.second - l.cy, p.first - l.cx); };
+        auto wrap = [](double a) { return a - 2 * M_PI * std::round(a / (2 * M_PI)); };
+        double sweep_sum = 0;
+        for (size_t i = 1; i < pts.size(); i++) sweep_sum += wrap(angle(pts[i]) - angle(pts[i - 1]));
+        if (!(std::fabs(sweep_sum) <= 170 * M_PI / 180)) return {};
+        double sweep = std::fabs(angle(pts.front()) - angle(pts.back()));
+        if (sweep > M_PI) sweep = 2 * M_PI - sweep;
+        const double far_x = std::max(std::fabs(l.cx), std::fabs(l.width - l.cx));
+        const double far_y = std::max(std::fabs(l.cy), std::fabs(l.height - l.cy));
+        const double reach = 2 * std::hypot(far_x, far_y) / std::cos(0.5 * sweep);
+        for (const auto& p : {pts.back(), pts.front()}) {
+            const double dx = p.first - l.cx, dy = p.second - l.cy, r = std::hypot(dx, dy);
+            if (!(r > 0)) return {};
+            pts.push_back({l.cx + dx / r * reach, l.cy + dy / r * reach});
+        }
+    }
+    std::vector<double> out;
+    for (const auto& p : pts) {
+        out.push_back(p.first);
+        out.push_back(p.second);
+    }
+    return out;
+}
+
+// PanoDewarpParams as telemetry-parser's dji/rig.rs reads it: where the body's
+// schema keeps it, its default slot pair, and which video track the master lens
+// went to. Checked against lens-to-lens matches: docs/notes/imu-gps-for-sfm.md §2.3.
 std::vector<LensCalibration> djmd_lenses(const uint8_t* sample, size_t n) {
     std::vector<LensCalibration> out;
     const auto top = pb_fields(sample, n);
     const auto hdr = pb_sub(pb_find(pb_sub(pb_find(top, 1)), 1));
     const std::string proto = pb_string(pb_find(hdr, 1));
-    // The Osmo 360 II writes this format under dvtm_OQ102.proto.
-    if (proto != "dvtm_AVATA360.proto" && proto != "dvtm_OQ102.proto") return out;
-    const auto pano = pb_sub(pb_find(pb_sub(pb_find(top, 2)), 5));
-    for (const auto& [entry, track, name] : {std::tuple{4u, 0, "master"}, std::tuple{3u, 1, "slave"}}) {
-        const auto d = pb_sub(pb_find(pano, entry));
+    const std::string product = pb_string(pb_find(hdr, 10));
+    // The schema goes by product: the Osmo 360 (and Xtra 360) keeps the pairs
+    // at 6, the Avata 360's layout (the Osmo 360 II and Air write it too) at 5.
+    auto has = [&](const char* s) { return proto.find(s) != std::string::npos; };
+    bool oq101 = false;
+    if (product == "Osmo 360" || product == "DJI Osmo360" || product == "XTRA 360")
+        oq101 = true;
+    else if (product == "DJI Avata360" || product == "Osmo 360 II" || product == "Osmo 360 Air")
+        oq101 = false;
+    else if (has("oq101") || has("OQ101") || has("dh2501"))
+        oq101 = true;
+    else if (!has("wa530") && !has("WA530") && proto != "dvtm_AVATA360.proto" && proto != "dvtm_OQ102.proto")
+        return out;
+    const auto stream = pb_sub(pb_find(top, 2));
+    const auto pano = pb_sub(pb_find(stream, oq101 ? 6 : 5));
+    const PbField* mode_f = pb_find(pb_sub(pb_find(stream, oq101 ? 7 : 6)), 1);
+    const int mode = mode_f && mode_f->wire == 0 ? (int)mode_f->varint : 0;
+    // The Osmo 360 and Xtra 360 record the master lens (yaw 0) to the second track.
+    const bool master_first = !oq101;
+    // (slave, master) slots: the stitch ladder's rung 11, refined at infinity,
+    // the unlabelled far pair; lens guards or under water first in those modes.
+    std::vector<std::pair<uint32_t, uint32_t>> order{{17, 18}, {1, 2}, {3, 4}};
+    if (mode == 1) order.insert(order.begin(), {5, 6});
+    if (mode == 2) order.insert(order.begin(), {9, 10});
+    auto read = [&](uint32_t slot, int track, const char* name, LensCalibration& l) {
+        const auto d = pb_sub(pb_find(pano, slot));
         auto f32 = [&](uint32_t num) {
             const PbField* f = pb_find(d, num);
             return f && f->wire == 5 ? f->f32() : 0.0;
         };
-        // lens_model 8 is the form measured above; another code is another model.
-        if (f32(24) != 8.0) continue;
-        LensCalibration l;
+        // A unified-sphere lens states its xi; this theta polynomial has none.
+        if (f32(9) != 0.0) return false;
+        l = LensCalibration();
         l.track = track;
         l.lens = name;
         l.fx = f32(1); l.fy = f32(2); l.cx = f32(3); l.cy = f32(4);
@@ -2004,16 +2134,98 @@ std::vector<LensCalibration> djmd_lenses(const uint8_t* sample, size_t n) {
             l.p1 = (double)lef32(p->data);
             l.p2 = (double)lef32(p->data + 4);
         }
-        if (l.fx > 0 && l.fy > 0 && l.width > 0 && l.height > 0) out.push_back(l);
+        // No tangential pair: the table is OpenCV's k1 k2 p1 p2 k3 order.
+        if (l.p1 == 0 && l.p2 == 0) {
+            l.p1 = l.k[2]; l.p2 = l.k[3];
+            l.k[2] = l.k[3] = 0;
+        }
+        // Camera from body is Ry(yaw) Rz(roll) Rx(pitch - 90), OpenCV axes.
+        const double rad = M_PI / 180.0;
+        auto rot = [](int axis, double a) {
+            const double c = std::cos(a), s = std::sin(a);
+            if (axis == 0) return Mat3{1, 0, 0, 0, c, -s, 0, s, c};
+            if (axis == 1) return Mat3{c, 0, s, 0, 1, 0, -s, 0, c};
+            return Mat3{c, -s, 0, s, c, 0, 0, 0, 1};
+        };
+        const Mat3 body_from_cam = transpose(mul(rot(1, f32(12) * rad),
+                                                 mul(rot(2, f32(14) * rad), rot(0, (f32(13) - 90) * rad))));
+        for (int k = 0; k < 9; k++) l.rig_from_cam[k] = body_from_cam[(size_t)k];
+        l.occlusion = dji_body_outline(d, l);
+        const double v[] = {l.fx, l.fy, l.cx, l.cy, l.k[0], l.k[1], l.k[2], l.k[3], l.k[4], l.p1, l.p2};
+        for (double x : v)
+            if (!std::isfinite(x)) return false;
+        return l.fx > 0 && l.fy > 0 && l.width > 0 && l.height > 0;
+    };
+    for (const auto& [slave_slot, master_slot] : order) {
+        LensCalibration master, slave;
+        if (!read(master_slot, master_first ? 0 : 1, "master", master) ||
+            !read(slave_slot, master_first ? 1 : 0, "slave", slave))
+            continue;
+        out = master_first ? std::vector<LensCalibration>{master, slave}
+                           : std::vector<LensCalibration>{slave, master};
+        // The rig frame is the first track's lens; DJI states no baseline.
+        Mat3 R0;
+        for (int k = 0; k < 9; k++) R0[(size_t)k] = out[0].rig_from_cam[k];
+        for (LensCalibration& l : out) {
+            Mat3 R;
+            for (int k = 0; k < 9; k++) R[(size_t)k] = l.rig_from_cam[k];
+            R = mul(transpose(R0), R);
+            for (int k = 0; k < 9; k++) l.rig_from_cam[k] = R[(size_t)k];
+            l.has_pose = true;
+        }
+        // An Avata 360 flies with the master lens to the sky (docs/datasets.md).
+        if (product == "DJI Avata360" || proto == "dvtm_AVATA360.proto") {
+            const LensCalibration& m = master_first ? out[0] : out[1];
+            for (LensCalibration& l : out)
+                for (int k = 0; k < 3; k++) l.rig_up[k] = m.rig_from_cam[3 * k + 2];
+        }
+        return out;
     }
-    return out;
+    return {};
 }
 
 namespace {
 
-// One track per lens, in lens order or (stream type 4, an X5) reversed. A
-// track is the centred crop window of its lens's share of the string's frame,
-// scaled: an X5 keeps 5312 of 5376, which is 1.2 % of focal.
+// Lens `i` of `n` into a `lens_w` x `lens_h` picture: the centred crop window of
+// its share of the string's frame, scaled (an X5 keeps 5312 of 5376, 1.2 % of
+// focal), with the X4's 8000 x 6000 frame's own vertical margin taken off.
+void insta_fit_lens(LensCalibration& l, size_t i, size_t n, double lens_w, int lens_h,
+                    const InstaMeta& meta) {
+    const double frame_w = (double)l.width / (double)n;
+    const bool cropped = meta.crop_src_w == frame_w && meta.crop_dst_w > 0 &&
+                         meta.crop_dst_w <= frame_w;
+    const double window = cropped ? meta.crop_dst_w : frame_w;
+    const double s = lens_w / window, margin = 0.5 * (frame_w - window),
+                 margin_y = 0.5 * ((double)l.height - window);
+    l.cx = (l.cx - frame_w * (double)i - margin) * s;
+    l.cy = (l.cy - margin_y) * s;
+    l.fx *= s;
+    l.fy *= s;
+    l.width = (int)std::lround(lens_w);
+    l.height = lens_h;
+}
+
+// In track order, the rig frame made the first lens's, as a cam0-first rig expects.
+void insta_rig_from_first(std::vector<LensCalibration>& lenses) {
+    std::sort(lenses.begin(), lenses.end(),
+              [](const LensCalibration& a, const LensCalibration& b) { return a.track < b.track; });
+    Mat3 R0;
+    for (int k = 0; k < 9; k++) R0[(size_t)k] = lenses[0].rig_from_cam[k];
+    const Vec3 t0{lenses[0].rig_from_cam_t[0], lenses[0].rig_from_cam_t[1], lenses[0].rig_from_cam_t[2]};
+    for (LensCalibration& l : lenses) {
+        Mat3 R;
+        for (int k = 0; k < 9; k++) R[(size_t)k] = l.rig_from_cam[k];
+        R = mul(transpose(R0), R);
+        const Vec3 t = mul(transpose(R0),
+                           Vec3{l.rig_from_cam_t[0], l.rig_from_cam_t[1], l.rig_from_cam_t[2]} - t0);
+        for (int k = 0; k < 9; k++) l.rig_from_cam[k] = R[(size_t)k];
+        l.rig_from_cam_t[0] = t.x;
+        l.rig_from_cam_t[1] = t.y;
+        l.rig_from_cam_t[2] = t.z;
+    }
+}
+
+// One track per lens, in lens order or (stream type 4, an X5) reversed.
 std::vector<LensCalibration> insta_track_lenses(const Source& src, const Movie& mv) {
     uint64_t extra = 0;
     if (!insta_detect(src) || !insta_extra_size(src, extra)) return {};
@@ -2032,39 +2244,114 @@ std::vector<LensCalibration> insta_track_lenses(const Source& src, const Movie& 
         LensCalibration& l = lenses[i];
         l.track = (int)(!packed && meta.stream_type == 4 ? n - 1 - i : i);
         const Track& tk = *video[packed ? 0 : (size_t)l.track];
-        const double lens_w = packed ? (double)tk.width / (double)n : (double)tk.width;
-        const double frame_w = (double)l.width / (double)n;
-        const bool cropped = meta.crop_src_w == frame_w && meta.crop_dst_w > 0 &&
-                             meta.crop_dst_w <= frame_w;
-        const double window = cropped ? meta.crop_dst_w : frame_w;
-        // The square window sits in the middle of the lens's frame, which an X4
-        // states as 8000 x 6000: its own margin each way, or the centre lands
-        // 680 px high on a 3840 px lens.
-        const double s = lens_w / window, margin = 0.5 * (frame_w - window),
-                     margin_y = 0.5 * ((double)l.height - window);
-        l.cx = (l.cx - frame_w * (double)i - margin) * s;
-        l.cy = (l.cy - margin_y) * s;
+        insta_fit_lens(l, i, n, packed ? (double)tk.width / (double)n : (double)tk.width, tk.height, meta);
+    }
+    insta_rig_from_first(lenses);
+    // An Antigravity A1 flies with its second track's lens to the sky.
+    if (n == 2 && meta.camera.find("Antigravity A1") != std::string::npos)
+        for (LensCalibration& l : lenses)
+            for (int k = 0; k < 3; k++) l.rig_up[k] = lenses[1].rig_from_cam[3 * k + 2];
+    return lenses;
+}
+
+// The width and height a JPEG's frame header states; false for any other file.
+bool jpeg_size(const Source& src, int& w, int& h) {
+    uint8_t b[9];
+    if (!src.read(0, b, 2) || b[0] != 0xFF || b[1] != 0xD8) return false;
+    for (uint64_t at = 2; at + 4 <= src.size();) {
+        if (!src.read(at, b, 4) || b[0] != 0xFF) return false;
+        const uint8_t m = b[1];
+        if (m == 0xFF) { at++; continue; }
+        const uint64_t len = (uint64_t)b[2] << 8 | b[3];
+        // Every SOF but the DHT, JPG and DAC markers that share the range.
+        if (m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
+            if (!src.read(at + 4, b, 5)) return false;
+            h = (int)((uint32_t)b[1] << 8 | b[2]);
+            w = (int)((uint32_t)b[3] << 8 | b[4]);
+            return w > 0 && h > 0;
+        }
+        if (m == 0xDA || len < 2) return false;
+        at += 2 + len;
+    }
+    return false;
+}
+
+// An Insta360 photo (.insp): one JPEG with the lenses side by side, and after
+// it the trailer a video carries, calibration included.
+std::vector<LensCalibration> insta_photo_lenses(const Source& src) {
+    uint64_t extra = 0;
+    int w = 0, h = 0;
+    if (!insta_detect(src) || !insta_extra_size(src, extra) || !jpeg_size(src, w, h)) return {};
+    const InstaMeta meta = insta_read_meta(src, insta_records(src, extra));
+    std::vector<LensCalibration> lenses = insta360_lenses(insta_best_offset(meta));
+    const size_t n = lenses.size();
+    if (n < 2 || (double)w != (double)n * (double)h) return {};
+    for (size_t i = 0; i < n; i++) {
+        lenses[i].track = (int)i;
+        insta_fit_lens(lenses[i], i, n, (double)w / (double)n, h, meta);
+    }
+    insta_rig_from_first(lenses);
+    return lenses;
+}
+
+// A DJI proxy (.LRF, .XRF) resizes each track's picture into its one 2:1 track,
+// side by side: lens k is slot k, and cam<k> its folder. About pixel centres:
+// measured -0.25 px against -0.37 px at 1024, imu-gps-for-sfm.md §2.3.
+void dji_fit_proxy(const Movie& mv, std::vector<LensCalibration>& lenses) {
+    std::vector<const Track*> video;
+    for (const Track& tk : mv.tracks)
+        if (tk.handler == fourcc("vide") && tk.width > 0 && tk.height > 0) video.push_back(&tk);
+    const size_t n = lenses.size();
+    if (n < 2 || video.size() != 1 || (size_t)video[0]->width != n * (size_t)video[0]->height) return;
+    const int side = video[0]->height;
+    for (LensCalibration& l : lenses) {
+        if (l.width <= 0 || l.height <= 0) continue;
+        const double sx = (double)side / l.width, sy = (double)side / l.height;
+        l.fx *= sx;
+        l.fy *= sy;
+        l.cx = (l.cx + 0.5) * sx - 0.5;
+        l.cy = (l.cy + 0.5) * sy - 0.5;
+        for (size_t i = 0; i + 1 < l.occlusion.size(); i += 2) {
+            l.occlusion[i] = (l.occlusion[i] + 0.5) * sx - 0.5;
+            l.occlusion[i + 1] = (l.occlusion[i + 1] + 0.5) * sy - 0.5;
+        }
+        l.width = l.height = side;
+    }
+}
+
+// A QooCam's lenses packed into its one track, stacked or side by side in
+// LENS_INDEX order (lens k is slot k, cam<k> its folder), each scaled whole.
+std::vector<LensCalibration> kandao_track_lenses(const Source& src, const Movie& mv) {
+    if (mv.kvar_size == 0) return {};
+    // LENS comes before the logs: the box's head holds it.
+    std::vector<uint8_t> head;
+    if (!src.readVec(mv.kvar_off, (size_t)std::min<uint64_t>(mv.kvar_size, 1 << 16), head)) return {};
+    const kandao::Field* f = nullptr;
+    const std::vector<kandao::Field> var = kandao::fields(head.data(), head.size());
+    if (!(f = kandao::find(var, "LENS"))) return {};
+    std::vector<LensCalibration> lenses = kandao_lenses(f->str());
+    const Track* video = nullptr;
+    for (const Track& tk : mv.tracks)
+        if (tk.handler == fourcc("vide") && tk.width > 0 && tk.height > 0) video = video ? video : &tk;
+    const size_t n = lenses.size();
+    if (!video || n < 2) return {};
+    const bool stacked = video->height > video->width;
+    // An export already stitched is 2:1 as well: only the camera's own frames.
+    std::vector<uint8_t> fixb;
+    if (mv.kfix_size > 0 && mv.kfix_size <= (1u << 20)) src.readVec(mv.kfix_off, (size_t)mv.kfix_size, fixb);
+    const std::vector<kandao::Field> fix = kandao::fields(fixb.data(), fixb.size());
+    if (kandao::byte_value(fix, "STITCHED") == 1 || kandao::byte_value(fix, "STEREO") == 1 ||
+        (!stacked && kandao::byte_value(fix, "STITCHED") != 0))
+        return {};
+    const int side = stacked ? video->height / (int)n : video->width / (int)n;
+    if ((stacked ? video->width : video->height) != side) return {};
+    for (LensCalibration& l : lenses) {
+        const double s = (double)side / l.width;
         l.fx *= s;
         l.fy *= s;
-        l.width = (int)std::lround(lens_w);
-        l.height = tk.height;
-    }
-    std::sort(lenses.begin(), lenses.end(),
-              [](const LensCalibration& a, const LensCalibration& b) { return a.track < b.track; });
-    // The rig frame is the first track's lens, as a cam0-first rig expects.
-    Mat3 R0;
-    for (int k = 0; k < 9; k++) R0[(size_t)k] = lenses[0].rig_from_cam[k];
-    const Vec3 t0{lenses[0].rig_from_cam_t[0], lenses[0].rig_from_cam_t[1], lenses[0].rig_from_cam_t[2]};
-    for (LensCalibration& l : lenses) {
-        Mat3 R;
-        for (int k = 0; k < 9; k++) R[(size_t)k] = l.rig_from_cam[k];
-        R = mul(transpose(R0), R);
-        const Vec3 t = mul(transpose(R0),
-                           Vec3{l.rig_from_cam_t[0], l.rig_from_cam_t[1], l.rig_from_cam_t[2]} - t0);
-        for (int k = 0; k < 9; k++) l.rig_from_cam[k] = R[(size_t)k];
-        l.rig_from_cam_t[0] = t.x;
-        l.rig_from_cam_t[1] = t.y;
-        l.rig_from_cam_t[2] = t.z;
+        l.cx = (l.cx + 0.5) * s - 0.5;
+        l.cy = (l.cy + 0.5) * s - 0.5;
+        l.width = l.height = side;
     }
     return lenses;
 }
@@ -2073,20 +2360,23 @@ std::vector<LensCalibration> lenses_of(const Source& src) {
     Movie mv;
     bool is_mp4 = false;
     std::string error;
-    if (!read_movie(src, mv, is_mp4, error)) return {};
+    // An .insp reads as a movie with no tracks: the trailer is all it finds.
+    if (!read_movie(src, mv, is_mp4, error) || mv.tracks.empty()) return insta_photo_lenses(src);
     if (std::vector<LensCalibration> insta = insta_track_lenses(src, mv); !insta.empty()) return insta;
     std::vector<uint8_t> buf;
     for (const Track& tk : mv.tracks) {
-        if (tk.sample_type != fourcc("djmd")) continue;
+        if (!tk.dvtm()) continue;
         for (size_t i = 0; i < tk.samples.size() && i < 8; i++) {
             const Sample& sm = tk.samples[i];
             if (sm.size < 2 || sm.size > (16u << 20) || !src.readVec(sm.offset, sm.size, buf))
                 continue;
             std::vector<LensCalibration> lenses = djmd_lenses(buf.data(), buf.size());
-            if (!lenses.empty()) return lenses;
+            if (lenses.empty()) continue;
+            dji_fit_proxy(mv, lenses);
+            return lenses;
         }
     }
-    return {};
+    return kandao_track_lenses(src, mv);
 }
 
 }  // namespace
@@ -2121,7 +2411,7 @@ VideoCamera video_camera(const std::string& path) {
     if (!read_movie(src, mv, is_mp4, error)) return out;
     std::vector<uint8_t> buf;
     for (const Track& tk : mv.tracks) {
-        if (tk.sample_type != fourcc("djmd")) continue;
+        if (!tk.dvtm()) continue;
         for (size_t i = 0; i < tk.samples.size() && i < 8; i++) {
             const Sample& sm = tk.samples[i];
             if (sm.size < 2 || sm.size > (16u << 20) || !src.readVec(sm.offset, sm.size, buf))

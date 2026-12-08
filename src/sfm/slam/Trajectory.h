@@ -53,6 +53,12 @@ struct TrackedFrame {
     float near_depth = 0;       // ... and the lower quartile: what moves first
     int tracked = 0;            // points the pose rests on
     double path = 0;            // distance travelled since the chunk began
+    // How far the picture moved since the frame before, grey pixels (the
+    // features' median): what smears it. Negative where nothing was followed.
+    float flow = -1;
+    // Which of the chunk's maps posed it. A map started again where the last
+    // was lost (images alone) keeps the path whole and its scale a guess.
+    int piece = 0;
 };
 
 struct TrackedChunk {
@@ -66,6 +72,10 @@ struct TrackedChunk {
     double up_spread_deg = 0;     // how well the frames' gravity votes agreed
     double gravity = 0;           // m/s^2, refitted free: 9.81 when all is well
     int keyframes = 0;
+    // Images alone, how often its size rests on the camera's pace and not on
+    // a measurement: maps joined across a gap, and slips of a map's unit
+    // taken out. A file from before these were counted reads as its maps less one.
+    int joins = 0, slips = 0;
 };
 
 // A lens's place on the tracked rig: x_rig = R x_cam + t, t in metres.
@@ -81,6 +91,7 @@ struct Trajectory {
     double fps = 0;                     // of the source: frame i is shown at i / fps
     bool full_sphere = false;           // turning the camera loses no view
     bool lens_from_file = false;        // tracked through the file's own calibration
+    bool pieced = true;                 // the frames say which piece they are of (a file from before may not)
     // The lens the tracker searched out where the file stated none, in the
     // grey frame's pixels; empty otherwise.
     std::vector<Camera> lens_cameras;
@@ -105,14 +116,24 @@ struct Trajectory {
 // are posed, in one chunk, and within `max_gap` frames.
 bool poseAt(const Trajectory& tr, int64_t index, TrackedFrame& out, int64_t max_gap = 8);
 
+// Chunk `c`'s frames left with no pose: a reconstruction is not to go by it.
+void dropChunk(Trajectory& tr, size_t c);
+// The pictures a dataset keeps are the followed ones turned `clockwise`
+// degrees, a multiple of 90: each lens restated as the one such a picture is
+// taken through, so a frame's pose is the written picture's.
+void turnPictures(Trajectory& tr, int clockwise);
+
 // A text file, one line a frame: what extraction leaves beside the frames it
 // kept for the reconstruction to start from (sfm/map/TrackPriors.h).
 bool writeTrajectory(const std::string& path, const Trajectory& tr);
 bool readTrajectory(const std::string& path, Trajectory& tr, std::string& error);
+// Seconds the track found between its video's clock and the sensor log's,
+// from the file's head alone; false where it calibrated none.
+bool trackClockOffset(const std::string& path, double& seconds);
 
-// Source frames to keep, `min_gap` apart or more: one each time the camera has
-// moved (1 - overlap) of the distance to what is near it, or turned that share
-// of `fov` radians unless it sees the whole sphere; every `fallback` where untracked.
+// Source frames to keep, `min_gap` apart or more, by how far the view moved
+// (docs/notes/slam-pass.md, section 3); every `fallback` where untracked.
+// `fov` is radians across the frame, unused for a whole sphere.
 std::vector<int64_t> planByOverlap(const Trajectory& tr, double overlap, double fov,
                                    int64_t min_gap, int64_t fallback);
 

@@ -49,6 +49,7 @@ static const uint kInLossMap = 1u << 15;
 static const uint kInRenderRgbFmtShift = 16u;
 static const uint kInRefRgbFmtShift = 18u;
 static const uint kInSegIgnMask = 1u << 20;
+static const uint kInClipKeep = 1u << 21;
 
 // out_flags bits (v_* buffer present), in PerPixelGrads field order.
 static const uint kOutVRenderRgb = 1u << 0;
@@ -96,6 +97,7 @@ struct PplParams {
     float* v_normal_dist;
     float* v_median_depth;
     float* v_median_normal;
+    float* clip_keep;     // [B,H,W] share of the SSIM window that is unclipped photo
     float weights[kNW];
     int B;
     uint ppi;             // pixels per image (H_render * W_render)
@@ -340,6 +342,11 @@ void _ms_load_pixel(PplParams p, int batch_idx, gindex_t idx, int x_dst,
     }
 }
 
+[ForceInline]
+float _ms_clip_cover(PplParams p, gindex_t idx) {
+    return (p.in_flags & kInClipKeep) != 0 ? 1.0f - p.clip_keep[idx] : 0.0f;
+}
+
 // One partial per wave and raw loss (256 / 8 waves at llvmpipe's width), so
 // every loss reduces behind one barrier rather than two each.
 groupshared float _ms_red[32 * kNRaw];
@@ -376,7 +383,8 @@ void ppl_fwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
             render_rgb, ref_rgb, render_depth, ref_depth_v, render_normal,
             depth_normal, ref_normal_v, render_Ts, rgb_dist, depth_dist,
             normal_dist, median_depth, median_normal, ref_alpha_v, rgb_mask_v,
-            p.has_mask != 0, alpha_mask_v, p.saturation_threshold, p.weights);
+            p.has_mask != 0, alpha_mask_v, p.saturation_threshold,
+            _ms_clip_cover(p, idx), p.weights);
 
         if ((p.in_flags & kInLossMap) != 0) {
             p.loss_map[idx] = abs(
@@ -471,7 +479,8 @@ void ppl_bwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         render_rgb, ref_rgb, render_depth, ref_depth_v, render_normal,
         depth_normal, ref_normal_v, render_Ts, rgb_dist, depth_dist,
         normal_dist, median_depth, median_normal, ref_alpha_v, rgb_mask_v,
-        p.has_mask != 0, alpha_mask_v, p.saturation_threshold, p.weights, v_losses,
+        p.has_mask != 0, alpha_mask_v, p.saturation_threshold,
+        _ms_clip_cover(p, idx), p.weights, v_losses,
         v_render_rgb, v_ref_rgb,
         v_render_depth, v_ref_depth, v_render_normal, v_depth_normal,
         v_ref_normal, v_render_Ts, v_rgb_dist, v_depth_dist, v_normal_dist,

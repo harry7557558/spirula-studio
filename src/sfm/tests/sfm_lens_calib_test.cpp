@@ -435,12 +435,78 @@ static void test_real_clip() {
     }
 }
 
+// A DJI M4E photo's XMP, as the drone writes it (one of /media/.../大疆M4E采集).
+static const char* kM4eXmp =
+    "<rdf:Description drone-dji:DewarpFlag=\"0\"\n"
+    " drone-dji:DewarpData=\"2026-05-19;3706.748694329488,3706.748694329488,-8.041383558211,"
+    "-0.364297701346,-0.108835689651,0.005137029862,0.000247760418,-0.000204839625,-0.018776085337\"\n"
+    " drone-dji:DewarpDataK6=\"2026-05-19;3700.136320890100,3700.136320890100,-7.696742381040,"
+    "0.188410757315,-6.041059923019,13.649070428629,0.000264528984,-0.000192775966,-4.119757534396,"
+    "-5.954201875154,13.160632493208,-3.092166725239\"\n"
+    " drone-dji:CalibratedOpticalCenterX=\"2640.000000\"\n"
+    " drone-dji:CalibratedOpticalCenterY=\"1978.000000\"/>";
+
+static std::string g_xmp;
+static std::string fakeXmp(const std::string&) { return g_xmp; }
+
+static void test_photo_lens() {
+    LensCalibration l;
+    check(djiPhotoLens(kM4eXmp, 5280, 3956, l) && l.form == LensForm::OpenCV && l.lens == "DewarpDataK6" &&
+              std::fabs(l.cx - 2632.303) < 1e-3 && std::fabs(l.cy - 1978.188) < 1e-3 && l.den[2] != 0,
+          "photo lens: the K6 model, its centre offset from the frame's middle");
+    LensFit fit;
+    check(lensParams(l, CamModel::FullOpenCV, fit) && fit.params.size() == 12 && fit.max_px == 0 &&
+              fit.params[4] == l.k[0] && fit.params[11] == l.den[2],
+          "photo lens: full-opencv holds it as stated");
+    check(lensParams(l, CamModel::OpenCV, fit) && fit.max_px > 1 && fit.max_px < 20,
+          "photo lens: opencv refits, its worst error reported: " + std::to_string(fit.max_px));
+    LensCalibration half;
+    check(djiPhotoLens(kM4eXmp, 2640, 1978, half) && std::fabs(half.fx - 0.5 * l.fx) < 1e-6,
+          "photo lens: a half-size copy scales");
+    check(!djiPhotoLens(kM4eXmp, 3956, 5280, half), "photo lens: a turned one does not");
+    std::string flat = kM4eXmp;
+    flat.replace(flat.find("DewarpFlag=\"0\""), 15, "DewarpFlag=\"1\"");
+    check(!djiPhotoLens(flat, 5280, 3956, half), "photo lens: nothing for a dewarped picture");
+
+    // Applied to the group whose first photo states it, unless a setting covers it.
+    std::vector<ImageEntry> images{{"m4e/a", 0}, {"m4e/b", 0}, {"phone/c", 0}};
+    std::vector<FeatureSet> feats(3);
+    for (FeatureSet& f : feats) f.width = 5280, f.height = 3956;
+    feats[2].width = 4000, feats[2].height = 3000;
+    CameraSetupOptions opt;
+    opt.mode = CameraMode::Folder;
+    opt.mode_explicit = true;
+    opt.model = CamModel::FullOpenCV;
+    CameraSetup cs = buildCameras(images, feats, opt);
+    g_xmp = kM4eXmp;
+    auto path_of = [](const std::string& n) { return n.rfind("m4e/", 0) == 0 ? n : std::string(); };
+    auto plans = applyPhotoLenses(cs, images, feats, opt, path_of, fakeXmp);
+    const Camera& m4e = cs.cameras.at(cs.ids[0]);
+    check(plans.size() == 1 && plans[0].use == LensUse::Used && m4e.k5 == l.den[1] &&
+              cs.focal_known.count(cs.ids[0]) && !cs.held.count(cs.ids[0]) &&
+              cs.cameras.at(cs.ids[2]).k1 == 0,
+          "photo lens: its group starts at it, unheld; another folder does not");
+    opt.exact = true;
+    cs = buildCameras(images, feats, opt);
+    applyPhotoLenses(cs, images, feats, opt, path_of, fakeXmp);
+    check(cs.held.count(cs.ids[0]), "photo lens: held where --exact-intrinsics says");
+    opt.exact = false;
+    std::vector<CameraOverride> ovr;
+    parseCameraOverride("m4e=3000", OverrideKind::Focal, ovr);
+    opt.overrides = ovr;
+    cs = buildCameras(images, feats, opt);
+    plans = applyPhotoLenses(cs, images, feats, opt, path_of, fakeXmp);
+    check(plans.size() == 1 && plans[0].use == LensUse::Override && cs.cameras.at(cs.ids[0]).focal() == 3000,
+          "photo lens: a focal given for the folder wins");
+}
+
 static int cmdLensCalibTest(int, char**) {
     test_params();
     test_precedence();
     test_nested_model();
     test_collect();
     test_real_clip();
+    test_photo_lens();
     std::printf("%s\n", fails ? "FAIL" : "PASS");
     return fails ? 1 : 0;
 }

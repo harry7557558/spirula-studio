@@ -33,6 +33,14 @@ void fused_ssim_backward(
 );
 
 
+const float* ssim_keep_coverage(
+    TorchTensorView img1,           // [B, H, W, 3]
+    TorchTensorView img2,           // [B, H, W, 3]
+    TorchTensorView mask,           // [B, H, W] bool, or null
+    float saturation_threshold
+);
+
+
 float fused_ssim_inplace(
     TorchTensorView img1,           // [B, H, W, 3]
     TorchTensorView img2,           // [B, H, W, 3]
@@ -43,11 +51,13 @@ float fused_ssim_inplace(
     TorchTensorView ssim_loss_map,  // [B, H, W, 1] output, or null
     float ssim_loss_map_weight,
     int ssim_loss_map_mode,
-    // Positive: a pixel above it in every channel of BOTH images drops out,
-    // exactly as a masked one does.
+    // Positive: a pixel whose photo `img2` reaches it in any channel drops
+    // out, exactly as a masked one does.
     float saturation_threshold,
     // Positive: the blur sigma, in pixels, of blur-tolerant SSIM.
-    float blur_tolerance
+    float blur_tolerance,
+    // ssim_keep_coverage of the same images, or null to compute it here.
+    const float* clip_keep
 );
 
 
@@ -62,7 +72,8 @@ float fused_ssim_inplace_async(
     int ssim_loss_map_mode,
     float saturation_threshold,
     float blur_tolerance,
-    AsyncReadout<float>& readout
+    AsyncReadout<float>& readout,
+    const float* clip_keep
 );
 
 

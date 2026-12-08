@@ -580,6 +580,47 @@ SS_MSG(distortion_help,
     TR("Başlangıç bozulma katsayıları, modelin kendi sırasına göre \"k1,k2,...\"; "
        "PREFIX=k1,k2,... biçimini de alır"));
 
+SS_MSG(principal_point_help,
+    EN("Principal point to start from, \"cx,cy\" in pixels; also takes PREFIX=cx,cy. "
+       "Unset is the image centre"),
+    JA("主点の初期値。ピクセル単位で \"cx,cy\" と書きます。PREFIX=cx,cy の形も使えます。"
+       "未指定なら画像の中心"),
+    ZH_HANS("主点的初值，以像素写成 \"cx,cy\"。也可写成 PREFIX=cx,cy。不设则为图像中心"),
+    ZH_HANT("主點的初值，以像素寫成 \"cx,cy\"。也可寫成 PREFIX=cx,cy。不設則為影像中心"),
+    KO("주점의 시작값. 픽셀 단위 \"cx,cy\" 로 씁니다. PREFIX=cx,cy 형태도 됩니다. "
+       "지정하지 않으면 이미지 중심"),
+    DE("Startwert des Hauptpunkts, \"cx,cy\" in Pixeln; nimmt auch PREFIX=cx,cy. "
+       "Ohne Angabe die Bildmitte"),
+    FR("Point principal de départ, « cx,cy » en pixels ; accepte aussi PREFIX=cx,cy. "
+       "Sans valeur, le centre de l'image"),
+    ES("Punto principal de partida, \"cx,cy\" en píxeles; también acepta PREFIX=cx,cy. "
+       "Sin valor, el centro de la imagen"),
+    PT("Ponto principal inicial, \"cx,cy\" em pixels; também aceita PREFIX=cx,cy. "
+       "Sem valor, o centro da imagem"),
+    IT("Punto principale iniziale, \"cx,cy\" in pixel; accetta anche PREFIX=cx,cy. "
+       "Senza valore, il centro dell'immagine"),
+    NL("Beginwaarde van het hoofdpunt, \"cx,cy\" in pixels; neemt ook PREFIX=cx,cy. "
+       "Zonder waarde het beeldmidden"),
+    RU("Начальная главная точка, \"cx,cy\" в пикселях; принимает и PREFIX=cx,cy. "
+       "Без значения — центр изображения"),
+    TR("Başlangıç asal noktası, piksel olarak \"cx,cy\"; PREFIX=cx,cy biçimini de alır. "
+       "Verilmezse görüntü merkezi"));
+
+SS_MSG(exact_intrinsics_help,
+    EN("The --focal, --distortion or camera parameters given for the whole dataset are measured: hold them in every solve"),
+    JA("データセット全体に指定した --focal・--distortion・カメラパラメータは実測値として、すべての最適化で固定します"),
+    ZH_HANS("为整个数据集给出的 --focal、--distortion 或相机参数是实测值：在每次求解中保持不变"),
+    ZH_HANT("為整個資料集給出的 --focal、--distortion 或相機參數是實測值：在每次求解中保持不變"),
+    KO("데이터셋 전체에 지정한 --focal, --distortion, 카메라 매개변수는 측정값이므로 모든 최적화에서 고정합니다"),
+    DE("Die für den ganzen Datensatz angegebenen --focal, --distortion oder Kameraparameter sind gemessen: in jeder Optimierung festhalten"),
+    FR("Les --focal, --distortion ou paramètres de caméra donnés pour tout le jeu sont mesurés : les figer dans chaque optimisation"),
+    ES("Los --focal, --distortion o parámetros de cámara dados para todo el conjunto están medidos: mantenerlos en cada ajuste"),
+    PT("Os --focal, --distortion ou parâmetros de câmera dados para todo o conjunto são medidos: mantê-los em cada ajuste"),
+    IT("I --focal, --distortion o parametri di camera dati per tutto il dataset sono misurati: tenerli fissi in ogni ottimizzazione"),
+    NL("De voor de hele dataset opgegeven --focal, --distortion of cameraparameters zijn gemeten: in elke optimalisatie vasthouden"),
+    RU("Заданные для всего набора --focal, --distortion или параметры камеры измерены: не менять их ни в одной оптимизации"),
+    TR("Tüm veri kümesi için verilen --focal, --distortion veya kamera parametreleri ölçülmüştür: her çözümde sabit tutulur"));
+
 SS_MSG(exif_focal_help,
     EN("Use the focal length EXIF recorded when no --focal covers the group"),
     JA("--focal がそのグループを覆っていないとき、EXIF に記録された焦点距離を"
@@ -3525,6 +3566,21 @@ SS_MSG(track_help,
     RU("Траектория камеры от извлечения кадров (extract --slam): добавляет пары вдоль пути, отбрасывает пары с другим местом, начинает построение с её поз."),
     TR("Kare çıkarmanın bu görüntüler için yazdığı kamera izi (extract --slam): yol boyunca çift ekler, başka yerle eşleşenleri atar, haritalamayı pozlarından başlatır."));
 
+SS_MSG(track_use_help,
+    EN("Which chunks of a camera track the run uses (all, none, or):\n- auto: firm chunks, and ones with no scale slip found.\n- firm: only chunks with a file lens and IMU scale."),
+    JA("カメラ軌跡のどの区間を使うか（all、none のほか）:\n- auto: 確かな区間と、縮尺の滑りが見つからない区間。\n- firm: ファイルのレンズと IMU の縮尺がある区間のみ。"),
+    ZH_HANS("使用相机轨迹的哪些段（all、none，或）:\n- auto: 可靠的段，以及未发现缩放滑移的段。\n- firm: 仅有文件镜头标定和 IMU 缩放的段。"),
+    ZH_HANT("使用相機軌跡的哪些段（all、none，或）:\n- auto: 可靠的段，以及未發現縮放滑移的段。\n- firm: 僅有檔案鏡頭標定和 IMU 縮放的段。"),
+    KO("카메라 궤적의 어느 구간을 쓸지(all, none 또는):\n- auto: 확실한 구간과 축척 미끄러짐이 없는 구간.\n- firm: 파일 렌즈와 IMU 축척이 있는 구간만."),
+    DE("Welche Abschnitte einer Kamerabahn zählen (all, none oder):\n- auto: feste und solche ohne Maßstabssprung.\n- firm: nur mit Datei-Objektiv und IMU-Maßstab."),
+    FR("Segments de trajectoire utilisés (all, none, ou) :\n- auto : segments fermes, et ceux sans saut d’échelle.\n- firm : seulement objectif du fichier et échelle IMU."),
+    ES("Tramos de la trayectoria que se usan (all, none, o):\n- auto: tramos firmes y los que no saltan de escala.\n- firm: solo con lente del archivo y escala de IMU."),
+    PT("Trechos da trajetória que são usados (all, none, ou):\n- auto: trechos firmes e os sem salto de escala.\n- firm: só com lente do arquivo e escala de IMU."),
+    IT("Tratti della traiettoria usati (all, none, oppure):\n- auto: tratti solidi e quelli senza salti di scala.\n- firm: solo con lente del file e scala IMU."),
+    NL("Welke stukken van een camerapad tellen (all, none of):\n- auto: vaste stukken en die zonder schaalsprong.\n- firm: alleen met bestandslens en IMU-schaal."),
+    RU("Какие участки траектории учитывать (all, none или):\n- auto: надёжные и те, где масштаб не срывался.\n- firm: только с объективом из файла и масштабом IMU."),
+    TR("Kamera izinin hangi parçaları kullanılır (all, none veya):\n- auto: sağlam parçalar ve ölçek kayması olmayanlar.\n- firm: yalnız dosya merceği ve IMU ölçeği olanlar."));
+
 SS_MSG(track_pairs_help,
     EN("Match the pairs the camera track makes neighbours: along the path, and where the path returned to a place"),
     JA("カメラ軌跡で隣り合うペア（経路沿いと再訪箇所）をマッチングします"),
@@ -3571,19 +3627,19 @@ SS_MSG(track_seed_help,
     TR("İzlenen her parçanın modelini tohum çifti yerine izlenen pozlarından başlat, sonra parçaları birleştir ve kalan görüntüleri kaydet"));
 
 SS_MSG(telemetry_help,
-    EN("Video telemetry covering the images. Supports Insta360 .insv, GoPro .360/.mp4, DJI .OSV and CAMM.\n- Accelerometer sets up. Accelerometer and GPS set scale. GPS sets heading and location.\n- Frame names need source indices. A manifest can specify one video per camera group."),
-    JA("画像を記録した IMU と GPS 付きの動画 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、CAMM)。上方向は加速度計から、縮尺は加速度計と GPS ログから、方位と位置は GPS から求めます。\nフレーム名には抽出時に付く元のフレーム番号が必要です。マニフェストならカメラグループごとに指定できます"),
-    ZH_HANS("记录了这些图像的、带 IMU 和 GPS 的视频 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、CAMM): 上方向来自加速度计，缩放来自加速度计和 GPS 记录，朝向和位置来自 GPS。\n帧文件名须含提取器写入的源帧序号。清单可以按相机分组各给一个"),
-    ZH_HANT("記錄了這些影像的、帶 IMU 和 GPS 的影片 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、CAMM): 上方向來自加速度計，縮放來自加速度計和 GPS 記錄，朝向和位置來自 GPS。\n幀檔名須含擷取器寫入的來源幀序號。清單可以按相機分組各給一個"),
-    KO("이미지를 담은, IMU 와 GPS 가 있는 영상 (Insta360 .insv, GoPro .360/.mp4, DJI .OSV, CAMM).\n- 위 방향은 가속도계에서, 축척은 가속도계와 GPS 로그에서, 방위와 위치는 GPS 에서 구합니다.\n- 프레임 이름에는 추출기가 쓰는 원본 프레임 번호가 있어야 합니다. 매니페스트는 카메라 그룹마다 하나씩 적을 수 있습니다"),
-    DE("Videotelemetrie zu den Bildern: Insta360 .insv, GoPro .360/.mp4, DJI .OSV oder CAMM.\n- Beschleunigung liefert Oben. Mit GPS liefert sie Maßstab. GPS liefert Richtung und Position.\n- Bildnamen brauchen Quellindizes. Ein Manifest kann je Kameragruppe ein Video angeben."),
-    FR("Télémétrie vidéo couvrant les images : Insta360 .insv, GoPro .360/.mp4, DJI .OSV ou CAMM.\n- Accéléromètre : verticale. Avec GPS : échelle. GPS : cap et position.\n- Noms avec indices source. Un manifeste peut donner une vidéo par groupe de caméras."),
-    ES("Telemetría de las imágenes: Insta360 .insv, GoPro .360/.mp4, DJI .OSV o CAMM.\n- Acelerómetro: vertical. Con GPS: escala. GPS: rumbo y posición.\n- Nombres con índices originales. Un manifiesto puede indicar un vídeo por grupo de cámaras."),
-    PT("Telemetria das imagens: Insta360 .insv, GoPro .360/.mp4, DJI .OSV ou CAMM.\n- Acelerómetro: vertical. Com GPS: escala. GPS: rumo e posição.\n- Nomes com índices de origem. Um manifesto pode indicar um vídeo por grupo de câmaras."),
-    IT("Telemetria delle immagini: Insta360 .insv, GoPro .360/.mp4, DJI .OSV o CAMM.\n- Accelerometro: verticale. Con GPS: scala. GPS: direzione e posizione.\n- Nomi con indici sorgente. Un manifesto può indicare un video per gruppo di camere."),
-    NL("Videotelemetrie bij de beelden: Insta360 .insv, GoPro .360/.mp4, DJI .OSV of CAMM.\n- Versnellingsmeter: boven. Met GPS: schaal. GPS: richting en positie.\n- Namen met bronindex. Een manifest kan per cameragroep één video opgeven."),
-    RU("Видео, чьи IMU и GPS покрывают снимки (Insta360 .insv, GoPro .360/.mp4, DJI .OSV, CAMM): верх по акселерометру, масштаб по акселерометру и журналу GPS, курс и место по GPS.\n- Имена кадров должны нести индекс исходного кадра, как их пишет экстрактор.\n- Манифест задаёт по одному на группу камер"),
-    TR("IMU ve GPS'i görüntüleri kapsayan bir video (Insta360 .insv, GoPro .360/.mp4, DJI .OSV, CAMM): yukarı ivmeölçerden, ölçek ivmeölçer ile GPS kaydından, yön ve konum GPS'ten gelir.\n- Kare adları çıkarıcının yazdığı kaynak kare indeksini taşımalı.\n- Bir manifest kamera grubu başına bir tane listeler"));
+    EN("Video telemetry covering the images. Supports Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV and CAMM.\n- Accelerometer sets up. Accelerometer and GPS set scale. GPS sets heading and location.\n- Frame names need source indices. A manifest can specify one video per camera group."),
+    JA("画像を記録した IMU と GPS 付きの動画 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、Xtra .XTV、CAMM)。\n- 上方向は加速度計から、縮尺は加速度計と GPS ログから、方位と位置は GPS から求めます。\n- フレーム名には抽出時に付く元のフレーム番号が必要です。マニフェストならカメラグループごとに指定できます"),
+    ZH_HANS("记录了这些图像的、带 IMU 和 GPS 的视频 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、Xtra .XTV、CAMM): 上方向来自加速度计，缩放来自加速度计和 GPS 记录，朝向和位置来自 GPS。\n帧文件名须含提取器写入的源帧序号。清单可以按相机分组各给一个"),
+    ZH_HANT("記錄了這些影像的、帶 IMU 和 GPS 的影片 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、Xtra .XTV、CAMM): 上方向來自加速度計，縮放來自加速度計和 GPS 記錄，朝向和位置來自 GPS。\n幀檔名須含擷取器寫入的來源幀序號。清單可以按相機分組各給一個"),
+    KO("이미지를 담은, IMU 와 GPS 가 있는 영상 (Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM).\n- 위 방향은 가속도계에서, 축척은 가속도계와 GPS 로그에서, 방위와 위치는 GPS 에서 구합니다.\n- 프레임 이름에는 추출기가 쓰는 원본 프레임 번호가 있어야 합니다. 매니페스트는 카메라 그룹마다 하나씩 적을 수 있습니다"),
+    DE("Videotelemetrie zu den Bildern: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV oder CAMM.\n- Beschleunigung liefert Oben. Mit GPS liefert sie Maßstab. GPS liefert Richtung und Position.\n- Bildnamen brauchen Quellindizes. Ein Manifest kann je Kameragruppe ein Video angeben."),
+    FR("Télémétrie vidéo couvrant les images : Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV ou CAMM.\n- Accéléromètre : verticale. Avec GPS : échelle. GPS : cap et position.\n- Noms avec indices source. Un manifeste peut donner une vidéo par groupe de caméras."),
+    ES("Telemetría de las imágenes: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV o CAMM.\n- Acelerómetro: vertical. Con GPS: escala. GPS: rumbo y posición.\n- Nombres con índices originales. Un manifiesto puede indicar un vídeo por grupo de cámaras."),
+    PT("Telemetria das imagens: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV ou CAMM.\n- Acelerómetro: vertical. Com GPS: escala. GPS: rumo e posição.\n- Nomes com índices de origem. Um manifesto pode indicar um vídeo por grupo de câmaras."),
+    IT("Telemetria delle immagini: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV o CAMM.\n- Accelerometro: verticale. Con GPS: scala. GPS: direzione e posizione.\n- Nomi con indici sorgente. Un manifesto può indicare un video per gruppo di camere."),
+    NL("Videotelemetrie bij de beelden: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV of CAMM.\n- Versnellingsmeter: boven. Met GPS: schaal. GPS: richting en positie.\n- Namen met bronindex. Een manifest kan per cameragroep één video opgeven."),
+    RU("Видео, чьи IMU и GPS покрывают снимки: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM.\n- Верх по акселерометру, масштаб по акселерометру и журналу GPS, курс и место по GPS.\n- Имена кадров должны нести индекс исходного кадра, как их пишет экстрактор.\n- Манифест задаёт по одному на группу камер"),
+    TR("IMU ve GPS'i görüntüleri kapsayan bir video: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM.\n- Yukarı ivmeölçerden, ölçek ivmeölçer ile GPS kaydından, yön ve konum GPS'ten gelir.\n- Kare adları çıkarıcının yazdığı kaynak kare indeksini taşımalı.\n- Bir manifest kamera grubu başına bir tane listeler"));
 
 SS_MSG(exif_attitude_help,
     EN("Fix the model's up, and north, from the camera attitude each image records (a DJI drone's gimbal angles): `auto` takes both, `up` the tilt alone, `none` ignores it"),

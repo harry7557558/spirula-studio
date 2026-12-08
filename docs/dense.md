@@ -272,6 +272,12 @@ point cleanup, but blocks placement edits. Use **Edit Reconstruction** to move
 sparse points and cameras together. Selecting a saved sparse model under
 **Starting points** loads that model's cameras, including camera deletions,
 along with its points. Dense saves preserve double-precision coordinates.
+Saving a moved COLMAP or Nerfstudio reconstruction over the dataset asks
+whether the clouds in `dense/` move with it. The first move keeps each one as
+`<name>.original.ply`; backups and dot folders never move. The save writes
+every file beside its target first, then renames the sparse files and then
+the clouds, and refuses while a dense run holds the dataset. `spirula marker`
+alignment always moves them.
 
 ### Time and memory strip
 

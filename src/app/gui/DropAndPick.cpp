@@ -362,6 +362,7 @@ const char* GuiApp::dir_key(PickAction a, FileDialog::Mode m) {
         case PickAction::EditSaveFolder:
         case PickAction::RenderAddModel:
         case PickAction::MeshSource:        return "model";
+        case PickAction::RenderBackground:  return "backdrop";
         case PickAction::StencilFile:       return "stencil";
         case PickAction::SourceLut:         return "lut";
         case PickAction::SeedPointcloud:    return "seed_pointcloud";
@@ -479,6 +480,9 @@ void GuiApp::handle_dialog_result(const std::vector<std::string>& paths) {
             break;
         case PickAction::RenderAddModel:
             add_splat(path);
+            break;
+        case PickAction::RenderBackground:
+            _compare.render().picked(gui::render::RenderSession::Pick::Background, path);
             break;
         case PickAction::MeshSource:
             set_mesh_source(path);

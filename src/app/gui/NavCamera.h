@@ -28,6 +28,9 @@ struct NavCamera {
     // another axis. Unit length.
     float world_up[3] = {0, 0, 1};
     float speed_exp = 0.0f;        // Move Speed slider; speed = 10^exp
+    // What a scene's own size is, where it was not normalised to about one:
+    // every distance moved (pan, keys, stick, a fly mode's wheel) is in these.
+    float unit = 1.0f;
 
     float speed() const;
 

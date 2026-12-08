@@ -476,6 +476,10 @@ void engine_resolve_data_error(bool retry) {
     if (engine().dm) engine().dm->resolve_data_error(retry);
 }
 
+std::vector<int32_t> engine_take_empty_masks() {
+    return engine().dm ? engine().dm->take_empty_masks() : std::vector<int32_t>{};
+}
+
 
 // ---------------------------------------------------------------------------
 // Forward-only paths: take a batch, install it, render it. See Engine.h.

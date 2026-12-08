@@ -115,10 +115,6 @@
       "reason": "Shortcut reference covering construction, cancellation, anchor editing and handles. A compact gesture reference or explicit detailed help is preferable to deleting discoverable controls.",
       "usage": "src/app/gui/SegmentPanel.cpp:1317 pen-tool hover help"
     },
-    "Dataset.h:pano360_output_help": {
-      "reason": "Explains why perspective output avoids the dual-lens parallax seam and why a panorama can degrade reconstruction. Review the output tradeoff with a short summary and accessible details.",
-      "usage": "src/app/gui/DatasetBasics.cpp:286 hover help for 360 output choice"
-    },
     "Dataset.h:sfm_sensor_gauge_help": {
       "reason": "Combines IMU scale/up-axis semantics, confidence-based rejection, missing sensors and when to ignore corrupt telemetry. Needs per-choice details to preserve failure-mode guidance.",
       "usage": "src/app/gui/DatasetAdvanced.cpp:378 hover help for video IMU use"

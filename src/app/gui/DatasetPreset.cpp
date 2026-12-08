@@ -64,6 +64,8 @@ namespace {
     X("auto_rotate",                sfm.prep.auto_rotate)                     \
     X("force_external_decode",      sfm.prep.force_external_decode)           \
     X("pano_mode",                  sfm.prep.pano.mode)                       \
+    X("pano_read",                  sfm.prep.pano.read)                       \
+    X("pano_stitch",                sfm.prep.pano.stitch)                     \
     X("pano_size",                  sfm.prep.pano.size)                       \
     X("pano_yaw",                   sfm.prep.pano.yaw)                        \
     X("pano_pitch",                 sfm.prep.pano.pitch)                      \
@@ -117,7 +119,9 @@ namespace {
     X("sfm_overlap",                sfm.overlap)                              \
     X("sfm_loop_closure",           sfm.loop_closure)                         \
     X("sfm_init_focal_px",          sfm.init_focal_px)                        \
+    X("sfm_init_focal_exact",       sfm.init_focal_exact)                     \
     X("sfm_init_distortion",        sfm.init_distortion)                      \
+    X("sfm_init_centre",            sfm.init_centre)                          \
     X("sfm_distortion_refine",      sfm.distortion_refine)                    \
     X("sfm_final_per_image_intrinsics", sfm.final_per_image_intrinsics)       \
     X("sfm_final_free_rig",         sfm.final_free_rig)                       \
@@ -128,6 +132,7 @@ namespace {
     X("sfm_metric_gps",             sfm.metric_gps)                           \
     X("sfm_sensor_gauge",           sfm.sensor_gauge)                         \
     X("sfm_exif_attitude",          sfm.exif_attitude)                        \
+    X("sfm_track_use",              sfm.track_use)                            \
     X("sfm_keep_intermediate",      sfm.keep_intermediate)                    \
     X("sfm_ba_cpu",                 sfm.ba_cpu)                               \
     X("sfm_subprocess",             sfm.subprocess)                           \
@@ -267,6 +272,8 @@ void sanitize_dataset_settings(DatasetSettings& s) {
     PrepJob& p = s.sfm.prep;
     clamp_enum(p.photo_import, 0, kNumPhotoImports - 1);
     clamp_enum(p.pano.mode, 0, (int)app::Pano360Mode::Equirect);
+    clamp_enum(p.pano.read, 0, (int)app::Pano360Read::Sphere);
+    clamp_enum(p.pano.stitch, 0, (int)app::Pano360Mode::Equirect);
     clamp_to(p.pano.size, 0, 16384);
     p.video_fps = std::clamp(p.video_fps, 0.0f, 240.0f);
     p.adaptive_range = std::clamp(p.adaptive_range, 1.0f, 64.0f);
@@ -306,6 +313,7 @@ void sanitize_dataset_settings(DatasetSettings& s) {
     clamp_index(j.metric_gps, kSfmMetricGps);
     clamp_index(j.sensor_gauge, kSfmSensorGauge);
     clamp_index(j.exif_attitude, kSfmExifAttitude);
+    clamp_index(j.track_use, kSfmTrackUse);
     sanitize_sfm_options(j.options);
     j.init_focal_px = std::max(0.0f, j.init_focal_px);
     clamp_choice(j.camera_model, kSfmCameraModels, kNumSfmCameraModels);

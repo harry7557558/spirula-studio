@@ -212,37 +212,75 @@ bool decode_grey_ffmpeg(const FrameExtractJob& o, const FrameExtractSinks& sinks
         return false;
     }
     const int stride = std::max(1, fmt.stride);
-    // Unturned source frames, as the built-in decoder hands them over.
+    // Unturned source frames, as the built-in decoder hands them over. Where
+    // colour is asked for the pipe stays one grey picture: the luma plane, and
+    // under it a small picture's red, green and blue planes side by side.
+    const bool colour = fmt.rgb_every > 0 && fmt.rgb_side > 0;
+    std::vector<std::pair<int, int>> thumb(n, {0, 0});
     std::vector<std::unique_ptr<FfmpegFrames>> ff;
     for (size_t k = 0; k < n; k++) {
+        std::string filters = "extractplanes=y,format=gray";
+        const int w = src.sizes[k].first, h = src.sizes[k].second;
+        const double s = std::min(1.0 / 3.0, (double)fmt.rgb_side / std::max(1, std::max(w, h)));
+        const int cw = (int)(w * s), ch = (int)(h * s);
+        if (colour && cw > 0 && ch > 0) {
+            char b[320];
+            std::snprintf(b, sizeof b,
+                          "split[a][b];[a]extractplanes=y,format=gray[y];"
+                          "[b]scale=%d:%d:flags=neighbor,format=gbrp,extractplanes=r+g+b[r][g][u];"
+                          "[r][g][u]hstack=inputs=3,pad=%d:%d:0:0,format=gray[c];[y][c]vstack",
+                          cw, ch, w, ch);
+            filters = b;
+            thumb[k] = {cw, ch};
+        }
         ff.push_back(std::make_unique<FfmpegFrames>());
-        if (!ff[k]->open(decode_args(o, facts, tracks[k], false, "extractplanes=y,format=gray",
-                                     src.span),
+        if (!ff[k]->open(decode_args(o, facts, tracks[k], false, filters, src.span),
                          FfmpegFrameFormat::Gray8, error))
             return false;
     }
     std::vector<uint8_t> luma;
     int lw = 0, lh = 0;
+    int64_t delivered = 0;
     for (int64_t index = src.span.first;; index++) {
         if (sinks.cancel && sinks.cancel->load()) {
             error = "cancelled";
             return false;
         }
         const bool take = index % stride == 0 && !src.span.past(index);
-        // Grey only: the pipe is the luma plane, so a picture asked for in
-        // colour is left out, as the format allows.
+        const bool coloured = take && colour && delivered % fmt.rgb_every == 0;
         GreyInstant at;
         at.index = index;
         at.grey.resize(n);
+        if (coloured) at.rgb.resize(n);
         for (size_t k = 0; k < n; k++) {
             if (!ff[k]->next(luma, lw, lh, error)) return error.empty();
             if (!take) continue;
+            // A stream that changed size part-way has no small picture under it.
+            const int cw = thumb[k].first, ch = lw >= 3 * thumb[k].first ? thumb[k].second : 0;
+            const int yh = lh - ch;
+            if (yh <= 0) continue;
             at.grey[k].resize((size_t)fmt.sizes[k].first * fmt.sizes[k].second);
-            luma_box(luma.data(), lw, lh, fmt.sizes[k].first, fmt.sizes[k].second,
+            luma_box(luma.data(), lw, yh, fmt.sizes[k].first, fmt.sizes[k].second,
                      at.grey[k].data());
+            if (!coloured || ch == 0) continue;
+            nn::Image& im = at.rgb[k];
+            im.width = cw;
+            im.height = ch;
+            im.channels = 3;
+            im.data.resize((size_t)cw * ch * 3);
+            for (int y = 0; y < ch; y++) {
+                const uint8_t* row = luma.data() + (size_t)(yh + y) * lw;
+                uint8_t* out = im.data.data() + (size_t)y * cw * 3;
+                for (int x = 0; x < cw; x++, out += 3) {
+                    out[0] = row[x];
+                    out[1] = row[cw + x];
+                    out[2] = row[2 * cw + x];
+                }
+            }
         }
         if (src.span.past(index)) return true;
         if (take) {
+            delivered++;
             if (sinks.scanning)
                 sinks.scanning(index + 1 - src.span.first, src.span.length(src.frames));
             if (!on_frame(at)) return true;

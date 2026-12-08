@@ -192,6 +192,8 @@ Pass render_all(const RenderProject& p, FrameRenderer& fr, const std::vector<int
         while (!fr.poll(0.25))
             if (g_stop) return give_up(kStopped);
         err = fr.take_error();
+        if (err.empty() && p.backdrop == (int)Backdrop::Sky && !p.background_image.empty())
+            err = fr.image_error(p.background_image);
         if (!err.empty()) {
             err = format(msg::render_error, {err});
             return give_up(kRenderFailed);

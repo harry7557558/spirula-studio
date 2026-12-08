@@ -15,7 +15,8 @@ std::string probe_key(const std::string& path, const std::string& ffmpeg_exe) {
 }
 
 SourceProbeInfo probe(const std::string& path, const std::string& ffmpeg_exe,
-                      bool video, const std::atomic<bool>& cancel) {
+                      bool video, const std::shared_ptr<DecodeGate>& gate,
+                      const std::atomic<bool>& cancel) {
     SourceProbeInfo out;
     if (!video) {
         out.color = probe_photo_color(path, cancel);
@@ -42,10 +43,12 @@ SourceProbeInfo probe(const std::string& path, const std::string& ffmpeg_exe,
             out.video_tracks = (int)facts.tracks.size();
         }
     }
-    if (!cancel.load() && out.video_tracks == 2 && is_pano360_path(path)) {
-        const Pano360Probe p = probe_pano360(ffmpeg_exe, path, cancel);
-        out.pano360 = p.layout;
+    if (!cancel.load() && out.video_tracks > 0 && may_be_360(path)) {
+        const Pano360Probe p = probe_pano360(ffmpeg_exe, path, cancel, decode_gate_hook(gate));
+        out.pano360_fit = p.fit;
         out.pano360_unsupported = p.unsupported;
+        out.pano360_undecided = p.undecided;
+        out.pano360_frames = (int)p.evidence.size();
     }
     if (!cancel.load() && out.video_tracks == 1)
         out.unstitched = app::kandao_unstitched(path, out.width, out.height);
@@ -67,21 +70,35 @@ SourceProbeInfo SourceProbe::get(const std::string& path,
     const std::string key = probe_key(path, ffmpeg_exe);
     std::unique_lock<std::mutex> lk(_mu);
     auto it = _known.find(key);
-    if (it != _known.end()) return it->second;
-    SourceProbeInfo pending;
-    _known[key] = pending;
+    SourceProbeInfo answer;
+    if (it != _known.end()) {
+        // The old answer stands until the new one is in. The gate also closes
+        // for a frame when a preview is reset, so one refusal is not final.
+        const SourceProbeInfo& k = it->second;
+        if (!k.done || !k.pano360_undecided || k.pano360_frames > 0 || !_gate ||
+            !_gate->allowed.load())
+            return k;
+        const auto now = std::chrono::steady_clock::now();
+        auto asked = _asked_at.find(key);
+        if (asked != _asked_at.end() && now - asked->second < std::chrono::seconds(2)) return k;
+        _asked_at[key] = now;
+        answer = k;
+    } else {
+        _known[key] = answer;
+    }
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     _queue.push_back({_generation, key, path, ffmpeg_exe, video, cancel});
     if (!_worker.joinable()) _worker = std::thread([this] { run(); });
     lk.unlock();
     _cv.notify_one();
-    return pending;
+    return answer;
 }
 
 void SourceProbe::invalidate() {
     std::lock_guard<std::mutex> lk(_mu);
     ++_generation;
     _known.clear();
+    _asked_at.clear();
     _queue.clear();
     if (_active_cancel) *_active_cancel = true;
 }
@@ -107,8 +124,8 @@ void SourceProbe::run() {
             _queue.pop_front();
             _active_cancel = request.cancel;
         }
-        SourceProbeInfo info =
-            probe(request.path, request.ffmpeg_exe, request.video, *request.cancel);
+        SourceProbeInfo info = probe(request.path, request.ffmpeg_exe, request.video, _gate,
+                                     *request.cancel);
         std::lock_guard<std::mutex> lk(_mu);
         if (_active_cancel == request.cancel) _active_cancel.reset();
         if (request.generation == _generation) _known[request.key] = info;

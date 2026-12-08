@@ -42,14 +42,44 @@ struct RelativePlace {
     double depth = 0;   // how far what the two cameras look at is; 0 unknown
 };
 
+// How far a followed path's poses may be off: each step a random walk of
+// `step` of its length, plus `rate` of the path between two places; the
+// rest as Mapper::SeedDrift has them. scale_step > 0: its unit wanders.
+struct PathDrift {
+    double step = 0.03, rate = 0.004;
+    double up_step = 0, up_rate = 0, turn_deg = 0, step_rot = 0;
+    double scale_step = 0;
+};
+
+// A stretch of a path a source followed without losing it for long: its
+// images in order, each posed in the stretch's own frame, a similarity from
+// any model's. `map` changes where it went on by a guess (free in scale).
+struct FollowedStretch {
+    std::vector<std::pair<uint32_t, Pose>> poses;   // world -> camera
+    std::vector<int> map;   // per pose: which of the stretch's maps posed it
+    int path = -1;          // the video it is a stretch of
+    bool firm = false;      // in metres, upright, and held through every solve
+    double depth = 0;       // how far what it looks at usually is, in its unit
+    PathDrift drift;
+};
+
 class PriorSource {
 public:
     virtual ~PriorSource() = default;
+    // The stretches of path the source followed, in the order it walked them.
+    virtual std::vector<FollowedStretch> stretches() const { return {}; }
     // Whether the source has anything at all to say about an image.
     virtual bool has(uint32_t img) const = 0;
     // R_j <- R_i between two images' camera frames (world -> camera
     // rotations: R_j ~ R_ji R_i), with its 1-sigma in radians.
     virtual bool relativeRotation(uint32_t i, uint32_t j, Mat3& R_ji, double& sigma) const = 0;
+    // The same for judging a pair's own geometry by. `fit` false: a camera
+    // followed by its pictures alone turns truly enough to refuse a pair that
+    // faces elsewhere (the far side of a symmetric subject), not to fit one.
+    virtual bool pairRotation(uint32_t i, uint32_t j, Mat3& R_ji, double& sigma, bool& fit) const {
+        fit = true;
+        return relativeRotation(i, j, R_ji, sigma);
+    }
     // Images the source relates to `img` directly, nearest first.
     virtual std::vector<uint32_t> neighbours(uint32_t img) const = 0;
     virtual bool relativePlace(uint32_t i, uint32_t j, RelativePlace& out) const {
@@ -57,6 +87,12 @@ public:
         (void)j;
         (void)out;
         return false;
+    }
+    // The next image along a path the source followed without a break, or
+    // ~0u: where no pair says how two stretches lie, the path does.
+    virtual uint32_t nextOnPath(uint32_t img) const {
+        (void)img;
+        return ~0u;
     }
     // An image whose pose the source's factors hold by themselves, so a model
     // need not see a point through it to keep it.
@@ -123,6 +159,10 @@ public:
         if (i >= to_global_.size() || j >= to_global_.size()) return false;
         return inner_.relativeRotation(to_global_[i], to_global_[j], R, sigma);
     }
+    bool pairRotation(uint32_t i, uint32_t j, Mat3& R, double& sigma, bool& fit) const override {
+        if (i >= to_global_.size() || j >= to_global_.size()) return false;
+        return inner_.pairRotation(to_global_[i], to_global_[j], R, sigma, fit);
+    }
     std::vector<uint32_t> neighbours(uint32_t img) const override {
         std::vector<uint32_t> out;
         if (img >= to_global_.size()) return out;
@@ -138,6 +178,29 @@ public:
     }
     bool holds(uint32_t img) const override {
         return img < to_global_.size() && inner_.holds(to_global_[img]);
+    }
+    uint32_t nextOnPath(uint32_t img) const override {
+        if (img >= to_global_.size()) return ~0u;
+        // The next the renumbering holds: a path goes on past what it left out.
+        for (uint32_t g = inner_.nextOnPath(to_global_[img]); g != ~0u; g = inner_.nextOnPath(g)) {
+            auto it = to_local_.find(g);
+            if (it != to_local_.end()) return it->second;
+        }
+        return ~0u;
+    }
+    // A stretch is the renumbering's only whole: part of one is loose images.
+    std::vector<FollowedStretch> stretches() const override {
+        std::vector<FollowedStretch> out;
+        for (FollowedStretch& s : inner_.stretches()) {
+            bool whole = !s.poses.empty();
+            for (auto& p : s.poses) {
+                auto it = to_local_.find(p.first);
+                whole = whole && it != to_local_.end();
+                if (whole) p.first = it->second;
+            }
+            if (whole) out.push_back(std::move(s));
+        }
+        return out;
     }
     bool measuredFrame(const std::vector<PosedImage>& imgs, MeasuredFrame& out) const override {
         std::vector<PosedImage> g = imgs;

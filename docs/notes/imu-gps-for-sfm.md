@@ -150,13 +150,13 @@ first reported) drops it, leaving a 1.16 km path where the raw numbers said
 the file from being usable; both say the DOP is not enough of a gate on its
 own.
 
-### 2.3 DJI Osmo 360, Osmo 360 II and Avata 360 (`.OSV`)
+### 2.3 DJI Osmo 360, Osmo 360 II and Avata 360 (`.OSV`), Xtra 360 (`.XTV`)
 
 | stream | rate | notes |
 |---|---|---|
 | attitude | 1000 Hz | `IMU_attitude_after_fusion`, ~33 quaternions per frame, each frame also carrying the previous frame's |
 | accel | 30 Hz | one reading per frame, in g (the schema says "degree"); norm median 9.80-9.85 |
-| lens | once | fx = 1061.6 px at 3840, four fisheye coefficients, 24.0 ms readout |
+| lens | once | `PanoDewarpParams` at StreamMeta `2.6` (below); the clip header's fx = 1061.6 px at 3840 is a nominal focal; 24.0 ms readout |
 
 The `djmd` track is protobuf (`dvtm_oq101.proto`, in the telemetry-parser
 tree); the second `djmd` track carries the same clip header with empty
@@ -265,7 +265,9 @@ Both djmd tracks carry the same pair. Per entry, all f32:
 | 20 (packed, 2) | p1, p2, on the equidistant coordinates as THIN_PRISM_FISHEYE's |
 | 10, 11 | width, height (3840, 3840) |
 | 12, 13, 14 | yaw, pitch, roll in degrees; 26, 28 quaternions (not read) |
-| 24 | lens_model, 8 on every clip; the reader takes only 8 |
+| 24 | lens_model, 8 on every clip read; telemetry-parser reads the slot whatever it says |
+| 9 | xi: 0 here; a unified-sphere lens would state one, so the reader refuses a slot that does |
+| 22, 23 | the camera body's outline, an open contour across the bottom of the frame |
 | 25, 31 | temperature (C), temperature-compensation k |
 
 k1..k5 and p are identical across the five clips read; fx, cx, cy (and the
@@ -285,6 +287,51 @@ header is used. Measured, on real frames:
   lens, swapped 1.4-1.7x worse, negated 2-3x worse. A 0.5 px shift of the
   principal point is not resolved (0.55 against 0.57 px), so the pixel-centre
   convention is taken from the code: keypoints put pixel i's centre at i.
+
+**Osmo 360 lens calibration** (added 2026-12-04). The Osmo 360 writes the
+same `PanoDewarpParams` at StreamMeta `2.6`, not `2.5`: the schema goes by
+product, as telemetry-parser's `Schema::detect` does, and `djmd_lenses` read
+nothing on this body until then, so its tracks ran on a guessed equidistant
+lens (r(93 deg) 110 px short at 3840) and an exact half turn between the
+lenses. Slots filled on the clips read: 1-2, 11-12 and the ladder 13-24; the
+reader takes telemetry-parser's order, rung 11 (17, 18), then 1-2, then 3-4,
+and the guard or underwater pair first when `extri_lens_mode` (2.7) says so.
+The master lens (yaw near 0) is on video track 1 here, the other way round
+from the Avata 360 and the Osmo 360 II. Measured on two clips, SIFT matches
+across the seam (rim annuli of both tracks at one instant), one rotation
+fitted per binding: master on track 1 puts the stated lens-to-lens turn 0.29
+and 0.47 deg from the fitted one, swapped 1.56 and 2.03 deg; an exact half
+turn is 0.70 and 0.87 deg off. The stated turn (Ry(yaw) Rz(roll)
+Rx(pitch - 90), camera from body, OpenCV axes) is now the rig's for every
+DJI body. With it the per-frame accelerometer scales the track: gravity
+votes agree to 0.2-0.6 deg (4.5 before), and a 2-minute walk's track fits a
+reference model to 1.7 % of its extent (18.6 % before, its unit shrinking
+x21 along the clip). `docs/notes/slam-pass.md` section 5.
+
+**Xtra 360** (`.XTV`, added 2026-12-04, issue #466) is the Osmo 360's file
+with other names: the metadata tracks are tagged `xtmd` instead of `djmd`
+(also inside the trailing `camd` box), the clip header declares
+`dvtm_dh2501.proto` and product "XTRA 360". The `.XRF` beside it is a one-track
+2048 x 1024 proxy with the same metadata, as the `.LRF` is.
+Field for field it is `dvtm_oq101` on two clips (31.6 and 57 s, 29.97 fps,
+two 3840 px HEVC tracks): rate `1.10.1` 1000 Hz, fps `1.11.1`, focal
+`1.8.1`, accel `3.2.10`, wrapped attitude `3.3.2.1`, lenses at StreamMeta
+`2.6` with slots 1-2 and 11-24 filled, colour mode at `2.4` (19, D-Log M).
+No GPS. The master lens is on track 1, as on the Osmo: by the seam method
+above at four instants of one clip, master on track 1 puts the stated turn
+0.22-0.48 deg from the fitted one, swapped 0.63-1.12 deg.
+
+**Proxies** (`.LRF`, `.XRF`, read as two-lens inputs since 2026-12-04): one
+2048 x 1024 H.264 track holds both lenses side by side, track 0's on the left
+(OpenOSV's FORMAT.md: left slave, right master on the Osmo 360), each half its
+track's picture resized. On an `.XRF` and its `.XTV`, frame i is frame i (equal
+djmd capture stamps, no drift); a scale-and-shift fit on three frame pairs,
+200-800 SIFT inliers per lens, gave scale 0.26667 (1024/3840) to 0.02 % and a
+shift of -0.12 to -0.28 px, against -0.37 for a resize about pixel centres and
+0 for one about corners. `video_lenses` resizes the factory lenses about pixel
+centres, so a proxy's `cam0`/`cam1` get the original's calibration. No DJI
+`.LRF` was public to check; an Avata 360 or Osmo 360 II proxy is taken to keep
+track 0's lens on the left as well.
 
 spirula's fisheye models stop at k4, so `sfm/core/LensCalibration.h` refits
 the radial curve (focal free) out to the inscribed circle: at worst 1.97 px

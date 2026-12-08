@@ -373,6 +373,12 @@ inline void TextRaw(const char* s)        { ImGui::TextUnformatted(s); }
 inline void TextRaw(const std::string& s) { ImGui::TextUnformatted(s.c_str()); }
 inline void TextDisabledRaw(const char* s)        { ImGui::TextDisabled("%s", s); }
 inline void TextDisabledRaw(const std::string& s) { ImGui::TextDisabled("%s", s.c_str()); }
+inline void TextDisabledWrappedRaw(const char* s) {
+    ImGui::PushTextWrapPos();
+    ImGui::TextDisabled("%s", s);
+    ImGui::PopTextWrapPos();
+}
+inline void TextDisabledWrappedRaw(const std::string& s) { TextDisabledWrappedRaw(s.c_str()); }
 inline void TextColoredRaw(const ImVec4& c, const char* s) {
     ImGui::TextColored(c, "%s", s);
 }
@@ -1550,9 +1556,9 @@ inline bool InputInt(const Msg& m, int* v, int step = 0, int step_fast = 0) {
     ::gui::form_label(m.get());
     return detail::input_int(detail::label("", m.id), v, step, step_fast);
 }
-inline bool InputIntRaw(const char* id, int* v) {
+inline bool InputIntRaw(const char* id, int* v, int step = 0, int step_fast = 0) {
     id = detail::field_id(id);
-    return detail::input_int(id, v, 0, 0);
+    return detail::input_int(id, v, step, step_fast);
 }
 inline bool InputFloat(const Msg& m, float* v, float step = 0.0f,
                        float step_fast = 0.0f, const char* fmt = "%.3f") {

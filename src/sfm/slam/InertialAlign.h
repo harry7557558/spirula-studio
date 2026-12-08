@@ -73,7 +73,7 @@ inline InertialAlignResult inertialAlign(Trajectory& tr, size_t first, size_t la
     for (size_t s = first; s <= last && s < tr.frames.size(); s++) {
         const TrackedFrame& f = tr.frames[s];
         if (f.chunk != chunk || f.status != FrameStatus::Tracked) continue;
-        if (!frames.empty() && f.t - frames.back().t < opt.frame_spacing) continue;
+        if (!frames.empty() && f.t + time_offset - frames.back().t < opt.frame_spacing) continue;
         SensorFrame sf;
         sf.image_id = (uint32_t)frames.size();
         sf.t = f.t + time_offset;

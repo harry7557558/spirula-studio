@@ -59,6 +59,9 @@ public:
     bool take_shapes_edited() { return std::exchange(_shapes_edited, false); }
     // The output folder, whose kDatasetStencilDir the Load menu offers.
     void set_workspace(const std::string& w) { _workspace = w; }
+    // A border the run knows rather than fits (a panorama's lens switched off),
+    // shown and masked in place of any fitted one.
+    void set_known_border(std::optional<app::MaskShape> b) { _known_border = std::move(b); }
     // Load menu's "Other file...": the caller owns the file picker.
     bool take_browse_request() { return std::exchange(_browse_requested, false); }
     // Shown where a click or prompt finds no model: draws a picker and returns
@@ -206,6 +209,7 @@ private:
     // per camera and so does this -- carrying no shrink, so the slider
     // re-applies it without another fit.
     app::BorderDetect _border;          // UI thread
+    std::optional<app::MaskShape> _known_border;
     std::string _border_camera;         // which camera _border was fitted on
     app::BorderDetect _border_pending;  // guarded by _mu
     bool _border_ready = false;         // guarded by _mu

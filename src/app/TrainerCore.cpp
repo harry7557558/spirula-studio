@@ -787,7 +787,10 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     cfg.optim.split_batch     = c.split_batch;
     cfg.optim.color_is_linear = st.splat_linear;
     cfg.optim.use_color_trust_region = st.splat_linear;
-    cfg.optim.eps_tr = 1e-6f * std::pow(0.01f, (float)step / std::max(max_steps_lr, 1));
+    cfg.optim.sh_relative_step = st.splat_linear && c.sh_relative_step;
+    // Wide while colours still have stops to travel (a light seeded at white),
+    // down to 1e-8 by the end (docs/notes/color-transfer.md).
+    cfg.optim.eps_tr = 1e-4f * std::pow(1e-4f, (float)step / std::max(max_steps_lr, 1));
 
     // ---- densify -------------------------------------------------------
     cfg.densify.refine_start_iter             = c.refine_start_iter;
@@ -1099,9 +1102,6 @@ std::string train_config_error(const TrainConfig& c) {
          c.densify_score_blend_world_grad != 0.0f || !(c.densify_score_power > 0.0f) ||
          !(c.densify_loss_map_power > 0.0f)))
         return lmsg::learned_score_needs.get();
-#ifndef SS_BACKEND_VULKAN
-    if (c.sb_lobes > 0) return lmsg::sb_lobes_need_vulkan.get();
-#endif
     return {};
 }
 
@@ -1268,18 +1268,36 @@ bool TrainerSession::apply_region_masks(ParsedDataset& d, bool own_masks,
         for (double& v : xyz) v *= rs;
     }
     if (!own_masks) d.mask_filenames.clear();
-    double share = 0;
+    RegionMaskStats stats;
     Sim3 to_region;
     to_region.s = 1.0 / rs;
     for (int r = 0; r < 3; r++) to_region.t[r] = ds.center[(size_t)r];
     bool reused = false;
+    // Rays past the region are mostly sky, the only pixels a skybox learns from.
+    const Region* cut = cfg.background_mode == "skybox" ? nullptr : roi.get();
     d.mask_filenames = cached_region_masks(d, xyz.data(), (int64_t)inside.size(), inside.data(),
                                            dir.string(), cfg.flip_mask, roi_mask_cache,
-                                           &share, roi.get(), to_region, &reused);
+                                           &stats, cut, to_region, &reused);
     char pct[16];
-    std::snprintf(pct, sizeof pct, "%.0f", 100.0 * share);
+    std::snprintf(pct, sizeof pct, "%.0f", 100.0 * stats.masked_share);
     log(lfmt(reused ? lmsg::region_masks_reused : lmsg::region_masks, {(long long)d.num_cameras, pct}));
+    if (stats.empty_frames > 0)
+        log(lfmt(lmsg::warn_region_masks_empty, {(long long)stats.empty_frames, (long long)d.num_cameras}));
     return true;
+}
+
+// Fully masked training images named one by one; past this, only counted.
+static constexpr int64_t kNamedEmptyMasks = 3;
+
+void TrainerSession::report_empty_masks(const std::vector<int32_t>& found) {
+    if (_region_masks) return;
+    for (int32_t i : found) {
+        ++_empty_masks;
+        if (_empty_masks <= kNamedEmptyMasks)
+            log(lfmt(lmsg::warn_mask_empty, {ds.image_filenames[(size_t)i]}));
+        else if (_empty_masks == kNamedEmptyMasks + 1)
+            log(lmsg::warn_masks_empty_more.get());
+    }
 }
 
 DataManagerConfig TrainerSession::scoring_dm_config(bool masks,
@@ -1569,12 +1587,12 @@ static void check_cuda_runtime() {
 }
 #endif  // SS_BACKEND_VULKAN
 
-// PPISP exposure seeds: 0.5 x EXIF EV (a bracketed +1 EV measures x2^0.49 in
-// the sRGB render) per POST-split slot, centred per group: all-factor images
-// together, the rest by folder and factor set (docs/datasets.md).
+// PPISP exposure seeds: `ev_scale` x EXIF EV per POST-split slot, centred per
+// group (docs/datasets.md). The scale is 1 for a gain on linear light, 0.5 on
+// the sRGB render, where a bracketed +1 EV measures x2^0.49.
 static std::vector<float> exif_exposure_evs(const ParsedDataset& ds,
                                             const PostSplitCameras& post,
-                                            bool arithmetic_mean,
+                                            bool arithmetic_mean, float ev_scale,
                                             int& n_found, int& n_groups) {
     const int64_t n = ds.num_cameras;
     constexpr unsigned kAll = sfm::kExifTime | sfm::kExifAperture | sfm::kExifIso;
@@ -1586,7 +1604,7 @@ static std::vector<float> exif_exposure_evs(const ParsedDataset& ds,
         const unsigned parts = sfm::exifExposureParts(e);
         double v;
         if (!sfm::exifExposureEv(e, v)) continue;
-        gain[i] = 0.5 * v;
+        gain[i] = ev_scale * v;
         const std::string dir =
             parts == kAll ? std::string()
                           : fs::path(ds.image_filenames[i]).parent_path().string();
@@ -1762,7 +1780,8 @@ void TrainerSession::setup_engine_steps() {
     setup_region();
     // Pixels showing only what lies outside the region train nothing the
     // merge keeps, and pull splats in front of the camera to explain them.
-    if (apply_region_masks(ds, has_mask, out_dir / "roi_masks")) has_mask = true;
+    _region_masks = apply_region_masks(ds, has_mask, out_dir / "roi_masks");
+    if (_region_masks) has_mask = true;
 
     // Background blending.
     if (cfg.background_mode == "color")
@@ -1954,8 +1973,11 @@ void TrainerSession::setup_engine_steps() {
         std::vector<float> exif_ev;
         if (cfg.ppisp_exposure_from_exif) {
             int n_exif = 0, n_groups = 0;
+            const bool linear_gain =
+                cfg.apply_ppisp_before_color_space && color.splat_linear;
             exif_ev = exif_exposure_evs(ds, post,
                                         cfg.ppisp_exposure_arithmetic_mean,
+                                        linear_gain ? 1.0f : 0.5f,
                                         n_exif, n_groups);
             if (n_exif > 0)
                 log(lfmt(lmsg::ppisp_exif_exposure,
@@ -2505,6 +2527,7 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
 
         std::map<std::string, float> losses;
         std::string data_error;
+        std::vector<int32_t> empty_masks;
         double splat_gpu_s = -1.0, data_wait_s = 0.0;
         int64_t splats_ran = 0, reg_splats = 0;
         bool reg_probed = false;
@@ -2525,7 +2548,9 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
                                   ? (reg_probed ? 1 : 2) : 0;
             _live_splats = engine_get_cur_num_splats();
             data_wait_s = engine_take_data_wait_seconds();
+            empty_masks = engine_take_empty_masks();
         }
+        report_empty_masks(empty_masks);
         // Asking outside the lock: the front end may sit on this for minutes
         // while the user puts the dataset back, and the viewport still wants
         // to render.
@@ -2788,6 +2813,8 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
         log(lfmt(lmsg::checkpoint_saved, {fs::absolute(out_dir).string()}));
     }
 
+    if (_empty_masks > kNamedEmptyMasks)
+        log(lfmt(lmsg::warn_masks_empty_total, {(long long)_empty_masks}));
     // Steps THIS run, not cur_step: a resumed run's clock starts here too, and
     // a count that included the checkpoint's steps would not match the time.
     log(lfmt(lmsg::train_finished, {cur_step.load() - start_step,

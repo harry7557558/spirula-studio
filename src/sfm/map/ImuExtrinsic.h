@@ -334,8 +334,11 @@ struct TimeOffsetFit {
     int pairs = 0;
 };
 
+// `ahead` > 0 also looks that far later in the record: a video cut from a
+// longer recording keeps the whole of its sensor log, and starts inside it.
 inline TimeOffsetFit estimateTimeOffsetFrom(const std::vector<RotationPairObs>& rot,
-                                            const SensorTimeline& tl, double range = 0.2) {
+                                            const SensorTimeline& tl, double range = 0.2,
+                                            double ahead = 0) {
     using namespace extrinsic_detail;
     TimeOffsetFit fit;
     struct Pair { double t0, t1, vis; };
@@ -374,6 +377,23 @@ inline TimeOffsetFit estimateTimeOffsetFrom(const std::vector<RotationPairObs>& 
         const double c = cost(d);
         if (c < best_c) { best_c = c; best_d = d; }
     }
+    double base = 0;
+    if (ahead > range) {
+        // One place in the record, or none: the runner-up a second or more
+        // away must fit three times worse, and the best to a degree.
+        double far_d = 0, far_c = 1e300, next_c = 1e300;
+        std::vector<std::pair<double, double>> all;
+        for (double d = range; d <= ahead + range; d += 0.01) {
+            all.push_back({cost(d), d});
+            if (all.back().first < far_c) far_c = all.back().first, far_d = d;
+        }
+        for (const auto& cd : all)
+            if (std::fabs(cd.second - far_d) > 1.0) next_c = std::min(next_c, cd.first);
+        if (far_c < 1.0 && far_c < 0.25 * best_c && 3 * far_c < next_c) {
+            best_c = far_c;
+            best_d = base = far_d;
+        }
+    }
     const double step = 0.002;
     for (double d = best_d - 0.01; d <= best_d + 0.01 + 1e-9; d += step) {
         const double c = cost(d);
@@ -382,7 +402,7 @@ inline TimeOffsetFit estimateTimeOffsetFrom(const std::vector<RotationPairObs>& 
     const double cm = cost(best_d - step), cp = cost(best_d + step);
     const double denom = cm - 2 * best_c + cp;
     if (denom > 0) best_d += 0.5 * step * (cm - cp) / denom;
-    if (!(c0 > 0) || std::fabs(best_d) >= range - 0.005) return fit;
+    if (!(c0 > 0) || std::fabs(best_d - base) >= range - 0.005) return fit;
     fit.gain = 1.0 - best_c / c0;
     fit.found = fit.gain > 0.2;
     fit.offset = fit.found ? best_d : 0.0;

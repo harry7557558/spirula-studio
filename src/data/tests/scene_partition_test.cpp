@@ -497,13 +497,19 @@ int main(int argc, char** argv) {
         box.half[0] = 10.5;
         box.half[1] = 1.5;
         box.half[2] = 0.2;
+        RegionMaskStats boxed_stats;
         const std::vector<std::string> boxed = write_region_masks(
-            c.ds, c.ds.points.xyz.data(), n, inside.data(), (dir / "boxed").string(), false, nullptr, &box);
+            c.ds, c.ds.points.xyz.data(), n, inside.data(), (dir / "boxed").string(), false, &boxed_stats, &box);
         // The strip is 300 of the 500 px across, plus a 12 px margin a side.
         const double k5 = kept_in(boxed, 5);
         check(k5 > 0.6 && k5 < 0.75, "region masks: a camera over the inside keeps the region and a margin, not "
                                      "the sides (" + std::to_string(k5) + ")");
         check(kept_in(boxed, 35) == 0.0, "region masks: one wholly past the region keeps nothing");
+        int64_t keep_none = 0;
+        for (int cam = 0; cam < 40; cam++) keep_none += kept_in(boxed, cam) == 0.0;
+        check(keep_none > 0 && keep_none < 40 && boxed_stats.empty_frames == keep_none,
+              "region masks: the frames that keep nothing are counted (" + std::to_string(boxed_stats.empty_frames) +
+                  " counted, " + std::to_string(keep_none) + " empty)");
 
         // A run of points outside a camera's view is skipped as one. Ordered along the corridor the
         // runs are compact and most are skipped; shuffled, each spans the corridor and none is.
@@ -563,7 +569,7 @@ int main(int argc, char** argv) {
             };
             int calls = 0;
             // One call with the fixture's inputs unless told otherwise; true when it reused a kept set.
-            auto masks = [&](std::vector<std::string>* out, double* share, const ParsedDataset& ds, const double* points,
+            auto masks = [&](std::vector<std::string>* out, RegionMaskStats* share, const ParsedDataset& ds, const double* points,
                              const uint8_t* labels, bool flip, const Region* region, const Sim3& frame,
                              const std::string& root) {
                 bool reused = false;
@@ -575,13 +581,14 @@ int main(int argc, char** argv) {
             auto again = [&] { return masks(nullptr, nullptr, c.ds, xyz, inside.data(), false, &box, {}, cache.string()); };
 
             std::vector<std::string> first, second;
-            double share_first = -1, share_second = -2;
+            RegionMaskStats share_first{-1, -1}, share_second{-2, -2};
             check(!masks(&first, &share_first, c.ds, xyz, inside.data(), false, &box, {}, cache.string()) &&
                       bytes_of(first) == bytes_of(boxed) && sets() == 1,
                   "kept region masks: the first call writes what write_region_masks writes, and keeps it");
             check(masks(&second, &share_second, c.ds, xyz, inside.data(), false, &box, {}, cache.string()) &&
-                      bytes_of(second) == bytes_of(first) && share_second == share_first && second[0] != first[0] && sets() == 1,
-                  "kept region masks: the same inputs are copied to the new folder, with their share");
+                      bytes_of(second) == bytes_of(first) && share_second.masked_share == share_first.masked_share &&
+                      share_second.empty_frames == boxed_stats.empty_frames && second[0] != first[0] && sets() == 1,
+                  "kept region masks: the same inputs are copied to the new folder, with their share and empty frames");
 
             // A kept file that lost bytes is not trusted; the set is written again and reused after.
             fs::path kept_set;
@@ -593,6 +600,16 @@ int main(int argc, char** argv) {
                   "kept region masks: a damaged set is computed again and replaced");
             fs::remove(kept_set / "masks.json");
             check(!again() && again(), "kept region masks: a set without its manifest is computed again");
+            {
+                std::ifstream input(kept_set / "masks.json", std::ios::binary);
+                std::string manifest((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+                input.close();
+                const size_t at = manifest.find("\"empty_frames\""), comma = manifest.find(',', at);
+                if (at != std::string::npos && comma != std::string::npos) manifest.erase(at, comma + 1 - at);
+                std::ofstream(kept_set / "masks.json", std::ios::binary) << manifest;
+                check(at != std::string::npos && !again() && again(),
+                      "kept region masks: an older manifest without the empty frames is computed again");
+            }
 
             // Each input that decides a mask makes a different set.
             auto labels = inside;

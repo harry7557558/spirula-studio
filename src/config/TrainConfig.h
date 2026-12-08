@@ -419,6 +419,7 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, opacities_lr, 0.025f, "rates", "basic", "")                     \
     X(float, features_dc_lr, 0.005f, "rates", "basic", "")                   \
     X(float, features_sh_lr, 0.00025f, "rates", "basic", "")                 \
+    X(bool, sh_relative_step, true, "rates", "advanced", "")                 \
     X(float, features_sb_lr, 0.0025f, "rates", "basic", "")                  \
     X(float, background_dc_lr, 0.0025f, "rates", "advanced", "")             \
     X(float, background_sh_lr, 0.0005f, "rates", "advanced", "")             \
@@ -541,7 +542,7 @@ inline bool train_apply_preset(TrainConfig& c, const std::string& name) {
         c.dc_reg = 0.0f;
         c.max_screen_size = 0.15f;
         // c.features_dc_lr = 0.0015f;
-        c.features_sh_lr = 0.0001f;
+        c.features_sh_lr = 0.001f;  // for sh_relative_step; off takes 1e-4
         c.ssim_lambda = 0.1f;
         c.min_weight = 0.005f;
         return true;
@@ -675,6 +676,12 @@ inline void train_resolve_macros(TrainConfig& c,
     // Lobes take the place of the SH bands unless both are asked for. A
     // resumed run keeps its checkpoint's bands: --sb-lobes there adds lobes.
     if (c.sb_lobes > 0 && c.resume.empty()) put("sh_degree", c.sh_degree, 0);
+
+    // Linear colour without relative SH steps: SH outruns the DC on dark
+    // splats, so it takes the low rate (docs/notes/color-transfer.md).
+    restore("sh_relative_step", "features_sh_lr", &TrainConfig::features_sh_lr);
+    if (!c.sh_relative_step && c.splat_color_is_linear.value_or(false))
+        put("features_sh_lr", c.features_sh_lr, 0.0001f);
 
     // Make each pixel commit to one surface, and stop view-dependent colour
     // from papering over what is left.

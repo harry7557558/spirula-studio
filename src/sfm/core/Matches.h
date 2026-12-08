@@ -123,7 +123,7 @@ struct MatchesDatabase {
     // written before this, or by `--no-verify`.
     std::vector<Camera> cameras;         // one per distinct camera id
     std::vector<uint32_t> camera_ids;    // per image, parallel to `images`
-    std::vector<uint8_t> focal_prior;    // parallel to `cameras`; 1 = not a guess
+    std::vector<uint8_t> focal_prior;    // parallel to `cameras`; 1 = not a guess, 2 = exact
     // 1 where THIS stage measured the focal rather than being told it. Kept
     // apart from `focal_prior` because the mapper treats the two differently:
     // it re-refines a measured focal and leaves a given one alone (D45).

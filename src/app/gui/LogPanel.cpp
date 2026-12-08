@@ -116,7 +116,9 @@ void GuiApp::write_run_settings(std::ofstream& f) {
     line("matcher", std::to_string(j.matcher));
     line("mapper", std::to_string(j.mapper));
     line("init_focal_px", cfg_str(j.init_focal_px));
+    if (j.init_focal_exact) line("init_focal_exact", "true");
     if (!j.init_distortion.empty()) line("init_distortion", j.init_distortion);
+    if (!j.init_centre.empty()) line("init_centre", j.init_centre);
     line("distortion_refine", std::to_string(j.distortion_refine));
     line("final_per_image_intrinsics", cfg_str(j.final_per_image_intrinsics));
     line("final_free_rig", cfg_str(j.final_free_rig));
@@ -133,6 +135,7 @@ void GuiApp::write_run_settings(std::ofstream& f) {
     if (j.prep.adaptive_fps) line("adaptive_range", cfg_str(j.prep.adaptive_range));
     line("track_camera", cfg_str(j.prep.track_camera));
     if (j.prep.track_camera) line("track_overlap", cfg_str(j.prep.track_overlap));
+    if (j.prep.track_camera) line("track_use", std::to_string(j.track_use));
     for (const PrepInput& s : _sources)
         if (s.is_video && s.fps != 0.0f)
             line("video_fps:" + (s.subdir.empty() ? s.path : s.subdir),

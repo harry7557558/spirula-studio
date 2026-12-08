@@ -6,7 +6,7 @@
 // must be a multiple of the pinned 32-wide subgroup). Every per-pixel output is
 // a pure function of the input, so the tile edge only regroups the atomic
 // scalar (loose parity channel). Masked pixels -- and, with `sat` positive,
-// ones both images clip above -- drop out of the window sums, divided back out
+// ones the photo clips -- drop out of the window sums, divided back out
 // through the window's coverage of what is kept.
 
 #include "int8_compat.slang"
@@ -14,7 +14,7 @@
 #include "rgb_format.slang"
 
 // The double halo makes the tile edge expensive: 16 loads 36x36 per 256
-// pixels, 24 (the CUDA block) 44x44 per 576. 24 needs 47712 B of groupshared,
+// pixels, 24 (the CUDA block) 44x44 per 576. 24 needs 47956 B of groupshared,
 // so the 32 KB floor keeps llvmpipe at 16 -- PerPixelLoss.cpp picks.
 [SpecializationConstant]
 const int kSsimTile = 16;
@@ -112,18 +112,17 @@ bool _fs_mask_at(uint* masks, int Bm, int Hm, int Wm, int H, int W,
     return (u8_load(masks, idx) & 1u) != 0u;
 }
 
-// A pixel both images clip above carries no recoverable error, so it drops out
-// of the window sums the way a masked one does. Out-of-image taps read
-// unclipped, matching _fs_mask_at.
+// A pixel the photo `img2` clips in any channel records no structure, so it
+// drops out of the window sums the way a masked one does. Out-of-image taps
+// read unclipped, matching _fs_mask_at.
 [ForceInline]
 bool _fs_unclipped(uint* img1, uint* img2, uint fmts, float sat, int H, int W,
                    int b, int y, int x) {
     if (sat <= 0.0f) return true;
     if (uint(x) >= uint(W) || uint(y) >= uint(H)) return true;
     int pix = ((b * H) + y) * W + x;
-    float3 a = rgb_load3(img1, pix, fmts & 3u);
     float3 c = rgb_load3(img2, pix, (fmts >> 2) & 3u);
-    return min(min(a.x, a.y), a.z) <= sat || min(min(c.x, c.y), c.z) <= sat;
+    return max(max(c.x, c.y), c.z) < sat;
 }
 
 [ForceInline]
@@ -1344,6 +1343,13 @@ float _bt_ssim(float mu1, float mu2, float s11, float s22, float s12,
 
 groupshared float _bt_sm[2 * BT_L * BT_L + 5 * BT_L * BT_S];   // 7272 / 11352
 groupshared float _bt_map[BT_T * BT_T];
+// _bt_mask over the BT_L tile, one bit a pixel: it was evaluated ~10x per pixel.
+groupshared uint _bt_keep[(BT_L * BT_L + 31) / 32];
+
+[ForceInline]
+bool _bt_kept(int i) {
+    return ((_bt_keep[i >> 5] >> uint(i & 31)) & 1u) != 0u;
+}
 
 [ForceInline]
 void _bt_backward<let THREADS : int>(uint3 wg, uint tid, BtParams p) {
@@ -1363,6 +1369,12 @@ void _bt_backward<let THREADS : int>(uint3 wg, uint tid, BtParams p) {
     const int SCR = ADJB + 3 * BT_S * BT_S;   // [BT_S][BT_T][3]
     float val = 0.0f;
 
+    for (int w = int(tid); w < (BT_L * BT_L + 31) / 32; w += THREADS) _bt_keep[w] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    for (int i = int(tid); i < BT_L * BT_L; i += THREADS)
+        if (_bt_mask(p, b, sy0 + i / BT_L - 2 * HALO, sx0 + i % BT_L - 2 * HALO))
+            InterlockedOr(_bt_keep[i >> 5], 1u << uint(i & 31));
+
     for (int ci = 0; ci < 3; ci++) {
         float m[BT_NW][2][5] = {};
         float gb[BT_NW][2][3];
@@ -1371,7 +1383,7 @@ void _bt_backward<let THREADS : int>(uint3 wg, uint tid, BtParams p) {
             GroupMemoryBarrierWithGroupSync();
             for (int i = int(tid); i < BT_L * BT_L; i += THREADS) {
                 int gy = sy0 + i / BT_L - 2 * HALO, gx = sx0 + i % BT_L - 2 * HALO;
-                bool keep = _bt_mask(p, b, gy, gx);
+                bool keep = _bt_kept(i);
                 float X = 0.0f;
                 if (keep && uint(gx) < uint(p.W) && uint(gy) < uint(p.H))
                     X = pass == 0 ? _fs_pix(p.img1, fmt1, b, gy, gx, ci, p.H, p.W)
@@ -1459,7 +1471,7 @@ void _bt_backward<let THREADS : int>(uint3 wg, uint tid, BtParams p) {
                     float e0 = exp(kBtTemp * (S0 - top)), e1 = exp(kBtTemp * (S1 - top));
                     float w0 = e0 / (e0 + e1), w1 = 1.0f - w0;
                     float S = top + (log(e0 + e1) - 0.69314718f) / kBtTemp;
-                    bool cmask = !in || _bt_mask(p, b, cy, cx);
+                    bool cmask = !in || _bt_kept(ly * BT_L + lx + HALO);
                     if (lx >= HALO && lx < HALO + BT_T && ly >= 2 * HALO &&
                             ly < 2 * HALO + BT_T && in) {
                         if (lm_active) {
@@ -1553,7 +1565,7 @@ void _bt_backward<let THREADS : int>(uint3 wg, uint tid, BtParams p) {
                     if (py >= p.H) continue;
                     int pix = (b * p.H + py) * p.W + px;
                     int o = pix * 3 + ci;
-                    bool keep = _bt_mask(p, b, py, px);
+                    bool keep = _bt_kept((ty0 + c + 2 * HALO) * BT_L + tx + 2 * HALO);
                     float Y = _fs_pix(p.img2, fmt2, b, py, px, ci, p.H, p.W);
                     if (br == 0) {
                         float X = _fs_pix(p.img1, fmt1, b, py, px, ci, p.H, p.W);

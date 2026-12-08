@@ -151,22 +151,33 @@ void GuiApp::draw_stencil_rows(const MaskingPanel& p) {
     const float name_w = std::min(base_w, px(150.0f));
     const float rest = std::max(px(240.0f), ImGui::GetContentRegionAvail().x - name_w - cam_w -
                                                 8.0f * style.CellPadding.x);
-    const float border_w = std::min(rest * 0.55f, px(230.0f));
-    const float combo_w = std::floor(border_w * 0.56f);
-    const float slider_w = border_w - combo_w - style.ItemSpacing.x;
+    // Room for the offset slider only when some row cuts its border, and a
+    // camera column only when some row names one.
+    bool any_cut = false;
+    for (size_t r = 0; r < rows.size(); r++) {
+        const bool scan = rows[r].input >= t.inputs;
+        any_cut = any_cut || ((scan || !input_lens_border(_sfm_job.prep.pano, _sources[rows[r].input])) &&
+                              row_stencil(owners, rows[r]).detect_border);
+    }
+    const bool cams = cam_w > 0.0f;
+    const float full_w = std::min(rest * 0.55f, px(230.0f));
+    const float combo_w = std::floor(full_w * 0.56f);
+    const float border_w = any_cut ? full_w : combo_w;
+    const float slider_w = full_w - combo_w - style.ItemSpacing.x;
     const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoSavedSettings;
-    if (!ImGui::BeginTable("##stencil_rows", 4, flags)) return;
+    if (!ImGui::BeginTable("##stencil_rows", cams ? 4 : 3, flags)) return;
     ui::TableSetupColumn(dmsg::stencil_rows_input, ImGuiTableColumnFlags_WidthFixed, name_w);
-    ui::TableSetupColumnRaw("##camera", ImGuiTableColumnFlags_WidthFixed, cam_w);
+    if (cams) ui::TableSetupColumnRaw("##camera", ImGuiTableColumnFlags_WidthFixed, cam_w);
     ui::TableSetupColumn(dmsg::stencil_rows_border, ImGuiTableColumnFlags_WidthFixed, border_w);
     ui::TableSetupColumn(dmsg::stencil_areas_preset, ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
-    for (int c = 0; c < 4; c++) {
+    const int border_col = cams ? 2 : 1;
+    for (int c = 0; c < border_col + 2; c++) {
         if (!ImGui::TableSetColumnIndex(c)) continue;
         ImGui::TableHeader(ImGui::TableGetColumnName(c));
         if (c == 0) ui::help_on_hover(dmsg::stencil_rows_help);
-        if (c == 2) ui::help_on_hover(dmsg::stencil_border_help);
-        if (c == 3) ui::help_on_hover(dmsg::stencil_areas_help);
+        if (c == border_col) ui::help_on_hover(dmsg::stencil_border_help);
+        if (c == border_col + 1) ui::help_on_hover(dmsg::stencil_areas_help);
     }
 
     for (size_t r = 0; r < rows.size(); r++) {
@@ -200,64 +211,73 @@ void GuiApp::draw_stencil_rows(const MaskingPanel& p) {
             ui::TextRaw(t.names[row.input]);
             if (ImGui::IsItemHovered()) ui::SetTooltipRaw(path);
         }
-        ImGui::TableNextColumn();
-        if (!row.camera.empty()) {
-            ImGui::AlignTextToFramePadding();
-            ui::TextDisabledRaw(row.camera);
+        if (cams) {
+            ImGui::TableNextColumn();
+            if (!row.camera.empty()) {
+                ImGui::AlignTextToFramePadding();
+                ui::TextDisabledRaw(row.camera);
+            }
         }
 
         ImGui::TableNextColumn();
-        const std::vector<size_t> sharers = border_sharers(owners, rows, r);
-        std::string sharing;
-        for (size_t k : sharers)
-            if (k != r) sharing += (sharing.empty() ? "" : ", ") + names[k];
-        const char* border_shown = !sharers.empty() ? dmsg::stencil_rows_shared.get()
-                                   : cs.detect_border ? dmsg::stencil_rows_cut.get()
-                                                      : dmsg::stencil_rows_off.get();
-        ImGui::SetNextItemWidth(combo_w);
-        if (ui::BeginComboRaw("##border", border_shown)) {
-            if (ui::Selectable(dmsg::stencil_rows_cut, sharers.empty() && cs.detect_border))
-                set_row_border(owners, rows, r, true, cs.shrink);
-            ui::help_on_hover(dmsg::stencil_border_help);
-            if (ui::Selectable(dmsg::stencil_rows_off, !cs.detect_border))
-                set_row_border(owners, rows, r, false, cs.shrink);
-            ui::help_on_hover(dmsg::stencil_rows_off_help);
-            // Any input's other row that cuts; a scan's photographs fit their own.
-            std::vector<size_t> others;
-            for (size_t k = 0; !scan && k < rows.size(); k++)
-                if (k != r && rows[k].input < t.inputs &&
-                    row_stencil(owners, rows[k]).detect_border)
-                    others.push_back(k);
-            if (!scan) {
-                ImGui::Separator();
-                if (ui::BeginMenu(dmsg::stencil_rows_share_with, !others.empty())) {
-                    for (size_t k : others) {
-                        ImGui::PushID((int)k);
-                        const bool joined =
-                            std::find(sharers.begin(), sharers.end(), k) != sharers.end();
-                        if (ui::MenuItemRaw(names[k].c_str(), joined) && !joined)
-                            share_border(owners, rows, r, k);
-                        ImGui::PopID();
+        // A panorama's lens switched off is cut where it is known to be.
+        if (!scan && input_lens_border(_sfm_job.prep.pano, _sources[row.input])) {
+            ImGui::AlignTextToFramePadding();
+            ui::Text(dmsg::stencil_rows_lens_off);
+            ui::help_on_hover(dmsg::stencil_rows_lens_off_help);
+        } else {
+            const std::vector<size_t> sharers = border_sharers(owners, rows, r);
+            std::string sharing;
+            for (size_t k : sharers)
+                if (k != r) sharing += (sharing.empty() ? "" : ", ") + names[k];
+            const char* border_shown = !sharers.empty() ? dmsg::stencil_rows_shared.get()
+                                       : cs.detect_border ? dmsg::stencil_rows_cut.get()
+                                                          : dmsg::stencil_rows_off.get();
+            ImGui::SetNextItemWidth(combo_w);
+            if (ui::BeginComboRaw("##border", border_shown)) {
+                if (ui::Selectable(dmsg::stencil_rows_cut, sharers.empty() && cs.detect_border))
+                    set_row_border(owners, rows, r, true, cs.shrink);
+                ui::help_on_hover(dmsg::stencil_border_help);
+                if (ui::Selectable(dmsg::stencil_rows_off, !cs.detect_border))
+                    set_row_border(owners, rows, r, false, cs.shrink);
+                ui::help_on_hover(dmsg::stencil_rows_off_help);
+                // Any input's other row that cuts; a scan's photographs fit their own.
+                std::vector<size_t> others;
+                for (size_t k = 0; !scan && k < rows.size(); k++)
+                    if (k != r && rows[k].input < t.inputs &&
+                        row_stencil(owners, rows[k]).detect_border)
+                        others.push_back(k);
+                if (!scan) {
+                    ImGui::Separator();
+                    if (ui::BeginMenu(dmsg::stencil_rows_share_with, !others.empty())) {
+                        for (size_t k : others) {
+                            ImGui::PushID((int)k);
+                            const bool joined =
+                                std::find(sharers.begin(), sharers.end(), k) != sharers.end();
+                            if (ui::MenuItemRaw(names[k].c_str(), joined) && !joined)
+                                share_border(owners, rows, r, k);
+                            ImGui::PopID();
+                        }
+                        ImGui::EndMenu();
+                    } else {
+                        // Only while closed: an open submenu is where the tooltip would go.
+                        ui::help_on_hover_disabled(dmsg::stencil_rows_share_help);
                     }
-                    ImGui::EndMenu();
-                } else {
-                    // Only while closed: an open submenu is where the tooltip would go.
-                    ui::help_on_hover_disabled(dmsg::stencil_rows_share_help);
                 }
+                ImGui::EndCombo();
             }
-            ImGui::EndCombo();
-        }
-        if (!sharers.empty()) ui::help_on_hover(dmsg::stencil_rows_shared_help, {sharing});
-        else ui::help_on_hover(cs.detect_border ? dmsg::stencil_border_help
-                                                : dmsg::stencil_rows_off_help);
-        if (cs.detect_border) {
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(slider_w);
-            float pct = cs.shrink * 100.0f;
-            if (ui::SliderFloatRaw("##shrink", &pct, -10.0f, 30.0f, "%.1f%%",
-                                   ImGuiSliderFlags_AlwaysClamp))
-                set_row_shrink(owners, rows, r, pct / 100.0f);
-            ui::help_on_hover(dmsg::stencil_shrink_help);
+            if (!sharers.empty()) ui::help_on_hover(dmsg::stencil_rows_shared_help, {sharing});
+            else ui::help_on_hover(cs.detect_border ? dmsg::stencil_border_help
+                                                    : dmsg::stencil_rows_off_help);
+            if (cs.detect_border) {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(slider_w);
+                float pct = cs.shrink * 100.0f;
+                if (ui::SliderFloatRaw("##shrink", &pct, -10.0f, 30.0f, "%.1f%%",
+                                       ImGuiSliderFlags_AlwaysClamp))
+                    set_row_shrink(owners, rows, r, pct / 100.0f);
+                ui::help_on_hover(dmsg::stencil_shrink_help);
+            }
         }
 
         ImGui::TableNextColumn();
@@ -411,7 +431,8 @@ PreviewSource GuiApp::preview_source_for(const PrepInput& in, const std::string&
     src.builtin_decode =
         !_sfm_job.prep.force_external_decode && backends().builtin_video;
     src.tracks = std::max(in.video_tracks, 1);
-    src.lens = in.active_lens;
+    // A 360 file's lens switch picks its views, which are the folders here.
+    src.lens = in.pano360.valid() ? -1 : in.active_lens;
     src.look.packed_lenses = in.packed_lenses;
     src.look.lut = lut;
     // The one frozen choice, so a preview decodes and segments on the GPU the
@@ -425,9 +446,10 @@ PreviewSource GuiApp::preview_source_for(const PrepInput& in, const std::string&
     src.look.auto_rotate = _sfm_job.prep.auto_rotate;
     src.clip_start = in.clip_start;
     src.clip_end = in.clip_end;
-    if (in.pano360.valid() && _sfm_job.prep.pano.mode != app::Pano360Mode::Off) {
+    const app::Pano360Options pano = input_pano(_sfm_job.prep.pano, in);
+    if (in.pano360.valid() && pano.mode != app::Pano360Mode::Off) {
         src.look.eac = in.pano360;
-        src.look.views = app::pano360_views(in.pano360, _sfm_job.prep.pano);
+        src.look.views = app::pano360_views(in.pano360, pano);
     }
     return src;
 }

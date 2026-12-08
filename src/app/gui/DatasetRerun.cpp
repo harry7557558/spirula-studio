@@ -117,6 +117,7 @@ void GuiApp::reset_recon_options() {
     for (PrepInput& s : _sources) {
         s.camera_model = default_lens(s);
         s.focal_factor = 0.0f;
+        s.lens_exact = false;
         for (SubCamera& sc : s.subcameras) {
             sc.camera_model = s.camera_model;
             sc.focal_factor = 0.0f;
@@ -341,7 +342,9 @@ std::string plan_key_label(const std::string& key) {
         {"camera_mode", &dmsg::camera_sharing}, {"pairs", &dmsg::image_matching},
         {"features", &dmsg::features},
         {"mapper", &dmsg::mapper_schedule}, {"loop_closure", &dmsg::loop_closure},
-        {"overlap", &dmsg::sequential_overlap}, {"focal_px", &dmsg::initial_focal_px},
+        {"overlap", &dmsg::sequential_overlap}, {"focal_px", &dmsg::lens_col_focal},
+        {"focal_exact", &dmsg::focal_exact}, {"distortion", &dmsg::lens_col_distortion},
+        {"centre", &dmsg::lens_col_centre},
         {"distortion_refine", &dmsg::sfm_distortion_refinement},
         {"final_free_rig", &dmsg::sfm_final_free_rig},
         {"max_features", &dmsg::max_features_auto},
@@ -356,10 +359,12 @@ std::string plan_key_label(const std::string& key) {
         {"own_motion_budget", &dmsg::adaptive_fps},
         {"adaptive_range", &dmsg::adaptive_range},
         {"track_camera", &dmsg::track_camera}, {"track_overlap", &dmsg::track_overlap},
+        {"track_use", &dmsg::track_use},
         {"sharp_window", &dmsg::sharpness_window}, {"sync_tracks", &dmsg::sync_lenses},
         {"skip_blurry", &dmsg::skip_blurry}, {"blur_px", &dmsg::blur_px},
         {"blur_neighbour", &dmsg::blur_neighbour},
         {"similar_bits", &dmsg::similar_bits},
+        {"pano_mode", &dmsg::pano360_output}, {"pano_layout", &dmsg::pano360_output},
         {"pano_size", &dmsg::pano360_size}, {"mask_max_size", &dmsg::mask_max_size},
         {"mask_nms", &dmsg::mask_nms}, {"mask_detect_every", &dmsg::mask_detect_every},
         {"mask_memory_frames", &dmsg::mask_memory_frames},

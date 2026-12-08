@@ -7,45 +7,21 @@
 #include "sfm/SfmConfig.h"
 #include "sfm/core/Camera.h"
 #include "sfm/core/CameraSetup.h"
+#include "sfm/core/Exif.h"
 #include "sfm/core/Image.h"
+#include "sfm/core/LensModel.h"
 #include "sfm/core/Telemetry.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
+#include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
 namespace sfm {
-
-// Where the maker's own model puts a camera-frame ray, in pixels of the frame
-// the calibration is stated in. False where the model has no image of it.
-inline bool lensProject(const LensCalibration& l, const Vec3& ray, Vec2& px) {
-    const double d = ray.norm();
-    if (!(d > 0)) return false;
-    double x, y;
-    if (l.form == LensForm::Mei) {
-        const double w = l.xi * d + ray.z;
-        if (!(w > 1e-9 * d)) return false;
-        const double mx = ray.x / w, my = ray.y / w, r2 = mx * mx + my * my;
-        const double* c = l.mei;
-        const double R = 1 + r2 * (c[0] + r2 * (c[1] + r2 * (c[2] + r2 * (c[3] + r2 * c[4]))));
-        const double ta = c[5] + c[7] * r2, tb = c[6] + c[8] * r2;
-        x = mx * R + (r2 + 2 * mx * mx) * ta + 2 * mx * my * tb + r2 * (c[9] + c[11] * r2);
-        y = my * R + (r2 + 2 * my * my) * tb + 2 * mx * my * ta + r2 * (c[10] + c[12] * r2);
-    } else {
-        const double rho = std::hypot(ray.x, ray.y), th = std::atan2(rho, ray.z), t2 = th * th;
-        const double thd =
-            th * (1 + t2 * (l.k[0] + t2 * (l.k[1] + t2 * (l.k[2] + t2 * (l.k[3] + t2 * l.k[4])))));
-        const double s = rho > 1e-12 ? thd / rho : 0.0;
-        const double xp = s * ray.x, yp = s * ray.y, r2 = thd * thd;
-        x = xp + 2 * l.p1 * xp * yp + l.p2 * (r2 + 2 * xp * xp);
-        y = yp + l.p1 * (r2 + 2 * yp * yp) + 2 * l.p2 * xp * yp;
-    }
-    if (l.mirror) x = -x;
-    px = {l.fx * x + l.cx, l.fy * y + l.cy};
-    return true;
-}
 
 struct LensFit {
     std::vector<double> params;   // COLMAP order of the model asked for
@@ -54,12 +30,14 @@ struct LensFit {
 };
 
 inline bool lensParamsFitted(const LensCalibration& l, CamModel model, LensFit& out);
+inline bool lensParamsPinhole(const LensCalibration& l, CamModel model, LensFit& out);
 
 // The fisheye models stop at k4 and the lens has a k5: the radial curve is
 // refitted, focal free, to the inscribed circle; 1.2-2.0 px worst, +0.1 px on
-// real matches (imu-gps-for-sfm.md §2.3). False for a non-fisheye model.
+// real matches (imu-gps-for-sfm.md §2.3). A fisheye lens has no pinhole model.
 inline bool lensParams(const LensCalibration& l, CamModel model, LensFit& out) {
     out = LensFit();
+    if (l.form == LensForm::OpenCV) return lensParamsPinhole(l, model, out);
     if (model != CamModel::ThinPrismFisheye && model != CamModel::OpenCVFisheye) return false;
     if (!(l.fx > 0) || l.width <= 0 || l.height <= 0) return false;
     if (l.form == LensForm::Mei) return lensParamsFitted(l, model, out);
@@ -120,6 +98,9 @@ inline bool lensParams(const LensCalibration& l, CamModel model, LensFit& out) {
     return true;
 }
 
+inline bool lensParamsToRays(const LensCalibration& l, CamModel model, const std::vector<Vec3>& rays,
+                             const std::vector<Vec2>& pix, LensFit& out);
+
 // The Mei form has no radial curve to refit term by term: the fisheye model's
 // parameters are fitted, all free, to where the lens puts a fan of rays, out
 // to the smaller of the stated field and the frame's inscribed circle.
@@ -150,8 +131,59 @@ inline bool lensParamsFitted(const LensCalibration& l, CamModel model, LensFit& 
     };
     for (int it = 0; it < 30 && fan(theta_max) > edge; it++) theta_max *= 0.98;
     if (rays.size() < 100) return false;
+    if (!lensParamsToRays(l, model, rays, pix, out)) return false;
     out.theta_max = theta_max;
+    return true;
+}
 
+// A photo's pinhole lens as `model`: as stated where the model holds every
+// term, else fitted, all free, to where the lens puts a grid of rays that
+// covers the frame, corners and all.
+inline bool lensParamsPinhole(const LensCalibration& l, CamModel model, LensFit& out) {
+    out = LensFit();
+    if (model == CamModel::Equirect || !(l.fx > 0) || !(l.fy > 0) || l.width <= 0 || l.height <= 0)
+        return false;
+    const bool rational = l.den[0] != 0 || l.den[1] != 0 || l.den[2] != 0;
+    const bool radial3 = l.k[2] != 0 || rational;
+    const bool any = l.k[0] != 0 || l.k[1] != 0 || l.p1 != 0 || l.p2 != 0 || radial3;
+    if (model == CamModel::FullOpenCV) {
+        out.params = {l.fx, l.fy, l.cx, l.cy, l.k[0], l.k[1], l.p1, l.p2,
+                      l.k[2], l.den[0], l.den[1], l.den[2]};
+        return true;
+    }
+    if (model == CamModel::OpenCV && !radial3) {
+        out.params = {l.fx, l.fy, l.cx, l.cy, l.k[0], l.k[1], l.p1, l.p2};
+        return true;
+    }
+    if (model == CamModel::Pinhole && !any) {
+        out.params = {l.fx, l.fy, l.cx, l.cy};
+        return true;
+    }
+    std::vector<Vec3> rays;
+    std::vector<Vec2> pix;
+    constexpr int kCols = 48, kRows = 36;
+    // A third past the frame in the undistorted plane, as barrel distortion
+    // pulls it in; only rays landing inside are kept.
+    const double x0 = -l.cx / l.fx, x1 = (l.width - l.cx) / l.fx;
+    const double y0 = -l.cy / l.fy, y1 = (l.height - l.cy) / l.fy;
+    for (int j = 0; j <= kRows; j++)
+        for (int i = 0; i <= kCols; i++) {
+            const double u = 1.3 * (x0 + (x1 - x0) * i / kCols), v = 1.3 * (y0 + (y1 - y0) * j / kRows);
+            const Vec3 ray{u, v, 1.0};
+            Vec2 p;
+            if (!lensProject(l, ray, p) || p.x < 0 || p.y < 0 || p.x > l.width || p.y > l.height)
+                continue;
+            rays.push_back(ray);
+            pix.push_back(p);
+        }
+    return rays.size() >= 100 && lensParamsToRays(l, model, rays, pix, out);
+}
+
+// Levenberg-Marquardt of `model`'s COLMAP parameters to where the maker's
+// model puts `rays`, starting from its focal and centre.
+inline bool lensParamsToRays(const LensCalibration& l, CamModel model, const std::vector<Vec3>& rays,
+                             const std::vector<Vec2>& pix, LensFit& out) {
+    out = LensFit();
     Camera cam = Camera::defaultFor(0, l.width, l.height, 0, model);
     const double paraxial = l.form == LensForm::Mei ? 1.0 / (1.0 + l.xi) : 1.0;
     cam.fx = l.fx * paraxial * (l.mirror ? -1.0 : 1.0);
@@ -305,6 +337,7 @@ inline std::vector<LensPlan> collectLensPlans(const std::vector<TelemetryInput>&
     namespace fs = std::filesystem;
     std::vector<LensPlan> out;
     for (const TelemetryInput& in : inputs) {
+        if (!in.lens) continue;
         for (const LensCalibration& l : read(in.path)) {
             LensPlan p;
             const std::string cam = "cam" + std::to_string(l.track);
@@ -323,6 +356,108 @@ inline std::vector<LensPlan> collectLensPlans(const std::vector<TelemetryInput>&
             }
             out.push_back(p);
         }
+    }
+    return out;
+}
+
+// A DJI photo's own calibration, from its XMP: `DewarpDataK6` (rational) or else
+// `DewarpData`, "date;fx,fy,cx,cy,k..." with cx, cy off the centre of the frame
+// `CalibratedOpticalCenterX/Y` halves. docs/datasets.md "A photo's own lens".
+inline bool djiPhotoLens(const std::string& xmp, int width, int height, LensCalibration& out) {
+    out = LensCalibration();
+    if (xmp.empty() || width <= 0 || height <= 0) return false;
+    std::string flag, text;
+    if (detail::xmpProperty(xmp, "drone-dji:DewarpFlag", flag) && std::atof(flag.c_str()) != 0) return false;
+    const bool k6 = detail::xmpProperty(xmp, "drone-dji:DewarpDataK6", text);
+    if (!k6 && !detail::xmpProperty(xmp, "drone-dji:DewarpData", text)) return false;
+    const size_t semi = text.find(';');
+    std::vector<double> v;
+    for (size_t at = semi == std::string::npos ? 0 : semi + 1; at < text.size();) {
+        char* end = nullptr;
+        const double x = std::strtod(text.c_str() + at, &end);
+        if (end == text.c_str() + at || !std::isfinite(x)) return false;
+        v.push_back(x);
+        at = (size_t)(end - text.c_str());
+        while (at < text.size() && (text[at] == ',' || text[at] == ' ')) at++;
+    }
+    if (v.size() != (k6 ? 12u : 9u) || !(v[0] > 0) || !(v[1] > 0)) return false;
+    double cal_w = width, cal_h = height;
+    std::string ox, oy;
+    if (detail::xmpProperty(xmp, "drone-dji:CalibratedOpticalCenterX", ox) &&
+        detail::xmpProperty(xmp, "drone-dji:CalibratedOpticalCenterY", oy) && std::atof(ox.c_str()) > 0 &&
+        std::atof(oy.c_str()) > 0) {
+        cal_w = 2 * std::atof(ox.c_str());
+        cal_h = 2 * std::atof(oy.c_str());
+    }
+    const double s = width / cal_w;
+    if (std::fabs(height / cal_h - s) > 0.005 * s) return false;
+    out.form = LensForm::OpenCV;
+    out.lens = k6 ? "DewarpDataK6" : "DewarpData";
+    out.width = width;
+    out.height = height;
+    out.fx = v[0] * s;
+    out.fy = v[1] * s;
+    out.cx = 0.5 * width + v[2] * s;
+    out.cy = 0.5 * height + v[3] * s;
+    out.k[0] = v[4];
+    out.k[1] = v[5];
+    out.p1 = v[6];
+    out.p2 = v[7];
+    out.k[2] = v[8];
+    if (k6) {
+        out.den[0] = v[9];
+        out.den[1] = v[10];
+        out.den[2] = v[11];
+    }
+    return true;
+}
+
+// One camera group whose first photo states its own lens (djiPhotoLens).
+struct PhotoLensPlan {
+    uint32_t camera = 0;
+    std::string image;           // the photo the calibration was read from
+    LensCalibration lens;
+    LensUse use = LensUse::Used;
+    CamModel model = CamModel::OpenCV;
+    LensFit fit;
+};
+
+// Starts each group whose first photo carries a calibration at it, unless a
+// setting a person gave covers the group; `path_of` finds a photo by its name
+// under the image directory ("" when it cannot). Held only where --exact says.
+inline std::vector<PhotoLensPlan> applyPhotoLenses(
+    CameraSetup& cs, const std::vector<ImageEntry>& images, const std::vector<FeatureSet>& feats,
+    const CameraSetupOptions& opt, const std::function<std::string(const std::string&)>& path_of,
+    std::string (*read_xmp)(const std::string&) = readXmpPacket) {
+    std::vector<PhotoLensPlan> out;
+    std::map<uint32_t, size_t> first;
+    for (size_t i = 0; i < cs.ids.size() && i < images.size(); i++) first.emplace(cs.ids[i], i);
+    for (const auto& [id, i] : first) {
+        Camera& cam = cs.cameras[id];
+        if (cam.isSpherical()) continue;
+        const std::string path = path_of ? path_of(images[i].name) : std::string();
+        if (path.empty()) continue;
+        PhotoLensPlan p;
+        p.camera = id;
+        p.image = images[i].name;
+        p.model = cam.model;
+        if (!djiPhotoLens(read_xmp(path), feats[i].width, feats[i].height, p.lens)) continue;
+        const CameraOverride* o = detail::cameraOverrideFor(images[i].name, feats[i], opt.overrides);
+        if (o && (o->has_focal || o->has_extra || !o->params.empty()))
+            p.use = LensUse::Override;
+        else if (opt.focal > 0 || !opt.extra.empty() || !opt.params.empty())
+            p.use = LensUse::DatasetWide;
+        else if (!lensParams(p.lens, p.model, p.fit))
+            p.use = LensUse::Model;
+        if (p.use == LensUse::Used) {
+            const double scale = cam.pixel_scale;
+            unpackColmap(cam, p.fit.params.data());
+            cam.pixel_scale = scale;
+            cs.focal_given.insert(id);
+            cs.focal_known.insert(id);
+            if (opt.exact || (o && o->exact)) cs.held.insert(id);
+        }
+        out.push_back(std::move(p));
     }
     return out;
 }

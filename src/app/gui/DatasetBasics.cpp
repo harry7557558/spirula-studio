@@ -10,8 +10,11 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <filesystem>
+#include <iterator>
+#include <string>
 
 namespace fs = std::filesystem;
 namespace i18n = spirula::i18n;
@@ -134,13 +137,12 @@ void GuiApp::draw_dataset_basics() {
 
     // Lens model, spelled per engine under one set of labels. The built-in
     // engine takes one lens per camera folder (draw_source_cameras) when there
-    // are several; COLMAP's feature_extractor takes one model for the run.
+    // are several, per-image cameras included; COLMAP takes one for the run.
     bool any_subcameras = false;
     for (const PrepInput& s : _sources)
         any_subcameras = any_subcameras || !s.subcameras.empty();
-    const bool per_folder = _sfm_job.camera_mode == 1;
     const bool per_input_lens =
-        builtin && per_folder && (_sources.size() > 1 || any_subcameras);
+        builtin && _sfm_job.camera_mode != 0 && (_sources.size() > 1 || any_subcameras);
     if (!per_input_lens) {
         ImGui::SetNextItemWidth(px(kFieldW));
         if (builtin) {
@@ -161,11 +163,12 @@ void GuiApp::draw_dataset_basics() {
                 _colmap_job.camera_model = kColmapCameraModels[idx];
             lens_tooltip(*colmap_camera_model_helps()[idx]);
         }
-        if (!_sources.empty())
-            draw_lens_warning(_sources[0].path, _sources[0].is_video,
-                              builtin ? _sfm_job.camera_model
-                                      : _colmap_job.camera_model,
-                              builtin);
+        // One model for every input, so the first it does not fit speaks.
+        for (const PrepInput& s : _sources)
+            if (draw_lens_warning(s.path, s.is_video,
+                                  builtin ? _sfm_job.camera_model : _colmap_job.camera_model,
+                                  builtin))
+                break;
         if (!builtin && _sources.size() > 1)
             ui::TextColoredWrapped(kWarn, dmsg::colmap_one_lens_warning);
     } else {
@@ -180,6 +183,14 @@ void GuiApp::draw_dataset_basics() {
          {dmsg::camera_sharing_image, smsg::camera_sharing_image_help}});
 
     ImGui::EndDisabled();
+
+    // A folder of Insta360 photos stitches as its videos do.
+    if (any_pano360(_sources) || any_pano360_fit(_sources)) {
+        ImGui::Spacing();
+        ImGui::BeginDisabled(dataset_locked(Stage::Frames));
+        draw_pano360_options();
+        ImGui::EndDisabled();
+    }
 
     // Which frames are left out, of photographs and video alike: a switch,
     // and while it is on, its settings whatever Advanced says.
@@ -253,22 +264,20 @@ void GuiApp::draw_dataset_basics() {
                             "%.2f");
             ui::help_on_hover(dmsg::track_overlap_help);
             if (_sfm_job.prep.skip_blurry) ui::TextDisabledWrapped(dmsg::track_blur_note);
+            ImGui::EndDisabled();
+            // What the reconstruction makes of the track is its own step's.
+            ImGui::BeginDisabled(dataset_locked(Stage::Matching));
+            ImGui::SetNextItemWidth(px(kFieldW));
+            ui::ComboWithHelp(dmsg::track_use, &_sfm_job.track_use, dmsg::track_use_help,
+                              {{dmsg::track_use_none, dmsg::track_use_none_help},
+                               {dmsg::track_use_firm, dmsg::track_use_firm_help},
+                               {dmsg::track_use_auto, dmsg::track_use_auto_help},
+                               {dmsg::track_use_all, dmsg::track_use_all_help}});
+            ImGui::EndDisabled();
+            ImGui::BeginDisabled(dataset_locked(Stage::Frames));
             ImGui::Unindent();
         }
-        if (_ds_advanced) {
-            ImGui::SetNextItemWidth(px(kFieldW));
-            ui::SliderInt(dmsg::sharpness_window, &_sfm_job.prep.sharp_window, 1, 30);
-            ui::help_on_hover(dmsg::sharpness_window_help);
-        }
         draw_skip_blurry();
-        bool any_multi = false;
-        for (const PrepInput& s : _sources)
-            any_multi = any_multi || (s.is_video && !s.pano360.valid() && s.video_tracks >= 2);
-        if (any_multi && _ds_advanced) {
-            ui::Checkbox(dmsg::sync_lenses, &_sfm_job.prep.sync_tracks);
-            ui::help_on_hover(dmsg::sync_lenses_help);
-        }
-        if (any_pano360(_sources)) draw_pano360_options();
         if (!backends().builtin_video) {
             // What the note says is a build-configuration diagnostic and
             // stays English; the sentence around it does not.
@@ -286,33 +295,273 @@ void GuiApp::draw_dataset_basics() {
     if (dataset_busy()) ui::help_on_hover_disabled(dmsg::step_locked);
 }
 
-// What a 360 capture is unwrapped into, drawn among the video settings only
-// when one was detected. The lens follows the choice exactly (apply_pano_lens),
-// so there is no camera model to pick here.
-void GuiApp::draw_pano360_options() {
-    app::Pano360Options& p = _sfm_job.prep.pano;
-    int mode = p.mode == app::Pano360Mode::Equirect ? 1 : 0;
-    ImGui::SetNextItemWidth(px(kFieldW));
-    if (ui::ComboWithHelp(dmsg::pano360_output, &mode, dmsg::pano360_output_help,
-        {{dmsg::pano360_output_faces, smsg::pano_faces_help},
-         {dmsg::pano360_output_equirect, smsg::pano_equirect_help}})) {
-        p.mode = mode == 1 ? app::Pano360Mode::Equirect : app::Pano360Mode::Faces;
-        // A face side and a panorama width are not the same number, so the one
-        // in the box is meaningless the moment the other is chosen.
-        reset_pano_size(_sources, _sfm_job.prep.pano);
-        apply_pano_lens(_sources, _sfm_job, _colmap_job);
+// Advanced's frame settings, a card of their own so opening Advanced does not
+// grow the cards above it; none without a video.
+void GuiApp::draw_frames_advanced() {
+    bool any_video = false, any_multi = false;
+    for (const PrepInput& s : _sources) {
+        any_video = any_video || s.is_video;
+        any_multi = any_multi || (s.is_video && !s.pano360.valid() && s.video_tracks >= 2);
     }
-    if (mode == 1 && effective_engine() != Engine::BuiltIn)
+    if (!any_video) return;
+    ui::BeginCard("##dscard_frames");
+    ui::CardTitle(dmsg::step_frames);
+    ImGui::BeginDisabled(dataset_locked(Stage::Frames));
+    ImGui::SetNextItemWidth(px(kFieldW));
+    ui::SliderInt(dmsg::sharpness_window, &_sfm_job.prep.sharp_window, 1, 30);
+    ui::help_on_hover(dmsg::sharpness_window_help);
+    if (any_multi) {
+        ui::Checkbox(dmsg::sync_lenses, &_sfm_job.prep.sync_tracks);
+        ui::help_on_hover(dmsg::sync_lenses_help);
+    }
+    ImGui::EndDisabled();
+    ui::EndCard();
+}
+
+// What a 360 capture is unwrapped into and how its tracks are read (its lenses
+// are switched in the preview): one control, or a row per 360 input, each after
+// the first able to follow the one above. apply_pano_lens follows the choice.
+void GuiApp::draw_pano360_options() {
+    using app::Pano360Mode;
+    using app::Pano360Read;
+    struct Choice {
+        const i18n::Msg& label;
+        Pano360Mode mode;
+        Pano360Read read;
+    };
+    // Three reads a mode, in Pano360Read's order.
+    static const Choice kChoices[] = {
+        {dmsg::pano360_faces_auto, Pano360Mode::Faces, Pano360Read::Auto},
+        {dmsg::pano360_faces_cube, Pano360Mode::Faces, Pano360Read::Eac},
+        {dmsg::pano360_faces_pair, Pano360Mode::Faces, Pano360Read::Sphere},
+        {dmsg::pano360_equirect_auto, Pano360Mode::Equirect, Pano360Read::Auto},
+        {dmsg::pano360_equirect_cube, Pano360Mode::Equirect, Pano360Read::Eac},
+        {dmsg::pano360_equirect_pair, Pano360Mode::Equirect, Pano360Read::Sphere},
+    };
+    static const i18n::Msg* const kReadHelp[] = {
+        &dmsg::pano360_read_auto_help, &dmsg::pano360_read_cube_help, &dmsg::pano360_read_pair_help};
+    app::Pano360Options& p = _sfm_job.prep.pano;
+    auto read_as_360 = [&] {
+        return (size_t)std::count_if(_sources.begin(), _sources.end(),
+                                     [](const PrepInput& s) { return s.pano360.valid(); });
+    };
+    auto choice_of = [](const app::Pano360Options& o) {
+        return (o.mode == Pano360Mode::Equirect ? 3 : 0) + std::clamp((int)o.read, 0, 2);
+    };
+    // `edit` writes the choice; what it settles is the same for every row.
+    auto commit = [&](const auto& edit) {
+        const size_t was = read_as_360();
+        std::vector<Pano360Mode> modes;
+        for (const PrepInput& s : _sources) modes.push_back(input_pano(p, s).mode);
+        edit();
+        // A face side and a panorama width are not the same number.
+        for (size_t i = 0; i < _sources.size(); i++)
+            if (input_pano(p, _sources[i]).mode != modes[i]) _sources[i].pano_size = 0;
+        apply_pano_read(_sources, p);
+        // A panorama now leaving a lens's half black has it cut as a fixed area.
+        for (const PrepInput& s : _sources)
+            if (input_lens_border(p, s)) _border_enable = true;
+        if (read_as_360() != was) {
+            // An input became a 360 capture or stopped being one, which
+            // settles what a probe landing would.
+            apply_capture_defaults(_sources, _sfm_job, _colmap_job);
+            normalize_source_lenses(_sources, _sfm_job.camera_model);
+            reapply_dataset_builtin();
+        } else {
+            apply_pano_sharing(_sources, _sfm_job, _colmap_job);
+            apply_pano_lens(_sources, _sfm_job, _colmap_job);
+        }
+    };
+    // A dual fisheye's: kept as recorded, or stitched by its own calibration.
+    struct Stitch {
+        const i18n::Msg& label;
+        const i18n::Msg& help;
+        Pano360Mode mode;
+    };
+    static const Stitch kStitch[] = {
+        {dmsg::stitch_fisheye, dmsg::stitch_fisheye_help, Pano360Mode::Off},
+        {dmsg::stitch_faces, smsg::pano_faces_help, Pano360Mode::Faces},
+        {dmsg::stitch_equirect, smsg::pano_equirect_help, Pano360Mode::Equirect},
+    };
+    float combo_w = px(kFieldW);
+    auto stitch_combo = [&](const char* id, size_t row, bool job, bool follow) {
+        PrepInput* in = &_sources[row];
+        const bool follows = follow && in->pano_follows;
+        const int cur = in->stitch == Pano360Mode::Equirect ? 2 : in->stitch == Pano360Mode::Faces ? 1 : 0;
+        const char* shown = follows ? dmsg::lens_same_as_above.get() : kStitch[cur].label.get();
+        ImGui::SetNextItemWidth(combo_w);
+        if (!ui::BeginComboRaw(id, shown)) {
+            if (follows) ui::help_on_hover_raw(kStitch[cur].label.get());
+            else ui::help_on_hover(dmsg::stitch_output_help);
+            return;
+        }
+        if (follow) {
+            if (ui::Selectable(dmsg::lens_same_as_above, follows) && !follows)
+                commit([&] { in->pano_follows = true; });
+            ui::help_on_hover(dmsg::stitch_same_as_above_help);
+            ImGui::Separator();
+        }
+        for (int i = 0; i < (int)std::size(kStitch); i++) {
+            const bool selected = !follows && i == cur;
+            if (ui::Selectable(kStitch[i].label, selected) && !selected)
+                commit([&] {
+                    in->stitch = kStitch[i].mode;
+                    if (job) p.stitch = kStitch[i].mode;
+                    else in->pano_follows = false;
+                });
+            ui::help_on_hover(kStitch[i].help);
+            if (selected) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    };
+    auto combo = [&](const char* id, size_t row, bool job, bool follow) {
+        if (_sources[row].pano360_fit.fisheye.valid()) return stitch_combo(id, row, job, follow);
+        PrepInput* in = &_sources[row];
+        const bool follows = follow && in->pano_follows;
+        const int cur = choice_of(input_pano(p, *in));
+        const char* shown = follows ? dmsg::lens_same_as_above.get() : kChoices[cur].label.get();
+        ImGui::SetNextItemWidth(combo_w);
+        if (!ui::BeginComboRaw(id, shown)) {
+            if (follows) ui::help_on_hover_raw(kChoices[cur].label.get());
+            else ui::help_on_hover(dmsg::pano360_output_help);
+            return;
+        }
+        if (follow) {
+            if (ui::Selectable(dmsg::lens_same_as_above, follows) && !follows)
+                commit([&] { in->pano_follows = true; });
+            ui::help_on_hover(dmsg::pano360_same_as_above_help);
+            ImGui::Separator();
+        }
+        for (int i = 0; i < (int)std::size(kChoices); i++) {
+            const Choice& c = kChoices[i];
+
+            const bool selected = !follows && i == cur;
+            if (ui::Selectable(c.label, selected) && !selected) {
+                commit([&] {
+                    if (!job) {
+                        in->pano_follows = false;
+                        in->pano_mode = c.mode;
+                        in->pano_read = c.read;
+                    } else {
+                        p.mode = c.mode;
+                        p.read = c.read;
+                        in->pano_mode = Pano360Mode::Off;
+                    }
+                });
+            }
+            const std::string help =
+                std::string(c.mode == Pano360Mode::Equirect ? smsg::pano_equirect_help.get()
+                                                            : smsg::pano_faces_help.get()) +
+                "\n" + kReadHelp[(int)c.read]->get();
+            ui::help_on_hover_raw(help.c_str());
+            if (selected) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    };
+
+    // The 360 inputs in the order they are listed, .360 files and dual fisheyes alike.
+    std::vector<size_t> rows;
+    for (size_t i = 0; i < _sources.size(); i++)
+        if (_sources[i].pano360_fit.any() || _sources[i].pano360.valid()) rows.push_back(i);
+    if (rows.empty()) return;
+    // The row's own width, what its own packing and mode make until typed;
+    // none for lenses as recorded. `beside` fills a table cell, else it is a
+    // labelled line of its own.
+    auto size_box = [&](size_t row, bool beside) {
+        PrepInput& in = _sources[row];
+        if (input_pano(p, in).mode == Pano360Mode::Off) return;
+        if (beside) {
+            ImGui::SetNextItemWidth(-FLT_MIN);
+        } else {
+            ImGui::SetNextItemWidth(px(kFieldW));
+            form_label(dmsg::pano360_size.get());
+        }
+        int v = input_pano_size(p, in);
+        if (ui::InputIntRaw("##pano_size", &v, 32, 128)) {
+            PrepInput bare = in;
+            bare.pano_size = 0;
+            v = std::clamp(v, 0, 16384);
+            in.pano_size = v == input_pano_size(p, bare) ? 0 : v;
+            apply_pano_sharing(_sources, _sfm_job, _colmap_job);
+        }
+        ui::help_on_hover(dmsg::pano360_size_help);
+    };
+    draw_pano360_rows(rows, combo_w, combo, size_box);
+    if (pano_read_unfit(_sources, p)) ui::TextColoredWrapped(kWarn, dmsg::pano360_no_cube_room);
+    bool equirect = false;
+    for (size_t i : rows) equirect = equirect || input_pano(p, _sources[i]).mode == Pano360Mode::Equirect;
+    if (equirect && effective_engine() != Engine::BuiltIn)
         ui::TextColoredWrapped(kWarn, dmsg::pano360_colmap_warning);
 }
 
-// The size of those views, which is under Advanced because the default is
-// derived from the source and is what almost everyone should use.
-void GuiApp::draw_pano360_size() {
-    ImGui::SetNextItemWidth(px(kFieldW));
-    ui::InputInt(dmsg::pano360_size, &_sfm_job.prep.pano.size, 32, 128);
-    if (_sfm_job.prep.pano.size < 0) _sfm_job.prep.pano.size = 0;
-    ui::help_on_hover(dmsg::pano360_size_help);
+// The 360 inputs in listed order: one combo with its width under it, or a
+// table of them. Each kind's first row is the job's, and a row may follow
+// only one of its kind straight above it (settle_source_pano).
+void GuiApp::draw_pano360_rows(const std::vector<size_t>& rows, float& combo_w,
+                               const std::function<void(const char*, size_t, bool, bool)>& combo,
+                               const std::function<void(size_t, bool)>& size_box) {
+    const auto stitched = [&](size_t k) { return _sources[rows[k]].pano360_fit.fisheye.valid(); };
+    bool any_unwrap = false, any_stitch = false;
+    for (size_t k = 0; k < rows.size(); k++) (stitched(k) ? any_stitch : any_unwrap) = true;
+    const i18n::Msg& label = !any_stitch ? dmsg::pano360_output
+                             : !any_unwrap ? dmsg::stitch_output : dmsg::pano360_any_output;
+    const i18n::Msg& help = !any_stitch ? dmsg::pano360_output_help
+                            : !any_unwrap ? dmsg::stitch_output_help
+                                          : dmsg::pano360_any_output_help;
+    if (rows.size() == 1) {
+        combo(ui::detail::label(label), rows[0], true, false);
+        ImGui::Indent();
+        size_box(rows[0], false);
+        ImGui::Unindent();
+        return;
+    }
+    std::vector<std::string> names;
+    float name_w = 0.0f;
+    for (size_t i : rows) {
+        fs::path path(_sources[i].path);
+        if (path.filename().empty()) path = path.parent_path();
+        names.push_back(path.filename().string());
+        name_w = std::max(name_w, ImGui::CalcTextSize(names.back().c_str()).x);
+    }
+    name_w = std::min(name_w, px(150.0f));
+    // A width only for a row made into views; none while every lens stays as recorded.
+    bool any_size = false;
+    for (size_t i : rows)
+        any_size = any_size || input_pano(_sfm_job.prep.pano, _sources[i]).mode != app::Pano360Mode::Off;
+    const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoSavedSettings;
+    if (!ImGui::BeginTable("##pano_rows", any_size ? 3 : 2, flags)) return;
+    ui::TableSetupColumn(dmsg::stencil_rows_input, ImGuiTableColumnFlags_WidthFixed, name_w);
+    ui::TableSetupColumn(label, ImGuiTableColumnFlags_WidthStretch);
+    if (any_size)
+        ui::TableSetupColumn(dmsg::pano360_size, ImGuiTableColumnFlags_WidthFixed, px(130.0f));
+    ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+    for (int c = 0; c < (any_size ? 3 : 2); c++) {
+        if (!ImGui::TableSetColumnIndex(c)) continue;
+        ImGui::TableHeader(ImGui::TableGetColumnName(c));
+        if (c == 1) ui::help_on_hover(help);
+        if (c == 2) ui::help_on_hover(dmsg::pano360_size_help);
+    }
+    combo_w = -FLT_MIN;
+    for (size_t k = 0; k < rows.size(); k++) {
+        ImGui::TableNextRow();
+        ImGui::PushID(_sources[rows[k]].path.c_str());
+        ImGui::TableNextColumn();
+        ImGui::AlignTextToFramePadding();
+        ui::TextRaw(ImGui::CalcTextSize(names[k].c_str()).x > name_w ? elide_middle(names[k], name_w)
+                                                                     : names[k]);
+        if (ImGui::IsItemHovered()) ui::SetTooltipRaw(_sources[rows[k]].path);
+        ImGui::TableNextColumn();
+        bool job = true;
+        for (size_t j = 0; j < k; j++) job = job && stitched(j) != stitched(k);
+        combo("##unwrap", rows[k], job, k > 0 && stitched(k - 1) == stitched(k));
+        if (any_size) {
+            ImGui::TableNextColumn();
+            size_box(rows[k], true);
+        }
+        ImGui::PopID();
+    }
+    ImGui::EndTable();
+    combo_w = px(kFieldW);
 }
 
 // The lens and starting focal an input's images are fitted with: its first
@@ -385,7 +634,10 @@ void GuiApp::draw_source_cameras() {
         int idx = stored.empty() ? -1 : 0;
         for (int m = 0; m < kNumSfmCameraModels; m++)
             if (stored == kSfmCameraModels[m]) idx = m;
-        if (sfm_lens_combo("##lens", &idx, /*inherit=*/i > 0)) {
+        // Only a row of its own kind can be followed (normalize_source_lenses).
+        const bool inherit =
+            i > 0 && _sources[groups[i - 1].input].pano360.valid() == in.pano360.valid();
+        if (sfm_lens_combo("##lens", &idx, inherit)) {
             stored = idx < 0 ? std::string() : kSfmCameraModels[idx];
             edited = true;
         }
@@ -400,13 +652,6 @@ void GuiApp::draw_source_cameras() {
         int& rig = group_rig(_sources, g);
         // A lens switched off can come back, and the rig with it.
         if (!multi && rig == kRigOwn && in.active_lens < 0) rig = kRigNone;
-        if (_ds_advanced) {
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(px(90.0f));
-            ui::InputFloat(dmsg::focal_x_width, &group_focal(_sources, g), 0, 0,
-                           "%.4g");
-            ui::help_on_hover(dmsg::focal_x_width_help);
-        }
         {
             ImGui::SameLine();
             ImGui::SetNextItemWidth(px(150.0f));
@@ -508,17 +753,22 @@ bool GuiApp::input_pixel_size(const std::string& path, bool is_video,
     return w > 0 && h > 0;
 }
 
-void GuiApp::draw_lens_warning(const std::string& path, bool is_video,
+bool GuiApp::draw_lens_warning(const std::string& path, bool is_video,
                                const std::string& model, bool builtin) {
     const bool fisheye = builtin ? sfm_model_is_fisheye(model)
                                  : colmap_model_is_fisheye(model);
     // COLMAP has no panorama model, so the question only arises for the
     // built-in engine.
     const bool pano = builtin && model == "equirectangular";
-    // A 360 capture's lens describes the WARPED views, which are 2:1 (or square
-    // faces) by construction; the frame this would measure is the packing.
-    for (const PrepInput& s : _sources)
-        if (s.pano360.valid() && s.path == path) return;
+    // A 360 capture's lens describes the WARPED views, 2:1 only when unwrapped
+    // to a panorama; the frame this would measure is the packing.
+    for (const PrepInput& s : _sources) {
+        if (!s.pano360.valid() || s.path != path) continue;
+        if (!pano || input_pano(_sfm_job.prep.pano, s).mode == app::Pano360Mode::Equirect)
+            return false;
+        ui::TextColoredWrapped(kWarn, dmsg::lens_warn_pano_unwrapped);
+        return true;
+    }
     // A dual-lens file is two fisheye circles per frame whatever its pixel
     // dimensions are, so this one needs no measurement.
     bool known_fisheye = is_dual_fisheye_path(path);
@@ -528,13 +778,14 @@ void GuiApp::draw_lens_warning(const std::string& path, bool is_video,
         if (pano) ui::TextColoredWrapped(kWarn, dmsg::lens_warn_dual_fisheye);
         else if (!fisheye)
             ui::TextColoredWrapped(kWarn, dmsg::lens_warn_needs_fisheye);
-        return;
+        return pano || !fisheye;
     }
-    if (!pano) return;
+    if (!pano) return false;
     int w = 0, h = 0;
-    if (!input_pixel_size(path, is_video, w, h)) return;
-    if (std::fabs((double)w / (double)h - 2.0) <= 0.02) return;
+    if (!input_pixel_size(path, is_video, w, h)) return false;
+    if (std::fabs((double)w / (double)h - 2.0) <= 0.02) return false;
     ui::TextColoredWrapped(kWarn, dmsg::lens_warn_not_2to1, {w, h});
+    return true;
 }
 
 }  // namespace gui

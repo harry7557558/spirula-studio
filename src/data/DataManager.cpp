@@ -903,6 +903,8 @@ public:
     std::string data_error() const;
     void        resolve_data_error(bool retry);
 
+    std::vector<int32_t> take_empty_masks();
+
     int64_t num_train()    const { return (int64_t)_train_indices.size(); }
     CacheMode cache_mode() const { return _cfg.cache_mode; }
     void set_view_stats(std::vector<float> cam_sum, std::vector<uint32_t> cam_cnt);
@@ -1076,6 +1078,12 @@ private:
     bool                     _fault_parked  = false;
     bool                     _fault_give_up = false;
 
+    // Per image: kEmptyUntracked unless it trains, then whether its decoded
+    // mask was found to keep no pixel and whether take_empty_masks gave it out.
+    enum : uint8_t { kEmptyNo, kEmptyFound, kEmptyTaken, kEmptyUntracked };
+    mutable std::mutex           _empty_mask_mu;
+    mutable std::vector<uint8_t> _empty_mask;
+
     std::shared_ptr<TrainStep> _last_train_step_held;
 
     // Decrement the shared counter and publish the step when all jobs are done.
@@ -1208,6 +1216,9 @@ DataManagerImpl::DataManagerImpl(
       _train_indices(std::move(train_indices))
 {
     int64_t N = (int64_t)_image_filenames.size();
+    _empty_mask.assign((size_t)N, kEmptyUntracked);
+    for (int32_t i : _train_indices)
+        if (i >= 0 && i < N) _empty_mask[(size_t)i] = kEmptyNo;
     if ((int64_t)_camera_models.size() != N)
         throw std::runtime_error("DataManager: camera_models length mismatch");
     // Default K + offsets if caller passed empty vectors (legacy no-warp use).
@@ -1544,6 +1555,22 @@ void DataManagerImpl::decode_mask_of(int64_t i, int dst_h, int dst_w,
         for (size_t k = 0; k < n; ++k) dst[k] = dst[k] ? 1 : 2;
     if (_cfg.segment_rgb)
         for (size_t k = 0; k < n; ++k) dst[k] |= (uint8_t)(dst[k] >> 1);
+    // Class 0 everywhere: no loss term reads the image.
+    if (n > 0 && std::find_if(dst, dst + n, [](uint8_t v) { return v != 0; }) == dst + n) {
+        std::lock_guard<std::mutex> lk(_empty_mask_mu);
+        if (_empty_mask[(size_t)i] == kEmptyNo) _empty_mask[(size_t)i] = kEmptyFound;
+    }
+}
+
+std::vector<int32_t> DataManagerImpl::take_empty_masks() {
+    std::vector<int32_t> out;
+    std::lock_guard<std::mutex> lk(_empty_mask_mu);
+    for (size_t i = 0; i < _empty_mask.size(); ++i)
+        if (_empty_mask[i] == kEmptyFound) {
+            _empty_mask[i] = kEmptyTaken;
+            out.push_back((int32_t)i);
+        }
+    return out;
 }
 
 void DataManagerImpl::decode_mask_classes(int64_t i, int dst_h, int dst_w,
@@ -2674,6 +2701,7 @@ void      DataManager::fetch_one(int32_t i, DecodedBatch& o) { _impl->fetch_one(
 void      DataManager::prefetch_one(int32_t i) { _impl->prefetch_one(i); }
 std::string DataManager::data_error() const { return _impl->data_error(); }
 void      DataManager::resolve_data_error(bool r) { _impl->resolve_data_error(r); }
+std::vector<int32_t> DataManager::take_empty_masks() { return _impl->take_empty_masks(); }
 int64_t   DataManager::num_train()      const              { return _impl->num_train(); }
 CacheMode DataManager::cache_mode()     const              { return _impl->cache_mode(); }
 bool      DataManager::has_masks()      const              { return _impl->has_masks(); }

@@ -11,6 +11,8 @@
 #include "app/FrameMask.h"
 #include "app/FramePick.h"
 #include "app/Pano360.h"
+#include "app/SphereLenses.h"
+#include "app/Pano360Probe.h"
 #include "app/gui/FilmReel.h"
 #include "app/gui/PrepProgress.h"
 #include "data/ImageColors.h"
@@ -47,6 +49,27 @@ struct MaskClick {
     std::string camera;
 };
 
+// Whether a lens model name the panel offers is a fisheye, as the camera
+// track's stated lens needs to know it.
+inline bool stated_fisheye(const std::string& camera_model) {
+    return camera_model.find("fisheye") != std::string::npos;
+}
+
+// A lens's starting intrinsics as typed into the Mapping table (LensTable.h).
+// Each box holds text: "" shows the automatic value, "^" the row above's.
+// The table's first row lives in SfmReconSettings instead, as a preset saves it.
+struct LensPrior {
+    std::string focal;        // px
+    std::string distortion;   // the model's coefficients, "k1,k2,..."
+    std::string centre;       // principal point offset from the centre, "dx,dy" px
+    int exact = -1;           // -1 automatic, else 0 / 1
+    bool operator==(const LensPrior& o) const {
+        return focal == o.focal && distortion == o.distortion && centre == o.centre &&
+               exact == o.exact;
+    }
+    bool empty() const { return *this == LensPrior{}; }
+};
+
 // One camera folder found INSIDE an input: a capture handed over already split
 // into cam/, cam0/, cam1/ is several cameras in one folder, and one of them
 // being a fisheye does not make the others one.
@@ -56,6 +79,7 @@ struct SubCamera {
     float focal_factor = 0.0f;       // 0 = no focal prior
     int rig = 0;                     // see PrepInput::rig
     bool rig_dual_fisheye = false;   // see PrepInput::rig_dual_fisheye
+    LensPrior lens_prior;
 };
 
 // A row's rig choice: nothing, the lenses of its own input, or one of the
@@ -113,6 +137,9 @@ struct PrepInput {
     // job's dataset-wide one; a factor of 0 means no focal prior.
     std::string camera_model;
     float focal_factor = 0.0f;       // fx = fy = factor * image width
+    // That focal is the lens as measured: the camera track and every solve
+    // hold it. Off, it is where they start.
+    bool lens_exact = false;
     // Which rig this input's lenses belong to (kRig*). A multi-lens video
     // starts on its own; folders sharing a letter form one rig by file name.
     int rig = kRigNone;
@@ -152,16 +179,28 @@ struct PrepInput {
     // The camera folders found under this input, when it arrived with more
     // than one. Empty means the lens above describes all of it.
     std::vector<SubCamera> subcameras;
-    // The 360 packing this file was found to carry, when it carries one: two
-    // EAC tracks that the job's `pano` plan turns into ordinary views. Detected
-    // rather than asked for, so a capture that is not one cannot be warped.
+    // The 360 packing this file is read as, if any. Detected, so a capture
+    // that is not one cannot be warped; where its tags fit both packings, its
+    // read (input_pano) picks one of the probe's two.
     app::Pano360Layout pano360;
+    // What this 360 file is unwrapped into, Off for PrepJob::pano's: the first
+    // 360 row always takes the job's. `pano_follows` is the panel's "same as
+    // above", which settle_source_pano copies down the 360 rows.
+    app::Pano360Mode pano_mode = app::Pano360Mode::Off;
+    app::Pano360Read pano_read = app::Pano360Read::Auto;
+    bool pano_follows = true;
+    // A dual fisheye's stitch, Off for its lenses as recorded: settled, the
+    // first such row's being Pano360Options::stitch, the rest following as above.
+    app::Pano360Mode stitch = app::Pano360Mode::Off;
+    // Its own view width in px, 0 for input_pano_size's.
+    int pano_size = 0;
+    app::Pano360Fit pano360_fit;   // app::Pano360Probe's
     // Set instead when the file says it IS a 360 packing this build cannot
     // place, for the line that says its tracks are being left as they are.
     bool pano360_unsupported = false;
-    // Fisheye circles packed into each frame of a .lrv / .prx / unstitched QooCam
-    // .mp4, or each .insp of a folder (app::packed_lens_count); two become cam0/, cam1/.
-    // 0 = not such an input, or not measured yet.
+    // Fisheye circles packed into each frame of a proxy (.lrv, .lrf) or unstitched
+    // QooCam .mp4, or each .insp of a folder (app::packed_lens_count); two become
+    // cam0/, cam1/. 0 = not such an input, or not measured yet.
     int packed_lenses = 0;
     // The folder holds HEIC photos, which nothing downstream reads: they are
     // converted whatever the import mode, so it cannot be read in place.
@@ -177,7 +216,39 @@ struct PrepInput {
     // The laser scan these photographs came out of (LidarStep.h), "" for
     // anything else. Their drawn areas are the scan's, PrepJob::scan_stencils.
     std::string scan;
+    // Starting intrinsics by lens folder (lens_dirs, "" for a single lens), for
+    // the Mapping table's rows after its first.
+    std::map<std::string, LensPrior> lens_priors;
+    // Not saved: the table's first row of this input as it resolved, which the
+    // camera track starts from (GuiApp::sync_dataset_jobs). 0 = none given.
+    float track_focal_px = 0.0f;
+    bool track_focal_exact = false;
 };
+
+// The unwrap `in` is read with: the job's, with this file's own mode and
+// packing where it has one. A face side is no panorama width, so a mode other
+// than the job's takes its own default size, unless the file has its own.
+inline app::Pano360Options input_pano(const app::Pano360Options& job,
+                                      const PrepInput& in) {
+    app::Pano360Options o = job;
+    if (in.pano360_fit.fisheye.valid()) {
+        o.mode = in.stitch;
+        o.read = app::Pano360Read::Auto;
+    } else if (in.pano_mode != app::Pano360Mode::Off) {
+        o.mode = in.pano_mode;
+        o.read = in.pano_read;
+    }
+    if (o.mode != job.mode) o.size = 0;
+    if (in.pano_size > 0) o.size = in.pano_size;
+    return o;
+}
+
+// The layout `in` is read with: its read of a 360 file, a dual fisheye's
+// stitch where it is stitched, through the lenses its switches keep.
+app::Pano360Layout input_layout(const app::Pano360Options& job, const PrepInput& in);
+// The width in px its views come out at: its own, else the job's, else what its
+// own packing and mode make, so inputs of different resolutions never share one.
+int input_pano_size(const app::Pano360Options& job, const PrepInput& in);
 
 // One row of the "Camera / lens per input" list. `rel` is the prefix
 // `--camera-model PREFIX=MODEL` matches on, so the panel's rows and the
@@ -300,8 +371,8 @@ struct PrepJob {
     std::string inference_devices;       // empty = existing serial implementation
 
     // ---- video extraction ----
-    // What a 360 capture (PrepInput::pano360) becomes. Dataset-wide: mixing
-    // panoramas and pinhole faces in one image tree describes no camera rig.
+    // What a 360 capture (PrepInput::pano360) becomes, unless the input says
+    // otherwise (input_pano); size 0 leaves each input its own (input_pano_size).
     app::Pano360Options pano;
 
     // Kept frames per second, 0 = every frame; PrepInput::fps overrides it
@@ -316,6 +387,9 @@ struct PrepJob {
     // in <workspace>/tracks/ for the reconstruction to start from.
     bool  track_camera = false;
     float track_overlap = 0.8f;
+    // The lens model the reconstruction is told for the whole capture, which
+    // the camera track takes where an input names none of its own.
+    std::string lens_model;
     int   sharp_window = 3;          // keep the sharpest of N (1 = off)
     // Which chosen frames are left out after all (pick_rule below): blurred
     // across more than `blur_px` pixels, or under `similar_bits` different
@@ -399,6 +473,10 @@ struct PrepJob {
     std::string mask_detector_path;
     float mask_detector_threshold = 0.3f;   // sam::MaskOptions::detector_threshold
 };
+
+inline app::Pano360Options input_pano(const PrepJob& job, const PrepInput& in) {
+    return input_pano(job.pano, in);
+}
 
 // Empty on an unreadable/changing source. Includes photo inventory and LUT bytes.
 std::string frame_source_identity(const PrepJob& job, const PrepInput& in, bool content);
@@ -571,24 +649,31 @@ const Backends& backends();
 
 // Video container extensions the GUI offers, in the file dialog and for
 // drag-and-drop. Sized here so a range-for over it works from another TU.
-inline constexpr int kNumVideoExtensions = 15;
+inline constexpr int kNumVideoExtensions = 18;
 extern const char* const kVideoExtensions[kNumVideoExtensions];
 
 // Does this path name one of them? (Extension only; the file need not exist.)
 bool is_video_path(const std::string& path);
-// A dual-fisheye Insta360 file: two video tracks, one per lens, and a lens the
-// default camera model does not fit.
+// A dual-fisheye file (Insta360 .insv, DJI .osv, Xtra .xtv): two video tracks,
+// one per lens, and a lens the default camera model does not fit.
 bool is_dual_fisheye_path(const std::string& path);
 // A GoPro MAX .360 by its name. The packing itself is what probe_pano360
 // confirms; this only decides whether it is worth asking.
 bool is_pano360_path(const std::string& path);
-// An Insta360 .insp photo or .lrv / .prx proxy: one or two fisheye circles packed
-// into each frame, which PrepInput::packed_lenses counts.
+// Whether probe_pano360 is worth asking at all: a .360, or a dual fisheye whose
+// file may calibrate its lenses (tracks, a proxy, a Kandao recording).
+bool may_be_360(const std::string& path);
+// An Insta360 .insp photo or a 360 proxy (.lrv, .prx, .lrf, .xrf): one or two
+// fisheye circles packed into each frame, which PrepInput::packed_lenses counts.
 bool is_packed_lens_path(const std::string& path);
 
-// Two fisheye lenses back to back, as tracks or packed into one frame, both kept.
+// The fisheye circles cut apart out of each frame: none once they are stitched.
+inline int cut_lenses(const PrepInput& in) { return in.pano360.valid() ? 0 : in.packed_lenses; }
+// Two fisheye lenses back to back, as tracks or packed into one frame, both
+// kept as recorded.
 inline bool is_dual_lens(const PrepInput& in) {
-    return in.active_lens < 0 && (is_dual_fisheye_path(in.path) || in.packed_lenses >= 2);
+    return in.active_lens < 0 && !in.pano360.valid() &&
+           (is_dual_fisheye_path(in.path) || in.packed_lenses >= 2);
 }
 // What a file says about its camera: the model and serial, and the factory
 // calibration's focal over the frame width, which a lens mode that crops the
@@ -606,15 +691,25 @@ std::string lens_setup(const PrepInput& in, int width = 0, int height = 0,
 // The video track the lens kept is decoded from; -1 for every track, which is
 // also a packed frame's case: its lens is cut out of the picture afterwards.
 inline int kept_track(const PrepInput& in) {
-    return in.packed_lenses >= 2 ? -1 : in.active_lens;
+    return in.packed_lenses >= 2 || in.pano360.valid() ? -1 : in.active_lens;
 }
-// A lens the default camera model does not fit.
+// A lens the default camera model does not fit, kept as recorded.
 inline bool has_fisheye_lens(const PrepInput& in) {
-    return is_dual_fisheye_path(in.path) || is_packed_lens_path(in.path) ||
-           in.packed_lenses > 0;
+    return !in.pano360.valid() &&
+           (is_dual_fisheye_path(in.path) || is_packed_lens_path(in.path) || in.packed_lenses > 0);
 }
 // The lenses of the first .insp under `dir`, or 0 when it holds none.
 int probe_packed_lenses(const std::string& dir);
+// The first .insp under `dir` (or `dir` itself), whose trailer states the lenses; "" for none.
+std::string first_packed_photo(const std::string& dir);
+// The stitch one packed photo's own calibration gives it at its size; invalid
+// for a photo that states none, and in a build without the SfM library.
+app::Pano360Layout packed_photo_stitch(const std::string& photo);
+// A 360 input unwrapped to a panorama with a lens switched off is black over
+// that half: its fixed areas cut it, a lens border known rather than fitted.
+void apply_lens_borders(std::vector<PrepInput>& inputs, const app::Pano360Options& pano);
+// The lens border apply_lens_borders gives `in`; nothing for an input it leaves.
+std::optional<app::MaskShape> input_lens_border(const app::Pano360Options& pano, const PrepInput& in);
 
 // ---- the ffmpeg fallback, for callers that are not a preparation run -------
 // A capture's length and one frame of it, without the built-in decoder or a
@@ -651,16 +746,13 @@ bool ffmpeg_extract_frames(const std::string& ffmpeg_exe, const std::string& vid
                            const std::atomic<bool>& cancel,
                            const FfmpegStillOpts& opts = {});
 
-// The 360 packing a video carries, asked of the built-in demuxer where there is
-// one and of ffmpeg otherwise, so the answer does not depend on the decode path
-// the run will take. `unsupported`: app::pano360_unsupported.
-struct Pano360Probe {
-    app::Pano360Layout layout;
-    bool unsupported = false;
-};
+// The 360 packing a video carries (app/Pano360Probe.h). `builtin` lets its
+// frames be decoded in process where a MAX 2's tags fit both packings.
+using Pano360Probe = app::Pano360Probe;
 Pano360Probe probe_pano360(const std::string& ffmpeg_exe,
                            const std::string& path,
-                           const std::atomic<bool>& cancel);
+                           const std::atomic<bool>& cancel,
+                           const app::Pano360BuiltinGate& builtin = {});
 
 // How many video tracks a file carries (0 when it cannot be read).
 int probe_video_tracks(const std::string& ffmpeg_exe, const std::string& path,
@@ -668,7 +760,10 @@ int probe_video_tracks(const std::string& ffmpeg_exe, const std::string& path,
 
 // The folders under images/<input> a video's frames go to: one per lens of a
 // dual-fisheye file or per view of a 360 plan, none for a single lens.
-std::vector<std::string> lens_dirs(const PrepJob& job, const PrepInput& in);
+std::vector<std::string> lens_dirs(const app::Pano360Options& pano, const PrepInput& in);
+inline std::vector<std::string> lens_dirs(const PrepJob& job, const PrepInput& in) {
+    return lens_dirs(job.pano, in);
+}
 
 // The cameras the fixed-areas table gives `in` a row each, as FrameStencil
 // keys them: its camera folders or lenses, plus any camera its stencil already

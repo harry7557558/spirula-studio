@@ -657,7 +657,6 @@ void GuiApp::draw_basic_options() {
         _cfg_ui.touched.insert("sh_degree");
     ui::help_on_hover_disabled(msg::opt_sh_degree_help);
 
-// #ifdef SS_BACKEND_VULKAN
 #if 0
     // Shows the SH degree the lobes leave (train_resolve_macros), rather
     // than the one the run would quietly replace.

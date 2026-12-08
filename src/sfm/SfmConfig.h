@@ -79,6 +79,9 @@ struct TelemetryInput {
     // The camera track extraction left for these frames (sfm/slam/Trajectory.h);
     // `path` may then be empty: a video with a track and no telemetry.
     std::string track;
+    // Off: the frames are a stitch of the file's lenses, so its lens
+    // calibration is left out (core/LensCalibration.h).
+    bool lens = true;
 };
 
 // The aggregate. Sub-option structs are held unchanged so that library callers
@@ -146,6 +149,8 @@ struct SfmConfig {
     // Starting distortion coefficients, "k1,k2,..." in the camera model's BA
     // order. Empty starts at zero, as COLMAP does.
     std::string distortion;
+    // "cx,cy" in pixels; empty is the image centre.
+    std::string principal_point;
     // Whether camera_mode is pinned, by an explicit --camera-mode or a
     // manifest's (D20). Unpinned, buildCameras may still switch a Folder
     // default to Image for a set that is plainly a photo collection (D48).
@@ -195,6 +200,10 @@ struct SfmConfig {
     // The camera track extraction left beside the frames (map/TrackPriors.h):
     // `track` names one file covering every image; the manifest lists several.
     std::string track;
+    // Which chunks are gone by at all: `all`; `auto` those that are firm
+    // (the file's lens, the accelerometer's scale) or in which no slip of
+    // the scale was found; `firm`; `none`.
+    std::string track_use = "all";
     bool track_pairs = true;    // match the pairs the path makes neighbours
     bool track_verify = true;   // drop a pair matched to a place the path was not at
     bool track_seed = true;     // start each chunk's model from the tracked poses
@@ -360,8 +369,12 @@ struct SfmConfig {
       focal)                                                                                       \
     F(distortion, "distortion", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced, "camera", 0, 0,    \
       "", distortion)                                                                              \
+    F(principal_point, "principal-point", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced,          \
+      "camera", 0, 0, "", principal_point)                                                         \
     F(camera.exif_focal, "exif-focal", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced, "camera",   \
       0, 0, "", exif_focal)                                                                        \
+    F(camera.exact, "exact-intrinsics", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced, "camera",  \
+      0, 0, "", exact_intrinsics)                                                                  \
     F(camera.exif_groups, "exif-groups", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced, "camera", \
       0, 0, "", exif_groups)                                                                       \
     F(camera.exif_focal_tol, "exif-focal-tol", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced,     \
@@ -478,6 +491,8 @@ struct SfmConfig {
     F(sensor_gauge, "sensor-gauge", CMD_AUTO | CMD_MAP | CMD_MERGE, Tier::Advanced, "mapper", 0,   \
       0, "auto|up|none", sensor_gauge)                                                             \
     F(track, "track", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced, "mapper", 0, 0, "", track)  \
+    F(track_use, "track-use", CMD_AUTO | CMD_MATCH | CMD_MAP, Tier::Advanced, "mapper", 0, 0,      \
+      "all|auto|firm|none", track_use)                                                             \
     F(track_pairs, "track-pairs", CMD_AUTO | CMD_MATCH, Tier::Expert, "mapper", 0, 0, "",          \
       track_pairs)                                                                                 \
     F(track_verify, "track-verify", CMD_AUTO | CMD_MATCH, Tier::Expert, "mapper", 0, 0, "",        \

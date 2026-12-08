@@ -10,10 +10,12 @@
 // run produces, and a click drawn on it names a pixel the masker will read.
 
 #include "app/FrameLook.h"
+#include "app/Pano360Probe.h"
 
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -74,6 +76,9 @@ struct DecodeGate {
     std::atomic<bool> allowed{false};
     std::mutex busy;
 };
+
+// For app::pano360_probe: in process only while `gate` allows, under its lock.
+app::Pano360BuiltinGate decode_gate_hook(const std::shared_ptr<DecodeGate>& gate);
 
 // `src` with the in-process decoder off unless `gate` allows it; `hold` keeps
 // the gate's lock while the copy is in use.

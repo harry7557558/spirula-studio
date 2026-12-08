@@ -129,14 +129,53 @@ jobs:
 
   macos:
     runs-on: macos-15
+    env:
+      LLVM_VERSION: 23.1.7
+      LLVM_SHA256: dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c
     steps:
       - uses: actions/checkout@v7
 
       - name: Dependencies
         run: |
-          for formula in cmake ninja libomp; do
+          for formula in cmake ninja; do
             brew list --versions "$formula" >/dev/null || brew install "$formula"
           done
+
+      # The binary's minimum macOS, from CMakeLists.txt; libomp is built for it too.
+      - name: Deployment target
+        run: |
+          target=$(sed -n 's/^ *set(CMAKE_OSX_DEPLOYMENT_TARGET \([0-9.]*\) .*/\1/p' CMakeLists.txt)
+          [ -n "$target" ] || { echo "CMakeLists.txt sets no CMAKE_OSX_DEPLOYMENT_TARGET" >&2; exit 1; }
+          echo "MACOSX_DEPLOYMENT_TARGET=$target" >> "$GITHUB_ENV"
+          echo "LIBOMP=$RUNNER_TEMP/libomp" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v6
+        id: libomp
+        with:
+          path: ${{ env.LIBOMP }}
+          key: libomp-${{ env.LLVM_VERSION }}-macos${{ env.MACOSX_DEPLOYMENT_TARGET }}
+
+      # Homebrew's libomp targets the runner's newer macOS, which ld warns about.
+      # Both kinds, as in its keg, for cmake/SsMacBundle.cmake to swap; outside
+      # the checkout, whose untracked files the source lints read.
+      - name: libomp
+        if: steps.libomp.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          src=llvm-project-$LLVM_VERSION.src
+          curl -sSfLO "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/$src.tar.xz"
+          echo "$LLVM_SHA256  $src.tar.xz" | shasum -a 256 -c -
+          tar xf "$src.tar.xz"
+          for shared in ON OFF; do
+            cmake -S "$src/runtimes" -B "omp-$shared" -G Ninja -Wno-dev \
+                  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$LIBOMP" \
+                  -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_TESTING=OFF \
+                  -DLLVM_ENABLE_RUNTIMES=openmp -DLIBOMP_ENABLE_SHARED=$shared \
+                  -DLIBOMP_INSTALL_ALIASES=OFF -DOPENMP_ENABLE_OMPT_TOOLS=OFF
+            cmake --build "omp-$shared"
+            cmake --install "omp-$shared"
+          done
+          rm -rf "$src" "$src.tar.xz" omp-ON omp-OFF
 
       - uses: actions/cache@v6
         with:
@@ -148,7 +187,8 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          bash build_develop.bash --warnings-at-end -DSS_BACKEND=vulkan -DSS_ENABLE_PATENTED=ON 2>&1 | tee configure.log
+          bash build_develop.bash --warnings-at-end -DSS_BACKEND=vulkan -DSS_ENABLE_PATENTED=ON \
+              -DOpenMP_ROOT="$LIBOMP" 2>&1 | tee configure.log
 
       - name: OpenMP was found
         run: grep -q "Found OpenMP" configure.log

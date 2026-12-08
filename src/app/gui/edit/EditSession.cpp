@@ -740,6 +740,7 @@ void EditSession::save_to(int target, const std::string& path) {
     _save_error.clear();
     _save_path = path;
     _save_placement = _doc->file_placement();
+    _doc->set_move_dense(_move_dense && ImGui::GetFrameCount() - _dense_asked_frame <= 1);
     _save_done = 0;
     _save_total = std::max(1, _doc->save_steps(target));
     _save_busy = true;
