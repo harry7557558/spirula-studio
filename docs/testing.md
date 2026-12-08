@@ -37,10 +37,10 @@ sort/scan).
 `footprint_exact` is self-checking on both backends: every camera model
 renders random 3DGUT and 2DGS splats twice through the real forward
 rasterizer, binned and culled as the engine does and with every splat in every
-tile, and the two images must agree to one 8-bit level (they are bit-identical
-on Vulkan). The reference takes its visible set from the host, so a splat the
-projection wrongly culls fails it too; `noslab` and `nobox` say which bound a
-failure comes from (docs/notes/footprint.md).
+tile, and the images must agree to one 8-bit level (a quarter level for the
+centered panorama). The reference takes its visible set from the host, so a
+splat the projection wrongly culls fails it too. The `noslab` and `nobox`
+modes help identify which bound caused a failure (docs/notes/footprint.md).
 
 `missing_depth_supervision` is self-checking on both backends: missing and
 all-zero reference depth must give zero depth loss and gradients, while valid

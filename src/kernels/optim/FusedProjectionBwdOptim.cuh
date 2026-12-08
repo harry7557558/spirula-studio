@@ -68,6 +68,7 @@ void fused_projection_bwd_optimizer_3dgs(
     bool use_scale_agnostic_mean,
     bool color_trust_linear,
     float eps_tr,
+    bool sh_relative_step,
     std::variant<int32_t, TorchTensorView> step,
     int quantization_level
 );
@@ -121,6 +122,7 @@ void fused_projection_bwd_optimizer_mip(
     bool use_scale_agnostic_mean,
     bool color_trust_linear,
     float eps_tr,
+    bool sh_relative_step,
     std::variant<int32_t, TorchTensorView> step,
     int quantization_level
 );
@@ -174,6 +176,7 @@ void fused_projection_bwd_optimizer_3dgut(
     bool use_scale_agnostic_mean,
     bool color_trust_linear,
     float eps_tr,
+    bool sh_relative_step,
     std::variant<int32_t, TorchTensorView> step,
     int quantization_level
 );

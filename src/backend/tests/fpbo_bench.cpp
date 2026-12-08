@@ -279,7 +279,8 @@ int main(int argc, char** argv) {
             0.01f, 0.01f, 0.01f, 0.f, 0.f, 0.f, /*surfel=*/false, 1e-3f, 1e-3f,
             /*max_screen_size=*/0.3f, /*max_screen_size_penalty=*/1.f,
             /*use_scale_agnostic_mean=*/true, /*color_trust_linear=*/false,
-            1e-4f, ttv(d_steps, {N, 1}), /*quantization_level=*/1);
+            1e-4f, /*sh_relative_step=*/false, ttv(d_steps, {N, 1}),
+            /*quantization_level=*/1);
     };
 
     for (int i = 0; i < 3; i++) one_call();

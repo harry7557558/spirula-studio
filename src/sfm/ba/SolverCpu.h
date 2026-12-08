@@ -41,6 +41,9 @@ namespace bacpu {
 class Solver {
     static constexpr uint32_t kCamBlk = kMaxCamDof * (kMaxCamDof + 1) / 2;
     static constexpr uint32_t kDenseMaxDim = 8192;
+    // CG stays faster up to csec/dsec ~4 on 8 threads and past 5 on a 16-thread
+    // laptop; 2 leaves room for hosts where dense is relatively quicker (README).
+    static constexpr double kAutoCgCostFactor = 2.0;
     static constexpr uint32_t kNoSlot = 0xFFFFFFFFu;
     static uint32_t pidx(uint32_t r, uint32_t c) { return r * (r + 1) / 2 + c; }
 
@@ -471,9 +474,8 @@ private:
         return b / (1024.0 * 1024.0);
     }
 
-    // One LM iteration of each path in seconds on 8 cores, fitted where dense
-    // assembly's quadratic cost in track length shows: 7.4 s dense against 1.5 s
-    // CG, same cost, on 1068 images averaging 70 a track (GPU's: Solver.h).
+    // One LM iteration of each path in seconds. CG is priced at 20 PCG iterations
+    // a solve where mapping averages about 10.
     double denseSeconds() const {
         double t2 = 0;
         for (uint32_t p = 0; p < nPts_; p++) {
@@ -508,7 +510,7 @@ private:
                 break;
             case SolverSel::Auto:
                 useCG_ = cgOk && (n_ > kDenseMaxDim || denseMB > budget ||
-                                  cgSeconds() < 0.5 * denseSeconds());
+                                  cgSeconds() < kAutoCgCostFactor * denseSeconds());
                 break;
         }
         if (useCG_ && planCoarse(P_, kTcMaxDim, tcK_, tcN_, tcEntries_)) {

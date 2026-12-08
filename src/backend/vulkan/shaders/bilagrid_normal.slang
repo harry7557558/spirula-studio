@@ -499,7 +499,7 @@ void bilagrid_normal_bwd_tile(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     BgReader r = {p.fp32, p.q16, p.vbounds};
 
     bool has_grad = false;
-    BgCells c;
+    BgCells c = {};  // read only under has_grad; zeroed for slangc 2026.12.1
     float g[kBnChans] = {0.0f, 0.0f, 0.0f};
     if (wi < p.w && hi < p.h) {
         const int g_off = ((ni * p.h + hi) * p.w + wi) * 3;

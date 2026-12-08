@@ -103,7 +103,9 @@ void dump_pair_prediction(uint32_t a, uint32_t b, const roma::PairPrediction& pr
     if (!directory || !*directory) return;
     const fs::path root = fs::u8path(directory) / ("pair-" + std::to_string(a) + "-" + std::to_string(b));
     fs::create_directories(root);
-    for (const auto& direction : {std::make_pair(&prediction.forward,"AB"),std::make_pair(&prediction.backward,"BA")}) {
+    const std::pair<const roma::Prediction*, const char*> directions[] = {{&prediction.forward, "AB"},
+                                                                         {&prediction.backward, "BA"}};
+    for (const auto& direction : directions) {
         const auto& p = *direction.first;
         if (p.warp.empty()) continue;
         const std::string stem = std::string("profile_") + direction.second + "_";

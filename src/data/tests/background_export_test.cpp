@@ -1,14 +1,20 @@
 #include "checkpoint/BackgroundExport.h"
 #include "checkpoint/Resume.h"
+#include "checkpoint/SplatYUp.h"
 #include "core/CheckpointIO.h"
 #include "core/ColorSpace.h"
+#include "core/SphericalVoronoi.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <random>
+#include <sstream>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -64,6 +70,90 @@ static void test_equirectangular_render() {
     coeffs[0] = make_float3(std::numeric_limits<float>::quiet_NaN(), 0, 0);
     check(!ckpt::render_background_sh_equirectangular(coeffs.data(), 0, 1, 1, rgb8),
           "nonfinite coefficients rejected");
+}
+
+// Direction n in training axes, for the training-axes image, or for the y_up
+// one: the Y-up PLY turns n, SuperSplat shows the file's (x, y, z) at
+// (-x, -y, z) and samples u = 0.5 + atan(-x, z) / 2pi, v = 0.5 - asin(y) / pi.
+static const uint8_t* equirect_pixel(const std::vector<uint8_t>& image, int w, int h,
+                                     const float n[3], bool y_up) {
+    constexpr double kPi = 3.14159265358979323846;
+    static const spirula::SplatYUp turn;
+    float d[3] = {n[0], n[1], n[2]};
+    if (y_up) {
+        float file[3] = {n[0], n[1], n[2]}, quat[4] = {1, 0, 0, 0};
+        turn.apply(file, quat, nullptr, ColorBasis{});
+        const float p[3] = {-file[0], -file[1], file[2]};
+        d[0] = -p[0]; d[1] = p[1]; d[2] = p[2];
+    }
+    const double u = 0.5 + std::atan2(d[0], d[2]) / (2 * kPi);
+    const double v = 0.5 - std::asin(std::clamp(d[1], -1.f, 1.f)) / kPi;
+    const int px = std::clamp(int(u * w), 0, w - 1), py = std::clamp(int(v * h), 0, h - 1);
+    return &image[(size_t(py) * w + px) * 3];
+}
+
+// Both frames show the same sky wherever SuperSplat looks; `share` of random
+// directions must agree within 3 levels (SV cell edges may not).
+static void check_frames_agree(const ckpt::Skybox& sky, double share, const char* what) {
+    const int w = 256, h = 128;
+    std::vector<uint8_t> native, y_up;
+    check(ckpt::render_skybox_equirectangular(sky, w, h, native) &&
+          ckpt::render_skybox_equirectangular(sky, w, h, y_up, 0, false, nullptr, true),
+          "sky renders in both frames");
+    if (native.empty() || y_up.empty()) return;
+    std::mt19937 rng(7);
+    std::normal_distribution<float> g;
+    int agree = 0, total = 0, lo = 255, hi = 0;
+    while (total < 2000) {
+        float n[3] = {g(rng), g(rng), g(rng)};
+        const float len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        for (float& c : n) c /= len;
+        // Each image's poles: native +-Y, y_up native +-Z.
+        if (std::abs(n[1]) > .95f || std::abs(n[2]) > .95f) continue;
+        const uint8_t* a = equirect_pixel(native, w, h, n, false);
+        const uint8_t* b = equirect_pixel(y_up, w, h, n, true);
+        int diff = 0;
+        for (int c = 0; c < 3; ++c) {
+            diff = std::max(diff, std::abs(int(a[c]) - int(b[c])));
+            lo = std::min<int>(lo, a[c]);
+            hi = std::max<int>(hi, a[c]);
+        }
+        agree += diff <= 3;
+        ++total;
+    }
+    check(agree >= share * total, what);
+    check(hi - lo > 60, "test sky varies with direction");
+}
+
+static void test_supersplat_frame() {
+    // Red follows -y, green +z, blue -x (eval_sh_direction's band 1).
+    ckpt::Skybox sh;
+    sh.size = 1;
+    sh.data = {0, 0, 0, .6f, 0, 0, 0, .6f, 0, 0, 0, .6f};
+    check_frames_agree(sh, 1.0, "SH sky lines up with SuperSplat's view of the Y-up PLY");
+    std::vector<uint8_t> rgb;
+    check(ckpt::render_skybox_equirectangular(sh, 64, 32, rgb, 0, false, nullptr, true) &&
+          rgb[1] > rgb[64 * 31 * 3 + 1] + 100, "native +Z is the y_up image's top");
+
+    ckpt::Skybox sv;
+    sv.format = ckpt::Skybox::Format::Sv;
+    sv.size = 24;
+    sv.sv_version = 1;
+    sv.data = sv_seed_params(sv.size);
+    for (int k = 0; k < sv.size; ++k)
+        for (int c = 0; c < 3; ++c)
+            sv.data[4 * sv.size + 3 * k + c] = float((k * 5 + c * 7) % 11) / 10 - .5f;
+    check_frames_agree(sv, .9, "SV sky lines up with SuperSplat's view of the Y-up PLY");
+
+    std::ostringstream out;
+    check(ckpt::export_skybox_webp(out, sh, 8, 4, 0, false, nullptr, true), "y_up WebP exports");
+    const std::string bytes = out.str();
+    const size_t length = std::strlen(ckpt::kSkyFrameYUp), chunk = 8 + length + (length & 1);
+    const std::string tail = bytes.substr(bytes.size() - std::min(bytes.size(), chunk));
+    check(bytes.compare(8, 8, "WEBPVP8X") == 0 &&
+          tail.compare(0, 4, std::string(ckpt::kSkyFrameTag, 4)) == 0 &&
+          tail.compare(8, length, ckpt::kSkyFrameYUp) == 0,
+          "y_up WebP names its frame in a trailing chunk");
 }
 
 static void test_state_tar_roundtrip() {
@@ -169,6 +259,7 @@ static void test_state_tar_roundtrip() {
 int main() {
     test_eval_sh_constant();
     test_equirectangular_render();
+    test_supersplat_frame();
     test_state_tar_roundtrip();
 
     if (failures == 0) {

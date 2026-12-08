@@ -165,13 +165,18 @@ static int run(int lobes) {
                     (long long)worst_i, ok ? "ok" : "MISMATCH");
     };
 
-    struct Cfg { int level; bool ctl; };
-    const Cfg cfgs[] = {{0, false}, {0, true}, {1, false}, {1, true}};
+    // ctl: 0 display-encoded, 1 linear colour, 2 linear with sh_relative_step.
+    struct Cfg { int level; int ctl; };
+    const Cfg cfgs[] = {{0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}, {1, 2}};
 
     for (const Cfg& cfg : cfgs) {
         const bool level1 = cfg.level == 1;
+        const bool rel = cfg.ctl == 2;
+        // The relative SH rail is the DC rail times kLrSh / lr_dc; equal rates
+        // keep the paths' one-step-apart opacities inside the tolerance.
+        const float lr_dc = rel ? kLrSh : kLrDc;
         std::printf("lobes %d, level %d, color_trust_linear %d\n", lobes,
-                    cfg.level, (int)cfg.ctl);
+                    cfg.level, cfg.ctl);
         backend::memset_sync(d_radii, 0, N * sizeof(float));
 
         // ---- fused path ----
@@ -268,13 +273,13 @@ static int run(int lobes) {
             DeviceVector<int32_t>{}, aabb, v_world, v_screen, g1_world,
             g2_world, shq, shq_b, shv, shv_b, f_non_sh, SplatVisitState{}, f_depth, radii,
             dv<float>(f_score, N), kLrMeans, kLrQuats,
-            kLrScales, kLrOpacs, kLrDc, kLrSh, kLrSb,
+            kLrScales, kLrOpacs, lr_dc, kLrSh, kLrSb,
             /*max_gauss_ratio=*/10.f,
             /*scale_reg=*/0.1f, /*mcmc_op=*/0.01f, /*mcmc_scale=*/0.01f,
             /*erank=*/0.1f, /*erank_s3=*/0.02f, /*quat_norm=*/0.01f, /*surfel=*/false, kDcReg,
             kShReg, /*max_screen_size=*/0.02f, /*max_screen_size_penalty=*/1.f,
-            /*use_scale_agnostic_mean=*/false, cfg.ctl, kEpsTr, kStep,
-            cfg.level);
+            /*use_scale_agnostic_mean=*/false, cfg.ctl != 0, kEpsTr, rel,
+            kStep, cfg.level);
         backend::device_synchronize();
         if (const char* err = backend::last_error()) {
             std::fprintf(stderr, "fpbo: %s\n", err);
@@ -298,10 +303,11 @@ static int run(int lobes) {
         }
 
         ColorTrustState color_trust{};
-        color_trust.enabled = cfg.ctl;
+        color_trust.enabled = cfg.ctl != 0;
         color_trust.eps_tr = kEpsTr;
         color_trust.features_dc = s_dc;
         color_trust.opacities = s_opac;
+        const ColorTrustState sh_trust = color_trust.for_sh(rel, kLrSh, lr_dc);
 
         NonShQuantState s_non_sh{};
         uint8_t* s_shq = nullptr;
@@ -346,7 +352,7 @@ static int run(int lobes) {
             dv<float>(s_opac, N), dv<float>(s_v[3], N), dv<float>(s_g1[3], N),
             dv<float>(s_g2[3], N), dv<float3>(s_dc, N), dv<float3>(s_v[4], N),
             radii, dv<float>(s_score, N), kLrMeans, kLrQuats, kLrScales,
-            kLrOpacs, kLrDc, /*max_gauss_ratio=*/10.f, /*scale_reg=*/0.1f,
+            kLrOpacs, lr_dc, /*max_gauss_ratio=*/10.f, /*scale_reg=*/0.1f,
             /*mcmc_op=*/0.01f, /*mcmc_scale=*/0.01f, /*erank=*/0.1f,
             /*erank_s3=*/0.02f, /*quat_norm=*/0.01f, /*surfel=*/false, kDcReg, kShReg,
             /*max_screen_size=*/0.02f, /*max_screen_size_penalty=*/1.f,
@@ -362,14 +368,14 @@ static int run(int lobes) {
                 fused_adamtr_linear_rgb_optim(
                     ttv(s_dc, {N, 3}), ttv(s_v[4], {N, 3}),
                     ttv(s_g1[4], {N, 3}), ttv(s_g2[4], {N, 3}),
-                    ttv(s_opac, {N, 1}), kLrDc, 0.9f, 0.999f, 1e-15f, kEpsTr,
+                    ttv(s_opac, {N, 1}), lr_dc, 0.9f, 0.999f, 1e-15f, kEpsTr,
                     kDcReg, kShReg, kStep, 1.f, false);
                 fused_adamtr_linear_rgb_sh_optim(
                     ttv(s_sh, {N, NUM_SH, 3}), ttv(s_v[5], {N, NUM_SH, 3}),
                     ttv(s_g1[5], {N, NUM_SH, 3}), ttv(s_g2[5], {N, NUM_SH, 3}),
                     ttv(s_dc, {N, 3}), ttv(s_opac, {N, 1}), kLrSh, 0.9f,
-                    0.999f, 1e-15f, kEpsTr, kShReg, kStep, sb_cells, 1.f,
-                    false);
+                    0.999f, 1e-15f, sh_trust.eps_tr, rel, kShReg, kStep,
+                    sb_cells, 1.f, false);
             } else {
                 // FPBO applies 2*dc_reg/3 per splat; fused_adam_step divides
                 // l2_reg by the parameter count, so pre-multiply by N.
@@ -377,7 +383,7 @@ static int run(int lobes) {
                                 DeviceTensorFloatND(ttv(s_v[4], {N, 3, 1})),
                                 DeviceTensorFloatND(ttv(s_g1[4], {N, 3, 1})),
                                 DeviceTensorFloatND(ttv(s_g2[4], {N, 3, 1})),
-                                kLrDc, kStep, DeviceVector<int32_t>(),
+                                lr_dc, kStep, DeviceVector<int32_t>(),
                                 kDcReg * (float)N, 0.5f / 0.28209479177387814f,
                                 SbOptimCells{}, 1.f, false);
                 fused_adam_step(
@@ -394,7 +400,7 @@ static int run(int lobes) {
                 DeviceTensorFloatND(ttv(s_v[5], {N, NUM_SH * 3, 1})), nullptr,
                 nullptr, s_shq, (float4*)s_shq_b, s_shv, (float2*)s_shv_b,
                 kLrSh, kStep, DeviceVector<int32_t>(), kShReg, 0.f, 8, 16,
-                color_trust, sb_cells, 1.f, false);
+                sh_trust, sb_cells, 1.f, false);
         }
         backend::device_synchronize();
         if (const char* err = backend::last_error()) {

@@ -32,6 +32,21 @@ Positions and quaternions use direct formulas; SH uses the nonzero terms of
 fixed band matrices, and lobe axes use the same axis swap. No general
 similarity transform or second file pass is needed.
 
+A skybox run's `background.webp` has its own setting,
+`--background-export-y-up` (**Export Y-up background**, on by default), and
+does not depend on `--export-y-up`. When it is on, the panorama is upright in
+the world SuperSplat shows the Y-up PLY in, native (x, z, -y): native +Z at
+the top, native -Y at the centre and native -X to its right, which is how
+SuperSplat's skybox samples an equirectangular image (+Y up, +Z at the centre,
+-X to the right). A Z-up PLY turned upright by hand in SuperSplat shares the
+up direction. It also shares the heading when its rotation ends up as X -90
+degrees alone, Euler (-90, 0, 0), and is a half turn off when the import's
+Z 180 degrees is kept. Off, the image keeps the training axes (+Y at the top,
++Z at the centre). A Y-up image ends with a private WebP chunk, `SPRL`
+holding `sky_frame supersplat_y_up`, so viewers can tell the two apart; the
+web viewer reads it. The trained sky in the TAR stays in native coordinates
+either way.
+
 Saving stages bounded GPU chunks and overlaps packing/device transfers with
 disk writes. Reading overlaps disk reads with decoding. Training state in the
 TAR, cameras, `scene_transform.json` and `gauge.txt` remain in native coordinates.

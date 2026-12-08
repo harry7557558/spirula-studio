@@ -451,7 +451,7 @@ that was the difference.
 The CG path allocates no packed S, no Y, and no pair-entry lists, so VRAM
 stays linear in observations. Preprocessing also skips the pair-table sort (3.6 s -> 1.2 s
 there). Solver selection and the dense fallback are VRAM-aware: the budget
-is `--vram-budget` (default 90% of the device-local heap); `auto` picks
+is `--vram-budget` (default 90% of the device-local heap); GPU `auto` picks
 dense for small problems, CG when the dense estimate exceeds the budget,
 `n_dim > 8192`, or CG's estimated iteration costs under half the dense one's.
 That last test is about track length: the dense assembly is quadratic in it
@@ -483,7 +483,31 @@ block's largest diagonal and decouples it, where it used to cascade to NaN.
 
 `pickRealForDevice` steps down `double` -> `cpu`, and `cpu` is the same solver
 in fp64 on the host: same parameterization, same LM loop, same two linear
-solvers, same automatic selection between them, same `BAOverBudget` contract.
+solvers, and the same `BAOverBudget` contract. Host `auto` picks CG when
+its estimate is under `kAutoCgCostFactor` (2) times dense's; ties stay dense
+if it fits. GPU `auto` requires CG's estimate to be less than half of dense's.
+With observations available, both also pick CG when dense exceeds the
+dimension or memory limit.
+
+The host estimates are pessimistic for CG: they price 20 PCG iterations a
+solve where mapping averages about 10, and dense ran at 0.7x its estimate on
+a Ryzen 7 7800X3D but 2.3x on an i7-12650H laptop. Both solvers were timed on
+the same 300–3200-image calls (about 50) of a 4,680-image rig capture
+(`--ba-real cpu`); CG/dense time by the estimates' ratio csec/dsec, and the BA
+time of those calls under each factor:
+
+| Host | 0.5–1 | 1–2 | 2–5 | BA s at factor 0.5 / 1 / 2 / best |
+|---|---:|---:|---:|---:|
+| 7800X3D, 8 threads | 0.49 | 0.74 | 0.93 | 315 / 219 / 203 / 199 |
+| i7-12650H, 16 threads | 0.32 | 0.61 | 0.71 | 939 / 551 / 472 / 436 |
+
+The fitted crossovers are csec/dsec 3.7 and 5.8. A factor of 2 keeps most of
+the gain and leaves room for hosts where dense is relatively faster. On a
+64-thread EPYC 7452, dense Schur and linear took 4.13 s a step just below the
+`n_dim > 8192` switch, and CG 0.48–0.74 s a step just above it.
+End-to-end mapping times move by minutes with any change to the trajectory:
+a 5e-7 relative change to `--ba-loss-param` took one run from 23:48 to 26:09.
+Compare factors on paired calls rather than whole runs.
 Final costs match the fp64 GPU path to seven digits on real captures, and the
 assembled `S` and `g` match an independently written unreduced normal-equation
 reference to ~1e-15 (`sfm_ba_cpu_test`).

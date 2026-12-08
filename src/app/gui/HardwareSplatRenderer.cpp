@@ -241,7 +241,8 @@ unsigned link_program(const char* vs, const char* fs, int camera = 0, int primit
                       const char* defines = "") {
     unsigned program = glx::CreateProgram();
     try {
-        for (auto stage : {std::make_pair(vs, GL_VERTEX_SHADER), std::make_pair(fs, GL_FRAGMENT_SHADER)}) {
+        const std::pair<const char*, int> stages[] = {{vs, GL_VERTEX_SHADER}, {fs, GL_FRAGMENT_SHADER}};
+        for (const auto& stage : stages) {
             std::string s = std::strncmp(stage.first, "#version", 8) ? shader(stage.first) : expand(stage.first);
             const bool mask = stochastic && samples > 1 && stage.second == GL_FRAGMENT_SHADER;
             s.replace(0, s.find('\n') + 1, "#version 150\n" +

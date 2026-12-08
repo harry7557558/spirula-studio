@@ -71,6 +71,7 @@ void fused_projection_bwd_optimizer_3dgs_kernel_wrapper(
     const float max_screen_size,
     const float max_screen_size_penalty,
     const float eps_tr,
+    const bool sh_relative_step,
     const int32_t scalar_step,
     const int32_t* __restrict__ steps
 );
@@ -158,6 +159,7 @@ inline void launch_fused_projection_bwd_optimizer_3dgs_kernel(
     const float max_screen_size,
     const float max_screen_size_penalty,
     const float eps_tr,
+    const bool sh_relative_step,
     const int32_t scalar_step,
     const std::optional<TorchTensorView> steps
 ) {
@@ -213,7 +215,7 @@ inline void launch_fused_projection_bwd_optimizer_3dgs_kernel(
             lr_features_sb, max_gauss_ratio, scale_regularization_weight, \
             mcmc_opacity_reg_weight, mcmc_scale_reg_weight, erank_reg_weight, erank_reg_weight_s3, quat_norm_reg_weight, surfel, dc_reg_weight, sh_reg_weight, \
             max_screen_size, max_screen_size_penalty, \
-            eps_tr, \
+            eps_tr, sh_relative_step, \
             scalar_step, steps_ptr \
         )
 
@@ -297,6 +299,7 @@ static inline void _fused_projection_bwd_optimizer_dispatch(
     bool use_scale_agnostic_mean,
     bool color_trust_linear,
     float eps_tr,
+    bool sh_relative_step,
     std::variant<int32_t, TorchTensorView> step,
     int quantization_level
 ) {
@@ -350,7 +353,7 @@ static inline void _fused_projection_bwd_optimizer_dispatch(
         sh_reg_weight, \
         max_screen_size, \
         max_screen_size_penalty, \
-        eps_tr, \
+        eps_tr, sh_relative_step, \
         scalar_step, \
         steps_view \
     )
@@ -440,6 +443,7 @@ void fused_projection_bwd_optimizer_3dgs(
     bool use_scale_agnostic_mean,
     bool color_trust_linear,
     float eps_tr,
+    bool sh_relative_step,
     std::variant<int32_t, TorchTensorView> step,
     int quantization_level
 ) {
@@ -456,7 +460,7 @@ void fused_projection_bwd_optimizer_3dgs(
         erank_reg_weight, erank_reg_weight_s3, quat_norm_reg_weight, surfel,
         dc_reg_weight, sh_reg_weight,
         max_screen_size, max_screen_size_penalty, use_scale_agnostic_mean,
-        color_trust_linear, eps_tr, step,
+        color_trust_linear, eps_tr, sh_relative_step, step,
         quantization_level);
 }
 
@@ -509,6 +513,7 @@ void fused_projection_bwd_optimizer_mip(
     bool use_scale_agnostic_mean,
     bool color_trust_linear,
     float eps_tr,
+    bool sh_relative_step,
     std::variant<int32_t, TorchTensorView> step,
     int quantization_level
 ) {
@@ -525,7 +530,7 @@ void fused_projection_bwd_optimizer_mip(
         erank_reg_weight, erank_reg_weight_s3, quat_norm_reg_weight, surfel,
         dc_reg_weight, sh_reg_weight,
         max_screen_size, max_screen_size_penalty, use_scale_agnostic_mean,
-        color_trust_linear, eps_tr, step,
+        color_trust_linear, eps_tr, sh_relative_step, step,
         quantization_level);
 }
 
@@ -578,6 +583,7 @@ void fused_projection_bwd_optimizer_3dgut(
     bool use_scale_agnostic_mean,
     bool color_trust_linear,
     float eps_tr,
+    bool sh_relative_step,
     std::variant<int32_t, TorchTensorView> step,
     int quantization_level
 ) {
@@ -594,7 +600,7 @@ void fused_projection_bwd_optimizer_3dgut(
         erank_reg_weight, erank_reg_weight_s3, quat_norm_reg_weight, surfel,
         dc_reg_weight, sh_reg_weight,
         max_screen_size, max_screen_size_penalty, use_scale_agnostic_mean,
-        color_trust_linear, eps_tr, step,
+        color_trust_linear, eps_tr, sh_relative_step, step,
         quantization_level);
 }
 

@@ -86,6 +86,7 @@ void launch_fpbo_vk(
     const float dc_reg_weight, const float sh_reg_weight,
     const float max_screen_size, const float max_screen_size_penalty,
     bool use_scale_agnostic_mean, bool color_trust_linear, float eps_tr,
+    bool sh_relative_step,
     std::variant<int32_t, TorchTensorView> step, int quantization_level) {
     if (N == 0)
         return;
@@ -259,7 +260,7 @@ void launch_fpbo_vk(
         cs.sb_lobes,
         eval3d ? 1u : 0u,
         use_scale_agnostic_mean ? 1u : 0u,
-        color_trust_linear ? 1u : 0u,
+        color_trust_linear ? (sh_relative_step ? 2u : 1u) : 0u,
         level1 ? 1u : 0u,
         (level1 && non_sh.enabled) ? 1u : 0u,
         vw_mask,
@@ -287,7 +288,7 @@ void launch_fpbo_vk(
         erank_reg_weight_s3, quat_norm_reg_weight, surfel, dc_reg_weight,   \
         sh_reg_weight, max_screen_size, max_screen_size_penalty,            \
         use_scale_agnostic_mean, color_trust_linear,                        \
-        eps_tr, step, quantization_level
+        eps_tr, sh_relative_step, step, quantization_level
 
 #define _FPBO_PARAMS                                                        \
     const int64_t num_splats, const ColorBasis color,                       \
@@ -321,7 +322,7 @@ void launch_fpbo_vk(
         const float dc_reg_weight, const float sh_reg_weight,               \
         const float max_screen_size, const float max_screen_size_penalty,   \
         bool use_scale_agnostic_mean, bool color_trust_linear,              \
-        float eps_tr,                                                       \
+        float eps_tr, bool sh_relative_step,                                \
         std::variant<int32_t, TorchTensorView> step, int quantization_level
 
 static void _fpbo_call(bool eval3d, bool antialiased, _FPBO_PARAMS) {
@@ -340,8 +341,8 @@ static void _fpbo_call(bool eval3d, bool antialiased, _FPBO_PARAMS) {
                    erank_reg_weight_s3, quat_norm_reg_weight, surfel,
                    dc_reg_weight, sh_reg_weight, max_screen_size,
                    max_screen_size_penalty,
-                   use_scale_agnostic_mean, color_trust_linear, eps_tr, step,
-                   quantization_level);
+                   use_scale_agnostic_mean, color_trust_linear, eps_tr,
+                   sh_relative_step, step, quantization_level);
 }
 
 void fused_projection_bwd_optimizer_3dgs(_FPBO_PARAMS) {

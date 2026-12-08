@@ -131,7 +131,10 @@ bool undistort_point(double u, double v, int model, int tier, const float* d,
 bool generate_ray(double u, double v, int model, int tier, const float* d,
                   double out[3]) {
     if (model == M_EQUIRECT) {
-        if (std::fabs(u) > kPi || std::fabs(v) > kPi/2) return false;
+        // Float intrinsics put the frame's edges a hair past +-pi and +-pi/2.
+        constexpr double kSlack = 1e-5;
+        if (std::fabs(u) > kPi + kSlack || std::fabs(v) > kPi/2 + kSlack) return false;
+        v = std::clamp(v, -kPi/2, kPi/2);
         double cl = std::cos(v);
         out[0] = cl*std::sin(u); out[1] = std::sin(v); out[2] = cl*std::cos(u);
         return true;

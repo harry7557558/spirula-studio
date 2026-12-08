@@ -429,12 +429,14 @@ static void write_ply(std::ostream& ply, const CheckpointData& d,
 }
 
 static void write_checkpoint(const CheckpointData& d, const std::vector<const void*>* device,
-                             const fs::path& root, int height, const std::string& basename,
-                             bool y_up, const std::string& camera_hash) {
+                             const fs::path& root, const CheckpointExport& files) {
+    const std::string& basename = files.basename;
+    const int height = files.background_height;
     fs::create_directories(root);
     ckpt::StagedFiles staged;
-    staged.write(root / (basename.empty() ? "splat.ply" : basename + ".ply"),
-                 [&](std::ostream& ply) { write_ply(ply, d, device, y_up, camera_hash); });
+    staged.write(root / (basename.empty() ? "splat.ply" : basename + ".ply"), [&](std::ostream& ply) {
+        write_ply(ply, d, device, files.y_up, files.region_camera_hash);
+    });
     if (d.bg != kNoRange) {
         staged.write(root / "background.webp", [&](std::ostream& webp) {
             ckpt::Skybox sky;
@@ -447,8 +449,8 @@ static void write_checkpoint(const CheckpointData& d, const std::vector<const vo
             sky.data.assign(data, data + floats);
             const auto* transform = d.matrix == kNoRange ? nullptr :
                 checkpoint_view(d, device, matrix, d.matrix, 0, 9);
-            if (!ckpt::export_skybox_webp(webp, sky, 2 * height, height,
-                                          d.bg_transfer, d.bg_linear, transform))
+            if (!ckpt::export_skybox_webp(webp, sky, 2 * height, height, d.bg_transfer,
+                                          d.bg_linear, transform, files.background_y_up))
                 throw std::runtime_error("failed to write checkpoint background.webp");
         });
     }
@@ -469,21 +471,19 @@ static void write_checkpoint(const CheckpointData& d, const std::vector<const vo
 }  // namespace
 
 void engine_save_checkpoint(std::string output_dir, bool full_dump, int step,
-                            int background_export_height, std::string basename,
-                            bool y_up, std::string region_camera_hash) {
-    validate_height(background_export_height);
+                            const CheckpointExport& files) {
+    validate_height(files.background_height);
     backend::device_synchronize();
     check_device_copy();
     auto c = describe_checkpoint(full_dump);
     c.data.state_json = _build_state_json(engine(), step, full_dump);
-    write_checkpoint(c.data, &c.device, output_dir, background_export_height,
-                     basename, y_up, region_camera_hash);
+    write_checkpoint(c.data, &c.device, output_dir, files);
 }
 
 CheckpointSubmission engine_try_save_checkpoint_async(
     std::mutex& engine_mutex, double projected_device_peak,
-    const std::string& output_dir, bool full_dump, int step, int background_export_height,
-    const std::string& basename, bool y_up, const std::string& region_camera_hash) try {
+    const std::string& output_dir, bool full_dump, int step, const CheckpointExport& files) try {
+    const int background_export_height = files.background_height;
     validate_height(background_export_height);
     std::unique_lock<std::mutex> lock(engine_mutex);
     const auto sizing = [&] {
@@ -524,12 +524,10 @@ CheckpointSubmission engine_try_save_checkpoint_async(
     c.data.host = std::move(host);
     try {
         auto pending = std::async(std::launch::async, [snapshot = std::move(c.data), root = fs::absolute(output_dir),
-                          background_export_height, basename, y_up, region_camera_hash,
-                          writer_gate = g_checkpoint_writer_gate]() mutable {
+                          files, writer_gate = g_checkpoint_writer_gate]() mutable {
             const auto data = std::move(snapshot);
             if (writer_gate) writer_gate();
-            write_checkpoint(data, nullptr, root, background_export_height,
-                             basename, y_up, region_camera_hash);
+            write_checkpoint(data, nullptr, root, files);
         });
         return {std::move(pending), "snapshot"};
     } catch (const std::system_error& e) {

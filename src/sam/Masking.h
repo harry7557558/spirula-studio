@@ -13,6 +13,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace sam {
@@ -78,6 +79,9 @@ struct MaskOptions {
 
 // "person; car;  bicycle" -> {"person", "car", "bicycle"}. Blank entries drop.
 std::vector<std::string> split_phrases(const std::string& s);
+
+// Working dimensions for masks and prompts, with the longest side capped.
+std::pair<int, int> mask_grid_size(int width, int height, int max_size);
 
 // Longest-side cap. Returns `src` unchanged when it already fits.
 nn::Image downscale_to_fit(const nn::Image& src, int max_size);

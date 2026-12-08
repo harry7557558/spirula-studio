@@ -293,6 +293,7 @@ __global__ void fused_adamtr_rgb_sh_optim_kernel(
     const float bias_correction2,
     const float eps,
     const float eps_tr,
+    const bool sh_relative_step,
     const float sh_reg_weight,
     const float grad_scale,
     const int step,
@@ -331,9 +332,16 @@ __global__ void fused_adamtr_rgb_sh_optim_kernel(
         // SH stays in coefficient space -- the DC reparameterization does not
         // extend here, because linearizing it about the DC colour needs
         // |sh| << c, which 3DGS does not satisfy.
-        float c = rgbs[(idx / (3*num_sh)) * 3 + (idx % 3)] * kSh0 + 0.5f;
-        if (is_linear)
-            v /= SlangPixelWise::linear_rgb_to_srgb_grad(c);
+        const float dc = rgbs[(idx / (3*num_sh)) * 3 + (idx % 3)];
+        float c = dc * kSh0 + 0.5f;
+        // sh_relative_step: stepped in the DC's encoded space instead; eps_tr
+        // arrives scaled for SH (ColorTrustState::for_sh).
+        const float sh_step = is_linear && sh_relative_step
+            ? SlangPixelWise::splat_dc_encode_inv_grad(dc) : 1.0f;
+        if (is_linear) {
+            if (sh_relative_step) v *= sh_step;
+            else v /= SlangPixelWise::linear_rgb_to_srgb_grad(c);
+        }
 
         // Update momentum
         m_val = beta1 * m_val + (1.0f - beta1) * v;
@@ -348,10 +356,12 @@ __global__ void fused_adamtr_rgb_sh_optim_kernel(
         opac = sigmoid(opac);
         c = fmaxf(c, (1.0f/255.0f)*(1.0f/255.0f));
         float clip = kSh0 * sqrtf(4.0f * eps_tr * c / fmaxf(opac, 1e-12f));
+        if (is_linear && sh_relative_step)
+            clip = kSh0 * sqrtf(2.0f * eps_tr / fmaxf(opac, 1e-12f));
 
         // clip and update
         delta = fminf(fmaxf(delta, -clip), clip);
-        param[idx] = x + (isfinite(delta) ? delta : 0.0f);
+        param[idx] = x + (isfinite(delta) ? delta * sh_step : 0.0f);
         exp_avg[idx] = m_val;
         exp_avg_sq[idx] = v_val;
     }
@@ -370,6 +380,7 @@ void fused_adamtr_linear_rgb_sh_optim(
     float beta2,
     float eps,
     float eps_tr,
+    bool sh_relative_step,
     float sh_reg_weight,
     int step,
     SbOptimCells sb,
@@ -403,6 +414,7 @@ void fused_adamtr_linear_rgb_sh_optim(
         1.0f - powf(beta2, step),
         eps,
         eps_tr,
+        sh_relative_step,
         2.0f * sh_reg_weight / (float)(3 * num_gs),
         grad_scale,
         step,
@@ -424,6 +436,7 @@ void fused_adamtr_rgb_sh_optim(
     float beta2,
     float eps,
     float eps_tr,
+    bool sh_relative_step,
     float sh_reg_weight,
     int step,
     SbOptimCells sb,
@@ -457,6 +470,7 @@ void fused_adamtr_rgb_sh_optim(
         1.0f - powf(beta2, step),
         eps,
         eps_tr,
+        sh_relative_step,
         2.0f * sh_reg_weight / (float)(3 * num_gs),
         grad_scale,
         step,

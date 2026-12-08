@@ -452,6 +452,12 @@ void test_parallel_component_margins() {
             many.push_back({x, y, x + 94, y + 82});
     compare(many, {}, 0.15f, "many components in one mask match serial");
 
+    std::vector<Rect> stripes;
+    for (int x = 0; x < w - 150; x += 4)
+        stripes.push_back({x, 20, x, h - 21});
+    stripes.push_back({w - 80, 50, w - 1, h - 51});
+    compare(stripes, {}, 0.05f, "batched fragmented mask matches serial");
+
     const std::vector<Rect> nearby = {{120, 170, 315, 365}, {332, 170, 530, 365}};
     const auto overlap = compare(nearby, {}, 0.2f, "overlapping margins match serial");
     const auto veto = compare(nearby, make_result({{320, 200, 329, 300}}),

@@ -176,6 +176,7 @@ int main(int argc, char** argv) {
         bool densify;
         bool surfel = false;   // 2dgs: 3dgut's optimizer with the surfel scales
         int lobes = 0;         // spherical-beta lobes after the stored SH 4 bands
+        bool rel = false;      // sh_relative_step (with ctl)
     };
     // Rows 1 and 2 differ only in the tier, so the NONE fast path is read
     // against a distorted neighbour.
@@ -199,6 +200,9 @@ int main(int argc, char** argv) {
         {1, false, 0, 2, 0, 1, false, true, false, 0, true, false, false, 2},
         {0, true, 3, 0, 3, 0, false, false, true, 31, false, true, false, 2},
         {2, false, 0, 0, 2, 1, false, false, false, 7, false, true, true, 2},
+        // sh_relative_step, fp32 and quantized.
+        {0, false, 0, 1, 3, 0, false, false, true, 31, false, true, false, 0, true},
+        {0, true, 2, 0, 3, 1, true, false, true, 31, false, false, false, 0, true},
     };
 
     // The float ranges the surfel rows write, held to zero violations: the
@@ -457,7 +461,7 @@ int main(int argc, char** argv) {
                /*dc_reg=*/0.02f, /*sh_reg=*/0.05f,
                /*max_screen_size=*/0.02f, /*max_screen_size_penalty=*/1.f,
                cfg.sam, cfg.ctl,
-               /*eps_tr=*/1e-4f,
+               /*eps_tr=*/1e-4f, cfg.rel,
                call == 0 ? step
                          : std::variant<int32_t, TorchTensorView>(
                                (int32_t)11),

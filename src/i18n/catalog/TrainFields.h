@@ -2393,6 +2393,26 @@ SS_MSG(background_export_height_help,
     NL("Hoogte in pixels van background.webp bij skybox-checkpoints (1–8192). De breedte is tweemaal de hoogte."),
     RU("Высота background.webp, сохраняемого с контрольными точками скайбокса, в пикселях (1–8192). Ширина вдвое больше высоты."),
     TR("Gökyüzü kutulu kontrol noktalarıyla kaydedilen background.webp dosyasının piksel yüksekliği (1–8192). Genişlik yüksekliğin iki katıdır."));
+SS_MSG(background_export_y_up,
+    EN("Export Y-up background"), JA("Y-up 背景を出力"), ZH_HANS("导出 Y-up 背景"),
+    ZH_HANT("匯出 Y-up 背景"), KO("Y-up 배경 내보내기"), DE("Y-up-Hintergrund exportieren"),
+    FR("Exporter un arrière-plan Y-up"), ES("Exportar fondo Y-up"),
+    PT("Exportar fundo Y-up"), IT("Esporta sfondo Y-up"),
+    NL("Y-up-achtergrond exporteren"), RU("Экспорт фона с осью Y вверх"), TR("Y-up arka plan dışa aktar"));
+SS_MSG(background_export_y_up_help,
+    EN("Saves background.webp upright, lined up with a Y-up PLY in SuperSplat. Off: saves it in the model's training axes."),
+    JA("background.webp を正立で保存し、SuperSplat で Y-up PLY と向きを合わせます。無効：モデルの学習時の座標軸で保存します。"),
+    ZH_HANS("将 background.webp 按正立方向保存，在 SuperSplat 中与 Y-up PLY 对齐。关闭：按模型训练时的坐标轴保存。"),
+    ZH_HANT("將 background.webp 按正立方向儲存，在 SuperSplat 中與 Y-up PLY 對齊。關閉：按模型訓練時的座標軸儲存。"),
+    KO("background.webp를 똑바로 세워 저장해 SuperSplat에서 Y-up PLY와 방향을 맞춥니다. 끄면 모델의 학습 좌표축으로 저장합니다."),
+    DE("Speichert background.webp aufrecht, passend zu einer Y-up-PLY in SuperSplat. Aus: in den Trainingsachsen des Modells."),
+    FR("Enregistre background.webp à l'endroit, aligné sur un PLY Y-up dans SuperSplat. Désactivé : dans les axes d'entraînement du modèle."),
+    ES("Guarda background.webp derecho, alineado con un PLY Y-up en SuperSplat. Desactivado: en los ejes de entrenamiento del modelo."),
+    PT("Salva background.webp em pé, alinhado a um PLY Y-up no SuperSplat. Desativado: nos eixos de treino do modelo."),
+    IT("Salva background.webp dritto, allineato a un PLY Y-up in SuperSplat. Disattivato: negli assi di addestramento del modello."),
+    NL("Slaat background.webp rechtop op, uitgelijnd met een Y-up-PLY in SuperSplat. Uit: in de trainingsassen van het model."),
+    RU("Сохраняет background.webp вертикально, совмещая с PLY Y-up в SuperSplat. Выкл.: в осях обучения модели."),
+    TR("background.webp dosyasını dik kaydeder; SuperSplat'te Y-up PLY ile hizalanır. Kapalı: modelin eğitim eksenlerinde kaydeder."));
 
 SS_MSG(background_sh_degree,
     EN("Skybox detail"), JA("スカイボックスの細かさ"), ZH_HANS("天空盒细节"),
@@ -4673,19 +4693,19 @@ SS_MSG(loss_saturation_threshold,
     RU("Порог выбитых светов"),
     TR("Yanmış parlaklık eşiği"));
 SS_MSG(loss_saturation_threshold_help,
-    EN("Ignores a pixel when both photo and render exceed this brightness in all RGB channels. Negative (default) keeps every pixel."),
-    JA("写真とレンダーのRGB全成分がこの明るさを超えたピクセルを損失から除きます。負の値（既定）はすべてのピクセルを使います。"),
-    ZH_HANS("照片与渲染的 RGB 各通道都超过此亮度时，损失忽略该像素。负值（默认）保留所有像素。"),
-    ZH_HANT("照片與算繪的 RGB 各通道都超過此亮度時，損失忽略該像素。負值（預設）保留所有像素。"),
-    KO("사진과 렌더의 모든 RGB 채널이 이 밝기를 넘으면 해당 픽셀을 손실에서 제외합니다. 음수(기본값)는 모두 유지합니다."),
-    DE("Ignoriert Pixel, wenn Foto und Render in allen RGB-Kanälen heller als dieser Wert sind. Negativ (Vorgabe) behält alle Pixel."),
-    FR("Ignore un pixel si photo et rendu dépassent ce seuil dans tous les canaux RVB. Négatif (par défaut) conserve tous les pixels."),
-    ES("Ignora un píxel si foto y render superan este brillo en todos los canales RGB. Negativo (predeterminado) conserva todos los píxeles."),
-    PT("Ignora um pixel se foto e render excedem este brilho em todos os canais RGB. Negativo (padrão) mantém todos os pixels."),
-    IT("Ignora un pixel se foto e render superano questa luminosità in tutti i canali RGB. Negativo (predefinito) conserva ogni pixel."),
-    NL("Negeert een pixel als foto en render in alle RGB-kanalen helderder zijn dan deze grens. Negatief (standaard) behoudt alle pixels."),
-    RU("Исключает пиксель, если фото и рендер ярче порога во всех каналах RGB. Отрицательное значение (по умолчанию) сохраняет все пиксели."),
-    TR("Fotoğraf ve render tüm RGB kanallarında bu parlaklığı aşarsa pikseli kayıptan çıkarır. Negatif (varsayılan) tüm pikselleri korur."));
+    EN("A photo channel at or above this brightness only bounds the render from below, and so do the pixels right next to it. Negative (default) compares every pixel exactly."),
+    JA("写真のチャンネルがこの明るさ以上なら、レンダーはそれ以上であればよいとみなします。隣接するピクセルも同様です。負の値（既定）はすべてのピクセルを厳密に比較します。"),
+    ZH_HANS("照片通道达到或超过此亮度时，只要求渲染不低于它，紧邻的像素也是如此。负值（默认）对所有像素做精确比较。"),
+    ZH_HANT("照片通道達到或超過此亮度時，只要求算繪不低於它，緊鄰的像素也是如此。負值（預設）對所有像素做精確比較。"),
+    KO("사진 채널이 이 밝기 이상이면 렌더가 그보다 어둡지만 않으면 됩니다. 바로 옆 픽셀도 마찬가지입니다. 음수(기본값)는 모든 픽셀을 정확히 비교합니다."),
+    DE("Erreicht ein Fotokanal diese Helligkeit, muss der Render nur mindestens so hell sein, ebenso bei Nachbarpixeln. Negativ (Vorgabe) vergleicht jeden Pixel exakt."),
+    FR("Si un canal de la photo atteint ce seuil, le rendu doit juste être au moins aussi clair, comme pour les pixels voisins. Négatif (par défaut) compare tout exactement."),
+    ES("Si un canal de la foto alcanza este brillo, el render solo debe ser al menos igual de claro, como los píxeles vecinos. Negativo (por defecto) compara todo exactamente."),
+    PT("Se um canal da foto atinge este brilho, o render só precisa ser pelo menos tão claro, tal como os pixels vizinhos. Negativo (padrão) compara cada pixel exatamente."),
+    IT("Se un canale della foto raggiunge questa soglia, il render deve solo essere almeno altrettanto chiaro, come i pixel vicini. Negativo (predefinito) confronta tutto esattamente."),
+    NL("Bereikt een fotokanaal deze helderheid, dan hoeft de render alleen minstens zo helder te zijn, net als bij buurpixels. Negatief (standaard) vergelijkt elke pixel exact."),
+    RU("Если канал фото достигает этой яркости, рендер должен быть лишь не темнее; то же для соседних пикселей. Отрицательное значение (по умолчанию) сравнивает каждый пиксель точно."),
+    TR("Fotoğraf kanalı bu parlaklığa ulaşırsa render'ın yalnızca en az o kadar parlak olması gerekir; bitişik pikseller için de öyle. Negatif (varsayılan) her pikseli tam karşılaştırır."));
 
 SS_MSG(loss_luminance_normalization,
     EN("Brightness normalization of color error"), JA("色の誤差の明るさ正規化"),
@@ -8834,6 +8854,54 @@ SS_MSG(features_sh_lr_help,
     TR("Bakışa bağlı rengin ne kadar hızlı değiştiği. Yansımaların rengi alıp "
        "götürmemesi için temel renk oranının epey altında tutulur."));
 
+SS_MSG(sh_relative_step,
+    EN("Tie view-dependent color to base color"),
+    JA("視点依存色を基本色に連動"),
+    ZH_HANS("视角相关颜色随基础颜色变化"), ZH_HANT("視角相關顏色隨基礎顏色變化"),
+    KO("시점 의존 색을 기본 색에 연동"),
+    DE("Blickabhängige Farbe an Grundfarbe koppeln"),
+    FR("Lier la couleur dépendante de la vue à la couleur de base"),
+    ES("Vincular el color dependiente de la vista al color base"),
+    PT("Vincular a cor dependente da vista à cor base"),
+    IT("Lega il colore dipendente dalla vista al colore base"),
+    NL("Kijkafhankelijke kleur aan basiskleur koppelen"),
+    RU("Связать цвет по ракурсу с базовым цветом"),
+    TR("Bakışa bağlı rengi temel renge bağla"));
+SS_MSG(sh_relative_step_help,
+    EN("Linear splat colors only. Scales view-dependent color steps by base "
+       "color: removes false-color patches on dark surfaces in new views, but "
+       "softens reflections."),
+    JA("リニアのスプラット色のみ。視点依存色の変化を基本色に比例させます。新しい"
+       "視点で暗い面に出る偽色のむらを除きますが、反射は弱まります。"),
+    ZH_HANS("仅用于线性泼溅颜色。视角相关颜色按基础颜色的比例变化：消除新视角下"
+            "暗面的伪色斑块，但反射会变柔和。"),
+    ZH_HANT("僅用於線性潑濺顏色。視角相關顏色按基礎顏色的比例變化：消除新視角下"
+            "暗面的偽色斑塊，但反射會變柔和。"),
+    KO("선형 스플랫 색 전용. 시점 의존 색의 변화를 기본 색에 비례시킵니다. 새 "
+       "시점에서 어두운 면의 거짓 색 얼룩을 없애지만 반사는 부드러워집니다."),
+    DE("Nur bei linearen Splat-Farben. Blickabhängige Farbe ändert sich "
+       "proportional zur Grundfarbe: keine Falschfarbflecken auf dunklen Flächen, "
+       "aber weichere Reflexe."),
+    FR("Couleurs linéaires seulement. La couleur selon la vue varie avec la "
+       "couleur de base : supprime les fausses couleurs sur les surfaces sombres, "
+       "adoucit les reflets."),
+    ES("Solo colores de splat lineales. El color según la vista cambia en "
+       "proporción al color base: quita manchas de falso color en superficies "
+       "oscuras, suaviza reflejos."),
+    PT("Só cores de splat lineares. A cor por vista muda em proporção à cor "
+       "base: remove manchas de cor falsa em superfícies escuras, suaviza reflexos."),
+    IT("Solo colori splat lineari. Il colore secondo la vista varia in "
+       "proporzione al colore base: toglie macchie di falsi colori sulle superfici "
+       "scure, ammorbidisce i riflessi."),
+    NL("Alleen lineaire splatkleuren. Kijkafhankelijke kleur verandert naar "
+       "verhouding van de basiskleur: geen valse kleurvlekken op donkere vlakken, "
+       "wel zachtere reflecties."),
+    RU("Только для линейных цветов сплатов. Цвет по ракурсу меняется "
+       "пропорционально базовому: убирает пятна ложного цвета на тёмных "
+       "поверхностях, смягчает отражения."),
+    TR("Yalnız doğrusal splat renkleri. Bakışa bağlı renk temel renkle orantılı "
+       "değişir: koyu yüzeylerdeki yanlış renk lekelerini giderir, yansımaları "
+       "yumuşatır."));
 SS_MSG(features_sb_lr,
     EN("Highlight lobe rate"), JA("ハイライトのローブの学習率"),
     ZH_HANS("高光波瓣学习率"), ZH_HANT("高光波瓣學習率"),

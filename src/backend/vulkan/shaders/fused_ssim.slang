@@ -6,7 +6,7 @@
 // must be a multiple of the pinned 32-wide subgroup). Every per-pixel output is
 // a pure function of the input, so the tile edge only regroups the atomic
 // scalar (loose parity channel). Masked pixels -- and, with `sat` positive,
-// ones both images clip above -- drop out of the window sums, divided back out
+// ones the photo clips -- drop out of the window sums, divided back out
 // through the window's coverage of what is kept.
 
 #include "int8_compat.slang"
@@ -112,18 +112,17 @@ bool _fs_mask_at(uint* masks, int Bm, int Hm, int Wm, int H, int W,
     return (u8_load(masks, idx) & 1u) != 0u;
 }
 
-// A pixel both images clip above carries no recoverable error, so it drops out
-// of the window sums the way a masked one does. Out-of-image taps read
-// unclipped, matching _fs_mask_at.
+// A pixel the photo `img2` clips in any channel records no structure, so it
+// drops out of the window sums the way a masked one does. Out-of-image taps
+// read unclipped, matching _fs_mask_at.
 [ForceInline]
 bool _fs_unclipped(uint* img1, uint* img2, uint fmts, float sat, int H, int W,
                    int b, int y, int x) {
     if (sat <= 0.0f) return true;
     if (uint(x) >= uint(W) || uint(y) >= uint(H)) return true;
     int pix = ((b * H) + y) * W + x;
-    float3 a = rgb_load3(img1, pix, fmts & 3u);
     float3 c = rgb_load3(img2, pix, (fmts >> 2) & 3u);
-    return min(min(a.x, a.y), a.z) <= sat || min(min(c.x, c.y), c.z) <= sat;
+    return max(max(c.x, c.y), c.z) < sat;
 }
 
 [ForceInline]

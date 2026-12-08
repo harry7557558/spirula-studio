@@ -1,6 +1,7 @@
 #include "app/TrainerCore.h"
 #include "config/TrainConfigJson.h"
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -109,6 +110,9 @@ static void background_export_height() {
     for (const auto& [key, value] : train_config_json_pairs(cfg))
         if (std::string(key) == "background_export_height") saved = value == "768";
     check(saved, "background export height is serialized");
+    check(cfg.background_export_y_up, "background exports Y-up by default");
+    train_config_from_json(json_parse(R"({"background_export_y_up": false})"), cfg);
+    check(!cfg.background_export_y_up, "training-axes background loads from saved config");
     for (int height : {1, 512, 768, 8192}) {
         cfg.background_export_height = height;
         check(spirula::train_config_error(cfg).empty(), "valid background export height accepted");
@@ -202,6 +206,47 @@ static void background_options() {
     cfg.mask_mode = "segment";
     cfg.preserve_background = true;
     check(train_mask_preserves_background(cfg), "preserve_background: explicit true wins");
+}
+
+static void sh_relative_step_options() {
+    TrainConfig cfg;
+    check(cfg.sh_relative_step, "sh_relative_step defaults on");
+    cfg.sh_relative_step = false;
+    train_resolve_macros(cfg, {"sh_relative_step"});
+    check(cfg.features_sh_lr == TrainConfig().features_sh_lr,
+          "sh_relative_step: display-encoded colour keeps its SH rate");
+
+    TrainConfig hdr;
+    train_apply_preset(hdr, "hdr");
+    cfg = hdr;
+    train_resolve_macros(cfg, {});
+    check(cfg.sh_relative_step && cfg.features_sh_lr == hdr.features_sh_lr,
+          "sh_relative_step: hdr trains with it at the preset's SH rate");
+    cfg.sh_relative_step = false;
+    train_resolve_macros(cfg, {"sh_relative_step"}, nullptr, &hdr);
+    check(cfg.features_sh_lr == 0.0001f, "sh_relative_step: off lowers the SH rate");
+    cfg.sh_relative_step = true;
+    train_resolve_macros(cfg, {"sh_relative_step"}, nullptr, &hdr);
+    check(cfg.features_sh_lr == hdr.features_sh_lr, "sh_relative_step: back on restores it");
+    cfg.sh_relative_step = false;
+    cfg.features_sh_lr = 0.0005f;
+    train_resolve_macros(cfg, {"sh_relative_step", "features_sh_lr"}, nullptr, &hdr);
+    check(cfg.features_sh_lr == 0.0005f, "sh_relative_step: a rate set by hand wins");
+
+    spirula::RunState st;
+    cfg = hdr;
+    check(!spirula::build_step_config(cfg, st, 0).optim.sh_relative_step,
+          "sh_relative_step: inert without linear splat colour");
+    st.splat_linear = true;
+    check(spirula::build_step_config(cfg, st, 0).optim.sh_relative_step,
+          "sh_relative_step: reaches the optimizer with linear splat colour");
+
+    // The colour trust region: wide enough at the start for a light to
+    // travel stops, where it always ended by the last step.
+    const float tr0 = spirula::build_step_config(cfg, st, 0).optim.eps_tr;
+    const float tr1 = spirula::build_step_config(cfg, st, cfg.num_iterations).optim.eps_tr;
+    check(std::fabs(tr0 / 1e-4f - 1.0f) < 1e-3f && std::fabs(tr1 / 1e-8f - 1.0f) < 1e-3f,
+          "colour trust region runs from 1e-4 to 1e-8");
 }
 
 static void step_config_loss_map_gating() {
@@ -304,6 +349,7 @@ int main() {
     test_suppress_initial_scales();
     background_export_height();
     mask_mode_resolution();
+    sh_relative_step_options();
     step_config_loss_map_gating();
     validation_and_early_stop_options();
     if (failures) return 1;

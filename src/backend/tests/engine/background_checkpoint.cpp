@@ -12,6 +12,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -19,15 +20,53 @@ void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-void check_dimensions(const std::filesystem::path& path, int width, int height) {
+std::string read_file(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
-    in.seekg(21);
-    unsigned char bytes[4]{};
-    in.read(reinterpret_cast<char*>(bytes), sizeof(bytes));
-    uint32_t bits = uint32_t(bytes[0]) | (uint32_t(bytes[1]) << 8) |
-                    (uint32_t(bytes[2]) << 16) | (uint32_t(bytes[3]) << 24);
-    require(in.good() && int(bits & 16383) + 1 == width && int((bits >> 14) & 16383) + 1 == height,
-            "saved background dimensions do not match export height");
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+uint32_t u32(const std::string& s, size_t at) {
+    uint32_t v = 0;
+    for (int i = 3; i >= 0; --i) v = (v << 8) | uint8_t(s[at + i]);
+    return v;
+}
+
+// Each chunk's tag and payload, after the RIFF/WEBP header.
+std::vector<std::pair<std::string, std::string>> webp_chunks(const std::string& file) {
+    std::vector<std::pair<std::string, std::string>> chunks;
+    for (size_t at = 12; at + 8 <= file.size();) {
+        const uint32_t size = u32(file, at + 4);
+        chunks.push_back({file.substr(at, 4), file.substr(at + 8, size)});
+        at += 8 + size + (size & 1);
+    }
+    return chunks;
+}
+
+void check_dimensions(const std::filesystem::path& path, int width, int height) {
+    for (const auto& [tag, payload] : webp_chunks(read_file(path))) {
+        if (tag != "VP8L") continue;
+        const uint32_t bits = payload.size() >= 5 ? u32(payload, 1) : 0;
+        require(int(bits & 16383) + 1 == width && int((bits >> 14) & 16383) + 1 == height,
+                "saved background dimensions do not match export height");
+        return;
+    }
+    require(false, "saved background has no VP8L image");
+}
+
+// background_y_up rotates the image and names that frame in a trailing chunk.
+void check_y_up(const std::filesystem::path& root) {
+    engine_save_checkpoint((root / "y_up").string(), true, 123, {64, "", false, true});
+    const auto chunks = webp_chunks(read_file(root / "y_up" / "background.webp"));
+    require(chunks.size() == 3 && chunks[0].first == "VP8X" && chunks[1].first == "VP8L" &&
+            chunks[2].first == std::string(ckpt::kSkyFrameTag, 4) &&
+            chunks[2].second == ckpt::kSkyFrameYUp, "Y-up background lacks its frame chunk");
+    check_dimensions(root / "y_up" / "background.webp", 128, 64);
+    require(ckpt::export_background_from_checkpoint(root / "y_up", root / "y_up.webp", 128, 64, true),
+            "standalone Y-up export failed");
+    require(read_file(root / "y_up" / "background.webp") == read_file(root / "y_up.webp"),
+            "checkpoint and standalone Y-up exports disagree");
+    require(read_file(root / "y_up" / "background.webp") != read_file(root / "custom" / "background.webp"),
+            "Y-up background matches the training-axes one");
 }
 
 TorchTensorView view(std::vector<float>& data, std::vector<int64_t> shape) {
@@ -67,7 +106,7 @@ void check_sv(const std::filesystem::path& root, int version) {
     engine_init_background_sv(kCells, version, 2, true);
     backend::memcpy_sync(engine().background.sv_params.data_ptr(), params.data(),
                          params.size() * sizeof(float), backend::MemcpyKind::HostToDevice);
-    engine_save_checkpoint(root.string(), true, 77, 64);
+    engine_save_checkpoint(root.string(), true, 77, {64});
     check_dimensions(root / "background.webp", 128, 64);
     require(ckpt::export_background_from_checkpoint(root, root / "standalone.webp", 128, 64),
             "standalone SV export failed");
@@ -96,7 +135,7 @@ void check_sv(const std::filesystem::path& root, int version) {
     backend::memcpy_sync(restored.data(), engine().background.sv_params.data_ptr(),
                          restored.size() * sizeof(float), backend::MemcpyKind::DeviceToHost);
     require(restored == params, "SV parameters changed");
-    engine_save_checkpoint((root / "again").string(), true, 78, 8);
+    engine_save_checkpoint((root / "again").string(), true, 78, {8});
     const auto names = members(root / "again");
     require(has_member(names, "eng.bg_sky.sv_params.npy") &&
             !has_member(names, "eng.bg_sky.sh_coeffs.npy"),
@@ -135,8 +174,9 @@ int main() {
         for (const auto& e : fs::directory_iterator(root))
             require(e.path().extension() != ".tmp", "checkpoint left a staged .tmp file");
         check_dimensions(root / "background.webp", 1024, 512);
-        engine_save_checkpoint((root / "custom").string(), true, 123, 64);
+        engine_save_checkpoint((root / "custom").string(), true, 123, {64});
         check_dimensions(root / "custom" / "background.webp", 128, 64);
+        check_y_up(root);
         require(ckpt::export_background_from_checkpoint(root, root / "standalone.webp"),
                 "standalone checkpoint export failed");
         {
