@@ -379,6 +379,7 @@ void Model::encode_text(Text& t) {
         const std::string p = fmt("text_backbone.encoder.layer.%d.", i);
         linear(qkv, x, p + "attention.self.qkv");
         nn::AttnOpts ao;
+        ao.allow_fp16_pv = true;
         ao.n_heads = heads;
         ao.head_dim = E / heads;
         ao.q_stride = ao.k_stride = ao.v_stride = 3 * E;
@@ -503,6 +504,7 @@ HeadOutput Model::run(const std::vector<float>& image, int H, int W,
                 linear(tk, tln, fu + "attn.text_proj");
                 linear(tv, tln, fu + "attn.values_text_proj");
                 nn::AttnOpts ao;
+                ao.allow_fp16_pv = true;
                 ao.n_heads = fh;
                 ao.head_dim = fd;
                 ao.scale = 1.0f / std::sqrt((float)fd);
@@ -518,6 +520,7 @@ HeadOutput Model::run(const std::vector<float>& image, int H, int W,
                 linear(tqk, tq, te + "self_attn.qk");
                 linear(tval, text, te + "self_attn.value");
                 nn::AttnOpts to_;
+                to_.allow_fp16_pv = true;
                 to_.n_heads = hp_.enc_heads / 2;
                 to_.head_dim = D / to_.n_heads;
                 to_.q_stride = to_.k_stride = 2 * D;
@@ -631,6 +634,7 @@ HeadOutput Model::run(const std::vector<float>& image, int H, int W,
                 linear(qk, q, p + "self_attn.qk");
                 linear(v, h, p + "self_attn.value");
                 nn::AttnOpts ao;
+                ao.allow_fp16_pv = true;
                 ao.n_heads = hp_.dec_heads;
                 ao.head_dim = D / hp_.dec_heads;
                 ao.q_stride = ao.k_stride = 2 * D;
@@ -643,6 +647,7 @@ HeadOutput Model::run(const std::vector<float>& image, int H, int W,
                 linear(tk, text, p + "encoder_attn_text.key");
                 linear(tv, text, p + "encoder_attn_text.value");
                 nn::AttnOpts ct;
+                ct.allow_fp16_pv = true;
                 ct.n_heads = hp_.dec_heads;
                 ct.head_dim = D / hp_.dec_heads;
                 nn::attention(a, v, tk, tv, Q, T, ct);

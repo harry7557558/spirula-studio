@@ -149,6 +149,7 @@ struct Tracker::Impl {
 void Tracker::Impl::storeMemory(Masklet& ml, const nn::Tensor& mask_logits, int64_t mh,
                                 int64_t mw, bool conditioning, float obj_logit,
                                 int frame) {
+    s.ensureTrkNeck();
     const Hparams& h = s.model.hp();
     const int G = s.model.grid();
     const int64_t MD = h.mem_out_dim;
@@ -259,6 +260,7 @@ Propagated Tracker::Impl::propagate(const Masklet& ml) {
     Propagated out;
     if (ml.memory.empty()) return out;
 
+    s.ensureTrkNeck();
     const Hparams& h = s.model.hp();
     const int G = s.model.grid();
     const int64_t N = (int64_t)G * G;
@@ -464,6 +466,7 @@ int64_t Tracker::Impl::decodePrompt(const VisualPrompt& prompt,
                                     model::SamDecoderOutputs& dec,
                                     std::vector<float>& iou, float& obj_logit,
                                     std::vector<float>& token) {
+    s.ensureTrkNeck();
     const Hparams& h = s.model.hp();
     const int64_t D = h.sam_embed_dim;
     const int G = s.model.grid();
@@ -561,6 +564,7 @@ Result Tracker::trackFrame(const Image& frame) {
     } catch (const std::exception& e) {
         s.error = e.what();
         NN_LOG_ERROR("trackFrame: %s\n", e.what());
+        s.feats = {};
         return {};
     }
     return trackEncoded();
@@ -647,6 +651,7 @@ Result Tracker::trackEncoded() {
             const Detection& d = detections.detections[j];
             if (d.mask.data.empty()) continue;
 
+            s.ensureTrkNeck();
             Masklet ml;
             ml.id = impl_->next_id++;
             ml.first_frame = fi;

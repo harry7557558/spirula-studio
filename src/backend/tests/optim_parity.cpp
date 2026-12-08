@@ -171,7 +171,10 @@ int main(int argc, char** argv) {
         ct.features_dc = upload(dc);
         ct.opacities = upload(opacs);
     }
-    for (int bits : {4, 8}) {
+    // The last pass repeats 8 bits under sh_relative_step.
+    const ColorTrustState ct_rel = ct.for_sh(true, 1e-2f, 4e-2f);
+    for (int pass = 0; pass < 3; pass++) {
+        const int bits = pass == 0 ? 4 : 8;
         const int64_t packed_bytes = NUMEL * (bits == 8 ? 2 : 1);
         std::vector<uint8_t> packed(packed_bytes);
         for (auto& v : packed) v = (uint8_t)(rng() & 0xff);
@@ -193,7 +196,8 @@ int main(int argc, char** argv) {
                                   ttv(d_grad, {N, S, 1}), d_packed,
                                   (float4*)d_bounds, 1e-2f, 12,
                                   DeviceVector<int32_t>{}, 0.f, 0.f, bits,
-                                  bits == 8 ? ct : ColorTrustState{},
+                                  pass == 0 ? ColorTrustState{}
+                                            : pass == 1 ? ct : ct_rel,
                                   SbOptimCells{}, 1.f, false);
         backend::device_synchronize();
         readback_f(acc, d_param, NUMEL);
@@ -204,8 +208,9 @@ int main(int argc, char** argv) {
 
     // ---- fused_adam_step_quantized_value ----
     // (optim_bits, value_bits, use quantized grad)
-    const int qq_cases[4][3] = {
-        {4, 8, 0}, {8, 8, 1}, {8, 16, 0}, {4, 16, 1}};
+    // The fourth column: 16-bit values under sh_relative_step.
+    const int qq_cases[5][4] = {{4, 8, 0, 0}, {8, 8, 1, 0}, {8, 16, 0, 0},
+                                {4, 16, 1, 0}, {8, 16, 0, 1}};
     const int64_t n_splat_blocks = (N + 255) / 256;
     for (auto& c : qq_cases) {
         const int obits = c[0], vbits = c[1];
@@ -249,7 +254,8 @@ int main(int argc, char** argv) {
             N, NUMEL, ttv(d_grad, {N, S, 1}), d_gq, (const float2*)d_gb, d_opt,
             (float4*)d_ob, d_val, (float2*)d_vb, 1e-2f, 9,
             qq_steps, 0.f, 0.f, obits, vbits,
-            vbits == 16 ? ct : ColorTrustState{}, SbOptimCells{}, 1.f, !gq);
+            vbits != 16 ? ColorTrustState{} : c[3] ? ct_rel : ct,
+            SbOptimCells{}, 1.f, !gq);
         backend::device_synchronize();
         readback_f(acc, d_ob, n_blocks * 4);
         readback_f(acc, d_vb, n_blocks * 2);

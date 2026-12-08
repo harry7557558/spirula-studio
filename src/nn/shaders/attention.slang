@@ -118,6 +118,7 @@ struct AttnParams {
     uint   out_stride;
     uint   bias_stride_h;  // elements between heads   (BIAS_FULL)
     uint   bias_stride_q;  // elements between queries (BIAS_FULL)
+    uint   bias_stride_b;
     uint   keys_per_split;  // kSplitK only; a multiple of BC
     uint   n_splits;
 };
@@ -146,6 +147,7 @@ void flash_attn(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
     const uint head_off = head * HD;
     const uint qbase = batch * p.nq * p.q_stride + head_off;
     const uint kbase = batch * p.nk * p.k_stride + head_off;
+    const uint bias_base = batch * p.bias_stride_b;
     const uint vbase = batch * p.nk * p.v_stride + head_off;
     const uint obase = (kSplitK != 0)
                            ? (split * p.nq * p.out_stride + head_off)
@@ -189,7 +191,7 @@ void flash_attn(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
                 // beyond not reading out of bounds.
                 sQ[cc * uint(BR + 1) + qi] =
                     (gq < p.nq && (CHK_EXACT || c0 + cc < HD))
-                        ? load_elem(p.q, qbase + gq * p.q_stride + c0 + cc, kQF16 != 0)
+                        ? load_activation(p.q, qbase + gq * p.q_stride + c0 + cc, kQF16 != 0)
                         : 0.0f;
             }
             [unroll] for (uint u = 0; u < uint((BC * CH) / WG); ++u) {
@@ -199,7 +201,7 @@ void flash_attn(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
                 const uint gk = j0 + kj;
                 sK[cc * uint(BC + 1) + kj] =
                     (gk < j_end && (CHK_EXACT || c0 + cc < HD))
-                        ? load_elem(p.k, kbase + gk * p.k_stride + c0 + cc, kKVF16 != 0)
+                        ? load_activation(p.k, kbase + gk * p.k_stride + c0 + cc, kKVF16 != 0)
                         : 0.0f;
             }
             GroupMemoryBarrierWithGroupSync();
@@ -227,15 +229,15 @@ void flash_attn(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
                 if (gk >= j_end || gq >= p.nq) {
                     v = -1e30f;
                 } else if (kBiasMode == BIAS_PERKEY) {
-                    v += asfloat(p.bias[gk]);
+                    v += asfloat(p.bias[bias_base + gk]);
                 } else if (kBiasMode == BIAS_FULL) {
                     v += asfloat(
-                        p.bias[head * p.bias_stride_h + gq * p.bias_stride_q + gk]);
+                        p.bias[bias_base + head * p.bias_stride_h + gq * p.bias_stride_q + gk]);
                 } else if (kBiasMode == BIAS_CAUSAL) {
                     if (gk > gq) v = -1e30f;
                 } else if (kBiasMode == BIAS_WINDOW) {
                     v += asfloat(
-                        p.bias[head * p.bias_stride_h + gq * p.bias_stride_q + gk]);
+                        p.bias[bias_base + head * p.bias_stride_h + gq * p.bias_stride_q + gk]);
                     if (p.labels[batch * p.nq + gq] != p.labels[batch * p.nq + gk])
                         v -= 100.0f;
                 }
@@ -309,7 +311,7 @@ void flash_attn(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
             float vv[MAXDPT];
             for (int j = 0; j < DPT; ++j)
                 vv[j] = (DIM_EXACT || dcol + uint(j) < HD)
-                            ? load_elem(p.v, vbase + gk * p.v_stride + dcol + uint(j),
+                            ? load_activation(p.v, vbase + gk * p.v_stride + dcol + uint(j),
                                         kKVF16 != 0)
                             : 0.0f;
             [unroll] for (int i = 0; i < RS; ++i) {
@@ -330,8 +332,12 @@ void flash_attn(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
         // do once the division has happened.
         const float sc_out = (kSplitK != 0) ? 1.0f : ((l > 0.0f) ? (1.0f / l) : 0.0f);
         for (int j = 0; j < DPT; ++j)
-            if (DIM_EXACT || dcol + uint(j) < HD)
-                p.out[obase + gq * p.out_stride + dcol + uint(j)] = acc[i][j] * sc_out;
+            if (DIM_EXACT || dcol + uint(j) < HD) {
+                const uint index = obase + gq * p.out_stride + dcol + uint(j);
+                const float value = acc[i][j] * sc_out;
+                if (kSplitK != 0) p.out[index] = value;
+                else store_activation(p.out, index, value);
+            }
     }
     if (kSplitK != 0 && t < uint(BR)) {
         const uint gq = q0 + t;
@@ -390,5 +396,5 @@ void flash_attn_combine(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
         den += w * ls;
         num += w * asfloat(p.part[(s * p.nq + gq) * dim + d]);
     }
-    p.out[gq * p.out_stride + d] = (den > 0.0f) ? (num / den) : 0.0f;
+    store_activation(p.out, gq * p.out_stride + d, (den > 0.0f) ? num / den : 0.0f);
 }

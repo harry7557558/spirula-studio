@@ -1,13 +1,16 @@
 # Lossless background export
 
-`spirula export-bg <checkpoint_dir|run_dir|state.tar> [output.webp]` writes a
-1024×512 equirectangular SH background. A run directory resolves through the
+`spirula export-bg <checkpoint_dir|run_dir|state.tar> [output.webp] [--y-up 1|0]`
+writes a 1024×512 equirectangular skybox background. A run directory resolves through the
 same latest-checkpoint selection as resume. Without an output argument, the
 image goes in the input directory, or beside an explicitly named `state.tar`.
 Explicit output filenames are used unchanged. Checkpoint saves also write
 `background.webp` automatically. Training's `--background-export-height` setting
 (default 512, range 1–8192) controls the saved image height; width is twice that
-value. The setting is saved in config.json and GUI presets and restored on resume.
+value. `--background-export-y-up` (default on), like `export-bg --y-up`, saves
+the panorama upright for SuperSplat rather than in the training axes; see
+[PLY exports](../ply-exports.md) for the frames. Both settings are saved in
+config.json and GUI presets and restored on resume.
 
 `src/core/WebpWriter.cpp` is a portable, dependency-free VP8L encoder for packed
 8-bit RGB and RGBA. It preserves all channel values, including RGB at zero
@@ -19,8 +22,11 @@ in 32×32 tiles, subtracts green from the residual red and blue channels, and
 uses adaptive canonical Huffman codes. Back references use the preceding
 pixel or row, with runs capped at 4096 pixels. The frequency floor is raised
 until code lengths fit the format's limit. There is one entropy group and no
-color cache, palette, lossy mode, animation or metadata support. Encoding
-uses image-sized scratch storage; it is not a streaming writer.
+color cache, palette, lossy mode, animation or EXIF/XMP support. One private
+chunk may follow the image, which switches the file to the extended layout
+(VP8X, VP8L, then the chunk, as RFC 9649 places unknown chunks); a Y-up
+skybox uses it to name its frame. Encoding uses image-sized scratch storage;
+it is not a streaming writer.
 
 No ffmpeg, cwebp, downloaded library or temporary PNG is involved. Export
 returns failure for invalid inputs and failed file writes. Lossless refers

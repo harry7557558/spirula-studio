@@ -8,6 +8,7 @@
 #include "i18n/Locale.h"
 #include "i18n/catalog/Brand.h"
 #include "i18n/catalog/Gui.h"
+#include "i18n/catalog/ModelExport.h"
 
 #include "imgui.h"
 
@@ -17,24 +18,13 @@
 
 namespace i18n = spirula::i18n;
 namespace msg = spirula::i18n::msg::gui;
+namespace xmsg = spirula::i18n::msg::model_export;
 
 namespace gui {
 
 void GuiApp::draw_menu_bar() {
     if (!ImGui::BeginMenuBar()) return;
-    // The mark and the name, where a reader starts.
-    if (const unsigned tex = app_icon_texture()) {
-        const float s = ImGui::GetFontSize() * 1.15f;
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        const float y = p.y + 0.5f * (ImGui::GetFrameHeight() - s);
-        ImGui::Dummy(ImVec2(s, ImGui::GetFrameHeight()));
-        ImGui::GetWindowDrawList()->AddImageRounded((ImTextureID)(intptr_t)tex, ImVec2(p.x, y),
-                                                    ImVec2(p.x + s, y + s), ImVec2(0, 0),
-                                                    ImVec2(1, 1), IM_COL32_WHITE, s * 0.22f);
-        ImGui::SameLine(0.0f, px(8.0f));
-    }
-    ui::Text(spirula::i18n::msg::brand::product);
-    ImGui::SameLine(0.0f, px(18.0f));
+    // No mark or name here: the window's own title bar already carries both.
     if (ui::BeginMenu(msg::menu_file)) {
         if (ui::MenuItem(msg::menu_open_dataset, chord_label(ImGuiMod_Ctrl | ImGuiKey_O).c_str())) {
             open_pick(PickAction::OpenDataset, msg::menu_open_dataset.get(),
@@ -49,7 +39,7 @@ void GuiApp::draw_menu_bar() {
         if (ui::MenuItem(msg::menu_open_splat,
                          chord_label(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_O).c_str())) {
             open_pick(PickAction::SplatFile, msg::viewer_pick_file.get(),
-                      FileDialog::Mode::File, {".ply"});
+                      FileDialog::Mode::File, kSplatExtensions);
         }
         if (ui::BeginMenu(msg::menu_open_recent, !_recent.items().empty())) {
             probe_recent();
@@ -72,6 +62,12 @@ void GuiApp::draw_menu_bar() {
             ImGui::EndMenu();
             if (picked) open_recent(go);
         }
+        ImGui::Separator();
+        const bool can_export = !export_source().empty();
+        if (ui::MenuItem(xmsg::menu_export, nullptr, false, can_export)) open_export();
+        if (can_export) ui::help_on_hover(xmsg::menu_export_help);
+        else if (_screen == Screen::Viewer && _compare.edit_dirty()) ui::help_on_hover_disabled(xmsg::export_save_first);
+        else ui::help_on_hover_disabled(xmsg::menu_export_none);
         ImGui::Separator();
         if (ui::MenuItem(msg::menu_batch)) request_screen(Screen::Batch);
         ImGui::Separator();

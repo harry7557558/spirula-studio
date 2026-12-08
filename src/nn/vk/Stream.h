@@ -108,8 +108,8 @@ public:
     void paramsAlloc(uint32_t bytes, DevicePtr* addr_out, void** mapped_out);
 
     // --- profiling --------------------------------------------------------
-    // SS_PROFILE=1: per-entry GPU time, printed by report().
-    void report();
+    // SS_PROFILE=1: print per-entry GPU time and return the total dispatch count.
+    uint64_t report();
 
 private:
     Stream() = default;

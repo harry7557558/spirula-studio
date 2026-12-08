@@ -253,6 +253,23 @@ void test_json_and_moves() {
     const RenderProject bq = project_from_json(project_to_json(bp));
     check(bq.backdrop == (int)Backdrop::Colour && bq.background_image == "pano.exr",
           "a black colour backdrop and its image survive the JSON round trip");
+    {
+        RenderProject up;
+        up.background_image = "sky.png";
+        up.background_heading = 137.0f;
+        const RenderProject back = project_from_json(project_to_json(up));
+        check(std::fabs(back.background_heading - 137.0f) < 1e-3,
+              "the panorama's heading survives the JSON round trip");
+        RenderProject dflt;
+        dflt.background_image = "sky.png";
+        const RenderProject dback = project_from_json(project_to_json(dflt));
+        check(dback.background_heading == 0.0f, "an unset panorama keeps heading 0");
+        const RenderProject wrap = project_from_json(
+            std::string("{\"format\":\"spirula-render\",\"version\":1,")
+            + "\"background_heading\":-90}");
+        check(std::fabs(wrap.background_heading - 270.0f) < 1e-3,
+              "a negative heading wraps into 0..360");
+    }
     check(project_to_json(project_from_json(project_to_json(q))) == project_to_json(q),
           "and, once read, writes back byte for byte");
 

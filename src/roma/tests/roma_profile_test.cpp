@@ -117,7 +117,9 @@ int main(int argc, char** argv) {
                 metadata << aw << ' ' << ah << ' ' << bw << ' ' << bh << '\n';
                 if (!metadata) throw std::runtime_error("profile input metadata write failed");
             }
-            for (const auto& direction : {std::make_pair(&prediction.forward, "AB"), std::make_pair(&prediction.backward, "BA")}) {
+            const std::pair<const spirula::roma::Prediction*, const char*> directions[] = {
+                {&prediction.forward, "AB"}, {&prediction.backward, "BA"}};
+            for (const auto& direction : directions) {
                 if (direction.first->warp.empty()) continue;
                 const std::string prefix = std::string("profile_") + direction.second + "_";
                 dump(direction.first->warp, prefix + "warp");

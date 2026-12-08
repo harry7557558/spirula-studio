@@ -2,6 +2,7 @@
 
 #include "app/gui/edit/SplatDoc.h"
 
+#include "checkpoint/SplatFormats.h"
 #include "checkpoint/SplatTransform.h"
 #include "engine/Engine.h"
 #include "i18n/catalog/Edit.h"
@@ -136,7 +137,10 @@ std::vector<SaveTarget> SplatDoc::save_targets() const {
     return {{&msg::target_splat_ply, ".ply", false}};
 }
 
-std::string SplatDoc::default_save_path(int) const { return source_path(); }
+// Saving writes a PLY, so only a PLY source can be saved over.
+std::string SplatDoc::default_save_path(int) const {
+    return spirula::sniff_splat_format(source_path()) == spirula::SplatFormat::Ply ? source_path() : std::string();
+}
 
 void SplatDoc::save(int, const std::string& path, std::atomic<int>* progress) {
     // Means, orientation, scale AND the view-dependent colour bands and lobes.

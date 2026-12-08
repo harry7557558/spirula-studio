@@ -304,6 +304,94 @@ static void per_input_unwrap() {
              back.rows[1].pano_mode == app::Pano360Mode::Equirect);
 }
 
+// A dual fisheye listed between two .360 files: the second .360 cannot follow
+// across it, and each input's views keep a width of their own resolution.
+static void mixed_360_rows() {
+    using namespace gui;
+    PrepJob job;
+    PrepInput max;
+    max.path = "/captures/max.360";
+    max.subdir = "a";
+    max.is_video = true;
+    max.video_tracks = 2;
+    max.pano360.track_w = 4096;
+    max.pano360.track_h = max.pano360.face = 1344;
+    max.pano360.strip = 64;
+    max.pano360_fit.found = max.pano360;
+    PrepInput dual;
+    dual.path = "/captures/dual.insv";
+    dual.subdir = "b";
+    dual.is_video = true;
+    dual.pano360_fit.fisheye.packing = app::Pano360Packing::Fisheye;
+    dual.pano360_fit.fisheye.track_w = dual.pano360_fit.fisheye.track_h = 1440;
+    dual.pano360_fit.fisheye.face = 824;
+    PrepInput lesser = max;
+    lesser.path = "/captures/lesser.360";
+    lesser.subdir = "c";
+    lesser.pano360.face = 800;
+    lesser.pano360_fit.found = lesser.pano360;
+    job.inputs = {max, dual, lesser};
+    job.pano.mode = app::Pano360Mode::Equirect;
+    job.pano.stitch = app::Pano360Mode::Faces;
+    apply_pano_read(job.inputs, job.pano);
+    const PrepInput& last = job.inputs[2];
+    SS_CHECK(!last.pano_follows && last.pano_mode == app::Pano360Mode::Equirect);
+    SS_CHECK(job.inputs[1].stitch == app::Pano360Mode::Faces && job.inputs[1].pano360.valid());
+    // Stitching the dual fisheye into views leaves both .360 widths their own.
+    SS_CHECK(input_pano_size(job.pano, job.inputs[0]) == 4 * 1344);
+    SS_CHECK(input_pano_size(job.pano, last) == 4 * 800);
+    // ... and a record lists the job's width and each other one.
+    int sized = 0;
+    for (const StepField& f : frames_fields(job))
+        if (f.key == "pano_size") sized++;
+    SS_CHECK(sized == 3);
+    // Two alike share a camera until one is given its own width.
+    std::vector<PrepInput> twins = {job.inputs[0], job.inputs[0]};
+    twins[1].subdir = "d";
+    SfmJob sfm;
+    sfm.prep.pano = job.pano;
+    ColmapJob colmap;
+    apply_pano_sharing(twins, sfm, colmap);
+    SS_CHECK(sfm.camera_mode == 0 && colmap.camera_mode == 0);
+    twins[1].pano_size = 2048;
+    apply_pano_sharing(twins, sfm, colmap);
+    SS_CHECK(sfm.camera_mode == 1 && colmap.camera_mode == 1);
+}
+
+// A phone clip under a .360 keeps its own lens whatever the .360 is unwrapped
+// into, even when it followed the .360 before the probe placed its packing.
+static void flat_row_under_360() {
+    using namespace gui;
+    PrepInput pano;
+    pano.path = "/captures/max.360";
+    pano.subdir = "a";
+    pano.is_video = true;
+    pano.camera_model = "opencv";
+    PrepInput phone;
+    phone.path = "/captures/phone.mp4";
+    phone.subdir = "b";
+    phone.is_video = true;
+    std::vector<PrepInput> sources = {pano, phone};
+    SfmJob sfm;
+    ColmapJob colmap;
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[1].camera_model.empty());
+    sources[0].pano360.packing = app::Pano360Packing::Eac;
+    sources[0].pano360.face = 1344;
+    sfm.prep.pano.mode = app::Pano360Mode::Faces;
+    apply_pano_lens(sources, sfm, colmap);
+    SS_CHECK(sources[0].camera_model == "pinhole" && sources[1].camera_model == "opencv");
+    sfm.prep.pano.mode = app::Pano360Mode::Equirect;
+    apply_pano_lens(sources, sfm, colmap);
+    SS_CHECK(sources[0].camera_model == "equirectangular" && sources[1].camera_model == "opencv");
+    // A second flat clip still follows the first.
+    sources.push_back(phone);
+    sources[2].subdir = "c";
+    sources[2].camera_model = "opencv";
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[2].camera_model.empty());
+}
+
 // A capture on a camera card gets its dataset beside DCIM/, never among the
 // camera's own files; a folder picked inside DCIM/ is flagged.
 static void output_outside_camera_folder(const fs::path& root) {
@@ -349,6 +437,8 @@ int main() {
     queue_save_denial();
     running_task_forecast();
     per_input_unwrap();
+    flat_row_under_360();
+    mixed_360_rows();
     output_outside_camera_folder(root);
     fs::remove_all(root);
     std::printf("batch_process_test: %d failures\n", failures);

@@ -9,7 +9,7 @@
 #include "app/gui/edit/PointsDoc.h"
 #include "app/gui/edit/SplatDoc.h"
 #include "app/gui/render/ModelSource.h"
-#include "checkpoint/SplatPly.h"
+#include "checkpoint/SplatFormats.h"
 #include "core/Camera.h"
 #include "core/HostMemory.h"
 #include "backend/api/BackendRuntime.h"
@@ -17,6 +17,7 @@
 #include "engine/Engine.h"
 #include "i18n/catalog/Edit.h"
 #include "i18n/catalog/Gui.h"
+#include "i18n/catalog/ModelExport.h"
 #include "i18n/catalog/Render.h"
 
 #include "imgui.h"
@@ -30,6 +31,7 @@ namespace fs = std::filesystem;
 namespace msg = spirula::i18n::msg::gui;
 namespace emsg = spirula::i18n::msg::edit;
 namespace rmsg = spirula::i18n::msg::render;
+namespace xmsg = spirula::i18n::msg::model_export;
 
 namespace gui {
 
@@ -602,7 +604,7 @@ void CompareView::begin_edit(int index) {
             _edit_loading = true;
             _edit_worker = std::thread([this, file, slot, mu, t2v, linear] {
                 try {
-                    spirula::SplatCloud c = spirula::read_splat_ply(file);
+                    spirula::SplatCloud c = spirula::read_splat(file);
                     auto doc = std::make_unique<SplatDoc>(std::move(c), file,
                                                           t2v, slot, mu);
                     doc->set_linear_colour(linear);
@@ -1110,6 +1112,16 @@ void CompareView::draw_pane(int index, const ImVec2& size, const std::function<v
         }
         ImGui::EndDisabled();
         ui::help_on_hover(rmsg::enter_render_help);
+        if (m.src.kind() == SplatViewer::Kind::Splats && _on_export) {
+            // It writes the file on disk, which unsaved edits are not in yet.
+            ImGui::SameLine();
+            const bool unsaved = index == _edit_index && edit_dirty();
+            ImGui::BeginDisabled(unsaved);
+            if (ui::IconTextButton(xmsg::export_button, Icon::Upload))
+                _on_export(m.path.empty() ? m.src.file() : m.path);
+            ImGui::EndDisabled();
+            ui::help_on_hover_disabled(unsaved ? xmsg::export_save_first : xmsg::menu_export_help);
+        }
     }
     if (m.src.ready()) {
         ImGui::SameLine();

@@ -18,7 +18,7 @@ void mha_fused(vk::Arena& arena, const Tensor& out, const Tensor& q_src,
                const Tensor& k_src, const Tensor& v_src, int64_t nq, int64_t nkv,
                const Tensor& in_w, const Tensor& in_b, const Tensor& out_w,
                const Tensor& out_b, int n_heads, AttnBias bias_mode, const Tensor& bias,
-               const Tensor& residual) {
+               const Tensor& residual, int batch) {
     const int64_t D = out_w.cols();
     NN_CHECK(in_w.rows() == 3 * D,
                "mha_fused: in_proj is [%lld, %lld]; expected 3x%lld rows",
@@ -27,9 +27,11 @@ void mha_fused(vk::Arena& arena, const Tensor& out, const Tensor& q_src,
                (long long)D, n_heads);
 
     vk::ArenaScope scope(arena);
-    Tensor q = nn::arena_tensor(arena, nn::DType::F32, nq, D);
-    Tensor k = nn::arena_tensor(arena, nn::DType::F32, nkv, D);
-    Tensor v = nn::arena_tensor(arena, nn::DType::F32, nkv, D);
+    const nn::DType act_dt = out.dtype;
+    const int64_t q_rows = batch * nq, kv_rows = batch * nkv;
+    Tensor q = nn::arena_tensor(arena, act_dt, q_rows, D);
+    Tensor k = nn::arena_tensor(arena, act_dt, kv_rows, D);
+    Tensor v = nn::arena_tensor(arena, act_dt, kv_rows, D);
 
     // nn.MultiheadAttention stacks the three projections into one [3D, D]
     // matrix; slicing rows gives each one back with no copy.
@@ -39,17 +41,21 @@ void mha_fused(vk::Arena& arena, const Tensor& out, const Tensor& q_src,
         lo.x_row_stride = src.cols();
         nn::linear(dst, src.view(n, src.cols()), in_w.slice0(which * D, D), lo);
     };
-    project(q, q_src, 0, nq);
-    project(k, k_src, 1, nkv);
-    project(v, v_src, 2, nkv);
+    project(q, q_src, 0, q_rows);
+    project(k, k_src, 1, kv_rows);
+    project(v, v_src, 2, kv_rows);
 
-    Tensor ctx = nn::arena_tensor(arena, nn::DType::F32, nq, D);
+    Tensor ctx = nn::arena_tensor(arena, act_dt, q_rows, D);
     nn::AttnOpts ao;
+    ao.allow_fp16_pv = true;
     ao.arena = &arena;
     ao.n_heads = n_heads;
     ao.head_dim = (int)(D / n_heads);
     ao.bias_mode = bias_mode;
     ao.bias = bias;
+    ao.batch = batch;
+    if (batch > 1 && bias_mode == AttnBias::PerKey) ao.bias_stride_b = nkv;
+    if (batch > 1 && bias_mode == AttnBias::Full) ao.bias_stride_b = n_heads * nq * nkv;
     nn::attention(ctx, q, k, v, nq, nkv, ao);
 
     nn::LinearOpts lo;
@@ -87,6 +93,7 @@ void mha_split(vk::Arena& arena, const Tensor& out, const Tensor& q_src,
 
     Tensor ctx = nn::arena_tensor(arena, nn::DType::F32, nq, ID);
     nn::AttnOpts ao;
+    ao.allow_fp16_pv = true;
     ao.arena = &arena;
     ao.n_heads = n_heads;
     ao.head_dim = (int)(ID / n_heads);
@@ -108,7 +115,7 @@ void mlp_relu(vk::Arena& arena, const Tensor& out, const Tensor& x, const SamMod
         Tensor b = m.w().getf((std::string(prefix) + ".%d.bias").c_str(), i);
         const bool last = (i == n_layers - 1);
         Tensor dst = last ? out
-                          : nn::arena_tensor(arena, nn::DType::F32, rows, w.rows());
+                          : nn::arena_tensor(arena, out.dtype, rows, w.rows());
         nn::LinearOpts lo;
         lo.bias = b;
         lo.act = last ? final_act : Act::Relu;

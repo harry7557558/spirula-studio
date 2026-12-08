@@ -16,6 +16,7 @@
 #include "i18n/catalog/Cli.h"
 #include "i18n/catalog/Dense.h"
 #include "i18n/catalog/Log.h"
+#include "i18n/catalog/ModelExport.h"
 #ifdef SS_TOOL_TRAIN
 #include "checkpoint/BackgroundExport.h"
 #include "i18n/catalog/BackgroundExport.h"
@@ -113,6 +114,9 @@ const std::vector<Tool>& tools() {
 #endif
 #ifdef SS_TOOL_MARKER
         {app::kToolMarker, &cmsg::tool_marker, spirula_marker_main},
+#endif
+#ifdef SS_TOOL_EXPORT
+        {app::kToolExport, &spirula::i18n::msg::model_export::summary, spirula_export_main},
 #endif
     };
     return kTools;
@@ -270,16 +274,31 @@ int main(int argc, char** argv) {
         if (a == "export-bg" || a == "export_bg") {
             namespace bgmsg = spirula::i18n::msg::background_export;
             using spirula::i18n::format;
-            const bool help = argc == 3 && (std::string(argv[2]) == "--help" || std::string(argv[2]) == "-h");
-            if (argc < 3 || argc > 4 || help) {
+            std::vector<std::string> paths;
+            bool y_up = true, help = false, bad = false;
+            for (int i = 2; i < argc; ++i) {
+                const std::string arg = argv[i];
+                if (arg == "--help" || arg == "-h") {
+                    help = true;
+                } else if (arg == "--y-up" && i + 1 < argc) {
+                    const std::string v = argv[++i];
+                    bad |= v != "1" && v != "true" && v != "0" && v != "false";
+                    y_up = v == "1" || v == "true";
+                } else if (arg.rfind("--", 0) == 0) {
+                    bad = true;
+                } else {
+                    paths.push_back(arg);
+                }
+            }
+            if (help || bad || paths.empty() || paths.size() > 2) {
                 std::fprintf(help ? stdout : stderr, "%s\n", format(bgmsg::usage,
-                    {"spirula export-bg <checkpoint_dir|run_dir|state.tar> [output.webp]"}).c_str());
+                    {"spirula export-bg <checkpoint_dir|run_dir|state.tar> [output.webp] [--y-up 1|0]"}).c_str());
                 return help ? 0 : 1;
             }
-            std::filesystem::path ckpt_dir = argv[2];
-            std::filesystem::path out_path = argc > 3 ? std::filesystem::path(argv[3])
+            std::filesystem::path ckpt_dir = paths[0];
+            std::filesystem::path out_path = paths.size() > 1 ? std::filesystem::path(paths[1])
                 : (ckpt_dir.extension() == ".tar" ? ckpt_dir.parent_path() : ckpt_dir) / "background.webp";
-            if (ckpt::export_background_from_checkpoint(ckpt_dir, out_path)) {
+            if (ckpt::export_background_from_checkpoint(ckpt_dir, out_path, 1024, 512, y_up)) {
                 std::printf("%s\n", format(bgmsg::saved, {out_path.string()}).c_str());
                 return 0;
             }

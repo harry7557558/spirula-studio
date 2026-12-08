@@ -12,12 +12,15 @@ namespace ckpt {
 float3 eval_sh_direction(int degree, float3 dir, float3 dc, const float3* coeffs);
 
 // color_matrix is an optional row-major working-gamut to Rec.709 transform.
+// The image is in the training axes (+Y up, +Z at the centre), or with y_up
+// upright as SuperSplat shows the Y-up PLY: native +Z up, -Y at the centre.
 bool render_background_sh_equirectangular(const float3* coeffs, int degree,
                                           int width, int height,
                                           std::vector<uint8_t>& out_rgb8,
                                           int transfer = 0,
                                           bool is_linear = false,
-                                          const float* color_matrix = nullptr);
+                                          const float* color_matrix = nullptr,
+                                          bool y_up = false);
 
 bool export_background_sh_webp(const std::filesystem::path& out_path,
                                const float3* coeffs, int degree,
@@ -48,10 +51,17 @@ struct Skybox {
 
 bool render_skybox_equirectangular(const Skybox& sky, int width, int height,
                                    std::vector<uint8_t>& out_rgb8, int transfer = 0,
-                                   bool is_linear = false, const float* color_matrix = nullptr);
+                                   bool is_linear = false, const float* color_matrix = nullptr,
+                                   bool y_up = false);
+
+// A y_up image carries this chunk, so viewers can tell the two frames apart
+// (viewer/js/main.js reads it).
+inline constexpr char kSkyFrameTag[4] = {'S', 'P', 'R', 'L'};
+inline constexpr const char* kSkyFrameYUp = "sky_frame supersplat_y_up";
 
 bool export_skybox_webp(std::ostream& out, const Skybox& sky, int width, int height,
-                        int transfer, bool is_linear, const float* color_matrix);
+                        int transfer, bool is_linear, const float* color_matrix,
+                        bool y_up = false);
 
 // Either format; the same colour metadata rules as load_background_sh.
 bool load_skybox(const std::filesystem::path& ckpt_dir, Skybox& out, int& out_transfer,
@@ -59,6 +69,7 @@ bool load_skybox(const std::filesystem::path& ckpt_dir, Skybox& out, int& out_tr
 
 bool export_background_from_checkpoint(const std::filesystem::path& ckpt_dir,
                                        const std::filesystem::path& out_path = "",
-                                       int width = 1024, int height = 512);
+                                       int width = 1024, int height = 512,
+                                       bool y_up = false);
 
 }  // namespace ckpt

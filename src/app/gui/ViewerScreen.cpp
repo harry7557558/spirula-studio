@@ -23,6 +23,7 @@ namespace rmsg = spirula::i18n::msg::render;
 
 namespace gui {
 
+// What the viewer opened, so a run's config comes along; only splat models export.
 void GuiApp::draw_viewer() {
     _compare.set_recents(recent_models(_recent));
     const ImGuiStyle& st = ImGui::GetStyle();

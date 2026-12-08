@@ -7,7 +7,7 @@ import { fixture } from './fixtures.js';
 export async function checkImportControls(page, origin, evidence) {
   const directory = await mkdtemp(resolve(tmpdir(), 'spirula-picker-'));
   const original = resolve(directory, 'original.ply');
-  const ply = new Uint8Array(await fixture('original.ply', true).arrayBuffer());
+  const ply = new Uint8Array(await fixture('original.ply', 'mip').arrayBuffer());
   await writeFile(original, ply);
   const states = [];
   async function state(label) {
@@ -49,7 +49,7 @@ export async function checkImportControls(page, origin, evidence) {
     assert.equal(value.name, 'original.ply');
     assert.equal(value.model.count, 512);
     assert.equal(value.model.shDegree, 3);
-    assert.equal(value.model.mip, true);
+    assert.equal(value.model.primitive, 1);
     assert.equal(value.primitive, 1);
     assert.equal(await page.locator('#sec-splat').isVisible(), true);
     assert.equal(await page.locator('#st-splat-stats').isVisible(), true);

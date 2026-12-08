@@ -11,6 +11,7 @@
 #include "app/gui/CommandPalette.h"
 #include "app/gui/CommandRunner.h"
 #include "app/gui/CompareView.h"
+#include "app/gui/ExportDialog.h"
 #include "app/gui/Fonts.h"
 #include "app/gui/ConfigUI.h"
 #include "app/gui/FileDialog.h"
@@ -141,7 +142,7 @@ private:
         MeshSource, MeshPhotos, MeshOutput, AddSplatFile, SplatFolder,
         EditSaveFile, EditSaveFolder, RenderProjectSave, RenderProjectOpen,
         RenderOutput, RenderAddModel, RenderBackground, StencilFile, SeedPointcloud,
-        ConfigPath, LidarSource, ResumeRun, SourceLut
+        ConfigPath, LidarSource, ResumeRun, SourceLut, ExportOutput
     };
     // Which reconstruction back end the New Dataset screen runs.
     enum class Engine { BuiltIn, Colmap };
@@ -385,10 +386,10 @@ private:
     bool colmap_available() const;
     Engine effective_engine() const;
     void draw_pano360_options();
-    void draw_pano360_rows(const std::vector<size_t>& rows, const spirula::i18n::Msg& label,
-                           const spirula::i18n::Msg& help, float& combo_w,
-                           const std::function<void(const char*, size_t, bool)>& combo);
-    void draw_pano360_size();
+    void draw_frames_advanced();
+    void draw_pano360_rows(const std::vector<size_t>& rows, float& combo_w,
+                           const std::function<void(const char*, size_t, bool, bool)>& combo,
+                           const std::function<void(size_t, bool)>& size_box);
     bool dataset_busy() const;
     bool native_work_busy() const;
     // Which step a running job is on, or nullptr when none is. Both runners
@@ -550,11 +551,10 @@ private:
     void draw_source_cameras();       // one lens per input, when there are several
     void draw_rig_kinds(const std::vector<CameraGroup>& groups,
                         const std::vector<std::string>& names);
-    // The line under a lens picker when the input contradicts the model --
-    // a panorama model on frames that are not 2:1, an ordinary lens on a
-    // dual-fisheye capture. Silent unless it is sure: an input whose size
-    // could not be measured is not a complaint.
-    void draw_lens_warning(const std::string& path, bool is_video,
+    // The line under a lens picker when the input contradicts the model, a
+    // panorama model on frames that are not 2:1 or an ordinary lens on dual
+    // fisheye; silent unless it is sure. True when it drew one.
+    bool draw_lens_warning(const std::string& path, bool is_video,
                            const std::string& model, bool builtin);
     // First photograph in a folder, or one frame of a video. Probed once per
     // path (an image header, or one `ffmpeg -i`) and remembered.
@@ -669,14 +669,14 @@ private:
     // input whose clicks and stencil it edits.
     void open_mask_preview();
     void draw_color_space_options(bool with_point_color);
-    void draw_sfm_advanced();
+    void draw_sfm_advanced(bool locked);
     void draw_lens_table();
     std::vector<LensResolved> resolve_lens_table(const std::vector<LensRow>& rows);
     // The table's rows, a photo folder split as the run will split it.
     std::vector<LensRow> lens_table_rows();
     void draw_dataset_finish_command();
     void draw_feature_download();
-    void draw_colmap_options();
+    void draw_colmap_options(bool locked);
     void draw_tool_locations();
     void draw_license_modal();
     void draw_language_menu();       // the picker, and the CJK font prompt
@@ -1013,6 +1013,12 @@ private:
     // viewer screen. It owns the engine while it is open, and the engine is a
     // singleton.
     CompareView _compare;
+    ExportDialog _export;
+    // What the File menu's Export writes: the viewer's splat model while its
+    // edits are saved, or a finished training run. "" when there is none.
+    std::string export_source();
+    // The Export dialog for `path`, or for export_source() when it is "".
+    void open_export(const std::string& path = {});
 
     // ---- meshing ----
     // The extraction runs as a child process (MeshRunner); the viewer shows

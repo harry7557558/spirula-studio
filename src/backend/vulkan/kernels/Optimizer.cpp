@@ -231,7 +231,9 @@ void fused_adam_step_quantized(
     p.ct_features_dc = vkk::or_fallback(color_trust.features_dc);
     p.ct_opacities = vkk::or_fallback(color_trust.opacities);
     p.ct_eps_tr = color_trust.eps_tr;
-    const uint32_t ct = color_trust.enabled ? 1u : 0u;
+    // kColorTrust: 1 linear colour, 2 with sh_relative_step.
+    const uint32_t ct =
+        color_trust.enabled ? (color_trust.sh_relative ? 2u : 1u) : 0u;
     const int64_t slice = optim_slice_cells(stride);
     const uint64_t cell_bytes = bits == 8 ? 2u : 1u;
     const uint64_t b_param = p.param, b_grad = p.grad;
@@ -316,7 +318,9 @@ void fused_adam_step_quantized_value(
     p.ct_features_dc = vkk::or_fallback(color_trust.features_dc);
     p.ct_opacities = vkk::or_fallback(color_trust.opacities);
     p.ct_eps_tr = color_trust.eps_tr;
-    const uint32_t ct = color_trust.enabled ? 1u : 0u;
+    // kColorTrust: 1 linear colour, 2 with sh_relative_step.
+    const uint32_t ct =
+        color_trust.enabled ? (color_trust.sh_relative ? 2u : 1u) : 0u;
     const int64_t slice = optim_slice_cells(stride);
     const uint64_t optim_bytes = optim_bits == 8 ? 2u : 1u;
     const uint64_t value_bytes = value_bits == 16 ? 2u : 1u;
@@ -487,6 +491,7 @@ void launch_adamtr_rgb_sh(bool is_linear, TorchTensorView param,
                           TorchTensorView exp_avg_sq, TorchTensorView colors,
                           TorchTensorView opacities, float lr, float beta1,
                           float beta2, float eps, float eps_tr,
+                          bool sh_relative_step,
                           float sh_reg_weight, int step, SbOptimCells sb,
                           float grad_scale, bool zero_grad) {
     int64_t colors_numel = tv_numel(colors);
@@ -529,9 +534,10 @@ void launch_adamtr_rgb_sh(bool is_linear, TorchTensorView param,
         p.rgbs = b_rgbs + 12u * splat;
         p.opacities = b_opac + 4u * splat;
         p.num_params = checked_u32_numel(n, "fused_adamtr_rgb_sh_optim");
-        // Spec ID 0 = kIsLinear.
+        // Spec ID 0 = kIsLinear: 2 with sh_relative_step.
+        const uint32_t lin = is_linear ? (sh_relative_step ? 2u : 1u) : 0u;
         vkk::dispatch_flat("optim_color.fused_adamtr_rgb_sh",
-                           backend::vk::SpecList{is_linear ? 1u : 0u}, n, 256,
+                           backend::vk::SpecList{lin}, n, 256,
                            &p, sizeof(p), &p.wgs_per_row);
     }
 }
@@ -564,24 +570,26 @@ void fused_adamtr_linear_rgb_sh_optim(
     TorchTensorView param, TorchTensorView grad, TorchTensorView exp_avg,
     TorchTensorView exp_avg_sq, TorchTensorView colors,
     TorchTensorView opacities, float lr, float beta1, float beta2, float eps,
-    float eps_tr, float sh_reg_weight, int step, SbOptimCells sb,
-    float grad_scale, bool zero_grad
+    float eps_tr, bool sh_relative_step, float sh_reg_weight, int step,
+    SbOptimCells sb, float grad_scale, bool zero_grad
 ) {
     launch_adamtr_rgb_sh(true, param, grad, exp_avg, exp_avg_sq, colors,
                          opacities, lr, beta1, beta2, eps, eps_tr,
-                         sh_reg_weight, step, sb, grad_scale, zero_grad);
+                         sh_relative_step, sh_reg_weight, step, sb, grad_scale,
+                         zero_grad);
 }
 
 void fused_adamtr_rgb_sh_optim(
     TorchTensorView param, TorchTensorView grad, TorchTensorView exp_avg,
     TorchTensorView exp_avg_sq, TorchTensorView colors,
     TorchTensorView opacities, float lr, float beta1, float beta2, float eps,
-    float eps_tr, float sh_reg_weight, int step, SbOptimCells sb,
-    float grad_scale, bool zero_grad
+    float eps_tr, bool sh_relative_step, float sh_reg_weight, int step,
+    SbOptimCells sb, float grad_scale, bool zero_grad
 ) {
     launch_adamtr_rgb_sh(false, param, grad, exp_avg, exp_avg_sq, colors,
                          opacities, lr, beta1, beta2, eps, eps_tr,
-                         sh_reg_weight, step, sb, grad_scale, zero_grad);
+                         sh_relative_step, sh_reg_weight, step, sb, grad_scale,
+                         zero_grad);
 }
 
 void fused_optim_3dgs_geometry(

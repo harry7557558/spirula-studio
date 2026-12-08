@@ -36,13 +36,17 @@ try {
       input.dispatchEvent(new win.Event('change',{bubbles:true}));
     });
   }
-  const mip=fixture('mip.ply',true), classic=fixture('classic.ply',false);
+  const mip=fixture('mip.ply','mip'), classic=fixture('classic.ply','default'), surfels=fixture('surfels.ply','2dgs');
   await importFile(mip);
   check(v.model?.count===512 && v.model.shDegree===3 && v.opts.primitive===1,'Initial SH3 Mip import');
   check(v.snapshot().nonBlack>0,'Initial import must draw model pixels');
   const before=JSON.stringify({pos:v.camera.pos,rot:v.camera.rot,target:v.camera.target});
   await importFile(classic);
   check(v.model?.count===512 && v.opts.primitive===0,'Replacement must update Auto mode');
+  await importFile(surfels);
+  check(v.model?.primitive===3 && v.opts.primitive===3,'Auto must pick 2DGS from the tag');
+  check(v.snapshot().nonBlack>0,'2DGS import must draw model pixels');
+  await importFile(classic);
   check(JSON.stringify({pos:v.camera.pos,rot:v.camera.rot,target:v.camera.target})===before,'Replacement must retain camera');
   v.setOpt('primitive',0);
   await importFile(mip);
@@ -66,7 +70,7 @@ try {
   check(doc.getElementById('toast').style.display==='none','Recovered viewer must not show the rejected file error');
   const gl=doc.getElementById('glcanvas').getContext('webgl2');
   check(gl.getError()===gl.NO_ERROR,'Recovery must leave valid WebGL buffers');
-  result.textContent='PASS: original, replacement, explicit primitive, damaged refusal, stale-frame cleanup, unsupported refusal and valid recovery';
+  result.textContent='PASS: original, replacement, 2DGS tag, explicit primitive, damaged refusal, stale-frame cleanup, unsupported refusal and valid recovery';
 } catch (e) {
   result.textContent='FAIL: '+e.message;
   throw e;

@@ -69,6 +69,7 @@ Session::~Session() { unload(); }
 void Session::unload() {
     const bool was_loaded = impl_->loaded;
     impl_->loaded = false;
+    impl_->feats = {};
     impl_->device_selector.clear();
     impl_->text_cache_ids.clear();
     impl_->text_cache_next = 0;
@@ -88,7 +89,6 @@ void Session::unload() {
     };
     try {
         vk::Stream::get().sync();
-        impl_->feats = model::ImageFeatures{};
         impl_->model = SamModel{};
         for (vk::PoolSlot s : kOwned) vk::VramPool::get().releaseSlot(s);
         impl_->arena.reset();
@@ -144,6 +144,7 @@ bool Session::loadModel(const ModelParams& params) {
         return true;
     }
     try {
+        impl_->feats = {};
         impl_->model.load(params.model_path, params.img_size);
         impl_->arena.reserve(arena_reserve_for(impl_->model));
         impl_->text_cache_ids.clear();
@@ -163,12 +164,20 @@ bool Session::loadModel(const ModelParams& params) {
 }
 
 bool Session::encodeImage(const Image& image) {
+    return encodeImage(image, 0, 0);
+}
+
+bool Session::encodeImage(const Image& image, int output_width, int output_height) {
     if (!impl_->loaded) {
         impl_->error = "no model loaded";
         return false;
     }
-    if (image.empty() || image.channels != 3) {
+    if (image.empty() || image.channels != 3 || image.width <= 0 || image.height <= 0) {
         impl_->error = "encodeImage: expected a non-empty 3-channel RGB image";
+        return false;
+    }
+    if (output_width < 0 || output_height < 0) {
+        impl_->error = "encodeImage: output dimensions must be non-negative";
         return false;
     }
     try {
@@ -182,8 +191,8 @@ bool Session::encodeImage(const Image& image) {
         nn::tensor_from_host(img, host.data(), (int64_t)host.size());
 
         model::encode_image(impl_->model, impl_->arena, img, impl_->feats);
-        impl_->feats.orig_width = image.width;
-        impl_->feats.orig_height = image.height;
+        impl_->feats.orig_width = output_width > 0 ? output_width : image.width;
+        impl_->feats.orig_height = output_height > 0 ? output_height : image.height;
         vk::Stream::get().sync();
         impl_->error.clear();
         return true;
@@ -196,11 +205,11 @@ bool Session::encodeImage(const Image& image) {
 }
 
 // ---------------------------------------------------------------------------
-// Prompt assembly shared by the concept path and the tracker
+// Concept prompt assembly
 // ---------------------------------------------------------------------------
 
-int64_t Session::Impl::buildPrompt(const ConceptPrompt& prompt, nn::Tensor& out_prompt,
-                                   nn::Tensor& out_bias, nn::Tensor& out_valid) {
+void Session::Impl::buildPrompt(const ConceptPrompt& prompt, const nn::Tensor& text_only_geometry,
+                                const nn::Tensor& out_prompt, float* bias, float* valid) {
     const Hparams& h = model.hp();
     const int64_t D = h.neck_dim;
     const int64_t L = h.text_ctx_len;
@@ -240,7 +249,6 @@ int64_t Session::Impl::buildPrompt(const ConceptPrompt& prompt, nn::Tensor& out_
     const int64_t n_geo = (int64_t)exemplars.size() + 1;  // + CLS
     const int64_t T = L + n_geo;
 
-    out_prompt = nn::arena_tensor(arena, nn::DType::F32, T, D);
     {
         const nn::Tensor rows = out_prompt.slice0(0, L);
         const uint64_t bytes = (uint64_t)L * D * sizeof(float);
@@ -268,31 +276,29 @@ int64_t Session::Impl::buildPrompt(const ConceptPrompt& prompt, nn::Tensor& out_
         }
     }
 
-    const int G = model.grid();
-    model::encode_geometry(model, arena, exemplars, feats.det[2].view((int64_t)G * G, D),
-                           model.neckPe().view((int64_t)G * G, D),
-                           out_prompt.slice0(L, n_geo));
+    const nn::Tensor geometry = out_prompt.slice0(L, n_geo);
+    if (exemplars.empty()) {
+        vk::Stream::get().copy(geometry.ptr, text_only_geometry.ptr, geometry.bytes());
+    } else {
+        const int64_t G = model.grid();
+        model::encode_geometry(model, arena, exemplars, feats.det[2].view(G * G, D),
+                               model.neckPe().view(G * G, D), geometry);
+    }
 
     // Padding tokens are masked out of every attention that reads the prompt,
     // and excluded from the mean the scorer pools over.
-    std::vector<float> bias((size_t)T, 0.0f);
-    std::vector<float> valid((size_t)T, 0.0f);
     int n_valid = 0;
     for (int64_t i = 0; i < L; ++i) {
-        const bool ok = ids[(size_t)i] != 0;
-        bias[(size_t)i] = ok ? 0.0f : -1e9f;
-        if (ok) ++n_valid;
+        if (ids[(size_t)i] != 0) {
+            bias[i] = 0.0f;
+            ++n_valid;
+        }
     }
     n_valid += (int)n_geo;
     const float inv = 1.0f / (float)std::max(n_valid, 1);
-    for (int64_t i = 0; i < L; ++i) valid[(size_t)i] = (ids[(size_t)i] != 0) ? inv : 0.0f;
-    for (int64_t i = L; i < T; ++i) valid[(size_t)i] = inv;
-
-    out_bias = nn::arena_tensor(arena, nn::DType::F32, T);
-    out_valid = nn::arena_tensor(arena, nn::DType::F32, T);
-    nn::tensor_from_host(out_bias, bias.data(), T);
-    nn::tensor_from_host(out_valid, valid.data(), T);
-    return T;
+    for (int64_t i = 0; i < L; ++i) valid[i] = ids[(size_t)i] != 0 ? inv : 0.0f;
+    std::fill(bias + L, bias + T, 0.0f);
+    std::fill(valid + L, valid + T, inv);
 }
 
 // ---------------------------------------------------------------------------
@@ -304,12 +310,15 @@ std::vector<Result> Session::Impl::runConcepts(const std::vector<ConceptPrompt>&
     const int64_t D = h.neck_dim, NQ = h.ddec_num_queries;
     const int64_t G = model.grid(), N = G * G, S = G * 4;
     const uint64_t mask_bytes = (uint64_t)feats.orig_width * feats.orig_height;
+    const uint64_t stride = (mask_bytes + 3) / 4 * 4;
     std::vector<Result> results(prompts.size());
     if (prompts.empty()) return results;
     vk::ArenaScope frame(arena);
     const auto pe = model.neckPe().view(N, D);
-    auto prefix = nn::arena_tensor(arena, nn::DType::F32, N, D);
-    nn::strided_copy(prefix, feats.det[2].view(N, D), N, D, D, D);
+    const auto img_feats = feats.det[2].view(N, D);
+    const nn::DType act_dt = nn::fp16_activations_enabled() ? nn::DType::F16 : nn::DType::F32;
+    auto prefix = nn::arena_tensor(arena, act_dt, N, D);
+    nn::strided_copy(prefix, img_feats, N, D, D, D);
     model::fusion_encoder_prefix(model, arena, prefix, pe);
 
     struct Readback {
@@ -321,47 +330,88 @@ std::vector<Result> Session::Impl::runConcepts(const std::vector<ConceptPrompt>&
         ~Readback() { vk::Allocator::get().free(ptr); }
     };
     struct Phrase {
-        nn::Tensor prompt, bias, valid, fused;
-        int64_t tokens = 0;
-        model::DetrOutputs det;
         std::vector<Detection> detections;
         std::vector<int> keep;
         std::vector<int32_t> queries;
     };
-    // Retained phrase tensors share the fixed arena with one forward pass.
-    const uint64_t retained = (uint64_t)(N * D + NQ * (D + 5) +
-                                         h.text_ctx_len * (D + 2)) * sizeof(float) + 65536;
-    const uint64_t available = arena.capacity() - arena.mark();
-    const uint64_t headroom = arena.capacity() * 3 / 4;
-    const size_t batch_limit = (size_t)std::max<uint64_t>(
-        1, std::min<uint64_t>(8, available > headroom ? (available - headroom) / retained : 1));
+    const auto prompt_tokens = [&h](const ConceptPrompt& prompt) {
+        return h.text_ctx_len + 1 +
+               (int64_t)(prompt.pos_exemplars.size() + prompt.neg_exemplars.size());
+    };
+    nn::Tensor text_only_geometry;
+    if (std::any_of(prompts.begin(), prompts.end(), [&](const ConceptPrompt& prompt) {
+            return prompt_tokens(prompt) == h.text_ctx_len + 1;
+        })) {
+        text_only_geometry = nn::arena_tensor(arena, nn::DType::F32, 1, D);
+        model::encode_geometry(model, arena, {}, img_feats, pe, text_only_geometry);
+    }
+
+    constexpr size_t kMaxPhrases = 8;
+    constexpr uint64_t kArenaMargin = 64 * 1024;
     for (size_t first = 0; first < prompts.size();) {
-        vk::ArenaScope batch(arena);
-        const size_t count = std::min(batch_limit, prompts.size() - first);
-        std::vector<Phrase> phrases(count);
-        const uint64_t score_stride = (uint64_t)(NQ * 5 + 1);
-        Readback scores(count * score_stride * sizeof(float));
-        for (size_t b = 0; b < count; ++b) {
-            auto& p = phrases[b];
-            p.tokens = buildPrompt(prompts[first + b], p.prompt, p.bias, p.valid);
-            p.fused = nn::arena_tensor(arena, nn::DType::F32, N, D);
-            nn::strided_copy(p.fused, prefix, N, D, D, D);
-            model::fusion_encoder(model, arena, p.fused, pe, p.prompt, p.tokens, p.bias, true);
-            model::detr_decoder(model, arena, p.fused, pe, p.prompt, p.tokens,
-                                p.bias, p.valid, p.det);
-            const auto dst = scores.ptr + b * score_stride * sizeof(float);
-            auto& stream = vk::Stream::get();
-            stream.copy(dst, p.det.class_scores.ptr, NQ * sizeof(float));
-            stream.copy(dst + NQ * sizeof(float), p.det.boxes.ptr, NQ * 4 * sizeof(float));
-            stream.copy(dst + NQ * 5 * sizeof(float), p.det.presence.ptr, sizeof(float));
+        const uint64_t available = arena.capacity() - vk::Arena::alignedBytes(arena.mark());
+        const size_t limit = std::min(kMaxPhrases, prompts.size() - first);
+        size_t count = 0;
+        int64_t T = 0;
+        uint64_t prompt_scratch = 0, mask_scratch = 0;
+        for (; count < limit; ++count) {
+            const auto& prompt = prompts[first + count];
+            const int64_t tokens = prompt_tokens(prompt);
+            const int64_t padded = std::max(T, tokens);
+            const auto build = std::max(prompt_scratch,
+                model::concept_prompt_scratch_bytes(model, arena, tokens));
+            const int64_t max_masks = prompt.max_detections > 0 ?
+                std::min<int64_t>(NQ, prompt.max_detections) : NQ;
+            const auto decode = std::max(mask_scratch,
+                model::concept_mask_scratch_bytes(model, arena, tokens, max_masks, stride, act_dt));
+            // One phrase can size mask workspace after thresholding.
+            const auto bytes = model::concept_batch_bytes(
+                model, arena, (int)count + 1, padded, build, count == 0 ? 0 : decode, act_dt);
+            if (bytes + kArenaMargin > available) break;
+            T = padded;
+            prompt_scratch = build;
+            mask_scratch = decode;
         }
-        vk::Stream::get().sync();
+        NN_CHECK(count > 0, "Concept Segmentation prompt exceeds activation arena headroom");
+
+        vk::ArenaScope batch(arena);
+        std::vector<Phrase> phrases(count);
+        auto fused = nn::arena_tensor(arena, act_dt, count * N, D);
+        auto tokens = nn::arena_tensor(arena, nn::DType::F32, count * T, D);
+        auto bias = nn::arena_tensor(arena, nn::DType::F32, count, T);
+        auto valid = nn::arena_tensor(arena, nn::DType::F32, count, T);
+        std::vector<float> host_bias(count * T, -1e9f), host_valid(count * T, 0.0f);
+        for (size_t b = 0; b < count; ++b) {
+            const auto& prompt = prompts[first + b];
+            const int64_t length = prompt_tokens(prompt);
+            buildPrompt(prompt, text_only_geometry, tokens.slice0(b * T, length),
+                        host_bias.data() + b * T, host_valid.data() + b * T);
+            if (length < T) nn::fill(tokens.slice0(b * T + length, T - length), 0.0f);
+        }
+        nn::tensor_from_host(bias, host_bias.data(), count * T);
+        nn::tensor_from_host(valid, host_valid.data(), count * T);
+        nn::strided_copy(fused, prefix, count, N * D, 0, N * D);
+        model::fusion_encoder(model, arena, fused, pe, tokens, T, bias, true, (int)count);
+        model::DetrOutputs det;
+        model::detr_decoder(model, arena, fused, pe, tokens, T, bias, valid, det, (int)count);
+
+        const uint64_t boxes_offset = det.class_scores.bytes();
+        const uint64_t presence_offset = boxes_offset + det.boxes.bytes();
+        Readback readback(presence_offset + det.presence.bytes());
+        auto& stream = vk::Stream::get();
+        stream.copy(readback.ptr, det.class_scores.ptr, boxes_offset);
+        stream.copy(readback.ptr + boxes_offset, det.boxes.ptr, det.boxes.bytes());
+        stream.copy(readback.ptr + presence_offset, det.presence.ptr, det.presence.bytes());
+        stream.sync();
+        const auto* scores = static_cast<const float*>(readback.mapped);
+        const auto* all_boxes = scores + boxes_offset / sizeof(float);
+        const auto* presence = scores + presence_offset / sizeof(float);
         for (size_t b = 0; b < count; ++b) {
             auto& p = phrases[b];
             const auto& prompt = prompts[first + b];
-            const float* score = static_cast<const float*>(scores.mapped) + b * score_stride;
-            const float* boxes = score + NQ;
-            const float presence_prob = sigmoid(score[NQ * 5]);
+            const float* score = scores + b * NQ;
+            const float* boxes = all_boxes + b * NQ * 4;
+            const float presence_prob = sigmoid(presence[b]);
             struct Candidate { int query; float score; Box box; };
             std::vector<Candidate> cands;
             for (int64_t q = 0; q < NQ; ++q) {
@@ -389,7 +439,6 @@ std::vector<Result> Session::Impl::runConcepts(const std::vector<ConceptPrompt>&
         }
         // Bound mapped mask storage even for low thresholds or large source images.
         constexpr uint64_t kReadbackLimit = 128ull << 20;
-        const uint64_t stride = (mask_bytes + 3) / 4 * 4;
         const uint64_t masks_per_chunk = std::max<uint64_t>(1, kReadbackLimit / stride);
         uint64_t total_masks = 0;
         for (const auto& p : phrases) total_masks += p.keep.size();
@@ -401,7 +450,7 @@ std::vector<Result> Session::Impl::runConcepts(const std::vector<ConceptPrompt>&
             outputs.reserve((size_t)chunk);
             auto collect = [&] {
                 if (outputs.empty()) return;
-                vk::Stream::get().sync();
+                stream.sync();
                 for (const auto& output : outputs) {
                     auto& p = phrases[output.phrase];
                     Detection& d = p.detections[(size_t)p.keep[output.row]];
@@ -419,20 +468,26 @@ std::vector<Result> Session::Impl::runConcepts(const std::vector<ConceptPrompt>&
                 auto& p = phrases[b];
                 const int64_t n = (int64_t)p.keep.size();
                 if (!n) continue;
+                const int64_t length = prompt_tokens(prompts[first + b]);
+                const auto mask_headroom = arena.capacity() - vk::Arena::alignedBytes(arena.mark());
+                NN_CHECK(model::concept_mask_scratch_bytes(model, arena, length, n, stride, act_dt) <=
+                             mask_headroom,
+                         "Concept Segmentation masks exceed activation arena headroom");
                 vk::ArenaScope decode(arena);
                 auto ids = nn::arena_tensor(arena, nn::DType::I32, n);
-                vk::Stream::get().upload(ids.ptr, p.queries.data(), n * sizeof(int32_t));
+                stream.upload(ids.ptr, p.queries.data(), n * sizeof(int32_t));
                 auto sel = nn::arena_tensor(arena, nn::DType::F32, n, D);
-                nn::gather_rows(sel, p.det.queries, ids);
+                nn::gather_rows(sel, det.queries.slice0(b * NQ, NQ), ids);
                 auto logits = nn::arena_tensor(arena, nn::DType::F32, n, S * S);
-                model::segmentation_head(model, arena, p.fused, feats, sel, n,
-                                         p.prompt, p.tokens, p.bias, logits);
+                model::segmentation_head(model, arena, fused.slice0(b * N, N), feats, sel, n,
+                                         tokens.slice0(b * T, length), length,
+                                         bias.slice0(b, 1).view(length), logits);
                 auto out = nn::arena_tensor(arena, nn::DType::U8, (int64_t)stride);
                 for (int64_t i = 0; i < n; ++i) {
                     nn::resize_binarize(out, logits.slice0(i, 1).view(S, S),
                                         feats.orig_height, feats.orig_width, 0.0f);
                     const uint64_t offset = outputs.size() * stride;
-                    vk::Stream::get().copy(masks.ptr + offset, out.ptr, stride);
+                    stream.copy(masks.ptr + offset, out.ptr, stride);
                     outputs.push_back({b, (size_t)i, offset});
                     if (outputs.size() == chunk) collect();
                 }
@@ -501,6 +556,10 @@ std::vector<Result> Session::segmentConcepts(const std::vector<ConceptPrompt>& p
 // Promptable visual segmentation
 // ---------------------------------------------------------------------------
 
+void Session::Impl::ensureTrkNeck() {
+    model::ensure_trk_neck(model, arena, feats);
+}
+
 int64_t Session::Impl::buildSparsePrompt(const VisualPrompt& prompt,
                                          nn::Tensor& out_sparse) {
     const int64_t D = model.hp().sam_embed_dim;
@@ -555,6 +614,7 @@ Result Session::segmentVisual(const VisualPrompt& prompt) {
     }
     try {
         NN_SCOPED_TIMER("segmentVisual");
+        impl_->ensureTrkNeck();
         const Hparams& h = impl_->model.hp();
         const int64_t D = h.sam_embed_dim;
         const int G = impl_->model.grid();

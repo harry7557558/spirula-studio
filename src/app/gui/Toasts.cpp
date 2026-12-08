@@ -4,6 +4,7 @@
 
 #include "app/gui/Icons.h"
 #include "app/gui/Layout.h"
+#include "app/gui/Subprocess.h"
 #include "app/gui/Ui.h"
 #include "i18n/catalog/Gui.h"
 
@@ -96,7 +97,8 @@ void Toasts::draw(ImVec2 corner) {
 
             const float x0 = badge + px(kSpaceM);
             const float close = ImGui::GetFrameHeight();
-            const float text_w = ImGui::GetContentRegionAvail().x - x0 - close - px(kSpaceXs);
+            const float folder = n.path.empty() ? 0.0f : close + px(kSpaceXs);
+            const float text_w = ImGui::GetContentRegionAvail().x - x0 - close - folder - px(kSpaceXs);
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + x0);
             ImGui::BeginGroup();
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + text_w);
@@ -109,13 +111,22 @@ void Toasts::draw(ImVec2 corner) {
             ImGui::EndGroup();
             const float body_h = std::max(badge, ImGui::GetItemRectSize().y);
 
-            // Dismiss, in the top right corner.
+            // Dismiss, in the top right corner, and what it made shown in its folder.
             const float right = ImGui::GetWindowPos().x + ImGui::GetWindowWidth();
-            ImGui::SetCursorScreenPos(ImVec2(right - px(kSpaceS) - close, p.y - px(4.0f)));
             ImGui::PushID((int)n.id);
+            bool on_close = false;
+            if (folder > 0.0f) {
+                ImGui::SetCursorScreenPos(ImVec2(right - px(kSpaceS) - close - folder, p.y - px(4.0f)));
+                if (ui::IconButton(msg::home_recent_show, Icon::Folder, ui::Tone::Ghost, close)) {
+                    show_in_folder(n.path);
+                    n.leaving = true;
+                }
+                on_close = ImGui::IsItemHovered();
+            }
+            ImGui::SetCursorScreenPos(ImVec2(right - px(kSpaceS) - close, p.y - px(4.0f)));
             if (ui::IconButton(msg::toast_dismiss, Icon::Close, ui::Tone::Ghost, close))
                 n.leaving = true;
-            const bool on_close = ImGui::IsItemHovered();
+            on_close = on_close || ImGui::IsItemHovered();
             ImGui::PopID();
             ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + body_h));
             ImGui::Dummy(ImVec2(0.0f, 0.0f));

@@ -61,7 +61,7 @@ struct Model {
 
     // `image` is [ih, iw, 3] f32 on the device, already ImageNet-normalized,
     // with ih/iw exact multiples of the patch stride.
-    Features encode(const nn::Tensor& image);
+    Features encode(const nn::Tensor& image, bool allow_fp16_pv);
 
     // Runs the neck and the requested heads and resizes each to [H, W]. With a
     // refiner, the points head's raw map is refined `refine_steps` times first.

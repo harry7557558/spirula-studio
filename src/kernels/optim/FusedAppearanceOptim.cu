@@ -10,23 +10,30 @@
 struct _ShColorTrust {
     float scale = 1.0f;   // 1 / (dx/d(dc)) at this cell's DC colour
     float clip  = 0.0f;   // step rail; 0 disables clipping
+    float step  = 1.0f;   // sh_relative: carries the clipped step to the coefficient
 
     __device__ static _ShColorTrust make(const ColorTrustState& ct,
                                          int64_t idx, int stride) {
         _ShColorTrust r;
         const int64_t splat = idx / stride;
         const int     ch    = (int)(idx % 3);
-        const float   c_dc  = kSh0 * ct.features_dc[3 * splat + ch] + 0.5f;
+        const float   dc    = ct.features_dc[3 * splat + ch];
+        const float   c_dc  = kSh0 * dc + 0.5f;
+        const float opac = fmaxf(sigmoid(ct.opacities[splat]), 1e-12f);
+        if (ct.sh_relative) {
+            r.scale = r.step = SlangPixelWise::splat_dc_encode_inv_grad(dc);
+            r.clip = kSh0 * sqrtf(2.0f * ct.eps_tr / opac);
+            return r;
+        }
         r.scale = 1.0f / SlangPixelWise::linear_rgb_to_srgb_grad(c_dc);
         const float c_cl = fmaxf(c_dc, (1.0f/255.0f)*(1.0f/255.0f));
-        const float opac = fmaxf(sigmoid(ct.opacities[splat]), 1e-12f);
         r.clip = kSh0 * sqrtf(4.0f * ct.eps_tr * c_cl / opac);
         return r;
     }
 
     __device__ float clamp_step(float delta) const {
         delta = fminf(fmaxf(delta, -clip), clip);
-        return isfinite(delta) ? delta : 0.0f;
+        return isfinite(delta) ? delta * step : 0.0f;
     }
 };
 

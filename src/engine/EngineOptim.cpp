@@ -676,7 +676,7 @@ void engine_fused_proj_bwd_optim_step(int step, const OptimConfig& cfg) {
             // Both are set from the same resolved flag (a linear splat
             // working space); collapse to one to halve the FPBO axis.
             cfg.use_color_trust_region || cfg.color_is_linear,
-            cfg.eps_tr,
+            cfg.eps_tr, cfg.sh_relative_step,
             step_arg,
             cfg.quantization_level
         );
@@ -847,6 +847,8 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
         sb.first_cell = 3 * (engine().num_sh - 2 * engine().sb_lobes);
         sb.lr = cfg.lr_features_sb;
     }
+    const ColorTrustState sh_trust = color_trust.for_sh(
+        cfg.sh_relative_step, cfg.lr_features_sh, cfg.lr_features_dc);
 
     // SH update: pick the right kernel based on (quant value, quant optim,
     // trust region). FPBO is handled by engine_fused_proj_bwd_optim_step
@@ -858,8 +860,6 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
     //   (value-quant off + optim-quant off)  -> plain fused Adam (fp32)
     //
     // Value-quant + optim-fp32 is rejected at _ensure_optim_state.
-    // SH-quant + TR is not supported (TR kernels need fp32 g1/g2), so the
-    // doubly-quant and singly-quant paths ignore use_color_trust_region.
     // Block-wise quantized SH grad (non-FPBO grad-quant path). Null keeps the
     // fp32 grad read; when set, the doubly-quantized kernel decodes SH grad
     // from the 8-bit codec (per-splat-block bound) instead of dense features_sh.
@@ -884,7 +884,7 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
             engine().world.features_sh_quant8.bounds_ptr(),
             cfg.lr_features_sh, step + 1, per_splat_steps,
             cfg.sh_reg_weight, 0.0f,
-            cfg.sh_optim_bits, /*value_bits=*/8, color_trust, sb,
+            cfg.sh_optim_bits, /*value_bits=*/8, sh_trust, sb,
             grad_scale, zero_grad);
     } else if (cfg.sh_value_bits != 32
                && engine().world.features_sh_quant16.initialized()) {
@@ -900,12 +900,10 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
             engine().world.features_sh_quant16.bounds_ptr(),
             cfg.lr_features_sh, step + 1, per_splat_steps,
             cfg.sh_reg_weight, 0.0f,
-            cfg.sh_optim_bits, /*value_bits=*/16, color_trust, sb,
+            cfg.sh_optim_bits, /*value_bits=*/16, sh_trust, sb,
             grad_scale, zero_grad);
     } else if (cfg.sh_optim_bits != 32 && engine().optim.sh_quant_state.initialized()) {
-        // SH-quant (optim) only -- fp32 SH values. Plain quantized Adam kernel.
-        // SH-quant + TR is not supported by fused_adamtr_*_sh_optim (those
-        // kernels need fp32 g1/g2). Fall back to the plain quantized kernel.
+        // SH-quant (optim) only -- fp32 SH values.
         fused_adam_step_quantized(N,
             DeviceTensorFloatND(engine().world.features_sh),
             DeviceTensorFloatND(engine().grad.features_sh),
@@ -913,7 +911,7 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
             engine().optim.sh_quant_state.bounds_ptr(),
             cfg.lr_features_sh, step + 1, per_splat_steps,
             cfg.sh_reg_weight, 0.0f,
-            cfg.sh_optim_bits, color_trust, sb,
+            cfg.sh_optim_bits, sh_trust, sb,
             grad_scale, zero_grad);
     } else if (cfg.use_color_trust_region) {
         const int s1 = step + 1;
@@ -926,7 +924,8 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
             _dv_tv(engine().world.features_dc),
             _dv_tv(engine().world.opacities),
             cfg.lr_features_sh,
-            beta1, beta2, eps, cfg.eps_tr, cfg.sh_reg_weight, s1, sb,
+            beta1, beta2, eps, sh_trust.eps_tr, sh_trust.sh_relative,
+            cfg.sh_reg_weight, s1, sb,
             grad_scale, zero_grad
         );
     } else {

@@ -15,6 +15,8 @@
 #include "marigold/model/HostMath.h"
 #include "marigold/model/Install.h"
 #include "marigold/model/Layout.h"
+#include "marigold/model/Vae.h"
+#include "nn/Ops.h"
 #include "nn/vk/Memory.h"
 #include "nn/vk/Stream.h"
 #include "nn/Device.h"
@@ -22,6 +24,7 @@
 #include "nn/io/Safetensors.h"
 #include "nn/io/StageDump.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -247,6 +250,157 @@ int run_prediction(const std::string& image, const std::string& npy, const std::
     return 0;
 }
 
+struct VaeRowSums {
+    int W, H;
+    std::vector<double> latent, rgb;
+};
+
+const VaeRowSums kVaeRowSums[] = {
+    {320, 240,
+     {108.9610339, 101.9240927, 89.41820607, 77.18083213, 44.01837874, 4.525912605, -7.623997062,
+      4.006233507, -0.931663136, -6.22605238, 33.87470599, 32.0801338, 45.25409315, 78.86274702,
+      157.5499576, 135.3822561, 109.3969353, 78.53263321, 70.16402113, 66.22711595, 65.86877307,
+      64.36116899, 74.61389649, 55.44726302, 71.46332458, 78.09114788, 84.53632296, 87.52892134,
+      107.4213275, 88.59652237},
+     {-435.6845415, -373.1986294, -340.7422681, -273.0629648, -166.3423786, -236.6778215,
+      -137.8615446, -73.45427411, -138.5011596, -200.0041304, -102.1527464, -158.9246263,
+      -138.9688815, -112.058122, -93.52169593, 161.4819331, 97.87490939, -60.92514649, 17.78764323,
+      -36.38346123, 28.28859158, 227.560523, 473.0037132, 269.9245612, 371.4379805, 359.5470586,
+      421.8792591, 501.5995187, 662.7434138, 688.7991987}},
+    {208, 144,
+     {63.03464902, 42.65616643, 27.73894433, 4.311529307, 0.1525553223, -2.161917246, 17.65616111,
+      40.37933376, 84.48802688, 85.07161022, 60.48617852, 48.36396677, 42.94947369, 48.07766246,
+      35.50584054, 41.58772442, 57.32517551, 65.85116633},
+     {-237.945425, -194.4516233, -135.2102264, -132.27632, -48.77773691, -83.99266506,
+      -89.41706842, -73.18866942, -7.80337768, 92.50983038, 37.86752751, 23.455168, 160.6787302,
+      304.5383126, 204.699431, 288.0882982, 337.2553391, 421.748465}},
+    {112, 368,
+     {35.11964687, 33.5063248, 31.1063828, 26.89595977, 23.28983631, 25.85698005, 31.87888371,
+      39.43347677, 40.34426785, 23.94313819, 8.040702646, 1.053146909, 3.002169501, 22.30203684,
+      28.15540602, 28.73816927, 24.05404313, 19.35703726, 14.69397617, 18.33453495, 28.09182557,
+      39.59073767, 58.75481065, 45.5963236, 33.64804818, 30.40220489, 29.5657352, 30.20114676,
+      28.80548583, 26.18388438, 28.2936378, 39.67950037, 26.33760258, 21.17796778, 20.51915956,
+      17.03723069, 24.06548826, 40.56250713, 30.84689433, 31.26965016, 33.02906344, 29.85492809,
+      29.02164973, 30.58967749, 34.34039824, 30.01189111},
+     {-145.8372366, -126.4535929, -151.5290863, -132.222286, -158.6632951, -136.4575499,
+      -121.3156314, -100.4656281, -77.43279436, -63.13671923, -74.19754013, -37.8178954,
+      -78.18217106, -57.6947954, -51.82979362, -51.04444813, -77.65981384, -80.04218398,
+      -89.20093733, -74.12881812, -64.94447027, -7.120939992, 15.40233465, 85.22715553,
+      55.01240061, 94.52434762, 113.9417523, 116.1264029, 124.1505427, 131.5008335, 127.7218483,
+      117.6541338, 74.72934854, 53.46829347, 113.1533392, 79.18513653, 131.0528844, 201.1202915,
+      226.0953526, 226.5203227, 242.214205, 247.9714555, 264.6801503, 289.4101335, 280.013204,
+      251.4985094}},
+    {704, 528,
+     {248.6359311, 211.2816692, 233.3278525, 244.8142535, 227.9981579, 203.5333647, 190.2478314,
+      177.6732941, 134.1567412, 79.74855752, 83.1841487, 29.30020141, 35.19610509, -22.8931661,
+      -32.90238054, -23.24482232, -21.60826187, -28.56093817, -41.53845582, -38.43047641,
+      2.701023211, 26.43687391, 24.51215664, 62.31650717, 98.28648622, 87.01591663, 94.1254794,
+      111.6103577, 120.0242055, 144.1695002, 186.7999512, 226.7454444, 340.4741736, 301.22105,
+      216.9376875, 209.8608942, 222.3282336, 182.6218935, 171.5998322, 156.7780482, 150.9536989,
+      146.596316, 140.7602594, 138.7083829, 142.9070532, 140.7541391, 135.5414204, 132.9855544,
+      127.6314521, 162.9888618, 125.6295983, 148.0963892, 161.8926326, 166.0264729, 172.9641717,
+      175.8199528, 177.1827544, 180.2501189, 188.7805144, 201.4793645, 206.1801555, 214.190387,
+      238.0604814, 231.7929941, 231.1618554, 210.08744},
+     {-958.9353075, -859.9937739, -876.4976128, -965.0746464, -977.564426, -907.0147916,
+      -866.1380243, -705.3165888, -576.4837871, -564.2960067, -489.5238349, -460.874762,
+      -372.6610978, -530.3049693, -439.4033491, -291.3865288, -157.2294708, -257.7299392,
+      -363.1561811, -425.4902943, -258.363862, -297.6908788, -317.5075443, -327.6658293,
+      -297.157782, -409.4445096, -464.3836041, -501.7380316, -563.5596253, -452.4383929,
+      -333.0983761, -173.0217, -152.9758172, 385.6700577, 259.8922568, -119.9497263, 160.650257,
+      86.29899477, 75.27088997, 95.35774343, 114.5100003, 116.4123421, 96.26204, 78.87901651,
+      45.65074079, -16.58321288, -152.4166472, 16.59060284, 563.0215991, 1108.536818, 565.7829546,
+      759.6001488, 679.5050766, 684.0602707, 714.1672057, 755.0092455, 813.4492834, 879.1867621,
+      944.941345, 1021.241326, 1120.197501, 1205.768713, 1424.164868, 1576.056838, 1643.605677,
+      1588.751559}},
+};
+
+std::vector<float> vae_pattern(int W, int H) {
+    std::vector<float> v((size_t)W * H * 3);
+    const float k = 3.14159265f / (float)W;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            float* p = &v[((size_t)y * W + x) * 3];
+            const bool right = 2 * x >= W, low = 2 * y >= H;
+            float c[3] = {0.15f + 0.7f * x / W, 0.15f + 0.7f * y / H, 0.5f};
+            if (right && !low) {
+                const float dx = x - 0.75f * W, dy = y - 0.25f * H;
+                c[0] = c[1] = c[2] = 0.5f + 0.45f * std::cos(k * (dx * dx + dy * dy));
+            } else if (!right && low) {
+                const int s = 4 * y >= 3 * H ? 0 : 1;
+                c[0] = c[1] = c[2] = (((x >> s) + (y >> s)) & 1) ? 0.9f : 0.1f;
+            } else if (right && low) {
+                const float dx = x - 0.75f * W, dy = y - 0.75f * H, r = 0.2f * std::min(W, H);
+                if (dx * dx + dy * dy < r * r) c[0] = 0.95f, c[1] = 0.3f, c[2] = 0.05f;
+            }
+            uint32_t s = (uint32_t)y * 73856093u ^ (uint32_t)x * 19349663u;
+            for (int i = 0; i < 3; ++i) {
+                s = s * 1664525u + 1013904223u;
+                const float noise = 0.04f * ((float)(s >> 8) / 16777216.0f - 0.5f);
+                p[i] = std::clamp(c[i] + noise, 0.0f, 1.0f);
+            }
+        }
+    return v;
+}
+
+bool row_sums_match(const std::vector<float>& v, const std::vector<double>& want) {
+    const size_t n = v.size() / want.size();
+    for (size_t i = 0; i < want.size(); ++i) {
+        double sum = 0, mag = 0;
+        for (size_t k = i * n; k < (i + 1) * n; ++k) {
+            sum += v[k];
+            mag += std::fabs(v[k]);
+        }
+        if (!std::isfinite(mag) || !(std::fabs(sum - want[i]) <= 2e-4 * mag + 1e-6)) return false;
+    }
+    return true;
+}
+
+void test_vae() {
+    std::printf("VAE\n");
+    if (!base_installed() || !task_installed(Task::Depth)) {
+        std::printf("  SKIP not installed\n");
+        return;
+    }
+    const nn::SafetensorsFile base(base_path()), depth(task_path(Task::Depth));
+    Vae enc, dec;
+    enc.load(base, true, "marigold.encoder");
+    dec.load(depth, false, "marigold.decoder");
+    const bool coop = nn::coop_matrix_enabled(), metal = nn::metal_enabled();
+    nn::set_coop_matrix_enabled(false);
+    nn::set_metal_enabled(false);
+    for (const VaeRowSums& r : kVaeRowSums) {
+        const int h = r.H / 8, w = r.W / 8;
+        std::vector<float> rgb = vae_pattern(r.W, r.H), latent((size_t)h * w * kLatent);
+        const uint64_t budget = Vae::arenaBytes(r.H, r.W) + latent.size() * 4 + (1ull << 20);
+        uint64_t used = 0;
+        bool ran = true;
+        try {
+            vk::Arena a{"vae test"};
+            a.reserve(budget);
+            nn::Tensor x = nn::arena_tensor(a, nn::DType::F32, r.H, r.W, 3);
+            nn::Tensor mu = nn::arena_tensor(a, nn::DType::F32, h, w, kLatent);
+            nn::tensor_from_host(x, rgb.data(), x.numel());
+            nn::unary(x, x, nn::Act::None, 2.0f, -1.0f);
+            enc.encode(a, x, mu);
+            nn::tensor_to_host(mu, latent.data(), mu.numel());
+            dec.decode(a, mu, x);
+            nn::tensor_to_host(x, rgb.data(), x.numel());
+            used = a.highWater();
+        } catch (const std::exception& e) {
+            std::printf("  %s\n", e.what());
+            ran = false;
+        }
+        char what[96];
+        std::snprintf(what, sizeof what, "%dx%d runs within Vae::arenaBytes", r.W, r.H);
+        check(ran && used <= budget, what);
+        std::snprintf(what, sizeof what, "%dx%d latent and image match the reference row sums",
+                      r.W, r.H);
+        check(ran && row_sums_match(latent, r.latent) && row_sums_match(rgb, r.rgb), what);
+    }
+    nn::set_coop_matrix_enabled(coop);
+    nn::set_metal_enabled(metal);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -293,8 +447,10 @@ int main(int argc, char** argv) {
         if (!constants.empty()) test_constants(constants, task);
         if (!image.empty() || !npy.empty())
             run_prediction(image, npy, tasks, tokens, repeat, batch, out);
-        else if (constants.empty())
+        else if (constants.empty()) {
+            test_vae();
             run_prediction("", "", "both", 192, 1, 2, "", true);
+        }
     } catch (const std::exception& e) {
         std::printf("EXCEPTION: %s\n", e.what());
         nn::shutdown();

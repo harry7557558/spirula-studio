@@ -28,11 +28,12 @@
 
 using backend::MemcpyKind;
 
-static constexpr int64_t N = 1500;
+static constexpr int64_t kRandom = 1500, kPole = 64, N = kRandom + kPole;
 static constexpr uint32_t W = 256, H = 192;
-// One 8-bit level: a fringe pixel at the alpha threshold moves less than this,
-// a dropped tile row far more.
+// Allow for threshold rounding at the edge of a splat.
 static constexpr float kTolerance = 1.0f / 255.0f;
+// A dropped pole tile can change a faint pixel by less than 1/255.
+static constexpr float kPoleTolerance = kTolerance / 4.0f;
 
 template <typename T>
 static T* upload(const std::vector<T>& host) {
@@ -56,6 +57,7 @@ struct View {
     const char* model;
     int tier;       // dist_fixture::kTierNames
     float fx, fy;
+    float dx = 1.5f, dy = -2.5f;  // principal point off the image centre
 };
 
 int main(int argc, char** argv) {
@@ -69,7 +71,7 @@ int main(int argc, char** argv) {
     // Splats all around the camera, a tenth of them large enough to cross the
     // camera plane or to hold the camera, a fifth thin.
     std::vector<float> means(N * 3), quats(N * 4), scales(N * 3), opac(N), dc(N * 3);
-    for (int64_t i = 0; i < N; i++) {
+    for (int64_t i = 0; i < kRandom; i++) {
         for (int k = 0; k < 3; k++) means[3 * i + k] = uf(-5.f, 5.f);
         for (int k = 0; k < 4; k++) quats[4 * i + k] = uf(-1.f, 1.f);
         const float size = i % 10 == 0 ? uf(-0.5f, 1.2f) : uf(-5.f, -1.f);
@@ -78,6 +80,29 @@ int main(int argc, char** argv) {
         opac[i] = uf(-4.f, 6.f);
         for (int k = 0; k < 3; k++) dc[3 * i + k] = uf(-0.5f, 1.5f);
     }
+    const float c20 = std::cos(0.2f), s20 = std::sin(0.2f);
+    const float cam_t[3] = {0.3f, -0.2f, 0.5f};
+    const float pi = 3.14159265f;
+    // Splats near a panorama's poles, each over more than four tiles of one
+    // pole block and touching none of its edges: a pole edge's rays coincide.
+    for (int64_t i = kRandom; i < N; i++) {
+        const int j = (int)(i - kRandom);
+        const float u = 32.0f + 64.0f * (float)(j % 4) + uf(-6.f, 6.f);
+        const float v = H * 0.5f + ((j / 4) % 2 ? -1.f : 1.f) * uf(74.f, 80.f);
+        const float lon = (u - W * 0.5f) * (2 * pi / W);
+        const float lat = (v - H * 0.5f) * (pi / H);
+        const float dist = uf(2.f, 4.f);
+        const float p[3] = {dist * std::cos(lat) * std::sin(lon), dist * std::sin(lat),
+                            dist * std::cos(lat) * std::cos(lon)};
+        const float q[3] = {p[0] - cam_t[0], p[1] - cam_t[1], p[2] - cam_t[2]};
+        means[3 * i + 0] = c20 * q[0] - s20 * q[2];  // R^T q
+        means[3 * i + 1] = q[1];
+        means[3 * i + 2] = s20 * q[0] + c20 * q[2];
+        for (int k = 0; k < 4; k++) quats[4 * i + k] = uf(-1.f, 1.f);
+        for (int k = 0; k < 3; k++) scales[3 * i + k] = std::log(0.03f * dist) + uf(-0.2f, 0.f);
+        opac[i] = 4.0f;
+        for (int k = 0; k < 3; k++) dc[3 * i + k] = uf(0.5f, 1.5f);
+    }
     for (int64_t i = 0; i < N; i++) {
         float n = 0.f;
         for (int k = 0; k < 4; k++) n += quats[4 * i + k] * quats[4 * i + k];
@@ -85,9 +110,8 @@ int main(int argc, char** argv) {
         for (int k = 0; k < 4; k++) quats[4 * i + k] = n > 0.f ? quats[4 * i + k] * n : (k == 0);
     }
 
-    const float c20 = std::cos(0.2f), s20 = std::sin(0.2f);
-    const std::vector<float> vm = {c20, 0, s20, 0.3f,  0, 1, 0, -0.2f,
-                                   -s20, 0, c20, 0.5f,  0, 0, 0, 1};
+    const std::vector<float> vm = {c20,  0, s20, cam_t[0], 0, 1, 0,   cam_t[1],
+                                   -s20, 0, c20, cam_t[2], 0, 0, 0, 1};
     std::vector<DeviceTensorFloatND> in_splats = {
         DeviceTensorFloatND(ttv(upload(means), {N, 3, 1})),
         DeviceTensorFloatND(ttv(upload(quats), {N, 4, 1})),
@@ -101,7 +125,6 @@ int main(int argc, char** argv) {
     float* d_radii = (float*)backend::device_malloc(N * sizeof(float));
     DeviceVector<float> radii(ttv(d_radii, {N, 1}));
 
-    const float pi = 3.14159265f;
     const View views[] = {
         {"PINHOLE", 0, 150, 152},
         {"PINHOLE", 1, 150, 152},
@@ -111,13 +134,14 @@ int main(int argc, char** argv) {
         {"EQUISOLID", 0, 95, 95},
         {"EQUISOLID", 2, 95, 95},
         {"EQUIRECTANGULAR", 0, W / (2 * pi), H / pi},
+        {"EQUIRECTANGULAR", 0, W / (2 * pi), H / pi, 0.f, 0.f},  // edges at the poles
         {"ORTHOGRAPHIC", 0, 30, 30},
     };
 
     const int macro_log2s[2] = {1, 3};
     bool ok = true;
     for (const View& view : views) for (int surfel = 0; surfel < 2; surfel++) {
-        const std::vector<float> intr = {view.fx, view.fy, W * 0.5f + 1.5f, H * 0.5f - 2.5f};
+        const std::vector<float> intr = {view.fx, view.fy, W * 0.5f + view.dx, H * 0.5f + view.dy};
         float* d_intr = upload(intr);
         const char* tier = dist_fixture::kTierNames[view.tier];
         auto dist_tv = ttv(d_dist + dist_fixture::row_offset(view.tier, 1),
@@ -125,6 +149,9 @@ int main(int argc, char** argv) {
         auto vm_tv = ttv(d_vm, {1, 16});
         auto intr_tv = ttv(d_intr, {1, 4});
         const std::string model = view.model;
+        const bool centered = view.dx == 0.f && view.dy == 0.f;
+        const char* view_label = centered ? " (centered)" : "";
+        const float tolerance = centered ? kPoleTolerance : kTolerance;
 
         backend::memset_sync(d_radii, 0, N * sizeof(float));
         auto proj = (surfel ? projection_2dgs_forward : projection_3dgut_forward)(
@@ -249,12 +276,12 @@ int main(int argc, char** argv) {
             int64_t bad = 0;
             for (size_t i = 0; i < brute.size(); i++) {
                 const float d = std::fabs(brute[i] - binned[i]);
-                if (!(d <= kTolerance)) bad++;
+                if (!(d <= tolerance)) bad++;
                 if (!(d <= worst)) worst = d;
             }
-            std::printf("%-16s %-10s %s  %2d px tiles%s: %6lld pairs, %4zu drawn, %3d culled "
+            std::printf("%-16s%s %-10s %s  %2d px tiles%s: %6lld pairs, %4zu drawn, %3d culled "
                         "by the projection, max |diff| %.2e%s\n",
-                        view.model, tier, surfel ? "2dgs " : "3dgut", bin_tile_x(macro),
+                        view.model, view_label, tier, surfel ? "2dgs " : "3dgut", bin_tile_x(macro),
                         skip ? ", a third off" : "", (long long)pairs, order.size(), culled,
                         (double)worst, bad ? "  FAIL" : "");
             ok = ok && bad == 0;

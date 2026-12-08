@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <utility>
 
 namespace sam {
 
@@ -26,17 +27,21 @@ std::vector<std::string> split_phrases(const std::string& s) {
     return out;
 }
 
-nn::Image downscale_to_fit(const nn::Image& src, int max_size) {
-    const int longest = std::max(src.width, src.height);
-    if (max_size <= 0 || longest <= max_size || src.empty()) return src;
-
-    // PIL's Image.resize((w, h)) rounds the target down, as mask.py's
-    // int(size * scale) does; the sampling below is the plain box-free bilinear
-    // the model's own preprocessing would have applied anyway.
+std::pair<int, int> mask_grid_size(int width, int height, int max_size) {
+    const int longest = std::max(width, height);
+    if (max_size <= 0 || longest <= max_size || width <= 0 || height <= 0)
+        return {width, height};
+    // Keep the truncation used by the masking script for both axes.
     const double sc = (double)max_size / (double)longest;
+    return {std::max(1, (int)(width * sc)), std::max(1, (int)(height * sc))};
+}
+
+nn::Image downscale_to_fit(const nn::Image& src, int max_size) {
+    const auto [width, height] = mask_grid_size(src.width, src.height, max_size);
+    if (src.empty() || (width == src.width && height == src.height)) return src;
     nn::Image out;
-    out.width = std::max(1, (int)(src.width * sc));
-    out.height = std::max(1, (int)(src.height * sc));
+    out.width = width;
+    out.height = height;
     out.channels = src.channels;
     out.data.resize((size_t)out.width * out.height * 3);
 
@@ -76,19 +81,30 @@ nn::Image downscale_to_fit(const nn::Image& src, int max_size) {
 
 namespace {
 
-// Nearest-neighbour, matching mask.py's Image.NEAREST upscale back to the
-// source resolution. Anything smoother would put grey along every edge of a
-// mask that is by definition binary.
+// Nearest-neighbour preserves the binary mask on the source grid.
 void upscale_nearest(const std::vector<uint8_t>& src, int sw, int sh,
                      std::vector<uint8_t>& dst, int dw, int dh) {
     dst.resize((size_t)dw * dh);
+    if (dst.empty()) return;
+    std::vector<int> sx;
+    if (sw != dw) {
+        sx.resize(dw);
+        for (int x = 0; x < dw; ++x) sx[x] = (int)((int64_t)x * sw / dw);
+    }
     nn::parallel_for(dh, [&](int64_t y_lo, int64_t y_hi) {
-        for (int y = (int)y_lo; y < (int)y_hi; ++y) {
-            const int sy = std::min(sh - 1, (int)((int64_t)y * sh / dh));
-            for (int x = 0; x < dw; ++x) {
-                const int sx = std::min(sw - 1, (int)((int64_t)x * sw / dw));
-                dst[(size_t)y * dw + x] = src[(size_t)sy * sw + sx];
+        int previous_sy = -1;
+        for (int64_t y = y_lo; y < y_hi; ++y) {
+            const int sy = (int)(y * sh / dh);
+            const uint8_t* src_row = src.data() + (size_t)sy * sw;
+            uint8_t* dst_row = dst.data() + (size_t)y * dw;
+            if (sy == previous_sy) {
+                std::memcpy(dst_row, dst_row - dw, dw);
+            } else if (sw == dw) {
+                std::memcpy(dst_row, src_row, dw);
+            } else {
+                for (int x = 0; x < dw; ++x) dst_row[x] = src_row[sx[x]];
             }
+            previous_sy = sy;
         }
     }, /*min_chunk=*/64);
 }
@@ -119,8 +135,7 @@ struct Masker::Impl {
                               r.detections.end());
     }
 
-    // Clicks arrive in pixels of the caller's image; the model sees the
-    // downscaled one.
+    // Convert clicks and boxes from source pixels to the mask grid.
     static sam::VisualPrompt scaled_prompt(const sam::VisualPrompt& in, double fx,
                                            double fy) {
         sam::VisualPrompt vp = in;
@@ -285,10 +300,17 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
     // No decoder passes for a second mask nobody reads.
     const std::vector<std::string> no_phrases;
     const std::vector<std::string>& feat = features_out ? s.feat : no_phrases;
-    const nn::Image scaled = downscale_to_fit(image, s.opts.max_size);
-    const size_t n = (size_t)scaled.width * scaled.height;
-    const double fx = (double)scaled.width / std::max(1, image.width);
-    const double fy = (double)scaled.height / std::max(1, image.height);
+    const auto scaled_size = mask_grid_size(image.width, image.height, s.opts.max_size);
+    const int scaled_w = scaled_size.first;
+    const int scaled_h = scaled_size.second;
+    const bool capped = scaled_w != image.width || scaled_h != image.height;
+    const bool resize_rgb = capped && (s.subject_mode || !s.opts.detector.empty());
+    nn::Image scaled_rgb;
+    if (resize_rgb) scaled_rgb = downscale_to_fit(image, s.opts.max_size);
+    const nn::Image& rgb = resize_rgb ? scaled_rgb : image;
+    const size_t n = (size_t)scaled_w * scaled_h;
+    const double fx = (double)scaled_w / std::max(1, image.width);
+    const double fy = (double)scaled_h / std::max(1, image.height);
     std::vector<uint8_t> hit(n, 0);
     sam::Result all;
     sam::Result neg;
@@ -300,9 +322,9 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
         // polarity below treat it exactly as they treat a prompted object.
         try {
             sam::Detection d;
-            d.mask.width = scaled.width;
-            d.mask.height = scaled.height;
-            d.mask.data = s.subject.segment(scaled);
+            d.mask.width = scaled_w;
+            d.mask.height = scaled_h;
+            d.mask.data = s.subject.segment(rgb);
             d.box = Impl::bounding_box(d.mask);
             d.score = d.mask.iou_score = 1.0f;
             const bool any = std::any_of(d.mask.data.begin(), d.mask.data.end(),
@@ -312,7 +334,7 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
             s.error = e.what();
             return false;
         }
-    } else if (!s.session.encodeImage(scaled)) {
+    } else if (!s.session.encodeImage(rgb, scaled_w, scaled_h)) {
         return false;
     }
 
@@ -419,7 +441,7 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
         try {
             gdino::DetectOptions go;
             go.box_threshold = s.opts.detector_threshold;
-            boxes = s.detector.detect(scaled, phrases, go);
+            boxes = s.detector.detect(rgb, phrases, go);
         } catch (const std::exception& e) {
             s.error = e.what();
             return false;
@@ -463,10 +485,10 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
         }, /*min_chunk=*/65536);
         m.width = image.width;
         m.height = image.height;
-        if (scaled.width == image.width && scaled.height == image.height)
+        if (!capped)
             m.data = std::move(mask);
         else
-            upscale_nearest(mask, scaled.width, scaled.height, m.data, image.width,
+            upscale_nearest(mask, scaled_w, scaled_h, m.data, image.width,
                             image.height);
     };
     // With nothing to keep by name, "keep the named" would keep nothing.
@@ -475,7 +497,7 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
         // Grounding DINO answers a phrase it cannot place with a box round the
         // whole frame (0.32 for "sky" indoors, 0.59 on real sky), which SAM
         // fills with everything: as a feature mask that hides the frame.
-        const float fw = 0.95f * scaled.width, fh = 0.95f * scaled.height;
+        const float fw = 0.95f * scaled_w, fh = 0.95f * scaled_h;
         auto& fd = feat_found.detections;
         fd.erase(std::remove_if(fd.begin(), fd.end(),
                                 [&](const sam::Detection& d) {
@@ -493,17 +515,17 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
     if (overlay_out) {
         // The overlay is drawn over the caller's image, so per-instance masks
         // have to come back to its resolution too.
-        if (scaled.width != image.width || scaled.height != image.height) {
+        if (capped) {
             for (auto& d : all.detections) {
                 if (d.mask.data.size() != n) continue;
                 std::vector<uint8_t> up;
-                upscale_nearest(d.mask.data, scaled.width, scaled.height, up, image.width,
+                upscale_nearest(d.mask.data, scaled_w, scaled_h, up, image.width,
                                 image.height);
                 d.mask.data = std::move(up);
                 d.mask.width = image.width;
                 d.mask.height = image.height;
-                const double fx = (double)image.width / scaled.width;
-                const double fy = (double)image.height / scaled.height;
+                const double fx = (double)image.width / scaled_w;
+                const double fy = (double)image.height / scaled_h;
                 d.box.x0 = (float)(d.box.x0 * fx);
                 d.box.x1 = (float)(d.box.x1 * fx);
                 d.box.y0 = (float)(d.box.y0 * fy);

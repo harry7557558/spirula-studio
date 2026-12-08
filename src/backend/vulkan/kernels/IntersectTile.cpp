@@ -191,6 +191,7 @@ std::tuple<
     const vkk::CamDistSpec cam = exact
         ? vkk::cam_dist_spec(footprint.camera_model, footprint.distortion, true)
         : vkk::CamDistSpec{};
+    const bool panorama = exact && cam.cam == (uint32_t)CameraModelType::EQUIRECTANGULAR;
     DeviceVector<float> tile_quads;
     FootprintIO fio{};
     if (exact) {
@@ -225,7 +226,7 @@ std::tuple<
         qp.width = image_width;
         qp.height = image_height;
         vkk::dispatch_flat("intersect_tile.tile_quad_rays",
-                           {0u, 0u, 0u, 0u, 0u, cam.dist}, n_tile + n_block, 256,
+                           {0u, 0u, 0u, 0u, 0u, 0u, cam.dist}, n_tile + n_block, 256,
                            &qp, sizeof(qp), &qp.wgs_per_row);
         fio.tile_quads = (uint64_t)tile_quads.data_ptr();
         fio.block_quads = (uint64_t)(tile_quads.data_ptr() + 12 * n_tile);
@@ -236,8 +237,8 @@ std::tuple<
     uint32_t tile_width = 0, tile_height = 0, n_tiles = 0;
     const int32_t* active = tile_active;
     // Spec IDs: 0 = kEllipse, 1 = kHasXy, 2 = kPacked, 3 = kSkipTiles,
-    // 4 = kFootprint (see intersect_tile.slang). Both passes must agree, so it
-    // is settled by the count loop rather than by the caller's tile_active.
+    // 4 = kFootprint, 5 = kPanorama (see intersect_tile.slang).
+    // Both passes use the mask mode settled by the count loop.
     backend::vk::SpecList mode_spec;
     DeviceVector<int32_t> tiles_per_splat, tile_masks;
     DeviceVector<uint32_t> isect_total;
@@ -311,7 +312,8 @@ std::tuple<
                                           ellipse.xy >= 0 ? 1u : 0u,
                                           packed ? 1u : 0u,
                                           active ? 1u : 0u,
-                                          !exact ? 0u : footprint.surfel ? 2u : 1u};
+                                          !exact ? 0u : footprint.surfel ? 2u : 1u,
+                                          panorama ? 1u : 0u};
         if (exact) build_tile_quads(tile_width, tile_height, macro_log2);
         n_isects64 = count_rows(0, rows);
         if (intersect_should_coarsen(n_isects64, macro_log2)) {

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <unordered_map>
 #include <utility>
 
 namespace gui {
@@ -345,6 +346,12 @@ struct LabelHit {
     bool hovered = false;
 } g_label;
 bool g_next_inline = false;
+// Per window, the widest label in the column when last drawn and so far this frame.
+struct LabelColumn {
+    int frame = -1;
+    float last = 0.0f, now = 0.0f;
+};
+std::unordered_map<ImGuiID, LabelColumn> g_columns;
 }  // namespace
 
 void next_label_inline() { g_next_inline = true; }
@@ -399,7 +406,23 @@ bool form_label(const char* text, const ImVec4* colour) {
             avail = std::max(avail, std::max(f + px(kColumnMin),
                                              std::min(f / (1.0f - kShare), f + px(kColumnMax))));
         }
-        const float column = std::clamp(avail * kShare, px(kColumnMin), px(kColumnMax));
+        // As wide as the window's widest label needs: short labels sit by their
+        // fields, and a long one stays on its line while the field keeps kWideShare.
+        constexpr float kWideShare = 0.45f;
+        LabelColumn& lc = g_columns[w->ID];
+        if (lc.frame != g.FrameCount) {
+            lc.last = lc.now;   // kept while hidden, so reopening does not shift
+            lc.now = 0.0f;
+            lc.frame = g.FrameCount;
+        }
+        const float base = std::clamp(avail * kShare, px(kColumnMin), px(kColumnMax));
+        const float cap = std::max(base, avail * (1.0f - kWideShare));
+        // One too long even for the cap wraps, and widens nobody's column.
+        const float need = ts.x + st.ItemSpacing.x;
+        if (need <= cap) lc.now = std::max(lc.now, need);
+        float column = base;
+        if (lc.last > 0.0f) column = std::min(cap, std::max(lc.last, need));
+        else if (need > base && need <= cap) column = need;
         if (ts.x <= column - st.ItemInnerSpacing.x) {
             dl->AddText(ImVec2(p.x, p.y + st.FramePadding.y), col, text, end);
             ImGui::SetCursorScreenPos(ImVec2(p.x + column, p.y));

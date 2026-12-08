@@ -146,6 +146,10 @@ list(APPEND SS_TOOL_DEFS SS_TOOL_E57=1)
 list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/marker_main.cpp)
 list(APPEND SS_TOOL_DEFS SS_TOOL_MARKER=1)
 
+# ---- model export to other splat formats: host only ----
+list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/export_main.cpp)
+list(APPEND SS_TOOL_DEFS SS_TOOL_EXPORT=1)
+
 if(SS_BUILD_SFM)
     # ---- structure from motion ----
     # The SfM module carries its own Vulkan context and SPIR-V and shares
@@ -472,13 +476,16 @@ foreach(test_src ${SS_CORE_TESTS})
     ss_configure_app(${test_name})
 endforeach()
 
-# Optional independent decoder for tests; the application has no WebP dependency.
+# Optional independent codec for tests; the application has no WebP dependency.
 find_path(SS_TEST_WEBP_INCLUDE_DIR webp/decode.h)
 find_library(SS_TEST_WEBP_LIBRARY NAMES webp)
 if(SS_TEST_WEBP_INCLUDE_DIR AND SS_TEST_WEBP_LIBRARY)
     target_include_directories(webp_writer_test PRIVATE ${SS_TEST_WEBP_INCLUDE_DIR})
     target_link_libraries(webp_writer_test PRIVATE ${SS_TEST_WEBP_LIBRARY})
     target_compile_definitions(webp_writer_test PRIVATE SS_TEST_WEBP_DECODER=1)
+    target_include_directories(webp_reader_test PRIVATE ${SS_TEST_WEBP_INCLUDE_DIR})
+    target_link_libraries(webp_reader_test PRIVATE ${SS_TEST_WEBP_LIBRARY})
+    target_compile_definitions(webp_reader_test PRIVATE SS_TEST_WEBP_ENCODER=1)
 endif()
 
 if(SS_BUILD_SAM)

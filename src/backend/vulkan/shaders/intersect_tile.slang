@@ -135,13 +135,12 @@ int count_ellipse_grid_overlaps(
     return n_tiles;
 }
 
-// Shared tile-range setup for both passes; matches the CUDA kernel body. The
-// rows are cut to the band [row0, row1) of this image, AFTER the sweep
-// direction is chosen on the whole box: a banded splat keeps its tiles.
+// Choose the sweep direction on the full box and save its row span for the
+// block tests before clipping to the band [row0, row1).
 void tile_range(float4 aabb, uint tile_width, uint tile_height, BinTile t,
                 int row0, int row1,
                 out uint2 tile_min, out uint2 tile_max, out bool by_rows,
-                out bool single) {
+                out bool single, out uint2 full_rows) {
     tile_min.x = uint(min(max(0, int(floor((aabb.x + 0.5f) * t.inv_x))),
                           int(tile_width)));
     tile_min.y = uint(min(max(0, int(floor((aabb.y + 0.5f) * t.inv_y))),
@@ -153,6 +152,7 @@ void tile_range(float4 aabb, uint tile_width, uint tile_height, BinTile t,
     by_rows = int(tile_max.y - tile_min.y) * t.ix <=
               int(tile_max.x - tile_min.x) * t.iy;
     single = tile_max.x - tile_min.x == 1 && tile_max.y - tile_min.y == 1;
+    full_rows = uint2(tile_min.y, tile_max.y);
     int y0 = clamp(row0, int(tile_min.y), int(tile_max.y));
     int y1 = clamp(row1, y0, int(tile_max.y));
     tile_min.y = uint(y0);
@@ -172,6 +172,8 @@ const int kPacked = 0;   // image_ids present (packed projection)
 const int kSkipTiles = 0;  // tile_active present (masked tiles left out)
 [SpecializationConstant]
 const int kFootprint = 0;  // FootprintIO present: 1 gaussian, 2 surfel
+[SpecializationConstant]
+const int kPanorama = 0;  // equirectangular eval3d
 [SpecializationConstant]
 const int kDistortion = 0;  // tile_quad_rays only; last, see dist_spec.slang
 
@@ -285,6 +287,9 @@ int footprint_box(FootprintSplat s, float* quad, bool planar, float2 lo, float2 
         for (int k = 0; k < 4; k++)
             q[k] = float3(quad[3 * k], quad[3 * k + 1], quad[3 * k + 2]);
     }
+    if (kPanorama != 0)
+        return footprint_panorama_rays_coverage(s.mean, s.M, s.opacity, kFootprint == 2, s.o,
+                                                q[0], q[1], q[2], q[3]);
     return footprint_rays_coverage(s.mean, s.M, s.opacity, kFootprint == 2, s.o,
                                    q[0], q[1], q[2], q[3]);
 }
@@ -310,23 +315,25 @@ bool footprint_masked(uint2 tile_min, uint2 tile_max) {
         for (int bx = int(tile_min.x) & ~(kIsectBlock - 1); bx < int(tile_max.x); \
              bx += kIsectBlock)
 
-// How the footprint meets the part of block (bx, by) inside the range. single:
-// its box lies in one tile, which it then covers as far as binning goes. A block
-// of four tiles or fewer goes straight to its tiles.
+// Classify the block on the splat's full row span so bands agree with the
+// whole-image count. Single-tile splats are covered. Other ranges of up to
+// four tiles are tested tile by tile.
 int footprint_block(FootprintSplat s, float* block_quads, bool planar, uint tile_width,
-                    BinTile bt, uint2 tile_min, uint2 tile_max, bool single, int bx, int by,
-                    out int4 box) {
-    box = int4(max(bx, int(tile_min.x)), max(by, int(tile_min.y)),
-               min(bx + kIsectBlock, int(tile_max.x)), min(by + kIsectBlock, int(tile_max.y)));
+                    BinTile bt, uint2 tile_min, uint2 tile_max, uint2 full_rows, bool single,
+                    int bx, int by, out int4 box) {
+    int4 whole = int4(max(bx, int(tile_min.x)), max(by, int(full_rows.x)),
+                      min(bx + kIsectBlock, int(tile_max.x)),
+                      min(by + kIsectBlock, int(full_rows.y)));
+    box = int4(whole.x, max(whole.y, int(tile_min.y)), whole.z, min(whole.w, int(tile_max.y)));
     if (single)
         return 2;
-    if ((box.z - box.x) * (box.w - box.y) <= 4)
+    if ((whole.z - whole.x) * (whole.w - whole.y) <= 4)
         return 1;
     int block_width = (int(tile_width) + kIsectBlock - 1) / kIsectBlock;
     return footprint_box(
         s, block_quads + 12 * ((by / kIsectBlock) * block_width + bx / kIsectBlock), planar,
-        float2(float(box.x) * bt.x, float(box.y) * bt.y),
-        float2(float(box.z) * bt.x, float(box.w) * bt.y));
+        float2(float(whole.x) * bt.x, float(whole.y) * bt.y),
+        float2(float(whole.z) * bt.x, float(whole.w) * bt.y));
 }
 
 struct TileQuadsParams {  // 64 bytes: pushed directly
@@ -440,11 +447,11 @@ void intersect_tile_count(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
             gindex_t tile_base =
                 iid * gindex_t(p.tile_width) * gindex_t(p.tile_height);
             int image_row = int(iid) * int(p.tile_height);
-            uint2 tile_min, tile_max;
+            uint2 tile_min, tile_max, full_rows;
             bool by_rows, single;
             tile_range(aabb, p.tile_width, p.tile_height, bt,
                        p.band_row0 - image_row, p.band_row1 - image_row,
-                       tile_min, tile_max, by_rows, single);
+                       tile_min, tile_max, by_rows, single, full_rows);
 
             float2 xy = float2(0.0f);
             float3 conic = float3(0.0f);
@@ -481,7 +488,7 @@ void intersect_tile_count(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
                 SS_FOOTPRINT_BLOCKS(tile_min, tile_max) {
                     int4 box;
                     int cover = footprint_block(fs, block_quads, planar, p.tile_width, bt,
-                                                tile_min, tile_max, single, bx, by, box);
+                                                tile_min, tile_max, full_rows, single, bx, by, box);
                     if (cover == 0) continue;
                     for (int y = box.y; y < box.w; y++)
                         for (int x = box.x; x < box.z; x++) {
@@ -648,11 +655,11 @@ void intersect_tile_write(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
 
     BinTile bt = bin_tile(p.macro_log2);
     int image_row = int(iid) * int(p.tile_height);
-    uint2 tile_min, tile_max;
+    uint2 tile_min, tile_max, full_rows;
     bool by_rows, single;
     tile_range(aabb, p.tile_width, p.tile_height, bt,
                p.band_row0 - image_row, p.band_row1 - image_row,
-               tile_min, tile_max, by_rows, single);
+               tile_min, tile_max, by_rows, single, full_rows);
 
     // Sorting depth -> order-preserving u32 (same bit trick as CUDA).
     float depth_f32 = abs(p.depths[idx]);
@@ -702,7 +709,7 @@ void intersect_tile_write(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
         SS_FOOTPRINT_BLOCKS(tile_min, tile_max) {
             int4 box;
             int cover = footprint_block(fs, block_quads, planar, p.tile_width, bt, tile_min,
-                                        tile_max, single, bx, by, box);
+                                        tile_max, full_rows, single, bx, by, box);
             if (cover == 0) continue;
             for (int y = box.y; y < box.w; y++) {
                 for (int x = box.x; x < box.z && cur_idx < max_idx; x++) {

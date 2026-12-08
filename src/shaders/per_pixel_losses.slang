@@ -128,6 +128,30 @@ float3 rgb_to_yuv(float3 rgb) {
     return float3(Y, U, V);
 }
 
+// Blown-highlight ring: the share of the 11x11 SSIM window that is clipped
+// photo at which the pull from above starts to fade, where it bottoms out,
+// and what is left of it there (docs/notes/color-transfer.md).
+static const float kClipRingStart = 0.002f;
+static const float kClipRingFull = 0.02f;
+static const float kClipRingPull = 0.05f;
+
+// The render as the camera could have recorded it. A photo channel at its
+// ceiling is a lower bound, and next to a blown pixel the photo cannot bound
+// that pixel's spill either, so there the pull from above nearly goes too.
+[ForceInline]
+[Differentiable]
+float3 censor_clipped(float3 render, float3 ref, no_diff float thr,
+                      no_diff float clip_cover) {
+    float near = clamp((clip_cover - kClipRingStart) /
+                       (kClipRingFull - kClipRingStart), 0.0f, 1.0f);
+    float ring = lerp(1.0f, kClipRingPull, near);
+    float3 over = render - ref;
+    float3 keep = float3(over.x <= 0.0f ? 1.0f : (ref.x >= thr ? 0.0f : ring),
+                         over.y <= 0.0f ? 1.0f : (ref.y >= thr ? 0.0f : ring),
+                         over.z <= 0.0f ? 1.0f : (ref.z >= thr ? 0.0f : ring));
+    return ref + over * detach(keep);
+}
+
 [Differentiable]
 [CudaDeviceExport]
 float[RawLossIndex::length] per_pixel_losses(
@@ -149,6 +173,7 @@ float[RawLossIndex::length] per_pixel_losses(
     no_diff bool has_mask,
     no_diff bool alpha_mask,
     no_diff float saturation_threshold,
+    no_diff float clip_cover,
     no_diff float[LossWeightIndex::length] weights
 ) {
     float[RawLossIndex::length] losses;
@@ -162,6 +187,8 @@ float[RawLossIndex::length] per_pixel_losses(
     // CUDA-only. No mask means ref_alpha is false everywhere, not "empty".
     bool mask = has_mask ? rgb_mask : true;
     bool keep = has_mask ? ref_alpha : true;  // GT geometry: never a preserved background
+    if (saturation_threshold > 0.0f)
+        render_rgb = censor_clipped(render_rgb, ref_rgb, saturation_threshold, clip_cover);
     // Both images clipped at the same ceiling: nothing about the pixel is
     // recoverable, so it leaves the loss the way a masked pixel does.
     if (saturation_threshold > 0.0f &&
@@ -291,6 +318,7 @@ void per_pixel_losses_bwd(
     bool has_mask,
     bool alpha_mask,
     float saturation_threshold,
+    float clip_cover,
     no_diff float[LossWeightIndex::length] weights,
     float[RawLossIndex::length] v_losses,
     out float3 v_render_rgb,
@@ -339,6 +367,7 @@ void per_pixel_losses_bwd(
         has_mask,
         alpha_mask,
         saturation_threshold,
+        clip_cover,
         weights,
         v_losses
     );

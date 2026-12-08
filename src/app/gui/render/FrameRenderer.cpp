@@ -6,7 +6,7 @@
 
 #include "app/gui/GlLoader.h"
 #include "checkpoint/BackgroundExport.h"
-#include "checkpoint/SplatPly.h"
+#include "checkpoint/SplatFormats.h"
 #include "core/ColorSpace.h"
 #include "core/ExrImage.h"
 #include "data/CameraMath.h"
@@ -63,6 +63,18 @@ void camera_in(const CameraState& c, const spirula::Sim3& norm_to_world,
             out[r*4+k] = (float)v;
         }
         out[r*4+3] = (float)p[r];
+    }
+}
+
+// Turns the sampling about the image's own pole, so its horizon stays level.
+void heading_rows(float q[12], float degrees) {
+    if (degrees == 0.0f) return;
+    const double a = (double)degrees * 3.14159265358979323846 / 180.0;
+    const double c = std::cos(a), s = std::sin(a);
+    for (int k = 0; k < 4; k++) {
+        const double x = q[k], z = q[8 + k];
+        q[k]     = (float)(c * x + s * z);
+        q[8 + k] = (float)(-s * x + c * z);
     }
 }
 
@@ -535,7 +547,7 @@ bool FrameRenderer::effects_ready(int source) {
         Slot* sp = &s;
         s.loader = std::thread([sp, file] {
             try {
-                spirula::SplatCloud c = spirula::read_splat_ply(file, false);
+                spirula::SplatCloud c = spirula::read_splat(file, false);
                 auto h = std::make_shared<SplatHost>();
                 h->n = c.num;
                 h->means = std::move(c.means);
@@ -1265,10 +1277,14 @@ void FrameRenderer::composite() {
         glx::Uniform1i(_u[22 + i], 2 + i);
         glx::Uniform1i(_u[24 + i], sky[i] ? 1 : 0);
         float q[12] = {};
-        if (pano[i])
+        if (pano[i]) {
+            // A lat-long is read the way this scene is: +Z up. A file written
+            // for a Y-up viewer is not our frame to guess.
             camera_in_panorama(_spec.cam, _spec.up, q);
-        else if (sky[i])
+            heading_rows(q, _spec.image_heading);
+        } else if (sky[i]) {
             camera_in(_spec.cam, _slots[(size_t)(i ? _spec.b : _spec.a).source]->view.norm_to_world, q);
+        }
         for (int r = 0; r < 3; r++)
             glx::Uniform3f(_u[26 + 3 * i + r], q[r * 4], q[r * 4 + 1], q[r * 4 + 2]);
     }

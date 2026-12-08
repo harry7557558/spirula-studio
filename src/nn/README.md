@@ -13,7 +13,7 @@ workflows; physical or logical device handles are never shared.
 
 Runtime knobs: `SS_NN_LOG=0..3`, `SS_VK_DEVICE=<index|name|auto|uuid:hex>`,
 `SS_PROFILE=1`, `SS_VK_VALIDATION=1`, `SS_NN_DEBUG_SYNC=1`, `SS_NN_COOPMAT=0`,
-`SS_SUBMIT_BUDGET_MS`, `SS_VK_SUBMIT_LOG` (docs/notes/gpu-submit-budget.md),
+`SS_NN_COOPMAT2=0`, `SS_NN_GEMM_FAST=0`, `SS_NN_FP16=0`, `SS_SUBMIT_BUDGET_MS`, `SS_VK_SUBMIT_LOG` (docs/notes/gpu-submit-budget.md),
 `SS_NN_METAL=0|1` (macOS, below).
 
 Host loops in `core/Parallel.h` accept a process-local thread cap through
@@ -44,6 +44,15 @@ PyTorch reference, and the arena's scoping is the whole memory strategy.
 `Blocks.h` holds the few composites more than one model is built from (the
 LightGlue-family message FFN). They take their weights as arguments, like an op.
 
+### FP16 Activation Tier
+
+Models opt in by allocating selected activations as `DType::F16` when
+`fp16_activations_enabled()` is true. The tier requires Vulkan cooperative
+matrices, FP16 arithmetic and 16-bit buffer storage. GEMM and attention
+accumulation, split-K partials, LayerNorm reductions, and RoPE math use FP32.
+Set `SS_NN_FP16=0` for an FP32 activation run on the same binary, or use
+`set_fp16_activations_enabled()` for in-process A/B tests.
+
 ### Layout conventions
 
 Shapes are **PyTorch order** (row-major, slowest dim first). ggml's reversed
@@ -72,36 +81,58 @@ more than the arithmetic.
 
 ## Kernel selection notes
 
-- **GEMM** has four kernels, picked in `OpGemm.cpp`:
+- **GEMM** kernel selection lives in `OpGemm.cpp`:
 
   | when | kernel | tile |
   |---|---|---|
-  | cooperative matrix, fp16 weight, `M,N ≥ 128`, `N,K` ≡ 0 mod 16 | `gemm_nt_coop` | 128×128, tensor cores, fp16 operands / fp32 accumulate |
+  | wide cooperative GEMM, 32 KiB shared memory, dense input, `K` ≡ 0 mod 16 | `gemm_nt_coop_fast` | same output tile as `gemm_nt_coop`, `BK`=16 |
+  | cooperative matrix, 16-byte aligned fp16 weight, `M,N ≥ 128`, `N,K` ≡ 0 mod 16 | `gemm_nt_coop` | 128×128 on wave32, 64×128 on wave64 |
+  | cooperative matrix, 16-byte aligned fp16 weight, `16 ≤ M < 128`, `N ≥ 128`, `N,K` ≡ 0 mod 16 | `gemm_nt_coop_small_m` | 16×64 |
   | `M ≤ 4` | `gemm_nt_thin` | one workgroup per output element, reduce over K in registers |
   | `M ≥ 128`, `N ≥ 128`, fp16 weight | `gemm_nt_big` | 128×128, `BK`=16, 8×8 accumulators per thread |
   | otherwise | `gemm_nt` | 64×64, `BK`=16, 4×4 accumulators |
 
-  Small `M` is everywhere in this model — MLP heads run a single token, the
-  hypernetwork mask heads one each — and the big tile carries everything that
-  matters for frame time. It keeps its weight tile in shared in the fp16 the
-  checkpoint already holds, which is why it needs an fp16 weight and why an
-  fp32 second operand (a matmul against another activation) falls back.
+  The cooperative kernels use FP16 operands and FP32 accumulation. The
+  16-row tile covers text and prompt projections and zero-pads partial rows.
+  The thin kernel covers single-token projections and mask heads.
+  `gemm_nt_big` stages FP16 weights in shared memory.
 
-  `sparse_conv` is the same four kernels with `x` read through a neighbour
-  table (`kGatherCi`, `load_x` in both GEMM modules): row m, column t·Ci + c is
+  The Tiered Fast Path uses vector loads for weights and 16-byte-aligned
+  activation rows. It double-buffers both operands in 24 KiB of shared memory.
+  One workgroup barrier publishes each 16-column K tile. The 8 KiB epilogue
+  uses subgroup barriers. `nn_ops_test --bench`
+  reports `coop` and `coop-fast` side by side on eligible shapes. Set
+  `SS_NN_GEMM_FAST=0` to use the Baseline Vulkan Path.
+
+  `sparse_conv` uses the baseline kernels with `x` read through a neighbour
+  table (`kGatherCi` in `gemm` and `gemm_coop`): row m, column t·Ci + c is
   `x[nbr[m, t], c]`. It is a sparse convolution with no column matrix, which
   for MoGe-3's refiner would be 3.2 GB a convolution. Row splits move the
   table, not `x`. The gathered loads, not the multiply, bound it at narrow
   widths: at 32 output channels the tensor-core kernel is only 10% faster.
 
-- **Attention** has a cooperative-matrix variant too (`flash_attn_coop`),
-  selected whenever the device offers tensor cores and `head_dim` is a multiple
-  of 16 — Hiera's 96 qualifies, its 72 does not. Only `Q @ K^T` moves: the
-  second matmul rescales its accumulator by a per-query factor on every key
-  tile, and the KHR extension does not say which element of a fragment a lane
-  holds, so that rescale is not expressible. The score matrix has no such
-  problem because the softmax already reads it by (row, column) out of shared
-  memory. Everything below applies to both.
+- **Attention** uses 16×16×16 cooperative matrices for head dimensions
+  divisible by 16. The Baseline Vulkan Path (`flash_attn_coop`) computes
+  `Q @ K^T` on tensor cores and uses scalar FP32 for `P @ V`. The Tiered Fast
+  Path (`flash_attn_coop2`) also uses tensor cores for `P @ V`, staging V once
+  per key tile and applying online softmax rescaling and final normalization
+  to the FP32 output fragments with `MapElement`. Both P and V enter the
+  matmul in FP16.
+
+  Callers opt in through `AttnOpts::allow_fp16_pv` after checking model
+  outputs. The default preserves FP32 probabilities and values for `P @ V`.
+  SAM, MoGe-2, Metric3D, Grounding DINO and BiRefNet opt in.
+  MoGe-3 opts in when sparse depth refinement is skipped. RoMa v2 keeps FP32
+  `P @ V` to preserve dense correspondences on ambiguous patches. LightGlue and
+  LoMa-B128 opt in for the final two layers of their nine-layer matchers, where
+  the rounding has less effect on assignment scores. FlexGlue opts in for its
+  final layer, after all early-stop checks.
+
+  The tier requires `VK_NV_cooperative_matrix2` per-element operations,
+  32-lane full subgroups with quad operations, and at least 32 KiB of compute
+  shared memory. Set `SS_NN_COOPMAT2=0` to disable it for all callers.
+  `SS_NN_FP16` controls activation storage independently.
+  `nn_ops_test --bench` compares `coop` and `coop2` on supported devices.
 
   The scalar kernel is one 64-query × 32-key tile whatever the head dim: Q and K are
   staged in 16-dim chunks, so shared memory no longer scales with `head_dim`
@@ -118,7 +149,7 @@ more than the arithmetic.
 
 ## What the kernels are actually bound by
 
-Measured with `nn_ops_test --bench`, which runs both kernels at the shapes SAM 3
+Measured with `nn_ops_test --bench`, which runs the attention kernels at the shapes SAM 3
 uses. The fp32 analysis below is from an RTX 3070 Laptop; the cooperative-matrix
 numbers are from an RTX 5070 Laptop, where the fp32 kernels land at 7.2–8.4
 TFLOP/s. Worth reading before tuning either of them, because the two are bound
@@ -229,6 +260,8 @@ On Apple GPUs the SPIR-V kernels, translated by MoltenVK, use a fraction of the
 ALUs. `OpMetal.mm` therefore runs attention and the large GEMMs on MPSGraph.
 It is built on macOS (`-DSS_NN_METAL=ON`, the default there) and runs unless
 `SS_NN_METAL=0`, on any device that passes `nn/vk/MetalInterop.mm`'s probe.
+The probe requires macOS 15 for SDPA and offset `MPSNDArray`s, so macOS 13
+and 14 run the Vulkan kernels.
 Every other op, and every other platform, runs the Vulkan kernels unchanged.
 
 - **Which ops.** `attention` with no bias, packed rows and a head dim of 16,
@@ -288,9 +321,10 @@ These are load-bearing; see `src/nn/vk/README.md` for the device baseline.
 
 1. Workgroup **X** must be a multiple of every plausible subgroup size. 2-D
    kernels use flat 64/128/256-wide X and decode `(x, y)` in-shader.
-2. Shared memory budget is **16 KiB**, the Vulkan floor. This applies to the
-   cooperative-matrix kernels too — they are 14.0 and 15.3 KiB — even though no
-   device that advertises tensor cores has less than 64.
+2. The Baseline Vulkan Path has a **16 KiB** shared-memory budget, the Vulkan
+   floor. The wide and small cooperative GEMMs use 14.0 and 4.75 KiB.
+   Cooperative attention uses 15.3 KiB. The separate fast GEMM module uses
+   32 KiB and loads lazily after a 32 KiB runtime probe.
 3. Never leave a params pointer field null if a shader may load through it —
    CPU Vulkan implementations speculate loads across branches. Use
    `vk::or_fallback()`.
@@ -301,8 +335,10 @@ These are load-bearing; see `src/nn/vk/README.md` for the device baseline.
    because the last folded row is padding. GEMM's row tiles hit the same cap at
    4.2 M rows — a full-resolution 1x1 conv over a 2048x2048 map — and split
    into several dispatches on shifted pointers rather than folding.
-6. Reductions use a deterministic groupshared tree, not wave intrinsics, so
-   wave32 and wave64 devices agree bit for bit.
+6. Baseline reductions use a deterministic groupshared tree, not wave
+   intrinsics, so wave32 and wave64 devices agree bit for bit. The wave32-gated
+   `attention_coop2` Tiered Fast Path uses fixed-width 4-lane quad shuffles for
+   online softmax within each row.
 7. A kernel indexes from its params pointers with a 32-bit element index and
    the driver folds the byte offset to 32 bits, so an access 4 GiB past a
    pointer wraps back to it — silently, and widening the shader's index to 64

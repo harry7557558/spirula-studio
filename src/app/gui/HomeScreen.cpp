@@ -9,6 +9,7 @@
 #include "app/gui/Ui.h"
 #include "i18n/catalog/Brand.h"
 #include "i18n/catalog/Gui.h"
+#include "i18n/catalog/ModelExport.h"
 #include "i18n/catalog/Render.h"
 
 #include "imgui.h"
@@ -24,6 +25,7 @@ namespace fs = std::filesystem;
 namespace i18n = spirula::i18n;
 namespace msg = spirula::i18n::msg::gui;
 namespace rmsg = spirula::i18n::msg::render;
+namespace xmsg = spirula::i18n::msg::model_export;
 using spirula::i18n::Msg;
 
 namespace gui {
@@ -476,6 +478,7 @@ void GuiApp::draw_recent_menu(const RecentItem& it, int tab_kind) {
         set_mesh_source(it.path);
         go_to(Screen::Mesh);
     }
+    if (model && splats && ui::MenuItem(xmsg::menu_export)) open_export(it.path);
     ImGui::Separator();
     if (ui::MenuItem(msg::home_recent_show)) show_in_folder(it.path);
     if (ui::MenuItem(msg::home_recent_copy)) ImGui::SetClipboardText(it.path.c_str());
