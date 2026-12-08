@@ -84,6 +84,61 @@ bool combo_msgs(const char* id, int* cur, const Msg* const* items, int n) {
     return ui::ComboRaw(id, cur, v);
 }
 
+// A stepping drag under the app's own slider skin. The drag stays unquantized:
+// Shift quantizes only what is shown, so the pointer carries the value across a
+// step. Written to move into Ui.h unchanged.
+bool snap_slider(const char* id, float* v, float lo, float hi, float step,
+                 const char* fmt) {
+    return ui::detail::track_slider(
+        false, 0.0,
+        [&] {
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = std::max(1.0f, ImGui::CalcItemWidth());
+            const float h = ImGui::GetFrameHeight();
+            ui::InvisibleButtonRaw(id, ImVec2(w, h));
+            float* drag = ImGui::GetStateStorage()->GetFloatRef(ImGui::GetID(id), *v);
+            bool moved = false;
+            if (ImGui::IsItemActivated()) {
+                *drag = std::clamp(lo + (ImGui::GetIO().MousePos.x - p.x) / w * (hi - lo), lo, hi);
+                moved = true;
+            } else if (ImGui::IsItemActive() && ImGui::GetIO().MouseDelta.x != 0.0f) {
+                *drag = std::clamp(*drag + ImGui::GetIO().MouseDelta.x / w * (hi - lo), lo, hi);
+                moved = true;
+            }
+            if (moved) {
+                const bool snap = step > 0.0f && ImGui::GetIO().KeyShift;
+                *v = snap ? std::clamp(std::round(*drag / step) * step, lo, hi) : *drag;
+            }
+            // Tick marks at every stop: what tells a snapping field from an
+            // ordinary slider.
+            if (step > 0.0f) {
+                const float pad = 2.0f;
+                const float usable = std::max(1.0f, w - 2.0f * pad);
+                const float grab = std::min(ImGui::GetStyle().GrabMinSize, usable);
+                const int stops = (int)std::floor((hi - lo) / step) + 1;
+                if (stops <= 60) {
+                    ImDrawList* dl = ImGui::GetWindowDrawList();
+                    const ImU32 col = ImGui::GetColorU32(ImGuiCol_Text, 0.55f);
+                    for (int k = 0; k < stops; k++) {
+                        const float at = lo + (float)k * step;
+                        if (at > hi) break;
+                        const float x = p.x + pad + 0.5f * grab +
+                                        std::clamp((at - lo) / (hi - lo), 0.0f, 1.0f) * (usable - grab);
+                        dl->AddLine(ImVec2(x, p.y + h - 6.0f), ImVec2(x, p.y + h - 1.0f), col, 1.0f);
+                    }
+                }
+            }
+            char text[32];
+            std::snprintf(text, sizeof text, fmt, *v);
+            const ImVec2 ts = ImGui::CalcTextSize(text);
+            ImGui::GetWindowDrawList()->AddText(
+                ImVec2(p.x + (w - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f),
+                ImGui::GetColorU32(ImGuiCol_Text), text);
+            return moved;
+        },
+        [&] { return ui::detail::slider_fraction(*v, lo, hi, 0); });
+}
+
 }  // namespace
 
 
@@ -1022,13 +1077,14 @@ void RenderSession::draw_effects_section(float full) {
             project_changed();
         }
         ui::help_on_hover(msg::background_help);
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!sky_backdrop);
-        if (ui::IconButtonRaw("##bgbrowse", Icon::Folder) && _pick)
-            _pick(Pick::Background,
-                  img.empty() ? std::string() : fs::u8path(img).parent_path().u8string(), "");
-        ImGui::EndDisabled();
-        ui::help_on_hover(msg::pick_background);
+        // The picker belongs to the image backdrop; the colour one has none.
+        if (sky_backdrop) {
+            ImGui::SameLine();
+            if (ui::IconButtonRaw("##bgbrowse", Icon::Folder) && _pick)
+                _pick(Pick::Background,
+                      img.empty() ? std::string() : fs::u8path(img).parent_path().u8string(), "");
+            ui::help_on_hover(msg::pick_background);
+        }
         if (sky_backdrop && !img.empty()) {
             ImGui::SameLine();
             if (ui::IconButtonRaw("##bgclear", Icon::Close)) {
@@ -1036,8 +1092,9 @@ void RenderSession::draw_effects_section(float full) {
                 project_changed();
             }
         }
-        // The colour, wherever it shows: behind a model with no sky too.
-        if (!sky_backdrop || ((img.empty() || !img_error.empty()) && !_sky_all)) {
+        // The colour, in the colour backdrop only: an image backdrop says
+        // nothing about it, and the line below already says what shows.
+        if (!sky_backdrop) {
             ImGui::SameLine();
             if (ui::ColorEdit3Raw("##bg", _project.background, ImGuiColorEditFlags_NoInputs))
                 project_changed();
@@ -1062,6 +1119,16 @@ void RenderSession::draw_effects_section(float full) {
         }
         if (!img_error.empty()) ui::TextColoredWrappedRaw(kErr, line);
         else ui::TextDisabledWrappedRaw(line);
+    }
+    // A panorama is read with this scene's own up axis, so only where its
+    // middle column points is left to the user.
+    if (sky_backdrop && !img.empty() && img_error.empty()) {
+        float heading = _project.background_heading;
+        if (snap_slider("##bgheading", &heading, 0.0f, 360.0f, 45.0f, "%.0f\xc2\xb0")) {
+            _project.background_heading = heading;
+            project_changed();
+        }
+        ui::help_on_hover(msg::image_heading_help);
     }
 
     // The models, and how each is drawn.

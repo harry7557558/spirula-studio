@@ -24,7 +24,7 @@ namespace {
 // measured on. Early, since the in-process decoder reads from the start.
 constexpr int64_t kFrames[] = {15, 45, 90};
 #ifdef SS_HAVE_VIDEO
-constexpr float kScale = 0.5f;
+constexpr float kScale = 0.5f;   // the half size those frames are decoded at
 #endif
 
 std::string lower_ext(const std::string& path) {
