@@ -30,6 +30,11 @@ int main() {
     expect(compact_count(250000), "250K", "250K");
     expect(compact_count(999), "999", "below a thousand");
     expect(compact_count(30000), "30K", "steps");
+    expect(compact_count(100000), "100K", "100K");
+    expect(compact_count(1504000), "1.504M", "not rounded to 1.5M");
+    expect(compact_count(1234567), "1.234567M", "every digit kept");
+    expect(compact_count(999999), "999.999K", "never rounds up to 1000K");
+    expect(compact_count(2000000000), "2B", "billions");
 
     TrainConfig cfg;
     cfg.data = "/scans/city";

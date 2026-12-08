@@ -12,7 +12,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <cstdio>
 #include <filesystem>
 #include <string>
 
@@ -20,17 +19,20 @@ namespace spirula {
 
 inline constexpr const char* kDefaultRunName = "<dataset>_<time>";
 
-// 10000000 -> "10M", 1500000 -> "1.5M", 250000 -> "250K".
+// 10000000 -> "10M", 1504000 -> "1.504M", 250000 -> "250K". Exact, so two
+// different counts never give the same name.
 inline std::string compact_count(int64_t n) {
-    static constexpr struct { int64_t unit; const char* suffix; } kUnits[] = {
-        {1000000000, "B"}, {1000000, "M"}, {1000, "K"}};
+    static constexpr struct { int64_t unit; int digits; const char* suffix; } kUnits[] = {
+        {1000000000, 9, "B"}, {1000000, 6, "M"}, {1000, 3, "K"}};
     for (const auto& u : kUnits) {
         if (n < u.unit) continue;
-        char buf[32];
-        std::snprintf(buf, sizeof buf, "%.2f", (double)n / (double)u.unit);
-        std::string s = buf;
-        s.erase(s.find_last_not_of('0') + 1);
-        if (s.back() == '.') s.pop_back();
+        std::string s = std::to_string(n / u.unit);
+        if (const int64_t rest = n % u.unit) {
+            std::string frac = std::to_string(rest);
+            frac.insert(0, u.digits - frac.size(), '0');
+            frac.erase(frac.find_last_not_of('0') + 1);
+            s += "." + frac;
+        }
         return s + u.suffix;
     }
     return std::to_string(n);
