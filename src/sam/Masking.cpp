@@ -300,7 +300,9 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
     // No decoder passes for a second mask nobody reads.
     const std::vector<std::string> no_phrases;
     const std::vector<std::string>& feat = features_out ? s.feat : no_phrases;
-    const auto [scaled_w, scaled_h] = mask_grid_size(image.width, image.height, s.opts.max_size);
+    const auto scaled_size = mask_grid_size(image.width, image.height, s.opts.max_size);
+    const int scaled_w = scaled_size.first;
+    const int scaled_h = scaled_size.second;
     const bool capped = scaled_w != image.width || scaled_h != image.height;
     const bool resize_rgb = capped && (s.subject_mode || !s.opts.detector.empty());
     nn::Image scaled_rgb;
