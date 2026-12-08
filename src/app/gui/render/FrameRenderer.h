@@ -193,13 +193,19 @@ private:
         bool ready = false;
         bool flip = false;              // rows top-down (a worker's) or GL's
         unsigned tex = 0;
+        // The seam strip (seam_strip_half) of pass `of`, which it is drawn into.
+        bool strip = false;
+        int of = -1;
     };
     void submit(Pass& p);
-    unsigned draw_gl_layer(Slot& s, const LayerSpec& l, const SourceStyle& style);
+    unsigned draw_gl_layer(Slot& s, const LayerSpec& l, const SourceStyle& style, bool strip);
     bool ensure_compositor();
-    // `dst` becomes mix(a, b, w), rows GL's way up; `b` may be 0.
-    void blend(unsigned a, bool flip_a, unsigned b, bool flip_b, float w, unsigned dst);
+    // `dst` becomes mix(a, b, w), rows GL's way up; `b` may be 0. `seam`:
+    // the strip `b` drawn over `a`'s seam instead. `w` x `h`: `dst`'s size, 0 the frame's.
+    void blend(unsigned a, bool flip_a, unsigned b, bool flip_b, float w, unsigned dst,
+               bool seam = false, int width = 0, int height = 0);
     unsigned target(int index);
+    unsigned strip_target(int index);
     unsigned sky_of(int source);
     // The panorama as `layer` draws it, through its model's tone curve.
     unsigned image_of(int layer, int transfer);
@@ -232,8 +238,10 @@ private:
     // The blend pass and the textures passes and layers land in.
     unsigned _blend_prog = 0, _blend_fbo = 0;
     int _bu[6] = {};
-    unsigned _tex_pool[6] = {};
+    unsigned _tex_pool[10] = {};
     int _pool_w = 0, _pool_h = 0;
+    unsigned _strip_pool[4] = {};
+    int _strip_w = 0, _strip_h = 0;
 };
 
 }  // namespace gui::render

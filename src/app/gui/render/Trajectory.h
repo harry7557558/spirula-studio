@@ -22,6 +22,11 @@ struct CameraState {
     void c2w(double out[12]) const;
 };
 
+// A full panorama draws its seam again in the middle of a strip `2 * half`
+// wide, seen by the camera turned half a turn about its own y; 0: no strip.
+int seam_strip_half(const Lens& l, int w);
+CameraState turned_half(const CameraState& c);
+
 // Precomputed once per edit of the project, then evaluated per frame.
 class Trajectory {
 public:

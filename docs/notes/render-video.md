@@ -243,6 +243,17 @@ since 3DGUT cuts a large splat near the camera along its square tiles. The
 viewport, which never distorts, keeps its own three and the model's own
 default.
 
+A full panorama's seam cuts what crosses it: a 3DGS splat is drawn on its
+centre's side only, a point sprite stops at the frame's edge and a mesh drops
+the triangles across it. So each of its passes is drawn twice: the frame, and
+a strip a sixteenth of its width each side of the seam (`seam_strip_half`),
+seen by the camera turned half a turn about its own up axis (`turned_half`),
+which puts the seam in the strip's middle. Strip column k is the frame's
+column (k - half) mod width, ray for ray; the blend pass takes the strip
+within three quarters of `half` of the seam and fades back to the frame by
+`half`. It costs an eighth more pixels, and leaves the rest of the frame
+untouched.
+
 The keys are drawn with the web viewer's frustum (`data/FrustumTemplate.h`,
 viewer/js/dataset.js `frustumTemplate`, which the viewport's own dataset
 cameras now use too): the border at 16 segments an edge through
@@ -640,6 +651,7 @@ macOS have no desktop-GL EGL and keep the window.
 eased ends, constant speed, C2 joins against Catmull-Rom's C1, closed loops
 (a circle stays a circle within 1%, a looped full turn keeps turning through
 the seam), rigid transforms of the path, aim and roll, the lens arithmetic,
+the seam strip's camera and its column-for-column rays,
 JSON round trips including older files, moved-project copies, dataset lens
 clustering, the lens glide between keys, when each key is passed at
 constant speed, per-key looks and their JSON, the refit after a deletion (an

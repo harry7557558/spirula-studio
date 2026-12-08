@@ -374,6 +374,18 @@ vec4 fetch(sampler2D t, int flip, vec2 uv) {
 }
 void main() {
     vec4 a = fetch(u_t0, u_flip0, v_uv);
+    if (u_has1 == 2) {
+        // The seam strip: its column k is this frame's (k - hw) mod width, and
+        // it replaces the frame within 3/4 hw of the seam, fading out by hw.
+        ivec2 sz = textureSize(u_t0, 0), p = ivec2(gl_FragCoord.xy);
+        int hw = textureSize(u_t1, 0).x / 2;
+        int k = p.x < sz.x / 2 ? p.x + hw : p.x - sz.x + hw;
+        int row = u_flip1 == 1 ? sz.y - 1 - p.y : p.y;
+        vec4 b = texelFetch(u_t1, ivec2(clamp(k, 0, 2 * hw - 1), row), 0);
+        float d = min(float(p.x) + 0.5, float(sz.x - p.x) - 0.5);
+        frag = mix(a, b, 1.0 - smoothstep(0.75 * float(hw), float(hw), d));
+        return;
+    }
     vec4 b = u_has1 == 1 ? fetch(u_t1, u_flip1, v_uv) : a;
     frag = mix(a, b, u_w);
 }
@@ -491,7 +503,9 @@ void FrameRenderer::destroy_gl() {
     reload_image();
     for (unsigned& t : _tex_pool)
         if (t) { GLuint g = t; glDeleteTextures(1, &g); t = 0; }
-    _pool_w = _pool_h = 0;
+    for (unsigned& t : _strip_pool)
+        if (t) { GLuint g = t; glDeleteTextures(1, &g); t = 0; }
+    _pool_w = _pool_h = _strip_w = _strip_h = 0;
     if (_blend_fbo) { GLuint f = _blend_fbo; glx::DeleteFramebuffers(1, &f); _blend_fbo = 0; }
     if (_blend_prog) { glx::DeleteProgram(_blend_prog); _blend_prog = 0; }
     if (_fbo) { GLuint f = _fbo; glx::DeleteFramebuffers(1, &f); _fbo = 0; }
@@ -726,6 +740,15 @@ void FrameRenderer::request(const FrameSpec& f) {
             _passes.push_back(p);
         }
     }
+    if (seam_strip_half(f.cam.lens, f.width) > 0) {
+        const int n = (int)_passes.size();
+        for (int i = 0; i < n; i++) {
+            Pass p = _passes[(size_t)i];
+            p.strip = true;
+            p.of = i;
+            _passes.push_back(p);
+        }
+    }
     for (Pass& p : _passes) submit(p);
 }
 
@@ -740,13 +763,14 @@ void FrameRenderer::submit(Pass& p) {
         if (&o != &p && ol.source == l.source && o.id && !o.ready) return;   // its turn comes
     }
     const SourceStyle& style = l.style[std::clamp(p.variant, 0, 1)];
-    const CameraState& c = _spec.cam;
+    const CameraState c = p.strip ? turned_half(_spec.cam) : _spec.cam;
+    const int half = seam_strip_half(c.lens, _spec.width);
     ViewRequest q;
     camera_in(c, s.view.norm_to_world, q.c2w);
     float intr[4];
     lens_intrinsics(c.lens, _spec.width, _spec.height, intr, s.view.norm_to_world.s);
-    q.fx = intr[0]; q.fy = intr[1]; q.cx = intr[2]; q.cy = intr[3];
-    q.W = _spec.width;
+    q.fx = intr[0]; q.fy = intr[1]; q.cx = p.strip ? (float)half : intr[2]; q.cy = intr[3];
+    q.W = p.strip ? 2 * half : _spec.width;
     q.H = _spec.height;
     const int proj = std::clamp((int)c.lens.projection, 0, kNumProjections - 1);
     q.model = kModelNames[proj];
@@ -827,7 +851,7 @@ void FrameRenderer::submit(Pass& p) {
 }
 
 unsigned FrameRenderer::draw_gl_layer(Slot& s, const LayerSpec& l,
-                                      const SourceStyle& style) {
+                                      const SourceStyle& style, bool strip) {
     if (s.gl_failed) return 0;
     if (!s.gl) {
         s.gl = std::make_unique<PreviewRenderer>();
@@ -842,7 +866,7 @@ unsigned FrameRenderer::draw_gl_layer(Slot& s, const LayerSpec& l,
             return 0;
         }
     }
-    const CameraState& c = _spec.cam;
+    const CameraState c = strip ? turned_half(_spec.cam) : _spec.cam;
     float c2w[12];
     camera_in(c, s.view.norm_to_world, c2w);
     float view[16];
@@ -855,9 +879,10 @@ unsigned FrameRenderer::draw_gl_layer(Slot& s, const LayerSpec& l,
     }
     view[12] = view[13] = view[14] = 0.0f;
     view[15] = 1.0f;
-    const int W = _spec.width, H = _spec.height;
+    const int W = strip ? 2 * seam_strip_half(c.lens, _spec.width) : _spec.width;
+    const int H = _spec.height;
     float intr[4];
-    lens_intrinsics(c.lens, W, H, intr, s.view.norm_to_world.s);
+    lens_intrinsics(c.lens, _spec.width, H, intr, s.view.norm_to_world.s);
 
     PreviewStyle ps;
     ps.transparent = true;
@@ -894,15 +919,16 @@ unsigned FrameRenderer::draw_gl_layer(Slot& s, const LayerSpec& l,
                         style.cameras, 1.0f, false, &ps);
 }
 
-unsigned FrameRenderer::target(int index) {
-    const int W = _spec.width, H = _spec.height;
-    if (W != _pool_w || H != _pool_h) {
-        for (unsigned& t : _tex_pool)
-            if (t) { GLuint g = t; glDeleteTextures(1, &g); t = 0; }
-        _pool_w = W;
-        _pool_h = H;
+namespace {
+// Texture `index` of `pool`, all `W` x `H`; a new size remakes them.
+unsigned pool_texture(unsigned* pool, int n, int& pool_w, int& pool_h, int W, int H, int index) {
+    if (W != pool_w || H != pool_h) {
+        for (int i = 0; i < n; i++)
+            if (pool[i]) { GLuint g = pool[i]; glDeleteTextures(1, &g); pool[i] = 0; }
+        pool_w = W;
+        pool_h = H;
     }
-    unsigned& t = _tex_pool[std::clamp(index, 0, 5)];
+    unsigned& t = pool[std::clamp(index, 0, n - 1)];
     if (!t) {
         GLuint g = 0;
         glGenTextures(1, &g);
@@ -916,6 +942,17 @@ unsigned FrameRenderer::target(int index) {
         glBindTexture(GL_TEXTURE_2D, 0);
     }
     return t;
+}
+}  // namespace
+
+// 0-3 the passes, 4-5 the layers, 6-9 the passes with their seams drawn in.
+unsigned FrameRenderer::target(int index) {
+    return pool_texture(_tex_pool, 10, _pool_w, _pool_h, _spec.width, _spec.height, index);
+}
+
+unsigned FrameRenderer::strip_target(int index) {
+    const int w = 2 * seam_strip_half(_spec.cam.lens, _spec.width);
+    return pool_texture(_strip_pool, 4, _strip_w, _strip_h, w, _spec.height, index);
 }
 
 bool FrameRenderer::poll(double wait) {
@@ -946,7 +983,7 @@ bool FrameRenderer::poll(double wait) {
         if (!res.error.empty() || res.rgba8.empty()) {
             if (_error.empty()) _error = res.error;
         } else {
-            p.tex = target((int)i);
+            p.tex = p.strip ? strip_target(p.of) : target((int)i);
             glBindTexture(GL_TEXTURE_2D, p.tex);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, res.W, res.H, 0, GL_RGBA,
@@ -965,19 +1002,27 @@ bool FrameRenderer::poll(double wait) {
         const LayerSpec& l = p.layer ? _spec.b : _spec.a;
         Slot& s = *_slots[(size_t)l.source];
         if (s.view.kind == SourceView::Splats) continue;
-        const unsigned t = draw_gl_layer(s, l, l.style[std::clamp(p.variant, 0, 1)]);
+        const unsigned t = draw_gl_layer(s, l, l.style[std::clamp(p.variant, 0, 1)], p.strip);
         if (t) {
-            p.tex = target((int)i);
-            blend(t, false, 0, false, 0.0f, p.tex);
+            p.tex = p.strip ? strip_target(p.of) : target((int)i);
+            blend(t, false, 0, false, 0.0f, p.tex, false, p.strip ? _strip_w : 0);
             p.flip = false;
         }
         p.ready = true;
+    }
+    for (const Pass& st : _passes) {
+        Pass& m = _passes[(size_t)std::max(st.of, 0)];
+        if (!st.strip || !st.tex || !m.tex) continue;
+        const unsigned out = target(6 + st.of);
+        blend(m.tex, m.flip, st.tex, st.flip, 0.0f, out, true);
+        m.tex = out;
+        m.flip = false;
     }
     // Each layer: its one look, or its two mixed.
     for (int layer = 0; layer < 2; layer++) {
         const Pass* v[2] = {nullptr, nullptr};
         for (const Pass& p : _passes)
-            if (p.layer == layer && p.tex) v[std::clamp(p.variant, 0, 1)] = &p;
+            if (p.layer == layer && p.tex && !p.strip) v[std::clamp(p.variant, 0, 1)] = &p;
         const LayerSpec& l = layer ? _spec.b : _spec.a;
         if (v[0] && v[1]) {
             _layer_tex[layer] = target(4 + layer);
@@ -997,7 +1042,7 @@ bool FrameRenderer::poll(double wait) {
 }
 
 void FrameRenderer::blend(unsigned a, bool flip_a, unsigned b, bool flip_b, float w,
-                          unsigned dst) {
+                          unsigned dst, bool seam, int width, int height) {
     if (!ensure_compositor() || !_blend_prog) return;
     if (!_blend_fbo) {
         GLuint f = 0;
@@ -1006,7 +1051,7 @@ void FrameRenderer::blend(unsigned a, bool flip_a, unsigned b, bool flip_b, floa
     }
     glx::BindFramebuffer(GL_FRAMEBUFFER, _blend_fbo);
     glx::FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, dst, 0);
-    glViewport(0, 0, _spec.width, _spec.height);
+    glViewport(0, 0, width ? width : _spec.width, height ? height : _spec.height);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glx::UseProgram(_blend_prog);
@@ -1018,7 +1063,7 @@ void FrameRenderer::blend(unsigned a, bool flip_a, unsigned b, bool flip_b, floa
     glx::Uniform1i(_bu[1], 1);
     glx::Uniform1i(_bu[2], flip_a ? 1 : 0);
     glx::Uniform1i(_bu[3], flip_b ? 1 : 0);
-    glx::Uniform1i(_bu[4], b ? 1 : 0);
+    glx::Uniform1i(_bu[4], seam ? 2 : b ? 1 : 0);
     glx::Uniform1f(_bu[5], w);
     glx::BindVertexArray(_vao);
     glDrawArrays(GL_TRIANGLES, 0, 3);

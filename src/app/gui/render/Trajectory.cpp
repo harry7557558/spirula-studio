@@ -162,6 +162,19 @@ void CameraState::c2w(double out[12]) const {
     }
 }
 
+int seam_strip_half(const Lens& l, int w) {
+    if (l.projection != Projection::Equirect || w < 64) return 0;
+    return std::min(std::max((w / 16 + 7) / 8 * 8, 16), w / 4);
+}
+
+CameraState turned_half(const CameraState& c) {
+    CameraState t = c;
+    const double* q = c.rot;
+    // q times the half turn about y, (0, 0, 1, 0).
+    t.rot[0] = -q[2]; t.rot[1] = -q[3]; t.rot[2] = q[0]; t.rot[3] = q[1];
+    return t;
+}
+
 
 // ===========================================================================
 // Trajectory

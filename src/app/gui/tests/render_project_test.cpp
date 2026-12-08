@@ -1095,6 +1095,49 @@ void test_gif() {
           "at 60 frames a second it drops frames to keep every delay playable, and the time right");
 }
 
+// The seam strip sees what the frame's columns beside the seam see, column for column.
+void test_seam_strip() {
+    Lens pin, sphere;
+    sphere.projection = Projection::Equirect;
+    check(seam_strip_half(pin, 3840) == 0 && seam_strip_half(sphere, 3840) == 240 &&
+              seam_strip_half(sphere, 1920) == 120 && seam_strip_half(sphere, 100) == 16,
+          "a seam strip for a full panorama only, a sixteenth of it each side");
+    CameraState c;
+    c.lens = sphere;
+    const double q[4] = {0.8, 0.2, -0.4, 0.4};
+    const double n = std::sqrt(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
+    for (int k = 0; k < 4; k++) c.rot[k] = q[k] / n;
+    const CameraState t = turned_half(c);
+    double a[12], b[12];
+    c.c2w(a);
+    t.c2w(b);
+    double worst = 0.0;
+    for (int r = 0; r < 3; r++)
+        for (int k = 0; k < 4; k++)
+            worst = std::max(worst, std::fabs((k == 0 || k == 2 ? -a[r*4+k] : a[r*4+k]) - b[r*4+k]));
+    check(worst < 1e-12, "the strip's camera: the frame's turned half a turn about its own y");
+    // Each pixel's ray in the world, as the equirectangular renderers cast it.
+    const int W = 3840, H = 1920, half = seam_strip_half(sphere, W);
+    float in[4];
+    lens_intrinsics(sphere, W, H, in);
+    auto ray = [&](const double m[12], double cx, double px, double py, double out[3]) {
+        const double lon = (px - cx) / in[0], lat = (py - in[3]) / in[1];
+        const double cv[3] = {std::cos(lat) * std::sin(lon), std::sin(lat), std::cos(lat) * std::cos(lon)};
+        const double gl[3] = {cv[0], -cv[1], -cv[2]};
+        for (int r = 0; r < 3; r++) out[r] = m[r*4] * gl[0] + m[r*4+1] * gl[1] + m[r*4+2] * gl[2];
+    };
+    worst = 0.0;
+    for (int k = 0; k < 2 * half; k++)
+        for (const int y : {0, 700, 1919}) {
+            const int j = k < half ? k - half + W : k - half;
+            double u[3], v[3];
+            ray(a, in[2], j + 0.5, y + 0.5, u);
+            ray(b, half, k + 0.5, y + 0.5, v);
+            for (int d = 0; d < 3; d++) worst = std::max(worst, std::fabs(u[d] - v[d]));
+        }
+    check(worst < 1e-5, "strip column k sees what the frame's column (k - half) mod width sees");
+}
+
 }  // namespace
 
 int main() {
@@ -1114,6 +1157,7 @@ int main() {
     test_transitions();
     test_shot_mix();
     test_auto_primitive();
+    test_seam_strip();
     test_flight();
     test_gif();
     if (g_failures) {
