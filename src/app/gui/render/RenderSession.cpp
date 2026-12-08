@@ -157,6 +157,21 @@ void RenderSession::set_sources(std::vector<SourceInfo> sources) {
         _preview_key.clear();
     }
     if (!_have_project) return;
+
+    // Every model the project names is closed (Home): it belongs to nobody.
+    if (!_sync_models && !_sources.empty() && !_project.sources.empty()) {
+        bool orphaned = true;
+        for (size_t i = 0; orphaned && i < _project.sources.size(); i++)
+            for (const SourceInfo& o : _sources)
+                if (o.path == _project.sources[i].path ||
+                    (i < _src_uid.size() && _src_uid[i] && o.uid == _src_uid[i]))
+                    orphaned = false;
+        if (orphaned) {
+            _have_project = false;
+            return;
+        }
+    }
+
     follow_placement();
     follow_scene_up();
     reconcile_sources();
