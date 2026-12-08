@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <unordered_map>
 #include "core/Env.h"
 #include "core/GpuStall.h"
@@ -44,6 +45,7 @@ struct Stream::Impl {
     bool            recording = false;
     uint32_t        recorded = 0;   // dispatches in the command buffer being built
     double          predicted = 0;  // their GPU seconds, at each pipeline's rate
+    uint32_t        dispatch_limit = Stream::max_dispatches_per_batch();
 
     // One rate per pipeline, because a counted FLOP costs each kernel, and each
     // specialization of one, its own time: on an Intel UHD flash_attn ran at 8x
@@ -83,17 +85,24 @@ struct Stream::Impl {
     void*        ring_map = nullptr;
     VkDeviceSize ring_head = 0;
 
-    VkQueryPool query_pool = VK_NULL_HANDLE;
-    uint32_t    query_next = 0;
-    std::vector<std::string> query_names;
-    std::map<std::string, std::pair<uint64_t, double>> prof;  // name -> (n, ms)
+    struct Profile {
+        struct Slot {
+            VkQueryPool pool = VK_NULL_HANDLE;
+            std::vector<std::string> names;
+        };
+        Slot slots[kRing];
+        uint64_t timestamp_mask = 0;
+        std::vector<uint64_t> timestamps;
+        std::map<std::string, std::pair<uint64_t, double>> stats;  // name -> (n, ms)
+    };
+    std::unique_ptr<Profile> profile;
 
     bool initialized = false;
     bool drain_failed = false;
     std::vector<std::string> logged;  // entries, under SS_VK_SUBMIT_LOG only
 
     void init();
-    void resolveQueries();
+    void resolveQueries(int slot);
     void harvest(int slot);
     double rateOf(const spirula::SubmitBudget& b) const;
 };
@@ -148,19 +157,24 @@ void Stream::Impl::init() {
     vkGetPhysicalDeviceQueueFamilyProperties(ctx.physical(), &nqf, nullptr);
     std::vector<VkQueueFamilyProperties> qfp(nqf);
     vkGetPhysicalDeviceQueueFamilyProperties(ctx.physical(), &nqf, qfp.data());
-    if (ctx.timestampPeriod() > 0.0f && ctx.queueFamily() < nqf &&
-        qfp[ctx.queueFamily()].timestampValidBits > 0) {
+    const uint32_t timestamp_bits =
+        ctx.queueFamily() < nqf ? qfp[ctx.queueFamily()].timestampValidBits : 0;
+    if (ctx.timestampPeriod() > 0.0f && timestamp_bits > 0) {
         VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
         qpi.queryCount = 2 * kRing;
         NN_VK_CHECK(vkCreateQueryPool(ctx.device(), &qpi, nullptr, &submit_queries));
     }
 
-    if (ctx.profiling() && ctx.timestampPeriod() > 0.0f) {
+    if (ctx.profiling() && submit_queries) {
+        dispatch_limit = std::clamp(dispatch_limit, 1u, kMaxQueries / 2);
+        profile = std::make_unique<Profile>();
+        profile->timestamp_mask = UINT64_MAX >> (64 - timestamp_bits);
         VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        qpi.queryCount = kMaxQueries;
-        NN_VK_CHECK(vkCreateQueryPool(ctx.device(), &qpi, nullptr, &query_pool));
+        qpi.queryCount = 2 * dispatch_limit;
+        for (auto& slot : profile->slots)
+            NN_VK_CHECK(vkCreateQueryPool(ctx.device(), &qpi, nullptr, &slot.pool));
     }
 }
 
@@ -177,7 +191,9 @@ void Stream::shutdown() {
         Allocator::get().free(s.impl_->dl_addr);
         Allocator::get().free(s.impl_->ring_addr);
         Context& ctx = Context::get();
-        if (s.impl_->query_pool) vkDestroyQueryPool(ctx.device(), s.impl_->query_pool, nullptr);
+        if (s.impl_->profile)
+            for (const auto& slot : s.impl_->profile->slots)
+                if (slot.pool) vkDestroyQueryPool(ctx.device(), slot.pool, nullptr);
         if (s.impl_->submit_queries)
             vkDestroyQueryPool(ctx.device(), s.impl_->submit_queries, nullptr);
         if (s.impl_->timeline) vkDestroySemaphore(ctx.device(), s.impl_->timeline, nullptr);
@@ -263,11 +279,8 @@ VkCommandBuffer Stream::begin() {
         vkCmdWriteTimestamp(s.cbs[s.cur], VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                             s.submit_queries, 2 * s.cur);
     }
-    if (s.query_pool) {
-        vkCmdResetQueryPool(s.cbs[s.cur], s.query_pool, 0, kMaxQueries);
-        s.query_next = 0;
-        s.query_names.clear();
-    }
+    if (s.profile)
+        vkCmdResetQueryPool(s.cbs[s.cur], s.profile->slots[s.cur].pool, 0, 2 * s.dispatch_limit);
     return s.cbs[s.cur];
 }
 
@@ -359,6 +372,7 @@ void Stream::Impl::harvest(int slot) {
         if (floor_rate <= 0) floor_rate = kPriorFlops;
     }
     parts.clear();
+    if (profile) resolveQueries(slot);
 }
 
 double Stream::Impl::rateOf(const spirula::SubmitBudget& b) const {
@@ -388,7 +402,6 @@ void Stream::sync() {
         wait_timeline(ctx, s.timeline, &s.submitted);
     }
     for (int i = 0; i < Impl::kRing; ++i) s.harvest(i);
-    s.resolveQueries();
 }
 
 // The failure was already thrown to the operation that met it; teardown only logs.
@@ -429,23 +442,31 @@ Stream::Handoff Stream::handOff() {
 void Stream::setExternalCloser(void (*fn)()) { impl().external_closer = fn; }
 uint64_t    Stream::lastSubmitted() { return impl().submitted; }
 
-void Stream::Impl::resolveQueries() {
-    if (!query_pool || query_names.empty()) return;
+void Stream::Impl::resolveQueries(int slot) {
+    auto& batch = profile->slots[slot];
+    if (batch.names.empty()) return;
     Context& ctx = Context::get();
-    std::vector<uint64_t> ts(query_names.size() * 2);
-    VkResult r = vkGetQueryPoolResults(
-        ctx.device(), query_pool, 0, (uint32_t)ts.size(), ts.size() * sizeof(uint64_t),
-        ts.data(), sizeof(uint64_t), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
-    if (r == VK_SUCCESS) {
-        const double period = ctx.timestampPeriod() * 1e-6;  // ns -> ms
-        for (size_t i = 0; i < query_names.size(); ++i) {
-            auto& e = prof[query_names[i]];
-            e.first += 1;
-            e.second += (double)(ts[2 * i + 1] - ts[2 * i]) * period;
-        }
+    auto& ts = profile->timestamps;
+    ts.resize(batch.names.size() * 2);
+    auto read = [&](VkQueryResultFlags flags) {
+        return vkGetQueryPoolResults(ctx.device(), batch.pool, 0, (uint32_t)ts.size(),
+                                     ts.size() * sizeof(uint64_t), ts.data(), sizeof(uint64_t),
+                                     VK_QUERY_RESULT_64_BIT | flags);
+    };
+    VkResult result = read(0);
+#ifdef __APPLE__
+    // MoltenVK publishes query results in a host callback after the GPU signals.
+    if (result == VK_NOT_READY) result = read(VK_QUERY_RESULT_WAIT_BIT);
+#endif
+    NN_VK_CHECK(result);
+    const double period = ctx.timestampPeriod() * 1e-6;  // ns -> ms
+    for (size_t i = 0; i < batch.names.size(); ++i) {
+        auto& e = profile->stats[batch.names[i]];
+        const uint64_t ticks = (ts[2 * i + 1] - ts[2 * i]) & profile->timestamp_mask;
+        e.first += 1;
+        e.second += (double)ticks * period;
     }
-    query_names.clear();
-    query_next = 0;
+    batch.names.clear();
 }
 
 // ================
@@ -484,17 +505,18 @@ void Stream::dispatch(const char* entry, const SpecList& spec, uint32_t gx, uint
         vkCmdPushConstants(cb, Pipelines::get().layout(), VK_SHADER_STAGE_COMPUTE_BIT, 0,
                            params_size, params);
 
-    const bool prof = s.query_pool && s.query_next + 2 <= kMaxQueries;
-    if (prof)
-        vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, s.query_pool,
-                            s.query_next);
-    vkCmdDispatch(cb, gx, gy, gz);
-    if (prof) {
-        vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.query_pool,
-                            s.query_next + 1);
-        s.query_next += 2;
-        s.query_names.emplace_back(entry);
+    VkQueryPool query_pool = VK_NULL_HANDLE;
+    uint32_t query = 0;
+    if (s.profile) {
+        auto& batch = s.profile->slots[s.cur];
+        query_pool = batch.pool;
+        query = 2 * (uint32_t)batch.names.size();
+        batch.names.emplace_back(entry);
+        vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, query_pool, query);
     }
+    vkCmdDispatch(cb, gx, gy, gz);
+    if (query_pool)
+        vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, query_pool, query + 1);
     barrier(cb);
     s.predicted += seconds;
     if (work > 0) {
@@ -511,20 +533,11 @@ void Stream::dispatch(const char* entry, const SpecList& spec, uint32_t gx, uint
         return;
     }
 
-    // Cap how much goes into one command buffer. A SAM 3 image encode records
-    // thousands of dispatches, and left unbounded that is a single batch on
-    // Intel/ANV whose results come out wrong AND differ run to run -- the
-    // per-dispatch barriers above stop being honoured somewhere inside it.
-    // Splitting at a submission boundary fixes it exactly (verified against the
-    // NVIDIA result, bit for bit), and there is no reason to want an unbounded
-    // batch anyway: submitting sooner lets the GPU start while the host is
-    // still recording, and the four-deep ring keeps the host from running away.
-    if (++s.recorded >= max_dispatches_per_batch() || s.predicted >= s.target) flush();
+    if (++s.recorded >= s.dispatch_limit || s.predicted >= s.target) flush();
 }
 
-// Dispatches per command buffer. 64 is comfortably below where ANV starts
-// misbehaving (thousands) and high enough that the per-submit cost is noise;
-// SS_NN_BATCH_DISPATCHES overrides it, 0 = unbounded (the old behaviour).
+// 64 keeps submissions cheap and avoids the run-to-run output differences
+// seen in very large Intel/ANV batches. SS_NN_BATCH_DISPATCHES=0 disables this cap.
 uint32_t Stream::max_dispatches_per_batch() {
     static const uint32_t v = [] {
         const char* e = spirula::env("NN_BATCH_DISPATCHES");
@@ -665,16 +678,20 @@ void Stream::download(void* dst, DevicePtr src, VkDeviceSize bytes) {
 // Profiling
 // ================
 
-void Stream::report() {
+uint64_t Stream::report() {
     Impl& s = impl();
     sync();
-    if (s.prof.empty()) return;
-    std::vector<std::pair<std::string, std::pair<uint64_t, double>>> v(s.prof.begin(),
-                                                                      s.prof.end());
+    if (!s.profile || s.profile->stats.empty()) return 0;
+    const auto& stats = s.profile->stats;
+    std::vector<std::pair<std::string, std::pair<uint64_t, double>>> v(stats.begin(), stats.end());
     std::sort(v.begin(), v.end(),
               [](const auto& a, const auto& b) { return a.second.second > b.second.second; });
     double total = 0;
-    for (auto& e : v) total += e.second.second;
+    uint64_t count = 0;
+    for (const auto& e : v) {
+        total += e.second.second;
+        count += e.second.first;
+    }
     NN_LOG_INFO("[profile] %-34s %10s %8s %10s\n", "kernel", "total_ms", "count",
                   "avg_us");
     for (auto& e : v)
@@ -682,6 +699,7 @@ void Stream::report() {
                       e.second.second, (unsigned long long)e.second.first,
                       1e3 * e.second.second / (double)e.second.first);
     NN_LOG_INFO("[profile] %-34s %10.2f\n", "TOTAL", total);
+    return count;
 }
 
 }  // namespace vk

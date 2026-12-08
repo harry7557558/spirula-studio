@@ -62,8 +62,8 @@ struct LinearOpts {
 
 // out[M, N] = act(alpha * x[M, K] @ w[N, K]^T + bias + residual)
 //
-// `w` may be F16 (the normal case for checkpoint weights) or F32; `x` and `out`
-// are F32. The weight layout is PyTorch's [out_features, in_features] verbatim.
+// `w`, `x`, and `out` may be F16 or F32 (F16 `out` requires the FP16 tier).
+// The weight layout is PyTorch's [out_features, in_features] verbatim.
 void linear(const Tensor& out, const Tensor& x, const Tensor& w,
             const LinearOpts& opts = {});
 
@@ -81,6 +81,15 @@ void matmul_nt(const Tensor& out, const Tensor& a, const Tensor& b, float alpha 
 // precision and a numerical difference is worth being able to bisect.
 bool coop_matrix_enabled();
 void set_coop_matrix_enabled(bool on);
+
+// Model opt-in. SS_NN_FP16=0 also disables the tier when the runtime switch is on.
+bool fp16_activations_enabled();
+void set_fp16_activations_enabled(bool on);
+
+// The Tiered Fast Path needs 32 KiB of shared memory. SS_NN_GEMM_FAST=0
+// disables it for the process; the runtime switch also allows in-process A/B.
+bool coop_gemm_fast_enabled();
+void set_coop_gemm_fast_enabled(bool on);
 
 // Which tiled fp32 kernel the big shapes use; OpGemm.cpp measures it per
 // device. This forces it, so one process can check both -- they accumulate over
@@ -141,8 +150,7 @@ bool fp16_active();
 // Normalization
 // ================
 
-// LayerNorm over the last dimension. `residual`, when present, is added to x
-// first -- the post-norm pattern `x = LN(x + sublayer(x))`.
+// LayerNorm over the last dimension. A residual uses the output dtype and is added before normalization.
 void layer_norm(const Tensor& out, const Tensor& x, const Tensor& w, const Tensor& b,
                 float eps = 1e-5f, const Tensor& residual = {});
 
@@ -160,8 +168,13 @@ void group_norm(vk::Arena& arena, const Tensor& out, const Tensor& x, const Tens
 // Attention
 // ================
 
+// NV attention tier. SS_NN_COOPMAT2=0 disables it at device creation.
+bool coop_matrix2_enabled();
+void set_coop_matrix2_enabled(bool on);
+
 struct AttnOpts {
     bool allow_coop = true;
+    bool allow_fp16_pv = false;  // Opt in to FP16 softmax probabilities and values for P @ V.
     int   n_heads = 1;
     int   head_dim = 0;
     float scale = 0.0f;          // 0 -> 1/sqrt(head_dim)
@@ -173,6 +186,7 @@ struct AttnOpts {
     int64_t q_stride = 0, k_stride = 0, v_stride = 0, out_stride = 0;
     // For AttnBias::Full: element strides of the [n_heads][nq][nk] bias.
     int64_t bias_stride_h = 0, bias_stride_q = 0;
+    int64_t bias_stride_b = 0;  // PerKey, Full or Window; 0 broadcasts
     // Scratch for flash-decoding. When a problem has too few (queries x heads)
     // to fill the device -- one head over a few thousand queries, which is what
     // memory attention is -- the key range is split across extra workgroups and
@@ -191,6 +205,9 @@ struct AttnOpts {
 // the tiling and why it has to be this way.
 void attention(const Tensor& out, const Tensor& q, const Tensor& k, const Tensor& v,
                int64_t nq, int64_t nk, const AttnOpts& opts);
+
+// Aligned arena workspace for flash-decoding, when selected.
+uint64_t attention_scratch_bytes(int64_t nq, int64_t nk, const AttnOpts& opts);
 
 // In-place axial RoPE; freqs[n, head_dim/2, 2] holds (cos, sin).
 // split_half pairs dimensions i and i+head_dim/2 instead of 2i and 2i+1.
@@ -238,6 +255,7 @@ struct ConvOpts {
 // Runs as chunked im2col + GEMM; `arena` supplies the column workspace.
 void conv2d(vk::Arena& arena, const Tensor& out, const Tensor& in, const Tensor& w,
             int kh, int kw, const ConvOpts& opts = {});
+uint64_t conv2d_im2col_bytes(int64_t positions, int64_t row_elements);
 
 // Depthwise (groups == channels); w is [C, kh, kw].
 void conv2d_depthwise(const Tensor& out, const Tensor& in, const Tensor& w, int kh,

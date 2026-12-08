@@ -33,7 +33,7 @@ void mha_fused(vk::Arena& arena, const nn::Tensor& out, const nn::Tensor& q_src,
                const nn::Tensor& in_w, const nn::Tensor& in_b, const nn::Tensor& out_w,
                const nn::Tensor& out_b, int n_heads,
                nn::AttnBias bias_mode = nn::AttnBias::None, const nn::Tensor& bias = {},
-               const nn::Tensor& residual = {});
+               const nn::Tensor& residual = {}, int batch = 1);
 
 // SAM's Attention module: separate q/k/v projections and an internal dimension
 // that may be smaller than the embedding dimension (downsample_rate = 2 gives
@@ -118,29 +118,35 @@ void encode_geometry(const SamModel& m, vk::Arena& arena,
                      const std::vector<Exemplar>& boxes, const nn::Tensor& img_feats,
                      const nn::Tensor& img_pe, const nn::Tensor& out);
 
-// Fusion encoder: 6 pre-norm layers of image self-attention + cross-attention
-// to the prompt tokens. In-place on `feats` ([grid*grid, D]).
+// Fusion encoder, in place on [batch * grid * grid, D].
 void fusion_encoder(const SamModel& m, vk::Arena& arena, const nn::Tensor& feats,
                     const nn::Tensor& pos, const nn::Tensor& prompt, int64_t n_prompt,
-                    const nn::Tensor& prompt_bias, bool prefix_done = false);
+                    const nn::Tensor& prompt_bias, bool prefix_done = false, int batch = 1);
 
 void fusion_encoder_prefix(const SamModel& m, vk::Arena& arena,
                            const nn::Tensor& feats, const nn::Tensor& pos);
 
 struct DetrOutputs {
-    nn::Tensor queries;        // [num_queries, D]  -- post-norm object queries
-    nn::Tensor boxes;          // [num_queries, 4]  -- cxcywh in [0, 1]
-    nn::Tensor class_scores;   // [num_queries]     -- logits
-    nn::Tensor presence;       // [1]               -- logit
+    nn::Tensor queries;        // [batch * num_queries, D], post-norm object queries
+    nn::Tensor boxes;          // [batch * num_queries, 4], cxcywh in [0, 1]
+    nn::Tensor class_scores;   // [batch * num_queries] logits
+    nn::Tensor presence;       // [batch] logits
 };
 
-// Writes [head, query + 1, y, x], with a zero presence row per head.
-void build_box_rpb(const SamModel& m, const nn::Tensor& boxes, const nn::Tensor& out);
+// Writes [batch, head, query + 1, y, x], with a zero presence row per head.
+void build_box_rpb(const SamModel& m, const nn::Tensor& boxes, const nn::Tensor& out,
+                   int batch = 1);
 
 void detr_decoder(const SamModel& m, vk::Arena& arena, const nn::Tensor& enc_feats,
                   const nn::Tensor& enc_pos, const nn::Tensor& prompt, int64_t n_prompt,
                   const nn::Tensor& prompt_bias, const nn::Tensor& prompt_valid,
-                  DetrOutputs& out);
+                  DetrOutputs& out, int batch = 1);
+
+uint64_t concept_prompt_scratch_bytes(const SamModel& m, vk::Arena& arena, int64_t tokens);
+uint64_t concept_mask_scratch_bytes(const SamModel& m, vk::Arena& arena, int64_t tokens,
+                                    int64_t masks, uint64_t stride, nn::DType act_dt);
+uint64_t concept_batch_bytes(const SamModel& m, vk::Arena& arena, int batch, int64_t tokens,
+                             uint64_t prompt_scratch, uint64_t mask_scratch, nn::DType act_dt);
 
 // Segmentation head: cross-attend the fusion output to the prompt, run the
 // pixel decoder over the FPN levels, and dot the per-query mask embedding with

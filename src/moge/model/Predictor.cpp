@@ -193,10 +193,11 @@ Prediction Predictor::predict(const float* rgb, int width, int height,
     const bool want_points = opts.want_depth;
     const bool want_normal = opts.want_normal && h.has_normal;
     const bool want_mask = h.has_mask;
-    const Features f = m.encode(image);
+    const int refine_steps = want_points && h.has_refiner ? std::max(opts.refine_steps, 0) : 0;
+    // Small depth changes can move points between the refiner's voxels.
+    const Features f = m.encode(image, refine_steps == 0);
     Outputs o;
-    m.decode(f, height, width, want_points, want_normal, want_mask, &o,
-             std::max(opts.refine_steps, 0));
+    m.decode(f, height, width, want_points, want_normal, want_mask, &o, refine_steps);
 
     // Growing the arena rebases it, so an under-reserve is silent corruption
     // rather than a fault: whatever was allocated first comes back as whatever

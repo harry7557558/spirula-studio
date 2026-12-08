@@ -32,11 +32,9 @@ struct Session::Impl {
     // request spelled differently but naming the same GPU reuses the weights.
     std::string          device_selector;
 
-    // Text + exemplar tokens, the padding bias every prompt-facing attention
-    // applies, and the pooling weights DotProductScoring needs. Returns the
-    // token count. Arena-backed: valid until the caller's scope rewinds.
-    int64_t buildPrompt(const ConceptPrompt& prompt, const nn::Tensor& text_only_geometry,
-                        nn::Tensor& out_prompt, nn::Tensor& out_bias, nn::Tensor& out_valid);
+    // Write the unpadded rows and their attention bias and pooling weights.
+    void buildPrompt(const ConceptPrompt& prompt, const nn::Tensor& text_only_geometry,
+                     const nn::Tensor& out_prompt, float* bias, float* valid);
 
     // Point/box prompt tokens for the SAM decoder. Returns the token count.
     int64_t buildSparsePrompt(const VisualPrompt& prompt, nn::Tensor& out_sparse);

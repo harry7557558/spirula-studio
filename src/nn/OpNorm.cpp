@@ -39,27 +39,31 @@ void layer_norm(const Tensor& out, const Tensor& x, const Tensor& w, const Tenso
                 float eps, const Tensor& residual) {
     const int64_t rows = out.rows();
     const int64_t cols = out.cols();
-    NN_CHECK(out.dtype == DType::F32, "layer_norm output must be f32");
+    NN_CHECK(out.dtype == DType::F32 || out.dtype == DType::F16,
+             "layer_norm output must be float");
     NN_CHECK(x.cols() == cols, "layer_norm: x has %lld columns, out has %lld",
                (long long)x.cols(), (long long)cols);
+    if (residual.valid())
+        NN_CHECK(residual.dtype == out.dtype && residual.numel() >= out.numel(),
+                 "layer_norm: residual must match the output dtype and cover all elements");
     if (w.valid())
         NN_CHECK(w.numel() >= cols && b.numel() >= cols,
                    "layer_norm: affine parameters are shorter than %lld", (long long)cols);
 
     check_span("layer_norm", {w, b});
 
-    vk::SpecList spec{(uint32_t)(residual.valid() ? 1 : 0),
-                      (uint32_t)(x.dtype == DType::F16)};
-    const int64_t xe = dtype_size(x.dtype);
-    const int64_t per = span_rows_even("layer_norm", cols * std::max<int64_t>(4, xe));
+    const KernelName entry = activation_entry("norm.layer_norm", out.dtype);
+    vk::SpecList spec{(uint32_t)residual.valid(), (uint32_t)(x.dtype == DType::F16)};
+    const int64_t xe = dtype_size(x.dtype), oe = dtype_size(out.dtype);
+    const int64_t per = span_rows_even("layer_norm", cols * std::max(xe, oe));
     for (int64_t r0 = 0; r0 < rows; r0 += per) {
         LayerNormParams p{};
-        p.out = out.ptr + (uint64_t)(r0 * cols) * 4;
+        p.out = out.ptr + (uint64_t)(r0 * cols) * oe;
         p.x = x.ptr + (uint64_t)(r0 * cols) * xe;
         p.weight = vk::or_fallback(w.ptr);
         p.bias = vk::or_fallback(b.ptr);
         p.residual = vk::or_fallback(
-            residual.valid() ? residual.ptr + (uint64_t)(r0 * cols) * 4 : 0);
+            residual.valid() ? residual.ptr + (uint64_t)(r0 * cols) * oe : 0);
         p.rows = (uint32_t)std::min(per, rows - r0);
         p.cols = (uint32_t)cols;
         p.eps = eps;
@@ -71,7 +75,7 @@ void layer_norm(const Tensor& out, const Tensor& x, const Tensor& w, const Tenso
         // map has 82944), so fold across y.
         vk::Stream::Fold f = vk::Stream::fold1D(p.rows, 1);
         p.groups_per_row = f.per_row;
-        vk::Stream::get().dispatch("norm.layer_norm", spec, f.per_row, f.rows, 1, &p,
+        vk::Stream::get().dispatch(entry, spec, f.per_row, f.rows, 1, &p,
                                    sizeof(p), (double)p.rows * cols * vk::Stream::kElemWork);
     }
 }

@@ -1,21 +1,8 @@
-// Shared device helpers. Include-only: the leading underscore tells
-// cmake/SsNn.cmake not to compile it as a module of its own.
+// Shared device helpers. The leading underscore marks this file include-only.
 //
-// Rules this file exists to enforce:
-//
-//  * fp16 tensors are read through a `uint*` as packed half pairs, unpacked
-//    with GLSL.std.450 UnpackHalf2x16 -- which needs no capability beyond
-//    Shader, so fp16 weights cost no device feature. NOTE: Slang's `f16tof32`
-//    intrinsic does NOT compile to this. It lowers to
-//    `OpBitcast %half` + `OpFConvert`, dragging OpCapability Float16 and Int16
-//    into the module and pushing the device requirement past Vulkan 1.2 core.
-//    That is why these two helpers drop to inline SPIR-V; do not "simplify"
-//    them back to the intrinsic without re-checking the capability list
-//    (`spirv-dis <blob> | grep OpCapability`).
-//  * Every buffer is addressed through a `uint*`; f32 elements come back via
-//    asfloat(). One pointer type for both dtypes means one entry point per op
-//    instead of two.
-//  * No 8-bit or 64-bit integer types anywhere.
+// Baseline modules unpack FP16 with UnpackHalf2x16. Slang's f16tof32 emits
+// Float16 and Int16 capabilities. Native FP16 activation variants use half
+// pointers for individual loads and stores.
 
 #ifndef NN_COMMON_INCLUDED
 #define NN_COMMON_INCLUDED
@@ -94,6 +81,30 @@ void store_at(float* base, uint i, float v) { base[i] = v; }
 float load_f_at(float* base, uint i) { return base[i]; }
 void store_u32_at(uint* base, uint i, uint v) { base[i] = v; }
 
+#endif
+
+// Native half accesses let adjacent invocations update distinct elements in place.
+#ifdef NN_FP16_ACTIVATIONS
+float16_t* half_at(uint* base, uint i) {
+#ifdef NN_WIDE
+    return (float16_t*)wide_u(base, i >> 1) + (i & 1u);
+#else
+    return (float16_t*)base + i;
+#endif
+}
+
+float load_activation(uint* base, uint i, bool is_f16) {
+    if (is_f16) return float(half_at(base, i)[0]);
+    return load_at(base, i, false);
+}
+float load_output(float* base, uint i) { return float(half_at((uint*)base, i)[0]); }
+void store_activation(float* base, uint i, float v) {
+    half_at((uint*)base, i)[0] = float16_t(v);
+}
+#else
+float load_activation(uint* base, uint i, bool is_f16) { return load_at(base, i, is_f16); }
+float load_output(float* base, uint i) { return load_f_at(base, i); }
+void store_activation(float* base, uint i, float v) { store_at(base, i, v); }
 #endif
 
 // ---------------------------------------------------------------------------

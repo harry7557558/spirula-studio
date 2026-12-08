@@ -95,6 +95,7 @@ void vit_block(const SamModel& m, vk::Arena& arena, const Tensor& x, int block_i
     const int HD = h.vit_head_dim();
     const int WS = h.vit_window_size;
     const bool global = h.is_global_attn(block_idx);
+    const nn::DType act_dt = x.dtype;
     const int64_t N_all = (int64_t)G * G;
 
     vk::ArenaScope scope(arena);
@@ -106,7 +107,7 @@ void vit_block(const SamModel& m, vk::Arena& arena, const Tensor& x, int block_i
 
     // ---- attention ----
     {
-        Tensor xn = nn::arena_tensor(arena, nn::DType::F32, N_all, E);
+        Tensor xn = nn::arena_tensor(arena, act_dt, N_all, E);
         nn::layer_norm(xn, x, wt("norm1.weight"), wt("norm1.bias"));
 
         // Windowed blocks attend inside ws x ws tiles; the partition makes each
@@ -117,14 +118,14 @@ void vit_block(const SamModel& m, vk::Arena& arena, const Tensor& x, int block_i
 
         Tensor src = xn;
         if (!global) {
-            Tensor xw = nn::arena_tensor(arena, nn::DType::F32, batch * Ntok, E);
+            Tensor xw = nn::arena_tensor(arena, act_dt, batch * Ntok, E);
             nn::window_partition(xw, xn, G, G, E, WS);
             src = xw;
         }
 
         // One GEMM for all three projections: q/k/v then live at strides of 3E
         // inside a single buffer, which the attention kernel reads directly.
-        Tensor qkv = nn::arena_tensor(arena, nn::DType::F32, batch * Ntok, 3 * E);
+        Tensor qkv = nn::arena_tensor(arena, act_dt, batch * Ntok, 3 * E);
         {
             nn::LinearOpts lo;
             lo.bias = wt("attn.qkv.bias");
@@ -138,8 +139,9 @@ void vit_block(const SamModel& m, vk::Arena& arena, const Tensor& x, int block_i
         nn::rope(q, freqs, NH, HD, Ntok, (int)batch, 3 * E);
         nn::rope(k, freqs, NH, HD, Ntok, (int)batch, 3 * E);
 
-        Tensor ctx = nn::arena_tensor(arena, nn::DType::F32, batch * Ntok, E);
+        Tensor ctx = nn::arena_tensor(arena, act_dt, batch * Ntok, E);
         nn::AttnOpts ao;
+        ao.allow_fp16_pv = true;
         ao.arena = &arena;
         ao.n_heads = NH;
         ao.head_dim = HD;
@@ -155,9 +157,9 @@ void vit_block(const SamModel& m, vk::Arena& arena, const Tensor& x, int block_i
             lo.residual = x;
             nn::linear(x, ctx, wt("attn.proj.weight"), lo);
         } else {
-            Tensor proj = nn::arena_tensor(arena, nn::DType::F32, batch * Ntok, E);
+            Tensor proj = nn::arena_tensor(arena, act_dt, batch * Ntok, E);
             nn::linear(proj, ctx, wt("attn.proj.weight"), lo);
-            Tensor merged = nn::arena_tensor(arena, nn::DType::F32, N_all, E);
+            Tensor merged = nn::arena_tensor(arena, act_dt, N_all, E);
             nn::window_unpartition(merged, proj, G, G, E, WS);
             nn::add(x, x, merged);
         }
@@ -165,10 +167,10 @@ void vit_block(const SamModel& m, vk::Arena& arena, const Tensor& x, int block_i
 
     // ---- MLP ----
     {
-        Tensor xn = nn::arena_tensor(arena, nn::DType::F32, N_all, E);
+        Tensor xn = nn::arena_tensor(arena, act_dt, N_all, E);
         nn::layer_norm(xn, x, wt("norm2.weight"), wt("norm2.bias"));
 
-        Tensor hid = nn::arena_tensor(arena, nn::DType::F32, N_all, h.vit_mlp_dim);
+        Tensor hid = nn::arena_tensor(arena, act_dt, N_all, h.vit_mlp_dim);
         nn::LinearOpts l1;
         l1.bias = wt("mlp.lin1.bias");
         l1.act = Act::GeluErf;
@@ -267,42 +269,48 @@ void encode_image_vit(const SamModel& m, vk::Arena& arena, const Tensor& image,
     const int P = h.patch_size;
     const int64_t N = (int64_t)G * G;
 
-    vk::ArenaScope scope(arena);
-
-    // Patch embedding: a stride-14 kernel-14 convolution, i.e. a patch
-    // extraction followed by one GEMM against the [1024, 3*14*14] weight (which
-    // is the checkpoint's memory layout unchanged).
-    Tensor x = nn::pool_tensor(vk::PoolSlot::BackboneFeat, 0, nn::DType::F32, N, E);
+    const nn::DType act_dt = nn::fp16_activations_enabled() ? nn::DType::F16 : nn::DType::F32;
+    const Tensor backbone = nn::pool_tensor(vk::PoolSlot::BackboneFeat, 0, nn::DType::F32, N, E);
     {
-        vk::ArenaScope inner(arena);
-        Tensor patches = nn::arena_tensor(arena, nn::DType::F32, N, (int64_t)P * P * 3);
-        nn::patchify(patches, image, P);
-        nn::linear(x, patches, W.get("vit.patch_embed.proj.weight"));
-    }
-
-    // Absolute positional embedding: the checkpoint ships the 24x24 grid from
-    // the 336-pixel pretraining and it is TILED (repeated), not interpolated.
-    {
-        Tensor pos = W.get("vit.pos_embed");
-        const int th = (int)pos.dim(pos.ndim - 3);
-        const int tw = (int)pos.dim(pos.ndim - 2);
-        NN_CHECK(pos.dim(pos.ndim - 1) == E,
-               "vit.pos_embed has %lld channels, expected %d",
-               (long long)pos.dim(pos.ndim - 1), E);
-        nn::add_tiled(x, x, pos, G, G, E, th, tw);
-    }
-    nn::layer_norm(x, x, W.get("vit.ln_pre.weight"), W.get("vit.ln_pre.bias"));
-
-    for (int i = 0; i < h.vit_depth; ++i) {
-        vit_block(m, arena, x, i);
-        if (log_level() >= 3) {
-            char label[48];
-            std::snprintf(label, sizeof label, "vit.block[%d]", i);
-            nn::tensor_debug_dump(label, x);
+        vk::ArenaScope scope(arena);
+        const Tensor x = act_dt == nn::DType::F16
+            ? nn::arena_tensor(arena, act_dt, N, E) : backbone;
+        // Patch embedding: a stride-14 kernel-14 convolution, i.e. a patch
+        // extraction followed by one GEMM against the [1024, 3*14*14] weight (which
+        // is the checkpoint's memory layout unchanged).
+        {
+            vk::ArenaScope inner(arena);
+            Tensor patches = nn::arena_tensor(arena, nn::DType::F32, N, (int64_t)P * P * 3);
+            nn::patchify(patches, image, P);
+            nn::linear(x, patches, W.get("vit.patch_embed.proj.weight"));
         }
+
+        // Absolute positional embedding: the checkpoint ships the 24x24 grid from
+        // the 336-pixel pretraining and it is TILED (repeated), not interpolated.
+        {
+            Tensor pos = W.get("vit.pos_embed");
+            const int th = (int)pos.dim(pos.ndim - 3);
+            const int tw = (int)pos.dim(pos.ndim - 2);
+            NN_CHECK(pos.dim(pos.ndim - 1) == E,
+                   "vit.pos_embed has %lld channels, expected %d",
+                   (long long)pos.dim(pos.ndim - 1), E);
+            nn::add_tiled(x, x, pos, G, G, E, th, tw);
+        }
+        nn::layer_norm(x, x, W.get("vit.ln_pre.weight"), W.get("vit.ln_pre.bias"));
+
+        for (int i = 0; i < h.vit_depth; ++i) {
+            vit_block(m, arena, x, i);
+            if (log_level() >= 3) {
+                char label[48];
+                std::snprintf(label, sizeof label, "vit.block[%d]", i);
+                nn::tensor_debug_dump(label, x);
+            }
+        }
+
+        if (x.ptr != backbone.ptr) nn::copy(backbone, x);
     }
 
-    out.vit_out = x.view(G, G, E);
+    out.vit_out = backbone.view(G, G, E);
     if (m.visualOnly()) ensure_trk_neck(m, arena, out);
     else neck_forward(m, arena, out.vit_out, /*det=*/true, out.det);
     out.grid = G;

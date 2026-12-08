@@ -198,6 +198,9 @@ public:
     // invalidates every previously handed out pointer -- so growth is only
     // legal at a rewind point. `reserve()` up front avoids it entirely.
     DevicePtr alloc(VkDeviceSize bytes);
+    static constexpr VkDeviceSize alignedBytes(VkDeviceSize bytes) {
+        return (bytes + 255) & ~VkDeviceSize(255);
+    }
 
     Mark mark() const { return head_; }
     void rewind(Mark m) { head_ = m; }

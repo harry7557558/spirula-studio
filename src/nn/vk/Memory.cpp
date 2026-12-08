@@ -500,8 +500,7 @@ void Arena::release() {
 
 DevicePtr Arena::alloc(VkDeviceSize bytes) {
     if (bytes == 0) return null_fallback();
-    constexpr VkDeviceSize kAlign = 256;
-    VkDeviceSize off = (head_ + kAlign - 1) & ~(kAlign - 1);
+    VkDeviceSize off = alignedBytes(head_);
     if (off + bytes > cap_) {
         NN_CHECK(head_ == 0,
                    "arena '%s' overflow: needs %llu bytes at offset %llu but has "

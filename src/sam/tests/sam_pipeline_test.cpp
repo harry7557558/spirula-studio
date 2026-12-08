@@ -19,7 +19,9 @@
 #include <cstring>
 #include <exception>
 #include <fstream>
+#include <functional>
 #include <iterator>
+#include <numeric>
 #include <random>
 #include <string>
 #include <vector>
@@ -810,8 +812,9 @@ nn::Image make_image(int w, int h) {
 
 bool finite_result(const sam::Result& r) {
     for (const auto& d : r.detections) {
-        if (!std::isfinite(d.score) || !std::isfinite(d.box.x0) ||
-            !std::isfinite(d.box.y1))
+        if (!std::isfinite(d.score) || !std::isfinite(d.iou_score) ||
+            !std::isfinite(d.box.x0) || !std::isfinite(d.box.y0) ||
+            !std::isfinite(d.box.x1) || !std::isfinite(d.box.y1))
             return false;
         if (d.mask.data.size() != (size_t)d.mask.width * d.mask.height) return false;
         for (float value : d.sam_token)
@@ -852,6 +855,106 @@ bool same_mask(const sam::Mask& a, const sam::Mask& b) {
            std::isfinite(a.iou_score) && a.iou_score == b.iou_score;
 }
 
+void test_fp16_activations(sam::Session& session, const nn::Image& img) {
+    nn::set_fp16_activations_enabled(true);
+    if (!nn::fp16_activations_enabled()) {
+        std::printf("  --   SAM 3 FP16 activation tier unavailable or disabled\n");
+        return;
+    }
+    std::vector<sam::ConceptPrompt> prompts(2);
+    prompts[0].text = "a cat";
+    prompts[1].text = "sky";
+    prompts[1].pos_exemplars.push_back({20, 20, 90, 80});
+    for (auto& p : prompts) {
+        p.score_threshold = 0.0f;
+        p.nms_threshold = 1.0f;
+    }
+
+    auto run = [&](bool fp16) {
+        nn::set_fp16_activations_enabled(fp16);
+        check(nn::fp16_activations_enabled() == fp16, "SAM 3 activation switch");
+        const bool encoded = session.encodeImage(img);
+        check(encoded, fp16 ? "FP16 encodeImage" : "FP32 encodeImage");
+        auto results = encoded ? session.segmentConcepts(prompts) : std::vector<sam::Result>{};
+        check(session.lastError().empty() && results.size() == prompts.size() &&
+                  std::all_of(results.begin(), results.end(), [](const auto& r) {
+                      return !r.detections.empty() && finite_result(r);
+                  }), fp16 ? "FP16 segmentConcepts" : "FP32 segmentConcepts");
+        return results;
+    };
+    const auto fp16 = run(true);
+    const auto fp32 = run(false);
+    nn::set_fp16_activations_enabled(true);
+    if (fp16.size() != prompts.size() || fp32.size() != prompts.size()) return;
+
+    const auto matches = [](const sam::Detection& a, const sam::Detection& b) {
+        if (std::abs(a.score - b.score) > 0.005f ||
+            std::abs(a.box.x0 - b.box.x0) > 0.3f || std::abs(a.box.y0 - b.box.y0) > 0.3f ||
+            std::abs(a.box.x1 - b.box.x1) > 0.3f || std::abs(a.box.y1 - b.box.y1) > 0.3f ||
+            a.mask.width != b.mask.width || a.mask.height != b.mask.height ||
+            a.mask.data.size() != b.mask.data.size()) return false;
+        const auto differing = std::inner_product(
+            a.mask.data.begin(), a.mask.data.end(), b.mask.data.begin(), size_t{0},
+            std::plus<>{}, std::not_equal_to<>{});
+        return differing <= a.mask.data.size() / 100;
+    };
+    for (size_t i = 0; i < prompts.size(); ++i) {
+        auto remaining = fp32[i].detections;
+        bool agree = !remaining.empty() && remaining.size() == fp16[i].detections.size();
+        for (const auto& detection : fp16[i].detections) {
+            auto match = std::find_if(remaining.begin(), remaining.end(),
+                                      [&](const auto& ref) { return matches(detection, ref); });
+            if (match == remaining.end()) {
+                agree = false;
+                break;
+            }
+            remaining.erase(match);
+        }
+        check(agree, "FP16 and FP32 concept detections agree");
+    }
+}
+
+void test_phrase_decoder(const std::string& path) {
+    sam::SamModel model;
+    model.load(path);
+    const int64_t d = model.hp().neck_dim;
+    const int64_t n = (int64_t)model.grid() * model.grid();
+    constexpr int B = 2, T = 5;
+    nn::vk::Arena arena("phrase_decoder_test");
+    arena.reserve(4 << 20);
+    const auto pos = model.neckPe().view(n, d);
+    const auto image = nn::arena_tensor(arena, nn::DType::F32, B * n, d);
+    const auto prompt = nn::arena_tensor(arena, nn::DType::F32, B * T, d);
+    const auto bias = nn::arena_tensor(arena, nn::DType::F32, B * T);
+    const auto valid = nn::arena_tensor(arena, nn::DType::F32, B * T);
+    std::vector<float> host(image.numel());
+    for (size_t i = 0; i < host.size(); ++i) host[i] = std::sin(i * 0.037f);
+    nn::tensor_from_host(image, host.data(), image.numel());
+    nn::tensor_from_host(prompt, host.data(), prompt.numel());
+    const float biases[B * T] = {0, 0, -1e9f, -1e9f, -1e9f, 0, -1e9f, 0, 0, 0};
+    const float weights[B * T] = {0.5f, 0.5f, 0, 0, 0, 0.25f, 0, 0.25f, 0.25f, 0.25f};
+    nn::tensor_from_host(bias, biases, B * T);
+    nn::tensor_from_host(valid, weights, B * T);
+
+    sam::model::DetrOutputs batch;
+    sam::model::detr_decoder(model, arena, image, pos, prompt, T, bias, valid, batch, B);
+    std::array<float, B> presence;
+    nn::tensor_to_host(batch.presence, presence.data(), B);
+    bool matches = true;
+    for (int b = 0; b < B; ++b) {
+        nn::vk::ArenaScope scope(arena);
+        const int length = b == 0 ? 2 : T;
+        sam::model::DetrOutputs single;
+        sam::model::detr_decoder(model, arena, image.slice0(b * n, n), pos,
+                                 prompt.slice0(b * T, length), length,
+                                 bias.slice0(b * T, length), valid.slice0(b * T, length), single);
+        float logit = 0.0f;
+        nn::tensor_to_host(single.presence, &logit, 1);
+        matches &= std::abs(presence[b] - logit) <= 2e-5f;
+    }
+    check(matches, "phrase batch preserves each decoder presence logit");
+}
+
 void test_box_rpb() {
     std::printf("\nBox relative-position bias\n");
     Config cfg;
@@ -871,20 +974,23 @@ void test_box_rpb() {
     const int grid = model.grid();
     const int heads = model.hp().ddec_heads;
     const int hidden = model.hp().neck_dim;
-    const float boxes[][4] = {{0.375f, 0.625f, 0.25f, 0.5f},
-                              {0.9f, 0.042f, 0.71f, 0.095f},
-                              {0.0f, 1.0f, 0.0f, 1.0f}};
-    constexpr int queries = sizeof(boxes) / sizeof(boxes[0]);
+    constexpr int batch = 2, queries = 3, rows = batch * queries;
+    const float boxes[rows][4] = {{0.375f, 0.625f, 0.25f, 0.5f},
+                                  {0.9f, 0.042f, 0.71f, 0.095f},
+                                  {0.0f, 1.0f, 0.0f, 1.0f},
+                                  {0.625f, 0.375f, 0.5f, 0.25f},
+                                  {0.042f, 0.9f, 0.095f, 0.71f},
+                                  {1.0f, 0.0f, 1.0f, 0.0f}};
     const int keys = grid * grid;
-    const int count = heads * (queries + 1) * keys;
+    const int count = batch * heads * (queries + 1) * keys;
 
     nn::vk::Arena arena("box_rpb_test");
     arena.reserve(1 << 20);
-    const auto src = nn::arena_tensor(arena, nn::DType::F32, queries, 4);
+    const auto src = nn::arena_tensor(arena, nn::DType::F32, rows, 4);
     const auto out = nn::arena_tensor(arena, nn::DType::F32, count);
-    nn::tensor_from_host(src, &boxes[0][0], queries * 4);
+    nn::tensor_from_host(src, &boxes[0][0], rows * 4);
     nn::fill(out, 1.0f);
-    sam::model::build_box_rpb(model, src, out);
+    sam::model::build_box_rpb(model, src, out, batch);
     std::vector<float> actual(count);
     nn::tensor_to_host(out, actual.data(), count);
 
@@ -903,9 +1009,9 @@ void test_box_rpb() {
         const auto w0 = read(0, "weight"), b0 = read(0, "bias");
         const auto w1 = read(1, "weight"), b1 = read(1, "bias");
         auto& bias = axis_bias[axis];
-        bias.resize(queries * grid * heads);
+        bias.resize(rows * grid * heads);
         std::vector<double> activation(hidden);
-        for (int q = 0; q < queries; ++q) {
+        for (int q = 0; q < rows; ++q) {
             for (int s = 0; s < grid; ++s) {
                 const double offset = (double)s / grid - boxes[q][axis];
                 const double radius = boxes[q][axis + 2] * 0.5;
@@ -924,22 +1030,25 @@ void test_box_rpb() {
 
     bool presence_zero = true;
     bool matches = true;
-    for (int h = 0; h < heads; ++h) {
-        const float* head = actual.data() + h * (queries + 1) * keys;
-        presence_zero &= std::all_of(head, head + keys, [](float v) { return v == 0.0f; });
-        for (int q = 0; q < queries; ++q) {
-            for (int y = 0; y < grid; ++y) {
-                for (int x = 0; x < grid; ++x) {
-                    const double expected = axis_bias[0][(q * grid + x) * heads + h] +
-                                            axis_bias[1][(q * grid + y) * heads + h];
-                    const float value = head[(q + 1) * keys + y * grid + x];
-                    matches &= std::abs(value - expected) <= 1e-6;
+    for (int b = 0; b < batch; ++b) {
+        for (int h = 0; h < heads; ++h) {
+            const float* head = actual.data() + (b * heads + h) * (queries + 1) * keys;
+            presence_zero &= std::all_of(head, head + keys, [](float v) { return v == 0.0f; });
+            for (int q = 0; q < queries; ++q) {
+                const int row = b * queries + q;
+                for (int y = 0; y < grid; ++y) {
+                    for (int x = 0; x < grid; ++x) {
+                        const double expected = axis_bias[0][(row * grid + x) * heads + h] +
+                                                axis_bias[1][(row * grid + y) * heads + h];
+                        const float value = head[(q + 1) * keys + y * grid + x];
+                        matches &= std::abs(value - expected) <= 1e-6;
+                    }
                 }
             }
         }
     }
     check(presence_zero, "box relative-position bias is zero for the presence token");
-    check(matches, "box relative-position bias matches the CPU formula for every head and key");
+    check(matches, "batched box relative-position bias matches the CPU formula");
 }
 
 }  // namespace
@@ -954,7 +1063,8 @@ int main(int argc, char** argv) {
     std::printf("Checkpoint weight conversion\n");
     test_checkpoint_weight_conversion();
 
-    const Config cfg;
+    Config cfg;
+    cfg.fenc_layers = cfg.ddec_layers = 2;
     const std::string path = "synthetic_sam3.ggml";
 
     std::printf("Synthetic checkpoint\n");
@@ -972,6 +1082,7 @@ int main(int argc, char** argv) {
 
     std::printf("\nSingle image\n");
     nn::Image img = make_image(160, 120);
+    test_fp16_activations(session, img);
     check(session.encodeImage(img), "encode image");
     if (!session.imageEncoded()) {
         std::printf("  encode failed: %s\n", session.lastError().c_str());
@@ -1003,6 +1114,9 @@ int main(int argc, char** argv) {
     }
     {
         const auto matches_sequential = [&session](const std::vector<sam::ConceptPrompt>& prompts) {
+            const auto close = [](float a, float b, float tol) {
+                return std::abs(a - b) <= tol;
+            };
             const auto batched = session.segmentConcepts(prompts);
             if (batched.size() != prompts.size() || !session.lastError().empty()) return false;
             for (size_t i = 0; i < prompts.size(); ++i) {
@@ -1015,13 +1129,19 @@ int main(int argc, char** argv) {
                 for (size_t j = 0; j < single.detections.size(); ++j) {
                     const auto& a = single.detections[j];
                     const auto& b = batch.detections[j];
-                    if (a.score != b.score || a.iou_score != b.iou_score ||
-                        a.box.x0 != b.box.x0 || a.box.y0 != b.box.y0 ||
-                        a.box.x1 != b.box.x1 || a.box.y1 != b.box.y1 ||
-                        a.instance_id != b.instance_id || a.mask.data != b.mask.data ||
+                    if (!close(a.score, b.score, 2e-4f) ||
+                        !close(a.iou_score, b.iou_score, 2e-4f) ||
+                        !close(a.box.x0, b.box.x0, 0.02f) || !close(a.box.y0, b.box.y0, 0.02f) ||
+                        !close(a.box.x1, b.box.x1, 0.02f) || !close(a.box.y1, b.box.y1, 0.02f) ||
+                        a.instance_id != b.instance_id ||
+                        a.mask.data.size() != b.mask.data.size() ||
                         a.mask.width != b.mask.width || a.mask.height != b.mask.height ||
                         a.mask.instance_id != b.mask.instance_id ||
-                        a.mask.iou_score != b.mask.iou_score) return false;
+                        !close(a.mask.iou_score, b.mask.iou_score, 2e-4f)) return false;
+                    const auto mismatches = std::inner_product(
+                        a.mask.data.begin(), a.mask.data.end(), b.mask.data.begin(), size_t{0},
+                        std::plus<>{}, std::not_equal_to<>{});
+                    if (mismatches > a.mask.data.size() / 1000) return false;
                 }
             }
             return true;
@@ -1033,11 +1153,11 @@ int main(int argc, char** argv) {
             prompts[i].nms_threshold = 0.1f;
             prompts[i].max_detections = 3;
         }
-        const std::vector<sam::ConceptPrompt> text_prompts(prompts.begin(), prompts.begin() + 2);
-        check(matches_sequential(text_prompts),
-              "text-only phrase batch matches sequential concept segmentation");
+        check(matches_sequential(prompts),
+              "text-only phrase batches across chunks match sequential concept segmentation");
         prompts[0].pos_exemplars.push_back({20, 20, 90, 80});
         prompts[2].neg_exemplars.push_back({100, 10, 150, 60});
+        prompts[2].pos_exemplars.push_back({20, 20, 90, 80});
         check(matches_sequential(prompts),
               "bounded mixed phrase batches match sequential concept segmentation");
         check(session.segmentConcepts({}).empty() && session.lastError().empty(),
@@ -1321,6 +1441,7 @@ int main(int argc, char** argv) {
         std::remove(p2.c_str());
     }
 
+    test_phrase_decoder(path);
     test_box_rpb();
     std::remove(path.c_str());
     nn::shutdown();

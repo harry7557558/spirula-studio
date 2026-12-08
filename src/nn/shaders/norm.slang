@@ -27,7 +27,7 @@ struct LayerNormParams {
     uint*  x;         // [R, C]
     uint*  weight;    // [C] f32 (never null)
     uint*  bias;      // [C] f32 (never null)
-    float* residual;  // [R, C] f32 (never null)
+    float* residual;  // [R, C], same dtype as out
     uint   rows;
     uint   cols;
     float  eps;
@@ -53,8 +53,8 @@ void layer_norm(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
 
     float s = 0.0f, q = 0.0f;
     for (uint c = t; c < C; c += uint(WG)) {
-        float v = load_elem(p.x, xoff + c, kInputF16 != 0);
-        if (kHasResidual != 0) v += p.residual[ooff + c];
+        float v = load_activation(p.x, xoff + c, kInputF16 != 0);
+        if (kHasResidual != 0) v += load_output(p.residual, ooff + c);
         s += v;
         q += v * v;
     }
@@ -82,12 +82,12 @@ void layer_norm(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
     const float mean = sMean;
     const float inv_std = sInvStd;
     for (uint c = t; c < C; c += uint(WG)) {
-        float v = load_elem(p.x, xoff + c, kInputF16 != 0);
-        if (kHasResidual != 0) v += p.residual[ooff + c];
+        float v = load_activation(p.x, xoff + c, kInputF16 != 0);
+        if (kHasResidual != 0) v += load_output(p.residual, ooff + c);
         float n = (v - mean) * inv_std;
         if (p.has_affine != 0)
             n = n * asfloat(p.weight[c]) + asfloat(p.bias[c]);
-        p.out[ooff + c] = n;
+        store_activation(p.out, ooff + c, n);
     }
 }
 
