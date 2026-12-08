@@ -365,6 +365,9 @@ opens it again. In the editor, *Move the other open models with it* shows the
 placement on every other pane too, so a render of them together stays lined
 up; they go back when the editor is left without saving over the file.
 
+Closing every model a project names, as going Home does, drops the project,
+and the next render mode starts a new one.
+
 ## History
 
 Every state the project has been in is kept (200 of them), named by what
