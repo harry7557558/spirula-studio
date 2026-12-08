@@ -120,6 +120,14 @@ and bins exactly:
   edge crosses it, or it holds the footprint's centre. Exact for a quad with
   straight edges, which a pinhole's tile is, so a pinhole derives its rays in
   the kernel.
+- **Panoramas test the centre in world space.** A tile or block that touches
+  the top or bottom row has one edge shrunk to the pole, two equal rays whose
+  cross product is pure rounding.
+  Contracted into a multiply-add it took a sign and dropped splats lying wholly
+  inside such a block; on a 3840 x 1920 panorama the bands then counted more
+  pairs than the image and the render stopped. If no corner or edge hits,
+  `rays_quad_holds` tests the world rays and skips edges under 1e-6 radians.
+  Other lenses test containment in the splat's frame.
 - **A lens bends a tile's edges.** On a 230 degree fisheye 256 px wide, the
   corner-ray quad of a 64 px tile misses the tile by 7 px.
   `pixel_rect_quad` moves each edge that bows outward to twice the bow of its
@@ -127,7 +135,9 @@ and bins exactly:
   anything; a tile without a quad keeps every splat whose box reaches it.
 - **Blocks of 4 x 4 tiles go first.** Footprint and quad are both convex, so
   four corners inside means every tile of the block is hit, and a miss means
-  none is. A box inside one tile needs no test at all.
+  none is. A box inside one tile needs no test at all. A block is decided on
+  the splat's whole row span even when a band of rows is being binned, so the
+  bands always add up to the image (`footprint_block`).
 - **The write pass reuses the count's tests.** A range of 32 tiles or fewer
   has its hits kept as a bit mask in the slot the cumulative counts used,
   which the scan no longer needs: it runs in place. On a 10M-splat fisheye
@@ -151,12 +161,10 @@ saves: the forward took 1432 ms against 914 over 1500 steps of bicycle.
 
 ## Measurements
 
-`footprint_exact`: nine views (pinhole, fisheye and equisolid with and without
-distortion, panorama, orthographic) x both primitives x 16 and 64 px tiles,
-with and without a third of the tiles switched off, 1500 splats, a tenth of
-them large and a fifth thin. Every image is
-bit-identical to the brute-force one on both backends, which also bin the same
-number of pairs.
+`footprint_exact` compares binned images to brute-force renders within one
+8-bit level, or a quarter level for the centred panorama. It covers ten
+views, both primitives, and 16 and 64 px tiles with and without a third of
+the tiles switched off. The scene has 1500 random splats and 64 near the poles.
 
 Rendered from the old runs' PLYs, the new binning gives the brute-force image
 in all 25 views, to the last bit of the 8-bit PNGs.

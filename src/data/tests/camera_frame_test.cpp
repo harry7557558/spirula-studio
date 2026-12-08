@@ -52,6 +52,20 @@ int main() {
         std::printf("%s  %s: %lld in frame, %lld not, %lld mismatched\n", ok ? "ok  " : "BAD ", c.name, kept, outside, mismatched);
         failures += !ok;
     }
+    // A panorama's float intrinsics put its edges a hair past +-pi: they still have rays.
+    for (const int w : {1024, 3840, 4096, 8192}) {
+        const float fx = (float)(w / 6.283185307179586), fy = (float)(w / 2 / 3.141592653589793);
+        const float cx = (float)(w / 2), cy = (float)(w / 4);
+        int lost = 0;
+        for (const double px : {0.0, 0.5 * w, (double)w})
+            for (const double py : {0.0, 0.25 * w, 0.5 * w}) {
+                double r[3];
+                lost += !camhost::generate_ray((px - cx) / fx, (py - cy) / fy, 3, 0, nullptr, r) ||
+                        std::fabs(r[0] * r[0] + r[1] * r[1] + r[2] * r[2] - 1.0) > 1e-9;
+            }
+        std::printf("%s  equirectangular %d wide: %d edge rays lost\n", lost ? "BAD " : "ok  ", w, lost);
+        failures += lost != 0;
+    }
     std::printf(failures ? "FAIL %d\n" : "PASS ray_in_frame matches ray_pixel and the frame bounds\n", failures);
     return failures ? 1 : 0;
 }

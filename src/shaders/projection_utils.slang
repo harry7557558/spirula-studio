@@ -1417,13 +1417,35 @@ bool footprint_planar_cov(
     return ok;
 }
 
-// How a splat's footprint meets the quad of four rays from one origin, given in
-// image order (x0,y0) (x1,y0) (x1,y1) (x0,y1): 0 misses it, 2 covers it (both are
-// convex, so four corners inside is all of it), 1 neither.
+// A panorama edge whose rays coincide has no side. Test in world space so
+// thin splats' scales cannot magnify the rounding error at the pole.
 [ForceInline]
-int footprint_quad_coverage(
-    float3 g, float3 e0, float3 e1, float3 e2, float3 e3, float r2, bool surfel
+bool rays_quad_holds(float3 c, float3 d0, float3 d1, float3 d2, float3 d3) {
+    float3 d[4] = { d0, d1, d2, d3 };
+    [ForceUnroll] for (int k = 0; k < 4; k++) {
+        float3 a = d[k], b = d[(k + 1) & 3];
+        float3 n = cross(a, b);
+        if (dot(n, n) > 1e-12f * dot(a, a) * dot(b, b) && dot(n, c) > 0.0f)
+            return false;
+    }
+    return true;
+}
+
+// Coverage of four rays from o in image order (x0,y0), (x1,y0), (x1,y1),
+// (x0,y1): 0 misses, 1 partial, 2 full. A zero ray marks an invalid lens
+// corner, so keep the quad as partially covered.
+[ForceInline]
+int footprint_rays_coverage_impl<let panorama : bool>(
+    float3 mean, float3x3 M, float opacity, bool surfel, float3 o,
+    float3 d0, float3 d1, float3 d2, float3 d3
 ) {
+    if (dot(d0, d0) == 0.0f || dot(d1, d1) == 0.0f || dot(d2, d2) == 0.0f ||
+        dot(d3, d3) == 0.0f)
+        return 1;
+    float3 c = o - mean;
+    float3 g = mul(M, c);
+    float3 e0 = mul(M, d0), e1 = mul(M, d1), e2 = mul(M, d2), e3 = mul(M, d3);
+    float r2 = 2.0f * log(opacity / ALPHA_THRESHOLD);
     FootprintRay k0 = footprint_ray(g, e0, surfel);
     FootprintRay k1 = footprint_ray(g, e1, surfel);
     FootprintRay k2 = footprint_ray(g, e2, surfel);
@@ -1439,25 +1461,27 @@ int footprint_quad_coverage(
     if (footprint_edge_hit(k0, k1, r2) || footprint_edge_hit(k1, k2, r2) ||
         footprint_edge_hit(k2, k3, r2) || footprint_edge_hit(k3, k0, r2))
         return 1;
-    // No edge is crossed: the footprint is inside the quad when its centre, -g, is.
+    // With no corner or edge hit, the quad must hold the footprint's centre.
+    if (panorama)
+        return int(rays_quad_holds(c, d0, d1, d2, d3));
     return int(dot(cross(e0, e1), g) <= 0.0f && dot(cross(e1, e2), g) <= 0.0f &&
                dot(cross(e2, e3), g) <= 0.0f && dot(cross(e3, e0), g) <= 0.0f);
 }
 
-// footprint_quad_coverage for rays from origin o with directions d, in the frame
-// of mean and M. A zero direction is a corner the lens model has no ray for: the
-// quad is kept, and never counts as covered.
 [CudaDeviceExport]
 int footprint_rays_coverage(
     float3 mean, float3x3 M, float opacity, bool surfel, float3 o,
     float3 d0, float3 d1, float3 d2, float3 d3
 ) {
-    if (dot(d0, d0) == 0.0f || dot(d1, d1) == 0.0f || dot(d2, d2) == 0.0f ||
-        dot(d3, d3) == 0.0f)
-        return 1;
-    return footprint_quad_coverage(
-        mul(M, o - mean), mul(M, d0), mul(M, d1), mul(M, d2), mul(M, d3),
-        2.0f * log(opacity / ALPHA_THRESHOLD), surfel);
+    return footprint_rays_coverage_impl<false>(mean, M, opacity, surfel, o, d0, d1, d2, d3);
+}
+
+[CudaDeviceExport]
+int footprint_panorama_rays_coverage(
+    float3 mean, float3x3 M, float opacity, bool surfel, float3 o,
+    float3 d0, float3 d1, float3 d2, float3 d3
+) {
+    return footprint_rays_coverage_impl<true>(mean, M, opacity, surfel, o, d0, d1, d2, d3);
 }
 
 // Whether the box reaches a pixel centre of the micro tile at (bx0, by0).
