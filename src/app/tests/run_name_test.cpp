@@ -54,10 +54,19 @@ int main() {
 
     TrainConfig custom = cfg;
     custom.seed_pointcloud = "edits/cleaned.ply";
-    expect(spirula::run_seed_label(custom, false), "cleaned", "custom seed file");
-    expect(spirula::run_seed_label(cfg, true), "dense", "automatic dense seed");
+    expect(spirula::run_seed_label(custom, false, false), "cleaned", "custom seed file");
+    expect(spirula::run_seed_label(cfg, true, false), "dense", "automatic dense seed");
+    expect(spirula::run_seed_label(cfg, false, true), "random", "no points: random fallback");
     custom.seed_pointcloud = "sparse";
-    expect(spirula::run_seed_label(custom, false), "sparse", "sparse keyword");
+    expect(spirula::run_seed_label(custom, false, false), "sparse", "sparse keyword");
+    TrainConfig warm = cfg;
+    warm.init_ply = "earlier/splat.ply";
+    expect(spirula::run_seed_label(warm, false, false), "ply", "PLY warm start");
+    warm.init_ply_add_points = true;
+    expect(spirula::run_seed_label(warm, false, false), "sparse", "PLY plus the dataset points");
+    warm.init_ply_add_points = false;
+    warm.resume = "earlier";
+    expect(spirula::run_seed_label(warm, false, false), "sparse", "resume ignores init_ply");
 
     std::printf("%s\n", g_failures ? "FAILED" : "all passed");
     return g_failures ? 1 : 0;

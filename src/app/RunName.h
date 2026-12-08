@@ -38,9 +38,12 @@ inline std::string compact_count(int64_t n) {
     return std::to_string(n);
 }
 
-// "dense", "sparse", "random", or a custom seed file's stem.
-inline std::string run_seed_label(const TrainConfig& cfg, bool dense_seed) {
-    if (cfg.random_init == "always") return "random";
+// What the run starts from: "ply" (a warm start from init_ply alone), "random",
+// "dense", "sparse", or a custom seed file's stem. `random_seeded` is
+// TrainerSession::random_seeded: random_init=auto on a dataset with no points.
+inline std::string run_seed_label(const TrainConfig& cfg, bool dense_seed, bool random_seeded) {
+    if (cfg.resume.empty() && !cfg.init_ply.empty() && !cfg.init_ply_add_points) return "ply";
+    if (cfg.random_init == "always" || random_seeded) return "random";
     if (dense_seed) return "dense";
     if (cfg.seed_pointcloud.empty() || cfg.seed_pointcloud == "sparse") return "sparse";
     return std::filesystem::path(cfg.seed_pointcloud).stem().string();

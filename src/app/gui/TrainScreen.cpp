@@ -82,6 +82,16 @@ void GuiApp::launch_training(const TrainConfig& cfg, const std::string& preset) 
     _runner.start_training(cfg, preset, log_file.string());
 }
 
+std::string GuiApp::run_folder_name(const std::string& time) {
+    // As TrainerSession::load_dataset() picks the dense cloud by itself.
+    const bool dense = _cfg.seed_pointcloud.empty()
+        ? _cfg.resume.empty() && (_cfg.init_ply.empty() || _cfg.init_ply_add_points) &&
+              _cfg.random_init != "always" && dense_cloud_present()
+        : spirula::dense::is_dense_seed(_cfg.data, _cfg.seed_pointcloud);
+    return spirula::expand_run_name(
+        _cfg, {time, spirula::run_seed_label(_cfg, dense, seeds_at_random())});
+}
+
 void GuiApp::start_training() {
     launch_training(_cfg, _preset);
 }
@@ -335,7 +345,7 @@ void GuiApp::draw_train_settings() {
     // so the section stays out of the way; Advanced still has the flag.
     if (dense_cloud_present() ||
         (!_cfg.seed_pointcloud.empty() && _cfg.seed_pointcloud != spirula::dense::kSparseSeed))
-        draw_seed_cloud(ph);
+        draw_seed_cloud();
     draw_roi_row(px(170.0f));
     ui::EndCard();
 
@@ -554,17 +564,8 @@ void GuiApp::draw_basic_options() {
                               &_cfg.output_dir_name))
         _cfg_ui.touched.insert("output_dir_name");
     ui::help_on_hover_disabled(msg::opt_run_name_help);
-    {
-        // As TrainerSession::load_dataset() picks the dense cloud by itself.
-        const bool dense = _cfg.seed_pointcloud.empty()
-            ? _cfg.resume.empty() && (_cfg.init_ply.empty() || _cfg.init_ply_add_points) &&
-                  _cfg.random_init != "always" && dense_cloud_present()
-            : spirula::dense::is_dense_seed(_cfg.data, _cfg.seed_pointcloud);
-        const std::string run = spirula::expand_run_name(
-            _cfg, {"<time>", spirula::run_seed_label(_cfg, dense)});
-        ui::TextColoredWrappedRaw(
-            kDim, "-> " + (fs::path(_cfg.output_dir_prefix) / run).string());
-    }
+    ui::TextColoredWrappedRaw(
+        kDim, "-> " + (fs::path(_cfg.output_dir_prefix) / run_folder_name("<time>")).string());
     ImGui::Spacing();
 
 #if 0

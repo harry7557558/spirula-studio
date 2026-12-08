@@ -26,6 +26,16 @@ namespace fld = spirula::i18n::msg::field;
 
 namespace gui {
 
+bool GuiApp::seeds_at_random() {
+    const auto ph = _runner.phase();
+    auto* session = _runner.session();
+    const bool parsed = session && ph != TrainRunner::Phase::Loading &&
+        ph != TrainRunner::Phase::Preparing && ph != TrainRunner::Phase::LoadError &&
+        parse_settings_equal(session->cfg, _cfg);
+    return _cfg.random_init == "always" ||
+           (_cfg.random_init == "auto" && parsed && session->random_seeded);
+}
+
 bool GuiApp::dense_cloud_present() {
     // Polled, not cached for good: a dense run in another window can land.
     const double now = ImGui::GetTime();
@@ -174,7 +184,7 @@ const std::vector<GuiApp::SeedFile>& GuiApp::dataset_seed_files() {
     return _seed_files;
 }
 
-void GuiApp::draw_seed_cloud(TrainRunner::Phase ph) {
+void GuiApp::draw_seed_cloud() {
     enum { Dense, Sparse, Other, File };   // File + i is dataset_seed_files()[i]
     const bool dense = dense_cloud_present();
     const std::vector<SeedFile>& files = dataset_seed_files();
@@ -229,12 +239,7 @@ void GuiApp::draw_seed_cloud(TrainRunner::Phase ph) {
     }
 
     // Only the cases where the choice above is not what initializes.
-    auto* session = _runner.session();
-    const bool parsed = session && ph != TrainRunner::Phase::Loading &&
-        ph != TrainRunner::Phase::Preparing && ph != TrainRunner::Phase::LoadError &&
-        parse_settings_equal(session->cfg, _cfg);
-    const bool random = _cfg.random_init == "always" ||
-        (_cfg.random_init == "auto" && parsed && session->random_seeded);
+    const bool random = seeds_at_random();
     const bool splat_only = !_cfg.init_ply.empty() && !_cfg.init_ply_add_points;
     if (!_cfg.resume.empty())
         ui::TextWrapped(msg::seed_source_resume);

@@ -1720,7 +1720,7 @@ void TrainerSession::setup_engine_steps() {
         std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", std::localtime(&t));
         const bool dense = spirula::dense::is_dense_seed(cfg.data, cfg.seed_pointcloud);
         out_dir = fs::path(cfg.output_dir_prefix) /
-                  spirula::expand_run_name(cfg, {stamp, spirula::run_seed_label(cfg, dense)});
+                  spirula::expand_run_name(cfg, {stamp, spirula::run_seed_label(cfg, dense, random_seeded)});
     }
     fs::create_directories(out_dir);
     if (write_config_json) {
