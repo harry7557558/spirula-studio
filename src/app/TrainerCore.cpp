@@ -1201,6 +1201,14 @@ void TrainerSession::setup_region() {
 void TrainerSession::check_config() {
     if (std::string what = train_config_error(cfg); !what.empty())
         throw std::runtime_error(what);
+    if (const std::string word = spirula::unknown_run_wildcard(cfg);
+        !word.empty() && out_dir_override.empty()) {
+#ifdef _WIN32
+        throw std::runtime_error(lfmt(lmsg::run_name_not_wildcard_windows, {word}));
+#else
+        log(lfmt(lmsg::run_name_not_wildcard, {word}));
+#endif
+    }
     if (!cfg.init_ply.empty() && !cfg.resume.empty())
         log(lmsg::warn_init_ply_ignored.get());
     else if (!cfg.init_ply.empty())

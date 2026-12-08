@@ -3,8 +3,8 @@
 // A run's folder name from the "Run name" field. <tokens> expand from the
 // run's settings, so "<dataset>_<seed>_<max>" becomes "city_dense_10M".
 // Tokens: <dataset> <time> <seed> <max> (max splats) <steps>, and any config
-// field by its flag name (<primitive>, <cap-max>). An unknown one keeps its
-// name; its brackets become "_", as Windows refuses them in a folder name.
+// field by its flag name (<primitive>, <cap-max>). Anything else stays as typed,
+// as names did before wildcards; Windows refuses < and > in a folder name.
 // The trainer and the GUI preview both go through expand_run_name().
 
 #include "config/TrainConfigJson.h"
@@ -95,8 +95,7 @@ inline std::string expand_run_name(const TrainConfig& cfg, const RunNameVars& va
         const size_t close = name[i] == '<' ? name.find('>', i + 1) : std::string::npos;
         if (close == std::string::npos ||
             !run_name_token(cfg, vars, name.substr(i + 1, close - i - 1), value)) {
-            out += name[i] == '<' || name[i] == '>' ? '_' : name[i];
-            i++;
+            out += name[i++];
             continue;
         }
         i = close + 1;
@@ -112,6 +111,23 @@ inline std::string expand_run_name(const TrainConfig& cfg, const RunNameVars& va
         return expand_run_name(fallback, vars);
     }
     return out;
+}
+
+// The first <word> in the run name that is not a wildcard, or a stray < or >;
+// "" when every bracket is a wildcard.
+inline std::string unknown_run_wildcard(const TrainConfig& cfg) {
+    const std::string& name = cfg.output_dir_name;
+    std::string value;
+    for (size_t i = 0; i < name.size(); i++) {
+        if (name[i] == '>') return ">";
+        if (name[i] != '<') continue;
+        const size_t close = name.find('>', i + 1);
+        if (close == std::string::npos) return "<";
+        if (!run_name_token(cfg, {}, name.substr(i + 1, close - i - 1), value))
+            return name.substr(i, close - i + 1);
+        i = close;
+    }
+    return {};
 }
 
 }  // namespace spirula

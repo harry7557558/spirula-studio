@@ -47,7 +47,15 @@ int main() {
     expect(name(cfg, "plain"), "plain", "no wildcards");
     expect(name(cfg, "<dataset>_<steps>_<primitive>"), "city_30K_3dgs", "config field");
     expect(name(cfg, "<cap-max>"), "10000000", "CLI spelling");
-    expect(name(cfg, "<dataset>_<nope>"), "city__nope_", "unknown token: brackets made safe");
+    expect(name(cfg, "<dataset>_<nope>"), "city_<nope>", "unknown token stays as typed");
+    expect(name(cfg, "capture<draft>"), "capture<draft>", "an older literal name is unchanged");
+    TrainConfig named = cfg;
+    named.output_dir_name = "<dataset>_<max>";
+    expect(spirula::unknown_run_wildcard(named), "", "all wildcards known");
+    named.output_dir_name = "capture<draft>_<max>";
+    expect(spirula::unknown_run_wildcard(named), "<draft>", "unknown word found");
+    named.output_dir_name = "a>b";
+    expect(spirula::unknown_run_wildcard(named), ">", "stray bracket found");
     expect(name(cfg, "<dataset>_<resume>_x"), "city_x", "empty value drops a separator");
     expect(name(cfg, "<resume>"), "city_20260101-120000", "all empty falls back");
     expect(name(cfg, "run_<apply-loss-for-mask>"), "run", "unset setting is empty, as set");

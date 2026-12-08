@@ -17,6 +17,7 @@
 #include "dense/Clouds.h"
 #include "external/stb_image.h"
 #include "i18n/catalog/Gui.h"
+#include "i18n/catalog/Log.h"
 #include "i18n/catalog/Render.h"
 #include "i18n/catalog/TrainFields.h"
 
@@ -30,6 +31,7 @@
 namespace fs = std::filesystem;
 namespace msg = spirula::i18n::msg::gui;
 namespace fld = spirula::i18n::msg::field;
+namespace lmsg = spirula::i18n::msg::log;
 namespace runlog = spirula::runlog;
 namespace rmsg = spirula::i18n::msg::render;
 using spirula::i18n::Msg;
@@ -566,6 +568,13 @@ void GuiApp::draw_basic_options() {
     ui::help_on_hover_disabled(msg::opt_run_name_help);
     ui::TextColoredWrappedRaw(
         kDim, "-> " + (fs::path(_cfg.output_dir_prefix) / run_folder_name("<time>")).string());
+    if (const std::string word = spirula::unknown_run_wildcard(_cfg); !word.empty()) {
+#ifdef _WIN32
+        ui::TextColoredWrapped(kWarn, lmsg::run_name_not_wildcard_windows, {word});
+#else
+        ui::TextColoredWrapped(kWarn, lmsg::run_name_not_wildcard, {word});
+#endif
+    }
     ImGui::Spacing();
 
 #if 0
