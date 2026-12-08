@@ -5,6 +5,7 @@
 #include "app/CubeLut.h"
 #include "app/LogLuts.h"
 #include "app/gui/GuiAppShared.h"
+#include "app/gui/LensTable.h"
 #include "app/gui/OptionSearch.h"
 #include "app/gui/ProgressView.h"
 #include "app/gui/SfmOptions.h"
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <filesystem>
 #include <cstdio>
 #include <cstdlib>
@@ -93,12 +95,15 @@ int gamut_index(const std::string& name) {
 }  // namespace
 
 void GuiApp::draw_color_space_options(bool with_point_color) {
-    ui::SeparatorText(dmsg::section_color_space);
     bool source_changed = false;
-    if (!_sources.empty() && ImGui::BeginTable("##source_colors", 4,
+    // A LUT is a video's alone.
+    bool any_video = false;
+    for (const PrepInput& s : _sources) any_video = any_video || s.is_video;
+    if (!_sources.empty() && ImGui::BeginTable("##source_colors", any_video ? 4 : 3,
             ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoSavedSettings)) {
         ui::TableSetupColumn(dmsg::stencil_rows_input);
-        ui::TableSetupColumn(dmsg::source_color_lut, ImGuiTableColumnFlags_WidthStretch, 1.25f);
+        if (any_video)
+            ui::TableSetupColumn(dmsg::source_color_lut, ImGuiTableColumnFlags_WidthStretch, 1.25f);
         ui::TableSetupColumn(msg::viewport_gamut);
         ui::TableSetupColumn(dmsg::source_color_encoding);
         ImGui::TableHeadersRow();
@@ -116,7 +121,7 @@ void GuiApp::draw_color_space_options(bool with_point_color) {
             ui::TextRaw(path.filename().empty() ? source.path : path.filename().string());
             if (ImGui::IsItemHovered()) ui::SetTooltipRaw(source.path);
 
-            ImGui::TableNextColumn();
+            if (any_video) ImGui::TableNextColumn();
             if (source.is_video) {
                 ImGui::BeginDisabled(dataset_locked(Stage::Frames));
                 draw_source_lut(i);
@@ -404,18 +409,21 @@ void sfm_options_fold(SfmReconSettings& job, const Msg& title,
     ImGui::TreePop();
 }
 
+// One card of Advanced, its rows disabled while `locked`. Pair with end_card.
+void begin_card(const char* id, const Msg& title, bool locked) {
+    ui::BeginCard(id);
+    ui::CardTitle(title);
+    ImGui::BeginDisabled(locked);
+}
+void end_card() {
+    ImGui::EndDisabled();
+    ui::EndCard();
+}
+
 }  // namespace
 
-void GuiApp::draw_sfm_advanced() {
-    _ds_advanced = ui::CollapsingHeader(dmsg::section_advanced);
-    if (!_ds_advanced) return;
-
-    if (any_pano360(_sources)) {
-        draw_pano360_size();
-        ImGui::Spacing();
-    }
-
-    ui::SeparatorText(dmsg::plan_part_features);
+void GuiApp::draw_sfm_advanced(bool locked) {
+    begin_card("##dscard_features", dmsg::plan_part_features, locked);
     ui::TextDisabledWrapped(dmsg::feature_extraction_section_caption);
     ImGui::SetNextItemWidth(px(kFieldW));
     ui::ComboWithHelp(dmsg::features, &_sfm_job.features, dmsg::features_help,
@@ -434,9 +442,9 @@ void GuiApp::draw_sfm_advanced() {
                    dmsg::max_features_auto, dmsg::max_features_auto_help);
     sfm_option_box(_sfm_job, "max-image-size", dmsg::max_image_size_auto,
                    dmsg::max_image_size_auto_help);
+    end_card();
 
-    ImGui::Spacing();
-    ui::SeparatorText(dmsg::section_feature_matching);
+    begin_card("##dscard_matching", dmsg::section_feature_matching, locked);
     ui::TextDisabledWrapped(dmsg::feature_matching_section_caption);
     {
         const bool learned = _sfm_job.features != 0;
@@ -514,9 +522,9 @@ void GuiApp::draw_sfm_advanced() {
                         dmsg::prefilter_neighbors, dmsg::prefilter_neighbors_help);
         ImGui::Unindent();
     }
+    end_card();
 
-    ImGui::Spacing();
-    ui::SeparatorText(dmsg::step_mapping);
+    begin_card("##dscard_mapping", dmsg::step_mapping, locked);
     ui::TextDisabledWrapped(dmsg::mapping_section_caption);
     ImGui::SetNextItemWidth(px(kFieldW));
     ui::ComboWithHelp(dmsg::mapper_schedule, &_sfm_job.mapper, dmsg::mapper_schedule_help,
@@ -526,19 +534,7 @@ void GuiApp::draw_sfm_advanced() {
     sfm_options_fold(_sfm_job, dmsg::sfm_mapper_options, sfm_mapper_options(_sfm_job.mapper),
                      _mapper_filter);
 
-    ImGui::SetNextItemWidth(px(kFieldW));
-    ui::InputFloat(dmsg::initial_focal_px, &_sfm_job.init_focal_px, 0, 0, "%.4g");
-    ui::help_on_hover(dmsg::initial_focal_px_help);
-    ImGui::SameLine();
-    ImGui::BeginDisabled(_sfm_job.init_focal_px <= 0.0f);
-    ui::Checkbox(dmsg::focal_exact, &_sfm_job.init_focal_exact);
-    ImGui::EndDisabled();
-    ui::help_on_hover(dmsg::focal_exact_help);
-
-    ImGui::SetNextItemWidth(px(kFieldW));
-    ui::InputTextWithHint(dmsg::initial_distortion, dmsg::initial_distortion_hint,
-                          &_sfm_job.init_distortion);
-    ui::help_on_hover(dmsg::initial_distortion_help);
+    draw_lens_table();
 
     ImGui::SetNextItemWidth(px(kFieldW));
     ui::ComboWithHelp(dmsg::sfm_distortion_refinement, &_sfm_job.distortion_refine,
@@ -556,12 +552,11 @@ void GuiApp::draw_sfm_advanced() {
     ui::help_on_hover(dmsg::sfm_per_image_intrinsics_help);
     ui::Checkbox(dmsg::sfm_final_free_rig, &_sfm_job.final_free_rig);
     ui::help_on_hover(dmsg::sfm_final_free_rig_help);
+    end_card();
 
-    // ---- what the sensors are allowed to settle ----
     // GPS from a video's track or a photo's EXIF, a video's IMU, and a
     // drone's recorded attitude. Any one can be all an input has.
-    ImGui::Spacing();
-    ui::SeparatorText(dmsg::section_sensors);
+    begin_card("##dscard_sensors", dmsg::section_sensors, locked);
     ui::TextDisabledWrapped(dmsg::sensors_section_caption);
     ImGui::SetNextItemWidth(px(kFieldW));
     ui::ComboWithHelp(dmsg::sfm_metric_gps, &_sfm_job.metric_gps,
@@ -584,12 +579,13 @@ void GuiApp::draw_sfm_advanced() {
         {{dmsg::sfm_sensor_gauge_off, smsg::attitude_off_help},
          {dmsg::sfm_sensor_gauge_up, smsg::attitude_up_help},
          {dmsg::sfm_exif_attitude_auto, smsg::attitude_north_help}});
-    ImGui::Spacing();
+    end_card();
 
+    begin_card("##dscard_color", dmsg::section_color_space, locked);
     draw_color_space_options(/*with_point_color=*/true);
+    end_card();
 
-    ImGui::Spacing();
-    ui::SeparatorText(dmsg::section_fallbacks);
+    begin_card("##dscard_fallbacks", dmsg::section_fallbacks, locked);
     ui::TextDisabledWrapped(dmsg::fallbacks_section_caption);
     ImGui::BeginDisabled(!backends().builtin_video);
     ui::Checkbox(dmsg::use_ffmpeg, &_sfm_job.prep.force_external_decode);
@@ -602,9 +598,14 @@ void GuiApp::draw_sfm_advanced() {
 
     ui::Checkbox(dmsg::sfm_subprocess, &_sfm_job.subprocess);
     ui::help_on_hover(dmsg::sfm_subprocess_help);
+    // Settings of the application, not of the run, so never locked.
+    ImGui::EndDisabled();
+    ui::SeparatorText(dmsg::section_tool_locations);
+    draw_tool_locations();
+    ImGui::BeginDisabled(locked);
+    end_card();
 
-    ImGui::Spacing();
-    ui::SeparatorText(dmsg::section_additional);
+    begin_card("##dscard_additional", dmsg::section_additional, locked);
     // Unticking it is what throws the resumable state away, so it asks first
     // and the answer is remembered; ticking it back needs no ceremony.
     if (ui::Checkbox(dmsg::keep_intermediate, &_sfm_job.keep_intermediate)) {
@@ -620,6 +621,284 @@ void GuiApp::draw_sfm_advanced() {
     ui::InputTextWithHintRaw("##sfmextra", dmsg::extra_sfm_flags_hint,
                              &_sfm_job.extra_args);
     ui::help_on_hover(dmsg::extra_sfm_flags_help);
+    end_card();
+}
+
+std::vector<LensRow> GuiApp::lens_table_rows() {
+    // Read as the import will write them: a re-encode bakes the turn in.
+    const bool turn = _photo_import == PhotoImport::ConvertJpeg;
+    const PhotoGroupLookup photos = [this, turn](const PrepInput& in, int sub,
+                                                 const std::string&) -> const PhotoScan* {
+        const fs::path dir = sub < 0 ? fs::path(in.path) : fs::path(in.path) / in.subcameras[(size_t)sub].rel;
+        std::error_code ec;
+        if (!in.scan.empty() || !fs::is_directory(dir, ec)) return nullptr;
+        return _photo_groups.get(dir.string(), turn);
+    };
+    return lens_rows(_sources, _sfm_job.prep.pano, _sfm_job.camera_model, photos,
+                     _sfm_job.camera_mode == 2);
+}
+
+std::vector<LensResolved> GuiApp::resolve_lens_table(const std::vector<LensRow>& rows) {
+    // Only a file that states a calibration is worth a fit.
+    const FactoryLookup factory = [this](const PrepInput& in, const LensRow& r) -> const FactoryFit* {
+        if (!in.is_video && in.packed_lenses >= 2 && r.track >= 0) {
+            auto it = _packed_first.find(in.path);
+            if (it == _packed_first.end()) it = _packed_first.emplace(in.path, first_packed_photo(in.path)).first;
+            return it->second.empty() ? nullptr : _factory_lenses.get(it->second, r.track, r.model);
+        }
+        if (!in.is_video && !r.group.first.empty())
+            return _factory_lenses.get(r.group.first, kPhotoTrack, r.model);
+        if (r.track < 0 || !in.is_video) return nullptr;
+        const TelemetryInfo t = _telemetry.get(in.path, true);
+        if (!t.done || t.lenses <= 0) return nullptr;
+        return _factory_lenses.get(in.path, r.track, r.model);
+    };
+    const LensFrameSize size = [this](const LensRow& r, int& w, int& h) {
+        const PrepInput& in = _sources[r.input];
+        if (r.sub < 0) return input_pixel_size(in.path, in.is_video, w, h);
+        return input_pixel_size((fs::path(in.path) / in.subcameras[(size_t)r.sub].rel).string(),
+                                false, w, h);
+    };
+    return resolve_lens_rows(rows, _sources, first_lens_prior(_sfm_job), factory, size);
+}
+
+// The starting intrinsics, a row per lens (LensTable.h). The first row is the
+// job's, which a preset saves; the rest are kept on the inputs. A box shows its
+// automatic value dimmed until something is typed into it.
+void GuiApp::draw_lens_table() {
+    constexpr float kFocalW = 90.0f, kCentreW = 110.0f, kNameMaxW = 200.0f;
+    const std::vector<LensRow> rows = lens_table_rows();
+    ui::Text(dmsg::lens_table);
+    ui::help_on_hover(dmsg::lens_table_help);
+    if (rows.empty()) {
+        if (any_pano360(_sources)) ui::TextDisabledWrapped(dmsg::lens_table_none);
+        return;
+    }
+    const std::vector<LensResolved> res = resolve_lens_table(rows);
+    // "Canon-Canon EOS 5D Mark II" (make, model) reads as its model.
+    auto camera_name = [](const std::string& cam) {
+        const size_t dash = cam.find('-');
+        return cam.empty() ? std::string(dmsg::lens_group_no_exif.get())
+               : dash == std::string::npos ? cam
+                                           : cam.substr(dash + 1);
+    };
+    auto range = [](double lo, double hi, const char* unit) {
+        char buf[64];
+        if (lo == hi) std::snprintf(buf, sizeof buf, "%.4g %s", lo, unit);
+        else std::snprintf(buf, sizeof buf, "%.4g-%.4g %s", lo, hi, unit);
+        return std::string(buf);
+    };
+    // A photo folder's groups say only what sets them apart, and their count.
+    auto group_tail = [&](const LensRow& row) {
+        const PhotoGroup& g = row.group;
+        std::string t = g.dir.empty() ? std::string() : "/" + g.dir;
+        if (!row.split) return t;
+        bool sizes = false, cams = false, focals = false;
+        for (const LensRow& o : rows)
+            if (o.input == row.input && o.split && o.prefix == row.prefix) {
+                sizes = sizes || o.group.width != g.width || o.group.height != g.height;
+                cams = cams || o.group.exif_camera != g.exif_camera;
+                focals = focals || o.group.mm_lo != g.mm_lo || o.group.mm_hi != g.mm_hi;
+            }
+        char buf[64];
+        if (sizes) {
+            std::snprintf(buf, sizeof buf, " %d×%d", g.width, g.height);
+            t += buf;
+        }
+        if (cams) t += " " + camera_name(g.exif_camera);
+        if (focals && g.mm_hi > 0) t += " " + range(g.mm_lo, g.mm_hi, "mm");
+        return t + " (" + std::to_string(g.images) + ")";
+    };
+    // Past this many, a folder's groups fold under one row until it is opened.
+    constexpr size_t kManyGroups = 6;
+    std::map<std::pair<size_t, std::string>, size_t> groups_of;   // a folder's group rows
+    for (const LensRow& row : rows)
+        if (row.split) groups_of[{row.input, row.prefix}]++;
+    // A long file name gives up its middle, so the lens folder after it shows.
+    std::vector<std::string> names(rows.size()), shown(rows.size());
+    float name_w = 0.0f;
+    for (size_t k = 0; k < rows.size(); k++) {
+        const LensRow& row = rows[k];
+        fs::path path(_sources[row.input].path);
+        if (path.filename().empty()) path = path.parent_path();
+        std::string base = row.sub >= 0 && !row.prefix.empty() ? row.prefix
+                                                                 : path.filename().string();
+        const std::string tail = row.lens.empty()    ? std::string()
+                                 : row.lens[0] == '@' ? group_tail(row)
+                                                      : "/" + row.lens;
+        names[k] = base + tail;
+        const size_t keep = std::min<size_t>(8, base.size());
+        while (base.size() > keep + 1 &&
+               ImGui::CalcTextSize((base + "..." + tail).c_str()).x > px(kNameMaxW))
+            base.erase(keep, 1);
+        shown[k] = base.size() + tail.size() < names[k].size() ? base.insert(keep, "...") + tail
+                                                                 : names[k];
+        name_w = std::max(name_w, ImGui::CalcTextSize(shown[k].c_str()).x);
+    }
+
+    const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoSavedSettings;
+    if (!ImGui::BeginTable("##lens_table", 5, flags)) return;
+    ui::TableSetupColumn(dmsg::lens_col_lens, ImGuiTableColumnFlags_WidthFixed, name_w);
+    ui::TableSetupColumn(dmsg::lens_col_focal, ImGuiTableColumnFlags_WidthFixed, px(kFocalW));
+    ui::TableSetupColumn(dmsg::focal_exact, ImGuiTableColumnFlags_WidthFixed);
+    ui::TableSetupColumn(dmsg::lens_col_distortion, ImGuiTableColumnFlags_WidthStretch);
+    ui::TableSetupColumn(dmsg::lens_col_centre, ImGuiTableColumnFlags_WidthFixed, px(kCentreW));
+    ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+    static const Msg* const kHelp[] = {&dmsg::lens_table_help, &dmsg::lens_col_focal_help,
+                                       &dmsg::focal_exact_help, &dmsg::lens_col_distortion_help,
+                                       &dmsg::lens_col_centre_help};
+    for (int c = 0; c < 5; c++) {
+        if (!ImGui::TableSetColumnIndex(c)) continue;
+        ImGui::TableHeader(ImGui::TableGetColumnName(c));
+        ui::help_on_hover(*kHelp[c]);
+    }
+
+    // A box's tooltip: its value when the box is too narrow for it, what the
+    // column takes, then where an automatic value came from.
+    auto cell_help = [&](const LensCell& cell, const Msg& help, const std::string& extra,
+                         const LensResolved& r) {
+        if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) return;
+        std::string t;
+        if (ImGui::CalcTextSize(cell.shown.c_str()).x > ImGui::GetItemRectSize().x)
+            t = cell.shown + "\n\n";
+        t += help.get();
+        if (!extra.empty()) t += "\n" + extra;
+        char worst[16];
+        std::snprintf(worst, sizeof worst, "%.2f",
+                      cell.factory ? r.factory_max_px : r.factory_misfit_px);
+        if (cell.automatic)
+            t += "\n\n" + (cell.shown == "^"         ? std::string(dmsg::lens_auto_above.get())
+                            : cell.factory            ? i18n::format(dmsg::lens_auto_factory, {worst})
+                            : cell.exif               ? std::string(dmsg::lens_auto_exif.get())
+                            : r.factory_misfit_px > 0 ? i18n::format(dmsg::lens_auto_misfit, {worst})
+                                                      : std::string(dmsg::lens_auto_none.get()));
+        if (cell.factory && r.factory_max_px > kFactoryLoosePx)
+            t += "\n" + i18n::format(dmsg::lens_factory_loose, {worst});
+        ui::help_on_hover_raw(t.c_str());
+    };
+    // One text box; true with `text` when it was edited this frame.
+    auto box = [&](const char* id, const LensCell& cell, std::string& text) {
+        text = cell.shown;
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (cell.automatic) ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+        const bool edited = ui::InputTextRaw(id, &text);
+        if (cell.automatic) ImGui::PopStyleColor();
+        return edited;
+    };
+    bool focal_typing = false;
+    for (size_t k = 0; k < rows.size(); k++) {
+        const LensRow& row = rows[k];
+        const LensResolved& r = res[k];
+        PrepInput& in = _sources[row.input];
+        const size_t many = row.split ? groups_of[{row.input, row.prefix}] : 0;
+        if (many > kManyGroups) {
+            const std::string fold = in.path + "\n" + row.prefix;
+            const bool open = _lens_groups_open.count(fold) > 0;
+            if (k == 0 || rows[k - 1].input != row.input || rows[k - 1].prefix != row.prefix) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::PushID(fold.c_str());
+                if (ui::ArrowButtonRaw("##groups", open ? ImGuiDir_Down : ImGuiDir_Right)) {
+                    if (open) _lens_groups_open.erase(fold);
+                    else _lens_groups_open.insert(fold);
+                }
+                ImGui::PopID();
+                ImGui::SameLine();
+                fs::path path(in.path);
+                if (path.filename().empty()) path = path.parent_path();
+                const std::string name = row.prefix.empty() ? path.filename().string() : row.prefix;
+                ui::TextRaw(name + ": " + i18n::format(dmsg::lens_groups_many, {(long long)many}));
+                ui::help_on_hover(dmsg::lens_groups_many_help);
+            }
+            if (!open) continue;
+        }
+        ImGui::TableNextRow();
+        ImGui::PushID((int)k);
+
+        ImGui::TableNextColumn();
+        ImGui::AlignTextToFramePadding();
+        ui::TextRaw(shown[k]);
+        if (ImGui::IsItemHovered()) {
+            std::string t = names[k] + "\n" + in.path;
+            const PhotoGroup& g = row.group;
+            if (g.width > 0) {
+                std::string focal = "-";
+                if (g.focal_hi > 0) {
+                    focal = range(std::round(g.focal_lo), std::round(g.focal_hi), "px");
+                    if (g.mm_hi > 0) focal += " (" + range(g.mm_lo, g.mm_hi, "mm") + ")";
+                }
+                t += "\n\n" + i18n::format(dmsg::lens_group_detail,
+                                            {(long long)g.images, (long long)g.width, (long long)g.height,
+                                             camera_name(g.exif_camera), focal});
+            }
+            ui::SetTooltipRaw(t);
+        }
+
+        ImGui::TableNextColumn();
+        std::string text;
+        if (box("##focal", r.focal, text)) {
+            if (k > 0) {
+                lens_prior(_sources, row).focal = text;
+            } else {
+                // The first row's is a number the job keeps; 0 is its automatic one.
+                char* end = nullptr;
+                const double v = std::strtod(text.c_str(), &end);
+                const bool blank = text.find_first_not_of(" \t") == std::string::npos;
+                if (blank || (end && *end == '\0' && v >= 0.0 && std::isfinite(v))) {
+                    _sfm_job.init_focal_px = blank ? 0.0f : (float)v;
+                    _lens_focal_typed.clear();
+                } else {
+                    _lens_focal_typed = text;
+                }
+            }
+        }
+        if (k == 0) focal_typing = ImGui::IsItemActive() && !_lens_focal_typed.empty();
+        cell_help(r.focal, dmsg::lens_col_focal_help, {}, r);
+
+        ImGui::TableNextColumn();
+        bool exact = r.exact;
+        ImGui::BeginDisabled(!(r.focal_px > 0));
+        if (ui::CheckboxRaw("##exact", &exact)) {
+            if (k > 0) {
+                lens_prior(_sources, row).exact = exact ? 1 : 0;
+            } else {
+                _sfm_job.init_focal_exact = exact;
+                if (!exact) in.lens_exact = false;
+            }
+        }
+        ImGui::EndDisabled();
+        ui::help_on_hover_disabled(dmsg::focal_exact_help);
+
+        ImGui::TableNextColumn();
+        if (box("##distortion", r.distortion, text))
+            (k > 0 ? lens_prior(_sources, row).distortion : _sfm_job.init_distortion) = text;
+        const int n = lens_coefficient_count(row.model);
+        std::string coeffs;
+        for (int m = 0; n > 0 && m < kNumSfmCameraModels; m++)
+            if (row.model == kSfmCameraModels[m])
+                coeffs = i18n::format(dmsg::lens_coeff_list, {sfm_camera_model_labels()[(size_t)m]->get(),
+                                                              lens_coefficient_names(row.model)});
+        cell_help(r.distortion, dmsg::lens_col_distortion_help, coeffs, r);
+
+        ImGui::TableNextColumn();
+        if (box("##centre", r.centre, text))
+            (k > 0 ? lens_prior(_sources, row).centre : _sfm_job.init_centre) = text;
+        cell_help(r.centre, dmsg::lens_col_centre_help, {}, r);
+        ImGui::PopID();
+    }
+    ImGui::EndTable();
+    if (!focal_typing) _lens_focal_typed.clear();
+
+    // What cannot be used, as it is typed: the run leaves such a box out.
+    for (size_t k = 0; k < rows.size(); k++) {
+        std::string focal_error = res[k].focal.error;
+        if (k == 0 && focal_typing)
+            focal_error = _lens_focal_typed == "^" ? dmsg::lens_caret_first.get()
+                                                   : dmsg::lens_focal_bad.get();
+        const std::string* errors[] = {&focal_error, &res[k].distortion.error, &res[k].centre.error};
+        for (const std::string* e : errors)
+            if (!e->empty()) ui::TextColoredWrappedRaw(kErr, names[k] + ": " + *e);
+    }
 }
 
 void GuiApp::draw_dataset_finish_command() {
@@ -644,174 +923,185 @@ void GuiApp::draw_dataset_finish_command() {
 // Advanced: external COLMAP
 // ---------------------------------------------------------------------------
 
-void GuiApp::draw_colmap_options() {
-    _ds_advanced = ui::CollapsingHeader(dmsg::section_advanced);
-    if (_ds_advanced) {
-        bool fisheye = _colmap_job.camera_model.find("FISHEYE") != std::string::npos;
-        ImGui::SetNextItemWidth(px(kFieldW));
-        ui::InputFloat(dmsg::colmap_initial_focal,
-                       &_colmap_job.init_focal_factor, 0, 0, "%.4g");
-        ui::help_on_hover(dmsg::colmap_initial_focal_help);
-        ImGui::SetNextItemWidth(px(280.0f));
-        ui::InputTextWithHint(dmsg::colmap_camera_params,
-                              dmsg::colmap_camera_params_hint,
-                              &_colmap_job.camera_params);
-        ui::help_on_hover(dmsg::colmap_camera_params_help);
-        ImGui::SetNextItemWidth(px(kFieldW));
-        ui::InputInt(dmsg::colmap_max_features, &_colmap_job.max_num_features);
-        ui::help_on_hover(dmsg::colmap_max_features_help);
-        ImGui::SetNextItemWidth(px(kFieldW));
-        ui::InputInt(dmsg::colmap_max_image_size, &_colmap_job.max_image_size);
-        ui::help_on_hover(dmsg::colmap_max_image_size_help);
-        ImGui::SetNextItemWidth(px(kFieldW));
-        ui::InputInt(dmsg::sequential_overlap, &_colmap_job.seq_overlap);
-        ui::help_on_hover(dmsg::colmap_seq_overlap_help);
-        ui::Checkbox(dmsg::colmap_quadratic_overlap,
-                     &_colmap_job.seq_quadratic_overlap);
-        ui::help_on_hover(dmsg::colmap_quadratic_overlap_help);
-        ui::Checkbox(dmsg::colmap_lightglue, &_colmap_job.lightglue);
-        ui::help_on_hover(dmsg::colmap_lightglue_help);
-        if (_colmap_job.feature_type == 0) {
-            ui::Checkbox(dmsg::colmap_affine_sift,
-                         &_colmap_job.estimate_affine_shape);
-            ui::help_on_hover(dmsg::colmap_affine_sift_help);
-        }
-        ImGui::SetNextItemWidth(px(kFieldW));
-        ui::ComboWithHelp(dmsg::colmap_distortion_refinement, &_colmap_job.mapper_extra_params,
-                          dmsg::colmap_distortion_refinement_help,
-            {{dmsg::colmap_extra_auto, smsg::colmap_distortion_auto_help},
-             {dmsg::colmap_extra_during, smsg::distortion_during_help},
-             {dmsg::colmap_extra_final, smsg::colmap_distortion_final_help}});
-        ImGui::SetNextItemWidth(px(kFieldW));
-        ui::InputInt(dmsg::colmap_min_matches, &_colmap_job.min_num_matches);
-        ui::help_on_hover(dmsg::colmap_min_matches_help);
-
-        ui::SeparatorText(dmsg::colmap_repetitive);
-        ui::help_on_hover(dmsg::colmap_repetitive_help);
-        // Preset levels filling the five fields below (editing any field
-        // afterwards shows "Custom"). Stricter = fewer wrong welds but
-        // fewer registered images on genuinely weak overlap.
-        struct RepLevel {
-            const Msg& name;
-            const Msg& help;
-            float ratio; int pair_in; int reg_in; float reg_ratio; float err;
-        };
-        static const RepLevel kRepLevels[] = {
-            {dmsg::colmap_rep_off,    smsg::rep_off_help,    0.0f,    0,   0, 0.0f,  0.0f},
-            {dmsg::colmap_rep_low,    smsg::rep_low_help,    0.75f,  30,  40, 0.30f, 10.0f},
-            {dmsg::colmap_rep_medium, smsg::rep_medium_help, 0.70f,  60,  60, 0.40f,  8.0f},
-            {dmsg::colmap_rep_high,   smsg::rep_high_help,   0.62f, 100, 100, 0.50f,  6.0f},
-        };
-        int rep_idx = -1;
-        for (int i = 0; i < (int)std::size(kRepLevels); i++)
-            if (_colmap_job.match_max_ratio == kRepLevels[i].ratio &&
-                _colmap_job.min_inliers_per_pair == kRepLevels[i].pair_in &&
-                _colmap_job.abs_pose_min_num_inliers == kRepLevels[i].reg_in &&
-                _colmap_job.abs_pose_min_inlier_ratio == kRepLevels[i].reg_ratio &&
-                _colmap_job.abs_pose_max_error == kRepLevels[i].err) {
-                rep_idx = i;
-                break;
-            }
-        ImGui::SetNextItemWidth(px(kFieldW));
-        if (ui::BeginCombo(dmsg::colmap_repetitive_level,
-                           rep_idx < 0 ? dmsg::colmap_rep_custom.get()
-                                       : kRepLevels[rep_idx].name.get())) {
-            for (int i = 0; i < (int)std::size(kRepLevels); i++) {
-                const RepLevel& level = kRepLevels[i];
-                if (ui::Selectable(level.name, rep_idx == i)) {
-                    _colmap_job.match_max_ratio = level.ratio;
-                    _colmap_job.min_inliers_per_pair = level.pair_in;
-                    _colmap_job.abs_pose_min_num_inliers = level.reg_in;
-                    _colmap_job.abs_pose_min_inlier_ratio = level.reg_ratio;
-                    _colmap_job.abs_pose_max_error = level.err;
-                }
-                ui::help_on_hover(level.help);
-                if (rep_idx == i) ImGui::SetItemDefaultFocus();
-            }
-            ImGui::EndCombo();
-        } else {
-            ui::help_on_hover(dmsg::colmap_repetitive_level_help);
-        }
-        ImGui::SetNextItemWidth(px(kFieldW));
-        ui::InputFloat(dmsg::colmap_match_ratio, &_colmap_job.match_max_ratio,
-                       0, 0, "%.3g");
-        ui::help_on_hover(dmsg::colmap_match_ratio_help);
-        ImGui::SetNextItemWidth(px(kFieldW));
-        ui::InputInt(dmsg::colmap_min_inliers_pair,
-                     &_colmap_job.min_inliers_per_pair);
-        ui::help_on_hover(dmsg::colmap_min_inliers_pair_help);
-        ImGui::SetNextItemWidth(px(kFieldW));
-        ui::InputInt(dmsg::colmap_min_inliers_reg,
-                     &_colmap_job.abs_pose_min_num_inliers);
-        ui::help_on_hover(dmsg::colmap_min_inliers_reg_help);
-        ImGui::SetNextItemWidth(px(kFieldW));
-        ui::InputFloat(dmsg::colmap_min_inlier_ratio,
-                       &_colmap_job.abs_pose_min_inlier_ratio, 0, 0, "%.3g");
-        ui::help_on_hover(dmsg::colmap_min_inlier_ratio_help);
-        ImGui::SetNextItemWidth(px(kFieldW));
-        ui::InputFloat(dmsg::colmap_max_reg_error,
-                       &_colmap_job.abs_pose_max_error, 0, 0, "%.3g");
-        ui::help_on_hover(dmsg::colmap_max_reg_error_help);
-        ImGui::Separator();
-        if (fisheye) ImGui::BeginDisabled();
-        ui::Checkbox(dmsg::colmap_gpu_ba, &_colmap_job.ba_use_gpu);
-        if (fisheye) ImGui::EndDisabled();
-        ui::help_on_hover(fisheye ? dmsg::colmap_gpu_ba_fisheye
-                                  : dmsg::colmap_gpu_ba_help);
-        ui::Checkbox(dmsg::colmap_merge_models, &_colmap_job.merge_models);
-        ui::help_on_hover(dmsg::colmap_merge_models_help);
-        ui::Checkbox(dmsg::colmap_final_ba, &_colmap_job.final_bundle_adjust);
-        ui::help_on_hover(dmsg::colmap_final_ba_help);
-        form_label(dmsg::colmap_vocab_tree.get());
-        {
-            const ImGuiStyle& st = ImGui::GetStyle();
-            const float browse = ui::IconTextButtonWidth(dmsg::browse);
-            ImGui::SetNextItemWidth(
-                std::max(1.0f, ImGui::GetContentRegionAvail().x - browse - st.ItemSpacing.x));
-        }
-        ui::InputTextWithHintRaw("##vocab", dmsg::colmap_vocab_tree_hint,
-                                 &_colmap_job.vocab_tree_path);
-        ImGui::SameLine();
-        ImGui::PushID("vt");
-        if (ui::IconTextButton(dmsg::browse, Icon::Folder)) {
-            open_pick(PickAction::VocabTree, msg::pick_vocab_tree.get(),
-                      FileDialog::Mode::File, {".bin"});
-        }
-        ImGui::PopID();
-
-        draw_color_space_options(/*with_point_color=*/false);
-        ImGui::Spacing();
-        ui::SeparatorText(dmsg::section_additional);
-        draw_dataset_finish_command();
+void GuiApp::draw_colmap_options(bool locked) {
+    const bool fisheye = _colmap_job.camera_model.find("FISHEYE") != std::string::npos;
+    begin_card("##dscard_features", dmsg::plan_part_features, locked);
+    ImGui::SetNextItemWidth(px(kFieldW));
+    ui::InputFloat(dmsg::colmap_initial_focal,
+                   &_colmap_job.init_focal_factor, 0, 0, "%.4g");
+    ui::help_on_hover(dmsg::colmap_initial_focal_help);
+    ImGui::SetNextItemWidth(px(280.0f));
+    ui::InputTextWithHint(dmsg::colmap_camera_params,
+                          dmsg::colmap_camera_params_hint,
+                          &_colmap_job.camera_params);
+    ui::help_on_hover(dmsg::colmap_camera_params_help);
+    ImGui::SetNextItemWidth(px(kFieldW));
+    ui::InputInt(dmsg::colmap_max_features, &_colmap_job.max_num_features);
+    ui::help_on_hover(dmsg::colmap_max_features_help);
+    ImGui::SetNextItemWidth(px(kFieldW));
+    ui::InputInt(dmsg::colmap_max_image_size, &_colmap_job.max_image_size);
+    ui::help_on_hover(dmsg::colmap_max_image_size_help);
+    if (_colmap_job.feature_type == 0) {
+        ui::Checkbox(dmsg::colmap_affine_sift,
+                     &_colmap_job.estimate_affine_shape);
+        ui::help_on_hover(dmsg::colmap_affine_sift_help);
     }
+    end_card();
+
+    begin_card("##dscard_matching", dmsg::section_feature_matching, locked);
+    ImGui::SetNextItemWidth(px(kFieldW));
+    ui::InputInt(dmsg::sequential_overlap, &_colmap_job.seq_overlap);
+    ui::help_on_hover(dmsg::colmap_seq_overlap_help);
+    ui::Checkbox(dmsg::colmap_quadratic_overlap,
+                 &_colmap_job.seq_quadratic_overlap);
+    ui::help_on_hover(dmsg::colmap_quadratic_overlap_help);
+    ui::Checkbox(dmsg::colmap_lightglue, &_colmap_job.lightglue);
+    ui::help_on_hover(dmsg::colmap_lightglue_help);
+    form_label(dmsg::colmap_vocab_tree.get());
+    {
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float browse = ui::IconTextButtonWidth(dmsg::browse);
+        ImGui::SetNextItemWidth(
+            std::max(1.0f, ImGui::GetContentRegionAvail().x - browse - st.ItemSpacing.x));
+    }
+    ui::InputTextWithHintRaw("##vocab", dmsg::colmap_vocab_tree_hint,
+                             &_colmap_job.vocab_tree_path);
+    ImGui::SameLine();
+    ImGui::PushID("vt");
+    if (ui::IconTextButton(dmsg::browse, Icon::Folder)) {
+        open_pick(PickAction::VocabTree, msg::pick_vocab_tree.get(),
+                  FileDialog::Mode::File, {".bin"});
+    }
+    ImGui::PopID();
+
+    ImGui::SetNextItemWidth(px(kFieldW));
+    ui::InputInt(dmsg::colmap_min_matches, &_colmap_job.min_num_matches);
+    ui::help_on_hover(dmsg::colmap_min_matches_help);
+
+    ui::SeparatorText(dmsg::colmap_repetitive);
+    ui::help_on_hover(dmsg::colmap_repetitive_help);
+    // Preset levels filling the five fields below (editing any field
+    // afterwards shows "Custom"). Stricter = fewer wrong welds but
+    // fewer registered images on genuinely weak overlap.
+    struct RepLevel {
+        const Msg& name;
+        const Msg& help;
+        float ratio; int pair_in; int reg_in; float reg_ratio; float err;
+    };
+    static const RepLevel kRepLevels[] = {
+        {dmsg::colmap_rep_off,    smsg::rep_off_help,    0.0f,    0,   0, 0.0f,  0.0f},
+        {dmsg::colmap_rep_low,    smsg::rep_low_help,    0.75f,  30,  40, 0.30f, 10.0f},
+        {dmsg::colmap_rep_medium, smsg::rep_medium_help, 0.70f,  60,  60, 0.40f,  8.0f},
+        {dmsg::colmap_rep_high,   smsg::rep_high_help,   0.62f, 100, 100, 0.50f,  6.0f},
+    };
+    int rep_idx = -1;
+    for (int i = 0; i < (int)std::size(kRepLevels); i++)
+        if (_colmap_job.match_max_ratio == kRepLevels[i].ratio &&
+            _colmap_job.min_inliers_per_pair == kRepLevels[i].pair_in &&
+            _colmap_job.abs_pose_min_num_inliers == kRepLevels[i].reg_in &&
+            _colmap_job.abs_pose_min_inlier_ratio == kRepLevels[i].reg_ratio &&
+            _colmap_job.abs_pose_max_error == kRepLevels[i].err) {
+            rep_idx = i;
+            break;
+        }
+    ImGui::SetNextItemWidth(px(kFieldW));
+    if (ui::BeginCombo(dmsg::colmap_repetitive_level,
+                       rep_idx < 0 ? dmsg::colmap_rep_custom.get()
+                                   : kRepLevels[rep_idx].name.get())) {
+        for (int i = 0; i < (int)std::size(kRepLevels); i++) {
+            const RepLevel& level = kRepLevels[i];
+            if (ui::Selectable(level.name, rep_idx == i)) {
+                _colmap_job.match_max_ratio = level.ratio;
+                _colmap_job.min_inliers_per_pair = level.pair_in;
+                _colmap_job.abs_pose_min_num_inliers = level.reg_in;
+                _colmap_job.abs_pose_min_inlier_ratio = level.reg_ratio;
+                _colmap_job.abs_pose_max_error = level.err;
+            }
+            ui::help_on_hover(level.help);
+            if (rep_idx == i) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    } else {
+        ui::help_on_hover(dmsg::colmap_repetitive_level_help);
+    }
+    ImGui::SetNextItemWidth(px(kFieldW));
+    ui::InputFloat(dmsg::colmap_match_ratio, &_colmap_job.match_max_ratio,
+                   0, 0, "%.3g");
+    ui::help_on_hover(dmsg::colmap_match_ratio_help);
+    ImGui::SetNextItemWidth(px(kFieldW));
+    ui::InputInt(dmsg::colmap_min_inliers_pair,
+                 &_colmap_job.min_inliers_per_pair);
+    ui::help_on_hover(dmsg::colmap_min_inliers_pair_help);
+    ImGui::SetNextItemWidth(px(kFieldW));
+    ui::InputInt(dmsg::colmap_min_inliers_reg,
+                 &_colmap_job.abs_pose_min_num_inliers);
+    ui::help_on_hover(dmsg::colmap_min_inliers_reg_help);
+    ImGui::SetNextItemWidth(px(kFieldW));
+    ui::InputFloat(dmsg::colmap_min_inlier_ratio,
+                   &_colmap_job.abs_pose_min_inlier_ratio, 0, 0, "%.3g");
+    ui::help_on_hover(dmsg::colmap_min_inlier_ratio_help);
+    ImGui::SetNextItemWidth(px(kFieldW));
+    ui::InputFloat(dmsg::colmap_max_reg_error,
+                   &_colmap_job.abs_pose_max_error, 0, 0, "%.3g");
+    ui::help_on_hover(dmsg::colmap_max_reg_error_help);
+    end_card();
+
+    begin_card("##dscard_mapping", dmsg::step_mapping, locked);
+    ImGui::SetNextItemWidth(px(kFieldW));
+    ui::ComboWithHelp(dmsg::colmap_distortion_refinement, &_colmap_job.mapper_extra_params,
+                      dmsg::colmap_distortion_refinement_help,
+        {{dmsg::colmap_extra_auto, smsg::colmap_distortion_auto_help},
+         {dmsg::colmap_extra_during, smsg::distortion_during_help},
+         {dmsg::colmap_extra_final, smsg::colmap_distortion_final_help}});
+    if (fisheye) ImGui::BeginDisabled();
+    ui::Checkbox(dmsg::colmap_gpu_ba, &_colmap_job.ba_use_gpu);
+    if (fisheye) ImGui::EndDisabled();
+    ui::help_on_hover(fisheye ? dmsg::colmap_gpu_ba_fisheye
+                              : dmsg::colmap_gpu_ba_help);
+    ui::Checkbox(dmsg::colmap_merge_models, &_colmap_job.merge_models);
+    ui::help_on_hover(dmsg::colmap_merge_models_help);
+    ui::Checkbox(dmsg::colmap_final_ba, &_colmap_job.final_bundle_adjust);
+    ui::help_on_hover(dmsg::colmap_final_ba_help);
+    end_card();
+
+    begin_card("##dscard_color", dmsg::section_color_space, locked);
+    draw_color_space_options(/*with_point_color=*/false);
+    end_card();
+
+    // Settings of the application, not of the run, so never locked.
+    begin_card("##dscard_fallbacks", dmsg::section_tool_locations, false);
+    draw_tool_locations();
+    end_card();
+
+    begin_card("##dscard_additional", dmsg::section_additional, locked);
+    draw_dataset_finish_command();
+    end_card();
 }
 
 void GuiApp::draw_tool_locations() {
-    if (ui::CollapsingHeader(dmsg::section_tool_locations)) {
-        bool ch = false;
-        // A folder is resolved once the field is left, not under the cursor.
-        auto resolve = [](std::string& exe, const char* name) {
-            if (!ImGui::IsItemDeactivatedAfterEdit()) return false;
-            const std::string found = tool_in_folder(exe, name);
-            if (found == exe) return false;
-            exe = found;
-            return true;
-        };
-        if (effective_engine() == Engine::Colmap) {
-            ImGui::SetNextItemWidth(px(kPathFieldW));
-            ch |= ui::InputText(dmsg::colmap_executable, &_colmap_exe);
-            ch |= resolve(_colmap_exe, "colmap");
-        }
+    bool ch = false;
+    // A folder is resolved once the field is left, not under the cursor.
+    auto resolve = [](std::string& exe, const char* name) {
+        if (!ImGui::IsItemDeactivatedAfterEdit()) return false;
+        const std::string found = tool_in_folder(exe, name);
+        if (found == exe) return false;
+        exe = found;
+        return true;
+    };
+    if (effective_engine() == Engine::Colmap) {
         ImGui::SetNextItemWidth(px(kPathFieldW));
-        bool ffmpeg_changed = ui::InputText(dmsg::ffmpeg_executable, &_ffmpeg_exe);
-        ffmpeg_changed |= resolve(_ffmpeg_exe, "ffmpeg");
-        ch |= ffmpeg_changed;
-        ui::help_on_hover(backends().builtin_video
-                              ? dmsg::ffmpeg_executable_help_fallback
-                              : dmsg::ffmpeg_executable_help_always);
-        if (ffmpeg_changed) mark_source_metadata_dirty();
-        if (ch) save_settings();
+        ch |= ui::InputText(dmsg::colmap_executable, &_colmap_exe);
+        ch |= resolve(_colmap_exe, "colmap");
     }
+    ImGui::SetNextItemWidth(px(kPathFieldW));
+    bool ffmpeg_changed = ui::InputText(dmsg::ffmpeg_executable, &_ffmpeg_exe);
+    ffmpeg_changed |= resolve(_ffmpeg_exe, "ffmpeg");
+    ch |= ffmpeg_changed;
+    ui::help_on_hover(backends().builtin_video
+                          ? dmsg::ffmpeg_executable_help_fallback
+                          : dmsg::ffmpeg_executable_help_always);
+    if (ffmpeg_changed) mark_source_metadata_dirty();
+    if (ch) save_settings();
 }
 
 }  // namespace gui

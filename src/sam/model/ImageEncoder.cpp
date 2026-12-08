@@ -1,15 +1,6 @@
 // ViT backbone (Meta's Perception Encoder trunk) + SimpleFPN neck.
 //
-// This is ~90% of the model's FLOPs: 32 blocks over 5184 tokens at width 1024,
-// with 4 global-attention blocks and 28 windowed ones, then two necks (one for
-// the detector, one for the tracker) that upsample to 288x288.
-//
-// Differences from the ggml original, all of them consequences of the
-// channel-last layout and the fused ops:
-//   * no permutes anywhere -- the fused qkv projection lands in exactly the
-//     layout the attention kernel indexes, and LayerNorm2d is LayerNorm;
-//   * residual adds ride along on the projection that produces them;
-//   * the neck's transposed convolutions run as GEMM + scatter.
+// Both necks upsample the ViT token grid to 4x in channel-last layout.
 
 #include "sam/Common.h"
 #include "nn/core/Error.h"
@@ -42,61 +33,49 @@ std::vector<float> preprocess_image(const SamModel& m, const uint8_t* rgb, int w
     const float inv_std[3] = {1.0f / (sam2 ? 0.229f : 0.5f),
                               1.0f / (sam2 ? 0.224f : 0.5f),
                               1.0f / (sam2 ? 0.225f : 0.5f)};
-    // Resize in uint8, in double, exactly as torchvision does:
-    // F.interpolate(bilinear, align_corners=False) on the uint8 tensor followed
-    // by a round to uint8. Doing the arithmetic in double makes the result
-    // independent of FMA/SIMD/compiler choices, so a mask computed here matches
-    // one computed by the Python reference pixel for pixel.
-    //
-    // This is the only step of the pipeline that stays on the host, and at
-    // 1008x1008x3 it is ~3 M output pixels of double-precision bilinear -- tens
-    // of milliseconds on one core, which is why it runs over rows in parallel.
-    // Each row is independent and reads only source rows, so splitting changes
-    // no arithmetic: the result is still bit-identical to the reference.
     NN_SCOPED_TIMER("preprocess_image");
-    std::vector<uint8_t> resized;
-    const uint8_t* pixels = rgb;
-    if (width != img_size || height != img_size) {
-        resized.resize((size_t)img_size * img_size * 3);
-        const double sx = (double)width / img_size;
-        const double sy = (double)height / img_size;
-        parallel_for(img_size, [&](int64_t y_lo, int64_t y_hi) {
-            for (int64_t y = y_lo; y < y_hi; ++y) {
-                double fy = (y + 0.5) * sy - 0.5;
-                if (fy < 0.0) fy = 0.0;
-                const int y0 = (int)fy;
-                const int y1 = (y0 < height - 1) ? y0 + 1 : y0;
-                const double wy = fy - y0, wy0 = 1.0 - wy;
-                for (int x = 0; x < img_size; ++x) {
-                    double fx = (x + 0.5) * sx - 0.5;
-                    if (fx < 0.0) fx = 0.0;
-                    const int x0 = (int)fx;
-                    const int x1 = (x0 < width - 1) ? x0 + 1 : x0;
-                    const double wx = fx - x0, wx0 = 1.0 - wx;
-                    for (int c = 0; c < 3; ++c) {
-                        const double p00 = rgb[((size_t)y0 * width + x0) * 3 + c];
-                        const double p01 = rgb[((size_t)y0 * width + x1) * 3 + c];
-                        const double p10 = rgb[((size_t)y1 * width + x0) * 3 + c];
-                        const double p11 = rgb[((size_t)y1 * width + x1) * 3 + c];
-                        double v =
-                            wy0 * (wx0 * p00 + wx * p01) + wy * (wx0 * p10 + wx * p11);
-                        int iv = (int)(v + 0.5);
-                        resized[((size_t)y * img_size + x) * 3 + c] =
-                            (uint8_t)std::min(255, std::max(0, iv));
-                    }
-                }
-            }
-        }, 16);
-        pixels = resized.data();
+    std::vector<float> out((size_t)img_size * img_size * 3);
+    float normalized[3][256];
+    for (int c = 0; c < 3; ++c)
+        for (int v = 0; v < 256; ++v)
+            normalized[c][v] = ((float)v / 255.0f - mean[c]) * inv_std[c];
+    if (width == img_size && height == img_size) {
+        parallel_for((int64_t)out.size() / 3, [&](int64_t lo, int64_t hi) {
+            for (int64_t i = lo; i < hi; ++i)
+                for (int c = 0; c < 3; ++c) out[3 * i + c] = normalized[c][rgb[3 * i + c]];
+        }, 1 << 14);
+        return out;
     }
 
-    std::vector<float> out((size_t)img_size * img_size * 3);
-    parallel_for((int64_t)out.size(), [&](int64_t lo, int64_t hi) {
-        for (int64_t i = lo; i < hi; ++i) {
-            const int c = (int)(i % 3);
-            out[(size_t)i] = ((float)pixels[i] / 255.0f - mean[c]) * inv_std[c];
+    // Keep half-pixel bilinear and round to uint8 before normalization.
+    struct Column { size_t left, right; double wl, wr; };
+    std::vector<Column> columns(img_size);
+    const double sx = (double)width / img_size;
+    const double sy = (double)height / img_size;
+    for (int x = 0; x < img_size; ++x) {
+        const double fx = std::max(0.0, (x + 0.5) * sx - 0.5);
+        const int x0 = (int)fx, x1 = std::min(x0 + 1, width - 1);
+        const double wx = fx - x0;
+        columns[x] = {(size_t)x0 * 3, (size_t)x1 * 3, 1.0 - wx, wx};
+    }
+    parallel_for(img_size, [&](int64_t y_lo, int64_t y_hi) {
+        for (int64_t y = y_lo; y < y_hi; ++y) {
+            const double fy = std::max(0.0, (y + 0.5) * sy - 0.5);
+            const int y0 = (int)fy, y1 = std::min(y0 + 1, height - 1);
+            const double wy = fy - y0, wy0 = 1.0 - wy;
+            const uint8_t* top = rgb + (size_t)y0 * width * 3;
+            const uint8_t* bottom = rgb + (size_t)y1 * width * 3;
+            float* row = out.data() + (size_t)y * img_size * 3;
+            for (const Column& x : columns) {
+                for (int c = 0; c < 3; ++c) {
+                    const double v = wy0 * (x.wl * top[x.left + c] + x.wr * top[x.right + c]) +
+                                     wy * (x.wl * bottom[x.left + c] + x.wr * bottom[x.right + c]);
+                    row[c] = normalized[c][std::clamp((int)(v + 0.5), 0, 255)];
+                }
+                row += 3;
+            }
         }
-    }, 1 << 16);
+    }, 16);
     return out;
 }
 
@@ -255,21 +234,10 @@ void neck_forward(const SamModel& m, vk::Arena& arena, const Tensor& vit_out, bo
         out[1] = nn::pool_tensor(slot, 1, nn::DType::F32, G * 2, G * 2, D);
         conv_tail(out[1], t1, 1, G * 2, 512);
     }
-    // scale 2: identity resolution.
-    {
-        out[2] = nn::pool_tensor(slot, 2, nn::DType::F32, G, G, D);
-        conv_tail(out[2], vit_out, 2, G, E);
-    }
-    // scale 3: 2x2 max pool then the tail. Dropped by `scalp=1` in the
-    // reference's detector, but the tracker's neck still produces it and the
-    // cost is negligible, so keep it available.
-    {
-        vk::ArenaScope s3(arena);
-        Tensor pooled = nn::arena_tensor(arena, nn::DType::F32, G / 2, G / 2, E);
-        nn::maxpool2x2(pooled, vit_out);
-        out[3] = nn::pool_tensor(slot, 3, nn::DType::F32, G / 2, G / 2, D);
-        conv_tail(out[3], pooled, 3, G / 2, E);
-    }
+    // Level 2 marks the neck ready only after all three levels are produced.
+    Tensor base = nn::pool_tensor(slot, 2, nn::DType::F32, G, G, D);
+    conv_tail(base, vit_out, 2, G, E);
+    out[2] = base;
 }
 
 }  // namespace
@@ -281,6 +249,7 @@ void neck_forward(const SamModel& m, vk::Arena& arena, const Tensor& vit_out, bo
 void encode_image(const SamModel& m, vk::Arena& arena, const Tensor& image,
                   ImageFeatures& out) {
     if (m.family() == Family::Sam2) {
+        out = {};
         encode_image_hiera(m, arena, image, out);
         return;
     }
@@ -289,6 +258,7 @@ void encode_image(const SamModel& m, vk::Arena& arena, const Tensor& image,
 
 void encode_image_vit(const SamModel& m, vk::Arena& arena, const Tensor& image,
                       ImageFeatures& out) {
+    out = {};
     NN_SCOPED_TIMER("encode_image");
     const Hparams& h = m.hp();
     const WeightStore& W = m.w();
@@ -302,7 +272,7 @@ void encode_image_vit(const SamModel& m, vk::Arena& arena, const Tensor& image,
     // Patch embedding: a stride-14 kernel-14 convolution, i.e. a patch
     // extraction followed by one GEMM against the [1024, 3*14*14] weight (which
     // is the checkpoint's memory layout unchanged).
-    Tensor x = nn::arena_tensor(arena, nn::DType::F32, N, E);
+    Tensor x = nn::pool_tensor(vk::PoolSlot::BackboneFeat, 0, nn::DType::F32, N, E);
     {
         vk::ArenaScope inner(arena);
         Tensor patches = nn::arena_tensor(arena, nn::DType::F32, N, (int64_t)P * P * 3);
@@ -332,10 +302,15 @@ void encode_image_vit(const SamModel& m, vk::Arena& arena, const Tensor& image,
         }
     }
 
-    Tensor vit_out = x.view(G, G, E);
-    if (!m.visualOnly()) neck_forward(m, arena, vit_out, /*det=*/true, out.det);
-    neck_forward(m, arena, vit_out, /*det=*/false, out.trk);
+    out.vit_out = x.view(G, G, E);
+    if (m.visualOnly()) ensure_trk_neck(m, arena, out);
+    else neck_forward(m, arena, out.vit_out, /*det=*/true, out.det);
     out.grid = G;
+}
+
+void ensure_trk_neck(const SamModel& m, vk::Arena& arena, ImageFeatures& feats) {
+    if (!feats.trk[2].valid() && feats.vit_out.valid())
+        neck_forward(m, arena, feats.vit_out, /*det=*/false, feats.trk);
 }
 
 }  // namespace model

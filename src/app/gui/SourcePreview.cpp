@@ -109,13 +109,24 @@ bool load_photo_file(const PreviewSource& base, DecodeGate& gate, bool mask_flip
     else src.builtin_decode = false;
     int w = 0, h = 0;
     std::vector<uint8_t> rgb;
-    // An .insp's EXIF thumbnail is the whole frame, not the lens kept.
-    const bool thumb_sized = max_side > 0 && max_side <= 400 && !with_mask && src.lens < 0;
+    // An .insp's EXIF thumbnail is the whole frame, not the lens kept nor the stitch.
+    const bool thumb_sized =
+        max_side > 0 && max_side <= 400 && !with_mask && src.lens < 0 && !src.look.pano();
+    // A stitch is cut at the size shown: a full panorama's map is seconds a photo.
+    if (src.look.pano() && max_side > 0)
+        for (app::Pano360View& v : src.look.views) {
+            const double s = (double)max_side / std::max(v.width, v.height);
+            if (s >= 1.0) continue;
+            v.width = std::max(2, 2 * (int)std::lround(v.width * s / 2));
+            v.height = v.fov > 0.0f ? std::max(2, 2 * (int)std::lround(v.height * s / 2)) : v.width / 2;
+        }
     if (thumb_sized && exif_thumbnail(it.path, max_side, it.w, it.h, w, h, rgb)) {
         if (!src.photos_as_stored) app::turn_pixels(app::photo_turn(it.path), 3, rgb, w, h);
     } else {
         PreviewFrame f;
         f.path = it.path;
+        // Both lenses kept show the whole frame; one kept, that lens alone.
+        if (src.lens < 0) src.look.packed_lenses = 0;
         if (!load_preview_frame(src, f, std::max(src.lens, 0), w, h, rgb, error, cancel))
             return false;
     }
@@ -248,7 +259,7 @@ std::string SourcePreview::reload_key(const PreviewInput& in) const {
     // change once its frames have been read, or by the user's choice.
     if (in.pano.valid())
         k += '\n' + std::to_string(in.pano_orient.yaw) + ',' + std::to_string(in.pano_orient.pitch) +
-             ',' + std::to_string(in.pano_orient.roll) + (in.pano.sphere() ? " sphere " : " eac ") +
+             ',' + std::to_string(in.pano_orient.roll) + " lenses " + std::to_string(in.pano.lenses) + (in.pano.is_fisheye() ? " stitch " : in.pano.sphere() ? " sphere " : " eac ") +
              std::to_string(in.pano.track_w) + " mode " + std::to_string((int)in.pano_orient.mode);
     return k;
 }
@@ -739,7 +750,11 @@ void SourcePreview::draw_details() {
             if (!f.codec.empty()) row(pmsg::d_codec, f.codec);
         }
         if (_in.pano.valid())
-            row(pmsg::d_pano, format(_in.pano.sphere() ? pmsg::pano_pair_value : pmsg::pano_cube_value,
+            row(pmsg::d_pano, format(_in.pano.is_fisheye()  ? pmsg::pano_stitch_value
+                                     : _in.pano.sphere()    ? pmsg::pano_pair_value
+                                     : _in.pano.lenses == 1 ? pmsg::pano_front_value
+                                     : _in.pano.lenses == 2 ? pmsg::pano_back_value
+                                                            : pmsg::pano_cube_value,
                                      {(long long)_in.pano.canvasW(), (long long)_in.pano.canvasH()}));
         row(pmsg::d_lut, _in.lut.empty() ? std::string("-") : _in.lut);
         if (const std::shared_ptr<const SensorData> d = _sensors.data(); d && d->done) {
@@ -758,7 +773,7 @@ void SourcePreview::draw_details() {
         // scale from its accelerometer or GPS, are what let its poses be used.
         const bool lens = _in.pano.valid() || _in.file_lenses > 0;
         if (_in.file_lenses >= 0 || _in.pano.valid())
-            row(pmsg::d_lens_cal, _in.pano.valid() ? pmsg::lens_packing.get()
+            row(pmsg::d_lens_cal, _in.pano.valid() && !_in.pano.is_fisheye() ? pmsg::lens_packing.get()
                                   : lens          ? pmsg::lens_in_file.get()
                                                   : pmsg::lens_not_in_file.get());
         if (_in.tracking) {

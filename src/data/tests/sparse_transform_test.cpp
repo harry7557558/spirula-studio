@@ -8,14 +8,19 @@
 #include "data/DatasetParser.h"
 #include "data/SparseEdit.h"
 #include "data/SeedPointCount.h"
+#include "core/FileLock.h"
+#include "dense/Clouds.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -299,6 +304,138 @@ int main() {
     }
 
     {
+        // Dense seed clouds share the cameras' frame, so a saved move carries them along.
+        const fs::path dir = root / "colmap_dense";
+        write_colmap(dir / "sparse" / "0", cams, pts, false);
+        const int64_t n = (int64_t)pts.size() / 3;
+        std::vector<uint8_t> rgb(pts.size());
+        for (size_t i = 0; i < rgb.size(); i++) rgb[i] = (uint8_t)(i * 7);
+        const auto put_cloud = [&](const char* rel, const Sim3& at) {
+            const fs::path p = dir / "dense" / rel;
+            fs::create_directories(p.parent_path());
+            spirula::write_ply_points(p.string(), pts.data(), rgb.data(), n, nullptr,
+                                      &at, spirula::PlyCoordinates::Float64);
+            return p;
+        };
+        const fs::path run = put_cloud("run.ply", Sim3()), older = put_cloud("older.ply", Sim3()),
+                       scratch = put_cloud(".work/live.ply", Sim3());
+        const fs::path ascii = dir / "dense" / "ascii.ply";
+        {
+            std::ofstream a(ascii);
+            a << "ply\nformat ascii 1.0\nelement vertex " << n
+              << "\nproperty double x\nproperty double y\nproperty double z\n"
+                 "property float nx\nproperty float ny\nproperty float nz\n"
+                 "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
+            a.precision(17);
+            for (int64_t k = 0; k < n; k++)
+                a << pts[(size_t)k * 3] << " " << pts[(size_t)k * 3 + 1] << " "
+                  << pts[(size_t)k * 3 + 2] << " 0 0 1 10 20 30\n";
+        }
+        const auto stamp = fs::file_time_type::clock::now();
+        fs::last_write_time(run, stamp - std::chrono::minutes(10), ec);
+        fs::last_write_time(older, stamp - std::chrono::minutes(70), ec);
+        fs::last_write_time(ascii, stamp - std::chrono::minutes(90), ec);
+        const auto is_moved_by = [&](const fs::path& p, const Sim3& S) {
+            const ColmapPoints3D got = read_ply_points(p.string());
+            double worst = got.num() == n ? 0.0 : 1e9;
+            for (int64_t k = 0; k < std::min<int64_t>(n, got.num()); k++) {
+                double want[3];
+                S.apply(&pts[(size_t)k * 3], want);
+                for (int r = 0; r < 3; r++)
+                    worst = std::max(worst, std::fabs(got.xyz[(size_t)k * 3 + r] - want[r]));
+            }
+            return worst < 1e-6 * (1.0 + S.s);
+        };
+        const auto bytes_of = [](const fs::path& p) {
+            std::ifstream f(p, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(f), {});
+        };
+        const auto no_parts = [&] {
+            for (const auto& e : fs::recursive_directory_iterator(dir))
+                if (e.path().string().find(".part") != std::string::npos) return false;
+            return true;
+        };
+        const fs::path images = dir / "sparse" / "0" / "images.bin";
+        const std::string images_before = bytes_of(images);
+        spirula::SparseBaseline base;
+        check(spirula::sparse_dense_to_move(dir.string(), &T, base).size() == 3,
+              "dense: a move would carry the three clouds, not the scratch or a backup");
+
+        // Declined: the sparse model moves, the clouds stay where they were.
+        spirula::sparse_write_filtered(dir.string(), keep_all, &T, &base, false);
+        check(is_moved_by(run, Sim3()) && !fs::exists(dir / "dense" / "run.original.ply"),
+              "dense: a declined move leaves the clouds alone");
+        // A run published after that save starts from the moved cameras.
+        const fs::path fresh = put_cloud("fresh.ply", T);
+        fs::last_write_time(fresh, stamp - std::chrono::minutes(30), ec);
+        check(spirula::sparse_dense_to_move(dir.string(), &T, base).size() == 3,
+              "dense: a cloud published after the save is already in place");
+
+        {
+            spirula::FileLock busy(spirula::dense::work_root(dir.string()) / "run.lock");
+            bool refused = false;
+            try { spirula::sparse_write_filtered(dir.string(), keep_all, &T2, &base, true); }
+            catch (const std::runtime_error&) { refused = true; }
+            check(refused && is_moved_by(run, Sim3()) && no_parts(),
+                  "dense: a running dense job blocks the move and nothing changes");
+        }
+
+        spirula::sparse_write_filtered(dir.string(), keep_all, &T, &base, true);
+        check(is_moved_by(run, T) && is_moved_by(older, T) && is_moved_by(ascii, T) &&
+                  is_moved_by(fresh, T),
+              "dense: each cloud moved from where it was");
+        check(bytes_of(ascii).find("format ascii") != std::string::npos,
+              "dense: an ASCII cloud stays ASCII");
+        {
+            std::ifstream a(ascii);
+            std::string line;
+            while (std::getline(a, line) && line != "end_header") {}
+            std::getline(a, line);
+            double v[6] = {0, 0, 0, 0, 0, 0}, want[3];
+            std::istringstream(line) >> v[0] >> v[1] >> v[2] >> v[3] >> v[4] >> v[5];
+            const double up[3] = {0, 0, 1};
+            T.rotate(up, want);
+            check(std::fabs(v[3] - want[0]) + std::fabs(v[4] - want[1]) + std::fabs(v[5] - want[2]) < 1e-6,
+                  "dense: ASCII normals turned, not scaled");
+        }
+        check(is_moved_by(dir / "dense" / "run.original.ply", Sim3()),
+              "dense: the first move keeps the cloud as <stem>.original.ply");
+        check(is_moved_by(scratch, Sim3()), "dense: run scratch under a dot folder is left alone");
+        check(spirula::dense::default_cloud(dir.string()).relative == "run.ply",
+              "dense: the default seed is still the same cloud");
+        check(no_parts(), "dense: no staged file is left behind");
+
+        // A cloud that cannot be moved fails the save before any file changes.
+        const fs::path bad = dir / "dense" / "bad.ply";
+        {
+            std::ofstream f(bad, std::ios::binary);
+            f << "ply\nformat binary_little_endian 1.0\nelement vertex 1\n"
+                 "property int x\nproperty int y\nproperty int z\nend_header\n";
+            f.write("\0\0\0\0\0\0\0\0\0\0\0\0", 12);
+        }
+        const std::string images_moved = bytes_of(images), run_moved = bytes_of(run);
+        bool failed = false;
+        try { spirula::sparse_write_filtered(dir.string(), keep_all, &T2, &base, true); }
+        catch (const std::runtime_error&) { failed = true; }
+        check(failed && bytes_of(images) == images_moved && bytes_of(run) == run_moved && no_parts(),
+              "dense: an unmovable cloud fails the save with nothing written");
+        check(images_moved != images_before, "dense: the sparse model did move before that");
+        fs::remove(bad);
+
+        spirula::sparse_write_filtered(dir.string(), keep_all, &T2, &base, true);
+        check(is_moved_by(run, T2) && is_moved_by(older, T2) && is_moved_by(fresh, T2),
+              "dense: a second save moves the baseline, not the first result");
+        check(is_moved_by(dir / "dense" / "run.original.ply", Sim3()),
+              "dense: a later move keeps the original backup");
+        const ColmapPoints3D got = read_ply_points(run.string());
+        check(got.rgb == rgb, "dense: colors survive a move");
+        spirula::sparse_write_filtered(dir.string(), keep_all, nullptr, &base, true);
+        check(is_moved_by(run, Sim3()) && is_moved_by(ascii, Sim3()),
+              "dense: undoing the move in the session restores the cloud");
+        check(bytes_of(images) == images_before, "dense: and the sparse model with it");
+    }
+
+    {
         // Nerfstudio's own COLMAP convention plus a shift, so a transform that
         // forgot the conjugation cannot pass by luck.
         const double A[12] = {0, 1, 0, 0.7,  1, 0, 0, -1.2,  0, 0, -1, 0.4};
@@ -314,6 +451,25 @@ int main() {
         spirula::sparse_write_filtered(dir.string(), keep_all, &T2, &base);
         compare(before, parse(dir), T2, all_cams, all_pts,
                 "Nerfstudio, second save");
+
+        // Dense clouds are written in the file's frame, so they move by T conjugated by A.
+        const fs::path cloud = dir / "dense" / "run.ply";
+        fs::create_directories(cloud.parent_path());
+        const Sim3 A_sim = Sim3::from_3x4(A);
+        spirula::write_ply_points(cloud.string(), pts.data(), nullptr, (int64_t)pts.size() / 3,
+                                  nullptr, &A_sim, spirula::PlyCoordinates::Float64);
+        spirula::SparseBaseline nbase;
+        spirula::sparse_write_filtered(dir.string(), keep_all, &T, &nbase, true);
+        const ColmapPoints3D moved = read_ply_points(cloud.string());
+        double worst = moved.num() == (int64_t)pts.size() / 3 ? 0.0 : 1e9;
+        for (int64_t k = 0; k < std::min<int64_t>(moved.num(), (int64_t)pts.size() / 3); k++) {
+            double raw[3], want[3];
+            T.apply(&pts[(size_t)k * 3], raw);
+            A_sim.apply(raw, want);
+            for (int r = 0; r < 3; r++)
+                worst = std::max(worst, std::fabs(moved.xyz[(size_t)k * 3 + r] - want[r]));
+        }
+        check(worst < 1e-6, "Nerfstudio: a dense cloud moves in the file's frame");
     }
 
     {

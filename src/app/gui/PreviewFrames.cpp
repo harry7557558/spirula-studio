@@ -86,6 +86,25 @@ bool load_photo(const PreviewSource& src, const std::string& path,
         if (!app::load_rgb(path, w, h, rgb)) return false;
         convert_to_srgb(src, rgb);
     }
+    // A stitched packed photo is its own canvas; a size other than the layout's
+    // is stitched by its own calibration, as the run does.
+    if (src.look.pano() && !src.is_video) {
+        app::Pano360Layout l = src.look.eac;
+        if (w != l.track_w || h != l.track_h) {
+            l = packed_photo_stitch(path);
+            l.lenses = src.look.eac.lenses;
+        }
+        if (!l.valid() || w != l.track_w || h != l.track_h) return false;
+        const app::Pano360View& v = src.look.views[(size_t)std::clamp(folder, 0, (int)src.look.views.size() - 1)];
+        app::Pano360Remap map;
+        app::pano360_remap(l, v, map);
+        std::vector<uint8_t> out((size_t)map.width * map.height * 3);
+        app::pano360_apply(map, rgb.data(), w, h, 0, out.data());
+        rgb.swap(out);
+        w = map.width;
+        h = map.height;
+        return true;
+    }
     // Cut before the turn: the lenses are laid out in the stored pixels.
     crop_packed(src, folder, w, h, rgb);
     if (!src.photos_as_stored)

@@ -580,6 +580,32 @@ SS_MSG(distortion_help,
     TR("Başlangıç bozulma katsayıları, modelin kendi sırasına göre \"k1,k2,...\"; "
        "PREFIX=k1,k2,... biçimini de alır"));
 
+SS_MSG(principal_point_help,
+    EN("Principal point to start from, \"cx,cy\" in pixels; also takes PREFIX=cx,cy. "
+       "Unset is the image centre"),
+    JA("主点の初期値。ピクセル単位で \"cx,cy\" と書きます。PREFIX=cx,cy の形も使えます。"
+       "未指定なら画像の中心"),
+    ZH_HANS("主点的初值，以像素写成 \"cx,cy\"。也可写成 PREFIX=cx,cy。不设则为图像中心"),
+    ZH_HANT("主點的初值，以像素寫成 \"cx,cy\"。也可寫成 PREFIX=cx,cy。不設則為影像中心"),
+    KO("주점의 시작값. 픽셀 단위 \"cx,cy\" 로 씁니다. PREFIX=cx,cy 형태도 됩니다. "
+       "지정하지 않으면 이미지 중심"),
+    DE("Startwert des Hauptpunkts, \"cx,cy\" in Pixeln; nimmt auch PREFIX=cx,cy. "
+       "Ohne Angabe die Bildmitte"),
+    FR("Point principal de départ, « cx,cy » en pixels ; accepte aussi PREFIX=cx,cy. "
+       "Sans valeur, le centre de l'image"),
+    ES("Punto principal de partida, \"cx,cy\" en píxeles; también acepta PREFIX=cx,cy. "
+       "Sin valor, el centro de la imagen"),
+    PT("Ponto principal inicial, \"cx,cy\" em pixels; também aceita PREFIX=cx,cy. "
+       "Sem valor, o centro da imagem"),
+    IT("Punto principale iniziale, \"cx,cy\" in pixel; accetta anche PREFIX=cx,cy. "
+       "Senza valore, il centro dell'immagine"),
+    NL("Beginwaarde van het hoofdpunt, \"cx,cy\" in pixels; neemt ook PREFIX=cx,cy. "
+       "Zonder waarde het beeldmidden"),
+    RU("Начальная главная точка, \"cx,cy\" в пикселях; принимает и PREFIX=cx,cy. "
+       "Без значения — центр изображения"),
+    TR("Başlangıç asal noktası, piksel olarak \"cx,cy\"; PREFIX=cx,cy biçimini de alır. "
+       "Verilmezse görüntü merkezi"));
+
 SS_MSG(exact_intrinsics_help,
     EN("The --focal, --distortion or camera parameters given for the whole dataset are measured: hold them in every solve"),
     JA("データセット全体に指定した --focal・--distortion・カメラパラメータは実測値として、すべての最適化で固定します"),

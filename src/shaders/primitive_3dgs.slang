@@ -194,9 +194,9 @@ bool footprint_lens_coords<let camera_model: CameraModelType>(float3 p, out floa
     return true;
 }
 
-// The squared radius, toward uv0 and no further than it or `cap`, up to which the
-// distorted radius keeps growing. Past its first turning point a distortion
-// polynomial folds points back into the image, where its Jacobian can look sound.
+// The squared radius, toward uv0 and no further than `cap`, up to which the
+// distorted radius keeps growing (1e30 if it grows all the way to uv0). Past a
+// turning point a distortion polynomial folds points back into the image.
 [ForceInline]
 float footprint_lens_trust<D : ICameraDistortion>(
     float2 uv0, float cap, float dist_coeffs[D.kNumParams]
@@ -213,6 +213,9 @@ float footprint_lens_trust<D : ICameraDistortion>(
             trusted = i - 1;
         last = r;
     }
+    // uv0, the outermost rim point, against its own radius: a tie FMA order settles.
+    if (trusted == 8.0f && len <= cap)
+        return 1e30f;
     return trusted * trusted * dot(step, step);
 }
 

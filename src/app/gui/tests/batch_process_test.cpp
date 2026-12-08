@@ -1,5 +1,9 @@
 #include "app/gui/BatchProcess.h"
+#include "app/gui/DatasetPlan.h"
+#include "app/gui/DatasetRecord.h"
+#include "app/gui/SourceList.h"
 #include "app/gui/TrainPreset.h"
+#include "data/Json.h"
 #include "app/AppPaths.h"
 #include "core/SourcePath.h"
 #include "i18n/catalog/Gui.h"
@@ -258,6 +262,164 @@ static void running_task_forecast() {
     SS_CHECK(revised.task_remaining == 90.0 && revised.remaining == 190.0);
 }
 
+// A 360 row unwrapped unlike the job is other frames; following is not.
+static void per_input_unwrap() {
+    using namespace gui;
+    PrepJob job;
+    PrepInput max;
+    max.path = "/captures/max.360";
+    max.is_video = true;
+    max.video_tracks = 2;
+    max.pano360.track_w = 4096;
+    max.pano360.track_h = max.pano360.face = 1344;
+    max.pano360.strip = 64;
+    max.pano360_fit.found = max.pano360;
+    PrepInput other = max;
+    other.path = "/captures/max2.360";
+    other.subdir = "b";
+    max.subdir = "a";
+    job.inputs = {max, other};
+    job.pano.mode = app::Pano360Mode::Faces;
+    settle_source_pano(job.inputs, job.pano);
+    PrepJob own = job;
+    own.inputs[1].pano_follows = false;
+    own.inputs[1].pano_mode = app::Pano360Mode::Equirect;
+    settle_source_pano(own.inputs, own.pano);
+    SS_CHECK(input_pano(own, own.inputs[1]).mode == app::Pano360Mode::Equirect);
+    SS_CHECK(input_pano(own, own.inputs[0]).mode == app::Pano360Mode::Faces);
+    SS_CHECK(lens_dirs(own, own.inputs[1]).empty() && lens_dirs(own, own.inputs[0]).size() == 10);
+    SS_CHECK(!(frames_fields(job) == frames_fields(own)));
+    // Choosing what the row above has is following it.
+    PrepJob same = own;
+    same.inputs[1].pano_mode = app::Pano360Mode::Faces;
+    settle_source_pano(same.inputs, same.pano);
+    SS_CHECK(same.inputs[1].pano_follows && frames_fields(job) == frames_fields(same));
+    // A row the removal of the first promoted keeps what it was read as.
+    PrepJob promoted = own;
+    promoted.inputs.erase(promoted.inputs.begin());
+    settle_source_pano(promoted.inputs, promoted.pano);
+    SS_CHECK(promoted.pano.mode == app::Pano360Mode::Equirect && promoted.inputs[0].pano_follows);
+    const RecordInputs back = decode_record_inputs(json_parse(encode_record_inputs({own.inputs, {}})));
+    SS_CHECK(back.rows.size() == 2 && back.rows[0].pano_follows && !back.rows[1].pano_follows &&
+             back.rows[1].pano_mode == app::Pano360Mode::Equirect);
+}
+
+// A dual fisheye listed between two .360 files: the second .360 cannot follow
+// across it, and each input's views keep a width of their own resolution.
+static void mixed_360_rows() {
+    using namespace gui;
+    PrepJob job;
+    PrepInput max;
+    max.path = "/captures/max.360";
+    max.subdir = "a";
+    max.is_video = true;
+    max.video_tracks = 2;
+    max.pano360.track_w = 4096;
+    max.pano360.track_h = max.pano360.face = 1344;
+    max.pano360.strip = 64;
+    max.pano360_fit.found = max.pano360;
+    PrepInput dual;
+    dual.path = "/captures/dual.insv";
+    dual.subdir = "b";
+    dual.is_video = true;
+    dual.pano360_fit.fisheye.packing = app::Pano360Packing::Fisheye;
+    dual.pano360_fit.fisheye.track_w = dual.pano360_fit.fisheye.track_h = 1440;
+    dual.pano360_fit.fisheye.face = 824;
+    PrepInput lesser = max;
+    lesser.path = "/captures/lesser.360";
+    lesser.subdir = "c";
+    lesser.pano360.face = 800;
+    lesser.pano360_fit.found = lesser.pano360;
+    job.inputs = {max, dual, lesser};
+    job.pano.mode = app::Pano360Mode::Equirect;
+    job.pano.stitch = app::Pano360Mode::Faces;
+    apply_pano_read(job.inputs, job.pano);
+    const PrepInput& last = job.inputs[2];
+    SS_CHECK(!last.pano_follows && last.pano_mode == app::Pano360Mode::Equirect);
+    SS_CHECK(job.inputs[1].stitch == app::Pano360Mode::Faces && job.inputs[1].pano360.valid());
+    // Stitching the dual fisheye into views leaves both .360 widths their own.
+    SS_CHECK(input_pano_size(job.pano, job.inputs[0]) == 4 * 1344);
+    SS_CHECK(input_pano_size(job.pano, last) == 4 * 800);
+    // ... and a record lists the job's width and each other one.
+    int sized = 0;
+    for (const StepField& f : frames_fields(job))
+        if (f.key == "pano_size") sized++;
+    SS_CHECK(sized == 3);
+    // Two alike share a camera until one is given its own width.
+    std::vector<PrepInput> twins = {job.inputs[0], job.inputs[0]};
+    twins[1].subdir = "d";
+    SfmJob sfm;
+    sfm.prep.pano = job.pano;
+    ColmapJob colmap;
+    apply_pano_sharing(twins, sfm, colmap);
+    SS_CHECK(sfm.camera_mode == 0 && colmap.camera_mode == 0);
+    twins[1].pano_size = 2048;
+    apply_pano_sharing(twins, sfm, colmap);
+    SS_CHECK(sfm.camera_mode == 1 && colmap.camera_mode == 1);
+}
+
+// A phone clip under a .360 keeps its own lens whatever the .360 is unwrapped
+// into, even when it followed the .360 before the probe placed its packing.
+static void flat_row_under_360() {
+    using namespace gui;
+    PrepInput pano;
+    pano.path = "/captures/max.360";
+    pano.subdir = "a";
+    pano.is_video = true;
+    pano.camera_model = "opencv";
+    PrepInput phone;
+    phone.path = "/captures/phone.mp4";
+    phone.subdir = "b";
+    phone.is_video = true;
+    std::vector<PrepInput> sources = {pano, phone};
+    SfmJob sfm;
+    ColmapJob colmap;
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[1].camera_model.empty());
+    sources[0].pano360.packing = app::Pano360Packing::Eac;
+    sources[0].pano360.face = 1344;
+    sfm.prep.pano.mode = app::Pano360Mode::Faces;
+    apply_pano_lens(sources, sfm, colmap);
+    SS_CHECK(sources[0].camera_model == "pinhole" && sources[1].camera_model == "opencv");
+    sfm.prep.pano.mode = app::Pano360Mode::Equirect;
+    apply_pano_lens(sources, sfm, colmap);
+    SS_CHECK(sources[0].camera_model == "equirectangular" && sources[1].camera_model == "opencv");
+    // A second flat clip still follows the first.
+    sources.push_back(phone);
+    sources[2].subdir = "c";
+    sources[2].camera_model = "opencv";
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[2].camera_model.empty());
+}
+
+// A capture on a camera card gets its dataset beside DCIM/, never among the
+// camera's own files; a folder picked inside DCIM/ is flagged.
+static void output_outside_camera_folder(const fs::path& root) {
+    const fs::path card = root / "card";
+    const fs::path camera = card / "DCIM" / "Camera01";
+    fs::create_directories(camera);
+    gui::PrepInput video;
+    video.path = (camera / "VID_20261205_101010_00_001.insv").string();
+    video.is_video = true;
+    const std::string ws = gui::default_workspace({video});
+    SS_CHECK(fs::path(ws) == card / "VID_20261205_101010_00_001_dataset");
+    SS_CHECK(gui::workspace_named_by({video}, ws));
+    SS_CHECK(!gui::in_camera_folder(ws));
+    SS_CHECK(gui::in_camera_folder(camera.string()));
+    SS_CHECK(gui::in_camera_folder((card / "dcim").string()));
+    SS_CHECK(!gui::in_camera_folder((card / "DCIM_dataset").string()));
+
+    gui::PrepInput photos;
+    photos.path = camera.string();
+    SS_CHECK(fs::path(gui::default_workspace({photos})) == card / "Camera01_dataset");
+    SS_CHECK(fs::path(gui::default_workspace({video, video})) == card / "Camera01_dataset");
+
+    gui::PrepInput elsewhere;
+    elsewhere.path = (root / "clips" / "walk.mp4").string();
+    elsewhere.is_video = true;
+    SS_CHECK(fs::path(gui::default_workspace({elsewhere})) == root / "clips" / "walk_dataset");
+}
+
 int main() {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path root = fs::temp_directory_path() /
@@ -274,6 +436,10 @@ int main() {
     queue_roundtrip(root);
     queue_save_denial();
     running_task_forecast();
+    per_input_unwrap();
+    flat_row_under_360();
+    mixed_360_rows();
+    output_outside_camera_folder(root);
     fs::remove_all(root);
     std::printf("batch_process_test: %d failures\n", failures);
     return failures ? 1 : 0;

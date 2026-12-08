@@ -58,7 +58,7 @@ void run(const fs::path& dir, int64_t n, ColorBasis basis, int bits, bool fused,
         engine_ensure_optim_state(8, bits, 32, false);
     }
     const auto start = std::chrono::steady_clock::now();
-    engine_save_checkpoint(dir.string(), false, 123, 512, "", y_up);
+    engine_save_checkpoint(dir.string(), false, 123, {512, "", y_up});
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::printf("n=%lld degree=%d lobes=%d bits=%d fused=%d y_up=%d: %.3fs, %.1f MiB/s\n",
                 (long long)n, basis.sh_degree, basis.sb_lobes, bits, fused, y_up, seconds,
@@ -214,10 +214,8 @@ int main(int argc, char** argv) {
             run(dir, 140003, {3, 0}, 8, true, true, true);
             for (bool fused : {false, true})
                 for (int bits : {8, 16}) run(dir, 70003, {3, 0}, bits, fused, true);
-#ifdef SS_BACKEND_VULKAN
             run(dir, 70003, {2, 3}, 32, false, true);
             run(dir, 70003, {2, 3}, 8, true, true);
-#endif
         }
         engine_reset();
     } catch (const std::exception& e) {

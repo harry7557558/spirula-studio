@@ -5,6 +5,7 @@
 #include "app/LidarDataset.h"
 #include "app/gui/DatasetPlan.h"
 #include "app/gui/SfmRunner.h"
+#include "data/Json.h"
 #include "sfm/core/Resume.h"
 #include "dense/Artifact.h"
 #include "data/JsonWrite.h"
@@ -249,27 +250,22 @@ int main() {
         expect(frames_fields(a.prep) == frames_fields(b.prep),
                "a mask prompt is not part of the frames");
         {
-            // A MAX 2 at 8K read either way: other frames, whichever said so.
-            SfmJob cube = made, pair = made;
+            // A MAX 2 at 8K read with one lens or two: other frames, whichever said so.
+            SfmJob cube = made, one = made;
             PrepInput& in = cube.prep.inputs[0];
             in.path = "/captures/max2.360";
-            in.pano360.packing = app::Pano360Packing::Eac;
             in.pano360.track_w = 5952;
             in.pano360.track_h = in.pano360.face = 1920;
             in.pano360.strip = 96;
             cube.prep.pano.mode = app::Pano360Mode::Faces;
-            pair.prep = cube.prep;
-            app::Pano360Layout& l = pair.prep.inputs[0].pano360;
-            l.packing = app::Pano360Packing::Sphere;
-            l.face = 984;
-            l.strip = 0;
-            l.margin = 1008;
-            expect(!(frames_fields(cube.prep) == frames_fields(pair.prep)),
-                   "the 360 layout read is part of the frames");
+            one.prep = cube.prep;
+            one.prep.inputs[0].pano360.lenses = 1;
+            expect(!(frames_fields(cube.prep) == frames_fields(one.prep)),
+                   "the lenses read are part of the frames");
             SfmJob asked = cube;
             asked.prep.pano.read = app::Pano360Read::Eac;
             expect(frames_fields(cube.prep) == frames_fields(asked.prep),
-                   "... not whether it was asked for");
+                   "... not whether they were asked for");
         }
         PrepJob photos;
         photos.workspace = ws.string();
@@ -1415,6 +1411,125 @@ int main() {
         fs::remove_all(new_parent);
     }
 
+    {
+        // The lens table: a row per lens folder, "^" and automatic values.
+        SfmJob j = video_job(ws);
+        const std::vector<LensRow> rows = lens_rows(j.prep, j.camera_model);
+        expect(rows.size() == 2 && rows[0].prefix == "cam0" && rows[1].prefix == "cam1" &&
+                   rows[0].track == 0 && rows[1].track == 1,
+               "a dual-fisheye clip has a lens row per track");
+        auto resolve = [&](const SfmJob& job, const FactoryLookup& factory = {}) {
+            return resolve_lens_rows(lens_rows(job.prep, job.camera_model), job.prep.inputs,
+                                     first_lens_prior(job), factory, {});
+        };
+        j.init_focal_px = 1000.0f;
+        std::vector<LensResolved> r = resolve(j);
+        expect(r[0].focal_px == 1000.0 && !r[0].focal.automatic && r[1].focal.shown == "^" &&
+                   r[1].focal.automatic && r[1].focal_px == 1000.0,
+               "a lens of the same model and no calibration follows the row above");
+        expect(r[0].coeffs.size() == 8 && r[0].distortion.shown == "0" && r[1].distortion.shown == "^",
+               "distortion starts at zero, then follows");
+        j.prep.inputs[0].lens_priors["cam1"].focal = "0";
+        r = resolve(j);
+        expect(r[1].focal_px == 0.0 && !r[1].focal.automatic, "a typed 0 stops following");
+        j.init_focal_exact = true;
+        j.prep.inputs[0].lens_priors["cam1"].focal = "^";
+        r = resolve(j);
+        expect(r[0].exact && r[1].exact, "a copied focal copies Exact");
+        j.init_distortion = "0.1,0.2";
+        r = resolve(j);
+        expect(!r[0].distortion.error.empty() &&
+                   r[0].distortion.error.find("8") != std::string::npos &&
+                   r[0].distortion.error.find("sy1") != std::string::npos,
+               "a wrong coefficient count names the model's count and order");
+        j.init_distortion = "0";
+        j.init_centre = "^";
+        r = resolve(j);
+        expect(r[0].distortion.error.empty() && !r[0].centre.error.empty(),
+               "0 is no distortion; the first row has nothing above to copy");
+        j.init_centre = "1.5,-2";
+        r = resolve(j);
+        expect(r[0].dx == 1.5 && r[0].dy == -2.0 && r[1].centre.shown == "^" && r[1].dx == 1.5,
+               "a centre offset reads as dx,dy");
+
+        // Factory calibrations fill what is not typed, and "^" where they agree.
+        SfmJob f = video_job(ws);
+        FactoryFit a, b;
+        a.width = b.width = 3840;
+        a.height = b.height = 3840;
+        a.fx = a.fy = 1000.0;
+        a.cx = a.cy = 1921.0;
+        a.distortion.assign(8, 0.01);
+        b = a;
+        const FactoryLookup same = [&](const PrepInput&, const LensRow& row) -> const FactoryFit* {
+            return row.track == 0 ? &a : &b;
+        };
+        r = resolve(f, same);
+        expect(r[0].focal.factory && r[0].focal_px == 1000.0 && r[0].dx == 1.0 &&
+                   r[1].focal.shown == "^" && r[1].distortion.shown == "^",
+               "an identical calibration below reads as ^");
+        b.fx = b.fy = 1010.0;
+        r = resolve(f, same);
+        expect(r[1].focal.factory && r[1].focal_px == 1010.0 && r[1].focal_ref_w == 3840,
+               "a lens with its own calibration shows it");
+        f.init_focal_px = 990.0f;
+        r = resolve(f, same);
+        expect(r[0].focal_px == 990.0 && r[0].focal_ref_w == 0 && r[0].distortion.factory,
+               "a typed focal replaces the calibration's, and only that");
+        f.init_focal_px = 0.0f;
+        r = resolve(f, same);
+        expect(r[0].exact && r[1].exact, "a factory calibration starts held");
+        b.max_px = 8.5;
+        r = resolve(f, same);
+        expect(r[0].exact && r[1].exact, "... however loosely this model holds it");
+
+        // A photo folder the run splits: a row per group, its EXIF focal automatic.
+        SfmJob ph = video_job(ws);
+        ph.camera_model = "opencv";
+        ph.prep.inputs = {PrepInput{}};
+        ph.prep.inputs[0].path = "/photos/hall";
+        PhotoScan scan;
+        PhotoGroup land, port;
+        land.width = port.height = 5616;
+        land.height = port.width = 3744;
+        land.exif_camera = port.exif_camera = "Canon-Canon EOS 5D Mark II";
+        land.focal = port.focal = 3637;
+        land.focal_lo = port.focal_lo = 3637;
+        land.focal_hi = port.focal_hi = 3788;
+        land.images = 1083;
+        port.images = 190;
+        scan.groups = {land, port};
+        const PhotoGroupLookup look = [&](const PrepInput&, int, const std::string&) { return &scan; };
+        std::vector<LensRow> pr = lens_rows(ph.prep.inputs, ph.prep.pano, ph.camera_model, look);
+        expect(pr.size() == 2 && pr[0].split && pr[1].split && pr[0].group.width == 5616 &&
+                   pr[1].lens == "@" + port.key() && pr[0].prefix == pr[1].prefix,
+               "a folder of two frame sizes is a row per size");
+        expect(lens_rows(ph.prep.inputs, ph.prep.pano, ph.camera_model, look, true).size() == 1,
+               "... but one when every photo gets its own camera");
+        scan.collection = true;
+        expect(lens_rows(ph.prep.inputs, ph.prep.pano, ph.camera_model, look).size() == 1,
+               "... and when the run would give them one anyway");
+        scan.collection = false;
+        std::vector<LensResolved> prr =
+            resolve_lens_rows(pr, ph.prep.inputs, first_lens_prior(ph), {}, {});
+        expect(prr[0].focal.exif && prr[0].focal_px == 3637 && !prr[0].exact && prr[1].focal.exif &&
+                   prr[1].focal_ref_w == 3744,
+               "each group starts at its EXIF focal, not held");
+        SfmJob ph2 = ph;
+        ph2.prep.inputs[0].lens_priors["@" + port.key()].focal = "3900";
+        expect(!(model_fields(ph) == model_fields(ph2)),
+               "a group's typed box is part of the model, read or not");
+
+        // What is typed is part of the model; what is automatic is not.
+        SfmJob g = video_job(ws), h = g;
+        h.prep.inputs[0].lens_priors["cam1"].distortion = "0";
+        expect(!(model_fields(g) == model_fields(h)), "a typed lens box is part of the model");
+        const RecordInputs back = decode_record_inputs(
+            json_parse(encode_record_inputs({h.prep.inputs, {}})));
+        expect(back.rows.size() == 1 && back.rows[0].lens_priors.count("cam1") &&
+                   back.rows[0].lens_priors.at("cam1").distortion == "0",
+               "the record keeps the lens table's rows");
+    }
     fs::remove_all(ws);
     std::printf(g_failures ? "\nFAILED: %d\n" : "\nall passed\n", g_failures);
     return g_failures ? 1 : 0;

@@ -54,7 +54,7 @@ __global__ void __launch_bounds__(BLOCK_SIZE) projection_bwd_quantgrad_kernel(
     // fwd inputs
     const uint32_t C,
     const uint32_t N,
-    const uint32_t num_sh_buffer,   // SH stride (= model max K); may exceed template num_sh during warmup
+    const uint32_t num_sh_buffer,   // float3 per features_sh row: past the active bands in the SH warmup
     typename SplatPrimitive::WorldBuffer splats_world,
     const float *__restrict__ viewmats,   // [C, 4, 4]
     const float4 *__restrict__ intrins,    // [C, 4]
@@ -92,14 +92,19 @@ __global__ void __launch_bounds__(BLOCK_SIZE) projection_bwd_quantgrad_kernel(
     typename SplatPrimitive::World splat_world;
     if (inside) splat_world.load(splats_world, gid);
 
-    constexpr int num_sh = SplatPrimitive::World::num_sh();
-    float v_sh_coeffs[num_sh == 0 ? 1 : 3 * num_sh];
+    // The register gradient row, indexed as a features_sh row: a fixed
+    // degree's bands, or a kDynamicColor row whole (lobes included). Its
+    // cells past `v_row_floats` take no contribution.
+    constexpr bool dyn_color = SplatPrimitive::dynamic_color;
+    constexpr int kRowCap = SplatPrimitive::World::grad_row_coeffs();
+    const int v_row_floats = dyn_color ? 3 * (int)num_sh_buffer : 3 * kRowCap;
+    float v_sh_coeffs[kRowCap == 0 ? 1 : 3 * kRowCap];
 
     // Register accumulator for THIS sub-batch's projection contribution.
     typename SplatPrimitive::World v = SplatPrimitive::World::zero();
     v.features_sh = &v_sh_coeffs[0];
     #pragma unroll
-    for (int i = 0; i < 3 * num_sh; ++i) v.features_sh[i] = 0.0f;
+    for (int i = 0; i < v_row_floats; ++i) v.features_sh[i] = 0.0f;
 
     [[maybe_unused]] float3x3 v_R = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
     [[maybe_unused]] float3 v_t = {0.f, 0.f, 0.f};
@@ -191,7 +196,7 @@ __global__ void __launch_bounds__(BLOCK_SIZE) projection_bwd_quantgrad_kernel(
         if (inside) {
             for (int c = 0; c < total; ++c) {
                 float old = gradq::Codec<8>::decode1(gq.sh_packed, sh_base + c, sh_old);
-                float contrib = (c < 3 * num_sh) ? v_sh_coeffs[c] : 0.0f;
+                float contrib = (c < v_row_floats) ? v_sh_coeffs[c] : 0.0f;
                 float nv = old + contrib;
                 sh_mm.x = fminf(sh_mm.x, nv);
                 sh_mm.y = fmaxf(sh_mm.y, nv);
@@ -210,7 +215,7 @@ __global__ void __launch_bounds__(BLOCK_SIZE) projection_bwd_quantgrad_kernel(
             for (int64_t cell = c0; cell < c1; ++cell) {
                 const int c = (int)(cell - c0);
                 float old = gradq::Codec<8>::decode1(gq.sh_packed, cell, sh_old);
-                float contrib = (c < 3 * num_sh) ? v_sh_coeffs[c] : 0.0f;
+                float contrib = (c < v_row_floats) ? v_sh_coeffs[c] : 0.0f;
                 const uint32_t code = (uint32_t)(uint8_t)(int8_t)
                     gradq::Codec<8>::encode1_code(old + contrib, sh_mm);
                 const uint32_t b = (uint32_t)(cell & 3);

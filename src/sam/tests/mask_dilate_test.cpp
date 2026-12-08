@@ -7,8 +7,10 @@
 
 #include "sam/Masking.h"
 #include "core/DistanceTransform.h"
+#include "nn/core/Parallel.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -415,9 +417,64 @@ void test_distance_thresholds() {
     check(wrong == 0, "distance thresholds match brute-force signed distances, including fractional offsets");
 }
 
+void test_parallel_component_margins() {
+    std::printf("\nParallel component margins\n");
+    static constexpr int w = 1103, h = 913;
+    using Rect = std::array<int, 4>;
+    auto make_result = [](const std::vector<Rect>& rects) {
+        sam::Mask mask = rect_mask(w, h, 0, 0, -1, -1);
+        for (const auto& [x0, y0, x1, y1] : rects)
+            for (int y = y0; y <= y1; ++y)
+                std::fill_n(mask.data.data() + (size_t)y * w + x0, x1 - x0 + 1, 255);
+        sam::Result result;
+        result.detections.push_back(detection(std::move(mask), {}));
+        return result;
+    };
+    const unsigned saved_threads = nn::configured_parallel_threads();
+    auto compare = [&](const std::vector<Rect>& rects, const sam::Result& veto,
+                       float ratio, const char* label) {
+        const sam::Result positive = make_result(rects);
+        std::vector<uint8_t> serial(w * h, 0), parallel(w * h, 0);
+        nn::set_parallel_threads(1);
+        sam::compose_hit(positive, veto, ratio, serial);
+        nn::set_parallel_threads(4);
+        sam::compose_hit(positive, veto, ratio, parallel);
+        check(parallel == serial, label);
+        check(parallel != plain_union({&positive.detections.front().mask}, serial.size()),
+              "the fixture moves the boundary");
+        return parallel;
+    };
+
+    compare({{190, 170, 811, 698}}, {}, 0.15f, "single large component matches serial");
+    std::vector<Rect> many;
+    for (int y = 30; y < 780; y += 150)
+        for (int x = 25; x < 900; x += 175)
+            many.push_back({x, y, x + 94, y + 82});
+    compare(many, {}, 0.15f, "many components in one mask match serial");
+
+    std::vector<Rect> stripes;
+    for (int x = 0; x < w - 150; x += 4)
+        stripes.push_back({x, 20, x, h - 21});
+    stripes.push_back({w - 80, 50, w - 1, h - 51});
+    compare(stripes, {}, 0.05f, "batched fragmented mask matches serial");
+
+    const std::vector<Rect> nearby = {{120, 170, 315, 365}, {332, 170, 530, 365}};
+    const auto overlap = compare(nearby, {}, 0.2f, "overlapping margins match serial");
+    const auto veto = compare(nearby, make_result({{320, 200, 329, 300}}),
+                              0.2f, "negative-phrase veto matches serial");
+    check(overlap[250 * w + 324] == 1 && veto[250 * w + 324] == 0,
+          "a negative phrase clears a pixel covered by both margins");
+
+    const std::vector<Rect> edges = {{0, 0, 179, 240}, {910, 690, w - 1, h - 1}};
+    compare(edges, {}, 0.15f, "edge-touching components grow exactly as in serial");
+    compare(edges, {}, -0.15f, "edge-touching components shrink exactly as in serial");
+    nn::set_parallel_threads(saved_threads);
+}
+
 int main() {
     test_distance_thresholds();
     test_component_margins();
+    test_parallel_component_margins();
     test_radius_formula();
     test_default();
     test_scale_awareness();

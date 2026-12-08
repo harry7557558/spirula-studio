@@ -91,6 +91,9 @@ public:
     void ask_save_copy();
     bool can_save_in_place() const;
     bool can_save_copy() const;
+    // In each save dialog, before its buttons: whether the dataset's dense
+    // clouds move with the cameras. A save not asked this way leaves them.
+    void draw_dense_choice();
 
     // A setting the tools read, changed through the history so that Ctrl+Z
     // puts it back and the selection it produced with it. Public because the
@@ -369,6 +372,10 @@ private:
     int _tab = 0;                     // 0 select, 1 transform
     bool _tab_force = false;
     bool _saved_over_source = false;
+    bool _move_dense = true;
+    int _dense_count = 0, _dense_count_target = -1, _dense_asked_frame = -10;
+    uint64_t _dense_count_rev = ~0ull;
+    double _dense_count_at = -1e9;
 
     std::function<void(int, const std::string&, bool, const std::string&, const std::string&)>
         _pick_save;

@@ -226,6 +226,7 @@ std::unique_ptr<IFeatureExtractor> createFeatureExtractor(const std::string& typ
         if (opt.model.empty() || isAlikedType(opt.model)) opt.model = type;
         return std::make_unique<AlikedFrontend>(opt);
 #else
+        (void)aliked;
         throw std::runtime_error(
             "this build has no learned frontend: '" + type +
             "' needs the inference layer, which is SS_BUILD_SAM=ON");

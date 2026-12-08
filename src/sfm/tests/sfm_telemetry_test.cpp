@@ -441,6 +441,82 @@ static void test_insta360_proxy() {
     fs::remove_all(dir);
 }
 
+// An Insta360 photo (.insp): a JPEG with both lenses side by side, then the
+// trailer with an offset string, whose lenses it is cut into.
+static void test_insta360_photo() {
+    const std::string v3 =
+        "2_2.0_1600_1601_500_502_0.5_-0.2_90.5_0_0_0_0.2_2.0_-3.0_0.0003_-0.003_2000_1000_113_"
+        "2.0_1590_1591_1498_497_-0.6_-0.3_90.1_-0.0015_0.0_-0.032_0.19_2.0_-3.1_-0.002_-0.002_2000_1000_113_"
+        "197632";
+    Bytes jpeg = {0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x04, 0x00, 0x00,    // SOI, an empty APP1
+                  0xFF, 0xC0, 0x00, 0x11, 0x08, 0x01, 0xF4, 0x03, 0xE8};   // SOF0 1000 x 500
+    jpeg.resize(jpeg.size() + 15, 0);
+    put_raw(jpeg, insta_trailer(cat({pb_str(1, "SN1"), pb_str(2, "Insta360 X5"), pb_str(54, v3.c_str())}),
+                                {}, {}));
+    const std::vector<LensCalibration> ls = video_lenses(jpeg.data(), jpeg.size());
+    check(ls.size() == 2 && ls[0].track == 0 && ls[1].track == 1, "insta360 photo: a lens per half");
+    if (ls.size() != 2) return;
+    check(ls[0].width == 500 && ls[0].height == 500 && close_to(ls[0].fx, 1600 * 0.5, 1e-9) &&
+              close_to(ls[1].cx, (1498 - 1000) * 0.5, 1e-9),
+          "insta360 photo: each lens scaled to its half");
+    Bytes plain(jpeg.begin(), jpeg.begin() + 32);
+    check(video_lenses(plain.data(), plain.size()).empty(), "insta360 photo: none without the trailer");
+}
+
+// A QooCam's LENS string: per lens a digit, then the record in hex, camera
+// from world turned `roll` degrees about z for the first, 180 about y after.
+static std::string kandao_lens_string(double roll_deg) {
+    std::string out;
+    for (int k = 0; k < 2; k++) {
+        Bytes r;
+        put_raw(r, Bytes{'K', 'a', 'N', 'D', 'a', 'O', 'C', '@', 'm', 'E', 'R', 'a', 0xff, '1', '3', (uint8_t)k});
+        auto u32 = [&](uint32_t v) {
+            for (int i = 0; i < 4; i++) r.push_back((uint8_t)(v >> (8 * i)));
+        };
+        auto f32 = [&](float v) {
+            uint32_t u;
+            std::memcpy(&u, &v, 4);
+            u32(u);
+        };
+        u32(13888);
+        u32(6944);
+        f32(2138.0f + (float)k);
+        f32(3472.0f + 6944.0f * (float)k);
+        f32(3470.0f);
+        for (float c : {-0.011f, 0.0019f, -0.0036f, 0.0002f}) f32(c);
+        for (int i = 0; i < 4; i++) f32(0);
+        const double a = roll_deg * M_PI / 180.0;
+        const float Rz[9] = {(float)std::cos(a), (float)-std::sin(a), 0, (float)std::sin(a), (float)std::cos(a), 0, 0, 0, 1};
+        const float Ry[9] = {-1, 0, 0, 0, 1, 0, 0, 0, -1};
+        for (float v : (k ? Ry : Rz)) f32(v);
+        while (r.size() < 133) r.push_back(0);
+        out += (char)('1' + k);
+        static const char* hex = "0123456789abcdef";
+        for (uint8_t b : r) {
+            out += hex[b >> 4];
+            out += hex[b & 15];
+        }
+    }
+    return out;
+}
+
+static void test_kandao_lenses() {
+    const std::vector<LensCalibration> ls = kandao_lenses(kandao_lens_string(1.0));
+    check(ls.size() == 2 && ls[0].form == LensForm::ThetaPoly && ls[0].width == 6944 &&
+              close_to(ls[0].fx, 2138, 1e-3) && close_to(ls[1].cx, 3472, 1e-3) &&
+              close_to(ls[0].k[2], -0.0036, 1e-6),
+          "kandao lenses: each in its own square, the second's centre off the frame both share");
+    if (ls.size() != 2) return;
+    // Camera from world: lens 1 in lens 0's frame is Rz(1 deg) Ry(180).
+    const double c = std::cos(M_PI / 180), sn = std::sin(M_PI / 180);
+    const double* R = ls[1].rig_from_cam;
+    check(close_to(R[0], -c, 1e-6) && close_to(R[1], -sn, 1e-6) && close_to(R[3], -sn, 1e-6) &&
+              close_to(R[4], c, 1e-6) && close_to(R[8], -1, 1e-6) && ls[1].has_pose,
+          "kandao lenses: the second posed as camera-from-world says");
+    check(kandao_lenses(kandao_lens_string(0).substr(0, 300)).empty() && kandao_lenses("1zz").empty(),
+          "kandao lenses: a short or foreign string gives none");
+}
+
 static Bytes dji_sample(bool with_clip, uint64_t ts_us, float az, const char* proto = "dvtm_oq101.proto",
                         const char* product = "Osmo 360") {
     Bytes out;
@@ -1293,7 +1369,9 @@ static int cmdTelemetryTest(int argc, char** argv) {
     test_insta360(true);
     test_insta360_slotted();
     test_insta360_proxy();
+    test_insta360_photo();
     test_kandao();
+    test_kandao_lenses();
     test_dji();
     test_xtra();
     test_dji_avata();

@@ -33,17 +33,15 @@ std::string lower_ext(const std::string& path) {
     return e;
 }
 
-void add_evidence(const Pano360Layout& eac, const Pano360Layout& sphere,
-                  const std::vector<uint8_t>& grey, int w, int h,
+void add_evidence(const Pano360Layout& eac, const std::vector<uint8_t>& grey, int w, int h,
                   std::vector<Pano360Evidence>& out) {
     Pano360Evidence e;
-    if (pano360_evidence(eac, sphere, grey.data(), w, h, e)) out.push_back(e);
+    if (pano360_evidence(eac, grey.data(), w, h, e)) out.push_back(e);
 }
 
 #ifdef SS_HAVE_VIDEO
 std::vector<Pano360Evidence> builtin_evidence(const std::string& path,
                                               const Pano360Layout& eac,
-                                              const Pano360Layout& sphere,
                                               const Pano360BuiltinGate& builtin,
                                               const std::atomic<bool>& cancel) {
     std::vector<Pano360Evidence> out;
@@ -61,7 +59,7 @@ std::vector<Pano360Evidence> builtin_evidence(const std::string& path,
                     const uint8_t* p = img.data.data() + i * img.channels;
                     grey[i] = (uint8_t)((77 * p[0] + 150 * p[1] + 29 * p[2]) >> 8);
                 }
-                add_evidence(eac, sphere, grey, img.width, img.height, out);
+                add_evidence(eac, grey, img.width, img.height, out);
             },
             &cancel, error);
     });
@@ -72,7 +70,6 @@ std::vector<Pano360Evidence> builtin_evidence(const std::string& path,
 std::vector<Pano360Evidence> ffmpeg_evidence(const std::string& path,
                                              const std::string& ffmpeg_exe,
                                              const Pano360Layout& eac,
-                                             const Pano360Layout& sphere,
                                              const std::atomic<bool>& cancel) {
     std::vector<Pano360Evidence> out;
     if (ffmpeg_exe.empty()) return out;
@@ -88,7 +85,7 @@ std::vector<Pano360Evidence> ffmpeg_evidence(const std::string& path,
     std::vector<uint8_t> grey;
     int w = 0, h = 0;
     while (!cancel.load() && frames.next(grey, w, h, error))
-        add_evidence(eac, sphere, grey, w, h, out);
+        add_evidence(eac, grey, w, h, out);
     frames.close();
     return out;
 }
@@ -110,6 +107,12 @@ Pano360Probe pano360_probe(const std::string& path, const std::string& ffmpeg_ex
         VideoFacts facts;
         if (ffmpeg_probe_video(ffmpeg_exe, path, facts, cancel)) tracks = facts.tracks;
     }
+#ifdef SS_TOOL_SFM
+    // A dual fisheye its maker calibrated: stitching is the one packing it has.
+    if (!tracks.empty() && !cancel.load() &&
+        pano360_fisheye(sfm::video_lenses(path), tracks, out.fit.fisheye))
+        return out;
+#endif
     if (tracks.size() != 2 || tracks[0] != tracks[1]) return out;
     Pano360Meta meta;
 #ifdef SS_TOOL_SFM
@@ -123,17 +126,23 @@ Pano360Probe pano360_probe(const std::string& path, const std::string& ffmpeg_ex
         pano360_place(Pano360Packing::Eac, w, h, meta, f.eac);
         pano360_place(Pano360Packing::Sphere, w, h, meta, f.sphere);
     }
-    if (f.eac.valid() && f.sphere.valid()) {
+    if (f.eac.valid()) {
 #ifdef SS_HAVE_VIDEO
-        out.evidence = builtin_evidence(path, f.eac, f.sphere, builtin, cancel);
+        out.evidence = builtin_evidence(path, f.eac, builtin, cancel);
 #else
         (void)builtin;
 #endif
         if (out.evidence.empty() && !cancel.load())
-            out.evidence = ffmpeg_evidence(path, ffmpeg_exe, f.eac, f.sphere, cancel);
+            out.evidence = ffmpeg_evidence(path, ffmpeg_exe, f.eac, cancel);
+        // The frames settle the lenses, not the packing: every file once read
+        // as a panorama pair is a cube map repeating its front lens, so it is
+        // read as that, the back lens off; a panorama pair is the user's call.
         switch (pano360_verdict(out.evidence)) {
-            case Pano360Verdict::Sphere: f.found = f.sphere; break;
-            case Pano360Verdict::Eac: f.found = f.eac; break;
+            case Pano360Verdict::OneLens:
+                f.found = f.eac;
+                f.found.lenses = 1;
+                break;
+            case Pano360Verdict::BothLenses: f.found = f.eac; break;
             case Pano360Verdict::Undecided: out.undecided = true; break;
         }
     }

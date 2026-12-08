@@ -93,8 +93,8 @@ void launch_projection_bwd_vk(
         const_cast<std::vector<DeviceTensorFloatND>&>(splats_world));
     Vanilla3DGS<0>::WorldBuffer vwb(
         const_cast<std::vector<DeviceTensorFloatND>&>(v_splats_world));
-    const vkk::ColorSpec cs =
-        vkk::color_spec(color, vkk::row_coeffs(wb, num_sh_buffer));
+    const ColorSpec cs =
+        color_spec(color, vkk::row_coeffs(wb, num_sh_buffer));
 
     uint32_t C = (uint32_t)std::get<2>(viewmats)[0];
     const bool packed = (camera_ids.data_ptr() && gaussian_ids.data_ptr());

@@ -224,42 +224,80 @@ int main() {
               "ssim gradient at a mask edge matches the ssim it reports");
     }
 
-    // Blown highlights: where the render and the photo are both over the cutoff
-    // in every channel, both are clipped and no error there is real, so the
-    // pixel leaves the loss exactly as a masked one does.
+    // Blown highlights: a photo channel at the cutoff bounds the render from
+    // below only, and so does a pixel beside a blown one, whose spill the
+    // photo cannot bound (docs/notes/color-transfer.md).
     {
         const float kSat = 0.98f;
         std::vector<float> rgb = ramp_image(23), ref = ramp_image(29);
         for (auto& v : rgb) v *= 0.9f;
         for (auto& v : ref) v *= 0.9f;
-        // (4..12)^2 is over the cutoff in both; (20..28)^2 only in the render.
-        auto fill = [](std::vector<float>& v, int64_t y0, int64_t x0, float a) {
+        // (4..12)^2 is blown in the photo; (20..28)^2 is bright in the render only.
+        auto fill = [](std::vector<float>& v, int64_t y0, int64_t x0, float a,
+                       int c0 = 0, int c1 = 3) {
             for (int64_t y = y0; y < y0 + 8; y++)
                 for (int64_t x = x0; x < x0 + 8; x++)
-                    for (int c = 0; c < 3; c++)
+                    for (int c = c0; c < c1; c++)
                         v[(size_t)(y * W + x) * 3 + c] = a;
         };
-        fill(rgb, 4, 4, 0.999f);
+        fill(rgb, 4, 4, 1.5f);
         fill(ref, 4, 4, 0.985f);
         fill(rgb, 20, 20, 0.999f);
 
-        auto block_grad = [](const Outcome& o, int64_t y0, int64_t x0) {
+        auto block_grad = [](const Outcome& o, int64_t y0, int64_t x0,
+                             int c0 = 0, int c1 = 3) {
             double sum = 0.0;
             for (int64_t y = y0; y < y0 + 8; y++)
                 for (int64_t x = x0; x < x0 + 8; x++)
-                    for (int c = 0; c < 3; c++)
+                    for (int c = c0; c < c1; c++)
                         sum += std::fabs(o.v_render_rgb[(size_t)(y * W + x) * 3 + c]);
             return sum;
+        };
+        auto at = [](const Outcome& o, int64_t y, int64_t x, int c = 0) {
+            return o.v_render_rgb[(size_t)(y * W + x) * 3 + c];
         };
 
         Outcome off = run({}, false, 0.0f, H, W, 0.0f, &rgb, 1.0f, -1.0f, &ref);
         Outcome on = run({}, false, 0.0f, H, W, 0.0f, &rgb, 1.0f, kSat, &ref);
         check(block_grad(off, 4, 4) > 0.0 && block_grad(on, 4, 4) == 0.0,
-              "blown block: colour gradient goes to zero");
+              "blown photo, render above it: no colour gradient");
         check(block_grad(on, 20, 20) > 0.0,
               "bright in the render only: still supervised");
         check(on.rgb_loss != off.rgb_loss,
               "blown block: the reported rgb loss changes");
+
+        std::vector<float> low = rgb;
+        fill(low, 4, 4, 0.5f);
+        Outcome up = run({}, false, 0.0f, H, W, 0.0f, &low, 1.0f, kSat, &ref);
+        check(at(up, 8, 8) < 0.0f, "blown photo, render below it: pulled up");
+
+        // Blown in red alone: green and blue are still measurements.
+        std::vector<float> ref_r = ref;
+        fill(ref_r, 4, 4, 0.5f, 1, 3);
+        Outcome one = run({}, false, 0.0f, H, W, 0.0f, &rgb, 1.0f, kSat, &ref_r);
+        check(block_grad(one, 4, 4, 0, 1) == 0.0 && at(one, 8, 8, 1) > 0.0f &&
+                  at(one, 8, 8, 2) > 0.0f,
+              "one blown channel: only that channel loses its pull from above");
+
+        // The ring: one pixel off the block the render may exceed the photo,
+        // but not fall short of it; eight pixels off, nothing changes.
+        std::vector<float> spill = rgb, dip = rgb;
+        for (int c = 0; c < 3; c++) {
+            spill[(size_t)(8 * W + 12) * 3 + c] = ref[(size_t)(8 * W + 12) * 3 + c] + 0.2f;
+            dip[(size_t)(8 * W + 12) * 3 + c] = ref[(size_t)(8 * W + 12) * 3 + c] - 0.2f;
+        }
+        Outcome ring_off = run({}, false, 0.0f, H, W, 0.0f, &spill, 1.0f, -1.0f, &ref);
+        Outcome ring_on = run({}, false, 0.0f, H, W, 0.0f, &spill, 1.0f, kSat, &ref);
+        Outcome ring_dip = run({}, false, 0.0f, H, W, 0.0f, &dip, 1.0f, kSat, &ref);
+        check(at(ring_off, 8, 12) > 0.0f &&
+                  at(ring_on, 8, 12) <= 0.2f * at(ring_off, 8, 12),
+              "beside a blown pixel: spill above the photo is barely pulled down");
+        check(at(ring_dip, 8, 12) < 0.0f, "beside a blown pixel: still pulled up");
+        // Only the scale moves there: the blown block left the pixel count.
+        bool far_same = true;
+        for (int64_t x = 20; x < 28; x++)
+            far_same &= at(on, 8, x) * at(off, 8, x) > 0.0f;
+        check(far_same, "eight pixels from a blown pixel: supervised as before");
 
         // The SSIM half of the fused loss takes the same gate.
         Outcome ssim_on =

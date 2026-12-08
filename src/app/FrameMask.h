@@ -40,8 +40,9 @@ struct MaskShape {
 // keeps -- then it is what defines the region and there is nothing before it.
 struct FrameMask {
     std::vector<MaskShape> shapes;
-    // The fitted lens circle, an ellipse: what lies outside it is removed
-    // whatever the shapes keep, so drawn keep shapes narrow it (issue #432).
+    // The lens's edge: what lies outside it is removed whatever the shapes keep,
+    // so drawn keep shapes narrow it (issue #432). The fitted circle, an
+    // ellipse, or a path where it is known exactly (SphereLenses.h).
     std::optional<MaskShape> border;
     // An image whose dark pixels are dropped, intersected with the shapes. The
     // escape hatch for a region no ellipse or rectangle describes.

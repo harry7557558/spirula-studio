@@ -29,7 +29,16 @@ struct ManifestCamera {
     double focal = 0;                // pixels; 0 = no prior
     std::vector<double> distortion;  // the model's BA order; empty = zeros
     std::vector<double> params;      // complete COLMAP order, in source-image pixels
+    std::vector<double> principal_point;   // cx, cy in pixels; empty = the centre
     bool exact = false;              // what is given is measured: held in every solve
+    // Only the images under `prefix` that also match, where given: a frame
+    // size, an EXIF camera ("Make-Model", "" for none), an EXIF focal range in
+    // pixels ([0, 0] for none). CameraOverride::admits.
+    int size[2] = {0, 0};
+    bool has_exif_camera = false;
+    std::string exif_camera;
+    std::vector<double> exif_focal;  // lo, hi
+    bool selects() const { return size[0] > 0 || has_exif_camera || !exif_focal.empty(); }
 };
 
 // One source video and the telemetry it carries. `telemetry` is the video
@@ -44,6 +53,9 @@ struct ManifestCapture {
     // The camera track extraction wrote for these frames; with one, `telemetry`
     // may be empty (a video that carries none).
     std::string track;
+    // False where the frames are not the file's lenses (a stitch of them), so
+    // its lens calibration is not theirs.
+    bool lens = true;
 };
 
 // What the images under `prefix` record about themselves that may be read:

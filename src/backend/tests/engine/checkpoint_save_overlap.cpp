@@ -132,7 +132,7 @@ void seed(int64_t n = 1) {
 std::future<void> save_async(const fs::path& root, bool full, int step) {
     std::mutex engine_mutex;
     return engine_try_save_checkpoint_async(engine_mutex, 0,
-        root.string(), full, step, 16, "run", true, "").pending;
+        root.string(), full, step, {16, "run", true, true}).pending;
 }
 
 void snapshot(const fs::path& root) {
@@ -142,7 +142,7 @@ void snapshot(const fs::path& root) {
         seed();
         engine().optim.use_fused_proj_bwd_optim = full;
         engine_ensure_optim_state(8, full ? 8 : 16, 32, false);
-        engine_save_checkpoint(reference.string(), full, 10, 16, "run", true);
+        engine_save_checkpoint(reference.string(), full, 10, {16, "run", true, true});
         auto save = save_async(dest, full, 10);
         require(save.valid(), "host memory observations did not admit the tiny checkpoint snapshot");
         set_background(.75f);
@@ -156,7 +156,7 @@ void snapshot(const fs::path& root) {
     }
     std::mutex engine_mutex;
     const auto rejected = engine_try_save_checkpoint_async(engine_mutex, 1.e18, (root / "no-room").string(),
-        true, 11, 16, "run", true, "");
+        true, 11, {16, "run", true, true});
     require(!rejected.pending.valid() && std::string(rejected.reason) == "insufficient_headroom",
             "capture ignored projected growth in the headroom check");
     require(!fs::exists(root / "no-room"), "headroom fallback started a writer");
@@ -168,7 +168,7 @@ void multi_chunk_ply(const fs::path& root) {
     engine().optim.use_fused_proj_bwd_optim = true;
     engine_ensure_optim_state(8, 16, 32, false);
     const auto reference = root / "streaming", dest = root / "frozen";
-    engine_save_checkpoint(reference.string(), false, 12, 16, "run", true);
+    engine_save_checkpoint(reference.string(), false, 12, {16, "run", true, true});
     require(fs::file_size(reference / "run.ply") > spirula::kFileBufferBytes, "PLY fixture fit in one chunk");
     auto save = save_async(dest, false, 12);
     require(save.valid(), "multi-chunk PLY did not launch an async checkpoint");
@@ -180,7 +180,7 @@ void multi_chunk_ply(const fs::path& root) {
 void publication(const fs::path& root) {
     seed();
     const Files paths = products(root, "run");
-    engine_save_checkpoint(root.string(), true, 20, 16, "run", true);
+    engine_save_checkpoint(root.string(), true, 20, {16, "run", true, true});
     const Bytes old = read(paths);
     set_background(.5f);
     const float3 changed{1, 0, 3};
@@ -199,7 +199,7 @@ void publication(const fs::path& root) {
     }
 #ifdef _WIN32
     for (size_t i = 0; i < paths.size(); ++i) {
-        engine_save_checkpoint(root.string(), true, 20, 16, "run", true);
+        engine_save_checkpoint(root.string(), true, 20, {16, "run", true, true});
         const Bytes prior = read(paths);
         const float3 next{float(i + 2), 0, 3};
         backend::memcpy_sync(engine().world.means.data_ptr(), &next, sizeof(next), backend::MemcpyKind::HostToDevice);

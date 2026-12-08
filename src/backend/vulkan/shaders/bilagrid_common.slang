@@ -232,3 +232,104 @@ float bg_v1_accum_t(int xi, int yi, int zi, BgCells c) {
     }
     return accum_t;
 }
+
+// ---------------------------------------------------------------------------
+// Tile-reduced grid gradient, as in bilagrid_ppisp_bwd_tile: a 16x16 tile's
+// pixels stage their cells and gradients once, then one thread a (cell, level)
+// row sums a 32-pixel chunk. Needs a tile to span at most two cells per axis.
+// ---------------------------------------------------------------------------
+
+static const int kBgTile = 16;
+static const int kBgTileRows = 32;
+static const int kBgTileMaxChans = 3;
+
+groupshared uint _bgt_xy[256];  // kx0 | kx1 << 8 | ky0 << 16 | ky1 << 24, tile-relative
+groupshared uint _bgt_z[256];   // z0 | z1 << 16
+groupshared float _bgt_f[256 * (3 + kBgTileMaxChans)];  // fx, fy, fz, gradients
+groupshared float _bgt_part[256 * kBgTileMaxChans];
+
+struct BgTile {
+    int bx, by, npx, npy;
+};
+
+// The per-pixel cell expression is monotonic in the pixel, so the tile's
+// cells run from its first pixel's to one past its last pixel's.
+[ForceInline]
+BgTile bg_tile_cells(int tx0, int ty0, int W, int H, int w, int h) {
+    BgTile t;
+    t.bx = int(floor(float(tx0) / float(w - 1) * float(W - 1)));
+    t.by = int(floor(float(ty0) / float(h - 1) * float(H - 1)));
+    int ex = int(floor(float(min(tx0 + kBgTile - 1, w - 1)) / float(w - 1) * float(W - 1)));
+    int ey = int(floor(float(min(ty0 + kBgTile - 1, h - 1)) / float(h - 1) * float(H - 1)));
+    t.npx = min(ex - t.bx + 2, W - t.bx);
+    t.npy = min(ey - t.by + 2, H - t.by);
+    return t;
+}
+
+[ForceInline]
+float _bgt_axis_w(int k, uint k0, uint k1, float f) {
+    return (uint(k) == k0 ? 1.0f - f : 0.0f) + (uint(k) == k1 ? f : 0.0f);
+}
+
+// All 256 threads must call it. has_grad false (or a non-finite gradient)
+// adds nothing for this pixel.
+[ForceInline]
+void bg_tile_reduce<let C : int>(uint tid, BgTile t, bool has_grad, BgCells c,
+                                 float g[C], int L, int H, int W,
+                                 float* v_bilagrid, int out_base) {
+    const int S = 3 + kBgTileMaxChans;
+    uint code_xy = 0u, code_z = 0u;
+    float3 frac = float3(0.0f);
+    if (has_grad) {
+        code_xy = uint(c.x0 - t.bx) | uint(c.x1 - t.bx) << 8 |
+                  uint(c.y0 - t.by) << 16 | uint(c.y1 - t.by) << 24;
+        code_z = uint(c.z0) | uint(c.z1) << 16;
+        frac = float3(c.fx, c.fy, c.fz);
+    }
+    _bgt_xy[tid] = code_xy;
+    _bgt_z[tid] = code_z;
+    _bgt_f[tid * S + 0] = frac.x;
+    _bgt_f[tid * S + 1] = frac.y;
+    _bgt_f[tid * S + 2] = frac.z;
+    [ForceUnroll]
+    for (int ci = 0; ci < C; ci++)
+        _bgt_f[tid * S + 3 + uint(ci)] = has_grad && bg_finite(g[ci]) ? g[ci] : 0.0f;
+
+    const int rows = t.npx * t.npy * L;
+    const int lane = int(tid) % kBgTileRows, chunk = int(tid) / kBgTileRows;
+    for (int r0 = 0; r0 < rows; r0 += kBgTileRows) {
+        GroupMemoryBarrierWithGroupSync();
+        const int row = r0 + lane;
+        const int l = row % L, pos = row / L;
+        const int kx = pos % t.npx, ky = pos / t.npx;
+        float acc[C];
+        [ForceUnroll]
+        for (int ci = 0; ci < C; ci++) acc[ci] = 0.0f;
+        if (row < rows) {
+            for (int i = 0; i < kBgTileRows; i++) {
+                const uint q = uint(chunk * kBgTileRows + i);
+                const uint xy = _bgt_xy[q], zz = _bgt_z[q];
+                float wgt = _bgt_axis_w(kx, xy & 255u, (xy >> 8) & 255u, _bgt_f[q * S + 0]) *
+                            _bgt_axis_w(ky, (xy >> 16) & 255u, xy >> 24, _bgt_f[q * S + 1]) *
+                            _bgt_axis_w(l, zz & 0xffffu, zz >> 16, _bgt_f[q * S + 2]);
+                [ForceUnroll]
+                for (int ci = 0; ci < C; ci++) acc[ci] += wgt * _bgt_f[q * S + 3 + uint(ci)];
+            }
+        }
+        [ForceUnroll]
+        for (int ci = 0; ci < C; ci++) _bgt_part[tid * uint(C) + uint(ci)] = acc[ci];
+        GroupMemoryBarrierWithGroupSync();
+        for (int b = int(tid); b < kBgTileRows * C; b += 256) {
+            const int rr = b / C, ci = b % C;
+            const int orow = r0 + rr;
+            if (orow >= rows) continue;
+            float tot = 0.0f;
+            for (int ch = 0; ch < 256 / kBgTileRows; ch++)
+                tot += _bgt_part[(ch * kBgTileRows + rr) * C + ci];
+            if (tot == 0.0f || !bg_finite(tot)) continue;
+            const int ol = orow % L, opos = orow / L;
+            const int xi = t.bx + opos % t.npx, yi = t.by + opos / t.npx;
+            atomic_add_f32(&v_bilagrid[out_base + ((ol * H + yi) * W + xi) * C + ci], tot);
+        }
+    }
+}

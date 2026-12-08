@@ -281,7 +281,15 @@ and point `-DSS_SLANGC=` at it.
 as on Linux. Dependencies: `brew install cmake ninja libomp`. The last is
 keg-only, so nothing finds it on its own — `build_develop.bash` passes
 `-DOpenMP_ROOT` at the keg, and a build without OpenMP runs meshing, UV unwrap
-and metrics serial. Five things are macOS-only in the build:
+and metrics serial. The binary targets macOS 13 (`CMAKE_OSX_DEPLOYMENT_TARGET`,
+set in `CMakeLists.txt` before `project()`), not the build machine's own
+version: libc++ and the SDK headers choose code paths by the target, so a
+binary built for macOS 15 imports libc++ symbols that macOS 14 lacks. 13 is
+the floor because MoltenVK reports `bufferDeviceAddress` (and float atomics)
+only from macOS 13 on, and the training, SfM and inference contexts all
+require it. Pass
+`-DCMAKE_OSX_DEPLOYMENT_TARGET=<version>` or set `MACOSX_DEPLOYMENT_TARGET`
+to change it. Five things are macOS-only in the build:
 `cmake/SsVulkan.cmake` fetches a pinned universal MoltenVK and links it
 *statically* (`SS_MACOS_VULKAN=static`, the default) so the binary carries its
 own driver and copies to any Mac — the release tarball supplies the Vulkan
@@ -391,8 +399,12 @@ other dependency found as a dylib for the archive beside it
 script checks rather than trusts it: `otool -L` output naming anything outside
 `/usr/lib` or `/System/Library` fails the packaging, since a bundle missing a
 dylib works on the build machine and nowhere else. Homebrew builds its archives
-for the host alone, so a bundle linking one is arm64-only and inherits that
-keg's minimum macOS version.
+for the host alone, so a bundle linking one is arm64-only, and the archive is
+compiled for the host's macOS rather than the deployment target (`ld` warns
+that the object was built for a newer macOS). CI therefore builds libomp from
+LLVM source for the target (`.github/workflows/ci.yml`). The bundle's
+`LSMinimumSystemVersion` is the binary's own minimum, read with `otool -l`,
+so an older Mac's launch error names the version the app needs.
 
 Signing is ad-hoc (`--sign -`) by default. That is not optional decoration:
 Apple silicon kills an unsigned arm64 binary on exec, and copying the

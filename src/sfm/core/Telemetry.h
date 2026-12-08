@@ -19,7 +19,7 @@ namespace sfm {
 
 // What a camera says its pictures ARE, rather than what their shape suggests:
 // a GoPro's PRJT ("EACO" on a MAX and a MAX 2 alike) and the PMOD beside it,
-// which places a MAX 2's panorama pair: the rows cut, then the side padding.
+// kept for the telemetry dump; app/Pano360.h needs only the projection.
 struct VideoProjection {
     std::string name;
     std::vector<uint32_t> mode;
@@ -143,10 +143,10 @@ struct VideoLogProfile {
 };
 VideoLogProfile video_log_profile(const std::string& path);
 
-// A factory calibration's projection: DJI's theta polynomial with k1..k5, or
-// an Insta360 offset string's unified sphere with a 13-term distortion block.
-// sfm/core/LensCalibration.h evaluates both; imu-gps-for-sfm.md §2.1, §2.3.
-enum class LensForm { ThetaPoly, Mei };
+// A factory calibration's projection: DJI's theta polynomial with k1..k5, an
+// Insta360 offset string's unified sphere, or a DJI photo's OpenCV pinhole with
+// `den` k4..k6. LensCalibration.h evaluates all three; imu-gps-for-sfm.md §2.1.
+enum class LensForm { ThetaPoly, Mei, OpenCV };
 
 struct LensCalibration {
     int track = -1;        // the video track, i.e. the camN folder
@@ -158,6 +158,7 @@ struct LensCalibration {
     double p1 = 0, p2 = 0;
     double xi = 0;
     double mei[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    double den[3] = {0, 0, 0};   // OpenCV: the rational model's denominator
     bool mirror = false;   // the picture is flipped left to right about cx
     // Half the field the maker reads the picture to, radians; 0 unknown.
     double fov_limit = 0;
@@ -166,6 +167,9 @@ struct LensCalibration {
     bool has_pose = false;
     double rig_from_cam[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     double rig_from_cam_t[3] = {0, 0, 0};
+    // Up in the rig frame when the body stands as its maker means it to (a
+    // drone in level flight); zero where that is the first lens's picture's up.
+    double rig_up[3] = {0, 0, 0};
     // Where the camera's own body hides the picture: a closed outline, x y
     // pairs in calibration pixels; empty when the file draws none.
     std::vector<double> occlusion;
@@ -175,9 +179,12 @@ std::vector<LensCalibration> djmd_lenses(const uint8_t* sample, size_t n);
 // lenses side by side, `width` the whole of it) and lens order; empty for a
 // string that is not one or a generation that states no lens model.
 std::vector<LensCalibration> insta360_lenses(const std::string& offset);
-// From the first djmd sample that holds a calibration, or an Insta360
-// trailer's newest offset string, scaled to the tracks (or a proxy's halves);
-// empty when neither.
+// A QooCam's kvar LENS string: its lenses in their own square frames, the
+// rig the first's; empty for a string that is not one.
+std::vector<LensCalibration> kandao_lenses(const std::string& hex);
+// From the first djmd sample that holds a calibration, an Insta360 trailer's
+// newest offset string or a QooCam's kvar box, scaled to the tracks (or the
+// halves of a proxy, an .insp photo or a stacked QooCam frame); empty for none.
 std::vector<LensCalibration> video_lenses(const std::string& path);
 std::vector<LensCalibration> video_lenses(const uint8_t* data, size_t size);
 

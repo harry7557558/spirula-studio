@@ -58,14 +58,16 @@ void mlp_relu(vk::Arena& arena, const nn::Tensor& out, const nn::Tensor& x,
 // ---------------------------------------------------------------------------
 
 struct ImageFeatures {
-    // Channel-last [S, S, neck_dim] FPN levels, finest first:
-    // 0 = 4x grid, 1 = 2x, 2 = 1x, 3 = 0.5x.
+    // Channel-last FPN levels at 4x, 2x and 1x grid; slot 3 is unused.
     nn::Tensor det[4];
     nn::Tensor trk[4];
+    nn::Tensor vit_out;
     int grid = 0;
     int orig_width = 0;
     int orig_height = 0;
-    bool valid() const { return trk[2].valid(); }
+    bool valid() const {
+        return grid > 0 && (det[2].valid() || trk[2].valid() || vit_out.valid());
+    }
 };
 
 // `image` is the preprocessed input, [img_size, img_size, 3] f32 channel-last.
@@ -74,10 +76,11 @@ struct ImageFeatures {
 void encode_image(const SamModel& m, vk::Arena& arena, const nn::Tensor& image,
                   ImageFeatures& out);
 
-// SAM 3: the Perception Encoder ViT + two SimpleFPN necks, filling det[] and
-// trk[] at 4x / 2x / 1x / 0.5x of the token grid.
+// SAM 3: the ViT and either the Detector Neck or the visual-only Tracker Neck.
 void encode_image_vit(const SamModel& m, vk::Arena& arena, const nn::Tensor& image,
                       ImageFeatures& out);
+void ensure_trk_neck(const SamModel& m, vk::Arena& arena, ImageFeatures& feats);
+
 // SAM 2: Hiera + FpnNeck, filling trk[0..2] at strides 4 / 8 / 16. The
 // stride-32 level is computed for the top-down path and dropped (`scalp`).
 void encode_image_hiera(const SamModel& m, vk::Arena& arena, const nn::Tensor& image,
@@ -130,6 +133,9 @@ struct DetrOutputs {
     nn::Tensor class_scores;   // [num_queries]     -- logits
     nn::Tensor presence;       // [1]               -- logit
 };
+
+// Writes [head, query + 1, y, x], with a zero presence row per head.
+void build_box_rpb(const SamModel& m, const nn::Tensor& boxes, const nn::Tensor& out);
 
 void detr_decoder(const SamModel& m, vk::Arena& arena, const nn::Tensor& enc_feats,
                   const nn::Tensor& enc_pos, const nn::Tensor& prompt, int64_t n_prompt,

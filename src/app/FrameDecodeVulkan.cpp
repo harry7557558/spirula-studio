@@ -490,7 +490,7 @@ bool extract_frames_at(const std::string& input, const FrameLook& look_in,
         return false;
     }
     const bool pano = look.pano();
-    if (pano && n < 2) {
+    if (pano && n < (pano360_needs_track1(look.eac) ? 2 : 1)) {
         error = "a 360 capture needs two video tracks";
         return false;
     }
@@ -791,7 +791,7 @@ bool FrameCursor::image(const FrameLook& look_in, int folder, nn::Image& out,
         return false;
     }
     const bool pano = look.pano();
-    if (pano && n < 2) {
+    if (pano && n < (pano360_needs_track1(look.eac) ? 2 : 1)) {
         error = "a 360 capture needs two video tracks";
         return false;
     }

@@ -229,6 +229,8 @@ On Apple GPUs the SPIR-V kernels, translated by MoltenVK, use a fraction of the
 ALUs. `OpMetal.mm` therefore runs attention and the large GEMMs on MPSGraph.
 It is built on macOS (`-DSS_NN_METAL=ON`, the default there) and runs unless
 `SS_NN_METAL=0`, on any device that passes `nn/vk/MetalInterop.mm`'s probe.
+The probe requires macOS 15 for SDPA and offset `MPSNDArray`s, so macOS 13
+and 14 run the Vulkan kernels.
 Every other op, and every other platform, runs the Vulkan kernels unchanged.
 
 - **Which ops.** `attention` with no bias, packed rows and a head dim of 16,

@@ -37,6 +37,7 @@ public:
     // their indices into idx_out when given; returns the count found.
     int query(const float q[3], int32_t self, int k, float* d2_out,
               int32_t* idx_out = nullptr) const {
+        if (k <= 0) return 0;  // KBest would index d2[k - 1]
         if (k == 1) {  // KBest's shift loop on a scalar output trips -Warray-bounds
             Nearest best;
             search(0, _n, q, self, best);

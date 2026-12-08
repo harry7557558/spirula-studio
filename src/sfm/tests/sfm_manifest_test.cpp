@@ -14,6 +14,7 @@
 #include "core/RelativePath.h"
 #include "data/Yaml.h"
 #include "sfm/Pipeline.h"
+#include "sfm/core/LensCalibration.h"
 #include "sfm/core/Exif.h"
 #include "sfm/core/Manifest.h"
 #include "sfm/core/Rig.h"
@@ -261,6 +262,7 @@ static int cmdManifestTest(int, char**) {
                    "    imu: false\n"
                    "  - prefix: b\n"
                    "    telemetry: b.mp4\n"
+                   "    lens: false\n"
                    "exif:\n"
                    "  - prefix: drone/\n"
                    "    attitude: false\n"
@@ -268,8 +270,8 @@ static int cmdManifestTest(int, char**) {
                    "    gps: false\n");
         const Manifest s = manifest_read(dir + "/sensors.yaml");
         check(s.captures.size() == 2 && !s.captures[0].imu && s.captures[0].gps &&
-                  s.captures[1].imu && s.captures[1].gps,
-              "a capture's IMU switch, both on when unsaid");
+                  s.captures[1].imu && s.captures[1].gps && s.captures[0].lens && !s.captures[1].lens,
+              "a capture's IMU and lens switches, on when unsaid");
         check(s.exif.size() == 2 && s.exif[0].prefix == "drone" && s.exif[0].gps &&
                   !s.exif[0].attitude && s.exif[1].prefix.empty() && !s.exif[1].gps,
               "a folder's EXIF switches; '.' is the whole capture");
@@ -281,8 +283,13 @@ static int cmdManifestTest(int, char**) {
         std::string sd;
         check(manifest_apply(s, sc, {}, sd).empty() && sc.telemetry_inputs.size() == 2 &&
                   !sc.telemetry_inputs[0].imu && sc.telemetry_inputs[0].gps &&
-                  sc.telemetry_inputs[1].imu,
+                  sc.telemetry_inputs[1].imu && !sc.telemetry_inputs[1].lens,
               "a capture's switches reach the config");
+        std::vector<TelemetryInput> stitched = sc.telemetry_inputs;
+        check(collectLensPlans({stitched[1]}, dir, [](const std::string&) {
+                  return std::vector<LensCalibration>(2);
+              }).empty(),
+              "a stitch's file lenses plan nothing");
         check(sc.exif_attitude_off == std::vector<std::string>{"drone"} &&
                   sc.exif_gps_off == std::vector<std::string>{""},
               "and a folder's, as prefixes");
@@ -479,6 +486,47 @@ static int cmdManifestTest(int, char**) {
     }
 
     {
+        // A principal point, per group from the manifest and the CLI, and dataset-wide.
+        const std::string pp = dir + "/pp.yaml";
+        write_file(pp, "cameras:\n  - prefix: cam0\n    focal: 1000\n"
+                       "    principal_point: [1210, 1180]\n    exact: true\n");
+        Manifest m = manifest_read(pp);
+        check(m.cameras.size() == 1 && m.cameras[0].principal_point ==
+                                           std::vector<double>({1210, 1180}),
+              "a manifest principal point is read");
+        for (bool json : {false, true}) {
+            write_file(dir + "/pp_roundtrip.yaml", manifest_write(m, json));
+            check(manifest_read(dir + "/pp_roundtrip.yaml").cameras[0].principal_point ==
+                      m.cameras[0].principal_point,
+                  "a principal point round trips through YAML and JSON");
+        }
+        SfmConfig c;
+        std::string ci;
+        parseCameraOverride("cam1=1300,1250", OverrideKind::PrincipalPoint, c.camera.overrides);
+        c.principal_point = "1100,1105";
+        check(manifest_apply(m, c, {}, ci).empty() && c.finalize(CMD_AUTO).empty(),
+              "principal points reach the camera setup");
+        std::vector<ImageEntry> images = {{"cam0/a.jpg", 0}, {"cam1/a.jpg", 0}, {"a.jpg", 0}};
+        std::vector<FeatureSet> feats(3);
+        for (FeatureSet& f : feats) f.width = f.height = 2464;
+        const CameraSetup s = buildCameras(images, feats, c.camera);
+        const Camera& c0 = s.cameras.at(s.ids[0]);
+        const Camera& c1 = s.cameras.at(s.ids[1]);
+        const Camera& c2 = s.cameras.at(s.ids[2]);
+        check(c0.cx == 1210 && c0.cy == 1180 && c0.fx == 1000 && s.held.count(s.ids[0]),
+              "a manifest group's principal point starts it, held with its focal");
+        check(c1.cx == 1300 && c1.cy == 1250 && c2.cx == 1100 && c2.cy == 1105,
+              "a CLI group's and the dataset-wide principal point start theirs");
+        SfmConfig bad;
+        check(!parseCameraOverride("cam0=1,2,3", OverrideKind::PrincipalPoint, bad.camera.overrides),
+              "a principal point is two numbers");
+        const auto before = stageSignature(c, CMD_MATCH);
+        c.camera.overrides[0].cy += 1;
+        check(stageSignature(c, CMD_MATCH) != before,
+              "a group's principal point is part of the match signature");
+    }
+
+    {
         // Moving a dataset + sibling video keeps manifest paths and extract signatures working.
         const std::filesystem::path old_parent = std::filesystem::path(dir) / "old_parent";
         const std::filesystem::path old_ws = old_parent / "dataset";
@@ -515,6 +563,61 @@ static int cmdManifestTest(int, char**) {
         check(stageSignature(unmoved_cfg, CMD_EXTRACT, old_ws.string()) ==
                   stageSignature(moved_cfg, CMD_EXTRACT, new_ws.string()),
               "moved manifest produces identical extract signature");
+    }
+
+    // ---- selectors: one group of a folder, as the GUI's lens table names it ----
+    {
+        write_file(dir + "/sel.yaml",
+                   "cameras:\n"
+                   "  - prefix: hall\n    size: 3744x5616\n    exif_camera: \"Canon-Canon EOS 5D Mark II\"\n"
+                   "    exif_focal: [3600, 3800]\n    focal: 3800\n    exact: true\n"
+                   "  - prefix: hall\n    exif_camera: \"Canon-Canon EOS 5D Mark II\"\n"
+                   "    exif_focal: [3600, 3800]\n    focal: 3700\n"
+                   "  - prefix: hall\n    exif_camera: \"\"\n    exif_focal: 0\n    focal: 3000\n");
+        const Manifest m = manifest_read(dir + "/sel.yaml");
+        check(m.cameras.size() == 3 && m.cameras[0].size[1] == 5616 && m.cameras[1].has_exif_camera &&
+                  m.cameras[1].exif_focal.size() == 2 && m.cameras[2].exif_focal[1] == 0,
+              "selectors read");
+        write_file(dir + "/sel2.yaml", manifest_write(m));
+        const Manifest back = manifest_read(dir + "/sel2.yaml");
+        check(back.cameras.size() == 3 && back.cameras[0].size[0] == 3744 &&
+                  back.cameras[1].exif_camera == "Canon-Canon EOS 5D Mark II" &&
+                  back.cameras[2].has_exif_camera && back.cameras[2].exif_camera.empty(),
+              "selectors round trip");
+        SfmConfig c;
+        std::string ci;
+        check(manifest_apply(m, c, {}, ci).empty() && c.finalize(CMD_AUTO).empty(), "selectors apply");
+        std::vector<ImageEntry> images = {{"hall/a", 0}, {"hall/b", 0}, {"hall/c", 0}, {"hall/d", 0},
+                                          {"yard/e", 0}};
+        std::vector<FeatureSet> feats(5);
+        for (FeatureSet& f : feats) {
+            f.width = 5616;
+            f.height = 3744;
+            f.exif_focal = 3637;
+            f.exif_camera = "Canon-Canon EOS 5D Mark II-5616x3744";
+        }
+        feats[1].exif_focal = 3788;                           // 25 mm: the same zoom setting
+        std::swap(feats[2].width, feats[2].height);           // portrait
+        feats[2].exif_camera = "Canon-Canon EOS 5D Mark II-3744x5616";
+        feats[3].exif_focal = 0;                              // EXIF stripped
+        feats[3].exif_camera.clear();
+        c.camera.mode = CameraMode::Folder;
+        c.camera.mode_explicit = true;
+        const CameraSetup s = buildCameras(images, feats, c.camera);
+        auto focal = [&](size_t i) { return s.cameras.at(s.ids[i]).focal(); };
+        check(s.ids[0] == s.ids[1] && focal(0) == 3700 && focal(2) == 3800 && s.held.count(s.ids[2]) &&
+                  !s.held.count(s.ids[0]) && focal(3) == 3000 && s.ids[3] != s.ids[0],
+              "each group of the folder takes its own entry, the larger selection winning");
+        check(focal(4) > 3600 && focal(4) < 3700 && s.ids[4] != s.ids[0],
+              "a folder no entry names keeps its EXIF focal");
+        SfmConfig plain;
+        check(manifest_apply(m, plain, {}, ci).empty() && plain.finalize(CMD_AUTO).empty() &&
+                  stageSignature(c, CMD_MATCH, dir) == stageSignature(plain, CMD_MATCH, dir),
+              "the signature is the entries'");
+        SfmConfig other = plain;
+        other.camera.overrides[0].height = 5610;
+        check(stageSignature(other, CMD_MATCH, dir) != stageSignature(plain, CMD_MATCH, dir),
+              "... and a selector is part of it");
     }
 
     std::filesystem::remove_all(dir, ec);

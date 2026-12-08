@@ -1061,8 +1061,8 @@ It is left for the lens.
 
 **A lens somebody gave.** Where the file calibrates nothing, a focal entered
 by hand is the track's lens to begin with (`StatedLens`: the dataset
-screen's per-input "Focal (x width)" with its lens model, or with one
-camera its "Initial focal length (px)" under Advanced; `--slam-focal` and
+screen's lens model with the focal of the input's first row in the
+"Starting intrinsics" table under Advanced; `--slam-focal` and
 `--slam-fisheye`): nothing is searched for, the first seconds are not
 spent on it, and it is solved for with the poses as a found one is -- 898 px
 of 1,920 comes out 314.7 px of the tracker's 674 with its radial terms,
