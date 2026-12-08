@@ -16,6 +16,7 @@
 #include "i18n/catalog/Cli.h"
 #include "i18n/catalog/Dense.h"
 #include "i18n/catalog/Log.h"
+#include "i18n/catalog/ModelExport.h"
 #ifdef SS_TOOL_TRAIN
 #include "checkpoint/BackgroundExport.h"
 #include "i18n/catalog/BackgroundExport.h"
@@ -113,6 +114,9 @@ const std::vector<Tool>& tools() {
 #endif
 #ifdef SS_TOOL_MARKER
         {app::kToolMarker, &cmsg::tool_marker, spirula_marker_main},
+#endif
+#ifdef SS_TOOL_EXPORT
+        {app::kToolExport, &spirula::i18n::msg::model_export::summary, spirula_export_main},
 #endif
     };
     return kTools;

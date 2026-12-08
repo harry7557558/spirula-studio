@@ -11,8 +11,8 @@
 # Not listed here, on purpose: src/app/{cli,gui}/ and src/backend/** -- their
 # targets own those; and src/i18n/, which is its own leaf library (ss_i18n,
 # cmake/SsI18n.cmake) because the backend libraries and their small test
-# binaries need it too. app/webviewer/, app/TrainerCore.cpp and app/EvalMetrics.cpp
-# ARE listed: they are shared by the CLI and the GUI, so they belong to the
+# binaries need it too. app/webviewer/, app/TrainerCore.cpp, app/ModelExport.cpp
+# and app/EvalMetrics.cpp ARE listed: they are shared by the CLI and the GUI, so they belong to the
 # library rather than being compiled once per app target.
 
 [cuda]
@@ -39,6 +39,7 @@ src/data/*.cpp
 src/data/parsers/*.cpp
 src/app/webviewer/*.cpp
 src/app/TrainerCore.cpp
+src/app/ModelExport.cpp
 src/app/TrainForecast.cpp
 src/app/ResourceForecast.cpp
 src/app/RunReport.cpp
@@ -46,6 +47,7 @@ src/app/SystemRecorder.cpp
 src/app/EvalMetrics.cpp
 src/external/*.cpp
 src/external/*.c
+src/external/zstd/*.c
 src/external/apriltag/*.c
 src/external/apriltag/common/*.c
 
@@ -61,6 +63,7 @@ src/data/*.cpp
 src/data/parsers/*.cpp
 src/app/webviewer/*.cpp
 src/app/TrainerCore.cpp
+src/app/ModelExport.cpp
 src/app/TrainForecast.cpp
 src/app/ResourceForecast.cpp
 src/app/RunReport.cpp
@@ -68,5 +71,6 @@ src/app/SystemRecorder.cpp
 src/app/EvalMetrics.cpp
 src/external/*.cpp
 src/external/*.c
+src/external/zstd/*.c
 src/external/apriltag/*.c
 src/external/apriltag/common/*.c

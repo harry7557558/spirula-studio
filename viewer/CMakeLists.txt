@@ -12,7 +12,9 @@
 #   2. The trainer's dataset parsers (COLMAP / Nerfstudio / Metashape), reused
 #      IN-PLACE from ../src/data (referenced by relative path, not copied)
 #      and driven from src/dataset_bridge.cpp over MEMFS.
-# GLTF/GLB are parsed in JavaScript.
+#   3. The trainer's compressed splat decoders (compressed PLY, SPZ, KHR GLB,
+#      SOG), in place from ../src/checkpoint, driven from src/splat_bridge.cpp.
+# Mesh GLTF/GLB are parsed in JavaScript.
 
 cmake_minimum_required(VERSION 3.16)
 project(ssv_viewer_wasm CXX C)
@@ -47,7 +49,23 @@ set(DATASET_SOURCES
   "${SS_SRC}/external/miniz.c"
 )
 
-add_executable(ssv_wasm src/viewer.cpp ${DATASET_SOURCES})
+# The writers in the same files are never called, and drop out at link time.
+set(SPLAT_SOURCES
+  "${CMAKE_SOURCE_DIR}/src/splat_bridge.cpp"
+  "${SS_SRC}/checkpoint/SplatCodecs.cpp"
+  "${SS_SRC}/checkpoint/SplatCompressedPly.cpp"
+  "${SS_SRC}/checkpoint/SplatSpz.cpp"
+  "${SS_SRC}/checkpoint/SplatGlb.cpp"
+  "${SS_SRC}/checkpoint/SplatSog.cpp"
+  "${SS_SRC}/checkpoint/SplatQuantize.cpp"
+  "${SS_SRC}/checkpoint/SplatTransform.cpp"
+  "${SS_SRC}/core/ShRotation.cpp"
+  "${SS_SRC}/core/WebpReader.cpp"
+  "${SS_SRC}/core/WebpWriter.cpp"
+  "${SS_SRC}/external/zstd/zstd.c"
+)
+
+add_executable(ssv_wasm src/viewer.cpp ${DATASET_SOURCES} ${SPLAT_SOURCES})
 
 # src/ is the trainer tree's include root: dataset_bridge.cpp includes
 # data/DatasetParser.h, data/Json.h, data/Xml.h and the parser sources
@@ -64,7 +82,7 @@ target_compile_definitions(ssv_wasm PRIVATE SS_SOURCE_ROOT="${SS_ROOT}")
 # (they rely on inf/NaN semantics, e.g. outlier_threshold = infinity()).
 set_source_files_properties(src/viewer.cpp PROPERTIES
   COMPILE_OPTIONS "-O3;-ffast-math;-fno-exceptions;-fno-rtti")
-set_source_files_properties(${DATASET_SOURCES} PROPERTIES
+set_source_files_properties(${DATASET_SOURCES} ${SPLAT_SOURCES} PROPERTIES
   COMPILE_OPTIONS "-O3;-fexceptions")
 
 # Emscripten link options.

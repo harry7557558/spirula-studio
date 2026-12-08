@@ -7,6 +7,7 @@
 #include "app/gui/Ui.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Gui.h"
+#include "i18n/catalog/ModelExport.h"
 
 #include "imgui.h"
 
@@ -15,6 +16,7 @@
 
 namespace i18n = spirula::i18n;
 namespace msg = spirula::i18n::msg::gui;
+namespace xmsg = spirula::i18n::msg::model_export;
 namespace dmsg = spirula::i18n::msg::dataset;
 
 namespace gui {
@@ -55,7 +57,7 @@ void GuiApp::handle_shortcuts() {
     if (ImGui::Shortcut(kOpenDataset, g))
         open_pick(PickAction::OpenDataset, msg::menu_open_dataset.get(), FileDialog::Mode::Folder);
     if (ImGui::Shortcut(kOpenModel, g))
-        open_pick(PickAction::SplatFile, msg::viewer_pick_file.get(), FileDialog::Mode::File, {".ply"});
+        open_pick(PickAction::SplatFile, msg::viewer_pick_file.get(), FileDialog::Mode::File, kSplatExtensions);
     if (ImGui::Shortcut(kLog, g)) {
         _show_log = !_show_log;
         _layout_dirty = true;
@@ -111,8 +113,9 @@ std::vector<PaletteEntry> GuiApp::palette_entries() {
         open_pick(PickAction::OpenDataset, msg::menu_open_dataset.get(), FileDialog::Mode::Folder);
     });
     add(msg::menu_open_splat, Icon::Viewer, kOpenModel, [this] {
-        open_pick(PickAction::SplatFile, msg::viewer_pick_file.get(), FileDialog::Mode::File, {".ply"});
+        open_pick(PickAction::SplatFile, msg::viewer_pick_file.get(), FileDialog::Mode::File, kSplatExtensions);
     });
+    add(xmsg::menu_export, Icon::Upload, 0, [this] { open_export(); }, !export_source().empty());
     add(msg::resume_training, Icon::Resume, 0, [this] {
         open_pick(PickAction::ResumeRun, msg::resume_training.get(), FileDialog::Mode::FileOrFolder,
                   {".tar", ".ply"});

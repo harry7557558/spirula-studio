@@ -1,0 +1,55 @@
+#pragma once
+
+// What SplatFormats.cpp shares with the per-format files: a decoder that holds a
+// file's packed rows and unpacks any of them, and the writers' common helpers.
+
+#include "checkpoint/SplatFormats.h"
+
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace spirula::codec {
+
+constexpr float kShC0 = 0.28209479177387814f;
+// A decoded alpha of exactly 0 or 1 becomes this logit rather than infinity.
+constexpr float kMaxLogit = 30.0f;
+
+inline float sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
+inline float logit(float a) {
+    if (!(a > 0.0f)) return -kMaxLogit;
+    if (a >= 1.0f) return kMaxLogit;
+    return std::fmax(-kMaxLogit, std::fmin(kMaxLogit, std::log(a / (1.0f - a))));
+}
+
+class Decoder {
+public:
+    virtual ~Decoder() = default;
+    // The file's frame: GLB's turn and an SPZ coordinate system are undone here.
+    // Row `index` into dst row `at`; dst is sized for info's basis. Thread-safe.
+    virtual void read_row(int64_t index, SplatCloud& dst, int64_t at, bool want_sh) const = 0;
+    SplatFileInfo info;
+};
+
+std::unique_ptr<Decoder> open_compressed_ply(const std::string& path);
+std::unique_ptr<Decoder> open_spz(const std::string& path);
+std::unique_ptr<Decoder> open_glb(const std::string& path);
+std::unique_ptr<Decoder> open_sog(const std::string& path);
+
+void write_compressed_ply(const SplatCloud& c, const std::string& path, const SplatWriteOptions& o);
+void write_spz(const SplatCloud& c, const std::string& path, const SplatWriteOptions& o);
+void write_glb(const SplatCloud& c, const std::string& path, const SplatWriteOptions& o);
+void write_sog(const SplatCloud& c, const std::string& path, const SplatWriteOptions& o);
+
+std::vector<uint8_t> read_file(const std::string& path);
+void write_file(const std::string& path, const std::vector<uint8_t>& bytes);
+// Indices of the means in Morton order, as splat-transform sorts them.
+std::vector<uint32_t> morton_order(const float* means, int64_t n);
+void normalize_quat(const float* in, float out[4]);  // (w, x, y, z); zero -> identity
+void check_cancel(const SplatWriteOptions& o);
+void report(const SplatWriteOptions& o, double fraction);
+
+}  // namespace spirula::codec

@@ -81,6 +81,8 @@ public:
     }
     // Told the file an edit was just saved to.
     void set_on_model_saved(std::function<void(const std::string&)> f) { _on_model_saved = std::move(f); }
+    // Asked to export a splat pane's model, by its path.
+    void set_on_export(std::function<void(const std::string&)> f) { _on_export = std::move(f); }
 
     // ---- editing (docs/notes/gui-editing-plan.md) ----
     // Open the pane's model for editing, or give it back. One pane at a time:
@@ -266,6 +268,7 @@ private:
     std::function<void()> _pick_file;
     std::function<std::vector<std::string>(const std::string&)> _siblings_of;
     std::function<void(const std::string&)> _on_model_saved;
+    std::function<void(const std::string&)> _on_export;
 };
 
 }  // namespace gui

@@ -6,7 +6,9 @@
 
 namespace spirula {
 
-inline std::optional<bool> mip_from_ply_comment(std::string_view line) {
+// The model a PLY comment tags: "mip", "2dgs" or "" for the classic one;
+// nullopt when the comment is not a model tag.
+inline std::optional<std::string> primitive_from_ply_comment(std::string_view line) {
     constexpr std::string_view whitespace = " \t\r";
     const auto start = line.find_first_not_of(whitespace);
     if (start == std::string_view::npos) return std::nullopt;
@@ -28,9 +30,9 @@ inline std::optional<bool> mip_from_ply_comment(std::string_view line) {
     };
     const auto brush = setting("splatrendermode:");
     const auto postshot = setting("postshot.anti_aliasing=");
-    if (brush == "mip" || postshot == "1" || value == "antialiased 1") return true;
-    if (brush == "default" || brush == "2dgs" || postshot == "0" || value == "antialiased 0")
-        return false;
+    if (brush == "mip" || postshot == "1" || value == "antialiased 1") return "mip";
+    if (brush == "2dgs") return "2dgs";
+    if (brush == "default" || postshot == "0" || value == "antialiased 0") return "";
     return std::nullopt;
 }
 

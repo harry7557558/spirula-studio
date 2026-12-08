@@ -7,18 +7,21 @@
 #include "app/gui/Ui.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Gui.h"
+#include "i18n/catalog/ModelExport.h"
 #include "i18n/catalog/Render.h"
 
 #include "imgui.h"
 
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 
 namespace fs = std::filesystem;
 namespace i18n = spirula::i18n;
 namespace msg = spirula::i18n::msg::gui;
 namespace dmsg = spirula::i18n::msg::dataset;
 namespace rmsg = spirula::i18n::msg::render;
+namespace xmsg = spirula::i18n::msg::model_export;
 
 namespace gui {
 
@@ -79,6 +82,14 @@ void GuiApp::poll_toasts() {
         else
             _toasts.push(Toasts::Kind::Error, i18n::format(rmsg::render_failed, {end.text}), {},
                          [this] { request_screen(Screen::Viewer); });
+    }
+
+    if (std::optional<ExportDialog::Finished> done = _export.take_finished()) {
+        if (done->ok)
+            _toasts.push(Toasts::Kind::Done, i18n::format(xmsg::toast_done, {leaf(done->output)}), done->output,
+                         [p = done->output] { show_in_folder(p); }, done->output);
+        else
+            _toasts.push(Toasts::Kind::Error, xmsg::toast_failed.get(), done->message, [this] { _export.show(); });
     }
 }
 
@@ -176,6 +187,9 @@ void GuiApp::draw_activity_popup() {
             icon = Icon::Film, go = [this] { request_screen(Screen::Viewer); };
         } else if (m == &msg::work_edit) {
             icon = Icon::Pencil, go = [this] { request_screen(Screen::Viewer); };
+        } else if (m == &xmsg::work_export) {
+            icon = Icon::Upload, go = [this] { _export.show(); };
+            f = _export.progress();
         } else if (m == &msg::work_download) {
             icon = Icon::Download;
             // A font for a language comes from Settings; any other download is

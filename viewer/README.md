@@ -35,8 +35,17 @@ plain C++17 with no CUDA dependency (see `csrc/CameraModel.h`).
   buffering, so multi-GB hosted models load). If the GPU runs out of memory
   on the SH textures, the viewer drops one SH degree at a time and retries
   instead of failing.
-  - Primitive select: **Auto** uses Mip for PLY files tagged as antialiased and
-    3DGS for untagged files. Override it with **3DGS**, **Mip** (antialiased), or **3DGUT** (unscented
+  - **Compressed formats**: PlayCanvas's compressed PLY, SPZ (v1-v4), GLB
+    with `KHR_gaussian_splatting`, and SOG (a `.sog`, or a `meta.json` dropped
+    or linked with its WebPs). The desktop app's decoders
+    (`src/checkpoint/Splat*.cpp`) are compiled in place and fed from MEMFS by
+    `src/splat_bridge.cpp`, so these files load whole rather than streamed;
+    they are a tenth of a PLY's size or less, except GLB. A GLB marked linear
+    turns on **Linear Color**. See
+    [splat formats](../docs/notes/splat-formats.md).
+  - Primitive select: **Auto** follows the model's tag: Mip for antialiased,
+    2DGS for surfels, 3DGS when untagged. Override it with **3DGS**, **Mip**
+    (antialiased), **2DGS**, or **3DGUT** (unscented
     transform projection; fragments evaluate the 3D Gaussian along per-pixel
     rays, "eval3d"). 3DGS/Mip use analytic projection Jacobians with the
     conventional out-of-bounds Jacobian clipping.
@@ -302,10 +311,12 @@ js/
     geo.js           Mercator frame, per-clip model, derived series
   ssv_telemetry.{js,wasm}  built telemetry WASM module
 src/viewer.cpp       parsers (PLY/OBJ), depth sort, histograms
+src/splat_bridge.cpp  compressed splat formats over MEMFS (the trainer's decoders)
+src/splat_store.h    how the bridge fills viewer.cpp's splat store
 src/dataset_bridge.cpp  dataset C ABI over MEMFS (drives the trainer's parsers)
 src/telemetry_bridge.cpp  telemetry C ABI (drives the trainer's Telemetry.cpp)
 test/                end-to-end harness (headless Chrome) + data generators
-CMakeLists.txt       Emscripten build (also compiles ../src/data/ parsers)
+CMakeLists.txt       Emscripten build (also compiles ../src/data/ parsers and splat decoders)
 ```
 
 Frustum lines use the same seam handling as meshes: fragments whose

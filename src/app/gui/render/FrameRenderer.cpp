@@ -6,7 +6,7 @@
 
 #include "app/gui/GlLoader.h"
 #include "checkpoint/BackgroundExport.h"
-#include "checkpoint/SplatPly.h"
+#include "checkpoint/SplatFormats.h"
 #include "core/ColorSpace.h"
 #include "core/ExrImage.h"
 #include "data/CameraMath.h"
@@ -535,7 +535,7 @@ bool FrameRenderer::effects_ready(int source) {
         Slot* sp = &s;
         s.loader = std::thread([sp, file] {
             try {
-                spirula::SplatCloud c = spirula::read_splat_ply(file, false);
+                spirula::SplatCloud c = spirula::read_splat(file, false);
                 auto h = std::make_shared<SplatHost>();
                 h->n = c.num;
                 h->means = std::move(c.means);

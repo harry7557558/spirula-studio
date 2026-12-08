@@ -56,7 +56,7 @@ function readSplat() {
   const shRest = call('ssv_splat_sh_rest');
   const sbLobes = call('ssv_splat_sb_lobes');
   const data = {
-    count, shDegree, shRest, sbLobes, mip: Boolean(call('ssv_splat_mip')),
+    count, shDegree, shRest, sbLobes, primitive: call('ssv_splat_primitive'),
     yUp: Boolean(call('ssv_splat_y_up')),
     posop: f32(call('ssv_splat_posop'), count*4),
     quat:  u16(call('ssv_splat_quat'), count*4),
@@ -145,10 +145,12 @@ export async function loadModelFromUrl(url, name) {
     const nh = new Uint8Array(head.length + value.length);
     nh.set(head); nh.set(value, head.length); head = nh;
   }
-  const res = await tryStreamPlyParts(head, async () => exhausted ? null : reader);
+  const compressed = isCompressedPlyHead(head);
+  const res = compressed ? null : await tryStreamPlyParts(head, async () => exhausted ? null : reader);
   if (res) return res;
   try { reader.cancel(); } catch {}
   const file = new File([await (await fetch(url)).blob()], name);
+  if (compressed) return await loadSplatFiles(file, [], 'compressed');
   return await loadNative(file, 0);
 }
 
@@ -313,6 +315,8 @@ async function loadGLTFFromFiles(mainFile, siblings) {
   let gltf, buffers = [], glbBin = null;
   if (name.endsWith('.glb')) {
     const { json, bin } = parseGLB(await mainFile.arrayBuffer());
+    if ((json.extensionsUsed || []).includes('KHR_gaussian_splatting'))
+      return await loadSplatFiles(mainFile, [], 'glb');
     gltf = json; glbBin = bin;
     for (const b of gltf.buffers||[]) {
       if (b.uri == null) buffers.push(glbBin);
@@ -367,16 +371,59 @@ async function loadOBJTexture(objFile, text, siblings) {
 }
 
 // ---------------------------------------------------------------------------
+// Compressed splat formats (compressed PLY, SPZ, KHR GLB, SOG): the desktop
+// app's decoders (splat_bridge.cpp) read them from MEMFS under /splat.
+// ---------------------------------------------------------------------------
+// PlayCanvas's compressed PLY: 256-splat chunks of bounds, then packed rows.
+function isCompressedPlyHead(bytes) {
+  const text = new TextDecoder('latin1').decode(bytes.subarray(0, 1 << 16));
+  const end = text.indexOf('end_header');
+  if (!text.startsWith('ply') || end < 0) return false;
+  const header = text.slice(0, end);
+  return header.includes('element chunk ') && header.includes('packed_position');
+}
+async function isCompressedPly(file) {
+  return isCompressedPlyHead(new Uint8Array(await file.slice(0, 1 << 16).arrayBuffer()));
+}
+
+// format: "compressed", "spz", "glb" or "sog". A loose SOG's meta.json takes
+// the WebP images it names from `siblings`.
+async function loadSplatFiles(main, siblings, format) {
+  fsRmrf('/splat');
+  fsMkdirp('/splat');
+  const put = async (f) => {
+    const dst = '/splat/' + f.name.split('/').pop();
+    Module.FS.writeFile(dst, new Uint8Array(await f.arrayBuffer()));
+    return dst;
+  };
+  try {
+    const path = await put(main);
+    if (format === 'sog' && /meta\.json$/i.test(main.name))
+      for (const f of siblings) if (/\.webp$/i.test(f.name)) await put(f);
+    const ok = Module.ccall('ssv_load_splat', 'number', ['string', 'string'], [path, format]);
+    if (!ok) throw new Error(Module.ccall('ssv_splat_error', 'string', [], []));
+  } finally {
+    fsRmrf('/splat');
+  }
+  const data = readSplat();
+  data.linear = Boolean(call('ssv_splat_linear'));
+  return { kind: 'splat', data };
+}
+
+// ---------------------------------------------------------------------------
 // Top-level: given the dropped/selected FileList, load a model.
 // ---------------------------------------------------------------------------
 export async function loadModel(files) {
   const list = Array.from(files);
-  // pick the main model file
-  const exts = ['.ply','.glb','.gltf','.obj','.stl'];
-  const main = list.find(f => exts.some(e => f.name.toLowerCase().endsWith(e)));
-  if (!main) throw new Error('no supported model file found (.ply/.obj/.gltf/.glb/.stl)');
+  // pick the main model file; a loose SOG is its meta.json
+  const exts = ['.ply','.glb','.gltf','.obj','.stl','.spz','.sog'];
+  const main = list.find(f => exts.some(e => f.name.toLowerCase().endsWith(e))) ||
+               list.find(f => /(^|\/)meta\.json$/i.test(f.name));
+  if (!main) throw new Error('no supported model file found (.ply/.spz/.sog/.obj/.gltf/.glb/.stl)');
   if (main.urlStream) return await loadModelFromUrl(main.urlStream, main.name);
   const lname = main.name.toLowerCase();
+  if (lname.endsWith('.spz')) return await loadSplatFiles(main, list, 'spz');
+  if (lname.endsWith('.sog') || lname.endsWith('meta.json')) return await loadSplatFiles(main, list, 'sog');
   if (lname.endsWith('.gltf') || lname.endsWith('.glb')) {
     return await loadGLTFFromFiles(main, list);
   }
@@ -391,6 +438,7 @@ export async function loadModel(files) {
     return res;
   }
   if (lname.endsWith('.stl')) return await loadNative(main, 2);
+  if (await isCompressedPly(main)) return await loadSplatFiles(main, [], 'compressed');
   // PLY (splat or mesh, auto-detected)
   return await loadNative(main, 0);
 }

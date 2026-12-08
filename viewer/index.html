@@ -21,7 +21,7 @@
     <canvas id="glcanvas"></canvas>
     <div id="drop-hint">
       <div class="big">Drop a model or dataset to view</div>
-      <div class="sub">3D Gaussian Splats (<b>.ply</b>) &nbsp;·&nbsp; Meshes (<b>.ply .obj .gltf .glb .stl</b>)<br>
+      <div class="sub">3D Gaussian Splats (<b>.ply .spz .sog .glb</b>) &nbsp;·&nbsp; Meshes (<b>.ply .obj .gltf .glb .stl</b>)<br>
       Datasets: <b>COLMAP</b> · <b>Nerfstudio</b> · <b>Metashape</b> — drop the folder or its files.<br>
       Drag &amp; drop, or click to browse. For textured .gltf/.obj drop the model plus its <b>.bin/.mtl/image</b> files together.</div>
       <div class="browse-row">
@@ -33,7 +33,7 @@
     <div id="cam-tooltip"></div>
     <div id="toast"></div>
     <div id="nav-legend"></div>
-    <input autocomplete="off" type="file" id="file-input" multiple accept=".ply,.obj,.gltf,.glb,.stl,.bin,.mtl,.png,.jpg,.jpeg,.webp,.json,.xml,.psx,.txt" style="display:none">
+    <input autocomplete="off" type="file" id="file-input" multiple accept=".ply,.spz,.sog,.obj,.gltf,.glb,.stl,.bin,.mtl,.png,.jpg,.jpeg,.webp,.json,.xml,.psx,.txt" style="display:none">
     <input autocomplete="off" type="file" id="folder-input" webkitdirectory style="display:none">
   </div>
 

@@ -29,6 +29,7 @@
 #include "data/FastFloat.h"
 #include "data/SceneCenter.h"
 #include "checkpoint/SplatPlyMetadata.h"
+#include "splat_store.h"
 
 #define KEEP EMSCRIPTEN_KEEPALIVE extern "C"
 
@@ -91,7 +92,7 @@ static inline int8_t q8(float v, float inv_scale) {
 
 struct SplatData {
     uint32_t count = 0;
-    bool mip = false;
+    int primitive = 0;            // its tag, as ssv::primitive_code numbers it
     bool y_up = false;            // Spirula's SuperSplat Y-up export, axes left as stored
     int sh_degree = 0;            // 0..4
     int sh_rest = 0;              // rest coeffs per channel K (0,3,8,15,24)
@@ -107,7 +108,7 @@ struct SplatData {
     int sb_lobes = 0;
     std::vector<uint16_t> sb;     // count*sb_lobes*8
     void clear() {
-        count = 0; sh_degree = 0; sh_rest = 0; sb_lobes = 0; mip = false; y_up = false;
+        count = 0; sh_degree = 0; sh_rest = 0; sb_lobes = 0; primitive = 0; y_up = false;
         posop.clear(); quat.clear(); scale.clear(); fdc.clear(); sh.clear();
         sb.clear();
         posop.shrink_to_fit(); quat.shrink_to_fit(); scale.shrink_to_fit();
@@ -185,7 +186,7 @@ struct PlyElem {
 
 struct PlyHeader {
     int format = 0;             // 0 ascii, 1 binary_le, 2 binary_be
-    bool mip = false;
+    int primitive = 0;
     bool y_up = false;
     std::vector<PlyElem> elems;
     size_t data_offset = 0;
@@ -270,8 +271,8 @@ static bool parse_ply_header(const uint8_t* data, size_t len, PlyHeader& h) {
             break;
         } else if (line == "comment spirula_coordinate_system supersplat_y_up") {
             h.y_up = true;
-        } else if (const auto mode = spirula::mip_from_ply_comment(line)) {
-            h.mip = *mode;
+        } else if (const auto tag = spirula::primitive_from_ply_comment(line)) {
+            h.primitive = ssv::primitive_code(*tag);
         }
     }
     return !h.elems.empty();
@@ -427,7 +428,7 @@ static bool parse_splat_ply(const uint8_t* data, size_t len, const PlyHeader& h,
                             const PlyElem& ve) {
     uint64_t N = ve.count;
     g_splat.clear();
-    g_splat.mip = h.mip;
+    g_splat.primitive = h.primitive;
     g_splat.y_up = h.y_up;
     g_splat.count = (uint32_t)N;
     g_splat.posop.resize(N*4);
@@ -980,6 +981,45 @@ static bool parse_stl(const uint8_t* data, size_t len) {
     return g_mesh.nt > 0;
 }
 
+// ---------- rows decoded elsewhere (splat_store.h) ----------
+
+void ssv::splat_begin(uint64_t n, int sh_degree, int primitive, bool y_up) {
+    static const int K_OF_DEG[5] = {0, 3, 8, 15, 24};
+    g_last_kind = 0;
+    g_splat.clear();
+    g_splat.primitive = primitive;
+    g_splat.y_up = y_up;
+    g_splat.count = (uint32_t)n;
+    g_splat.sh_degree = sh_degree;
+    g_splat.sh_rest = K_OF_DEG[sh_degree];
+    g_splat.posop.resize(n*4); g_splat.quat.resize(n*4);
+    g_splat.scale.resize(n*4); g_splat.fdc.resize(n*3);
+    if (g_splat.sh_rest > 0) g_splat.sh.assign((size_t)n*g_splat.sh_rest*3, 0);
+}
+
+void ssv::splat_put(uint64_t i, const float* mean, const float* quat, const float* log_scale, float opacity,
+                    const float* dc, const float* rest) {
+    for (int a = 0; a < 3; a++) {
+        g_splat.posop[i*4+a] = mean[a];
+        g_splat.scale[i*4+a] = f2h(std::exp(log_scale[a]));
+        g_splat.fdc[i*3+a] = f2h(dc[a]);
+    }
+    g_splat.posop[i*4+3] = sigmoidf(opacity);
+    splat_store_quat(i, quat[0], quat[1], quat[2], quat[3]);
+    if (g_splat.sh_rest > 0) splat_store_sh(i, g_splat.sh_rest, rest);
+    else g_splat.scale[i*4+3] = 0;
+}
+
+void ssv::splat_end() {
+    splat_morton_reorder();
+    g_last_kind = 1;
+}
+
+void ssv::splat_abandon() {
+    g_splat.clear();
+    g_last_kind = 0;
+}
+
 // ---------------------------------------------------------------------------
 // Public parse entry
 // ---------------------------------------------------------------------------
@@ -1072,7 +1112,7 @@ KEEP int ssv_stream_begin(uint8_t* hdr, uint32_t hlen) {
     if (looks_splat && !fe) {
         g_splat.clear();
         if (!splat_ctx_init(sctx, *ve)) return 0;
-        g_splat.mip = h.mip;
+        g_splat.primitive = h.primitive;
         g_splat.y_up = h.y_up;
         fcount = 0;
         kind = 1;
@@ -1185,7 +1225,7 @@ KEEP int ssv_reduce_sh(int new_degree){
 KEEP int ssv_kind(){ return g_last_kind; }
 
 KEEP uint32_t ssv_splat_count(){ return g_splat.count; }
-KEEP int ssv_splat_mip(){ return g_splat.mip; }
+KEEP int ssv_splat_primitive(){ return g_splat.primitive; }
 KEEP int ssv_splat_y_up(){ return g_splat.y_up; }
 KEEP int ssv_splat_sh_degree(){ return g_splat.sh_degree; }
 KEEP int ssv_splat_sh_rest(){ return g_splat.sh_rest; }

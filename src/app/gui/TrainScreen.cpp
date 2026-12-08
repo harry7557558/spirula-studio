@@ -15,6 +15,7 @@
 #include "dense/Artifact.h"
 #include "external/stb_image.h"
 #include "i18n/catalog/Gui.h"
+#include "i18n/catalog/ModelExport.h"
 #include "i18n/catalog/Render.h"
 #include "i18n/catalog/TrainFields.h"
 
@@ -30,6 +31,7 @@ namespace msg = spirula::i18n::msg::gui;
 namespace fld = spirula::i18n::msg::field;
 namespace runlog = spirula::runlog;
 namespace rmsg = spirula::i18n::msg::render;
+namespace xmsg = spirula::i18n::msg::model_export;
 using spirula::i18n::Msg;
 
 namespace gui {
@@ -754,36 +756,39 @@ void GuiApp::draw_train_controls() {
                                    Icon::Play, ui::Tone::Primary, ImVec2(-1.0f, px(38.0f))))
                 start_training();
             ImGui::EndDisabled();
-            // What a finished run is for: a picture of it, a cleaned copy, or a
-            // surface. Three to a row, each label wrapping onto more lines
-            // rather than any of them being cut.
+            // What a finished run is for: a picture of it, a cleaned copy, a
+            // surface, or another format. Two to a row, each label wrapping
+            // onto more lines rather than any of them being cut.
             if (ph == TrainRunner::Phase::Done && _runner.saved_on_stop() &&
                 _runner.session() && !_batch_active) {
                 const std::string out = _runner.session()->out_dir.string();
-                const float third = (ImGui::GetContentRegionAvail().x - px(8.0f) -
-                                     2.0f * ImGui::GetStyle().ItemSpacing.x) / 3.0f;
-                const float h = std::max({px(30.0f), ui::WrappedButtonHeight(rmsg::train_render, third),
-                                          ui::WrappedButtonHeight(rmsg::train_edit, third),
-                                          ui::WrappedButtonHeight(msg::train_mesh, third)});
-                if (ui::ButtonWrapped(rmsg::train_render, third, h)) {
+                const float half = (ImGui::GetContentRegionAvail().x - px(8.0f) -
+                                    ImGui::GetStyle().ItemSpacing.x) / 2.0f;
+                const float h = std::max({px(30.0f), ui::WrappedButtonHeight(rmsg::train_render, half),
+                                          ui::WrappedButtonHeight(rmsg::train_edit, half),
+                                          ui::WrappedButtonHeight(msg::train_mesh, half),
+                                          ui::WrappedButtonHeight(xmsg::train_export, half)});
+                if (ui::ButtonWrapped(rmsg::train_render, half, h)) {
                     _render_after_open = true;
                     request_open_splat(out);
                 }
                 ui::help_on_hover(rmsg::train_render_help);
                 ImGui::SameLine();
-                if (ui::ButtonWrapped(rmsg::train_edit, third, h)) {
+                if (ui::ButtonWrapped(rmsg::train_edit, half, h)) {
                     _edit_after_open = true;
                     request_open_splat(out);
                 }
                 ui::help_on_hover(rmsg::train_edit_help);
-                ImGui::SameLine();
-                if (ui::ButtonWrapped(msg::train_mesh, third, h)) {
+                if (ui::ButtonWrapped(msg::train_mesh, half, h)) {
                     request_leave(Screen::Mesh, [this, out] {
                         set_mesh_source(out);
                         go_to(Screen::Mesh);
                     });
                 }
                 ui::help_on_hover(msg::link_mesh_help);
+                ImGui::SameLine();
+                if (ui::ButtonWrapped(xmsg::train_export, half, h)) open_export(out);
+                ui::help_on_hover(xmsg::menu_export_help);
             }
             break;
         }

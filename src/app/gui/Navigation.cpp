@@ -8,6 +8,7 @@
 #include "data/SparseEdit.h"
 #include "dense/Artifact.h"
 #include "i18n/catalog/Gui.h"
+#include "i18n/catalog/ModelExport.h"
 #include "i18n/catalog/Render.h"
 
 #include <algorithm>
@@ -18,6 +19,7 @@ namespace fs = std::filesystem;
 namespace i18n = spirula::i18n;
 namespace msg = spirula::i18n::msg::gui;
 namespace rmsg = spirula::i18n::msg::render;
+namespace xmsg = spirula::i18n::msg::model_export;
 
 namespace gui {
 
@@ -495,6 +497,22 @@ void GuiApp::stop_work(Work w) {
     }
 }
 
+std::string GuiApp::export_source() {
+    if (_screen == Screen::Train) {
+        const bool done = _runner.phase() == TrainRunner::Phase::Done && _runner.saved_on_stop();
+        return done && _runner.session() && !_batch_active ? _runner.session()->out_dir.u8string() : std::string();
+    }
+    if (_screen != Screen::Viewer || _compare.edit_dirty()) return {};
+    const CompareView::PaneSource s = _compare.pane_source(_compare.primary_pane());
+    if (!s.ready || !s.splats) return {};
+    return s.asked.empty() ? s.file : s.asked;
+}
+
+void GuiApp::open_export(const std::string& path) {
+    const std::string source = path.empty() ? export_source() : path;
+    if (!source.empty()) _export.open(source);
+}
+
 std::vector<const i18n::Msg*> GuiApp::running_work() const {
     std::vector<const i18n::Msg*> out;
     if (dataset_busy()) out.push_back(&msg::work_dataset);
@@ -503,6 +521,7 @@ std::vector<const i18n::Msg*> GuiApp::running_work() const {
     if (_compare.render().exporting()) out.push_back(&msg::work_render);
     if (_compare.edit_busy() || _compare.edit().busy()) out.push_back(&msg::work_edit);
     if (_merge_busy.load()) out.push_back(&msg::work_merge);
+    if (_export.busy()) out.push_back(&xmsg::work_export);
     const bool downloading = _download.state() == FileDownload::State::Running ||
         _geom_download.running() || _feat_download.running() ||
         _dense_download.state() == FileDownload::State::Running ||

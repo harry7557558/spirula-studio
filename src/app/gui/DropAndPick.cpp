@@ -4,7 +4,7 @@
 #include "app/gui/GuiApp.h"
 
 #include "app/gui/GuiAppShared.h"
-#include "checkpoint/SplatPly.h"
+#include "checkpoint/SplatFormats.h"
 #include "data/SparseEdit.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Gui.h"
@@ -21,8 +21,10 @@ namespace dmsg = spirula::i18n::msg::dataset;
 
 namespace gui {
 
+const std::vector<std::string> kSplatExtensions = {".ply", ".spz", ".sog", ".glb", ".json"};
+
 const std::vector<std::string> kOpenableExtensions = {
-    ".ply", ".obj", ".gltf", ".glb", ".stl", ".json", ".bin", ".txt", ".xml", ".psx"};
+    ".ply", ".spz", ".sog", ".obj", ".gltf", ".glb", ".stl", ".json", ".bin", ".txt", ".xml", ".psx"};
 
 // What the viewer can open: Gaussians and SfM clouds (.ply), and every mesh
 // format the mesher writes -- one list, so the picker and the drop handler agree.
@@ -36,6 +38,14 @@ static std::string lower_ext(const fs::path& p) {
     return e;
 }
 
+// A file the viewer opens: by extension, or a splat file in another format
+// (SPZ, SOG, a SOG's meta.json) by its content.
+static bool is_viewable_file(const std::string& path) {
+    const std::string ext = lower_ext(path);
+    return std::find(kViewableExtensions.begin(), kViewableExtensions.end(), ext) != kViewableExtensions.end() ||
+           spirula::sniff_splat_format(path).has_value();
+}
+
 static bool is_image_ext(const fs::path& p) {
     std::string e = p.extension().string();
     for (auto& c : e) c = (char)std::tolower((unsigned char)c);
@@ -47,7 +57,7 @@ static bool is_image_ext(const fs::path& p) {
 // one of its checkpoints? Then it belongs in the viewer.
 static bool looks_like_model(const fs::path& p) {
     try {
-        spirula::find_splat_ply(p.string());
+        spirula::find_splat(p.string());
         return true;
     } catch (const std::exception&) {
         return false;
@@ -59,11 +69,9 @@ ModelContent classify_recent_model(const std::string& path) {
     const fs::path p = fs::u8path(path);
     if (fs::is_directory(p, ec))
         return looks_like_model(p) ? ModelContent::Splats : ModelContent::Points;
-    const std::string ext = lower_ext(p);
-    if (ext == ".ply") {
-        if (spirula::is_splat_ply(path)) return ModelContent::Splats;
-        return meshing::ply_is_mesh(path) ? ModelContent::Mesh : ModelContent::Points;
-    }
+    // A PLY of splats, compressed or not, before the mesh and points ones.
+    if (spirula::sniff_splat_format(path)) return ModelContent::Splats;
+    if (lower_ext(p) == ".ply") return meshing::ply_is_mesh(path) ? ModelContent::Mesh : ModelContent::Points;
     if (meshing::is_mesh_path(path)) return ModelContent::Mesh;
     // transforms.json, cameras.bin, a Metashape .xml: a reconstruction.
     return ModelContent::Points;
@@ -236,12 +244,7 @@ void GuiApp::handle_drop(const std::vector<std::string>& paths) {
     {
         std::vector<std::string> models;
         for (const std::string& p : paths) {
-            if (!fs::is_regular_file(p, ec)) break;
-            std::string ext = fs::path(p).extension().string();
-            for (auto& c : ext) c = (char)std::tolower((unsigned char)c);
-            if (std::find(kViewableExtensions.begin(), kViewableExtensions.end(),
-                          ext) == kViewableExtensions.end())
-                break;
+            if (!fs::is_regular_file(p, ec) || !is_viewable_file(p)) break;
             models.push_back(p);
         }
         if (models.size() == paths.size() && models.size() > 1 &&
@@ -303,8 +306,7 @@ void GuiApp::handle_drop(const std::vector<std::string>& paths) {
         // A .ply is a model to look at -- Gaussians, a point cloud or a mesh,
         // which the viewer works out for itself. (A Metashape dataset FOLDER is
         // caught above, so dropping one still opens the dataset.)
-        if (std::find(kViewableExtensions.begin(), kViewableExtensions.end(),
-                      ext) != kViewableExtensions.end()) {
+        if (is_viewable_file(p.string())) {
             request_open_splat(p.string());
             return;
         }
@@ -371,6 +373,7 @@ const char* GuiApp::dir_key(PickAction a, FileDialog::Mode m) {
         case PickAction::RenderProjectSave:
         case PickAction::RenderProjectOpen: return "render_project";
         case PickAction::RenderOutput:      return "render_output";
+        case PickAction::ExportOutput:      return "export";
         case PickAction::Workspace:
         case PickAction::OutputPrefix:
         case PickAction::BatchOutput:
@@ -460,6 +463,9 @@ void GuiApp::handle_dialog_result(const std::vector<std::string>& paths) {
         case PickAction::EditSaveFile:
         case PickAction::EditSaveFolder:
             _compare.edit().save_to(_edit_save_target, path);
+            break;
+        case PickAction::ExportOutput:
+            _export.picked(path);
             break;
         case PickAction::RenderProjectSave:
         case PickAction::RenderProjectOpen: {

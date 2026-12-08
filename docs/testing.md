@@ -277,6 +277,7 @@ as GPU image caching. It runs without a GPU on either backend.
 | a comment you wrote | `python3 tools/check_comment_length.py` — the build runs it anyway ([lints](build.md#lints)) |
 | `SS_FILE` or `SS_SOURCE_ROOT` | `source_path` on each toolchain — MSVC, GCC and nvcc spell `__FILE__` differently |
 | a mesh format, or which colors it carries | `mesh_format_roundtrip` — writes every format and reads it back through the other implementation |
+| a splat format (compressed PLY, SPZ, GLB, SOG), or what an export refuses | `splat_formats_test` (CPU) — every format written and read back within its quantization; rebuild the web viewer's WASM, which compiles the same decoders ([splat formats](notes/splat-formats.md)) |
 | the UV atlas | `uv_atlas_split` — tens of thousands of charts that fail to flatten and must split |
 | how a mesh loop over the cameras splits its points (`camera_loop_points`), or the steps bisection takes in one | a mesh made with `--num-threads 1` (threaded runs of one build differ) has the same hash with `SS_MESH_LOOP_MB=100` as without it, and as before the change; `mesh_stages` for bisection's point lists ([mesh field](notes/mesh-field.md)) |
 | a preset field | `preset_roundtrip_test` |

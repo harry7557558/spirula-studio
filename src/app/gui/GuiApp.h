@@ -11,6 +11,7 @@
 #include "app/gui/CommandPalette.h"
 #include "app/gui/CommandRunner.h"
 #include "app/gui/CompareView.h"
+#include "app/gui/ExportDialog.h"
 #include "app/gui/Fonts.h"
 #include "app/gui/ConfigUI.h"
 #include "app/gui/FileDialog.h"
@@ -141,7 +142,7 @@ private:
         MeshSource, MeshPhotos, MeshOutput, AddSplatFile, SplatFolder,
         EditSaveFile, EditSaveFolder, RenderProjectSave, RenderProjectOpen,
         RenderOutput, RenderAddModel, RenderBackground, StencilFile, SeedPointcloud,
-        ConfigPath, LidarSource, ResumeRun, SourceLut
+        ConfigPath, LidarSource, ResumeRun, SourceLut, ExportOutput
     };
     // Which reconstruction back end the New Dataset screen runs.
     enum class Engine { BuiltIn, Colmap };
@@ -1005,6 +1006,12 @@ private:
     // viewer screen. It owns the engine while it is open, and the engine is a
     // singleton.
     CompareView _compare;
+    ExportDialog _export;
+    // What the File menu's Export writes: the viewer's splat model while its
+    // edits are saved, or a finished training run. "" when there is none.
+    std::string export_source();
+    // The Export dialog for `path`, or for export_source() when it is "".
+    void open_export(const std::string& path = {});
 
     // ---- meshing ----
     // The extraction runs as a child process (MeshRunner); the viewer shows

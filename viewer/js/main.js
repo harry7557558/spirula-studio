@@ -118,6 +118,12 @@ async function fetchModelFiles(url) {
     const g = JSON.parse(await files[0].text());
     for (const b of g.buffers||[]) if (b.uri && !b.uri.startsWith('data:')) await add(b.uri.split('/').pop());
     for (const im of g.images||[]) if (im.uri && !im.uri.startsWith('data:')) await add(im.uri.split('/').pop());
+  } else if (lname.endsWith('meta.json')) {   // a loose SOG: the WebPs it names
+    const names = new Set();
+    const walk = (v) => { if (typeof v === 'string') { if (/\.webp$/i.test(v)) names.add(v.split('/').pop()); }
+                          else if (v && typeof v === 'object') Object.values(v).forEach(walk); };
+    walk(JSON.parse(await files[0].text()));
+    for (const n of names) await add(n);
   } else if (lname.endsWith('.obj')) {
     const t = await files[0].slice(0, 1 << 18).text();   // mtllib is in the header
     const mtl = t.match(/^mtllib\s+(.+)$/m);
@@ -397,7 +403,9 @@ async function loadSingleModel(entries) {
   // external resources (.bin/.mtl/images) when a .gltf/.obj needs siblings —
   // never thousands of unrelated dataset images.
   const needsSiblings = entries.some(e => /\.(gltf|obj)$/i.test(e.path));
-  let wanted = entries.filter(e => /\.(ply|obj|gltf|glb|stl)$/i.test(e.path) ||
+  const looseSog = entries.some(e => /(^|\/)meta\.json$/i.test(e.path));   // its images are WebPs
+  let wanted = entries.filter(e => /\.(ply|obj|gltf|glb|stl|spz|sog)$/i.test(e.path) ||
+    (looseSog && /(^|\/)meta\.json$|\.webp$/i.test(e.path)) ||
     (needsSiblings && /\.(bin|mtl|png|jpg|jpeg|webp)$/i.test(e.path)));
   if (!wanted.length) wanted = entries;
   const files = await Promise.all(wanted.map(e => e.getFile()));
@@ -416,8 +424,9 @@ async function loadSingleModel(entries) {
       showToast(`Out of GPU memory — SH degree reduced to ${deg}`, false);
     }
     freeSplatSh();   // SH lives on the GPU now; drop the WASM copy (+ quats)
+    if (data.linear) { opts.isLinear = true; $('linear').checked = true; }   // a GLB can say so
     sortWorkerInitModel(data);
-    model = { type:'splat', count: data.count, shDegree: data.shDegree, sbLobes: data.sbLobes, mip: data.mip };
+    model = { type:'splat', count: data.count, shDegree: data.shDegree, sbLobes: data.sbLobes, primitive: data.primitive };
     syncPrimitive();
     showSplatUI(data);
   } else {
@@ -437,7 +446,7 @@ async function loadSingleModel(entries) {
   histCache.clear();
   updateHistParams();
   $('drop-hint').style.display = 'none';
-  const name = files.find(f=>/\.(ply|obj|gltf|glb|stl)$/i.test(f.name))?.name || '';
+  const name = files.find(f=>/\.(ply|obj|gltf|glb|stl|spz|sog)$|(^|\/)meta\.json$/i.test(f.name))?.name || '';
   $('st-file').textContent = name.length>22 ? '…'+name.slice(-21) : name;
   setStatus(model.type==='splat' ? 'Splat model loaded' : 'Mesh loaded', 'ok');
   await modelBackground(entries);
@@ -537,7 +546,7 @@ function showSplatUI(data) {
 
 function syncPrimitive() {
   const mode = $('primitive').value;
-  opts.primitive = mode === 'auto' ? Number(model?.mip === true) : Number(mode);
+  opts.primitive = mode === 'auto' ? (model?.primitive ?? 0) : Number(mode);
   dirty = true;
 }
 

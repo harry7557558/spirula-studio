@@ -7,7 +7,7 @@
 #include "backend/api/BackendRuntime.h"
 #include "checkpoint/BackgroundExport.h"
 #include "checkpoint/Resume.h"
-#include "checkpoint/SplatPly.h"
+#include "checkpoint/SplatFormats.h"
 #include "config/TrainConfig.h"
 #include "data/DatasetParser.h"
 #include "data/SparseEdit.h"
@@ -192,8 +192,9 @@ void SplatViewer::run(std::string path) {
     };
     try {
         path = spirula::dense::resolve_dense_file(path);
-        // PLY faces distinguish meshes from point clouds before checkpoint lookup.
-        if (meshing::is_mesh_path(path) &&
+        // A splat GLB is Gaussians, not a mesh; PLY faces tell meshes from clouds.
+        const auto sniffed = spirula::sniff_splat_format(path);
+        if (meshing::is_mesh_path(path) && sniffed != spirula::SplatFormat::Glb &&
             (fs::path(path).extension() != ".ply" ||
              meshing::ply_is_mesh(path))) {
             {
@@ -241,11 +242,11 @@ void SplatViewer::run(std::string path) {
             return;
         }
 
-        // Probed before find_splat_ply, which would read the directory as a
+        // Probed before find_splat, which would read the directory as a
         // run; a .ply is left to the readers below.
         std::error_code dir_ec;
         const std::string recon =
-            fs::path(path).extension() == ".ply"
+            fs::path(path).extension() == ".ply" || sniffed
                 ? std::string()
                 : spirula::resolve_sparse_dir(path);
         if (!recon.empty()) {
@@ -290,7 +291,7 @@ void SplatViewer::run(std::string path) {
             return;
         }
 
-        auto [ply, run_dir] = spirula::find_splat_ply(path);
+        auto [ply, run_dir] = spirula::find_splat(path);
         {
             std::lock_guard<std::mutex> lk(_mu);
             _file = ply;
@@ -298,7 +299,7 @@ void SplatViewer::run(std::string path) {
         // A .ply holding points rather than Gaussians -- an SfM cloud, a
         // Metashape export -- is a thing a user reasonably drops here, and
         // the GL preview already draws exactly that.
-        if (!spirula::is_splat_ply(ply)) {
+        if (!spirula::is_splat_file(ply)) {
             log(format(msg::viewer_reading, {ply}));
             ColmapPoints3D pts = read_ply_points(ply);
             if (pts.num() <= 0) return fail(format(msg::viewer_not_a_splat_file, {ply}));
@@ -343,8 +344,11 @@ void SplatViewer::run(std::string path) {
         int sh_degree = 0, sb_lobes = 0;
         std::string file_primitive;
         std::vector<float> sampled;
-        const auto shape = _hardware ? spirula::splat_ply_shape(ply) : spirula::SplatCloud{};
-        spirula::read_splat_ply_chunks(ply, int64_t(1) << 18,
+        const auto shape = _hardware ? spirula::splat_shape(ply) : spirula::SplatCloud{};
+        // Only a PLY leans on its run: the other formats carry their own tags.
+        const auto file_format = spirula::sniff_splat_format(ply);
+        const bool own_tags = file_format && *file_format != spirula::SplatFormat::Ply;
+        spirula::read_splat_chunks(ply, int64_t(1) << 18,
             [&](const spirula::SplatCloud& c, int64_t first, int64_t total) {
                 std::lock_guard<std::mutex> lk(*_engine_mutex);
                 if (first == 0) {
@@ -375,9 +379,11 @@ void SplatViewer::run(std::string path) {
 
         TrainConfig cfg;
         if (!file_primitive.empty()) cfg.primitive = file_primitive;
+        if (file_format == spirula::SplatFormat::Glb && spirula::splat_file_info(ply).linear)
+            cfg.splat_color_is_linear = true;
         const fs::path cfg_path = fs::path(run_dir) / "config.json";
         std::error_code ec;
-        if (fs::is_regular_file(cfg_path, ec)) {
+        if (!own_tags && fs::is_regular_file(cfg_path, ec)) {
             try {
                 TrainConfig run_cfg = ckpt::config_from_json(cfg_path, cfg);
                 if (run_cfg.primitive.empty()) run_cfg.primitive = cfg.primitive;
@@ -393,7 +399,7 @@ void SplatViewer::run(std::string path) {
         bool bg_is_linear = color.splat_linear;
         ckpt::Skybox sky;
         fs::path ckpt_dir = fs::path(ply).parent_path();
-        bool has_bg = ckpt::load_skybox(ckpt_dir, sky, bg_transfer, bg_is_linear);
+        bool has_bg = !own_tags && ckpt::load_skybox(ckpt_dir, sky, bg_transfer, bg_is_linear);
         _hardware_supported = !has_bg;
         if (_hardware && !_hardware_supported) {
             _hardware = false;

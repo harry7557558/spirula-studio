@@ -5,7 +5,7 @@
 
 #include "app/LidarDataset.h"
 #include "app/gui/Ui.h"
-#include "checkpoint/SplatPly.h"
+#include "checkpoint/SplatFormats.h"
 #include "data/PointCloudFile.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Lidar.h"
@@ -77,7 +77,7 @@ bool GuiApp::is_lidar_drop(const std::string& path) {
 }
 
 bool GuiApp::ply_is_point_cloud(const std::string& path) {
-    return lower_ext(path) == ".ply" && !spirula::is_splat_ply(path) &&
+    return lower_ext(path) == ".ply" && !spirula::sniff_splat_format(path) &&
            !meshing::ply_is_mesh(path);
 }
 
@@ -88,7 +88,7 @@ bool GuiApp::read_lidar_input(const std::string& path, LidarInput& in) {
     // A trained splat reads as points too, but it holds no scanner position
     // and keeps its colour in f_dc_*: no view of it can place the photos, and
     // the Align step would fail only after the whole reconstruction.
-    if (spirula::is_splat_ply(in.path)) {
+    if (spirula::sniff_splat_format(in.path)) {
         log(format(ldmsg::scan_is_splat, {in.path}));
         return false;
     }

@@ -1,7 +1,7 @@
 #include "app/gui/HardwareSplatRenderer.h"
 #include "app/gui/HardwareSplatSort.h"
 #include "app/gui/GlLoader.h"
-#include "checkpoint/SplatPly.h"
+#include "checkpoint/SplatFormats.h"
 #include "core/Env.h"
 #include "core/HostMemory.h"
 #include "core/SphericalBeta.h"
@@ -487,7 +487,7 @@ void HardwareSplatRenderer::load(const std::string& path, const float center[3],
             }
         };
         if (sample) upload_rows(*sample, 0, sample->num);
-        else spirula::read_splat_ply_chunks(path, 65536, upload_rows);
+        else spirula::read_splat_chunks(path, 65536, upload_rows);
         glx::GenVertexArrays(1, &_vao); glx::BindVertexArray(_vao);
         glx::GenBuffers(1, &_indices); glx::BindBuffer(GL_ARRAY_BUFFER, _indices);
         _stochastic = engine_stochastic_enabled();

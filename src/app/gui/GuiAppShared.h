@@ -34,6 +34,8 @@ bool parse_settings_equal(const TrainConfig& a, const TrainConfig& b);
 // is named when the desktop's picker cannot return a folder (transforms.json,
 // cameras.bin, points3D.txt, a Metashape .xml / .psx).
 extern const std::vector<std::string> kOpenableExtensions;
+// A trained model in any format the viewer reads (meta.json for a loose SOG).
+extern const std::vector<std::string> kSplatExtensions;
 // What the viewer will find in a recent model, asked of the file the way the
 // viewer asks it. Runs on the recent list's probe thread.
 ModelContent classify_recent_model(const std::string& path);
