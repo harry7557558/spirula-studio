@@ -209,7 +209,7 @@ void usage() {
     help_row("    --mask-out <dir>", H::xh_mask_out);
     help_row("    --detect-every <n>", H::xh_detect_every);
     help_row("    --memory-frames <n>", H::xh_memory_frames);
-    help_row("    --max-size <n>", H::xh_max_size);
+    help_row("    --max-size <n>", H::mask_max_size);
     help_row("    --threshold <f>", H::xh_threshold);
     help_row("    --nms <f>", H::xh_nms);
     help_row("    --dilate-ratio <f>", H::mask_dilate);

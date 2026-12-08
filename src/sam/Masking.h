@@ -2,7 +2,7 @@
 // Prompt-to-mask policy, shared by the CLI, the GUI's preview and its run:
 // positive phrases unioned; negative ones carved back out (a region matching
 // one is KEPT); the mask says what to keep, so prompted objects come out black
-// unless `keep_prompted`; a longest-side cap on what the model sees. Also the
+// unless `keep_prompted`; a longest-side cap on the working mask grid. Also the
 // visual path (clicks, SeedPrompt), the two non-SAM models, BiRefNet's
 // subject and Grounding DINO's boxes (MaskOptions), and the second mask that
 // keeps the sky out of feature extraction only. src/sam/README.md.
@@ -13,6 +13,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace sam {
@@ -67,8 +68,8 @@ struct MaskOptions {
     float threshold = 0.5f, nms = 0.1f;
     int   detect_every = 1;
     int   memory_frames = 0;
-    // Longest side handed to the model; 0 = off. Masks still come back at the
-    // source resolution. mask.py's --max_image_size, same default.
+    // Longest side of the mask and prompt grid; 0 = off. BiRefNet and Grounding
+    // DINO also use capped RGB. Masks come back at the source resolution.
     int   max_size = 1600;
     int   img_size = 0;
     bool  validate = false;
@@ -78,6 +79,9 @@ struct MaskOptions {
 
 // "person; car;  bicycle" -> {"person", "car", "bicycle"}. Blank entries drop.
 std::vector<std::string> split_phrases(const std::string& s);
+
+// Working dimensions for masks and prompts, with the longest side capped.
+std::pair<int, int> mask_grid_size(int width, int height, int max_size);
 
 // Longest-side cap. Returns `src` unchanged when it already fits.
 nn::Image downscale_to_fit(const nn::Image& src, int max_size);

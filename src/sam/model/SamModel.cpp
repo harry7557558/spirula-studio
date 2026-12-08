@@ -255,8 +255,27 @@ void SamModel::buildTables() {
                 2.0f * (float)M_PI / std::pow(10000.0f, 2.0f * (float)i / 128.0f);
         sine_dim_t_ = upload_table(vk::PoolSlot::PosEncTable, 1, dim_t, 64);
     }
-    rpb_coords_.resize((size_t)G);
-    for (int i = 0; i < G; ++i) rpb_coords_[(size_t)i] = (float)i / (float)G;
+    geometry_token_weights_ = {};
+    rpb_coords_ = {};
+    if (!visualOnly()) {
+        std::vector<float> coords((size_t)G);
+        for (int i = 0; i < G; ++i) coords[(size_t)i] = (float)i / (float)G;
+        rpb_coords_ = upload_table(vk::PoolSlot::PosEncTable, 3, coords, G);
+
+        auto load_weight = [&](const char* name, int64_t count) {
+            std::vector<float> values((size_t)count);
+            nn::tensor_to_host(store_.get(name), values.data(), count);
+            return values;
+        };
+        geometry_token_weights_ = {
+            load_weight("geom.boxes_direct_project.weight", (int64_t)D * 4),
+            load_weight("geom.boxes_direct_project.bias", D),
+            load_weight("geom.boxes_pos_enc_project.weight", (int64_t)D * (2 * (D / 2) + 2)),
+            load_weight("geom.boxes_pos_enc_project.bias", D),
+            load_weight("geom.label_embed.weight", (int64_t)2 * D),
+            load_weight("geom.cls_embed.weight", D),
+        };
+    }
 
     if (h.family == Family::Sam2) buildHieraTables();
 }
