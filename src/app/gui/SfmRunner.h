@@ -18,6 +18,7 @@
 
 #include "app/gui/DatasetPlan.h"
 #include "app/gui/DatasetPrep.h"
+#include "app/gui/LensTable.h"
 #include "core/Env.h"
 #include "app/gui/SfmProgress.h"
 #ifdef SS_TOOL_SFM
@@ -31,6 +32,7 @@
 #include "i18n/catalog/Dataset.h"
 
 #include <atomic>
+#include <cstdio>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -136,11 +138,14 @@ struct SfmReconSettings {
     // so a capture that comes back on itself links across the seam instead of
     // breaking into one model per unbroken run of frames.
     bool loop_closure = true;
-    float init_focal_px = 0.0f;       // 0 = guess from EXIF / image size
+    // The Mapping table's first row (LensTable.h); later rows are kept on
+    // the inputs. 0 / empty are its automatic values.
+    float init_focal_px = 0.0f;       // px
     bool init_focal_exact = false;    // ... and measured: held, not refined
-    // Starting distortion, "k1,k2,..." in the lens model's own order; empty
-    // starts at zero.
+    // Starting distortion, "k1,k2,..." in the lens model's own order, or "^".
     std::string init_distortion;
+    // Principal point offset from the frame's centre, "dx,dy" px.
+    std::string init_centre;
     // When bundle adjustment fits the distortion: 0 throughout, 1 only in the
     // finishing pass, 2 never -- hold init_distortion as a calibration.
     int distortion_refine = 0;
@@ -221,6 +226,20 @@ struct SfmJob : SfmReconSettings {
     // Each empty field selects the common source setting when it exists.
     spirula::ImageColor point_color;
 };
+
+// The Mapping table's first row as the job keeps it (LensTable.h).
+inline LensPrior first_lens_prior(const SfmReconSettings& s) {
+    LensPrior p;
+    if (s.init_focal_px > 0) {
+        char buf[32];   // all of a float's digits: this text is what the run reads
+        std::snprintf(buf, sizeof buf, "%.8g", s.init_focal_px);
+        p.focal = buf;
+    }
+    p.distortion = s.init_distortion;
+    p.centre = s.init_centre;
+    p.exact = s.init_focal_exact ? 1 : -1;
+    return p;
+}
 
 inline spirula::ImageColor resolve_point_color(const SfmJob& job,
                                                const std::vector<PrepInput>& inputs) {
@@ -349,6 +368,7 @@ private:
 #ifdef SS_TOOL_SFM
     // The panel's per-input lens and focal rows, as the file the run reads.
     sfm::Manifest build_manifest(const SfmJob& job, const PrepResult& prep);
+    void append_lens_rows(const SfmJob& job, const PrepResult& prep, sfm::Manifest& man);
     static std::vector<sfm::SequenceDef> build_sequences(const SfmJob& job);
     static std::vector<sfm::RigDef> build_rigs(const PrepJob& prep,
                                                const PrepResult* res = nullptr);

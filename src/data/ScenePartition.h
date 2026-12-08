@@ -153,13 +153,19 @@ void keep_frames(const ParsedDataset& src, const std::vector<uint8_t>& keep, Par
 bool apply_partition(ParsedDataset& ds, const ScenePartition& p, int part,
                      PartitionApplied& out);
 
+// What a set of region masks leaves out.
+struct RegionMaskStats {
+    double masked_share = 0;   // of all pixels
+    int64_t empty_frames = 0;  // frames that keep no pixel
+};
+
 // Per frame of `ds`, a quarter-size PNG under `dir`: pixels whose nearest of
 // the `n` points (`xyz`, ds's frame) is inside or none and whose ray meets
 // `region` (`to_region` into its frame), plus a margin, ANDed with its mask.
 std::vector<std::string> write_region_masks(const ParsedDataset& ds, const double* xyz, int64_t n,
                                             const uint8_t* point_inside,
                                             const std::string& dir, bool flip_existing,
-                                            double* masked_share = nullptr,
+                                            RegionMaskStats* stats = nullptr,
                                             const Region* region = nullptr, const Sim3& to_region = {});
 
 // write_region_masks, or the masks an earlier call kept under `cache_root` for the same cameras,
@@ -168,7 +174,7 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
 std::vector<std::string> cached_region_masks(const ParsedDataset& ds, const double* xyz, int64_t n,
                                              const uint8_t* point_inside, const std::string& dir,
                                              bool flip_existing, const std::string& cache_root,
-                                             double* masked_share = nullptr, const Region* region = nullptr,
+                                             RegionMaskStats* stats = nullptr, const Region* region = nullptr,
                                              const Sim3& to_region = {}, bool* reused = nullptr);
 
 // A distinct colour per part for displays, 0..1 RGB, stable across runs.

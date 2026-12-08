@@ -7,16 +7,23 @@
 #include "data/Json.h"
 #include "data/JsonWrite.h"
 
+#include "core/AtomicFile.h"
+#include "core/FileLock.h"
+#include "dense/Clouds.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -777,84 +784,349 @@ SparseBaseline load_baseline(const std::string& dataset_dir) {
     return b;
 }
 
+// A dense seed cloud is in the cameras' frame, so a saved move carries it along.
+int ply_bytes(const std::string& t) {
+    if (t == "char" || t == "uchar" || t == "int8" || t == "uint8") return 1;
+    if (t == "short" || t == "ushort" || t == "int16" || t == "uint16") return 2;
+    if (t == "int" || t == "uint" || t == "int32" || t == "uint32" || t == "float" ||
+        t == "float32") return 4;
+    if (t == "double" || t == "float64") return 8;
+    return 0;
+}
+
+// Where x,y,z (and nx,ny,nz) sit in one vertex: byte offsets, and token indices for ASCII.
+struct PlyLayout {
+    uint64_t header = 0, count = 0;
+    size_t stride = 0;
+    int props = 0;
+    int pos[3] = {0, 0, 0}, nrm[3] = {0, 0, 0};
+    int pos_at[3] = {0, 0, 0}, nrm_at[3] = {0, 0, 0};
+    int pos_bytes = 0, nrm_bytes = 0;
+    bool has_nrm = false, ascii = false, swap = false;
+};
+
+PlyLayout read_ply_layout(const fs::path& p) {
+    const auto fail = [&](const char* why) { throw std::runtime_error(p.string() + ": " + why); };
+    std::ifstream in(p, std::ios::binary);
+    std::string line, format, element;
+    PlyLayout L;
+    int elements = 0, seen_pos = 0, seen_nrm = 0;
+    bool vertex_first = false;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::istringstream f(line);
+        std::string word, type, name;
+        f >> word;
+        if (word == "format") {
+            f >> format;
+        } else if (word == "element") {
+            uint64_t n = 0;
+            f >> element >> n;
+            if (element == "vertex") { vertex_first = elements == 0; L.count = n; }
+            elements++;
+        } else if (word == "property" && element == "vertex") {
+            f >> type;
+            if (type == "list") fail("list property on vertices");
+            f >> name;
+            const int bytes = ply_bytes(type);
+            if (!bytes) fail("unknown property type");
+            const bool real = type == "float" || type == "float32" || type == "double" || type == "float64";
+            const int axis = name == "x" ? 0 : name == "y" ? 1 : name == "z" ? 2 : -1;
+            const int nax = name == "nx" ? 0 : name == "ny" ? 1 : name == "nz" ? 2 : -1;
+            if (axis >= 0) {
+                if (!real || (L.pos_bytes && L.pos_bytes != bytes)) fail("coordinates must be float or double");
+                L.pos[axis] = (int)L.stride, L.pos_at[axis] = L.props, L.pos_bytes = bytes;
+                seen_pos |= 1 << axis;
+            }
+            if (nax >= 0) {
+                if (!real || (L.nrm_bytes && L.nrm_bytes != bytes)) fail("normals must be float or double");
+                L.nrm[nax] = (int)L.stride, L.nrm_at[nax] = L.props, L.nrm_bytes = bytes;
+                seen_nrm |= 1 << nax;
+            }
+            L.stride += (size_t)bytes;
+            L.props++;
+        } else if (word == "end_header") {
+            L.header = (uint64_t)in.tellg();
+            break;
+        }
+    }
+    if (!L.header) fail("no end_header");
+    L.ascii = format == "ascii";
+    L.swap = format == "binary_big_endian";
+    if (!L.ascii && !L.swap && format != "binary_little_endian") fail("unknown PLY format");
+    if (!vertex_first || !L.count || seen_pos != 7) fail("vertices must come first and carry x, y, z");
+    L.has_nrm = seen_nrm == 7;
+    return L;
+}
+
+void load3(const char* r, const int o[3], int bytes, bool swap, double v[3]) {
+    for (int k = 0; k < 3; k++) {
+        char b[8];
+        const int n = bytes == 8 ? 8 : 4;
+        std::memcpy(b, r + o[k], (size_t)n);
+        if (swap) std::reverse(b, b + n);
+        float f;
+        if (n == 8) std::memcpy(&v[k], b, 8);
+        else std::memcpy(&f, b, 4), v[k] = f;
+    }
+}
+
+void store3(char* r, const int o[3], int bytes, bool swap, const double v[3]) {
+    for (int k = 0; k < 3; k++) {
+        char b[8];
+        const float f = (float)v[k];
+        const int n = bytes == 8 ? 8 : 4;
+        if (n == 8) std::memcpy(b, &v[k], 8);
+        else std::memcpy(b, &f, 4);
+        if (swap) std::reverse(b, b + n);
+        std::memcpy(r + o[k], b, (size_t)n);
+    }
+}
+
+// One vertex per line, the way every writer lays them out.
+void move_ascii_vertices(std::istream& in, std::ostream& out, const PlyLayout& L, const Sim3& d,
+                         const fs::path& src) {
+    std::string line, word;
+    std::vector<std::string> tok;
+    char num[40];
+    const auto edit = [&](const int at[3], int bytes, bool normal) {
+        double p[3], q[3];
+        for (int k = 0; k < 3; k++) {
+            char* end = nullptr;
+            p[k] = std::strtod(tok[(size_t)at[k]].c_str(), &end);
+            if (!end || *end) throw std::runtime_error(src.string() + ": a vertex value is not a number");
+        }
+        if (normal) d.rotate(p, q);
+        else d.apply(p, q);
+        for (int k = 0; k < 3; k++) {
+            std::snprintf(num, sizeof num, bytes == 8 ? "%.17g" : "%.9g", q[k]);
+            tok[(size_t)at[k]] = num;
+        }
+    };
+    for (uint64_t i = 0; i < L.count; i++) {
+        if (!std::getline(in, line)) throw std::runtime_error(src.string() + " is truncated");
+        std::istringstream f(line);
+        tok.clear();
+        while (f >> word) tok.push_back(word);
+        if ((int)tok.size() != L.props)
+            throw std::runtime_error(src.string() + ": a vertex is not one line");
+        edit(L.pos_at, L.pos_bytes, false);
+        if (L.has_nrm) edit(L.nrm_at, L.nrm_bytes, true);
+        for (size_t k = 0; k < tok.size(); k++) out << (k ? " " : "") << tok[k];
+        out << '\n';
+    }
+}
+
+// Every other property of a vertex is kept as it was.
+void write_moved_cloud(const fs::path& src, const fs::path& dst, const PlyLayout& L,
+                       const Sim3& d) {
+    BufferedInputFile in(src, std::ios::binary);
+    BufferedOutputFile out(dst, std::ios::binary);
+    if (!in || !out) throw std::runtime_error("cannot move " + src.string());
+    std::vector<char> head((size_t)L.header);
+    in.read(head.data(), (std::streamsize)head.size());
+    out.write(head.data(), (std::streamsize)head.size());
+    const size_t per = std::max<size_t>(1, kFileBufferBytes / L.stride);
+    std::vector<char> buf(per * L.stride);
+    if (L.ascii) move_ascii_vertices(in, out, L, d, src);
+    for (uint64_t left = L.ascii ? 0 : L.count; left;) {
+        const size_t n = (size_t)std::min<uint64_t>(per, left);
+        const size_t bytes = n * L.stride;
+        in.read(buf.data(), (std::streamsize)bytes);
+        if ((size_t)in.gcount() != bytes) throw std::runtime_error(src.string() + " is truncated");
+        for (size_t i = 0; i < n; i++) {
+            char* rec = buf.data() + i * L.stride;
+            double p[3], q[3];
+            load3(rec, L.pos, L.pos_bytes, L.swap, p);
+            d.apply(p, q);
+            store3(rec, L.pos, L.pos_bytes, L.swap, q);
+            if (!L.has_nrm) continue;
+            load3(rec, L.nrm, L.nrm_bytes, L.swap, p);
+            d.rotate(p, q);
+            store3(rec, L.nrm, L.nrm_bytes, L.swap, q);
+        }
+        out.write(buf.data(), (std::streamsize)bytes);
+        left -= n;
+    }
+    while (in.read(buf.data(), (std::streamsize)buf.size()) || in.gcount() > 0)
+        out.write(buf.data(), in.gcount());
+    close_checked(out, dst);
+}
+
+struct DenseCloud { fs::path ply; std::string key; Sim3 at; };
+
+// Newest first, as dense::clouds orders them; backups never move.
+std::vector<DenseCloud> dense_clouds_of(const std::string& dataset_dir, const SparseBaseline& b) {
+    std::vector<DenseCloud> out;
+    for (const dense::Cloud& c : dense::clouds(dataset_dir)) {
+        const std::string name = c.ply.filename().string();
+        if (name.size() >= 13 && name.compare(name.size() - 13, 13, ".original.ply") == 0) continue;
+        DenseCloud d{c.ply, c.ply.generic_string(), b.saved};
+        const auto it = b.dense.find(d.key);
+        if (it != b.dense.end()) d.at = it->second;
+        out.push_back(std::move(d));
+    }
+    return out;
+}
+
+bool dense_follows(SparseFormat f) { return f == SparseFormat::Colmap || f == SparseFormat::Nerfstudio; }
+
+// A file of the save, written beside its target before anything is renamed.
+struct Staged { fs::path part, target; const DenseCloud* cloud = nullptr; };
+
+fs::path part_of(const fs::path& p) { return p.string() + ".edit.part"; }
 }  // namespace
+
+std::vector<std::string> sparse_dense_to_move(const std::string& dataset_dir, const Sim3* moved,
+                                              const SparseBaseline& base) {
+    const SparseFormat f = base.loaded() ? base.format : sparse_format_of(dataset_dir);
+    std::vector<std::string> out;
+    if (!dense_follows(f)) return out;
+    const Sim3 to = moved ? *moved : Sim3();
+    for (const DenseCloud& c : dense_clouds_of(dataset_dir, base))
+        if (!(to * c.at.inverse()).is_identity(1e-10)) out.push_back(c.ply.string());
+    return out;
+}
 
 std::vector<std::string> sparse_write_filtered(const std::string& dataset_dir,
                                                const SparseKeep& keep,
                                                const Sim3* moved,
-                                               SparseBaseline* base) {
+                                               SparseBaseline* base,
+                                               bool move_dense) {
     if (moved && moved->is_identity()) moved = nullptr;
     SparseBaseline local;
     if (!base) base = &local;
     if (!base->loaded()) *base = load_baseline(dataset_dir);
     const SparseBaseline& b = *base;
+    const Sim3 to = moved ? *moved : Sim3();
+
+    const std::vector<DenseCloud> clouds = dense_follows(b.format)
+        ? dense_clouds_of(dataset_dir, b) : std::vector<DenseCloud>();
+    std::vector<const DenseCloud*> moving;
+    if (move_dense)
+        for (const DenseCloud& c : clouds)
+            if (!(to * c.at.inverse()).is_identity(1e-10)) moving.push_back(&c);
+    // A dense run publishes in the frame it started from, so none may run while its clouds move.
+    std::unique_ptr<FileLock> run_lock;
+    if (!moving.empty()) {
+        const fs::path work = dense::work_root(dataset_dir);
+        fs::create_directories(work);
+        try {
+            run_lock = std::make_unique<FileLock>(work / "run.lock");
+        } catch (const FileLock::Busy&) {
+            throw std::runtime_error("a dense run is using " + dataset_dir + "; save when it ends");
+        }
+    }
 
     std::vector<std::string> written;
-    const std::set<std::string> drop = leaf_set(keep.drop_images);
-    switch (b.format) {
-        case SparseFormat::Colmap: {
-            const fs::path model(b.model_dir);
-            std::set<int32_t> dropped_ids;
-            if (!drop.empty() || moved) {
-                const fs::path ip = model / (b.text ? "images.txt" : "images.bin");
-                const std::string body =
-                    b.text ? filter_images_txt(b.images, drop, dropped_ids, moved)
-                           : filter_images_bin(b.images, drop, dropped_ids, moved);
-                keep_original(ip);
-                write_file(ip, body);
-                written.push_back(ip.string());
+    std::vector<Staged> staged;
+    std::vector<fs::path> backups;
+    const auto stage = [&](const fs::path& target, const std::string& body, bool backup = true) {
+        if (backup) keep_original(target);
+        staged.push_back({part_of(target), target});
+        write_file(staged.back().part, body);
+        written.push_back(target.string());
+    };
+    std::error_code ec;
+    const auto drop_parts = [&](size_t from) {
+        for (size_t i = from; i < staged.size(); i++) fs::remove(staged[i].part, ec);
+    };
+    try {
+        const std::set<std::string> drop = leaf_set(keep.drop_images);
+        switch (b.format) {
+            case SparseFormat::Colmap: {
+                const fs::path model(b.model_dir);
+                std::set<int32_t> dropped_ids;
+                // A file an earlier save of the session moved has to be written back too.
+                const bool undo = !moved && !b.saved.is_identity();
+                if (!drop.empty() || moved || undo)
+                    stage(model / (b.text ? "images.txt" : "images.bin"),
+                          b.text ? filter_images_txt(b.images, drop, dropped_ids, moved)
+                                 : filter_images_bin(b.images, drop, dropped_ids, moved));
+                // COLMAP itself reads rig_from_world in preference to the image's
+                // own pose, so a model that has the file has to have it moved.
+                if (moved && !b.frames.empty()) {
+                    const std::string body = move_frames_bin(b.frames, *moved);
+                    if (!body.empty()) stage(model / "frames.bin", body);
+                } else if (undo && !b.frames.empty()) stage(model / "frames.bin", b.frames);
+                stage(model / (b.text ? "points3D.txt" : "points3D.bin"),
+                      b.text ? filter_points3d_txt(b.points, keep.points, dropped_ids, moved)
+                             : filter_points3d_bin(b.points, keep.points, dropped_ids, moved));
+                break;
             }
-            // COLMAP itself reads rig_from_world in preference to the image's
-            // own pose, so a model that has the file has to have it moved.
-            if (moved && !b.frames.empty()) {
-                const std::string body = move_frames_bin(b.frames, *moved);
-                if (!body.empty()) {
-                    const fs::path fp = model / "frames.bin";
-                    keep_original(fp);
-                    write_file(fp, body);
-                    written.push_back(fp.string());
-                }
+            case SparseFormat::Nerfstudio:
+            case SparseFormat::Metashape: {
+                // A Metashape export is not ours to rewrite: the edit lands beside
+                // it as the Nerfstudio dataset the parser reads first from then on.
+                const bool ours = b.format == SparseFormat::Nerfstudio;
+                JsonValue meta = json_parse(b.meta);
+                std::string rel = ours ? b.ply_rel : std::string("points3D_edited.ply");
+                if (rel.empty()) rel = "points3D.ply";
+                Sim3 in_json;
+                if (moved) in_json = to_json_frame(meta, *moved);
+                const fs::path ply = fs::path(dataset_dir) / rel;
+                if (ours) keep_original(ply);
+                staged.push_back({part_of(ply), ply});
+                write_ply_points(staged.back().part.string(), b.cloud.xyz.data(),
+                                 b.cloud.rgb.empty() ? nullptr : b.cloud.rgb.data(),
+                                 b.cloud.num(), keep.points.data(),
+                                 moved ? &in_json : nullptr);
+                written.push_back(ply.string());
+                drop_frames(meta, drop);
+                if (moved) move_frames(meta, in_json);
+                set_string(meta, "ply_file_path", rel);
+                const fs::path meta_path = fs::path(dataset_dir) / "transforms.json";
+                JsonWriter w;
+                json_write(w, meta);
+                stage(meta_path, w.str(), ours);
+                break;
             }
-            const fs::path pp = model / (b.text ? "points3D.txt" : "points3D.bin");
-            keep_original(pp);
-            write_file(pp, b.text ? filter_points3d_txt(b.points, keep.points,
-                                                        dropped_ids, moved)
-                                  : filter_points3d_bin(b.points, keep.points,
-                                                        dropped_ids, moved));
-            written.push_back(pp.string());
-            break;
+            default:
+                throw std::runtime_error("no reconstruction to write back in " + dataset_dir);
         }
-        case SparseFormat::Nerfstudio:
-        case SparseFormat::Metashape: {
-            // A Metashape export is not ours to rewrite: the edit lands beside
-            // it as the Nerfstudio dataset the parser reads first from then on.
-            const bool ours = b.format == SparseFormat::Nerfstudio;
-            JsonValue meta = json_parse(b.meta);
-            std::string rel = ours ? b.ply_rel : std::string("points3D_edited.ply");
-            if (rel.empty()) rel = "points3D.ply";
-            Sim3 in_json;
-            if (moved) in_json = to_json_frame(meta, *moved);
-            const fs::path ply = fs::path(dataset_dir) / rel;
-            if (ours) keep_original(ply);
-            write_ply_points(ply.string(), b.cloud.xyz.data(),
-                             b.cloud.rgb.empty() ? nullptr : b.cloud.rgb.data(),
-                             b.cloud.num(), keep.points.data(),
-                             moved ? &in_json : nullptr);
-            written.push_back(ply.string());
-            drop_frames(meta, drop);
-            if (moved) move_frames(meta, in_json);
-            set_string(meta, "ply_file_path", rel);
-            const fs::path meta_path = fs::path(dataset_dir) / "transforms.json";
-            if (ours) keep_original(meta_path);
-            JsonWriter w;
-            json_write(w, meta);
-            write_file(meta_path, w.str());
-            written.push_back(meta_path.string());
-            break;
+        // Dense clouds are written in the file's frame, transforms.json's applied_transform.
+        const JsonValue meta = b.format == SparseFormat::Nerfstudio ? json_parse(b.meta) : JsonValue();
+        for (const DenseCloud* c : moving) {
+            Sim3 d = to * c->at.inverse();
+            if (b.format == SparseFormat::Nerfstudio) d = to_json_frame(meta, d);
+            const PlyLayout L = read_ply_layout(c->ply);
+            staged.push_back({part_of(c->ply), c->ply, c});
+            write_moved_cloud(c->ply, staged.back().part, L, d);
+            written.push_back(c->ply.string());
+            fs::path backup = c->ply;
+            backup.replace_extension(".original.ply");
+            if (fs::exists(backup, ec)) continue;
+            const auto before = fs::last_write_time(c->ply);
+            fs::copy_file(c->ply, backup);
+            backups.push_back(backup);
+            fs::last_write_time(backup, before, ec);
         }
-        default:
-            throw std::runtime_error("no reconstruction to write back in " +
-                                     dataset_dir);
+    } catch (...) {
+        drop_parts(0);
+        for (const fs::path& p : backups) fs::remove(p, ec);
+        throw;
+    }
+
+    // Where every cloud is now, before `saved` changes what an unlisted one means.
+    for (const DenseCloud& c : clouds) base->dense[c.key] = c.at;
+    // Sparse files first: a retry rewrites them all from the baseline, and each cloud
+    // from the placement recorded once its own rename lands.
+    const size_t sparse = staged.size() - moving.size();
+    const auto now = fs::file_time_type::clock::now();
+    for (size_t i = 0; i < staged.size(); i++) {
+        try {
+            replace_file(staged[i].part, staged[i].target);
+        } catch (...) {
+            drop_parts(i);
+            throw;
+        }
+        if (i + 1 == sparse) base->saved = to;
+        const DenseCloud* c = staged[i].cloud;
+        if (!c) continue;
+        base->dense[c->key] = to;
+        // Stamped by age rank, newest now, so the default seed stays the same cloud.
+        const auto rank = (int64_t)(c - clouds.data());
+        fs::last_write_time(c->ply, now - std::chrono::seconds(rank), ec);
     }
     return written;
 }

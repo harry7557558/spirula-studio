@@ -731,6 +731,16 @@ bool blur_rule_applies(const PrepJob& job) {
 StepFields frames_fields(const PrepJob& job) {
     StepFields f;
     bool video = false, rate = false, multi = false, pano = false;
+    // The job's width is the first input's of the job's mode, as records from
+    // before inputs had their own list it; an input of another is listed.
+    int pano_size = job.pano.size;
+    for (const PrepInput& in : job.inputs)
+        if (pano_size <= 0 && in.pano360.valid() && input_pano(job, in).mode == job.pano.mode)
+            pano_size = input_pano_size(job.pano, in);
+    const auto own_size = [&](const std::string& scope, const PrepInput& in) {
+        const int size = input_pano_size(job.pano, in);
+        if (size != pano_size) add(f, "pano_size", scope, num(size));
+    };
     for (const PrepInput& in : job.inputs) {
         if (input_in_dataset(job, in)) continue;
         const std::string scope = scope_of(in.subdir);
@@ -739,7 +749,18 @@ StepFields frames_fields(const PrepJob& job) {
         const size_t index = input_index(job, in);
         if (index < job.source_content.size())
             add(f, "source_content", scope, job.source_content[index]);
-        if (in.active_lens >= 0) add(f, "active_lens", scope, lens_dirs(job, in).front());
+        // A 360 file's lens is half its sphere, listed as pano_lenses below.
+        if (in.active_lens >= 0 && !in.pano360.valid())
+            add(f, "active_lens", scope, lens_dirs(job, in).front());
+        // Photos stitched are other images; the job's mode and size say which.
+        if (!in.is_video && in.pano360.is_fisheye()) {
+            add(f, "pano_layout", scope, "stitch");
+            add(f, "pano_mode", scope, num((int)input_pano(job, in).mode));
+            own_size(scope, in);
+            if (in.pano360.lenses != 3)
+                add(f, "pano_lenses", scope, in.pano360.lenses == 1 ? "front" : "back");
+            pano = true;
+        }
         if (!in.is_video) continue;
         video = true;
         const bool every = every_frame(job, in);
@@ -757,10 +778,10 @@ StepFields frames_fields(const PrepJob& job) {
             add(f, "track_lens", scope,
                 num(in.focal_factor) + (stated_fisheye(lens) ? " fisheye" : "") +
                     (in.lens_exact ? " exact" : ""));
-        else if (job.track_camera && !every && job.lens_focal_px > 0)
+        else if (job.track_camera && !every && in.track_focal_px > 0)
             add(f, "track_lens", scope,
-                num(job.lens_focal_px) + " px" + (stated_fisheye(lens) ? " fisheye" : "") +
-                    (job.lens_focal_exact ? " exact" : ""));
+                num(in.track_focal_px) + " px" + (stated_fisheye(lens) ? " fisheye" : "") +
+                    (in.track_focal_exact ? " exact" : ""));
         // So are the areas drawn as never scene, which it is not followed through.
         if (job.track_camera && !every && !in.pano360.valid()) {
             std::string drawn;
@@ -779,6 +800,17 @@ StepFields frames_fields(const PrepJob& job) {
         // The colours are baked into the frames, so another LUT is other frames.
         if (const std::string lut = input_lut(job, in); !lut.empty())
             add(f, "lut", scope, app::is_builtin_lut(lut) ? lut : norm_path(lut));
+        // Listed only for the newer packing, so a cube map's record from before compares equal.
+        if (in.pano360.sphere()) add(f, "pano_layout", scope, "pair");
+        if (in.pano360.is_fisheye()) add(f, "pano_layout", scope, "stitch");
+        // ... and only for one lens, for the same reason.
+        if (in.pano360.valid() && in.pano360.lenses != 3)
+            add(f, "pano_lenses", scope, in.pano360.lenses == 1 ? "front" : "back");
+        // ... and only for a row unwrapped unlike the job, for the same reason.
+        if (in.pano360.valid() && input_pano(job, in).mode != job.pano.mode)
+            add(f, "pano_mode", scope, num((int)input_pano(job, in).mode));
+        // ... and only for a row sized unlike the job, for the same reason.
+        if (in.pano360.valid() && input_pano(job, in).mode != app::Pano360Mode::Off) own_size(scope, in);
         multi = multi || (!in.pano360.valid() && in.video_tracks >= 2);
         pano = pano || in.pano360.valid();
     }
@@ -818,7 +850,7 @@ StepFields frames_fields(const PrepJob& job) {
     if (multi) add(f, "sync_tracks", "", onoff(job.sync_tracks));
     if (pano) {
         add(f, "pano_mode", "", num((int)job.pano.mode));
-        add(f, "pano_size", "", num(job.pano.size));
+        add(f, "pano_size", "", num(pano_size));
         add(f, "pano_orient", "",
             num(job.pano.yaw) + "," + num(job.pano.pitch) + "," + num(job.pano.roll));
     }
@@ -903,9 +935,32 @@ StepFields model_fields(const SfmJob& job) {
         add(f, "overlap", "", num(job.overlap));
         add(f, "loop_closure", "", onoff(job.loop_closure));
     }
+    // The lens table as typed: its first row is the job's, unscoped as it was
+    // when it was the only one; what is automatic follows from the rest.
     if (job.init_focal_px > 0) add(f, "focal_px", "", num(job.init_focal_px));
     if (job.init_focal_px > 0 && job.init_focal_exact) add(f, "focal_exact", "", "on");
     if (!job.init_distortion.empty()) add(f, "distortion", "", job.init_distortion);
+    if (!job.init_centre.empty()) add(f, "centre", "", job.init_centre);
+    const std::vector<LensRow> lenses = lens_rows(p, job.camera_model);
+    for (size_t k = 1; k < lenses.size(); k++) {
+        const LensPrior& prior = lens_prior(p.inputs, lenses[k]);
+        const std::string scope = scope_of(lenses[k].prefix);
+        if (!prior.focal.empty()) add(f, "focal_px", scope, prior.focal);
+        if (prior.exact >= 0) add(f, "focal_exact", scope, onoff(prior.exact != 0));
+        if (!prior.distortion.empty()) add(f, "distortion", scope, prior.distortion);
+        if (!prior.centre.empty()) add(f, "centre", scope, prior.centre);
+    }
+    // A photo folder's groups are rows only once it has been read, so their
+    // boxes are listed by the key they are kept under (PhotoGroup::key).
+    for (const PrepInput& in : p.inputs)
+        for (const auto& [key, prior] : in.lens_priors) {
+            if (key.empty() || key[0] != '@') continue;
+            const std::string scope = scope_of(in.subdir) + key;
+            if (!prior.focal.empty()) add(f, "focal_px", scope, prior.focal);
+            if (prior.exact >= 0) add(f, "focal_exact", scope, onoff(prior.exact != 0));
+            if (!prior.distortion.empty()) add(f, "distortion", scope, prior.distortion);
+            if (!prior.centre.empty()) add(f, "centre", scope, prior.centre);
+        }
     add(f, "distortion_refine", "", num(job.distortion_refine));
     add(f, "final_per_image_intrinsics", "", onoff(job.final_per_image_intrinsics));
     add(f, "final_free_rig", "", onoff(job.final_free_rig));
@@ -1415,6 +1470,7 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
             in.lens_exact = r.lens_exact;
             in.rig = r.rig;
             in.rig_dual_fisheye = r.rig_dual_fisheye;
+            in.lens_priors = r.lens_priors;
             in.sequential = r.sequential || (in.is_video && ran_in_order(in));
             in.use_imu = r.use_imu;
             in.use_gps = r.use_gps;
@@ -1430,6 +1486,11 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
                 rows[i].clip_start = rates.rows[i].clip_start;
                 rows[i].clip_end = rates.rows[i].clip_end;
                 rows[i].active_lens = rates.rows[i].active_lens;
+                rows[i].pano_mode = rates.rows[i].pano_mode;
+                rows[i].pano_read = rates.rows[i].pano_read;
+                rows[i].pano_follows = rates.rows[i].pano_follows;
+                rows[i].stitch = rates.rows[i].stitch;
+                rows[i].pano_size = rates.rows[i].pano_size;
             }
         if (same_rows(clicks)) {
             job.mask_clicks = clicks.clicks;

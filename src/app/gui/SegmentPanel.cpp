@@ -268,7 +268,8 @@ void SegmentPanel::destroy_gl() {
 app::FrameMask SegmentPanel::resolved(const app::FrameStencil& s) const {
     const app::CameraStencil& cs = s.for_camera(shown_camera());
     app::FrameMask fm = cs.mask;
-    if (cs.detect_border && _border.found) fm.border = app::shrink_border(_border.shape, cs.shrink);
+    if (_known_border) fm.border = *_known_border;
+    else if (cs.detect_border && _border.found) fm.border = app::shrink_border(_border.shape, cs.shrink);
     return fm;
 }
 

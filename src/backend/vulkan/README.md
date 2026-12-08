@@ -100,6 +100,17 @@ for A/B testing):
   forces one width on every kernel: A/B timing, and on RDNA a stand-in for
   wave64-only GCN (docs/testing.md). A device whose narrowest compute
   subgroup is over 64 is refused in `probe_device`.
+- Pipeline cache: compute pipelines are created through one `VkPipelineCache`,
+  loaded from `vk-pipeline-cache-<vendorID>-<deviceID>.bin` in the app cache
+  directory (`app::cache_dir()`) and written back at exit when its serialized
+  size changed, merged with what another process saved meanwhile (a process
+  that finds the save lock taken skips its save). On MoltenVK it holds the
+  SPIR-V -> MSL translation: on an M3 the first training step took 4.1 s
+  without it and 0.06 s with it, nearly all of the difference in SPIRV-Cross.
+  The header carries a build key from the blobs' names, sizes and ends, so a
+  rebuild usually starts afresh (stale entries never match), and a payload hash
+  (a damaged file is dropped; MoltenVK throws on some bad payloads).
+  `SS_VK_PIPELINE_CACHE=<file>` moves it, `=0` turns it off.
 
 ## Memory model
 
@@ -124,7 +135,11 @@ grows.
   staging hop, mirroring CUDA's pinned fast path.
 - Pageable-host copies go through a persistently-mapped staging ring with
   timeline-based reclamation; sync copies wait, async-to-pageable degrades
-  to sync (same as CUDA).
+  to sync (same as CUDA). A sync copy into the device from pageable or
+  device memory submits every stream and then the copy, without a host
+  wait: one queue keeps it in order. Draining the queue for each one idled
+  the GPU 3 ms of a 27 ms step on a full-body rig (camera, ground truth and
+  scalar uploads), 28 s of a 237 s run.
 - `memset` = `vkCmdFillBuffer` with the byte replicated to a 32-bit word.
   Allocation sizes are rounded up to 4 so whole-tensor fills (the only
   pattern in the engine) never need a byte tail; non-4-aligned fills are
@@ -202,7 +217,7 @@ Variant axes follow the CUDA instantiation structure
   constants on ONE SPIR-V module, folded at pipeline creation. Pipelines are
   created lazily and cached by (entry point, spec-constant tuple, device
   capability set). So is **kSbLobes**, the spherical-beta lobe count, which
-  only this backend has (below).
+  CUDA reads at run time instead (below).
 
 ### The lens-distortion tier (`kDistortion`)
 
@@ -240,13 +255,13 @@ accumulator, densify's copies -- treats the row as opaque cells, so the lobes
 ride through them unchanged. What knows the split:
 `backend/vulkan/shaders/view_color.slang` (the colour and its VJP, shared by
 the whole projection family through `ColorRow`), the per-cell optimizers
-(`sb_cells.slang`: their own rate, the regularizer on the amplitude only, no
-colour trust region), and FPBO, whose writeback walks the row's cells in
-order across the active bands, the warmup's zero bands and the lobes.
-Launchers resolve the lobes' first coefficient once (`vkk::color_spec`) and
-pass it as `sb_base`; `kShDegree` is the warmup's degree, so the stored bands
-cannot be inferred from it. The CUDA kernels carry no lobes and refuse a
-launch that asks for any.
+(`sb_cells.slang`: their own rate, no regularizer, no colour trust region),
+and FPBO, whose writeback walks the row's cells in order across the active
+bands, the warmup's zero bands and the lobes. Launchers resolve the lobes'
+first coefficient once (`color_spec`, core/ColorBasis.h) and pass it as
+`sb_base`; `kShDegree` is the warmup's degree, so the stored bands cannot be
+inferred from it. CUDA evaluates the same row through one run-time-basis
+instantiation per primitive (`kDynamicColor`) rather than a spec constant.
 
 ## Shaders: build and shipping
 
@@ -845,6 +860,14 @@ the engine level.
     chunks. Garden at 2594x1681, 2.5M splats: grid + rgb 4.65 ms ->
     1.31 ms a step. Reducing per subgroup instead cost more than v1 did:
     a tile's pixels spread over most of the levels.
+  - **Uniform depth and normal backward**: the same tile reduction
+    (`bilagrid_depth_bwd_tile`, `bilagrid_normal_bwd_tile`, shared
+    `bg_tile_reduce`) replaces v1 under the same condition when the input
+    gradient is discarded, as the engine always does. CUDA has a port in
+    `kernels/bilagrid/BilagridTileBwd.cuh`. Grid gradients match v1 to 2e-6
+    relative. A full-body capture rig at 300k splats with 8x8x4 geometry
+    grids: depth and normals 3.70 -> 1.59 ms a step, the run 260 s -> 237 s
+    (CUDA 252 s -> 233 s).
 - **Multi-scale per-pixel loss stack (phase 5, seventh slice)**:
   `kernels/PerPixelLoss.cpp` mirrors `compute_multi_scale_per_pixel_losses`
   (PerPixelLoss.cu) end to end — pyramid construction, per-scale grad

@@ -24,6 +24,7 @@
 #include <fstream>
 #include <random>
 #include <vector>
+#include "backend/tests/LobeRows.h"
 #include "backend/tests/ScreenRows.h"
 
 using backend::MemcpyKind;
@@ -161,6 +162,15 @@ int main(int argc, char** argv) {
     std::vector<DeviceTensorFloatND> in_splats_q = in_splats;
     in_splats_q[5] = DeviceTensorFloatND(ttv(nullptr, {N, NUM_SH * 3, 1}));
 
+    // Rows with spherical-beta lobes: the bands above, then the lobes.
+    constexpr int kLobes = 2, K_SB = NUM_SH + 2 * kLobes;
+    std::vector<DeviceTensorFloatND> sb_splats = in_splats, sb_splats_q = in_splats;
+    sb_splats[5] = DeviceTensorFloatND(ttv(
+        upload(lobe_rows::append(sh, N, NUM_SH, kLobes, 7201u)), {N, K_SB * 3, 1}));
+    sb_splats_q[5] = DeviceTensorFloatND(ttv(nullptr, {N, K_SB * 3, 1}));
+    const lobe_rows::Codec sb_cell =
+        lobe_rows::random_codec(N * 3 * K_SB, 256, 7202u);
+
     std::vector<float> accf;
     std::vector<int32_t> accc;
 
@@ -179,6 +189,7 @@ int main(int argc, char** argv) {
         int max_deg;
         bool geom_quant;  // quantize means/quats/scales (off for 3dgut)
         bool qsrc;        // q8 SH value source
+        int lobes = 0;    // spherical-beta lobes after the stored SH 4 bands
     };
     const Cfg cfgs[] = {
         {0, false, 0, 1, 3, true, false},
@@ -187,15 +198,24 @@ int main(int argc, char** argv) {
         {2, true, 0, 2, 1, false, true},
         {1, false, 0, 0, 3, true, false},
         {0, true, 0, 0, 4, true, true},
+        {0, false, 0, 1, 4, true, false, kLobes},
+        {2, true, 1, 2, 1, false, true, kLobes},
     };
 
     for (const Cfg& cfg : cfgs) {
         backend::memset_sync(d_radii, 0, N * sizeof(float));
 
         const bool quant_src = cfg.qsrc;
-        const auto& splats_in = quant_src ? in_splats_q : in_splats;
+        const bool sb = cfg.lobes > 0;
+        const int K = sb ? K_SB : NUM_SH;
+        const auto& splats_in = sb ? (quant_src ? sb_splats_q : sb_splats)
+                                   : (quant_src ? in_splats_q : in_splats);
         std::optional<TorchTensorView> q_packed, q_bounds;
-        if (quant_src) {
+        if (quant_src && sb) {
+            q_packed = ttv(upload(sb_cell.q8), {N * 3 * K_SB, 1});
+            q_bounds = ttv(upload(sb_cell.bounds),
+                           {(int64_t)sb_cell.bounds.size() / 2, 2});
+        } else if (quant_src) {
             q_packed = ttv(d_q8, {cells_v, 1});
             q_bounds = ttv(d_bcell, {(int64_t)bounds_cell.size() / 2, 2});
         }
@@ -209,11 +229,11 @@ int main(int argc, char** argv) {
             auto fn = cfg.prim == 0   ? projection_3dgs_packed_forward
                       : cfg.prim == 1 ? projection_mip_packed_forward
                                       : projection_3dgut_packed_forward;
-            auto out = fn(N, ColorBasis{cfg.max_deg, 0}, splats_in, ttv(d_vm, {C, 16}),
+            auto out = fn(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats_in, ttv(d_vm, {C, 16}),
                           ttv(d_intr, {C, 4}), W, H, cams[cfg.cam],
                           dist_fixture::kTierNames[cfg.dist],
                           dist_tv(cfg.dist), radii, q_packed, q_bounds,
-                          (uint32_t)NUM_SH, quant_src ? 8 : 32, 256);
+                          (uint32_t)K, quant_src ? 8 : 32, 256);
             cam_ids = std::get<0>(out);
             gauss_ids = std::get<1>(out);
             aabb_vec = std::get<2>(out);
@@ -223,11 +243,11 @@ int main(int argc, char** argv) {
             auto fn = cfg.prim == 0   ? projection_3dgs_forward
                       : cfg.prim == 1 ? projection_mip_forward
                                       : projection_3dgut_forward;
-            auto out = fn(N, ColorBasis{cfg.max_deg, 0}, splats_in, ttv(d_vm, {C, 16}),
+            auto out = fn(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats_in, ttv(d_vm, {C, 16}),
                           ttv(d_intr, {C, 4}), W, H, cams[cfg.cam],
                           dist_fixture::kTierNames[cfg.dist],
                           dist_tv(cfg.dist), radii, q_packed, q_bounds,
-                          (uint32_t)NUM_SH, quant_src ? 8 : 32, 256);
+                          (uint32_t)K, quant_src ? 8 : 32, 256);
             aabb_2d = std::get<0>(out);
         }
         backend::device_synchronize();
@@ -296,7 +316,7 @@ int main(int argc, char** argv) {
         }
         uint8_t* p_opac = zero_packed(N, 16);
         uint8_t* p_dc = zero_packed(N * 3, 16);
-        uint8_t* p_gsh = zero_packed(N * 3 * NUM_SH, 8);
+        uint8_t* p_gsh = zero_packed(N * 3 * K, 8);
         float2* b_opac = zero_bounds(NB);
         float2* b_dc = zero_bounds(NB);
         float2* b_gsh = zero_bounds(NB);
@@ -328,7 +348,7 @@ int main(int argc, char** argv) {
         v_world.push_back(DeviceTensorFloatND(ttv(nullptr, {N, 1, 1})));
         v_world.push_back(DeviceTensorFloatND(ttv(nullptr, {N, 3, 1})));
         v_world.push_back(
-            DeviceTensorFloatND(ttv(nullptr, {N, NUM_SH * 3, 1})));
+            DeviceTensorFloatND(ttv(nullptr, {N, K * 3, 1})));
 
         auto bwd = cfg.prim == 0   ? projection_3dgs_backward_quantgrad
                    : cfg.prim == 1 ? projection_mip_backward_quantgrad
@@ -338,11 +358,11 @@ int main(int argc, char** argv) {
             if (cfg.packed && call == 1)  // restore possibly-clobbered keys
                 backend::memcpy_sync(gauss_ids.data_ptr(), gauss_host.data(),
                                      n_isect * 4, MemcpyKind::HostToDevice);
-            bwd(N, ColorBasis{cfg.max_deg, 0}, splats_in, ttv(d_vm, {C, 16}),
+            bwd(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats_in, ttv(d_vm, {C, 16}),
                 ttv(d_intr, {C, 4}), W, H, cams[cfg.cam],
                 dist_fixture::kTierNames[cfg.dist], dist_tv(cfg.dist),
                 cam_ids, gauss_ids, aabb_2d, v_screen,
-                v_world, gq, q_packed, q_bounds, (uint32_t)NUM_SH,
+                v_world, gq, q_packed, q_bounds, (uint32_t)K,
                 quant_src ? 8 : 32, 256);
             backend::device_synchronize();
             if (check_error("bwd")) return 1;
@@ -369,7 +389,7 @@ int main(int argc, char** argv) {
         }
         readback_codes(accc, p_opac, N, 16);
         readback_codes(accc, p_dc, N * 3, 16);
-        readback_codes(accc, p_gsh, N * 3 * NUM_SH, 8);
+        readback_codes(accc, p_gsh, N * 3 * K, 8);
     }
 
     if (dumping) {

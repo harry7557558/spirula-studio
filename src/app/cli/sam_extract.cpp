@@ -10,7 +10,10 @@
 
 #include "app/FfmpegVideo.h"
 #include "app/FrameExtract.h"
+#include "app/FrameMask.h"
 #include "app/FrameMaskSvg.h"
+#include "app/Pano360Probe.h"
+#include "app/SphereLenses.h"
 #include "app/LogLuts.h"
 #include "app/Tools.h"
 #include "app/cli/ModelLicense.h"
@@ -20,12 +23,14 @@
 #include "nn/core/Log.h"
 #include "birefnet/BiRefNet.h"
 #include "sam/Masking.h"
+#include "sam/Sam.h"
 #ifdef SS_TOOL_SFM
 #include "app/FrameTrack.h"
 #include "core/Env.h"
 #include "sfm/core/Telemetry.h"
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -186,6 +191,8 @@ void usage() {
 
     std::fprintf(stderr, "\n%s\n", H::xh_360_section.get());
     help_row("    --360 <mode>", H::xh_360);
+    help_row("    --360-layout <l>", H::xh_360_layout);
+    help_row("    --360-lenses <l>", H::xh_360_lenses);
     help_row("    --360-size <n>", H::xh_360_size);
     help_row("    --360-orient <y,p,r>", H::xh_360_orient);
 
@@ -259,7 +266,9 @@ struct Options {
     std::string ffmpeg = "ffmpeg";
 
     std::string pano_mode = "faces";
+    bool pano_mode_given = false;   // a dual fisheye is stitched only when asked
     app::Pano360Options pano;
+    int pano_lenses = 0;   // 0: as the frames say (SphereLenses.h bits)
 
     std::string model, text, neg_text, device, detector;
     float  detector_threshold = 0.3f;   // sam::MaskOptions, same default
@@ -345,7 +354,37 @@ bool parse_args(int argc, char** argv, Options& o) {
             }
         }
         else if (a == "--ffmpeg") o.ffmpeg = next("--ffmpeg");
-        else if (a == "--360") o.pano_mode = next("--360");
+        else if (a == "--360") {
+            o.pano_mode = next("--360");
+            o.pano_mode_given = true;
+        }
+        else if (a == "--360-layout") {
+            const std::string l = next("--360-layout");
+            if (l == "auto") o.pano.read = app::Pano360Read::Auto;
+            else if (l == "cubemap") o.pano.read = app::Pano360Read::Eac;
+            else if (l == "pair") o.pano.read = app::Pano360Read::Sphere;
+            else {
+                std::fprintf(stderr, "%s\n",
+                             spirula::i18n::format(
+                                 spirula::i18n::msg::cli::sam_unexpected_argument,
+                                 {"--360-layout " + l}).c_str());
+                return false;
+            }
+        }
+        else if (a == "--360-lenses") {
+            const std::string l = next("--360-lenses");
+            if (l == "auto") o.pano_lenses = 0;
+            else if (l == "both") o.pano_lenses = app::kBothLenses;
+            else if (l == "front") o.pano_lenses = 1;
+            else if (l == "back") o.pano_lenses = 2;
+            else {
+                std::fprintf(stderr, "%s\n",
+                             spirula::i18n::format(
+                                 spirula::i18n::msg::cli::sam_unexpected_argument,
+                                 {"--360-lenses " + l}).c_str());
+                return false;
+            }
+        }
         else if (a == "--360-size") o.pano.size = std::atoi(next("--360-size"));
         else if (a == "--360-orient") {
             const char* v = next("--360-orient");
@@ -481,33 +520,53 @@ int sam_cli_extract(int argc, char** argv) {
     // A 360 file is recognised by its packing, not by its name, and only then
     // is there anything for --360 to select.
     if (o.pano_mode != "off") {
-        std::vector<std::pair<int, int>> tracks;
-#ifdef SS_HAVE_VIDEO
-        std::string err;
-        tracks = app::video_track_sizes(o.input, err);
-#endif
-        if (tracks.empty()) {
-            app::VideoFacts facts;
-            const std::atomic<bool> never{false};
-            if (app::ffmpeg_probe_video(o.ffmpeg, o.input, facts, never))
-                tracks = facts.tracks;
+        const std::atomic<bool> never{false};
+        app::Pano360BuiltinGate builtin;
+        if (o.decoder != app::FrameDecoder::Ffmpeg)
+            builtin = [&](const std::function<void()>& decode) {
+                std::string err;
+                if (!sam::freeze_device(o.device, err)) return false;
+                decode();
+                return true;
+            };
+        const app::Pano360Probe probe = app::pano360_probe(o.input, o.ffmpeg, builtin, never);
+        // A layout asked for is read as asked: only a cube map's room is checked.
+        if (!probe.fit.fits(o.pano.read)) {
+            std::fprintf(stderr, "%s\n",
+                         spirula::i18n::format(spirula::i18n::msg::cli::sam_360_no_cube_room,
+                                               {probe.fit.sphere.track_w, probe.fit.sphere.track_h})
+                             .c_str());
+            return 2;
         }
-        app::Pano360Meta meta;
-#ifdef SS_TOOL_SFM
-        const sfm::VideoProjection pr = sfm::video_projection(o.input);
-        meta = app::Pano360Meta{pr.name, pr.mode};
-#endif
-        if (tracks.size() == 2 && tracks[0] == tracks[1] &&
-            app::pano360_detect(2, tracks[0].first, tracks[0].second, meta,
-                                job.eac)) {
+        // A dual fisheye's tracks are its lenses as recorded unless --360 says.
+        if (!probe.fit.fisheye.valid() || o.pano_mode_given)
+            job.eac = probe.fit.chosen(o.pano.read, o.pano_lenses);
+        if (job.eac.valid()) {
             o.pano.mode = o.pano_mode == "equirect" ? app::Pano360Mode::Equirect
                                                     : app::Pano360Mode::Faces;
             job.views = app::pano360_views(job.eac, o.pano);
-            std::fprintf(stderr, "360: %d x %d tracks -> %zu view(s) of %dx%d\n",
-                         job.eac.track_w, job.eac.track_h, job.views.size(),
-                         job.views[0].width, job.views[0].height);
-        } else {
-            job.eac = app::Pano360Layout{};
+            float strip = -1.0f, repeat = 0.0f;
+            for (const app::Pano360Evidence& e : probe.evidence) {
+                strip = std::max(strip, e.strip);
+                repeat += e.repeat / (float)probe.evidence.size();
+            }
+            const bool asked = o.pano.read != app::Pano360Read::Auto && !job.eac.is_fisheye();
+            const bool fisheye = job.eac.is_fisheye();
+            const char* lenses[] = {"", fisheye ? "cam0 lens" : "front lens",
+                                    fisheye ? "cam1 lens" : "back lens", "both lenses"};
+            std::fprintf(stderr, "360: %d x %d %s, %s, %s%s -> %zu view(s) of %dx%d\n",
+                         job.eac.track_w, job.eac.track_h, job.eac.packed ? "frames" : "tracks",
+                         fisheye ? "dual fisheye stitched by its calibration"
+                         : job.eac.sphere() ? "panorama pair" : "cube map",
+                         lenses[job.eac.lenses & 3],
+                         asked                    ? " (as asked)"
+                         : probe.evidence.empty() ? ""
+                         : probe.undecided        ? " (frames did not tell)"
+                                                  : " (by its frames)",
+                         job.views.size(), job.views[0].width, job.views[0].height);
+            if (!probe.evidence.empty())
+                std::fprintf(stderr, "360: seam echo %.2f, lens repeat %.2f, %zu frame(s)\n",
+                             strip, repeat, probe.evidence.size());
         }
     }
     if (!o.model.empty()) {
@@ -567,6 +626,28 @@ int sam_cli_extract(int argc, char** argv) {
         rc = 1;
     }
     if (report) std::fclose(report);
+    // A panorama with a lens off is black over that half: masked as the GUI's
+    // fixed areas mask it, folding in any masks the run wrote.
+    if (rc == 0 && job.eac.valid() && !job.views.empty() && job.views[0].fov == 0.0f) {
+        if (const auto region = app::equirect_lens_region(job.views[0].rot, job.eac.lenses)) {
+            app::FrameStencilRun run;
+            run.image_dir = base.string();
+            run.mask_dir = o.mask_dir.empty() ? (base.parent_path() / "masks").string() : o.mask_dir;
+            run.skip_dirs = {run.mask_dir};
+            run.stencil.mask.border = *region;
+            std::string mask_error;
+            const int64_t n = app::apply_frame_stencil(run, app::FrameStencilSinks{}, mask_error);
+            if (n < 0) {
+                std::fprintf(stderr, "%s\n",
+                             spirula::i18n::format(spirula::i18n::msg::cli::error_line, {mask_error})
+                                 .c_str());
+                rc = 1;
+            } else {
+                std::fprintf(stderr, "360: the lens not read masked in %lld frame(s) -> %s\n",
+                             (long long)n, run.mask_dir.c_str());
+            }
+        }
+    }
     std::printf("%s", app::format_extract_stats(stats, base.string(),
                                                 !o.model.empty()).c_str());
     if (stats.write_failures) {

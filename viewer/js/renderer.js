@@ -2,7 +2,7 @@
 // (depth-tested), plus a screen-space grid/axes overlay. Only one model is
 // resident at a time; loading another frees the previous GPU resources.
 
-import { SPLAT_VS, SPLAT_FS, SPLAT_FS_3D, PICK_FS, PICK_FS_3D, FULLSCREEN_VS, TONEMAP_FS, MESH_VS, MESH_FS, POINT_VS, POINT_FS, LINE_VS, LINE_FS } from './shaders.js';
+import { SPLAT_VS, SPLAT_FS, SPLAT_FS_3D, PICK_FS, PICK_FS_3D, FULLSCREEN_VS, TONEMAP_FS, EQUI_TO_CUBE_FS, CUBE_TO_EQUI_FS, BACKGROUND_FS, MESH_VS, MESH_FS, POINT_VS, POINT_FS, LINE_VS, LINE_FS } from './shaders.js';
 import { mat3, mat4, quat } from './linalg.js';
 
 function compile(gl, type, src) {
@@ -103,6 +103,8 @@ export class Renderer {
     this.emptyVao = gl.createVertexArray();
     this.hdr = null; this.hdrTex = null; this.hdrW = 0; this.hdrH = 0;
     this.model = null;   // { type, ... }
+    this.sphere = null;  // { tex: cube texture, size, frame: 'model'|'upright' }
+    this.sphereShown = true;  // false: the fill colour, the sphere kept
   }
 
   // compile-time specialized program cache
@@ -418,9 +420,8 @@ export class Renderer {
       this._drawSplats(viewR, camPos, U, intr, cameraModel, w, h, opts);
       gl.disable(gl.BLEND);
 
-      // tonemap HDR -> canvas
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.viewport(0, 0, w, h);
+      // the background, then the splats over it by their transmittance
+      this._drawBackground(viewR, U, intr, cameraModel, w, h, bg);
       gl.useProgram(this.pTone);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.hdrTex);
@@ -431,26 +432,145 @@ export class Renderer {
       gl.uniform3fv(this.uTone.uBackground, bg);
       gl.uniform1f(this.uTone.uExposure, opts.exposure ?? 1.0);
       gl.bindVertexArray(this.emptyVao);
+
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
+      gl.blendFunc(gl.ONE, gl.SRC_ALPHA);
+
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.disable(gl.BLEND);
       gl.bindVertexArray(null);
     } else if (this.model && this.model.type === 'mesh') {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.clearColor(bg[0], bg[1], bg[2], 1);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      this._drawBackground(viewR, U, intr, cameraModel, w, h, bg);
       if (opts.showGrid) this._drawGrid(cam, viewR, camPos, U, cameraModel, w, h, opts, false);
       this._drawMesh(cam, viewR, camPos, U, w, h, opts);
     } else if (this.model && this.model.type === 'dataset') {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.clearColor(bg[0], bg[1], bg[2], 1);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      this._drawBackground(viewR, U, intr, cameraModel, w, h, bg);
       if (opts.showGrid) this._drawGrid(cam, viewR, camPos, U, cameraModel, w, h, opts, false);
       this._drawDataset(cam, viewR, camPos, U, cameraModel, w, h, opts);
     } else {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.clearColor(bg[0], bg[1], bg[2], 1);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      this._drawBackground(viewR, U, intr, cameraModel, w, h, bg);
       if (opts.showGrid) this._drawGrid(cam, viewR, camPos, U, cameraModel, w, h, opts, false);
     }
+  }
+
+  // The canvas cleared to `fill`, then the background sphere if one is set.
+  _drawBackground(viewR, U, intr, cameraModel, w, h, fill) {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(fill[0], fill[1], fill[2], 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (!this.sphere || !this.sphereShown) return;
+    const { prog, u } = this._prog('background', FULLSCREEN_VS, BACKGROUND_FS, { CAM_MODEL: cameraModel });
+    gl.useProgram(prog);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.sphere.tex);
+    gl.uniform1i(u.uCube, 0);
+    gl.uniformMatrix3fv(u.uViewR, false, viewR);
+    gl.uniformMatrix3fv(u.uSphereR, false, this._sphereFrame(U));
+    gl.uniform2f(u.uFocal, intr.fx, intr.fy);
+    gl.uniform2f(u.uCenter, intr.cx, intr.cy);
+    gl.uniform3fv(u.uFill, fill);
+    gl.bindVertexArray(this.emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
+  }
+
+  // World (z up) -> sphere frame. 'model': the model's own axes, as Spirula
+  // writes background.webp. 'upright': z up, +X at the image centre, as the
+  // desktop renderer places a panorama.
+  _sphereFrame(U) {
+    if (this.sphere.frame === 'model') return mat3.transpose(U);
+    return [0,0,1, -1,0,0, 0,1,0];
+  }
+
+  // An equirectangular ImageBitmap (or canvas) becomes the background sphere.
+  setSphereImage(img, frame) {
+    const gl = this.gl;
+    const size = Math.min(gl.getParameter(gl.MAX_CUBE_MAP_TEXTURE_SIZE), Math.max(16, Math.round(img.width / 4)));
+    const src = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, src);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    const cube = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, cube);
+    gl.texStorage2D(gl.TEXTURE_CUBE_MAP, Math.floor(Math.log2(size)) + 1, gl.RGBA8, size, size);
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+    const { prog, u } = this._prog('equi2cube', FULLSCREEN_VS, EQUI_TO_CUBE_FS, {});
+    const fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.viewport(0, 0, size, size);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+    gl.useProgram(prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, src);
+    gl.uniform1i(u.uEqui, 0);
+    gl.uniform1f(u.uTexel, 2 / size);
+    gl.bindVertexArray(this.emptyVao);
+    for (let f = 0; f < 6; f++) {
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, cube, 0);
+      gl.uniform1i(u.uFace, f);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fb);
+    gl.deleteTexture(src);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, cube);
+    gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
+
+    this.clearSphere();
+    this.sphere = { tex: cube, size, frame };
+  }
+
+  clearSphere() {
+    if (this.sphere) this.gl.deleteTexture(this.sphere.tex);
+    this.sphere = null;
+  }
+
+  // The background sphere as an equirectangular RGBA image, width x width/2,
+  // top row first; null without one.
+  sphereToEquirect(width) {
+    if (!this.sphere) return null;
+    const gl = this.gl, w = width, h = width >> 1;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+    const fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.viewport(0, 0, w, h);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.DEPTH_TEST);
+    const { prog, u } = this._prog('cube2equi', FULLSCREEN_VS, CUBE_TO_EQUI_FS, {});
+    gl.useProgram(prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.sphere.tex);
+    gl.uniform1i(u.uCube, 0);
+    gl.bindVertexArray(this.emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+    const data = new Uint8ClampedArray(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fb);
+    gl.deleteTexture(tex);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
+    return new ImageData(data, w, h);
   }
 
   // Grid/axes line geometry in the model's NATIVE frame (the up-axis U is
@@ -593,7 +713,7 @@ export class Renderer {
     bind(u.uPos, m.posT, 0); bind(u.uRot, m.rotT, 1); bind(u.uScale, m.scaleT, 2); bind(u.uCol, m.colT, 3);
     const sh = m.shT || [];
     for (let c = 0; c < 4; c++) bind(u['uSh'+c], sh[c] || sh[0] || m.colT, 4+c);
-    gl.uniform1i(u.uSbLobes, opts.showLobes === false ? 0 : m.sbLobes);
+    gl.uniform1i(u.uSbLobes, opts.sbLobes != null ? Math.min(opts.sbLobes, m.sbLobes) : m.sbLobes); // opts.showLobes === false ? 0 : m.sbLobes);
     gl.uniform2i(u.uSbDim, m.sbLay.W, m.sbLay.H);
     gl.uniform1i(u.uSbChunkLayers, Math.max(m.sbChunkLayers || 1, 1));
     const sb = m.sbT || [];

@@ -49,6 +49,18 @@ kPrimitives = [
 k2DGS = [f"Vanilla2DGS<{n}>" for n in range(5)]
 k2DGSInclude = "primitives/Primitive2DGS.cuh"
 
+# Rows with lobes read their SH degree and lobes at run time (kDynamicColor,
+# core/ColorBasis.h): one instantiation per primitive, not per (degree, lobes),
+# under their own prefixes so the SH-only files stay as they were.
+kDynPrimitives = [f"{p}<kDynamicColor>" for p in ("Vanilla3DGS", "MipSplatting", "Vanilla3DGUT")]
+kDyn2DGS = ["Vanilla2DGS<kDynamicColor>"]
+
+
+def _primitive_include(prim):
+    if "2DGS" in prim:
+        return k2DGSInclude
+    return "primitives/Primitive3DGUT.cuh" if "3DGUT" in prim else "primitives/Primitive3DGS.cuh"
+
 # Distortion channel sets: an RGB_D primitive's, then an RGB_DN one's (2DGS,
 # and 3DGUT rendering a normal).
 kDistTypesRgbD = ("DistortionType::None", "DistortionType::D", "DistortionType::RGB_D")
@@ -243,6 +255,8 @@ def generate_ProjectionFwd():
         ("kernels/projection/ProjectionFwd.cu", "kernels/projection/ProjectionFwd_kernel.cuh", "ProjectionFwd", "projection_fused_fwd_kernel_wrapper", kPrimitives, k2DGS),
         ("kernels/projection/ProjectionPackedFwd.cu", "kernels/projection/ProjectionPackedFwd_kernel.cuh", "ProjectionPackedMask", "projection_packed_mask_kernel_wrapper", kMaskPrims, kMask2DGS),
         ("kernels/projection/ProjectionPackedFwd.cu", "kernels/projection/ProjectionPackedFwd_kernel.cuh", "ProjectionPackedFwd", "projection_packed_fwd_kernel_wrapper", kPrimitives, k2DGS),
+        ("kernels/projection/ProjectionFwd.cu", "kernels/projection/ProjectionFwd_kernel.cuh", "ProjectionFwdDyn", "projection_fused_fwd_kernel_wrapper", kDynPrimitives, kDyn2DGS),
+        ("kernels/projection/ProjectionPackedFwd.cu", "kernels/projection/ProjectionPackedFwd_kernel.cuh", "ProjectionPackedFwdDyn", "projection_packed_fwd_kernel_wrapper", kDynPrimitives, kDyn2DGS),
     ]:
         definition = extract_kernel_definition(filename, wrapper_name)
         map_header = ["typename SplatPrimitive", None, None]
@@ -293,6 +307,11 @@ def _generate_projection_bwd(prefix, source, wrapper_name, kernel_filename):
 
     generate_kernel_instantiation(prefix, definition, map_header, map_body, includes)
 
+    dyn_maps = [(prim, cam, dist) for prim in kDynPrimitives for cam, dist in kCameraVariants]
+    generate_kernel_instantiation(
+        prefix + "Dyn", definition, map_header, dyn_maps,
+        [(_primitive_include(m[0]), kernel_filename) for m in dyn_maps])
+
 
 def generate_ProjectionBwd():
     _generate_projection_bwd(
@@ -335,6 +354,19 @@ def generate_FusedProjectionBwdOptim():
     )] * 5
 
     generate_kernel_instantiation("FusedProjectionBwdOptim", definition, map_header, map_body, includes)
+
+    dyn_maps = [
+        (prim, cam, dist, sam, ctl, level)
+        for prim in kDynPrimitives
+        for cam, dist in kCameraVariants
+        for sam  in ("true", "false")
+        for ctl  in ("true", "false")
+        for level in ("0", "1")
+    ]
+    generate_kernel_instantiation(
+        "FusedProjectionBwdOptimDyn", definition, map_header, dyn_maps,
+        [(_primitive_include(m[0]), "kernels/optim/FusedProjectionBwdOptim_kernel.cuh")
+         for m in dyn_maps])
 
 
 def generate_RasterizationFwd():

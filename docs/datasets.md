@@ -185,6 +185,9 @@ background"). Left unset it resolves per dataset: cut out when the only masks
 are the images' alpha; ignore otherwise. An explicit policy retains precedence. `config.json` records the
 resolved value. The dense panel and trainer use the same Mask mode control;
 Don't use masks disables both alpha and sidecar masks.
+A training image whose mask, once decoded, keeps no pixel at all has nothing
+to train on and reads as a PSNR of 0; the trainer names the first three it
+decodes and logs the total when training ends. Cut out never counts as empty.
 
 Which files carry alpha is read from their headers, then settled by decoding
 the first, middle and last of them: an RGBA export that is opaque everywhere is
@@ -825,8 +828,9 @@ seam between the two tracks.
 
 ### The frame layout
 
-A `.360` is an MP4 with **two HEVC video tracks** (streams 0 and 5 for the
-video modes, 0 and 4 for timelapse -- enumerate them, do not hardcode).
+A `.360` is an MP4 with **two HEVC video tracks** (streams 0 and 5 on a MAX,
+0 and 4 on a MAX 2 or a MAX TimeWarp, 0 and 1 once GoPro's app has remuxed it --
+enumerate them, do not hardcode).
 Together they are a YouTube-style **EAC 3x2 cubemap**: the first track is the
 top row (LEFT, FRONT, RIGHT), the second the bottom (DOWN rot270, BACK rot90,
 UP rot270). Faces are square and as tall as a track. Each track carries three
@@ -835,8 +839,10 @@ two side faces, which is where the two lenses meet:
 
 | mode | track | face | strips | canvas |
 |---|---|---|---|---|
-| 5.6K | 4096x1344 | 1344 | 2 x 32 | 4032x2688 |
-| 3K   | 2272x736  | 736  | 2 x 32 | 2208x1472 |
+| 5.6K (MAX, MAX 2) | 4096x1344 | 1344 | 2 x 32 | 4032x2688 |
+| 3K (MAX)          | 2272x736  | 736  | 2 x 32 | 2208x1472 |
+| 8K (MAX 2, 10-bit) | 5952x1920 | 1920 | 2 x 96 | 5760x3840 |
+| 8K (MAX 2, 8-bit)  | 5888x1920 | 1920 | 2 x 64 | 5760x3840 |
 
 So `face = H` and `strip = (W - 3H)/2`, and the canvas is the frame with each
 strip cut at its middle -- which is exactly where each lens's copy of the seam
@@ -850,43 +856,97 @@ face=1344/strip=32 (1.24 against 1.50 for the constants in ffmpeg's
 unmerged `gopromax_opencl` patch, which are wrong). The canvas the filter
 graph builds is bit-identical to the one the in-process path assembles.
 
-### The MAX 2 layout, which is a different thing entirely
+### A MAX 2 that repeats one lens
 
-A MAX 2 writes 5952x1920 tracks, which the arithmetic above happily reads as
-`face=1920, strip=96` -- and that is wrong. Its tracks are **not** a cube map
-between them. Each one is a whole **equirectangular panorama of the sphere**,
-already stitched, with the sides padded to fill the frame:
+Some MAX 2 files hold only one lens's picture. The cube map is the usual one,
+but the second lens's half of it -- the outer half of each side face, the back
+face, and the halves of the down and up faces beside it -- repeats the first
+lens's picture turned 180 degrees about the vertical. Nothing in the file says
+so: `PRJT` is "EACO" and `PMOD` the same either way (`[48, 2016, 2016, 48]` at
+5952, `[32, 1984, 1984, 32]` at 5888), and so is the frame size. By firmware,
+on the files met so far:
 
-```
-5952 = 1008 + 3936 + 1008          3936 px = 360 deg, 10.933 px/deg
-1920 rows out of the 1968 a 2:1 panorama would want: +-87.8 deg of elevation
-```
+| firmware | tracks | lenses |
+|---|---|---|
+| H24.02.01.09.71 | 5952x1920 | both |
+| H24.02.01.14.00 | 4096x1344 | both |
+| H24.02.01.22.00 | 5888x1920 | both |
+| H24.02.01.12.70 | 5952x1920 | one, repeated |
+| H24.02.01.22.72 | 5952x1920 | one, repeated |
 
-The two tracks hold the same sphere in different orientations (the second is
-rolled about 90 degrees), so either alone is complete; the first is the one
-standing upright and is the only one read. The 1008 px of side padding repeat
-the far side of the panorama from the other lens, so they are dropped.
+Measured on `Clip 2.360` (12.70) and the 22.72 sample:
 
-Nothing about the frame size says where the panorama sits inside it, so the
-camera's own `PMOD` is what places it -- rows cut, then padding -- and both
-numbers have to agree about where the quarter turn lands or the file is
-refused. `PRJT` is "EACO" on both generations and cannot tell them apart; the
-MAX 2 writes a fourth `PMOD` entry and the MAX does not.
+- In the first track, each outer half face is the opposite inner half face
+  again, 3936 px over -- two faces and a strip, which is 180 degrees of
+  azimuth on the cube. SIFT finds 500-1400 matches between those halves, and
+  10-38 (all at the seam strips) on the two-lens files.
+- In the second track, the two halves of the down face are each other turned
+  180 degrees about the nadir (a similarity fit: 178.9 degrees, fixed point
+  (1014, 981)), and likewise the up face about the zenith (-179.4 degrees,
+  (4959, 973)).
+- The back face is the front face, turned as the cube map stores the back:
+  1282 matches, a pure quarter-turn of pixel coordinates to 2.6 px.
 
-These numbers were measured, not documented: the padding boundaries are the
-only strong column discontinuities in the frame (x=1008 and x=4944), which
-fixes the period at 3936; matching the two tracks against each other as one
-rotated sphere peaks at 175.6 degrees of elevation, which is what 10.933
-px/deg over 1920 rows predicts; and 60 frames of the cropped panorama
-reconstruct at **100% registered, 1.02 px mean reprojection** under the
-fixed-geometry equirectangular camera model, which no wrong projection does.
+Read as two lenses, such a file's back views are a second copy of the front
+ones posed facing the other way. A run that did so registered all its images
+at 0.62 px, but only by placing the back lens 4.8 units from the front one,
+behind the scene it copied. Its front views were sound: the front face as a
+pinhole of 1088 px on 2176 holds 0.57 px in its outer band over 67k
+observations, so the first track's middle 1920 px are a 90-degree face.
+
+Until this was understood, these files were read as a "panorama pair", a
+whole equirectangular panorama in each track. That put one lens's 184 degrees
+across 360 -- the numbers that seemed to place it (1008 = 960 + 48, 2016 =
+1920 + 96) are the cube map's own half faces and strips. The panorama-pair
+layout stays, for a file that is one: `--360-layout pair`, or the
+"(panorama pair)" entries of "Unwrap into". Auto never picks it -- the frames
+settle which lenses carry a picture, not the packing.
+
+The frames decide (`app/Pano360Probe.h`), for every file that says it is a
+.360 by its tags or its name: three early frames of the first track, at 0.5,
+1.5 and 3 s and half size, are read two ways (`pano360_evidence`):
+
+- **Seam echo.** In a two-lens cube map, the half strip after each cut is the
+  other lens's copy of the half strip before it, so the gradients there
+  correlate across one strip's shift: 0.64-0.91 on the 8K files, 0.00-0.03 on
+  the repeated ones. A 5.6K cube map's 32 px strip is no such copy: 0.00-0.22.
+- **Lens repeat.** The second lens's outer half faces against the first
+  lens's half faces 180 degrees round, as 16 px block means with each block
+  row's mean taken out (sky over ground matches between any two halves):
+  0.52-0.81 on the repeated files, 0.21 or below on every two-lens one, echo
+  or not.
+
+An echo means two lenses; otherwise a repeat of 0.4 or more means one, and
+the back lens starts switched off. Anything else -- a 5.6K file, or a start
+too dark or plain to show either -- keeps both. The CLI decodes in process
+where it can and with ffmpeg otherwise; the GUI's source probe decodes in
+process only while the preview may use the device, and asks an undecided file
+again once it may.
+
+The lenses are switched as a dual fisheye's are: "Front lens" and "Back lens"
+beside the source preview's view buttons (`PrepInput::active_lens`), or
+`--360-lenses auto|both|front|back`. The front lens is the one the first
+track's middle face looks through. A lens switched off drops its five views,
+the others keeping their folders (`cam5`..`cam9` are the back lens's whichever
+is on), and a panorama goes black over its half -- which is masked: the fixed
+areas cut it, shown as "Lens off" in their "Fisheye border" column, a border
+computed from the sphere rather than fitted (`app/SphereLenses.h`,
+`equirect_lens_region`), and `sam extract` writes the same masks itself
+beside the frames. A dual fisheye stitched to a panorama would cut its lens
+the same way. The source preview's first view is what the run will write, so
+a misread shows there before anything is extracted. On the 6 s `Clip 2.360`
+panorama run: 12 frames, each masked to its front half, 12 of 12 registered
+at 1.07 px.
 
 ### What it is unwrapped into
 
 `--360 faces` (the default) cuts **ten perspective views, five per lens**;
 `--360 equirect` makes one 2:1 panorama; the GUI offers the same two under
-"Unwrap into". (A MAX 2 is stitched already, so it gets **six** views instead
--- see below.) Faces are the default because a MAX file is **not stitched**:
+"Unwrap into", each with the layout to read the tracks as -- one row per 360
+video when there are several, each after the first starting as "same as
+above". (A panorama pair gets **six** views; a file read with one lens, that
+lens's five, or a panorama whose other half is black and masked.) Faces are
+the default because a MAX file is **not stitched**:
 the two lenses meet at azimuth +-90 degrees -- the centre line of the side
 faces -- with real parallax across that seam, and no single camera model
 describes both sides of it.
@@ -940,21 +1000,23 @@ lenses into one spherical camera, seam and all, and reconstruction downsamples
 it to `--max-image-size` (1600 px for the learned front ends at `--quality
 high`) -- about 4.4 px per degree, against 16.7 for a 1504 px face.
 
-### A MAX 2's views
+### Are the views pinhole?
 
-A stitched panorama has no seam to keep views off, so faces mode gives it a
-plain **cube of six** at 100 degrees, and equirect mode hands the panorama
-over as it is. The cube is stood on a corner -- face centres at +-35.26
-degrees of elevation, 120 apart in azimuth -- rather than axis-aligned:
+Yes. Every view is resampled from a projection the camera computed, so it is
+an ideal rectilinear camera, and reconstruction agrees. With the focal left
+free and OpenCV's distortion terms on top, 45 frames of each layout:
 
-- A panorama's poles are its own weak point, a few rows of source stretched
-  around the whole frame. A face pointed straight up or down is a starburst
-  through most of its area. Stood on a corner, no face centre is near a pole
-  and the smear is confined to face corners.
-- Every face then holds some horizon, which is what carries the features.
-  Measured on 38 frames of an 8K clip: **56% of images registered**
-  axis-aligned, **74%** stood on a corner, at 0.61 px mean reprojection. The
-  two faces that still lag are the ones looking at the operator and the mount.
+| capture | pinhole | OpenCV k1, k2 | OpenCV |
+|---|---|---|---|
+| MAX 5.6K cube map, 440 views | 100%, 0.69 px | 0.005, -0.001 | 100%, 0.67 px |
+| MAX 2 8K cube map, 390 views | 80%, 0.50 px | 0.0002-0.008, below 0.004 | 80%, 0.50 px |
+
+(The 80% is the view of the car bonnet the camera rode on.) The MAX 2's three
+view shapes all settle within 0.3% of the planned focal. On a MAX the half
+views come out 3% shorter along the axis that points away from the lens --
+fy 728 against 752 for the views above and below, fx 729 for those beside --
+the lens's own calibration near its rim, which the per-shape cameras of
+`--camera-mode single` absorb without a distortion model.
 
 ### What it cannot do for you
 
@@ -967,6 +1029,58 @@ degrees of elevation, 120 apart in azimuth -- rather than axis-aligned:
   `docs/notes/imu-gps-for-sfm.md` is the plan for what will.
 - **The operator.** Whoever is holding it is in the downward and rearward views
   of every frame of most captures, and wants masking out.
+
+### A dual fisheye, stitched by its own calibration
+
+A dual-fisheye file whose maker calibrated its lenses -- an Insta360 `.insv`
+(X4, X5, X4 Air, Antigravity A1) or its `.lrv`/`.prx` proxy, a DJI `.OSV`
+(Osmo 360, Osmo 360 II, Avata 360) or `.LRF`, an Xtra 360 `.XTV`/`.XRF`, a
+QooCam 3 Ultra `.mp4`, a folder of Insta360 `.insp` photos -- can be
+unwrapped the same two ways: "Stitch into" in Spirula Studio (one row per such
+input, "Fisheye lenses, as recorded" by default), `--360 faces|equirect` on
+the command line for a video (`off`, the lenses as recorded, unless asked).
+
+An `.insp` folder is stitched as it is imported, each photo through the
+calibration of the first photo of its size (each carries its own trailer),
+into a JPEG per view under the photo's name; its EXIF goes along, its focal
+dropped. A redo of the frames clears what the last cut or stitch wrote, since
+no photo of such a folder is ever moved there. A GoPro `.360` needs none of this: it is already a
+cube map, and its GPMF `LENS` is a serial, not a calibration.
+
+`app/Pano360.h` treats it as one more packing (`Fisheye`): the canvas is the
+two tracks side by side, or the one track of a proxy or a QooCam as it is,
+and a direction reads the lens whose axis it is nearer, through that lens's
+own model (`sfm/core/LensModel.h`, the same one the reconstruction refits).
+Within 2 degrees of the seam it reads both and blends. The stitch is at
+infinity: DJI states no baseline (its ladder's rung at infinity is the one
+read), and an Insta360's 32 mm between lenses doubles anything near the seam:
+1.8 degrees apart at a metre, 0.7 at the ceiling of a room. Faces are cut per lens as above, each
+lens's five fed by it alone.
+
+Which way is up is the first lens's picture's up, which every handheld here
+records upright. The two drones fly with their lenses vertical, so their
+calibration readers say up is the sky lens's axis: the A1's second track, the
+Avata 360's master lens. Anything else mounted sideways takes
+`--360-orient`.
+
+The lens switches work as on a `.360`: a lens off leaves its half of a
+panorama black and masked as a fixed area, and its faces out. The manifest
+marks a stitched capture `lens: false`, so its file's lens calibration is not
+applied to the views.
+
+A QooCam keeps its calibration in the `kvar` box's `LENS` string: per lens a
+digit, then 133 bytes in hex -- `KaNDaOC@mERa`, `ff 31 33`, the lens index,
+the u32 frame all lenses share side by side (13888 x 6944, each 6944 square),
+then floats f, cx, cy, theta k1..k4, 16 zero bytes, a rotation and a
+translation. The rotation is camera from world: read so, cables and a building
+edge meet across the seam to a pixel on three clips (firmware 1.0.0 and
+1.0.1); transposed, they slip 1.3 degrees. The translation's unit is not
+stated, so it is left out.
+
+Checked on one frame of every camera above, and end to end on 6 s of the X4
+with its second lens off: 12/12 frames masked and registered at 1.00 px. Twenty
+X5 `.insp` photos: as panoramas 20/20 at 1.06 px; as the first lens's five
+views, 100/100 at 0.44 px.
 
 ## Training after dataset creation
 
@@ -1154,8 +1268,8 @@ proxies, GoPro `.360`, which is followed as
 the sphere it packs); any other video is tracked through a lens the pass works
 out for itself and corrects as it goes -- focal, radial terms and centre.
 A focal given by hand is where that starts (`--slam-focal <px>`, with
-`--slam-fisheye`; the GUI's per-input "Focal (x width)" and lens model, or
-"Initial focal length (px)" under Advanced), and
+`--slam-fisheye`; in the GUI the input's lens model and the focal of its
+first row under Advanced > Mapping > "Starting intrinsics"), and
 is held as given with `--slam-lens-exact` (the GUI's "Exact" beside it),
 which the reconstruction then holds too. Areas drawn as never scene (the
 fixed areas of an input, `--slam-mask` with shapes as `sam mask --shape`

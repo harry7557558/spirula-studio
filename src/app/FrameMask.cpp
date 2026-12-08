@@ -814,6 +814,17 @@ bool rasterize_frame_mask(const FrameMask& m, int width, int height,
         }
         polyfill::fill_even_odd(px.data(), px.size() / 2, width, height, paths[k].data(), 1);
     }
+    // A lens region known exactly rather than fitted (SphereLenses.h).
+    std::vector<uint8_t> border_path;
+    if (m.border && m.border->kind == MaskShape::Kind::Path && m.border->pts.size() >= 6) {
+        border_path.assign((size_t)width * height, 0);
+        px.resize(m.border->pts.size());
+        for (size_t i = 0; i + 1 < m.border->pts.size(); i += 2) {
+            px[i] = m.border->pts[i] * (float)width;
+            px[i + 1] = m.border->pts[i + 1] * (float)height;
+        }
+        polyfill::fill_even_odd(px.data(), px.size() / 2, width, height, border_path.data(), 1);
+    }
 
     out.assign((size_t)width * height, 255);
     for (int y = 0; y < height; y++) {
@@ -837,7 +848,10 @@ bool rasterize_frame_mask(const FrameMask& m, int width, int height,
                 }
                 if (inside) keep = !s.remove;
             }
-            if (keep && m.border && m.border->rx > 0.0f && m.border->ry > 0.0f) {
+            if (keep && !border_path.empty()) {
+                keep = border_path[(size_t)y * width + x] != 0;
+            } else if (keep && m.border && m.border->kind == MaskShape::Kind::Ellipse &&
+                       m.border->rx > 0.0f && m.border->ry > 0.0f) {
                 const float du = (u - m.border->cx) / m.border->rx,
                             dv = (v - m.border->cy) / m.border->ry;
                 keep = du * du + dv * dv <= 1.0f;

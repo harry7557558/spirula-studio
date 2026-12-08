@@ -288,6 +288,63 @@ void bilagrid_depth_bwd_v1_grid(uint3 bid: SV_GroupID, uint ltid: SV_GroupThread
 }
 
 // ---------------------------------------------------------------------------
+// backward, tile-reduced (uniform, grid-grad only): v1_grid's per-pixel work
+// once per pixel instead of once per grid node that gathers it.
+// ---------------------------------------------------------------------------
+
+struct BdTileParams {
+    float* fp32;
+    uint* q16;
+    float2* vbounds;
+    float* depth;
+    float* scalars;
+    float* v_output;
+    float* v_bilagrid;
+    int* grid_indices;
+    int N, L, H, W, h, w;
+    int has_grid_indices;
+    int _pad0;
+};
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void bilagrid_depth_bwd_tile(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
+                             uniform BdTileParams p) {
+    const int ni = int(wg.z);
+    const int tx0 = int(wg.x) * kBgTile, ty0 = int(wg.y) * kBgTile;
+    const int wi = tx0 + int(tid) % kBgTile, hi = ty0 + int(tid) / kBgTile;
+    const BgTile t = bg_tile_cells(tx0, ty0, p.W, p.H, p.w, p.h);
+    const int g_id = p.has_grid_indices != 0 ? p.grid_indices[ni] : ni;
+    BgReader r = {p.fp32, p.q16, p.vbounds};
+
+    bool has_grad = false;
+    BgCells c;
+    float g[kBdChans] = {0.0f, 0.0f};
+    if (wi < p.w && hi < p.h) {
+        const int g_off = (ni * p.h + hi) * p.w + wi;
+        const float v_out = p.v_output[g_off];
+        if (v_out != 0.0f) {
+            float sr = p.depth[g_off] * p.scalars[g_id];
+            float x = float(wi) / float(p.w - 1) * float(p.W - 1);
+            float y = float(hi) / float(p.h - 1) * float(p.H - 1);
+            float z = sr / (sr + 1.0f);
+            z = min(max(z, 0.0f), 1.0f) * float(p.L - 1);
+            c = bg_cells_uniform(g_id * p.L * p.H * p.W * kBdChans, p.L, p.H,
+                                 p.W, kBdChans, x, y, z);
+            float a0 = exp(bg_trilerp(kValueQuant != 0, r, c, 0));
+            float a1 = bg_trilerp(kValueQuant != 0, r, c, 1);
+            float log_sr = log(sr);
+            float dr = v_out * exp(a0 * log_sr + a1);
+            g[0] = log_sr * dr * a0;
+            g[1] = dr;
+            has_grad = true;
+        }
+    }
+    bg_tile_reduce<kBdChans>(tid, t, has_grad, c, g, p.L, p.H, p.W, p.v_bilagrid,
+                             ni * p.L * p.H * p.W * kBdChans);
+}
+
+// ---------------------------------------------------------------------------
 // backward v1: depth-grad kernel (flat 256)
 // ---------------------------------------------------------------------------
 

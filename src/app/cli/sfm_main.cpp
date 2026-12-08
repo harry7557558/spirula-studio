@@ -317,17 +317,19 @@ static int tableFlag(SfmConfig& cfg, uint32_t cmd, const char* cmdname, const st
     return 0;
 }
 
-// --camera-model / --focal / --distortion: a bare value sets the dataset-wide
-// default (which is a table field), PREFIX=VALUE names one camera group (which
-// is not).
+// --camera-model / --focal / --distortion / --principal-point: a bare value
+// sets the dataset-wide default (a table field), PREFIX=VALUE names one camera
+// group (not one).
 static bool cameraOverride(SfmConfig& cfg, OverrideKind kind, const std::string& v,
                            std::set<std::string>& seen, std::string& err) {
-    const char* flag = kind == OverrideKind::Focal        ? "focal"
-                       : kind == OverrideKind::Distortion ? "distortion"
-                                                          : "camera-model";
-    const char* form = kind == OverrideKind::Focal        ? "F or PREFIX=F"
-                       : kind == OverrideKind::Distortion ? "k1,k2,... or PREFIX=k1,k2,..."
-                                                          : "MODEL or PREFIX=MODEL";
+    const char* flag = kind == OverrideKind::Focal            ? "focal"
+                       : kind == OverrideKind::Distortion     ? "distortion"
+                       : kind == OverrideKind::PrincipalPoint ? "principal-point"
+                                                              : "camera-model";
+    const char* form = kind == OverrideKind::Focal            ? "F or PREFIX=F"
+                       : kind == OverrideKind::Distortion     ? "k1,k2,... or PREFIX=k1,k2,..."
+                       : kind == OverrideKind::PrincipalPoint ? "CX,CY or PREFIX=CX,CY"
+                                                              : "MODEL or PREFIX=MODEL";
     if (!parseCameraOverride(v, kind, cfg.camera.overrides)) {
         err = std::string("bad --") + flag + " '" + v + "' (" + form + ")";
         return false;
@@ -339,6 +341,9 @@ static bool cameraOverride(SfmConfig& cfg, OverrideKind kind, const std::string&
             break;
         case OverrideKind::Distortion:
             cfg.distortion = v;
+            break;
+        case OverrideKind::PrincipalPoint:
+            cfg.principal_point = v;
             break;
         case OverrideKind::Model: {
             CamModel m;
@@ -354,11 +359,12 @@ static bool cameraOverride(SfmConfig& cfg, OverrideKind kind, const std::string&
     return true;
 }
 
-// The three flags above, recognized by name; false for anything else.
+// The four flags above, recognized by name; false for anything else.
 static bool cameraOverrideFlag(const std::string& a, OverrideKind& kind) {
     if (a == "--camera-model") kind = OverrideKind::Model;
     else if (a == "--focal") kind = OverrideKind::Focal;
     else if (a == "--distortion") kind = OverrideKind::Distortion;
+    else if (a == "--principal-point") kind = OverrideKind::PrincipalPoint;
     else return false;
     return true;
 }
@@ -367,7 +373,8 @@ static bool cameraOverrideFlag(const std::string& a, OverrideKind& kind) {
 // setup verification recorded in matches.bin rather than deriving its own (D47).
 static bool sawCameraFlags(const std::set<std::string>& seen) {
     static const char* kCameraFlags[] = {"camera-mode", "camera-model", "focal", "distortion",
-                                         "exif-focal", "exif-groups", "exif-focal-tol"};
+                                         "principal-point", "exif-focal", "exif-groups",
+                                         "exif-focal-tol"};
     for (const char* f : kCameraFlags)
         if (seen.count(f)) return true;
     return false;

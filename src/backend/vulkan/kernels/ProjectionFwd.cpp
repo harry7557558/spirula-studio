@@ -75,8 +75,8 @@ launch_projection_fwd_vk(
     const vkk::CamDistSpec cd = vkk::cam_dist_spec(camera_model, distortion, true);
 
     Vanilla3DGS<0>::WorldBuffer wb(in_splats);
-    const vkk::ColorSpec cs =
-        vkk::color_spec(color, vkk::row_coeffs(wb, num_sh_buffer));
+    const ColorSpec cs =
+        color_spec(color, vkk::row_coeffs(wb, num_sh_buffer));
 
     const uint32_t C = (uint32_t)std::get<2>(viewmats)[0];
 
@@ -208,8 +208,8 @@ static std::tuple<
 
     const int64_t N = num_splats;
     Vanilla3DGUT<0>::WorldBuffer wb(in_splats);
-    const vkk::ColorSpec cs =
-        vkk::color_spec(color, vkk::row_coeffs(wb, num_sh_buffer));
+    const ColorSpec cs =
+        color_spec(color, vkk::row_coeffs(wb, num_sh_buffer));
 
     const uint32_t C = (uint32_t)std::get<2>(viewmats)[0];
 

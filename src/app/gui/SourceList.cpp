@@ -82,6 +82,18 @@ std::string fresh_workspace(const std::string& base) {
     return base;
 }
 
+// The outermost DCIM folder at or above `p`, or empty if there is none.
+fs::path camera_media_root(const fs::path& p) {
+    fs::path at;
+    for (const fs::path& part : p) {
+        at /= part;
+        std::string n = part.string();
+        for (char& c : n) c = (char)std::tolower((unsigned char)c);
+        if (n == "dcim") return at;
+    }
+    return {};
+}
+
 // Is this folder the `images/` of a dataset folder, rather than a folder of
 // photos that happens to hold them? (resolve_photo_folder is what put us here.)
 bool named_images(const fs::path& p) {
@@ -128,6 +140,8 @@ PrepInput make_source(const std::string& path, bool use_found_masks) {
         if (!use_found_masks) s.mask_dir.clear();
         s.packed_lenses = probe_packed_lenses(s.path);
         if (s.packed_lenses >= 2) s.rig = kRigOwn;
+        // Insta360 photos can be stitched, as their videos are.
+        if (s.packed_lenses >= 2) s.pano360_fit.fisheye = packed_photo_stitch(first_packed_photo(s.path));
         s.heif = folder_has_heif(s.path);
     }
     s.camera_model = default_lens(s);
@@ -136,14 +150,18 @@ PrepInput make_source(const std::string& path, bool use_found_masks) {
 
 
 void probe_sources(std::vector<PrepInput>& sources,
-                   const std::string& ffmpeg_exe) {
+                   const std::string& ffmpeg_exe,
+                   const app::Pano360BuiltinGate& builtin) {
     static const std::atomic<bool> never{false};
     // What a .360 actually holds: the extraction plan and the lens both follow
     // from the packing, not from the extension.
     for (PrepInput& s : sources) {
-        if (!s.is_video || s.pano360.valid() || !is_pano360_path(s.path)) continue;
-        const Pano360Probe p = probe_pano360(ffmpeg_exe, s.path, never);
-        s.pano360 = p.layout;
+        if (!s.is_video || s.pano360_fit.any() || !may_be_360(s.path)) continue;
+        const Pano360Probe p = probe_pano360(ffmpeg_exe, s.path, never, builtin);
+        s.pano360_fit = p.fit;
+        // A back lens found repeating the front starts switched off.
+        if (p.fit.found.lenses == 1 && s.active_lens < 0) s.active_lens = 0;
+        s.pano360 = p.fit.found;
         s.pano360_unsupported = p.unsupported;
     }
     // A file with several lenses starts as a rig of its own; the row can
@@ -296,6 +314,11 @@ std::string workspace_base(const std::vector<PrepInput>& sources, bool& exact) {
         const fs::path dir = fs::path(sources[0].path).parent_path();
         base = (dir / (dir.filename().string() + "_dataset")).string();
     }
+    // Beside a camera card's DCIM/, not in it: the camera can stop listing its
+    // own videos once thousands of other files land there.
+    const fs::path dcim = camera_media_root(base);
+    if (!exact && !dcim.empty() && !dcim.parent_path().empty())
+        base = (dcim.parent_path() / fs::path(base).filename()).string();
     return base;
 }
 
@@ -323,9 +346,119 @@ bool workspace_named_by(const std::vector<PrepInput>& sources, const std::string
 }
 
 
+bool in_camera_folder(const std::string& path) {
+    return !path.empty() && !camera_media_root(fs::path(path)).empty();
+}
+
 bool any_pano360(const std::vector<PrepInput>& sources) {
     for (const PrepInput& s : sources)
         if (s.pano360.valid()) return true;
+    return false;
+}
+
+bool any_pano360_fit(const std::vector<PrepInput>& sources) {
+    for (const PrepInput& s : sources)
+        if (s.pano360_fit.any()) return true;
+    return false;
+}
+
+void settle_source_pano(std::vector<PrepInput>& sources, app::Pano360Options& pano) {
+    // One pass in the order the rows are listed. A .360 row and a dual fisheye
+    // choose from different lists, so a row follows only one of its own kind
+    // straight above it; each kind's first row is the job's.
+    enum class Kind { None, Unwrap, Stitch };
+    Kind above_kind = Kind::None;
+    bool first_unwrap = true, first_stitch = true;
+    app::Pano360Mode mode = app::Pano360Mode::Off;   // the .360 above's; Off = the job's
+    app::Pano360Read read = app::Pano360Read::Auto;
+    app::Pano360Mode stitch = pano.stitch;            // the dual fisheye above's
+    for (PrepInput& s : sources) {
+        const bool fisheye = s.pano360_fit.fisheye.valid();
+        if (!fisheye && !s.pano360_fit.any() && !s.pano360.valid()) continue;
+        const Kind kind = fisheye ? Kind::Stitch : Kind::Unwrap;
+        const bool may_follow = above_kind == kind;
+        above_kind = kind;
+        if (fisheye) {
+            // Off is "as recorded" here, not "the job's".
+            if (first_stitch) {
+                if (!s.pano_follows) pano.stitch = s.stitch;
+                s.stitch = stitch = pano.stitch;
+                s.pano_follows = true;
+                first_stitch = false;
+                continue;
+            }
+            if (!may_follow) s.pano_follows = false;
+            else if (!s.pano_follows && s.stitch == stitch) s.pano_follows = true;
+            if (s.pano_follows) s.stitch = stitch;
+            else stitch = s.stitch;
+            continue;
+        }
+        if (first_unwrap) {
+            // Nothing above it, so a row the removal of the one above promoted
+            // keeps what it was read as by becoming the job's.
+            if (s.pano_mode != app::Pano360Mode::Off) {
+                pano.mode = s.pano_mode;
+                pano.read = s.pano_read;
+            }
+            s.pano_mode = app::Pano360Mode::Off;
+            s.pano_follows = true;
+            first_unwrap = false;
+            continue;
+        }
+        const app::Pano360Mode above_mode = mode == app::Pano360Mode::Off ? pano.mode : mode;
+        const app::Pano360Read above_read = mode == app::Pano360Mode::Off ? pano.read : read;
+        if (!may_follow) {
+            // What it was read as becomes its own choice.
+            if (s.pano_follows || s.pano_mode == app::Pano360Mode::Off) {
+                s.pano_mode = above_mode;
+                s.pano_read = above_read;
+            }
+            s.pano_follows = false;
+        } else if (!s.pano_follows && (s.pano_mode == app::Pano360Mode::Off ||
+                                       (s.pano_mode == above_mode && s.pano_read == above_read))) {
+            // Choosing what the row above has is following it.
+            s.pano_follows = true;
+        }
+        if (s.pano_follows) {
+            s.pano_mode = mode;
+            s.pano_read = read;
+        } else {
+            mode = s.pano_mode;
+            read = s.pano_read;
+        }
+    }
+    // With no .360 the job's mode is the first stitch's, so a preset saved
+    // off it speaks of what is stitched.
+    if (first_unwrap && !first_stitch && pano.stitch != app::Pano360Mode::Off) pano.mode = pano.stitch;
+}
+
+bool apply_pano_read(std::vector<PrepInput>& sources, app::Pano360Options& pano) {
+    settle_source_pano(sources, pano);
+    bool changed = false;
+    for (PrepInput& s : sources) {
+        if (!s.pano360_fit.any()) continue;
+        const app::Pano360Layout l = input_layout(pano, s);
+        if (l == s.pano360) continue;
+        // A stitch has no lens circle to cut; as recorded again, its lenses do.
+        if (s.pano360_fit.fisheye.valid() && l.valid() != s.pano360.valid()) {
+            s.stencil.detect_border = !l.valid();
+            for (auto& [camera, cs] : s.stencil.cameras) cs.detect_border = cs.detect_border && !l.valid();
+        }
+        s.pano360 = l;
+        changed = true;
+        // Tracks left as they are again: the lens a file of theirs has.
+        if (!l.valid()) {
+            s.camera_model = default_lens(s);
+            s.focal_factor = 0.0f;
+            s.lens_exact = false;
+        }
+    }
+    return changed;
+}
+
+bool pano_read_unfit(const std::vector<PrepInput>& sources, const app::Pano360Options& pano) {
+    for (const PrepInput& s : sources)
+        if (!s.pano360_fit.fits(input_pano(pano, s).read)) return true;
     return false;
 }
 
@@ -335,18 +468,6 @@ bool any_fisheye_or_pano_lens(const std::vector<PrepInput>& sources,
          camera_group_models(sources, camera_groups(sources), fallback))
         if (sfm_model_is_fisheye(m) || m == "equirectangular") return true;
     return false;
-}
-
-
-// The size box shows what the run will actually use, not a zero standing for
-// "work it out later": it is the one number here a user might want to change.
-void reset_pano_size(const std::vector<PrepInput>& sources,
-                     app::Pano360Options& pano) {
-    for (const PrepInput& s : sources)
-        if (s.pano360.valid()) {
-            pano.size = app::pano360_default_size(s.pano360, pano);
-            return;
-        }
 }
 
 
@@ -387,18 +508,25 @@ void normalize_source_lenses(std::vector<PrepInput>& sources,
     const std::vector<CameraGroup> groups = camera_groups(sources);
     if (groups.empty()) return;
     std::string above;
+    bool above_views = false;
     for (size_t i = 0; i < groups.size(); i++) {
         std::string& m = group_model(sources, groups[i]);
+        const PrepInput& in = sources[groups[i].input];
+        const bool views = in.pano360.valid();
         if (i == 0) {
             // Nothing above to inherit from, so a row the removal of the one
             // above just promoted keeps what it was resolving to.
             if (m.empty()) m = camera_model;
-            if (m.empty()) m = default_lens(sources[groups[i].input]);
-            above = m;
-            continue;
+            if (m.empty()) m = default_lens(in);
+        } else if (views != above_views) {
+            // A 360 file's views take their lens from its unwrap (apply_pano_lens),
+            // so a flat input never follows one, nor one a flat input.
+            if (m.empty()) m = views ? above : default_lens(in);
+        } else if (m == above) {
+            m.clear();
         }
-        if (m == above) m.clear();
-        else if (!m.empty()) above = m;
+        if (!m.empty()) above = m;
+        above_views = views;
     }
     // A group whose images are the whole capture carries no prefix, so nothing
     // names it on the command line -- the dataset-wide --camera-model is what
@@ -443,15 +571,18 @@ void apply_lens_to_sources(std::vector<PrepInput>& sources, SfmJob& sfm,
 
 void apply_pano_lens(std::vector<PrepInput>& sources, SfmJob& sfm,
                      ColmapJob& colmap) {
-    const app::Pano360Options& p = sfm.prep.pano;
-    if (p.mode == app::Pano360Mode::Off) return;
-    const bool faces = p.mode == app::Pano360Mode::Faces;
+    if (sfm.prep.pano.mode == app::Pano360Mode::Off) return;
     // All ten views share one focal length in PIXELS, and the factor is
     // resolved against the first image in the tree -- cam0, the view on the
     // lens axis, which is the 90-degree one this halves (build_manifest).
-    const float focal = faces ? 0.5f : 0.0f;
+    bool any_faces = false;
     for (PrepInput& s : sources) {
         if (!s.pano360.valid()) continue;
+        const app::Pano360Mode mode = input_pano(sfm.prep.pano, s).mode;
+        if (mode == app::Pano360Mode::Off) continue;
+        const bool faces = mode == app::Pano360Mode::Faces;
+        const float focal = faces ? 0.5f : 0.0f;
+        any_faces = any_faces || faces;
         s.camera_model = faces ? "pinhole" : "equirectangular";
         s.focal_factor = focal;
         // The faces' focal is the plan's own, exactly half the width.
@@ -464,11 +595,27 @@ void apply_pano_lens(std::vector<PrepInput>& sources, SfmJob& sfm,
     if (!sources.empty() && sources[0].pano360.valid())
         sfm.camera_model = sources[0].camera_model;
     // COLMAP has no spherical model; only the faces can reach that engine.
-    if (faces) {
+    if (any_faces) {
         colmap.camera_model = "PINHOLE";
-        colmap.init_focal_factor = focal;
+        colmap.init_focal_factor = 0.5f;
     }
     normalize_source_lenses(sources, sfm.camera_model);
+}
+
+
+void apply_pano_sharing(const std::vector<PrepInput>& sources, SfmJob& sfm,
+                        ColmapJob& colmap) {
+    // Views of one mode and width are one camera -- one focal, one centre, no
+    // distortion -- so folder grouping would hand bundle adjustment six
+    // copies of it to drift apart.
+    const app::Pano360Options& pano = sfm.prep.pano;
+    bool all = !sources.empty();
+    for (const PrepInput& s : sources)
+        all = all && s.pano360.valid() &&
+              input_pano(pano, s).mode == input_pano(pano, sources[0]).mode &&
+              input_pano_size(pano, s) == input_pano_size(pano, sources[0]);
+    sfm.camera_mode = all ? 0 : 1;
+    colmap.camera_mode = all ? 0 : 1;
 }
 
 
@@ -488,29 +635,26 @@ void apply_capture_defaults(std::vector<PrepInput>& sources, SfmJob& sfm,
                             ColmapJob& colmap) {
     normalize_source_fps(sources, sfm.prep.video_fps);
     if (sources.empty()) return;
-    const bool dual = is_dual_lens(sources[0]);
+    apply_pano_read(sources, sfm.prep.pano);
+    const bool dual = is_dual_lens(sources[0]) ||
+                      (!sources[0].pano360.valid() && sources[0].video_tracks >= 2);
     sfm.pairs = kPairsPrefilter;
     apply_capture_order(sources, colmap);
     colmap.seq_loop_closure = true;   // if switched to sequential
     if (has_fisheye_lens(sources[0])) {
         colmap.camera_model = "THIN_PRISM_FISHEYE";
     }
-    // Several inputs are several cameras, and so is one dual-lens file.
+    // Several inputs are several cameras, and so is one file of two lenses.
     if (sources.size() > 1 || dual) {
         sfm.camera_mode = 1;
         colmap.camera_mode = 1;
     }
     if (any_pano360(sources)) {
-        // Every view of every 360 input is the same camera by construction --
-        // one focal, one centre, no distortion -- so folder grouping would hand
-        // bundle adjustment six copies of it to drift apart.
-        bool all = true;
-        for (const PrepInput& s : sources) all = all && s.pano360.valid();
-        sfm.camera_mode = all ? 0 : 1;
-        colmap.camera_mode = all ? 0 : 1;
         if (sfm.prep.pano.mode == app::Pano360Mode::Off)
             sfm.prep.pano.mode = app::Pano360Mode::Faces;
-        reset_pano_size(sources, sfm.prep.pano);
+        // Each input's views take its own width (input_pano_size), not the first one's.
+        sfm.prep.pano.size = 0;
+        apply_pano_sharing(sources, sfm, colmap);
         apply_pano_lens(sources, sfm, colmap);
     }
 }
@@ -537,13 +681,13 @@ void dataset_adapt_preset(const std::string& preset,
 void resolve_source_lenses(std::vector<PrepInput>& sources, SfmJob& sfm,
                            ColmapJob& colmap) {
     if (sources.empty()) return;
+    apply_pano_read(sources, sfm.prep.pano);
     if (any_pano360(sources)) {
         // Nothing on the panel can say "leave the packed tracks alone", and
         // the combo draws that state as "views", so a preset saved off a flat
         // capture must not be able to leave a 360 one in it.
         if (sfm.prep.pano.mode == app::Pano360Mode::Off)
             sfm.prep.pano.mode = app::Pano360Mode::Faces;
-        if (sfm.prep.pano.size <= 0) reset_pano_size(sources, sfm.prep.pano);
         apply_pano_lens(sources, sfm, colmap);
         return;
     }

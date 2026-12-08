@@ -52,7 +52,7 @@ void fused_projection_bwd_optimizer_3dgs(
     const float lr_opacs,
     const float lr_features_dc,
     const float lr_features_sh,
-    [[maybe_unused]] const float lr_features_sb,  // SH-only primitive
+    const float lr_features_sb,
     const float max_gauss_ratio,
     const float scale_regularization_weight,
     const float mcmc_opacity_reg_weight,
@@ -68,6 +68,7 @@ void fused_projection_bwd_optimizer_3dgs(
     bool use_scale_agnostic_mean,
     bool color_trust_linear,
     float eps_tr,
+    bool sh_relative_step,
     std::variant<int32_t, TorchTensorView> step,
     int quantization_level
 );
@@ -105,7 +106,7 @@ void fused_projection_bwd_optimizer_mip(
     const float lr_opacs,
     const float lr_features_dc,
     const float lr_features_sh,
-    [[maybe_unused]] const float lr_features_sb,  // SH-only primitive
+    const float lr_features_sb,
     const float max_gauss_ratio,
     const float scale_regularization_weight,
     const float mcmc_opacity_reg_weight,
@@ -121,6 +122,7 @@ void fused_projection_bwd_optimizer_mip(
     bool use_scale_agnostic_mean,
     bool color_trust_linear,
     float eps_tr,
+    bool sh_relative_step,
     std::variant<int32_t, TorchTensorView> step,
     int quantization_level
 );
@@ -158,7 +160,7 @@ void fused_projection_bwd_optimizer_3dgut(
     const float lr_opacs,
     const float lr_features_dc,
     const float lr_features_sh,
-    [[maybe_unused]] const float lr_features_sb,  // SH-only primitive
+    const float lr_features_sb,
     const float max_gauss_ratio,
     const float scale_regularization_weight,
     const float mcmc_opacity_reg_weight,
@@ -174,6 +176,7 @@ void fused_projection_bwd_optimizer_3dgut(
     bool use_scale_agnostic_mean,
     bool color_trust_linear,
     float eps_tr,
+    bool sh_relative_step,
     std::variant<int32_t, TorchTensorView> step,
     int quantization_level
 );

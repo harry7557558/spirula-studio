@@ -22,19 +22,7 @@ namespace gui {
 
 void GuiApp::draw_menu_bar() {
     if (!ImGui::BeginMenuBar()) return;
-    // The mark and the name, where a reader starts.
-    if (const unsigned tex = app_icon_texture()) {
-        const float s = ImGui::GetFontSize() * 1.15f;
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        const float y = p.y + 0.5f * (ImGui::GetFrameHeight() - s);
-        ImGui::Dummy(ImVec2(s, ImGui::GetFrameHeight()));
-        ImGui::GetWindowDrawList()->AddImageRounded((ImTextureID)(intptr_t)tex, ImVec2(p.x, y),
-                                                    ImVec2(p.x + s, y + s), ImVec2(0, 0),
-                                                    ImVec2(1, 1), IM_COL32_WHITE, s * 0.22f);
-        ImGui::SameLine(0.0f, px(8.0f));
-    }
-    ui::Text(spirula::i18n::msg::brand::product);
-    ImGui::SameLine(0.0f, px(18.0f));
+    // No mark or name here: the window's own title bar already carries both.
     if (ui::BeginMenu(msg::menu_file)) {
         if (ui::MenuItem(msg::menu_open_dataset, chord_label(ImGuiMod_Ctrl | ImGuiKey_O).c_str())) {
             open_pick(PickAction::OpenDataset, msg::menu_open_dataset.get(),

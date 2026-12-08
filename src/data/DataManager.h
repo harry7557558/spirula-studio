@@ -390,6 +390,13 @@ public:
     // closes, so the next fetch throws instead of blocking forever.
     void resolve_data_error(bool retry);
 
+    // ---- Masks ------------------------------------------------------------
+
+    // Training images whose mask, as decoded, keeps no pixel, so they have
+    // nothing to train on. Each one is returned by the first call after a
+    // decode finds it, and never again.
+    std::vector<int32_t> take_empty_masks();
+
     // ---- View stats -------------------------------------------------------
 
     // Per POST-split camera: the sum and count of the render counters of the

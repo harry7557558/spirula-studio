@@ -13,6 +13,7 @@
 // transition (the rest of its row is skipped, the next row still runs), and
 // batch_check_row() reports the reasons a row will fail BEFORE anything starts.
 
+#include "app/Pano360Probe.h"
 #include "app/gui/DatasetPreset.h"
 #include "app/gui/MeshPreset.h"
 #include "config/TrainConfig.h"
@@ -221,7 +222,8 @@ bool batch_model_needs(const BatchRow& row, BatchModelNeeds& out);
 bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
                              std::vector<PrepInput>& sources,
                              DatasetSettings& settings, std::string& workspace,
-                             std::string& error);
+                             std::string& error,
+                             const app::Pano360BuiltinGate& builtin = {});
 
 // The config a row's `variant`-th training run uses; `dataset` and the two
 // folders beside it are what the Train stage resolved. `preset_base` comes

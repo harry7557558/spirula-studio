@@ -238,6 +238,10 @@ public:
     // says whether to; 0 when the document has no siblings.
     virtual int linked_count() const { return 0; }
     virtual void set_linked(bool on) { (void)on; }
+    // Dense clouds a save of `target` over the dataset would move with the
+    // cameras, and the switch that says whether it does.
+    virtual int dense_to_move(int target) const { (void)target; return 0; }
+    virtual void set_move_dense(bool on) { (void)on; }
     // What "Save" (as opposed to "Save a copy") would overwrite in this
     // target's format, "" when there is no such file to write back to.
     virtual std::string default_save_path(int target) const { (void)target; return {}; }

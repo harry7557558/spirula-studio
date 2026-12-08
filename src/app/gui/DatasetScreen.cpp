@@ -137,14 +137,15 @@ void GuiApp::draw_dataset_form(float height, bool running) {
         ui::EndCard();
     }
 
-    ui::BeginCard("##dscard_advanced");
-    ImGui::BeginDisabled(dataset_locked(Stage::Features));
-    if (effective_engine() == Engine::BuiltIn) draw_sfm_advanced();
-    else                                       draw_colmap_options();
-    ImGui::EndDisabled();
-    // Tool locations are settings of the application, not of the run.
-    draw_tool_locations();
-    ui::EndCard();
+    // The fold sits between the cards; each part of Advanced is its own card.
+    ImGui::Spacing();
+    _ds_advanced = ui::CollapsingHeader(dmsg::section_advanced);
+    if (_ds_advanced) {
+        draw_frames_advanced();
+        const bool locked = dataset_locked(Stage::Features);
+        if (effective_engine() == Engine::BuiltIn) draw_sfm_advanced(locked);
+        else                                       draw_colmap_options(locked);
+    }
 
     ImGui::EndChild();
 
@@ -408,6 +409,10 @@ void GuiApp::draw_new_dataset() {
             _segment.close();
         } else {
             _segment.set_workspace(_workspace);
+            _segment.set_known_border(
+                _mask_preview_scan < 0 && _border_enable
+                    ? input_lens_border(_sfm_job.prep.pano, _sources[(size_t)_mask_preview_input])
+                    : std::nullopt);
             // Rows that read "same as above" of what it edits follow the edit.
             const StencilTable t = stencil_table();
             const int edited = panel_owner(t);

@@ -1385,7 +1385,7 @@ constexpr int kHullCells = 64;
 std::vector<std::string> write_region_masks(const ParsedDataset& ds, const double* xyz, int64_t n_pts,
                                             const uint8_t* point_inside,
                                             const std::string& dir, bool flip_existing,
-                                            double* masked_share, const Region* region,
+                                            RegionMaskStats* stats, const Region* region,
                                             const Sim3& to_region) {
     constexpr int kScale = 4;
     // pixel_ray is a Newton solve under a lens, so rays are exact every
@@ -1397,6 +1397,7 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
     std::error_code ec;
     fs::create_directories(dir, ec);
     double masked = 0, total = 0;
+    int64_t empty = 0;
     // Typical spacing between neighbouring points: a point covers that much
     // around it, so near surfaces hide what lies behind their sparse samples.
     double spacing = 0;
@@ -1438,7 +1439,7 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
             boxes[(size_t)b].h[r] = 0.5 * (hi[r] - lo[r]);
         }
     }
-#pragma omp parallel for schedule(dynamic, 4) reduction(+ : masked, total)
+#pragma omp parallel for schedule(dynamic, 4) reduction(+ : masked, total, empty)
     for (int64_t i = 0; i < n_cam; i++) {
         const FrameView f = frame_view(ds, i);
         const int gw = std::max(1, (f.cam.width + kScale - 1) / kScale);
@@ -1587,8 +1588,11 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
                 stbi_image_free(img);
             }
         }
-        for (uint8_t k : keep) masked += k == 0;
+        int64_t dropped = 0;
+        for (uint8_t k : keep) dropped += k == 0;
+        masked += (double)dropped;
         total += (double)keep.size();
+        empty += dropped == (int64_t)keep.size();
         // Written in the loader's polarity: it flips every mask when asked to.
         if (flip_existing)
             for (uint8_t& k : keep) k = (uint8_t)(255 - k);
@@ -1597,7 +1601,10 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
         out[(size_t)i] = (fs::path(dir) / name).string();
         stbi_write_png(out[(size_t)i].c_str(), gw, gh, 1, keep.data(), gw);
     }
-    if (masked_share) *masked_share = total > 0 ? masked / total : 0.0;
+    if (stats) {
+        stats->masked_share = total > 0 ? masked / total : 0.0;
+        stats->empty_frames = empty;
+    }
     return out;
 }
 
@@ -1665,14 +1672,15 @@ std::string region_mask_key(const ParsedDataset& ds, const double* xyz, int64_t 
 
 // Copies a kept set to `dir` if it is the one for `key` and every file has its recorded size.
 bool reuse_region_masks(const fs::path& entry, const std::string& key, int64_t n_cam, const std::string& dir,
-                        std::vector<std::string>& out, double* masked_share) {
+                        std::vector<std::string>& out, RegionMaskStats* stats) {
     try {
         std::error_code ec;
         const fs::path manifest = entry / kRegionMaskManifest;
         if (!fs::is_regular_file(manifest, ec)) return false;
         const JsonValue m = json_parse_file(manifest.string());
         const JsonValue* revision = m.find("revision"), *name = m.find("key"), *sizes = m.find("bytes"), *share = m.find("masked_share");
-        if (!revision || !name || !sizes || !share || revision->as_double(-1) != kRegionMaskRevision || name->str != key ||
+        const JsonValue* empty = m.find("empty_frames");
+        if (!revision || !name || !sizes || !share || !empty || revision->as_double(-1) != kRegionMaskRevision || name->str != key ||
             !sizes->is_array() || (int64_t)sizes->arr.size() != n_cam) return false;
         for (int64_t i = 0; i < n_cam; i++) {
             const auto size = fs::file_size(entry / mask_name(i), ec);
@@ -1685,7 +1693,10 @@ bool reuse_region_masks(const fs::path& entry, const std::string& key, int64_t n
             if (ec) return false;
             out[(size_t)i] = to.string();
         }
-        if (masked_share) *masked_share = share->as_double(0);
+        if (stats) {
+            stats->masked_share = share->as_double(0);
+            stats->empty_frames = (int64_t)empty->as_double(0);
+        }
         // Its time of last use, which decides what is dropped when the cache is full.
         fs::last_write_time(manifest, fs::file_time_type::clock::now(), ec);
         return true;
@@ -1697,7 +1708,7 @@ bool reuse_region_masks(const fs::path& entry, const std::string& key, int64_t n
 // Publishes `files` as the set for `key` by renaming a finished folder into place, then drops
 // the sets used longest ago and any folder an interrupted run left half written.
 void keep_region_masks(const fs::path& cache_root, const std::string& key, const std::vector<std::string>& files,
-                       double masked_share) {
+                       const RegionMaskStats& stats) {
     fs::path staging;
     std::error_code ec;
     try {
@@ -1709,7 +1720,8 @@ void keep_region_masks(const fs::path& cache_root, const std::string& key, const
         staging = reserve_file_directory(entry);
         JsonWriter w;
         w.object().field("revision", kRegionMaskRevision).field("key", key).field("frames", (long long)files.size());
-        w.field_raw("masked_share", json_number_exact(masked_share)).key("bytes").array();
+        w.field_raw("masked_share", json_number_exact(stats.masked_share));
+        w.field("empty_frames", (long long)stats.empty_frames).key("bytes").array();
         for (size_t i = 0; i < files.size(); i++) {
             const fs::path to = staging / mask_name((int64_t)i);
             fs::copy_file(files[i], to);
@@ -1750,23 +1762,23 @@ void keep_region_masks(const fs::path& cache_root, const std::string& key, const
 std::vector<std::string> cached_region_masks(const ParsedDataset& ds, const double* xyz, int64_t n_pts,
                                              const uint8_t* point_inside, const std::string& dir,
                                              bool flip_existing, const std::string& cache_root,
-                                             double* masked_share, const Region* region, const Sim3& to_region,
+                                             RegionMaskStats* stats, const Region* region, const Sim3& to_region,
                                              bool* reused) {
     if (reused) *reused = false;
     if (cache_root.empty())
-        return write_region_masks(ds, xyz, n_pts, point_inside, dir, flip_existing, masked_share, region, to_region);
+        return write_region_masks(ds, xyz, n_pts, point_inside, dir, flip_existing, stats, region, to_region);
     const RegionHull hull = region ? RegionHull(*region, kHullCells) : RegionHull();
     const std::string key = region_mask_key(ds, xyz, n_pts, point_inside, flip_existing, hull, to_region);
     const fs::path root = fs::path(cache_root);
     std::vector<std::string> out((size_t)ds.num_cameras);
-    if (reuse_region_masks(root / key, key, ds.num_cameras, dir, out, masked_share)) {
+    if (reuse_region_masks(root / key, key, ds.num_cameras, dir, out, stats)) {
         if (reused) *reused = true;
         return out;
     }
-    double share = 0;
-    out = write_region_masks(ds, xyz, n_pts, point_inside, dir, flip_existing, &share, region, to_region);
-    if (masked_share) *masked_share = share;
-    keep_region_masks(root, key, out, share);
+    RegionMaskStats written;
+    out = write_region_masks(ds, xyz, n_pts, point_inside, dir, flip_existing, &written, region, to_region);
+    if (stats) *stats = written;
+    keep_region_masks(root, key, out, written);
     return out;
 }
 

@@ -145,8 +145,8 @@ __device__ __forceinline__ float get_pix_value(
 }
 
 // The mask every stage below reads: the image mask, plus (when `sat` is
-// positive) a pixel both images clip above, which carries no recoverable
-// error. Out-of-image taps read unmasked, as the mask fetch does.
+// positive) a pixel the photo `img2` clips in any channel, whose structure
+// is not recorded. Out-of-image taps read unmasked, as the mask fetch does.
 __device__ __forceinline__ bool get_pix_mask(
     SsimImg img1, SsimImg img2, float sat,
     const uint8_t* masks,
@@ -160,10 +160,8 @@ __device__ __forceinline__ bool get_pix_mask(
         return true;
     if ((unsigned)x >= (unsigned)W || (unsigned)y >= (unsigned)H)
         return true;
-    float3 a = pixel_load3(img1.p, img1.f, (size_t)(b * H + y) * W + x);
     float3 c = pixel_load3(img2.p, img2.f, (size_t)(b * H + y) * W + x);
-    return fminf(fminf(a.x, a.y), a.z) <= sat ||
-           fminf(fminf(c.x, c.y), c.z) <= sat;
+    return fmaxf(fmaxf(c.x, c.y), c.z) < sat;
 }
 
 // ------------------------------------------
@@ -1202,9 +1200,12 @@ __global__ void __launch_bounds__(256) _ssim_bt_kernel(
     constexpr int NW = (S * S + kThreads - 1) / kThreads;
     __shared__ float sm[2 * L * L + 5 * L * S];
     __shared__ float smap[T * T];
+    // get_pix_mask over the L tile, one bit a pixel: it was evaluated ~10x per pixel.
+    __shared__ uint32_t keep_bits[(L * L + 31) / 32];
     const int tid = threadIdx.x;
     const int b = blockIdx.z;
     const int sx0 = blockIdx.x * T, sy0 = blockIdx.y * T;
+    auto kept = [&](int i) { return ((keep_bits[i >> 5] >> (i & 31)) & 1u) != 0u; };
     float* lm_out = map_mode != 0 ? loss_map : nullptr;
     const float grad = dL_dmap / (3.0f * B * W * H);
     float* tile = sm;                       // [L][L][2]
@@ -1216,6 +1217,15 @@ __global__ void __launch_bounds__(256) _ssim_bt_kernel(
     float* scr = adjb + 3 * S * S;          // [S][T][3]
     float val = 0.0f;
 
+    for (int i0 = 0; i0 < L * L; i0 += kThreads) {
+        const int i = i0 + tid;
+        const bool k = i < L * L &&
+            get_pix_mask(img1, img2, sat, masks, b, sy0 + i / L - 2 * HALO,
+                         sx0 + i % L - 2 * HALO, B_mask, H_mask, W_mask, H, W);
+        const uint32_t bits = __ballot_sync(0xffffffffu, k);
+        if ((tid & 31) == 0 && i < L * L) keep_bits[i >> 5] = bits;
+    }
+
     for (int ci = 0; ci < 3; ++ci) {
         float m[NW][5];   // pass 0's window sums
         float gb[NW][3];  // the blurred branch's adjoints
@@ -1224,8 +1234,7 @@ __global__ void __launch_bounds__(256) _ssim_bt_kernel(
             __syncthreads();
             for (int i = tid; i < L * L; i += kThreads) {
                 int gy = sy0 + i / L - 2 * HALO, gx = sx0 + i % L - 2 * HALO;
-                bool keep = get_pix_mask(img1, img2, sat, masks, b, gy, gx,
-                                         B_mask, H_mask, W_mask, H, W);
+                bool keep = kept(i);
                 float X = 0.0f;
                 if (keep && (unsigned)gx < (unsigned)W && (unsigned)gy < (unsigned)H)
                     X = pass == 0 ? get_pix_value(img1, b, gy, gx, ci, H, W)
@@ -1294,8 +1303,7 @@ __global__ void __launch_bounds__(256) _ssim_bt_kernel(
                 float w0 = e0 / (e0 + e1), w1 = 1.0f - w0;
                 // ln 2 off, so two equal branches score what either does.
                 float Sv = top + (__logf(e0 + e1) - 0.69314718f) / BT_TEMP;
-                bool cmask = !in || get_pix_mask(img1, img2, sat, masks, b, cy, cx,
-                                                  B_mask, H_mask, W_mask, H, W);
+                bool cmask = !in || kept(ly * L + lx + HALO);
                 if (lx >= HALO && lx < HALO + T && ly >= 2 * HALO && ly < 2 * HALO + T && in) {
                     if (lm_out) {
                         float lm = Sv;
@@ -1360,8 +1368,7 @@ __global__ void __launch_bounds__(256) _ssim_bt_kernel(
                     for (int j = 0; j < 3; ++j) a[j] += scr[((ty + HALO + d) * T + tx) * 3 + j] * w;
                 }
                 size_t pix = ((size_t)b * H + py) * W + px, o = pix * 3 + ci;
-                bool keep = get_pix_mask(img1, img2, sat, masks, b, py, px,
-                                         B_mask, H_mask, W_mask, H, W);
+                bool keep = kept((ty + 2 * HALO) * L + tx + 2 * HALO);
                 float Y = get_pix_value(img2, b, py, px, ci, H, W);
                 if (br == 0) {
                     float X = get_pix_value(img1, b, py, px, ci, H, W);
@@ -2294,7 +2301,8 @@ static inline void _launch_fused_ssim_inplace(
     float ssim_loss_map_weight,
     int ssim_loss_map_mode,
     float saturation_threshold,
-    float blur_tolerance
+    float blur_tolerance,
+    const float* clip_keep
 ) {
     const auto& s = std::get<2>(img1);
     int B = s[0], H = s[1], W = s[2];
@@ -2315,9 +2323,11 @@ static inline void _launch_fused_ssim_inplace(
 
     const SsimImg p_img1{(const void*)std::get<0>(img1), pixel_format(img1)};
     const SsimImg p_img2{(const void*)std::get<0>(img2), pixel_format(img2)};
-    const float* mask_w =
-        _ssim_mask_coverage(B, H, W, p_img1, p_img2, saturation_threshold,
-                            mask_ptr, B_mask, H_mask, W_mask);
+    // Without an image mask the clip coverage is the whole coverage.
+    const float* mask_w = clip_keep && mask_ptr == nullptr
+        ? clip_keep
+        : _ssim_mask_coverage(B, H, W, p_img1, p_img2, saturation_threshold,
+                              mask_ptr, B_mask, H_mask, W_mask);
 
     if (blur_tolerance > 0.0f) {
         _launch_ssim_bt(B, H, W, p_img1, p_img2, mask_ptr, B_mask, H_mask, W_mask,
@@ -2357,6 +2367,29 @@ static inline void _launch_fused_ssim_inplace(
     else with_f2(F32{});
 }
 
+// [B,H,W] Gaussian share of each SSIM window that is kept: unmasked and, with
+// `sat` positive, not clipped in the photo `img2`. Lives in SsimMaskWeight.
+/*[AutoHeaderGeneratorExport]*/
+const float* ssim_keep_coverage(
+    TorchTensorView img1,           // [B, H, W, 3]
+    TorchTensorView img2,           // [B, H, W, 3]
+    TorchTensorView mask,           // [B, H, W] bool, or null
+    float saturation_threshold
+) {
+    const auto& s = std::get<2>(img1);
+    uint8_t* mask_ptr = _nullable_u8(mask);
+    int B_mask = 0, H_mask = 0, W_mask = 0;
+    if (mask_ptr != nullptr && std::get<2>(mask).size() >= 3) {
+        const auto& ms = std::get<2>(mask);
+        B_mask = (int)ms[0]; H_mask = (int)ms[1]; W_mask = (int)ms[2];
+    }
+    return _ssim_mask_coverage(
+        (int)s[0], (int)s[1], (int)s[2],
+        SsimImg{(const void*)std::get<0>(img1), pixel_format(img1)},
+        SsimImg{(const void*)std::get<0>(img2), pixel_format(img2)},
+        saturation_threshold, mask_ptr, B_mask, H_mask, W_mask);
+}
+
 /*[AutoHeaderGeneratorExport]*/
 float fused_ssim_inplace(
     TorchTensorView img1,           // [B, H, W, 3]
@@ -2368,11 +2401,13 @@ float fused_ssim_inplace(
     TorchTensorView ssim_loss_map,  // [B, H, W, 1] output, or null
     float ssim_loss_map_weight,
     int ssim_loss_map_mode,
-    // Positive: a pixel above it in every channel of BOTH images drops out,
-    // exactly as a masked one does.
+    // Positive: a pixel whose photo `img2` reaches it in any channel drops
+    // out, exactly as a masked one does.
     float saturation_threshold,
     // Positive: the blur sigma, in pixels, of blur-tolerant SSIM.
-    float blur_tolerance
+    float blur_tolerance,
+    // ssim_keep_coverage of the same images, or null to compute it here.
+    const float* clip_keep
 ) {
     float* ssim_buf = nullptr;
     if (return_ssim_val) {
@@ -2383,7 +2418,7 @@ float fused_ssim_inplace(
     _launch_fused_ssim_inplace(
         img1, img2, mask, dL_dmap, dL_dimg1,
         ssim_buf, ssim_loss_map, ssim_loss_map_weight,
-        ssim_loss_map_mode, saturation_threshold, blur_tolerance);
+        ssim_loss_map_mode, saturation_threshold, blur_tolerance, clip_keep);
 
     if (return_ssim_val) {
         float val;
@@ -2405,7 +2440,8 @@ float fused_ssim_inplace_async(
     int ssim_loss_map_mode,
     float saturation_threshold,
     float blur_tolerance,
-    AsyncReadout<float>& readout
+    AsyncReadout<float>& readout,
+    const float* clip_keep
 ) {
     float* ssim_buf = DevicePool::global().acquire<float>(PoolSlot::SsimScalar, 1);
     cudaMemset(ssim_buf, 0, sizeof(float));
@@ -2413,7 +2449,7 @@ float fused_ssim_inplace_async(
     _launch_fused_ssim_inplace(
         img1, img2, mask, dL_dmap, dL_dimg1,
         ssim_buf, ssim_loss_map, ssim_loss_map_weight,
-        ssim_loss_map_mode, saturation_threshold, blur_tolerance);
+        ssim_loss_map_mode, saturation_threshold, blur_tolerance, clip_keep);
 
     const float* prev = readout.read_previous();
     float val = prev ? prev[0] : 0.0f;

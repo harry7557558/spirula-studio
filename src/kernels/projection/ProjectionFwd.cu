@@ -1,7 +1,7 @@
 #include "kernels/projection/ProjectionFwd.cuh"
 
 #include "kernels/projection/CameraVariants.cuh"
-#include "kernels/projection/ProjectionLobes.cuh"
+#include "primitives/ColorDispatch.cuh"
 
 #include <core/Common.cuh>
 
@@ -45,6 +45,7 @@ inline std::tuple<
     std::vector<DeviceTensorFloatND>  // out splats
 > launch_projection_fused_fwd_kernel(
     const int64_t N,
+    const ColorBasis& color,
     const std::vector<DeviceTensorFloatND> &in_splats,
     const float* viewmats_ptr,  // [C, 4, 4]
     const float4* intrins_ptr,  // [C, 4]
@@ -64,6 +65,7 @@ inline std::tuple<
     const int64_t sh_bounds_stride
 ) {
     typename SplatPrimitive::WorldBuffer splats_world(in_splats);
+    splats_world.set_color(color, num_sh_buffer);
 
     DeviceTensor2D<uint2> aabb;
     aabb.resize(PoolSlot::ProjAabb, C, N);
@@ -97,9 +99,39 @@ inline std::tuple<
 }
 
 
-// ================
-// Vanilla3DGS
-// ================
+// The forward for one primitive family; the exports below name each.
+template<template<int> class PrimT>
+static std::tuple<
+    DeviceTensor2D<uint2>, DeviceTensor2D<float>, std::vector<DeviceTensorFloatND>
+> projection_forward(
+    const int64_t num_splats, const ColorBasis color,
+    const std::vector<DeviceTensorFloatND> &in_splats,
+    TorchTensorView viewmats, TorchTensorView intrins,
+    const uint32_t image_width, const uint32_t image_height,
+    const std::string& camera_model, const std::string& distortion,
+    const TorchTensorView dist_coeffs,
+    DeviceVector<float> radii,
+    const std::optional<TorchTensorView> sh_value_packed,
+    const std::optional<TorchTensorView> sh_value_bounds,
+    const uint32_t num_sh_buffer,
+    const int sh_value_bits,
+    const int64_t sh_bounds_stride
+) {
+    const uint32_t C = (uint32_t)std::get<2>(viewmats)[0];
+    const float* vm = (const float*)std::get<0>(viewmats);
+    const float4* intr = (const float4*)std::get<0>(intrins);
+    const uint8_t* vp = sh_value_packed.has_value()
+        ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr;
+    const float2* vb = sh_value_bounds.has_value()
+        ? (const float2*)std::get<0>(sh_value_bounds.value()) : nullptr;
+    const uint32_t row = typename PrimT<0>::WorldBuffer(in_splats).row_coeffs(num_sh_buffer);
+    return dispatch_color<PrimT>(color, row, [&](auto prim) {
+        return launch_projection_fused_fwd_kernel<decltype(prim)>(
+            num_splats, color, in_splats, vm, intr, C, image_width, image_height,
+            cmt(camera_model), cdt(distortion), dist_coeffs, radii,
+            vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride);
+    });
+}
 
 /*[AutoHeaderGeneratorExport]*/
 std::tuple<
@@ -121,34 +153,11 @@ std::tuple<
     // layout. Plumbed unchanged from EngineForward.cpp.
     const int64_t sh_bounds_stride
 ) {
-    int sh_degree = color.sb_lobes ? stored_sh_degree(num_sh_buffer, color.sb_lobes)
-                                   : Vanilla3DGS<0>::WorldBuffer(in_splats).sh_degree();
-    sh_degree = min(sh_degree, color.sh_degree);
-    uint32_t C = (uint32_t)std::get<2>(viewmats)[0];
-    const float* vm = (const float*)std::get<0>(viewmats);
-    const float4* intr = (const float4*)std::get<0>(intrins);
-    const uint8_t* vp = sh_value_packed.has_value()
-        ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr;
-    const float2* vb = sh_value_bounds.has_value()
-        ? (const float2*)std::get<0>(sh_value_bounds.value()) : nullptr;
-    #define LAUNCH(n) if (sh_degree == (n)) \
-    { \
-        auto out = launch_projection_fused_fwd_kernel<Vanilla3DGS<n>>( \
-            num_splats, in_splats, vm, intr, C, image_width, image_height, cmt(camera_model), cdt(distortion), dist_coeffs, radii, \
-            vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride) ; \
-        add_projected_sb_lobes(color, false, in_splats, std::get<2>(out), \
-                std::get<0>(out).data_ptr(), (int64_t)C * num_splats, num_splats, \
-                nullptr, nullptr, vm, vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride); \
-        return out; }
-    LAUNCH(3) LAUNCH(2) LAUNCH(1) LAUNCH(0) LAUNCH(4)
-    #undef LAUNCH
-    return {};
+    return projection_forward<Vanilla3DGS>(
+        num_splats, color, in_splats, viewmats, intrins, image_width, image_height,
+        camera_model, distortion, dist_coeffs, radii, sh_value_packed, sh_value_bounds,
+        num_sh_buffer, sh_value_bits, sh_bounds_stride);
 }
-
-
-// ================
-// MipSplatting
-// ================
 
 /*[AutoHeaderGeneratorExport]*/
 std::tuple<
@@ -170,35 +179,11 @@ std::tuple<
     // layout. Plumbed unchanged from EngineForward.cpp.
     const int64_t sh_bounds_stride
 ) {
-    int sh_degree = color.sb_lobes ? stored_sh_degree(num_sh_buffer, color.sb_lobes)
-                                   : MipSplatting<0>::WorldBuffer(in_splats).sh_degree();
-    sh_degree = min(sh_degree, color.sh_degree);
-    uint32_t C = (uint32_t)std::get<2>(viewmats)[0];
-    const float* vm = (const float*)std::get<0>(viewmats);
-    const float4* intr = (const float4*)std::get<0>(intrins);
-    const uint8_t* vp = sh_value_packed.has_value()
-        ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr;
-    const float2* vb = sh_value_bounds.has_value()
-        ? (const float2*)std::get<0>(sh_value_bounds.value()) : nullptr;
-    #define LAUNCH(n) if (sh_degree == (n)) \
-    { \
-        auto out = launch_projection_fused_fwd_kernel<MipSplatting<n>>( \
-            num_splats, in_splats, vm, intr, C, image_width, image_height, cmt(camera_model), cdt(distortion), dist_coeffs, radii, \
-            vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride) ; \
-        add_projected_sb_lobes(color, false, in_splats, std::get<2>(out), \
-                std::get<0>(out).data_ptr(), (int64_t)C * num_splats, num_splats, \
-                nullptr, nullptr, vm, vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride); \
-        return out; }
-    LAUNCH(3) LAUNCH(2) LAUNCH(1) LAUNCH(0) LAUNCH(4)
-    #undef LAUNCH
-    return {};
+    return projection_forward<MipSplatting>(
+        num_splats, color, in_splats, viewmats, intrins, image_width, image_height,
+        camera_model, distortion, dist_coeffs, radii, sh_value_packed, sh_value_bounds,
+        num_sh_buffer, sh_value_bits, sh_bounds_stride);
 }
-
-
-
-// ================
-// Vanilla3DGUT
-// ================
 
 /*[AutoHeaderGeneratorExport]*/
 std::tuple<
@@ -220,34 +205,11 @@ std::tuple<
     // layout. Plumbed unchanged from EngineForward.cpp.
     const int64_t sh_bounds_stride
 ) {
-    int sh_degree = color.sb_lobes ? stored_sh_degree(num_sh_buffer, color.sb_lobes)
-                                   : Vanilla3DGUT<0>::WorldBuffer(in_splats).sh_degree();
-    sh_degree = min(sh_degree, color.sh_degree);
-    uint32_t C = (uint32_t)std::get<2>(viewmats)[0];
-    const float* vm = (const float*)std::get<0>(viewmats);
-    const float4* intr = (const float4*)std::get<0>(intrins);
-    const uint8_t* vp = sh_value_packed.has_value()
-        ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr;
-    const float2* vb = sh_value_bounds.has_value()
-        ? (const float2*)std::get<0>(sh_value_bounds.value()) : nullptr;
-    #define LAUNCH(n) if (sh_degree == (n)) \
-    { \
-        auto out = launch_projection_fused_fwd_kernel<Vanilla3DGUT<n>>( \
-            num_splats, in_splats, vm, intr, C, image_width, image_height, cmt(camera_model), cdt(distortion), dist_coeffs, radii, \
-            vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride) ; \
-        add_projected_sb_lobes(color, true, in_splats, std::get<2>(out), \
-                std::get<0>(out).data_ptr(), (int64_t)C * num_splats, num_splats, \
-                nullptr, nullptr, vm, vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride); \
-        return out; }
-    LAUNCH(3) LAUNCH(2) LAUNCH(1) LAUNCH(0) LAUNCH(4)
-    #undef LAUNCH
-    return {};
+    return projection_forward<Vanilla3DGUT>(
+        num_splats, color, in_splats, viewmats, intrins, image_width, image_height,
+        camera_model, distortion, dist_coeffs, radii, sh_value_packed, sh_value_bounds,
+        num_sh_buffer, sh_value_bits, sh_bounds_stride);
 }
-
-
-// ================
-// Vanilla2DGS
-// ================
 
 /*[AutoHeaderGeneratorExport]*/
 std::tuple<
@@ -269,26 +231,8 @@ std::tuple<
     // layout. Plumbed unchanged from EngineForward.cpp.
     const int64_t sh_bounds_stride
 ) {
-    int sh_degree = color.sb_lobes ? stored_sh_degree(num_sh_buffer, color.sb_lobes)
-                                   : Vanilla2DGS<0>::WorldBuffer(in_splats).sh_degree();
-    sh_degree = min(sh_degree, color.sh_degree);
-    uint32_t C = (uint32_t)std::get<2>(viewmats)[0];
-    const float* vm = (const float*)std::get<0>(viewmats);
-    const float4* intr = (const float4*)std::get<0>(intrins);
-    const uint8_t* vp = sh_value_packed.has_value()
-        ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr;
-    const float2* vb = sh_value_bounds.has_value()
-        ? (const float2*)std::get<0>(sh_value_bounds.value()) : nullptr;
-    #define LAUNCH(n) if (sh_degree == (n)) \
-    { \
-        auto out = launch_projection_fused_fwd_kernel<Vanilla2DGS<n>>( \
-            num_splats, in_splats, vm, intr, C, image_width, image_height, cmt(camera_model), cdt(distortion), dist_coeffs, radii, \
-            vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride) ; \
-        add_projected_sb_lobes(color, true, in_splats, std::get<2>(out), \
-                std::get<0>(out).data_ptr(), (int64_t)C * num_splats, num_splats, \
-                nullptr, nullptr, vm, vp, vb, num_sh_buffer, sh_value_bits, sh_bounds_stride); \
-        return out; }
-    LAUNCH(3) LAUNCH(2) LAUNCH(1) LAUNCH(0) LAUNCH(4)
-    #undef LAUNCH
-    return {};
+    return projection_forward<Vanilla2DGS>(
+        num_splats, color, in_splats, viewmats, intrins, image_width, image_height,
+        camera_model, distortion, dist_coeffs, radii, sh_value_packed, sh_value_bounds,
+        num_sh_buffer, sh_value_bits, sh_bounds_stride);
 }
