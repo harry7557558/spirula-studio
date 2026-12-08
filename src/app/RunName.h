@@ -12,12 +12,31 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <ctime>
 #include <filesystem>
 #include <string>
 
 namespace spirula {
 
 inline constexpr const char* kDefaultRunName = "<dataset>_<time>";
+
+// <time>: local time, 20260101-120000.
+inline std::string run_time_stamp() {
+    const std::time_t t = std::time(nullptr);
+    char stamp[32];
+    std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", std::localtime(&t));
+    return stamp;
+}
+
+// `dir`_2, `dir`_3, ...: the first that does not exist, for a run whose folder does.
+inline std::filesystem::path next_free_run_dir(const std::filesystem::path& dir) {
+    std::error_code ec;
+    for (int n = 2;; n++) {
+        std::filesystem::path p = dir;
+        p += "_" + std::to_string(n);
+        if (!std::filesystem::exists(p, ec)) return p;
+    }
+}
 
 // 10000000 -> "10M", 1504000 -> "1.504M", 250000 -> "250K". Exact, so two
 // different counts never give the same name.

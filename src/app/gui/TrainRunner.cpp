@@ -190,7 +190,7 @@ void TrainRunner::load_dataset(const TrainConfig& cfg, const std::string& preset
 }
 
 void TrainRunner::start_training(const TrainConfig& cfg, const std::string& preset,
-                                 const std::string& run_log) {
+                                 const std::string& run_log, const std::string& out_dir) {
     shutdown();
     _engine_ready = false;
     {
@@ -207,6 +207,7 @@ void TrainRunner::start_training(const TrainConfig& cfg, const std::string& pres
     _session->cfg = cfg;
     _session->preset = preset;
     _session->run_log = run_log;
+    _session->out_dir_override = out_dir;
     _session->app_version = SS_VERSION;
     _session->roi_mask_cache = (std::filesystem::path(app::cache_dir()) / "roi-masks").string();
     _session->log_fn = [this](const std::string& s) { push_log(s); };

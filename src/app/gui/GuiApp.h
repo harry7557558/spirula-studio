@@ -333,7 +333,8 @@ private:
     // the splat viewer holding the engine, the viewport's render worker --
     // is released here, so both the Start button and the batch queue go
     // through it.
-    void launch_training(const TrainConfig& cfg, const std::string& preset);
+    void launch_training(const TrainConfig& cfg, const std::string& preset,
+                         const std::string& out_dir = "");
     bool training_busy() const;   // Preparing or Training
 
     // ---- batch ----
@@ -817,6 +818,10 @@ private:
     // A stopped run, continued: its own config.json, as `spirula train --resume` builds it.
     void open_resume(const std::string& path);
     void draw_resume_error();
+    // Start pressed with a run name whose folder exists: overwrite, _2, or back.
+    void draw_run_dir_exists();
+    std::string _run_dir_taken, _run_dir_free;
+    bool _open_run_dir_exists = false;
     void draw_data_error_modal();
     void handle_dialog_result(const std::vector<std::string>& paths);
     // Take paths onto the input list; `replace` clears a fresh pick's inputs.

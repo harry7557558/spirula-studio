@@ -64,7 +64,8 @@ bool parse_settings_equal(const TrainConfig& a, const TrainConfig& b) {
     return eq;
 }
 
-void GuiApp::launch_training(const TrainConfig& cfg, const std::string& preset) {
+void GuiApp::launch_training(const TrainConfig& cfg, const std::string& preset,
+                             const std::string& out_dir) {
     if (cfg.data.empty() || native_work_busy()) return;
     stop_inference_users();
     close_splat();
@@ -81,7 +82,7 @@ void GuiApp::launch_training(const TrainConfig& cfg, const std::string& preset) 
     set_ss_env("UNREG_LOG", "");
     write_run_settings(_train_log);
     _train_clock = ProgressClock{};
-    _runner.start_training(cfg, preset, log_file.string());
+    _runner.start_training(cfg, preset, log_file.string(), out_dir);
 }
 
 std::string GuiApp::run_folder_name(const std::string& time) {
@@ -94,8 +95,38 @@ std::string GuiApp::run_folder_name(const std::string& time) {
         _cfg, {time, spirula::run_seed_label(_cfg, dense, seeds_at_random())});
 }
 
+// The folder is fixed here, as the preview shows it; a resume goes back to its own.
 void GuiApp::start_training() {
-    launch_training(_cfg, _preset);
+    if (!_cfg.resume.empty()) { launch_training(_cfg, _preset); return; }
+    const fs::path dir = fs::path(_cfg.output_dir_prefix) /
+                         run_folder_name(spirula::run_time_stamp());
+    std::error_code ec;
+    if (!fs::exists(dir, ec)) { launch_training(_cfg, _preset, dir.string()); return; }
+    _run_dir_taken = dir.string();
+    _run_dir_free = spirula::next_free_run_dir(dir).string();
+    _open_run_dir_exists = true;
+}
+
+void GuiApp::draw_run_dir_exists() {
+    if (_open_run_dir_exists) { ui::OpenPopup(msg::run_dir_exists_title); _open_run_dir_exists = false; }
+    if (!ui::BeginPopupModal(msg::run_dir_exists_title, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+    ImGui::PushTextWrapPos(px(520.0f));
+    ui::Text(msg::run_dir_exists_body, {_run_dir_taken, fs::path(_run_dir_free).filename().string()});
+    ImGui::PopTextWrapPos();
+    ImGui::Spacing();
+    const ImVec2 size(px(kModalButtonW), 0);
+    std::string dir;
+    if (ui::ToneButton(msg::run_dir_save_new, ui::Tone::Primary, size)) dir = _run_dir_free;
+    ImGui::SameLine();
+    if (ui::ToneButton(msg::run_dir_overwrite, ui::Tone::Danger, size)) dir = _run_dir_taken;
+    ImGui::SameLine();
+    if (ui::Button(msg::run_dir_go_back, size)) ImGui::CloseCurrentPopup();
+    if (!dir.empty()) {
+        ImGui::CloseCurrentPopup();
+        launch_training(_cfg, _preset, dir);
+    }
+    ImGui::EndPopup();
 }
 
 void GuiApp::draw_train() {

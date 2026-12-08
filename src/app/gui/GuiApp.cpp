@@ -751,6 +751,7 @@ void GuiApp::frame() {
     draw_leave_modal();
     draw_quit_modal();
     draw_resume_error();
+    draw_run_dir_exists();
     draw_data_error_modal();
     draw_shortcuts_help();
     draw_settings_window();

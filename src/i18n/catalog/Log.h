@@ -2233,6 +2233,21 @@ SS_MSG(run_name_not_wildcard_windows,
     RU("{0} в имени запуска — не шаблон, а Windows не допускает < и > в имени папки."),
     TR("Çalıştırma adındaki {0} bir joker karakter değil ve Windows klasör adlarında < veya > kabul etmez."));
 
+SS_MSG(run_dir_exists_renamed,
+    EN("{0} already exists, so this run is saved to {1}."),
+    JA("{0} は既にあるため、この実行は {1} に保存されます。"),
+    ZH_HANS("{0} 已存在，因此本次运行保存到 {1}。"),
+    ZH_HANT("{0} 已存在，因此本次執行儲存到 {1}。"),
+    KO("{0}이(가) 이미 있으므로 이번 실행은 {1}에 저장됩니다."),
+    DE("{0} existiert bereits, daher wird dieser Lauf in {1} gespeichert."),
+    FR("{0} existe déjà ; cette exécution est donc enregistrée dans {1}."),
+    ES("{0} ya existe, así que esta ejecución se guarda en {1}."),
+    PT("{0} já existe, então esta execução é salva em {1}."),
+    IT("{0} esiste già, quindi questa esecuzione viene salvata in {1}."),
+    NL("{0} bestaat al, dus deze run wordt opgeslagen in {1}."),
+    RU("{0} уже существует, поэтому этот запуск сохраняется в {1}."),
+    TR("{0} zaten var, bu yüzden bu çalıştırma {1} klasörüne kaydedilir."));
+
 SS_MSG(ckpt_adapting,
     EN("Checkpoint layout differs from this run's; adapting on the host (no "
        "extra VRAM)..."),

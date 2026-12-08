@@ -1201,8 +1201,7 @@ void TrainerSession::setup_region() {
 void TrainerSession::check_config() {
     if (std::string what = train_config_error(cfg); !what.empty())
         throw std::runtime_error(what);
-    if (const std::string word = spirula::unknown_run_wildcard(cfg);
-        !word.empty() && out_dir_override.empty()) {
+    if (const std::string word = spirula::unknown_run_wildcard(cfg); !word.empty()) {
 #ifdef _WIN32
         throw std::runtime_error(lfmt(lmsg::run_name_not_wildcard_windows, {word}));
 #else
@@ -1724,14 +1723,18 @@ void TrainerSession::setup_engine_steps() {
     if (!out_dir_override.empty()) {
         out_dir = fs::path(out_dir_override);
     } else {
-        std::time_t t = std::time(nullptr);
-        char stamp[32];
-        std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", std::localtime(&t));
         // Settings as set, so the name is the GUI's preview; <seed> is what was used.
         const bool dense = spirula::dense::is_dense_seed(cfg.data, cfg.seed_pointcloud);
         out_dir = fs::path(cfg.output_dir_prefix) /
-                  spirula::expand_run_name(cfg_as_set,
-                      {stamp, spirula::run_seed_label(cfg, dense, random_seeded)});
+                  spirula::expand_run_name(cfg_as_set, {spirula::run_time_stamp(),
+                      spirula::run_seed_label(cfg, dense, random_seeded)});
+        // Never into another run's folder unasked; a resume means to go back to it.
+        std::error_code ec;
+        if (cfg.resume.empty() && fs::exists(out_dir, ec)) {
+            const fs::path taken = out_dir;
+            out_dir = spirula::next_free_run_dir(taken);
+            log(lfmt(lmsg::run_dir_exists_renamed, {taken.string(), out_dir.string()}));
+        }
     }
     fs::create_directories(out_dir);
     if (write_config_json) {
