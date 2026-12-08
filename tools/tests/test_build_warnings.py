@@ -24,6 +24,7 @@ class WarningLineTest(unittest.TestCase):
             'ptxas /tmp/x.ptx, line 29; warning : Program is doing double precision computations.',
             'nvcc warning : The -std=c++17 flag is not supported',
             'src/x.slang(3): warning 30081: implicit conversion',
+            'warning[E41035]: possible use of uninitialized variable',
             'ninja: warning: multiple rules generate foo',
         ):
             self.assertTrue(bw.is_warning(line), line)

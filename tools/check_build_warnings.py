@@ -13,9 +13,10 @@ import subprocess
 import sys
 
 # GCC, Clang and ld "x: warning:", MSVC "warning C4100:" / "warning D9025 :",
-# nvcc "warning #177-D:", nvcc and ptxas "warning :", slangc "warning 30081:".
-WARNING = re.compile(r'(?<![\w-])warning(?: [A-Z]*\d+| #\d+(?:-D)?)? ?:')
-ERROR = re.compile(r'(?<![\w-])error(?: [A-Z]*\d+| #\d+(?:-D)?)? ?:')
+# nvcc "warning #177-D:", nvcc and ptxas "warning :", slangc "warning 30081:"
+# and, from 2026.12.1, "warning[E41035]:".
+WARNING = re.compile(r'(?<![\w-])warning(?: [A-Z]*\d+| #\d+(?:-D)?|\[[A-Z]*\d+\])? ?:')
+ERROR = re.compile(r'(?<![\w-])error(?: [A-Z]*\d+| #\d+(?:-D)?|\[[A-Z]*\d+\])? ?:')
 NOTE = re.compile(r': note ?:')
 NINJA_STATUS = re.compile(r'\[\d+/\d+\] ')  # starts each command's output
 

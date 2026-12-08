@@ -356,6 +356,7 @@ std::unique_ptr<IFeatureMatcher> createFeatureMatcher(const std::string& type,
 #if SS_HAVE_ALIKED
         return std::make_unique<LightGlueMatcher>(match, lightglue);
 #else
+        (void)lightglue;
         throw std::runtime_error(
             "this build has no learned matcher: --matcher lightglue needs the "
             "inference layer, which is SS_BUILD_SAM=ON");
