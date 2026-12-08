@@ -30,9 +30,10 @@ using backend::MemcpyKind;
 
 static constexpr int64_t kRandom = 1500, kPole = 64, N = kRandom + kPole;
 static constexpr uint32_t W = 256, H = 192;
-// One 8-bit level: a fringe pixel at the alpha threshold moves less than this,
-// a dropped tile row far more.
+// Allow for threshold rounding at the edge of a splat.
 static constexpr float kTolerance = 1.0f / 255.0f;
+// A dropped pole tile can change a faint pixel by less than 1/255.
+static constexpr float kPoleTolerance = kTolerance / 4.0f;
 
 template <typename T>
 static T* upload(const std::vector<T>& host) {
@@ -87,7 +88,7 @@ int main(int argc, char** argv) {
     for (int64_t i = kRandom; i < N; i++) {
         const int j = (int)(i - kRandom);
         const float u = 32.0f + 64.0f * (float)(j % 4) + uf(-6.f, 6.f);
-        const float v = H * 0.5f + (j % 2 ? -1.f : 1.f) * uf(74.f, 80.f);
+        const float v = H * 0.5f + ((j / 4) % 2 ? -1.f : 1.f) * uf(74.f, 80.f);
         const float lon = (u - W * 0.5f) * (2 * pi / W);
         const float lat = (v - H * 0.5f) * (pi / H);
         const float dist = uf(2.f, 4.f);
@@ -148,6 +149,9 @@ int main(int argc, char** argv) {
         auto vm_tv = ttv(d_vm, {1, 16});
         auto intr_tv = ttv(d_intr, {1, 4});
         const std::string model = view.model;
+        const bool centered = view.dx == 0.f && view.dy == 0.f;
+        const char* view_label = centered ? " (centered)" : "";
+        const float tolerance = centered ? kPoleTolerance : kTolerance;
 
         backend::memset_sync(d_radii, 0, N * sizeof(float));
         auto proj = (surfel ? projection_2dgs_forward : projection_3dgut_forward)(
@@ -272,12 +276,12 @@ int main(int argc, char** argv) {
             int64_t bad = 0;
             for (size_t i = 0; i < brute.size(); i++) {
                 const float d = std::fabs(brute[i] - binned[i]);
-                if (!(d <= kTolerance)) bad++;
+                if (!(d <= tolerance)) bad++;
                 if (!(d <= worst)) worst = d;
             }
-            std::printf("%-16s %-10s %s  %2d px tiles%s: %6lld pairs, %4zu drawn, %3d culled "
+            std::printf("%-16s%s %-10s %s  %2d px tiles%s: %6lld pairs, %4zu drawn, %3d culled "
                         "by the projection, max |diff| %.2e%s\n",
-                        view.model, tier, surfel ? "2dgs " : "3dgut", bin_tile_x(macro),
+                        view.model, view_label, tier, surfel ? "2dgs " : "3dgut", bin_tile_x(macro),
                         skip ? ", a third off" : "", (long long)pairs, order.size(), culled,
                         (double)worst, bad ? "  FAIL" : "");
             ok = ok && bad == 0;
