@@ -1,47 +1,14 @@
 // Compiles the Slang shaders and embeds the SPIR-V, natively.
 //
-// A single self-contained C++17 host tool (no dependencies beyond the standard
-// library), so the Vulkan (SS_BACKEND=vulkan) build needs no Python.
-// CMake compiles this once at configure time (try_compile + COPY_FILE) and uses
-// it in two modes:
-//
-//   discover -I <dir>... <source.slang>...
-//       Scan the compute shaders and print, one blob per line to stdout:
-//           <name>\t<source>\t<entry>\t<defines>\t<dep1> <dep2> ...
-//       CMake turns each line into its own slangc custom command (one Ninja
-//       edge per blob, so the build's -j governs how many slangc run at once,
-//       and Ninja prints "[n/m] SPIR-V <name>" as each finishes). <defines> and
-//       <deps> are space-separated (deps = the source's #include closure).
-//
-//   embed <out.cpp> --list <listfile>
-//       Read the compiled .spv blobs named in <listfile>, drop the .noint64
-//       variants whose base does not actually declare the Int64 capability,
-//       verify no capability leaks, and emit the C++ translation unit
-//       consumed by VulkanPipelines.cpp.
-//
-//   embed --nn <tag> <out.cpp> --list <listfile>
-//       The same, for a library of the inference layer (cmake/SsNn.cmake).
-//       Emits a blob table named after <tag>, which the owning library hands
-//       to the process registry nn/vk/EmbeddedSpirv.h declares -- so src/nn/,
-//       src/sam/ and src/video/ can each contribute shaders to one pipeline
-//       cache, and <tag> keeps their symbols distinct.
-//
-//   embed --sfm <out.cpp> --list <listfile>
-//       The same, for the SfM module (cmake/SsSfm.cmake). Its blobs are
-//       whole-module compiles with no feature variants, so the variant gate and
-//       the capability audit -- both statements about the engine's kernels --
-//       are skipped, and the emitted TU is the one sfm/vk/EmbeddedSpirv.h
-//       declares.
-//
+// A self-contained C++17 host tool, so the Vulkan build needs no Python. CMake
+// compiles it once at configure time (try_compile + COPY_FILE). Modes:
+//   discover -I <dir>... <source.slang>...   one tab-separated line per blob:
+//       <name> <source> <entry> <defines> <dep>...  (tabs, so paths may
+//       contain spaces; <defines> is space-separated, "-" when empty)
+//   embed [--nn <tag> | --sfm] <out.cpp> --list <listfile>
 //   nocontract <in.spv> <out.spv>
-//       Decorate every float arithmetic result with NoContraction. slangc does
-//       not emit it and some drivers then contract or rearrange float
-//       expressions, which destroys the error-free transforms the SfM bundle
-//       adjuster's emulated double-float type is built on. Used only by the
-//       SfM `df` blobs; see src/sfm/ba/README.md.
-//
-// backend/vulkan/README.md has the why behind the blob naming, the feature
-// variants and the capability audit.
+// backend/vulkan/README.md ("spirv_tool modes") documents each mode and the
+// blob naming, feature variants and capability audit.
 
 #include <algorithm>
 #include <cstdint>
@@ -475,7 +442,7 @@ int run_discover(const std::vector<std::string>& args) {
 
         std::string deps;
         for (size_t i = 0; i < closure.size(); i++)
-            deps += (i ? " " : "") + closure[i];
+            deps += (i ? "\t" : "") + closure[i];
 
         auto emit = [&](const std::string& entry, const std::string& suffix,
                         const std::vector<std::string>& defs) {

@@ -79,19 +79,18 @@ function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp out_sources
         if(line STREQUAL "")
             continue()
         endif()
-        # fields: name <tab> source <tab> entry <tab> defines <tab> deps
+        # fields: name, source, entry, defines, then one per dep (all tab-separated)
         string(REPLACE "\t" ";" fields "${line}")
         list(GET fields 0 name)
         list(GET fields 1 source)
         list(GET fields 2 entry)
         list(GET fields 3 defines)
-        list(GET fields 4 deps)
+        list(SUBLIST fields 4 -1 dep_list)
 
         set(define_args "")
         if(NOT defines STREQUAL "-")
             string(REPLACE " " ";" define_args "${defines}")
         endif()
-        string(REPLACE " " ";" dep_list "${deps}")
 
         set(out ${spirv_dir}/${name}.spv)
         # Through SlangcRetry.cmake rather than directly: see the crash it

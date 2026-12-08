@@ -287,6 +287,33 @@ CMake locates slangc in PATH / `-DSS_SLANGC=`, checks
 mismatch downloads + extracts the pinned GitHub release into the build tree
 (platform-detected archive; verified again after extraction).
 
+### spirv_tool modes
+
+- `discover -I <dir>... <source.slang>...` scans the compute shaders and
+  prints one blob per line: `<name>\t<source>\t<entry>\t<defines>\t<dep>...`.
+  `<defines>` is space-separated (`-` when empty). The deps, the source's
+  transitive `#include` closure, are one tab-separated field each, so source
+  paths may contain spaces. `SpirvShaders.cmake` turns each line into its own
+  slangc custom command.
+- `embed <out.cpp> --list <listfile>` reads the compiled blobs named in
+  `<listfile>`, drops the `.noint64` variants whose base does not declare the
+  Int64 capability, verifies no capability leaks, and emits the TU consumed by
+  `VulkanPipelines.cpp`.
+- `embed --nn <tag> ...` does the same for a library of the inference layer
+  (`cmake/SsNn.cmake`). It emits a blob table named after `<tag>`, which the
+  owning library hands to the registry `nn/vk/EmbeddedSpirv.h` declares, so
+  `src/nn/`, `src/sam/` and `src/video/` share one pipeline cache with
+  distinct symbols.
+- `embed --sfm ...` does the same for the SfM module (`cmake/SsSfm.cmake`).
+  Its blobs are whole-module compiles with no feature variants, so the variant
+  gate and the capability audit are skipped; the TU is the one
+  `sfm/vk/EmbeddedSpirv.h` declares.
+- `nocontract <in.spv> <out.spv>` decorates every float arithmetic result with
+  NoContraction. slangc does not emit it, and drivers that contract or reorder
+  float expressions break the error-free transforms of the SfM bundle
+  adjuster's emulated double-float type. Used only by the SfM `df` blobs; see
+  `src/sfm/ba/README.md`.
+
 ## Slang compiler notes (2026-07: pinned 2026.12.0.1 for SPIR-V)
 
 The Vulkan backend pins `SS_SLANG_VERSION = 2026.12.0.1` (root
