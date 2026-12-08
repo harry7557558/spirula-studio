@@ -41,7 +41,9 @@ namespace bacpu {
 class Solver {
     static constexpr uint32_t kCamBlk = kMaxCamDof * (kMaxCamDof + 1) / 2;
     static constexpr uint32_t kDenseMaxDim = 8192;
-    static constexpr double kAutoCgCostFactor = 1.0;
+    // CG stays faster up to csec/dsec ~4 on 8 threads and past 5 on a 16-thread
+    // laptop; 2 leaves room for hosts where dense is relatively quicker (README).
+    static constexpr double kAutoCgCostFactor = 2.0;
     static constexpr uint32_t kNoSlot = 0xFFFFFFFFu;
     static uint32_t pidx(uint32_t r, uint32_t c) { return r * (r + 1) / 2 + c; }
 
@@ -472,8 +474,8 @@ private:
         return b / (1024.0 * 1024.0);
     }
 
-    // Across the baseline's n > 8192 switch, Schur + linear fell from 4.13
-    // to 0.48–0.74 s per step at 64 threads (7.58 to 1.28–2.29 s at 16).
+    // One LM iteration of each path in seconds. CG is priced at 20 PCG iterations
+    // a solve where mapping averages about 10.
     double denseSeconds() const {
         double t2 = 0;
         for (uint32_t p = 0; p < nPts_; p++) {
@@ -507,7 +509,6 @@ private:
                                       "[cpu] warning: no observations, falling back to dense");
                 break;
             case SolverSel::Auto:
-                // If dense fits, use CG only when it is estimated cheaper than dense.
                 useCG_ = cgOk && (n_ > kDenseMaxDim || denseMB > budget ||
                                   cgSeconds() < kAutoCgCostFactor * denseSeconds());
                 break;

@@ -742,10 +742,10 @@ void testAutoCrossover() {
         const char* expected;
         const char* name;
     };
-    for (const Case& c : {Case{16, 48, 10, "dense", "Auto keeps dense when cheaper than CG"},
-                          Case{24, 48, 10, "cg", "Auto picks CG when cheaper than dense"},
-                          // All 486 tracks span 27 views, giving equal estimates at n = 378.
-                          Case{27, 486, 8, "dense", "Auto keeps dense on an exact cost tie"}}) {
+    // CG's estimate over dense's: 2.77, 1.27, and exactly 2 (all 243 tracks span 27 views).
+    for (const Case& c : {Case{8, 48, 10, "dense", "Auto keeps dense past the CG factor"},
+                          Case{16, 48, 10, "cg", "Auto picks CG under the CG factor"},
+                          Case{27, 243, 1, "dense", "Auto keeps dense on an exact factor tie"}}) {
         BAProblem p = makeProblem(8, c.images, c.points, c.images, 0.1, 29, c.free);
         SolverOptions opt;
         opt.real = RealCfg::CPU;
