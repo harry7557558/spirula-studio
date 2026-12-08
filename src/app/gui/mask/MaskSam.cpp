@@ -11,7 +11,7 @@
 
 #ifdef SS_BUILD_SAM
 #include "nn/vk/Memory.h"
-#include "sam/Masking.h"   // split_phrases, downscale_to_fit -- never sam::Masker
+#include "sam/Masking.h"
 #include "sam/Sam.h"
 
 #include <atomic>
@@ -294,8 +294,7 @@ bool MaskSam::start_points(const std::string& frame_key,
     return launch(std::move(j));
 }
 
-// A phrase names what to DROP. The editor's own settings cap the encode and
-// set the thresholds, read here on the UI thread so the job never touches them.
+// The editor's settings cap the mask grid and set the thresholds.
 bool MaskSam::start_text(const std::string& frame_key,
                          std::shared_ptr<const std::vector<uint8_t>> rgb, int fw, int fh,
                          int doc_w, int doc_h, const std::string& phrases, float margin) {
@@ -441,9 +440,8 @@ void MaskSam::run_stages(State& s, Job j, const std::function<void(const std::st
         finish(msg::sam_text_unsupported.get());
         return;
     }
-    // Masks come back at the ENCODED size, so a capped text encode and a full
-    // click encode of the same frame are different keys; switching re-encodes.
-    const std::string key = j.frame_key + (j.text ? "#capped" : "#full");
+    const auto [mask_w, mask_h] = sam::mask_grid_size(j.fw, j.fh, j.text ? j.max_size : 0);
+    const std::string key = j.frame_key + "#" + std::to_string(mask_w) + "x" + std::to_string(mask_h);
     if (s.encoded_key != key) {
         s.encoded_key.clear();
         nn::Image img;
@@ -452,12 +450,11 @@ void MaskSam::run_stages(State& s, Job j, const std::function<void(const std::st
         img.channels = 3;
         img.data.assign(j.rgb->begin(), j.rgb->end());
         j.rgb.reset();
-        if (j.text) img = sam::downscale_to_fit(img, j.max_size);
         if (s.cancel) {
             finish(std::string());
             return;
         }
-        if (!s.session->encodeImage(img)) {
+        if (!s.session->encodeImage(img, mask_w, mask_h)) {
             finish(s.session->lastError());
             return;
         }

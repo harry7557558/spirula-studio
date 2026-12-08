@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <exception>
 #include <mutex>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -34,12 +35,16 @@ void parallel_for(int64_t n, const F& body, unsigned thread_limit, int64_t min_c
     };
 
     const int64_t chunk = 1 + (n - 1) / workers;
+    int64_t lo = chunk;
     try {
-        for (int64_t lo = chunk; lo < n;) {
+        while (lo < n) {
             const int64_t hi = lo + std::min(chunk, n - lo);
             pool.emplace_back([&run, lo, hi] { run(lo, hi); });
             lo = hi;
         }
+    } catch (const std::system_error&) {
+        // Thread creation can exhaust stack space or the process's thread quota.
+        run(lo, n);
     } catch (...) {
         for (auto& t : pool) t.join();
         throw;

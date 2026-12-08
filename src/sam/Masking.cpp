@@ -27,21 +27,18 @@ std::vector<std::string> split_phrases(const std::string& s) {
     return out;
 }
 
-namespace {
-
-std::pair<int, int> fit_size(const nn::Image& src, int max_size) {
-    const int longest = std::max(src.width, src.height);
-    if (max_size <= 0 || longest <= max_size || src.empty()) return {src.width, src.height};
+std::pair<int, int> mask_grid_size(int width, int height, int max_size) {
+    const int longest = std::max(width, height);
+    if (max_size <= 0 || longest <= max_size || width <= 0 || height <= 0)
+        return {width, height};
     // Keep the truncation used by the masking script for both axes.
     const double sc = (double)max_size / (double)longest;
-    return {std::max(1, (int)(src.width * sc)), std::max(1, (int)(src.height * sc))};
+    return {std::max(1, (int)(width * sc)), std::max(1, (int)(height * sc))};
 }
 
-}  // namespace
-
 nn::Image downscale_to_fit(const nn::Image& src, int max_size) {
-    const auto [width, height] = fit_size(src, max_size);
-    if (width == src.width && height == src.height) return src;
+    const auto [width, height] = mask_grid_size(src.width, src.height, max_size);
+    if (src.empty() || (width == src.width && height == src.height)) return src;
     nn::Image out;
     out.width = width;
     out.height = height;
@@ -303,8 +300,7 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
     // No decoder passes for a second mask nobody reads.
     const std::vector<std::string> no_phrases;
     const std::vector<std::string>& feat = features_out ? s.feat : no_phrases;
-    const auto scaled_size = fit_size(image, s.opts.max_size);
-    const int scaled_w = scaled_size.first, scaled_h = scaled_size.second;
+    const auto [scaled_w, scaled_h] = mask_grid_size(image.width, image.height, s.opts.max_size);
     const bool capped = scaled_w != image.width || scaled_h != image.height;
     const bool resize_rgb = capped && (s.subject_mode || !s.opts.detector.empty());
     nn::Image scaled_rgb;

@@ -116,6 +116,7 @@ void usage() {
     help_row("--detect-every <n>", H::trk_detect_every);
     help_row("--memory-frames <n>", H::trk_memory_frames);
     help_row("--max-frames <n>", H::trk_max_frames);
+    help_row("--max-size <n>", H::mask_max_size);
     help_row("--out <dir>", H::trk_out);
     help_row("--detector <id|file>", H::opt_detector);
     help_row("--keep-prompted", H::trk_keep_prompted);
@@ -157,7 +158,6 @@ void usage() {
     std::fprintf(stderr, "%s --device <index|name|auto|uuid:hex>  --vram  "
                          "--profile  --validate  --img-size <n>\n",
                  H::label_common.get());
-    help_row("--max-size <n>", H::common_max_size);
     help_row("--image-gamut <name>", H::common_image_gamut);
     help_row("--image-linear / --no-image-linear", H::common_image_linear);
     help_row("--image-exposure auto|<stops>", H::common_image_exposure);
