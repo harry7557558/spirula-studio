@@ -843,11 +843,35 @@ void for_coop_attention(int head_dim, Test test) {
 
 template <typename Reference>
 void check_coop_attention(const char* name, const Tensor& out, const Tensor& q, const Tensor& k,
-                          const Tensor& v, int nq, int nk, const AttnOpts& o, Reference reference) {
-    for_coop_attention(o.head_dim, [&](bool coop2, const char* suffix, float tol) {
-        attention(out, q, k, v, nq, nk, o);
+                          const Tensor& v, int nq, int nk, AttnOpts opts, Reference reference) {
+    for_coop_attention(opts.head_dim, [&](bool coop2, const char* suffix, float tol) {
+        opts.allow_fp16_pv = coop2;
+        attention(out, q, k, v, nq, nk, opts);
         check((std::string(name) + suffix).c_str(), readback(out), reference(coop2), tol);
     });
+}
+
+void test_attention_value_range(vk::Arena& arena) {
+    vk::ArenaScope scope(arena);
+    constexpr int tokens = 64, channels = 64;
+    const std::vector<float> zero(tokens * channels, 0.0f);
+    std::vector<float> values(tokens * channels, 70000.0f);
+    const auto qk = upload_f32(arena, zero, tokens, channels);
+    const auto v = upload_f32(arena, values, tokens, channels);
+    const auto out = arena_tensor(arena, DType::F32, tokens, channels);
+    AttnOpts opts;
+    opts.head_dim = channels;
+    attention(out, qk, qk, v, tokens, tokens, opts);
+    check("attn default preserves large FP32 values", readback(out), values, 1e-5f);
+
+    if (coop_matrix2_enabled()) {
+        std::fill(values.begin(), values.end(), 1.0003f);
+        tensor_from_host(v, values.data(), (int64_t)values.size());
+        opts.allow_fp16_pv = true;
+        attention(out, qk, qk, v, tokens, tokens, opts);
+        std::fill(values.begin(), values.end(), 1.0f);
+        check("attn opt-in rounds values to FP16", readback(out), values, 1e-5f);
+    }
 }
 
 void test_fp16_attention(vk::Arena& arena) {
@@ -878,7 +902,8 @@ void test_fp16_attention(vk::Arena& arena) {
         attention(out, tq, tk, tv, nq, nk, opts);
         check((name + " [scalar]").c_str(), readback(out), want, 1e-3f);
         opts.allow_coop = true;
-        for_coop_attention(HD, [&](bool, const char* suffix, float tol) {
+        for_coop_attention(HD, [&](bool coop2, const char* suffix, float tol) {
+            opts.allow_fp16_pv = coop2;
             attention(out, tq, tk, tv, nq, nk, opts);
             check((name + suffix).c_str(), readback(out), want, std::max(tol, 1e-3f));
         });
@@ -906,6 +931,7 @@ void test_vit_attention(vk::Arena& arena) {
         const std::array rows{0, 15, 16, c.tokens / 2, c.tokens - 1};
         // Run the full dispatch and use every key in each sampled query's CPU reference.
         for_coop_attention(HD, [&](bool coop2, const char* suffix, float tol) {
+            o.allow_fp16_pv = coop2;
             attention(out, tq, tk, tv, c.tokens, c.tokens, o);
             const auto result = readback(out);
             std::vector<float> got, want;
@@ -1033,6 +1059,7 @@ void test_attention(vk::Arena& arena) {
                 set_coop_matrix2_enabled(coop2);
                 if (coop && (!coop_matrix_enabled() || HD % 16 != 0)) continue;
                 if (coop2 && !coop_matrix2_enabled()) continue;
+                o.allow_fp16_pv = coop2;
                 std::vector<float> want, phrase;
                 for (int b = 0; b < B; ++b) {
                     const auto qb = rows(q, b, nq * dim), kb = rows(k, b, nk * dim);
@@ -3061,6 +3088,7 @@ void bench(vk::Arena& arena) {
         }
         if (coop2) {
             set_coop_matrix2_enabled(true);
+            ao.allow_fp16_pv = true;
             const double c2ms = timed(5, dispatch);
             std::printf(" %10.2f %10.2f", c2ms, flop / (c2ms * 1e9));
         }
@@ -3308,6 +3336,7 @@ int main(int argc, char** argv) {
         test_fp16_norm(arena);
         std::printf("Attention\n");
         test_attention(arena);
+        test_attention_value_range(arena);
         test_fp16_attention(arena);
         test_vit_attention(arena);
         std::printf("RoPE\n");           test_rope(arena);

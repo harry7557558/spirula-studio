@@ -94,7 +94,7 @@ struct AttnKernel {
 AttnKernel attention_kernel(const Tensor& q, const Tensor& k, const AttnOpts& o,
                             uint32_t splits, DType output) {
     const bool coop = o.allow_coop && coop_matrix_enabled() && o.head_dim % 16 == 0;
-    const bool coop2 = coop && o.head_dim <= 256 && coop_matrix2_enabled();
+    const bool coop2 = coop && o.allow_fp16_pv && o.head_dim <= 256 && coop_matrix2_enabled();
     AttnKernel kn;
     const char* entry = coop2 ? "attention_coop2.flash_attn_coop2"
                       : coop ? "attention_coop.flash_attn_coop" : "attention.flash_attn";

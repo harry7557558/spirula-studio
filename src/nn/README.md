@@ -119,9 +119,19 @@ more than the arithmetic.
   to the FP32 output fragments with `MapElement`. Both P and V enter the
   matmul in FP16.
 
+  Callers opt in through `AttnOpts::allow_fp16_pv` after checking model
+  outputs. The default preserves FP32 probabilities and values for `P @ V`.
+  SAM, MoGe-2, Metric3D, Grounding DINO and BiRefNet opt in.
+  MoGe-3 opts in when sparse depth refinement is skipped. RoMa v2 keeps FP32
+  `P @ V` to preserve dense correspondences on ambiguous patches. LightGlue and
+  LoMa-B128 opt in for the final two layers of their nine-layer matchers, where
+  the rounding has less effect on assignment scores. FlexGlue opts in for its
+  final layer, after all early-stop checks.
+
   The tier requires `VK_NV_cooperative_matrix2` per-element operations,
   32-lane full subgroups with quad operations, and at least 32 KiB of compute
-  shared memory. Set `SS_NN_COOPMAT2=0` to use the baseline kernel.
+  shared memory. Set `SS_NN_COOPMAT2=0` to disable it for all callers.
+  `SS_NN_FP16` controls activation storage independently.
   `nn_ops_test --bench` compares `coop` and `coop2` on supported devices.
 
   The scalar kernel is one 64-query × 32-key tile whatever the head dim: Q and K are

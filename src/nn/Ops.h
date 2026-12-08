@@ -174,6 +174,7 @@ void set_coop_matrix2_enabled(bool on);
 
 struct AttnOpts {
     bool allow_coop = true;
+    bool allow_fp16_pv = false;  // Opt in to FP16 softmax probabilities and values for P @ V.
     int   n_heads = 1;
     int   head_dim = 0;
     float scale = 0.0f;          // 0 -> 1/sqrt(head_dim)

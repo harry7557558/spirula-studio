@@ -141,6 +141,7 @@ void vit_block(const SamModel& m, vk::Arena& arena, const Tensor& x, int block_i
 
         Tensor ctx = nn::arena_tensor(arena, act_dt, batch * Ntok, E);
         nn::AttnOpts ao;
+        ao.allow_fp16_pv = true;
         ao.arena = &arena;
         ao.n_heads = NH;
         ao.head_dim = HD;

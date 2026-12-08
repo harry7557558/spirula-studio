@@ -47,6 +47,7 @@ void mha_fused(vk::Arena& arena, const Tensor& out, const Tensor& q_src,
 
     Tensor ctx = nn::arena_tensor(arena, act_dt, q_rows, D);
     nn::AttnOpts ao;
+    ao.allow_fp16_pv = true;
     ao.arena = &arena;
     ao.n_heads = n_heads;
     ao.head_dim = (int)(D / n_heads);
@@ -92,6 +93,7 @@ void mha_split(vk::Arena& arena, const Tensor& out, const Tensor& q_src,
 
     Tensor ctx = nn::arena_tensor(arena, nn::DType::F32, nq, ID);
     nn::AttnOpts ao;
+    ao.allow_fp16_pv = true;
     ao.arena = &arena;
     ao.n_heads = n_heads;
     ao.head_dim = (int)(ID / n_heads);

@@ -63,6 +63,8 @@ outer half-cell, so its border padding is unobservable.
 
 ## Speed
 
-This is the fp32 path, with no cooperative-matrix kernels. Per pair the cost is
-dominated by attention: nine layers of 4096 x 4096 tokens, 8 heads, self and
-cross, for both images. An early stop after layer 4 skips about half of it.
+Activation buffers are FP32. On devices with the NVIDIA fast attention kernel,
+only the final layer uses FP16 probabilities and values for `P @ V`. The earlier
+layers feed the cache and early-stop checks. `SS_NN_COOPMAT2=0` restores the
+baseline for reference comparisons. Attention over 4096 tokens dominates the
+cost per pair. An early stop after layer 4 skips about half of it.

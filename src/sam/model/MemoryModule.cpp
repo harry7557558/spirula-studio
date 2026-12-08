@@ -202,6 +202,7 @@ void memory_attention(const SamModel& m, vk::Arena& arena, const Tensor& curr,
 
             Tensor ctx = nn::arena_tensor(arena, nn::DType::F32, N, D);
             nn::AttnOpts ao;
+            ao.allow_fp16_pv = true;
             ao.arena = &arena;
             ao.n_heads = 1;
             ao.head_dim = (int)D;
@@ -239,6 +240,7 @@ void memory_attention(const SamModel& m, vk::Arena& arena, const Tensor& curr,
 
             Tensor ctx = nn::arena_tensor(arena, nn::DType::F32, N, D);
             nn::AttnOpts ao;
+            ao.allow_fp16_pv = true;
             ao.arena = &arena;
             ao.n_heads = 1;
             ao.head_dim = (int)D;

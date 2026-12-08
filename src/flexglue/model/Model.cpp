@@ -183,9 +183,10 @@ struct Model::Impl {
 
     // x[n, d] <- x + ffn(cat(x, LN(message))).
     void ffn(const Tensor& x, const Tensor& message, int64_t n, const std::string& b);
-    void attend(const Tensor& ctx, const Tensor& q, const Tensor& k, const Tensor& v);
-    void selfBlock(const Tensor& x, const Tensor& freqs, const std::string& b);
-    void crossBlock(const Tensor& x0, const Tensor& x1, const std::string& b);
+    void attend(const Tensor& ctx, const Tensor& q, const Tensor& k, const Tensor& v,
+                bool allow_fp16_pv);
+    void selfBlock(const Tensor& x, const Tensor& freqs, const std::string& b, bool allow_fp16_pv);
+    void crossBlock(const Tensor& x0, const Tensor& x1, const std::string& b, bool allow_fp16_pv);
     float covisibility(const Tensor& x0, const Tensor& x1, int layer);
     // One direction i -> j of heads[layer]: normalized predictions and confidence.
     void correspond(const Tensor& cf_i, const Tensor& cf_j, const std::vector<float>& kn,
@@ -480,8 +481,9 @@ void Model::Impl::ffn(const Tensor& x, const Tensor& message, int64_t n, const s
 }
 
 void Model::Impl::attend(const Tensor& ctx, const Tensor& q, const Tensor& k,
-                         const Tensor& v) {
+                         const Tensor& v, bool allow_fp16_pv) {
     nn::AttnOpts ao;
+    ao.allow_fp16_pv = allow_fp16_pv;
     ao.n_heads = kHeads;
     ao.head_dim = kHeadDim;
     ao.arena = &arena;
@@ -492,7 +494,8 @@ void Model::Impl::attend(const Tensor& ctx, const Tensor& q, const Tensor& k,
     t_attn += nn::now_ms() - t0;
 }
 
-void Model::Impl::selfBlock(const Tensor& x, const Tensor& freqs, const std::string& b) {
+void Model::Impl::selfBlock(const Tensor& x, const Tensor& freqs, const std::string& b,
+                            bool allow_fp16_pv) {
     vk::ArenaScope scope(arena);
     const int64_t n = kTokens;
     Tensor qkv[3];
@@ -511,7 +514,7 @@ void Model::Impl::selfBlock(const Tensor& x, const Tensor& freqs, const std::str
     nn::rope(qkv[0], freqs, kHeads, kHeadDim, n);
     nn::rope(qkv[1], freqs, kHeads, kHeadDim, n);
     Tensor ctx = nn::arena_tensor(arena, DType::F32, n, kDim);
-    attend(ctx, qkv[0], qkv[1], qkv[2]);
+    attend(ctx, qkv[0], qkv[1], qkv[2], allow_fp16_pv);
     Tensor msg = qkv[0];
     LinearOpts lo;
     lo.bias = g(b + "out_proj.bias");
@@ -519,7 +522,8 @@ void Model::Impl::selfBlock(const Tensor& x, const Tensor& freqs, const std::str
     ffn(x, msg, n, b);
 }
 
-void Model::Impl::crossBlock(const Tensor& x0, const Tensor& x1, const std::string& b) {
+void Model::Impl::crossBlock(const Tensor& x0, const Tensor& x1, const std::string& b,
+                             bool allow_fp16_pv) {
     vk::ArenaScope scope(arena);
     const int64_t n = kTokens;
     const Tensor x[2] = {x0, x1};
@@ -537,7 +541,7 @@ void Model::Impl::crossBlock(const Tensor& x0, const Tensor& x1, const std::stri
     }
     for (int s = 0; s < 2; ++s) {
         Tensor ctx = nn::arena_tensor(arena, DType::F32, n, kDim);
-        attend(ctx, qk[s], qk[1 - s], v[1 - s]);
+        attend(ctx, qk[s], qk[1 - s], v[1 - s], allow_fp16_pv);
         msg[s] = nn::arena_tensor(arena, DType::F32, n, kDim);
         LinearOpts lo;
         lo.bias = g(b + "to_out.bias");
@@ -743,17 +747,19 @@ MatchResult Model::Impl::match(const DenseFeatures& d0, const Keypoints& k0,
 
     const bool stopping = o.min_covisibility > 0 && o.early_stop_decay < 1;
     for (int l = 0; l < kLayers; ++l) {
+        // Keep early-stop decisions and cached first-layer features on the baseline.
+        const bool allow_fp16_pv = l == kLayers - 1;
         const std::string sa = fmt("matcher.transformers.%d.self_attn.", l);
         for (int s = 0; s < 2; ++s) {
             if (l == 0 && self1[s]) {
                 vk::Stream::get().copy(x[s].ptr, self1[s], x_bytes);
                 continue;
             }
-            selfBlock(x[s], freqs, sa);
+            selfBlock(x[s], freqs, sa, allow_fp16_pv);
             if (l == 0 && self_cache->capacity > 0)
                 vk::Stream::get().copy(self_cache->insert(d[s]->id, x_bytes), x[s].ptr, x_bytes);
         }
-        crossBlock(x[0], x[1], fmt("matcher.transformers.%d.cross_attn.", l));
+        crossBlock(x[0], x[1], fmt("matcher.transformers.%d.cross_attn.", l), allow_fp16_pv);
         const int k = l + 1;
         if (dump.on()) {
             dumpT(fmt("x0_layer%d", k), x[0]);
