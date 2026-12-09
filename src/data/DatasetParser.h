@@ -211,6 +211,7 @@ struct DatasetParserConfig {
 // Everything main.cpp needs, PER-INPUT camera (length N), sorted by image
 // filename.
 struct ParsedDataset {
+    std::string colmap_binary_images_dir;  // selected source for a pose-preserving export
     int64_t num_cameras = 0;
 
     // CameraModelType / CameraDistortionType as int, per input camera. The

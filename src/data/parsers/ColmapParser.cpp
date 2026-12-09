@@ -905,6 +905,7 @@ ParsedDataset parse_colmap_dataset(const std::string& dataset_dir,
     std::vector<int64_t> subset = dsparse::train_subset(n_all, all_paths, cfg);
 
     ParsedDataset ds;
+    if (fmt.images == ColmapFmt::Bin) ds.colmap_binary_images_dir = recon_dir;
     const int64_t N = (int64_t)subset.size();
     ds.num_cameras = N;
     ds.train_frame_scale = train_frame_scale;

@@ -608,6 +608,9 @@ void GuiApp::draw_basic_options() {
         ui::TextColoredWrapped(kWarn, lmsg::run_name_not_wildcard, {word});
 #endif
     }
+    if (ui::Checkbox(fld::export_y_up, &_cfg.export_y_up))
+        _cfg_ui.touched.insert("export_y_up");
+    ui::help_on_hover_disabled(fld::export_y_up_help);
     ImGui::Spacing();
 
 #if 0

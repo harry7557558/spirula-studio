@@ -18,6 +18,8 @@
 #include "data/ResolutionSchedule.h"
 #include "core/HostMemory.h"
 #include "checkpoint/SplatPly.h"
+#include "checkpoint/SplatYUp.h"
+#include "data/SparseEdit.h"
 #include "core/AtomicFile.h"
 #include "core/Similarity.h"
 #include "config/TrainConfigJson.h"
@@ -1757,6 +1759,14 @@ void TrainerSession::setup_engine_steps() {
         }
     }
     fs::create_directories(out_dir);
+    if (cfg.export_y_up && !ds.colmap_binary_images_dir.empty()) {
+        Sim3 train;
+        train.s = cfg.relative_scale.value_or(1.f);
+        for (int i = 0; i < 3; ++i) train.t[i] = -train.s * ds.center[i];
+        const Sim3 exported = SplatYUp::world_transform() * train;
+        sparse_write_images_binary_copy(ds.colmap_binary_images_dir,
+                                       (out_dir / "images.bin").string(), exported);
+    }
     if (write_config_json) {
         save_config_json(cfg, out_dir, preset);
         save_scene_transform_json(ds, cfg, out_dir);
