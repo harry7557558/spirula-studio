@@ -668,10 +668,13 @@ void GuiApp::draw_basic_options() {
 #endif
 
 #if 0
-    if (ui::Checkbox(fld::progressive_resolution, &_cfg.progressive_resolution))
+    bool progressive = _cfg.progressive_resolution.value_or(false);
+    if (ui::Checkbox(fld::progressive_resolution, &progressive)) {
+        _cfg.progressive_resolution = progressive;
         _cfg_ui.touched.insert("progressive_resolution");
+    }
     ui::help_on_hover_disabled(fld::progressive_resolution_help);
-    if (_cfg.progressive_resolution) {
+    if (progressive) {
         ImGui::Indent();
         // A manual schedule replaces the automatic stages these two shape.
         ImGui::BeginDisabled(!_cfg.progressive_resolution_schedule.empty());
