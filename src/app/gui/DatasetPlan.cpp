@@ -258,11 +258,18 @@ std::string image_dir_field(const PrepJob& p) {
                                                           : std::string("images");
 }
 
-int effective_camera_mode(const PrepJob& p, int mode) {
+// As the run decides: "one shared camera" over several folders is one per
+// folder, for the built-in engine only over a file's own lenses (lens_folders).
+int effective_camera_mode(const PrepJob& p, int mode, bool builtin) {
     size_t folders = 0;
-    for (const PrepInput& in : p.inputs)
-        if (in.scan.empty()) folders += leaf_folders(p, in).size();
-    return mode == 0 && folders > 1 ? 1 : mode;
+    bool lenses = false;
+    for (const PrepInput& in : p.inputs) {
+        if (!in.scan.empty()) continue;
+        folders += leaf_folders(p, in).size();
+        lenses = lenses ||
+                 (in.subcameras.empty() && !in.pano360.valid() && lens_dirs(p, in).size() > 1);
+    }
+    return mode == 0 && (builtin ? lenses : folders > 1) ? 1 : mode;
 }
 
 // Model fields that describe the masks it was given rather than how it was
@@ -927,7 +934,7 @@ StepFields model_fields(const SfmJob& job) {
     add(f, "image_dir", "", image_dir_field(p));
     add_lenses(f, p, job.camera_model);
     add(f, "camera_mode", "",
-        sfm_pick(kSfmCameraMode, effective_camera_mode(p, job.camera_mode), 1));
+        sfm_pick(kSfmCameraMode, effective_camera_mode(p, job.camera_mode, true), 1));
     add(f, "quality", "", sfm_pick(kSfmQuality, job.quality, 2));
     add(f, "mapper", "", sfm_pick(kSfmMapper, job.mapper));
     add(f, "features", "", sfm_pick(kSfmFeatures, job.features));
@@ -1004,7 +1011,7 @@ StepFields model_fields(const ColmapJob& job, const PrepJob& p) {
     add(f, "engine", "", "colmap");
     add(f, "image_dir", "", image_dir_field(p));
     add(f, "lens", "", job.camera_model);
-    add(f, "camera_mode", "", num(effective_camera_mode(p, job.camera_mode)));
+    add(f, "camera_mode", "", num(effective_camera_mode(p, job.camera_mode, false)));
     if (!job.camera_params.empty()) add(f, "camera_params", "", job.camera_params);
     if (job.init_focal_factor > 0) add(f, "focal", "", num(job.init_focal_factor));
     add(f, "features", "", job.feature_type == 1 ? "aliked" : "sift");

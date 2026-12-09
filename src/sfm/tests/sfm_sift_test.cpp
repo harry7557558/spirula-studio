@@ -412,6 +412,41 @@ int cmdSelftest(int argc, char** argv) {
         if (!gok) fails++;
     }
 
+    // 6f') Single: folders an override names share a camera when it names the
+    // same lens -- eleven flights each given "opencv" are one camera, not eleven.
+    {
+        std::vector<ImageEntry> imgs;
+        for (const char* d : {"a", "b", "c", "d", "e", "f"})
+            for (int k = 0; k < 2; k++)
+                imgs.push_back({std::string(d) + "/" + std::to_string(k), 0});
+        std::vector<FeatureSet> fsv(imgs.size());
+        for (FeatureSet& f : fsv) {
+            f.width = 960;
+            f.height = 720;
+        }
+        fsv[10].width = fsv[11].width = 1280;  // f: another frame size
+        CameraSetupOptions so;
+        so.mode = CameraMode::Single;
+        so.mode_explicit = true;
+        so.model = CamModel::OpenCV;
+        const char* models[] = {"a=opencv", "b=opencv", "c=opencv-fisheye", "d=opencv-fisheye",
+                                "f=opencv"};
+        for (const char* o : models) parseCameraOverride(o, OverrideKind::Model, so.overrides);
+        parseCameraOverride("d=600", OverrideKind::Focal, so.overrides);
+        CameraSetup cs = buildCameras(imgs, fsv, so);
+        // a, b and unnamed e share; c is fisheye; d also at a focal; f is another size.
+        const auto& id = cs.ids;
+        bool sok = cs.count() == 4 && id[0] == id[2] && id[0] == id[8] && id[4] == id[5] &&
+                   id[4] != id[0] && id[6] != id[4] && id[6] != id[0] && id[10] != id[0] &&
+                   id[10] == id[11] && cs.cameras.at(id[4]).isFisheye() &&
+                   std::fabs(cs.cameras.at(id[6]).focal() - 600) < 1e-9;
+        so.mode = CameraMode::Folder;
+        sok = sok && buildCameras(imgs, fsv, so).count() == 6;
+        printf("  one shared camera over named folders: %u groups -> %s\n", cs.count(),
+               sok ? "ok" : "BAD");
+        if (!sok) fails++;
+    }
+
     // 6c) camera models (D29): project/unproject are inverses, and RADIAL+OPENCV
     // survive a COLMAP cameras.bin round-trip with the right model ids/params.
     {

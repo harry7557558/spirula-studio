@@ -3,6 +3,7 @@
 // the way a run writes them.
 
 #include "app/LidarDataset.h"
+#include "app/gui/ColmapRunner.h"
 #include "app/gui/DatasetPlan.h"
 #include "app/gui/SfmRunner.h"
 #include "data/Json.h"
@@ -668,6 +669,35 @@ int main() {
                    return x.key == "overlap" || x.key == "loop_closure";
                }) == 2,
                "... while sequential pairing records both");
+    }
+
+    // ---- "one shared camera" over several folders ------------------------------
+    {
+        auto mode_of = [](const SfmJob& j) {
+            for (const StepField& x : model_fields(j))
+                if (x.key == "camera_mode") return x.value;
+            return std::string();
+        };
+        SfmJob flights = made;
+        flights.camera_mode = 0;
+        PrepInput photos;
+        photos.path = "/captures/flights";
+        for (const char* rel : {"DJI_0101", "DJI_0106"}) {
+            SubCamera sc;
+            sc.rel = rel;
+            photos.subcameras.push_back(sc);
+        }
+        flights.prep.inputs = {photos};
+        expect(mode_of(flights) == "single", "flight folders keep one shared camera");
+        ColmapJob colmap;
+        colmap.camera_mode = 0;
+        std::string colmap_mode;
+        for (const StepField& x : model_fields(colmap, flights.prep))
+            if (x.key == "camera_mode") colmap_mode = x.value;
+        expect(colmap_mode == "1", "... COLMAP, with no EXIF groups, still one per folder");
+        SfmJob dual = made;
+        dual.camera_mode = 0;
+        expect(mode_of(dual) == "folder", "... a dual-lens file's lenses do not");
     }
 
     // ---- an option the panel edits off the table --------------------------------
@@ -1519,6 +1549,17 @@ int main() {
         ph2.prep.inputs[0].lens_priors["@" + port.key()].focal = "3900";
         expect(!(model_fields(ph) == model_fields(ph2)),
                "a group's typed box is part of the model, read or not");
+
+        // Flights of one drone: every row keeps the factory focal, not every other one.
+        std::vector<LensRow> fl(3, pr[0]);
+        for (LensRow& row : fl) row.split = false;
+        const FactoryLookup one = [&](const PrepInput&, const LensRow&) { return &a; };
+        const std::vector<LensResolved> flr =
+            resolve_lens_rows(fl, ph.prep.inputs, first_lens_prior(ph), one, {});
+        expect(flr[0].focal.factory && flr[0].exact && flr[1].focal.shown == "^" &&
+                   flr[1].focal.factory && flr[1].exact && !flr[1].focal.exif &&
+                   flr[2].focal.factory && flr[2].exact && flr[2].focal_px == 1000.0,
+               "a factory focal shared with the row above is copied, not swapped for EXIF");
 
         // What is typed is part of the model; what is automatic is not.
         SfmJob g = video_job(ws), h = g;

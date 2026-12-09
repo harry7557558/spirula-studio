@@ -1071,7 +1071,8 @@ void SfmRunner::run(SfmJob job) {
 
         // ---- 2. reconstruction --------------------------------------------
         take_reconstruction(job);
-        if (prep.per_folder_cameras && job.camera_mode == 0) {
+        // Other folders stay shared: the run splits them by what each row says.
+        if (prep.lens_folders && job.camera_mode == 0) {
             log(lmsg::one_camera_per_folder.get());
             job.camera_mode = 1;
         }

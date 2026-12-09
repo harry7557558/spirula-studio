@@ -42,6 +42,34 @@ bool camera_word(const std::string& t) {
     return false;
 }
 
+// A frame counter: one name around a number that starts within two steps of
+// zero (00000, 00006, ...). Any two clips of a similar length share these.
+bool counter_names(const std::vector<std::string>& stems) {
+    if (stems.size() < 2) return false;
+    std::string head, tail;
+    std::vector<long long> n;
+    for (const std::string& s : stems) {
+        size_t end = s.size();
+        while (end > 0 && !std::isdigit((unsigned char)s[end - 1])) end--;
+        size_t begin = end;
+        while (begin > 0 && std::isdigit((unsigned char)s[begin - 1])) begin--;
+        if (begin == end || end - begin > 18) return false;
+        if (n.empty()) {
+            head = s.substr(0, begin);
+            tail = s.substr(end);
+        } else if (s.compare(0, begin, head) != 0 || s.compare(end, std::string::npos, tail) != 0 ||
+                   begin != head.size()) {
+            return false;
+        }
+        n.push_back(std::stoll(s.substr(begin, end - begin)));
+    }
+    std::sort(n.begin(), n.end());
+    long long step = 0;
+    for (size_t i = 1; i < n.size(); i++)
+        if (n[i] > n[i - 1] && (step == 0 || n[i] - n[i - 1] < step)) step = n[i] - n[i - 1];
+    return step > 0 && n[0] <= 2 * step;
+}
+
 // Rig members are matched by file name, so a rig whose folders share few
 // names is no rig. The larger folder is the denominator: a clip twice as long
 // under the same frame numbering is another capture, not a lens.
@@ -64,7 +92,7 @@ struct Split {
 
 Split split_at(const std::vector<RigCandidate>& folders,
                const std::vector<std::vector<std::string>>& tokens,
-               const std::vector<int>& members, size_t p) {
+               const std::vector<bool>& counter, const std::vector<int>& members, size_t p) {
     std::map<std::string, std::vector<int>> buckets;
     for (int i : members) {
         std::string key;
@@ -79,8 +107,13 @@ Split split_at(const std::vector<RigCandidate>& folders,
         std::vector<int> rig;
         for (int i : b) {
             const auto& t = tokens[(size_t)i];
-            bool fits = rig.empty() || same_frames(folders[(size_t)rig[0]].images,
-                                                   folders[(size_t)i].images);
+            // Counter names coincide for any two clips, so only a lens-like name says rig.
+            const auto& t0 = tokens[rig.empty() ? (size_t)i : (size_t)rig[0]];
+            const bool lens = (camera_word(t[p]) && camera_word(t0[p])) ||
+                              (p > 0 && camera_word(t[p - 1]));
+            bool fits = rig.empty() || ((lens || !counter[(size_t)i] || !counter[(size_t)rig[0]]) &&
+                                        same_frames(folders[(size_t)rig[0]].images,
+                                                    folders[(size_t)i].images));
             for (int j : rig) fits = fits && tokens[(size_t)j][p] != t[p];
             if (fits) rig.push_back(i);
         }
@@ -104,9 +137,11 @@ Split split_at(const std::vector<RigCandidate>& folders,
 
 std::vector<int> guess_rigs(const std::vector<RigCandidate>& folders) {
     std::vector<std::vector<std::string>> tokens;
+    std::vector<bool> counter;
     std::map<size_t, std::vector<int>> by_length;
     for (size_t i = 0; i < folders.size(); i++) {
         tokens.push_back(tokenize(folders[i].name));
+        counter.push_back(counter_names(folders[i].images));
         if (!folders[i].images.empty() && !tokens.back().empty())
             by_length[tokens.back().size()].push_back((int)i);
     }
@@ -116,7 +151,7 @@ std::vector<int> guess_rigs(const std::vector<RigCandidate>& folders) {
         if (members.size() < 2) continue;
         Split best;
         for (size_t p = 0; p < len; p++) {
-            Split s = split_at(folders, tokens, members, p);
+            Split s = split_at(folders, tokens, counter, members, p);
             if (s.score > best.score) best = std::move(s);
         }
         for (auto& r : best.rigs) rigs.push_back(std::move(r));

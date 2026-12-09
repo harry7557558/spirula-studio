@@ -996,12 +996,22 @@ std::vector<std::vector<std::string>> input_sequences(const PrepJob& job,
     bool nested = false;
     for (const SubCamera& sc : in.subcameras)
         nested = nested || sc.rel.find('/') != std::string::npos;
-    std::vector<std::string> tops;
+    // Only lenses share positions -- a rig's, or the cam0, cam1, ... a file's
+    // lenses went to (lens_dirs). Flights numbered from 00000 each must not.
+    auto lens_folder = [](const std::string& rel) {
+        const std::string leaf = rel.substr(rel.find_last_of('/') + 1);
+        return leaf.size() > 3 && leaf.compare(0, 3, "cam") == 0 &&
+               leaf.find_first_not_of("0123456789", 3) == std::string::npos;
+    };
+    std::vector<std::string> keys;
     for (const SubCamera& sc : in.subcameras) {
         const std::string top = nested ? sc.rel.substr(0, sc.rel.find('/')) : std::string();
-        const size_t at = (size_t)(std::find(tops.begin(), tops.end(), top) - tops.begin());
-        if (at == tops.size()) {
-            tops.push_back(top);
+        const std::string key = sc.rig != kRigNone    ? top + '/' + std::to_string(sc.rig)
+                                : lens_folder(sc.rel) ? top + '/'
+                                                      : '\n' + sc.rel;
+        const size_t at = (size_t)(std::find(keys.begin(), keys.end(), key) - keys.begin());
+        if (at == keys.size()) {
+            keys.push_back(key);
             out.emplace_back();
         }
         out[at].push_back(join(in.subdir, sc.rel));
@@ -1985,6 +1995,7 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
                     extracted[i + k] = true;
                     _streamed[i + k] = results[k].streamed;
                     out.per_folder_cameras |= results[k].output.per_folder_cameras;
+                    out.lens_folders |= results[k].output.lens_folders;
                     for (auto& capture : results[k].output.captures)
                         out.captures.push_back(std::move(capture));
                 }
@@ -2327,8 +2338,10 @@ bool DatasetPrep::extract_video(const PrepJob& job, const PrepInput& in,
             log(fmt(lmsg::resume_keep_frames, {(long long)have, images}),
                 /*detail=*/false);
             std::error_code ec;
-            if (in.active_lens < 0 && fs::is_directory(fs::path(images) / "cam1", ec))
+            if (in.active_lens < 0 && fs::is_directory(fs::path(images) / "cam1", ec)) {
                 out.per_folder_cameras = true;
+                if (!in.pano360.valid()) out.lens_folders = true;
+            }
             auto capture = std::find_if(
                 job.recorded_captures.begin(), job.recorded_captures.end(),
                 [&](const PrepCapture& c) {
@@ -2530,7 +2543,8 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
     if (_frame_threads > 0) fx.threads = std::max(1, _frame_threads - 1);
     const std::vector<app::Pano360View>& views = fx.views;
     if (!views.empty()) out.per_folder_cameras = out.per_folder_cameras || views.size() > 1;
-    else if (source.tracks > 1 && in.active_lens < 0) out.per_folder_cameras = true;
+    else if (source.tracks > 1 && in.active_lens < 0)
+        out.per_folder_cameras = out.lens_folders = true;
     const size_t row = input_index(job, in);
     if (row < _plans.size()) fx.plan = _plans[row];
     if (!views.empty())
@@ -2700,7 +2714,7 @@ bool DatasetPrep::extract_video_ffmpeg(const PrepJob& job, const PrepInput& in,
     const int kept = kept_track(in);
     size_t streams = 1;
     if (lens_tracks && kept < 0) streams = facts.tracks.size();
-    if (streams > 1) out.per_folder_cameras = true;
+    if (streams > 1) out.per_folder_cameras = out.lens_folders = true;
     // A packed frame's lenses are one picture, so only separate tracks drift.
     if (streams > 1 && job.sync_tracks) log(lmsg::sync_needs_builtin.get(), /*detail=*/false);
 
@@ -3971,7 +3985,7 @@ bool DatasetPrep::split_packed_frames(const PrepInput& in,
                                       const std::string& images,
                                       PrepResult& out, std::string& error) {
     if (cut_lenses(in) < 2) return true;
-    if (in.active_lens < 0) out.per_folder_cameras = true;
+    if (in.active_lens < 0) out.per_folder_cameras = out.lens_folders = true;
     // A review moves whole frames between images/ and images_skipped/, so
     // the lenses are cut apart only once it is over (run() calls again).
     if (_split_later) return true;

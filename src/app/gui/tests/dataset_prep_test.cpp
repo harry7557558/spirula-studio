@@ -1134,7 +1134,30 @@ void test_geometry_reel_outputs() {
     check(reel.size() == 1, "geometry flush does not duplicate published frames");
 }
 
+// A sequential photo folder: flights numbered from 00000 each are a sequence
+// apiece, and only a rig's lenses share one.
+void test_photo_folder_sequences() {
+    gui::PrepJob job;
+    gui::PrepInput in;
+    in.sequential = true;
+    for (const char* rel : {"DJI_0101", "DJI_0106", "pair/left", "pair/right", "vid/cam0",
+                            "vid/cam1", "walk/cam0"}) {
+        gui::SubCamera sc;
+        sc.rel = rel;
+        sc.rig = std::string(rel).rfind("pair/", 0) == 0 ? gui::kRigFirstShared : gui::kRigNone;
+        in.subcameras.push_back(sc);
+    }
+    const std::vector<std::vector<std::string>> want = {
+        {"DJI_0101"}, {"DJI_0106"}, {"pair/left", "pair/right"}, {"vid/cam0", "vid/cam1"},
+        {"walk/cam0"}};
+    check(gui::input_sequences(job, in) == want,
+          "sequences: one per flight, one per rig or file's lenses");
+    in.sequential = false;
+    check(gui::input_sequences(job, in).empty(), "sequences: none unless sequential");
+}
+
 int main() {
+    test_photo_folder_sequences();
     test_geometry_reel_outputs();
     test_mask_output_ownership();
     test_source_hash_overlap();
