@@ -480,7 +480,9 @@ inline app::Pano360Options input_pano(const PrepJob& job, const PrepInput& in) {
 
 // Empty on an unreadable/changing source. Includes photo inventory and LUT bytes.
 std::string frame_source_identity(const PrepJob& job, const PrepInput& in, bool content);
-bool snapshot_frame_sources(PrepJob& job, std::string& error);
+// Hashes every source byte: shown on `prog`'s Frames bar, stopped by `cancel`.
+bool snapshot_frame_sources(PrepJob& job, std::string& error, RunProgress* prog = nullptr,
+                            const std::atomic<bool>* cancel = nullptr);
 
 // The rate a row is actually extracted at (0 = every frame). A row's 0 means
 // "the same as the row above", as the lens column spells a decision made once

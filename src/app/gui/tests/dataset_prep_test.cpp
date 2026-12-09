@@ -15,6 +15,7 @@
 #include "app/gui/PickSheet.h"
 #include "app/gui/mask/MaskLayer.h"
 #include "core/BufferedFile.h"
+#include "core/HardwareThreads.h"
 #include "core/Sha256.h"
 #include "core/SourcePath.h"
 #include "data/ImageDiscovery.h"
@@ -34,6 +35,7 @@
 #include <functional>
 #include <string>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -1013,6 +1015,120 @@ static void test_source_hash_overlap() {
     fs::remove_all(root);
 }
 
+// The snapshot is the run's first long wait on a big video: it shows on the
+// Frames bar, gives the step back untouched, and stops when cancelled.
+static void test_source_hash_cancel() {
+    constexpr size_t chunk = spirula::kFileBufferBytes;
+    const fs::path root = scratch("source_hash_cancel").lexically_normal();
+    const fs::path source = root / "source.mp4";
+    {
+        std::ofstream out(source, std::ios::binary);
+        const std::vector<char> zeros(2 * chunk + 1);
+        out.write(zeros.data(), (std::streamsize)zeros.size());
+    }
+    gui::PrepJob job;
+    job.workspace = (root / "dataset").string();
+    gui::PrepInput input;
+    input.path = source.string();
+    input.is_video = true;
+    input.lut = gui::kLutNone;
+    job.inputs = {input};
+    const std::string checking = spirula::i18n::msg::log::stage_check_sources.get();
+
+    gui::RunProgress prog;
+    std::atomic<bool> cancel{false};
+    bool shown = false;
+    source_hash_read_hook = [&](const fs::path&, uintmax_t offset) {
+        if (offset != chunk) return;
+        const gui::StageProgress frames = prog.stage(gui::Stage::Frames);
+        shown = frames.status == gui::StageStatus::Running && frames.detail == checking;
+    };
+    std::string error;
+    check(gui::snapshot_frame_sources(job, error, &prog, &cancel) && shown &&
+              job.source_content.size() == 1 &&
+              job.source_content[0] == gui::frame_source_identity(job, input, true),
+          "snapshot shows its check on the Frames bar");
+    check(prog.stage(gui::Stage::Frames).status == gui::StageStatus::Pending &&
+              prog.stage(gui::Stage::Frames).detail.empty(),
+          "a snapshot gives the Frames step back as it found it");
+
+    const std::vector<std::string> before = job.source_content;
+    source_hash_read_hook = [&](const fs::path&, uintmax_t offset) {
+        if (offset == chunk) cancel = true;
+    };
+    check(!gui::snapshot_frame_sources(job, error, &prog, &cancel) &&
+              error == spirula::i18n::msg::log::err_cancelled.get() &&
+              job.source_content == before,
+          "cancel stops the snapshot between reads");
+    source_hash_read_hook = {};
+    fs::remove_all(root);
+}
+
+// Files are hashed by several workers, yet each input's identity is the one a
+// sequential read made, and the file that cannot be read is the one named.
+static void test_source_hash_parallel() {
+    constexpr size_t chunk = spirula::kFileBufferBytes;
+    const fs::path root = scratch("source_hash_parallel").lexically_normal();
+    const fs::path photos = root / "photos";
+    const auto digest = [](const std::string& text) {
+        spirula::Sha256 hash;
+        hash.update(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+        return hash.hex();
+    };
+    fs::create_directories(photos);
+    std::string record;
+    for (int i = 0; i < 12; ++i) {
+        const std::string name = "p" + std::string(i < 10 ? "0" : "") + std::to_string(i) + ".jpg";
+        const std::string bytes(1000 + 777 * (size_t)i, (char)('a' + i));
+        std::ofstream(photos / name, std::ios::binary) << bytes;
+        record += name + '\0' + std::to_string(bytes.size()) + '\0' + digest(bytes) + '\0';
+    }
+    gui::PrepJob job;
+    job.workspace = (root / "dataset").string();
+    job.photo_import = gui::PhotoImport::Copy;
+    gui::PrepInput folder;
+    folder.path = photos.string();
+    job.inputs = {folder};
+    std::atomic<int> active{0}, most{0};
+    source_hash_read_hook = [&](const fs::path& file, uintmax_t offset) {
+        if (offset != 0 || file.parent_path() != photos) return;
+        const int now = ++active;
+        for (int seen = most.load(); now > seen && !most.compare_exchange_weak(seen, now);) {}
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        --active;
+    };
+    const bool parallel = spirula::hardware_threads() >= 2;
+    check(gui::frame_source_identity(job, folder, true) == digest(record),
+          "a photo folder hashed in parallel keeps the sequential identity");
+    check(most.load() >= (parallel ? 2 : 1), "photos are hashed by several workers");
+
+    const fs::path big = root / "big.mp4", missing = root / "missing.mp4";
+    {
+        std::ofstream out(big, std::ios::binary);
+        const std::vector<char> zeros(3 * chunk);
+        out.write(zeros.data(), (std::streamsize)zeros.size());
+    }
+    gui::PrepInput first, second;
+    first.path = big.string();
+    second.path = missing.string();
+    first.is_video = second.is_video = true;
+    first.lut = second.lut = gui::kLutNone;
+    job.inputs = {first, second};
+    bool read_on = false;
+    source_hash_read_hook = [&](const fs::path& file, uintmax_t offset) {
+        if (file != big) return;
+        if (offset == 0) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        else read_on = true;
+    };
+    std::string error;
+    check(!gui::snapshot_frame_sources(job, error) &&
+              error.find(missing.string()) != std::string::npos,
+          "the unreadable input is named, not one a failure cut short");
+    check(!parallel || !read_on, "a file that cannot be read stops the other workers");
+    source_hash_read_hook = {};
+    fs::remove_all(root);
+}
+
 void test_source_aware_video_resume() {
     const fs::path root = scratch("source_identity");
     const fs::path source = root / "source.mp4", ws = root / "dataset";
@@ -1161,6 +1277,8 @@ int main() {
     test_geometry_reel_outputs();
     test_mask_output_ownership();
     test_source_hash_overlap();
+    test_source_hash_cancel();
+    test_source_hash_parallel();
     test_source_aware_video_resume();
     test_bare_model_is_not_a_dataset();
     test_rerun_reapplies_corrections();
