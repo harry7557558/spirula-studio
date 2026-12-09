@@ -153,7 +153,7 @@ of issue.
 
 ## Lints
 
-Seven checks guard the source. Each fails the build, and each skips itself when
+Eight checks guard the source. Each fails the build, and each skips itself when
 its interpreter is missing — none of them is a dependency of a fresh checkout.
 
 | check | what it refuses |
@@ -163,10 +163,11 @@ its interpreter is missing — none of them is a dependency of a fresh checkout.
 | `tools/check_font_coverage.py` | a translation that outgrew the embedded font subsets |
 | `tools/check_comments.sh` | a comment citing a file that is not in the tree |
 | `tools/check_file_macro.sh` | a bare `__FILE__` where [`SS_FILE`](../src/core/SourcePath.h) belongs |
+| `tools/check_omp_threads.sh` | an OpenMP parallel region without `num_threads()`, which the [CPU thread limit](architecture.md#cpu-threads) needs |
 | `tools/check_comment_length.py` | a comment block over the [budget](../AGENTS.md#budget) |
 | `tools/check_winmacro.py` | an identifier `<windows.h>` defines as a macro ([`tools/windows_macros.txt`](../tools/windows_macros.txt)) |
 
-The first five run from `build_develop.bash` only. The last two also run from
+The first six run from `build_develop.bash` only. The last two also run from
 CMake (`cmake/SsChecks.cmake`) as the `ss_check_comment_length` and
 `ss_check_winmacro` targets, which every other target is made to depend on — so
 a bare `ninja`, a `make`, or `cmake --build build --target spirula` fails on

@@ -6,6 +6,7 @@
 #include "app/E57Dataset.h"
 #include "app/ScanDepth.h"
 #include "core/CameraModel.h"
+#include "core/HardwareThreads.h"
 #include "data/CameraMath.h"
 #include "data/DatasetParser.h"
 #include "data/ImageProbe.h"
@@ -705,7 +706,7 @@ int64_t render_views_of(const std::vector<std::string>& clouds,
     constexpr int kSide = 1024;
     int64_t written = 0;
     std::mutex mu;
-#pragma omp parallel for schedule(dynamic, 1)
+#pragma omp parallel for schedule(dynamic, 1) num_threads(spirula::omp_threads())
     for (int k = 0; k < (int)views.size(); k++) {
         if (cancel && cancel->load()) continue;
         const View& v = views[(size_t)k];
@@ -1303,7 +1304,7 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
         fs::create_directories(ds / "normals", ec);
     }
     const int nf = (int)frames.size();
-#pragma omp parallel for schedule(dynamic, 1)
+#pragma omp parallel for schedule(dynamic, 1) num_threads(spirula::omp_threads())
     for (int fi = 0; fi < nf; fi++) {
         if (cancelled()) continue;
         {

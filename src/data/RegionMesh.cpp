@@ -2,6 +2,7 @@
 
 #include "data/RegionMesh.h"
 
+#include "core/HardwareThreads.h"
 #include "data/LabelField.h"
 
 #include <algorithm>
@@ -59,7 +60,7 @@ RegionMesh extract(const Grid& g, const std::vector<int32_t>& lab, int32_t k, co
     const int64_t n_cells = g.num_cells();
     std::vector<float> vert((size_t)n_cells * 3);
     std::vector<uint8_t> has((size_t)n_cells, 0);
-#pragma omp parallel for schedule(dynamic, 256)
+#pragma omp parallel for schedule(dynamic, 256) num_threads(spirula::omp_threads())
     for (int64_t c = 0; c < n_cells; c++) {
         const int64_t i = c / (g.cells[1] * g.cells[2]), j = (c / g.cells[2]) % g.cells[1],
                       kk = c % g.cells[2];
@@ -165,7 +166,7 @@ std::vector<RegionMesh> label_boundary_meshes(const LabelField& f, const Aabb& b
     std::vector<RegionMesh> out((size_t)std::max(0, n));
     if (!g.ok() || n <= 0) return out;
     std::vector<int32_t> lab((size_t)g.num_samples());
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < g.num_samples(); i++) lab[(size_t)i] = f.label(&g.at[(size_t)i * 3]);
     for (int k = 0; k < n; k++) {
         if (stop()) return {};

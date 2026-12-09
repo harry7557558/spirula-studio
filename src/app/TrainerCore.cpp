@@ -266,7 +266,7 @@ static void suppress_initial_scales(SeedSplats& s, int64_t n_distinct,
     std::vector<float> log_scales((size_t)n_distinct, -1e30f);
     std::vector<bool> has_camera((size_t)n_distinct, false);
 
-    #pragma omp parallel for schedule(dynamic, 256)
+    #pragma omp parallel for schedule(dynamic, 256) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n_distinct; i++) {
         const float x = s.means[(size_t)i * 3 + 0];
         const float y = s.means[(size_t)i * 3 + 1];

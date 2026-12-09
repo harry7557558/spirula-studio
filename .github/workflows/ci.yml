@@ -45,6 +45,7 @@ jobs:
           bash tools/check_ss_prefix.sh
           bash tools/check_i18n.sh
           bash tools/check_file_macro.sh
+          bash tools/check_omp_threads.sh
           bash tools/check_comments.sh
           bash tools/check_private_paths.sh
           python3 tools/check_font_coverage.py

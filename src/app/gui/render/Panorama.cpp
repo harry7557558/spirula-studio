@@ -5,6 +5,7 @@
 #include "checkpoint/BackgroundExport.h"
 #include "core/ColorSpace.h"
 #include "core/ExrImage.h"
+#include "core/HardwareThreads.h"
 #include "core/WebpReader.h"
 #include "external/stb_image.h"
 #include "i18n/catalog/Render.h"
@@ -112,7 +113,7 @@ std::string load_panorama(const std::string& path, int transfer, std::vector<uin
         if (w <= 0 || h <= 0 || px.size() < (size_t)n * 3) return unreadable("no pixels");
         const colorspace::Srgb8Encoder to709(info.gamut, info.is_linear);
         rgb.resize((size_t)n * 3);
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < n; i++) {
             float v[3];
             to709.to_linear(&px[(size_t)i * 3], 3, v);
@@ -153,7 +154,7 @@ std::string load_panorama(const std::string& path, int transfer, std::vector<uin
         if (!fp) return unreadable(stbi_failure_reason());
         rgb.resize((size_t)w * (size_t)h * 3);
         const int64_t n = (int64_t)rgb.size();
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < n; i++) rgb[(size_t)i] = encode(fp[i]);
         stbi_image_free(fp);
         return "";

@@ -1,6 +1,7 @@
 #include "app/EvalMetrics.h"
 
 #include "core/ColorFit.h"
+#include "core/HardwareThreads.h"
 
 #include <algorithm>
 #include <array>
@@ -58,7 +59,7 @@ int64_t count_valid(const uint8_t* mask, int64_t pixels) {
 template <class F>
 double sum_diff(const float* a, const float* b, int64_t n, const uint8_t* mask, int C, F f) {
     std::vector<double> part((size_t)max_threads(), 0.0);
-#pragma omp parallel
+#pragma omp parallel num_threads(spirula::omp_threads())
     {
         double s = 0.0;
         if (!mask) {
@@ -164,7 +165,7 @@ std::vector<float> image_ssim(const float* ref, const std::vector<const float*>&
 
     // Each thread takes a band of rows and keeps the last 11 filtered rows,
     // so memory is per row rather than per pixel.
-#pragma omp parallel
+#pragma omp parallel num_threads(spirula::omp_threads())
     {
         const int t = this_thread(), nt = team_size();
         const int y0 = (int)((int64_t)H * t / nt), y1 = (int)((int64_t)H * (t + 1) / nt);
@@ -305,7 +306,7 @@ void cc_pass(float* cur, const float* img, const float* ref, int64_t num_pixels,
     constexpr colorfit::Monomials mt = colorfit::monomials();
     const int64_t blocks = (num_pixels + kBlock - 1) / kBlock;
     auto unclipped = [&](double z) { return z >= lo && z <= hi; };
-#pragma omp parallel
+#pragma omp parallel num_threads(spirula::omp_threads())
     {
         CcSums* mine = sums ? &(*sums)[(size_t)this_thread()] : nullptr;
         if (mine) std::memset(mine, 0, sizeof(CcSums));

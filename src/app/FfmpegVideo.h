@@ -5,6 +5,8 @@
 // pictures over a pipe. Only `ffmpeg_exe` is needed -- ffprobe is not assumed
 // to be installed beside it.
 
+#include "core/HardwareThreads.h"
+
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -15,6 +17,14 @@
 namespace gui { class ProcessReader; }
 
 namespace app {
+
+// -threads under a CPU thread limit, where ffmpeg would take every core: before
+// -i for the decoder, before the output for the encoder. Nothing without one.
+inline std::vector<std::string> ffmpeg_thread_args() {
+    const unsigned n = spirula::cpu_thread_limit();
+    if (!n || n >= spirula::logical_processors()) return {};
+    return {"-threads", std::to_string(n)};
+}
 
 // What an external ffmpeg says about a video. A zero means it did not say.
 struct VideoFacts {

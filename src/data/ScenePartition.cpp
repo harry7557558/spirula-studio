@@ -1,6 +1,7 @@
 // ScenePartition.cpp -- see ScenePartition.h and docs/notes/scene-partition.md.
 
 #include "core/AtomicFile.h"
+#include "core/HardwareThreads.h"
 #include "core/OwnedDirectory.h"
 #include "core/Sha256.h"
 #include "data/FileBytes.h"
@@ -321,7 +322,7 @@ std::vector<int32_t> own_points(const ParsedDataset& ds, const Covisibility& cov
     std::vector<float> s((size_t)n * K, 0.0f), t((size_t)n * K, 0.0f);
     {
         const knn::KdTree3 cams(centers.data(), (int64_t)centers.size() / 3);
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t j = 0; j < n; j++) {
             float d2;
             int32_t c = -1;
@@ -359,7 +360,7 @@ std::vector<int32_t> own_points(const ParsedDataset& ds, const Covisibility& cov
     std::vector<float> w((size_t)n * kNb, 0.0f);
     {
         const knn::KdTree3 tree(xyz.data(), n);
-#pragma omp parallel for schedule(dynamic, 1024)
+#pragma omp parallel for schedule(dynamic, 1024) num_threads(spirula::omp_threads())
         for (int64_t j = 0; j < n; j++) {
             if (cancelled(cancel)) continue;
             float d2[kNb];
@@ -391,7 +392,7 @@ std::vector<int32_t> own_points(const ParsedDataset& ds, const Covisibility& cov
 
     for (int it = 0; it < 40; it++) {
         stop_if(cancel);
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t j = 0; j < n; j++) {
             float* dst = &t[(size_t)j * K];
             const float* self = &s[(size_t)j * K];
@@ -505,7 +506,7 @@ Visibility visibility_of(const ParsedDataset& ds, const Covisibility& cov,
     }
     // A camera's nearest observations are clamped to its 5th percentile
     // distance, so one point at its nose does not stand for the whole view.
-#pragma omp parallel for schedule(dynamic, 16)
+#pragma omp parallel for schedule(dynamic, 16) num_threads(spirula::omp_threads())
     for (int64_t c = 0; c < n_cam; c++) {
         float* w = &v.cw[(size_t)v.cbeg[(size_t)c]];
         const int64_t m = v.cbeg[(size_t)c + 1] - v.cbeg[(size_t)c];
@@ -537,7 +538,7 @@ Visibility visibility_of(const ParsedDataset& ds, const Covisibility& cov,
     v.nw.assign((size_t)n * kNb, 0.0f);
     stop_if(cancel);
     const knn::KdTree3 tree(xyz.data(), n);
-#pragma omp parallel for schedule(dynamic, 1024)
+#pragma omp parallel for schedule(dynamic, 1024) num_threads(spirula::omp_threads())
     for (int64_t j = 0; j < n; j++) {
         if (cancelled(cancel)) continue;
         float d2[kNb];
@@ -623,7 +624,7 @@ void view_shares(const Visibility& v, const std::vector<int32_t>& own, int K, st
     const int64_t n_cam = (int64_t)v.cbeg.size() - 1;
     share.assign((size_t)n_cam * K, 0.0);
     hits.assign((size_t)n_cam * K, 0);
-#pragma omp parallel for schedule(dynamic, 16)
+#pragma omp parallel for schedule(dynamic, 16) num_threads(spirula::omp_threads())
     for (int64_t c = 0; c < n_cam; c++)
         for (int64_t k = v.cbeg[(size_t)c]; k < v.cbeg[(size_t)c + 1]; k++) {
             const int32_t l = own[(size_t)v.cpt[(size_t)k]];
@@ -801,7 +802,7 @@ bool covisibility_from_projection(const ParsedDataset& ds, const PartitionOption
 
     // Per frame, which sampled points it sees; then inverted to per point.
     std::vector<std::vector<int32_t>> seen((size_t)n_cam);
-#pragma omp parallel for schedule(dynamic, 4)
+#pragma omp parallel for schedule(dynamic, 4) num_threads(spirula::omp_threads())
     for (int64_t c = 0; c < n_cam; c++) {
         if (cancelled(cancel)) continue;
         std::vector<int32_t>& s = seen[(size_t)c];
@@ -868,7 +869,7 @@ void covisibility_from_proximity(const ParsedDataset& ds, const PartitionOptions
         }
     }
     std::vector<std::vector<std::pair<double, int32_t>>> nearest((size_t)n);
-#pragma omp parallel for schedule(dynamic, 16)
+#pragma omp parallel for schedule(dynamic, 16) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i++) {
         if (cancelled(cancel)) continue;
         std::vector<std::pair<double, int32_t>>& best = nearest[(size_t)i];
@@ -1144,7 +1145,7 @@ ScenePartition partition_scene(const ParsedDataset& ds, const Covisibility& cov,
     // ---- point ownership, and the field that carries it into space ----
     p.point_label.assign((size_t)n_pts, -1);
     if (opt.method == PartitionMethod::Voronoi) {
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < n_pts; i++)
             p.point_label[(size_t)i] = p.field->label(&ds.points.xyz[(size_t)i * 3]);
     } else {
@@ -1181,7 +1182,7 @@ ScenePartition partition_scene(const ParsedDataset& ds, const Covisibility& cov,
             }
         p.field = std::make_shared<LabelField>(
             LabelField::build(xyz.data(), lab.data(), dirs.data(), (int64_t)lab.size()));
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < n_pts; i++)
             if (p.point_label[(size_t)i] < 0)
                 p.point_label[(size_t)i] = p.field->label(&ds.points.xyz[(size_t)i * 3]);
@@ -1425,7 +1426,7 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
     constexpr int64_t kRun = 64;
     struct Box { double c[3], h[3]; };
     std::vector<Box> boxes((size_t)((n_pts + kRun - 1) / kRun));
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int64_t b = 0; b < (int64_t)boxes.size(); b++) {
         const int64_t first = b * kRun, last = std::min(n_pts, first + kRun);
         double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
@@ -1439,7 +1440,7 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
             boxes[(size_t)b].h[r] = 0.5 * (hi[r] - lo[r]);
         }
     }
-#pragma omp parallel for schedule(dynamic, 4) reduction(+ : masked, total, empty)
+#pragma omp parallel for schedule(dynamic, 4) reduction(+ : masked, total, empty) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n_cam; i++) {
         const FrameView f = frame_view(ds, i);
         const int gw = std::max(1, (f.cam.width + kScale - 1) / kScale);
@@ -1645,7 +1646,7 @@ std::string region_mask_key(const ParsedDataset& ds, const double* xyz, int64_t 
     // The cloud can be gigabytes, so its blocks are hashed side by side and the key takes their digests.
     constexpr int64_t kBlock = 1 << 18;
     std::vector<std::string> blocks((size_t)((n_pts + kBlock - 1) / kBlock));
-#pragma omp parallel for schedule(dynamic)
+#pragma omp parallel for schedule(dynamic) num_threads(spirula::omp_threads())
     for (int64_t b = 0; b < (int64_t)blocks.size(); b++) {
         const int64_t first = b * kBlock, count = std::min(kBlock, n_pts - first);
         Sha256 block;
@@ -1662,7 +1663,7 @@ std::string region_mask_key(const ParsedDataset& ds, const double* xyz, int64_t 
     }
     // A mask the loader cannot read is skipped by write_region_masks too; its empty digest says so.
     std::vector<std::string> masks((size_t)ds.num_cameras);
-#pragma omp parallel for schedule(dynamic, 16)
+#pragma omp parallel for schedule(dynamic, 16) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < ds.num_cameras; i++)
         if (i < (int64_t)ds.mask_filenames.size() && !ds.mask_filenames[(size_t)i].empty())
             masks[(size_t)i] = "1" + sha256_file(ds.mask_filenames[(size_t)i]);

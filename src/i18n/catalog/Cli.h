@@ -319,6 +319,47 @@ SS_MSG(usage_lang,
        "(или переменную окружения SS_LANG):"),
     TR("Her komut ayrıca arayüz dilini belirleyen --lang <code> seçeneğini de "
        "alır (ya da ortamdaki SS_LANG):"));
+SS_MSG(usage_cpu_threads,
+    EN("Every command also takes --cpu-threads <n>, the most CPU threads it uses "
+       "(0 for all, or SS_CPU_THREADS). Without it, the app's Settings apply."),
+    JA("どのコマンドでも --cpu-threads <n> で使う CPU スレッドの上限を指定できます"
+       "（0 で全部、環境変数 SS_CPU_THREADS でも可）。指定がなければアプリの設定に従います。"),
+    ZH_HANS("每个命令都接受 --cpu-threads <n>，即最多使用的 CPU 线程数（0 为全部，"
+            "也可以用 SS_CPU_THREADS）。不指定时沿用应用的设置。"),
+    ZH_HANT("每個命令都接受 --cpu-threads <n>，即最多使用的 CPU 執行緒數（0 為全部，"
+            "也可以用 SS_CPU_THREADS）。未指定時沿用應用程式的設定。"),
+    KO("모든 명령은 --cpu-threads <n>도 받습니다. 사용할 CPU 스레드의 최대 수입니다"
+       "(0은 전부, SS_CPU_THREADS도 같음). 없으면 앱 설정을 따릅니다."),
+    DE("Jeder Befehl nimmt außerdem --cpu-threads <n>, die Höchstzahl genutzter "
+       "CPU-Threads (0 für alle, oder SS_CPU_THREADS). Ohne gilt die App-Einstellung."),
+    FR("Chaque commande accepte aussi --cpu-threads <n>, le nombre maximal de threads "
+       "CPU (0 pour tous, ou SS_CPU_THREADS). Sinon, le réglage de l'app s'applique."),
+    ES("Todos los comandos aceptan además --cpu-threads <n>, el máximo de hilos de CPU "
+       "(0 para todos, o SS_CPU_THREADS). Sin él, rige el ajuste de la app."),
+    PT("Todo comando também aceita --cpu-threads <n>, o máximo de threads de CPU "
+       "(0 para todas, ou SS_CPU_THREADS). Sem ele, vale a configuração do app."),
+    IT("Ogni comando accetta anche --cpu-threads <n>, il massimo di thread CPU "
+       "(0 per tutti, oppure SS_CPU_THREADS). Senza, vale l'impostazione dell'app."),
+    NL("Elke opdracht neemt ook --cpu-threads <n>, het maximum aantal CPU-threads "
+       "(0 voor alle, of SS_CPU_THREADS). Zonder geldt de instelling van de app."),
+    RU("Любая команда принимает также --cpu-threads <n> — наибольшее число потоков CPU "
+       "(0 — все, или SS_CPU_THREADS). Без него действует настройка приложения."),
+    TR("Her komut ayrıca kullanılacak en çok CPU iş parçacığı sayısı olan "
+       "--cpu-threads <n> alır (0 tümü, ya da SS_CPU_THREADS). Yoksa uygulama ayarı geçerlidir."));
+SS_MSG(err_cpu_threads,
+    EN("error: {0} must be a number of threads, 0 for all, not '{1}'"),
+    JA("エラー: {0} にはスレッド数（0 で全部）を指定してください。'{1}' は使えません"),
+    ZH_HANS("错误：{0} 必须是线程数（0 为全部），而不是 '{1}'"),
+    ZH_HANT("錯誤：{0} 必須是執行緒數（0 為全部），而不是 '{1}'"),
+    KO("오류: {0}에는 스레드 수(0은 전부)를 지정해야 합니다. '{1}'은 안 됩니다"),
+    DE("Fehler: {0} muss eine Thread-Anzahl sein, 0 für alle, nicht '{1}'"),
+    FR("erreur : {0} doit être un nombre de threads, 0 pour tous, pas '{1}'"),
+    ES("error: {0} debe ser un número de hilos, 0 para todos, no '{1}'"),
+    PT("erro: {0} deve ser um número de threads, 0 para todas, não '{1}'"),
+    IT("errore: {0} deve essere un numero di thread, 0 per tutti, non '{1}'"),
+    NL("fout: {0} moet een aantal threads zijn, 0 voor alle, niet '{1}'"),
+    RU("ошибка: {0} должно быть числом потоков, 0 — все, а не '{1}'"),
+    TR("hata: {0} bir iş parçacığı sayısı olmalı, tümü için 0, '{1}' değil"));
 SS_MSG(err_unknown_command,
     EN("error: unknown command '{0}'"),
     JA("エラー: 不明なコマンド '{0}'"),

@@ -106,6 +106,9 @@ when training ends.
 - Use `src/core/HostMemory.h` for host budgets so container and job limits are
   included. Account for Windows commit limits and overlapping GPU runtimes.
   See [memory forecasts](docs/notes/memory-forecast.md).
+- Size CPU worker pools with `spirula::hardware_threads()` and give OpenMP
+  regions `num_threads(spirula::omp_threads())` so they follow the
+  [CPU thread limit](docs/architecture.md#cpu-threads).
 - Reuse large scratch allocations. For caller-owned `thread_local` scratch
   shared with an OpenMP team, resolve the pointer before entering the region.
   Training pool aliases are valid only in their owning phase. When changing

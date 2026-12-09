@@ -4,6 +4,7 @@
 
 #include "checkpoint/SplatCodecs.h"
 #include "checkpoint/SplatPlyMetadata.h"
+#include "core/HardwareThreads.h"
 
 #include <algorithm>
 #include <cstring>
@@ -262,7 +263,7 @@ void write_compressed_ply(const SplatCloud& c, const std::string& path, const Sp
     uint8_t* vertex_out = chunk_out + size_t(chunks) * 18 * 4;
     uint8_t* sh_out = vertex_out + size_t(n) * 16;
 
-#pragma omp parallel for schedule(dynamic, 64)
+#pragma omp parallel for schedule(dynamic, 64) num_threads(spirula::omp_threads())
     for (int64_t ci = 0; ci < chunks; ++ci) {
         const int64_t first = ci * kChunk, count = std::min<int64_t>(kChunk, n - first);
         Range pos[3], scale[3], color[3];

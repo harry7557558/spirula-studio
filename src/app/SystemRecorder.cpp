@@ -653,7 +653,7 @@ bool SystemRecorder::start(const fs::path& dir, double interval_s) {
     auto impl = std::make_unique<Impl>();
     impl->dir = dir;
     impl->interval_s = std::max(0.1, interval_s);
-    impl->cores = std::max(1, (int)spirula::hardware_threads());
+    impl->cores = std::max(1, (int)spirula::logical_processors());
     std::error_code ec;
     fs::create_directories(dir, ec);
     impl->system = std::fopen((dir / "system.csv").string().c_str(), "w");

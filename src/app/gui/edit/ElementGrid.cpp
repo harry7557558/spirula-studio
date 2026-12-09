@@ -3,6 +3,7 @@
 #include "app/gui/edit/ElementGrid.h"
 
 #include "app/gui/edit/EditDoc.h"
+#include "core/HardwareThreads.h"
 
 #include <algorithm>
 #include <cmath>
@@ -307,7 +308,7 @@ void ElementGrid::knn_median(int k, const uint8_t* alive, std::vector<float>& ou
     const float nan = std::numeric_limits<float>::quiet_NaN();
     out.assign((size_t)_n, nan);
     if (!built() || k < 1) return;
-#pragma omp parallel
+#pragma omp parallel num_threads(spirula::omp_threads())
     {
         std::vector<float> d2;
 #pragma omp for schedule(dynamic, 1024)

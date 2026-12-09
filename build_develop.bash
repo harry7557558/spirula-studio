@@ -57,6 +57,9 @@ bash tools/check_i18n.sh || exit 1
 # __FILE__ goes through SS_FILE (src/core/SourcePath.h).
 bash tools/check_file_macro.sh >/dev/null || { bash tools/check_file_macro.sh; exit 1; }
 
+# The CPU thread limit reaches an OpenMP region only through its num_threads().
+bash tools/check_omp_threads.sh >/dev/null || { bash tools/check_omp_threads.sh; exit 1; }
+
 # The embedded fonts are subset to the characters the catalogs use, so editing
 # a translation can outgrow them. Cheap: no network, no fontTools.
 if command -v python3 >/dev/null 2>&1; then

@@ -105,6 +105,28 @@ of their own. The backward hooks in `EngineLoss.cpp` invert whichever order
 the step picked. Changing the order changes results silently, so it is
 asserted only by parity tests.
 
+## CPU threads
+
+One limit caps the CPU threads of every phase. It comes from `--cpu-threads <n>`
+on any command, else `SS_CPU_THREADS`, else `cpu_threads=` in `gui.conf`
+(Settings > General). 0 or absent means every logical processor. It bounds
+worker pools; a phase's own thread, such as the one feeding the GPU, runs beside
+its pool.
+`src/app/CpuThreads.cpp` resolves it in `main()` and writes it back to
+`SS_CPU_THREADS`, so a child process uses its parent's value. A change in
+Settings applies to jobs started after it.
+
+- Size worker pools with `spirula::hardware_threads()` (`src/core/HardwareThreads.h`).
+  It returns the limit, or every logical processor without one. Memory budgets
+  may lower a pool further.
+- Pass a count given for one command, such as `sfm --threads` or
+  `mesh --num-threads`, through `spirula::limit_threads()`, which holds it to
+  the limit. Without a limit it is used as given.
+- Give every OpenMP parallel region `num_threads(spirula::omp_threads())`. A
+  thread's default team is its own, so a cap set in `main()` never reaches a GUI
+  worker. `tools/check_omp_threads.sh` enforces this.
+- The external ffmpeg gets `-threads` only while a limit is set.
+
 ## Primitives
 
 3DGS, Mip (anti-aliased 3DGS), 3DGUT and 2DGS are compile-time *types*, not

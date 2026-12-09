@@ -1,5 +1,6 @@
 // LabelField.cpp -- see LabelField.h; the metric mirrors shaders/region.slang.
 
+#include "core/HardwareThreads.h"
 #include "data/FileBytes.h"
 #include "data/LabelField.h"
 
@@ -219,7 +220,7 @@ int64_t LabelField::nearest_seed(const double p[3]) const {
 }
 
 void LabelField::labels_of(const float* xyz, int64_t n, int32_t* out) const {
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i++) {
         const double p[3] = {xyz[i * 3], xyz[i * 3 + 1], xyz[i * 3 + 2]};
         out[i] = label(p);

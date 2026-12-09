@@ -2,6 +2,7 @@
 
 #include "app/gui/render/FrameSink.h"
 
+#include "app/FfmpegVideo.h"
 #include "app/gui/Subprocess.h"
 #include "app/gui/render/GifWriter.h"
 #include "core/HardwareThreads.h"
@@ -342,6 +343,8 @@ std::vector<std::string> encoder_argv(const Encoder& e, int width, int height,
     std::vector<std::string> a = {e.exe, "-hide_banner", "-loglevel", "error",
                                   "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
                                   "-s", size, "-r", rate, "-i", "-", "-c:v", e.codec};
+    const std::vector<std::string> threads = app::ffmpeg_thread_args();
+    a.insert(a.end(), threads.begin(), threads.end());
     auto add = [&](std::initializer_list<std::string> v) { a.insert(a.end(), v); };
     const std::string& c = e.codec;
     // Settings that land each encoder near the same look per quality step.

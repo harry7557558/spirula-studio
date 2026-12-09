@@ -6,6 +6,7 @@
 #include "app/TrackLive.h"
 
 #include "app/CubeLut.h"
+#include "app/FfmpegVideo.h"
 #include "app/LidarDataset.h"
 #include "app/gui/DatasetRecord.h"
 #include "dense/Artifact.h"
@@ -2881,6 +2882,8 @@ bool DatasetPrep::extract_360_ffmpeg(const PrepJob& job, const PrepInput& in,
     // built-in path leaves it alone and so must this one.
     std::vector<std::string> argv{job.ffmpeg_exe, "-nostdin", "-y", "-noautorotate"};
     append_clip_args(argv, in);
+    const std::vector<std::string> threads = app::ffmpeg_thread_args();
+    argv.insert(argv.end(), threads.begin(), threads.end());
     argv.insert(argv.end(), {"-i", in.path, "-filter_complex", graph, "-map",
                              std::string("[") + app::pano360_canvas_pad() + "]"});
     if (every) append_every_frame_args(argv, job.max_frames);

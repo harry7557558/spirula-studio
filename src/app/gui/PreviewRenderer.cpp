@@ -6,6 +6,7 @@
 
 #include "app/gui/GlLoader.h"
 #include "app/TrainerCore.h"
+#include "core/HardwareThreads.h"
 #include "data/CameraMath.h"
 #include "data/FrustumTemplate.h"
 #include "mesh/MeshImport.h"   // mesh_compute_normals
@@ -811,7 +812,7 @@ bool PreviewRenderer::build(const ParsedDataset& ds, const PostSplitCameras& pos
     std::unique_ptr<V[]> pts(new V[(size_t)n_pts]);   // not zeroed: every one is written
     _pick_xyz.resize((size_t)n_pts * 3);   // kept host-side for double-click picking
     _pts_rgb.resize((size_t)n_pts * 3);
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int64_t k = 0; k < n_pts; k++) {
         const int64_t i = k * stride;
         float p[3];
@@ -942,7 +943,7 @@ bool PreviewRenderer::build(const ParsedDataset& ds, const PostSplitCameras& pos
     const int64_t n_cam_verts = group_first.back() + group_size.back();
     std::unique_ptr<VL[]> cams(new VL[(size_t)n_cam_verts]);
     const int64_t n_cams = ds.num_cameras;
-#pragma omp parallel for schedule(dynamic, 64)
+#pragma omp parallel for schedule(dynamic, 64) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n_cams; i++) {
         const CamPlan& cp = plans[(size_t)i];
         VL* bright_out = &cams[(size_t)(group_first[cp.g_bright] + cp.at_bright)];

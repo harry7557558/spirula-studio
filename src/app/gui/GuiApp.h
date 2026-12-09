@@ -482,8 +482,11 @@ private:
     // The Settings window (SettingsWindow.cpp): the View, language and GPU
     // menus' choices, and the interface's look.
     void draw_settings_window();
+    void draw_cpu_threads();
     int _settings_section = 0;
     bool _settings_shown = false;
+    // gui.conf's cpu_threads=; --cpu-threads or SS_CPU_THREADS can override it until changed here.
+    unsigned _cpu_threads = 0;
     // What is running and how far it has got, the GPU, and the log switch.
     void draw_status_bar();
     float status_bar_height() const;

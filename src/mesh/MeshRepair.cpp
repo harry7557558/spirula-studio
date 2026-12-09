@@ -1,5 +1,6 @@
 // MeshRepair.cpp -- the last cut-and-refill repair (MeshStages.h).
 
+#include "core/HardwareThreads.h"
 #include "mesh/MeshStages.h"
 #include "mesh/MeshLog.h"
 
@@ -49,7 +50,7 @@ long mark_defects(const Mesh& mesh, std::vector<char>& cut) {
     };
     // A sliver on a boundary goes alone; inside, a needle takes its short
     // edge's ends and a cap its apex, so the refill drops them.
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (long t = 0; t < nf; ++t) {
         const auto& f = F[t];
         double l[3];   // l[k]: the edge opposite corner k
@@ -78,7 +79,7 @@ long mark_defects(const Mesh& mesh, std::vector<char>& cut) {
         if (n[0]*n[0] + n[1]*n[1] + n[2]*n[2] > 0.0) ids.push_back((int)t);
     }
     // folds, and flat valence-3 vertices
-    #pragma omp parallel for schedule(dynamic, 4096)
+    #pragma omp parallel for schedule(dynamic, 4096) num_threads(spirula::omp_threads())
     for (int v = 0; v < nv; ++v) {
         const int b0 = vf.off[v], m = vf.off[v + 1] - b0;
         if (m == 0) continue;
@@ -168,7 +169,7 @@ long mark_defects(const Mesh& mesh, std::vector<char>& cut) {
     FaceBVH bvh;
     bvh.build(mesh, ids);
     const int n = (int)ids.size();
-    #pragma omp parallel for schedule(dynamic, 1024)
+    #pragma omp parallel for schedule(dynamic, 1024) num_threads(spirula::omp_threads())
     for (int i = 0; i < n; ++i) {
         const int t = bvh.face[i];
         const std::array<float,3>* a[3] = {&V[F[t][0]], &V[F[t][1]], &V[F[t][2]]};
@@ -221,7 +222,7 @@ void drop_minor_fans(Mesh& mesh) {
         const int nv = (int)mesh.V.size();
         std::vector<char> cut(mesh.F.size(), 0);
         long n = 0;
-        #pragma omp parallel for schedule(dynamic, 4096) reduction(+:n)
+        #pragma omp parallel for schedule(dynamic, 4096) reduction(+:n) num_threads(spirula::omp_threads())
         for (int v = 0; v < nv; ++v) {
             const int b0 = vf.off[v], m = vf.off[v + 1] - b0;
             if (m < 2) continue;
@@ -253,7 +254,7 @@ std::vector<char> boundary_vertices(const Mesh& mesh) {
     const int nv = (int)mesh.V.size();
     const VertexFaces vf(mesh);
     std::vector<char> out(nv, 0);
-    #pragma omp parallel for schedule(dynamic, 4096)
+    #pragma omp parallel for schedule(dynamic, 4096) num_threads(spirula::omp_threads())
     for (int v = 0; v < nv; ++v)
         for (int j = vf.off[v]; j < vf.off[v + 1] && !out[v]; ++j)
             for (int w : mesh.F[vf.inc[j]]) {
