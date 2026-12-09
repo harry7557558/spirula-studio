@@ -18,6 +18,7 @@
 #include "gdino/GroundingDino.h"
 #include "i18n/catalog/Log.h"
 #include "nn/core/Log.h"
+#include "yolo/Yolo.h"
 
 #include <algorithm>
 #include <chrono>
@@ -234,8 +235,11 @@ bool run_in_process(const MaskFramesJob& job, const MaskFramesSinks& sinks,
 // Model ids to the files they stand for: the recipe pins the weights' bytes.
 sam::MaskOptions resolved_models(sam::MaskOptions o) {
     if (birefnet::find_model_source(o.model)) o.model = birefnet::resolve_model(o.model);
+    if (yolo::find_model_source(o.model)) o.model = yolo::resolve_model(o.model);
     if (!o.detector.empty() && gdino::find_model_source(o.detector))
         o.detector = gdino::resolve_model(o.detector).weights;
+    // A class model masks each frame alone, so its frames spread over the workers.
+    if (sam::is_class_model(o.model)) o.video = false;
     return o;
 }
 
@@ -463,7 +467,9 @@ bool mask_has_target(const sam::MaskOptions& o) {
 }
 
 bool mask_has_features(const sam::MaskOptions& o) {
-    return !sam::is_subject_model(o.model) && !sam::split_phrases(o.feature_text).empty();
+    // BiRefNet reads no words, and a class model has no class for the sky.
+    return !sam::is_subject_model(o.model) && !sam::is_class_model(o.model) &&
+           !sam::split_phrases(o.feature_text).empty();
 }
 
 bool mask_frames(const MaskFramesJob& job, const MaskFramesSinks& sinks, std::string& error,

@@ -3,9 +3,10 @@
 // positive phrases unioned; negative ones carved back out (a region matching
 // one is KEPT); the mask says what to keep, so prompted objects come out black
 // unless `keep_prompted`; a longest-side cap on the working mask grid. Also the
-// visual path (clicks, SeedPrompt), the two non-SAM models, BiRefNet's
-// subject and Grounding DINO's boxes (MaskOptions), and the second mask that
-// keeps the sky out of feature extraction only. src/sam/README.md.
+// visual path (clicks, SeedPrompt), the three non-SAM models -- BiRefNet's
+// subject, Grounding DINO's boxes, YOLO's named classes (MaskOptions) -- and
+// the second mask that keeps the sky out of feature extraction only.
+// src/sam/README.md.
 
 #include "sam/Sam.h"
 
@@ -38,8 +39,9 @@ struct SeedPrompt {
 };
 
 struct MaskOptions {
-    // A SAM checkpoint, or a BiRefNet one (id or path): BiRefNet masks the
-    // image's main subject and reads no prompt -- text and clicks are ignored.
+    // A SAM, BiRefNet or YOLO26 checkpoint (id or path). BiRefNet masks the main
+    // subject and reads no prompt; YOLO reads `text` as COCO class names and
+    // detects every frame on its own, with no clicks and no detector.
     std::string model;
     // Grounding DINO (id or path). Set, it finds the text prompts' boxes and
     // `model` segments them -- lang-segment-anything, which gives a SAM 2
@@ -68,8 +70,8 @@ struct MaskOptions {
     float threshold = 0.5f, nms = 0.1f;
     int   detect_every = 1;
     int   memory_frames = 0;
-    // Longest side of the mask and prompt grid; 0 = off. BiRefNet and Grounding
-    // DINO also use capped RGB. Masks come back at the source resolution.
+    // Longest side of the mask and prompt grid; 0 = off. BiRefNet, Grounding DINO
+    // and YOLO also use capped RGB. Masks come back at the source resolution.
     int   max_size = 1600;
     int   img_size = 0;
     bool  validate = false;
@@ -106,6 +108,10 @@ void compose_hit(const Result& positive, const Result& negative,
 // subject, so a job needs neither prompt nor clicks.
 bool is_subject_model(const std::string& model);
 
+// Whether `model` (id or path) is a YOLO26 segmentation checkpoint: `text`
+// names classes, and neither clicks nor a detector apply.
+bool is_class_model(const std::string& model);
+
 class Masker {
 public:
     Masker();
@@ -125,6 +131,8 @@ public:
     sam::Session& session();
     // Whether init() chose BiRefNet: the mask is the subject, no prompt used.
     bool subjectMode() const;
+    // Whether init() chose YOLO: `text` was read as class names.
+    bool classMode() const;
     // Whether `out` answers anything: false when the only prompt is
     // `feature_text`, and run() then writes a mask that keeps every pixel.
     bool hasTarget() const;
