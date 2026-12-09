@@ -22,6 +22,7 @@
 #include "data/ImageColors.h"
 #include "data/ImageProbe.h"
 #include "data/JsonWrite.h"
+#include "core/HashLedger.h"
 #include "core/VulkanDeviceSelection.h"
 #include "i18n/Locale.h"
 #include "i18n/TimeFormat.h"
@@ -1130,18 +1131,22 @@ int spirula_geometry_main(int argc, char** argv) {
         std::vector<Todo> todo;
         std::vector<Todo> retained;
         std::set<fs::path> owned;
+        // Saved by the parent before workers start, so their checks are stats.
+        spirula::HashLedger source_ledger(root / app::kGeometryHashLedger);
         std::vector<std::string> source_hashes(o.worker ? 0 : (size_t)N);
-        if (!o.worker) nn::parallel_for(std::min<int64_t>(8, N),
-            [&](int64_t lo, int64_t hi) {
+        if (!o.worker) {
+            nn::parallel_for(std::min<int64_t>(8, N), [&](int64_t lo, int64_t hi) {
                 const int64_t lanes = std::min<int64_t>(8, N);
                 for (int64_t lane = lo; lane < hi; ++lane)
                 for (int64_t i = lane; i < N; i += lanes) {
                     auto& hash = source_hashes[(size_t)i];
-                    hash = spirula::sha256_file(ds.image_filenames[(size_t)i]);
+                    hash = source_ledger.get(ds.image_filenames[(size_t)i]);
                     NN_CHECK(!hash.empty(), "cannot hash geometry source %s",
                              ds.image_filenames[(size_t)i].c_str());
                 }
             });
+            source_ledger.save();
+        }
         auto color_for = [&](size_t i) {
             return o.image_colors.empty() ? nullptr : spirula::image_color_for(
                 o.image_colors, fs::path(ds.image_filenames[i]).lexically_relative(image_root));
@@ -1491,7 +1496,7 @@ int spirula_geometry_main(int argc, char** argv) {
                     warps[g] = warp_info(*current_warp);
                 }
                 for (const auto& task : pending) {
-                    const auto hash = spirula::sha256_file(ds.image_filenames[(size_t)task.i]);
+                    const auto hash = source_ledger.get(ds.image_filenames[(size_t)task.i]);
                     NN_CHECK(!hash.empty() &&
                              task.key == input_key(hash, cameras[task.g], warps[task.g], color_for((size_t)task.i)),
                              "geometry worker request does not match frozen inputs");
@@ -1595,7 +1600,7 @@ int spirula_geometry_main(int argc, char** argv) {
                         NN_CHECK(response == dispatch[j].request, "geometry task acknowledgement mismatch");
                         for (size_t index : batches[j]) {
                             const auto& t = todo[index];
-                            const auto hash = spirula::sha256_file(ds.image_filenames[(size_t)t.i]);
+                            const auto hash = source_ledger.get(ds.image_filenames[(size_t)t.i]);
                             NN_CHECK(!hash.empty() && t.key.compare(0, hash.size() + 1, hash + "|") == 0,
                                      "geometry source changed during inference");
                             const auto& warp = warps[t.g];

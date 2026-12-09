@@ -17,9 +17,9 @@
 
 namespace nn {
 
-// One artifact. `sha256` is lowercase hex, and is checked after download and
-// on every subsequent load of the cached file -- a truncated or tampered
-// artifact must not reach the parser.
+// One artifact. `sha256` is lowercase hex, checked after download and again on
+// a load whenever the cached file's size or modification time differs from its
+// last check -- a truncated or rewritten artifact must not reach the parser.
 struct FetchFile {
     const char* file = nullptr;    // basename in the cache directory
     const char* url = nullptr;

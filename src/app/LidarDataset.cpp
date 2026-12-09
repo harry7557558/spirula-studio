@@ -1,4 +1,5 @@
 #include "core/BufferedFile.h"
+#include "core/FileStamp.h"
 #include "app/LidarDataset.h"
 
 #include "app/DepthPng.h"
@@ -412,8 +413,8 @@ uint64_t fnv1a(const std::string& s) {
     return h;
 }
 
-// FNV-1a of a file: what tells the model this step wrote from one a new
-// reconstruction wrote over it.
+// FNV-1a of a file. Markers written before `images_bin_stamp` hold one of
+// images.bin; the anchors are small.
 uint64_t file_hash(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
     uint64_t h = 1469598103934665603ull;
@@ -895,10 +896,13 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
         } catch (const std::exception&) {
         }
     }
+    // A new reconstruction over the model this step wrote rewrites images.bin.
+    const fs::path images_bin = sparse / "0" / "images.bin";
+    const JsonValue* last_stamp = last.find("images_bin_stamp");
     const JsonValue* last_hash = last.find("images_bin");
     const bool ours = fs::exists(marker, ec) &&
-                      (!last_hash || last_hash->as_string() ==
-                                         hex(file_hash(sparse / "0" / "images.bin")));
+                      (last_stamp ? last_stamp->as_string() == spirula::size_time_stamp(images_bin)
+                                  : !last_hash || last_hash->as_string() == hex(file_hash(images_bin)));
     // An export's model written flat into sparse/ is read where it is and
     // never moved; numbered models not yet aligned are set aside at the end.
     const bool flat = fs::exists(sparse / "cameras.bin", ec);
@@ -1559,7 +1563,7 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
         w.end();
         w.field("residual_m", res.residual_m);
         w.field("signature", sig);
-        w.field("images_bin", hex(file_hash(model_dir / "images.bin")));
+        w.field("images_bin_stamp", spirula::size_time_stamp(model_dir / "images.bin"));
         w.end();
         std::ofstream f(model_dir / kAlignedMarker, std::ios::trunc);
         f << w.str();

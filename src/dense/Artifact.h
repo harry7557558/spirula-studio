@@ -74,24 +74,6 @@ inline std::string input_content_stamp(const std::vector<std::string>& paths,
     return hash.hex();
 }
 
-inline bool artifact_inputs_verified(const std::string& dataset,
-                                     const std::function<void()>& check_cancel = {}) {
-    try {
-        const auto cloud = default_cloud(dataset);
-        if (cloud.ply.empty() || !std::filesystem::is_regular_file(cloud.manifest)) return false;
-        const auto manifest = json_parse_file(cloud.manifest.string());
-        if (manifest.get_double("reconstruction_revision",0) != reconstruction_revision) return false;
-        const auto* paths = manifest.find("input_paths"), *content = manifest.find("input_content_stamp");
-        if (!paths || !content) return false;
-        std::vector<std::string> inputs;
-        for (const auto& path : paths->arr) inputs.push_back(path.as_string());
-        return input_content_stamp(inputs,check_cancel) == content->as_string();
-    } catch (const std::exception&) {
-        if (check_cancel) check_cancel();
-        return false;
-    }
-}
-
 // A cloud without a manifest seeds training, but only `check_inputs` callers decide reuse.
 inline bool artifact_complete(const std::string& dataset, bool check_inputs = false) {
     try {

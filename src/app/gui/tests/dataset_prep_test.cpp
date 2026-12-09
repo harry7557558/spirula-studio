@@ -14,8 +14,6 @@
 #include "app/gui/FilmReel.h"
 #include "app/gui/PickSheet.h"
 #include "app/gui/mask/MaskLayer.h"
-#include "core/BufferedFile.h"
-#include "core/HardwareThreads.h"
 #include "core/Sha256.h"
 #include "core/SourcePath.h"
 #include "data/ImageDiscovery.h"
@@ -32,10 +30,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <string>
 #include <stdexcept>
-#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -49,8 +45,6 @@ namespace fs = std::filesystem;
 namespace mk = gui::mask;
 
 namespace {
-
-std::function<void(const fs::path&, uintmax_t)> source_hash_read_hook;
 
 // The blur rule at `px` (0 off), `by_hand` with the pause.
 void skip_blurry(gui::PrepJob& job, float px, bool by_hand = false) {
@@ -524,6 +518,34 @@ int files_in(const fs::path& dir) {
     return n;
 }
 
+// Photographs moved from another drive are copied, and the copies are dated
+// now: the transfer check takes the originals' stamps from before the copy.
+void test_move_across_drives() {
+#ifdef __linux__
+    const fs::path photos = "/dev/shm/spirula_dataset_prep_test_move";
+    std::error_code ec;
+    if (!fs::is_directory(photos.parent_path(), ec)) return;
+    fs::remove_all(photos, ec);
+    for (int i = 0; i < 4; i++) {
+        const fs::path p = photos / ("p" + std::to_string(i) + ".png");
+        write_squares(p, 1);
+        fs::last_write_time(p, fs::last_write_time(p) - std::chrono::hours(1));
+    }
+    gui::PrepJob job;
+    job.workspace = (scratch("move_drive") / "dataset").string();
+    job.photo_import = gui::PhotoImport::Move;
+    gui::PrepInput in;
+    in.path = photos.string();
+    job.inputs = {in};
+    gui::RunProgress prog;
+    std::string err;
+    check(run_prep(job, prog, err), "move across drives: run: " + err);
+    check(files_in(fs::path(job.workspace) / "images") == 4 && files_in(photos) == 0,
+          "move across drives: the photographs are in images/ and gone from the source");
+    fs::remove_all(photos, ec);
+#endif
+}
+
 // Eight photographs, two of them smeared. Left out, they are deleted from
 // images/ unless asked for -- and never when images/ holds the only copy.
 void test_skipped_photos() {
@@ -638,9 +660,9 @@ void test_packed_photo_one_lens() {
     std::error_code ec;
     check(!fs::exists(ws / "images" / "cam0", ec) && files_in(ws / "images" / "cam1") == 3,
           "one lens: only the lens kept is written");
-    const std::string identity = gui::frame_source_identity(job, job.inputs[0], false);
+    const std::string identity = gui::frame_source_identity(job, job.inputs[0]);
     job.inputs[0].active_lens = 0;
-    check(!identity.empty() && gui::frame_source_identity(job, job.inputs[0], false) == identity,
+    check(!identity.empty() && gui::frame_source_identity(job, job.inputs[0]) == identity,
           "one lens: another lens is the same source");
 }
 
@@ -897,31 +919,17 @@ void test_sort_folders_not_rig() {
           "days: the one smeared photograph moves aside, alone");
 }
 
-namespace gui {
-void source_hash_before_read(const fs::path& file, uintmax_t offset) {
-    if (source_hash_read_hook) source_hash_read_hook(file, offset);
-}
-}  // namespace gui
-
-static void test_source_hash_overlap() {
-    constexpr size_t chunk = spirula::kFileBufferBytes;
-    const fs::path root = scratch("source_hash_overlap").lexically_normal();
-    const fs::path source = root / "source.mp4", first = root / "first.mp4";
-    const fs::path lut = root / "look.cube";
-    std::vector<uint8_t> bytes(40u * (1u << 20) + 3);
-    for (size_t i = 0; i < bytes.size(); ++i)
-        bytes[i] = (uint8_t)(i ^ (i >> 8) ^ (i >> 16) ^ (i >> 24));
-
-    const auto write = [&](const fs::path& file, size_t size) {
-        std::ofstream out(file, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(bytes.data()), (std::streamsize)size);
-        out.close();
-        if (!out) throw std::runtime_error("cannot write hash fixture");
-    };
-    const auto record = [&](const std::string& name, size_t size) {
-        spirula::Sha256 hash;
-        hash.update(bytes.data(), size);
-        return name + '\0' + std::to_string(size) + '\0' + hash.hex() + '\0';
+// An input is identified by each file's relative name, size and modification
+// time, in the format records have always stored as `source_inventory`.
+static void test_source_identity_stamps() {
+    const fs::path root = scratch("source_identity_stamps").lexically_normal();
+    const fs::path video = root / "clip.mp4", lut = root / "look.cube", missing = root / "gone.mp4";
+    { std::ofstream(video, std::ios::binary) << "video bytes"; }
+    { std::ofstream(lut) << "LUT"; }
+    const auto record = [](const fs::path& file, const std::string& name) {
+        const auto time = fs::last_write_time(file).time_since_epoch().count();
+        return name + '\0' + std::to_string(fs::file_size(file)) + '\0' +
+               std::to_string((long long)time) + '\0';
     };
     const auto digest = [](const std::string& text) {
         spirula::Sha256 hash;
@@ -930,202 +938,34 @@ static void test_source_hash_overlap() {
     };
     gui::PrepJob job;
     job.workspace = (root / "dataset").string();
-    gui::PrepInput input;
-    input.path = source.string();
-    input.is_video = true;
-    input.lut = gui::kLutNone;
-    job.inputs = {input};
-    for (size_t size : {size_t{0}, size_t{1}, chunk - 1, chunk, chunk + 1, bytes.size()}) {
-        write(source, size);
-        check(gui::frame_source_identity(job, job.inputs[0], true) == digest(record(".", size)),
-              "legacy source digest at " + std::to_string(size) + " bytes");
-    }
-
-    write(source, chunk + 1);
-    write(first, 1);
-    write(lut, 65);
-    gui::PrepInput first_input = input;
-    first_input.path = first.string();
-    first_input.lut = lut.string();
-    job.inputs = {first_input, input};
+    gui::PrepInput graded, plain;
+    graded.path = video.string();
+    graded.is_video = plain.is_video = true;
+    graded.lut = lut.string();
+    plain = graded;
+    plain.lut = gui::kLutNone;
+    job.inputs = {graded, plain};
     const std::vector<std::string> expected = {
-        digest(record(".", 1) + record("../look.cube", 65)), digest(record(".", chunk + 1))};
+        digest(record(video, ".") + record(lut, "../look.cube")), digest(record(video, "."))};
     std::string error;
-    check(gui::snapshot_frame_sources(job, error) && job.source_content == expected,
-          "snapshot retains input and file-backed LUT order");
+    check(gui::snapshot_frame_sources(job, error) && job.source_identity == expected,
+          "identity: names, sizes and times, in input order with the file-backed LUT");
 
-    const auto reject_mutation = [&](auto action, const char* what) {
-        bool changed = false;
-        source_hash_read_hook = [&](const fs::path& file, uintmax_t offset) {
-            if (file == source && offset == chunk) {
-                action(file);
-                changed = true;
-            }
-        };
-        const bool rejected = gui::frame_source_identity(job, job.inputs[1], true).empty();
-        source_hash_read_hook = {};
-        check(changed && rejected, what);
-    };
-    const auto stamp = fs::last_write_time(source);
-    reject_mutation([&](const fs::path& file) {
-        fs::last_write_time(file, stamp - std::chrono::hours(1));
-    }, "mtime change between chunk reads rejects the identity");
-    reject_mutation([&](const fs::path& file) {
-        fs::resize_file(file, chunk);
-    }, "truncation between chunk reads rejects a prefix digest");
-    write(source, chunk + 1);
-
-    struct ReaderError {};
-    source_hash_read_hook = [&](const fs::path& file, uintmax_t offset) {
-        if (file == source && offset == chunk) throw ReaderError{};
-    };
-    bool propagated = false;
-    try {
-        gui::frame_source_identity(job, job.inputs[1], true);
-    } catch (const ReaderError&) {
-        propagated = true;
-    }
-    source_hash_read_hook = {};
-    check(propagated, "reader exceptions reach the identity caller");
-
-    write(first, 2);
-
-#ifdef _WIN32
-    const HANDLE handle = CreateFileW(source.c_str(), GENERIC_READ | GENERIC_WRITE,
-        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    OVERLAPPED offset{};
-    offset.Offset = (DWORD)chunk;
-    const bool unreadable = handle != INVALID_HANDLE_VALUE &&
-        LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &offset);
-#else
-    bool unreadable = false;
-    source_hash_read_hook = [&](const fs::path& file, uintmax_t offset) {
-        if (file == source && offset == 0) unreadable = fs::remove(file);
-    };
+    fs::last_write_time(video, fs::last_write_time(video) + std::chrono::seconds(1));
+    check(gui::frame_source_identity(job, plain) != expected[1],
+          "identity: a new modification time is a new source");
+#ifndef _WIN32
+    fs::permissions(video, fs::perms::none);
+    check(!gui::frame_source_identity(job, plain).empty(), "identity: the source is never opened");
+    fs::permissions(video, fs::perms::owner_read | fs::perms::owner_write);
 #endif
-    const bool rejected = !gui::snapshot_frame_sources(job, error);
-#ifdef _WIN32
-    if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
-#else
-    source_hash_read_hook = {};
-#endif
-    check(unreadable && rejected && error.find(input.path) != std::string::npos &&
-              job.source_content == expected,
-          "unreadable source rejects the snapshot without partial identities");
-    fs::remove_all(root);
-}
 
-// The snapshot is the run's first long wait on a big video: it shows on the
-// Frames bar, gives the step back untouched, and stops when cancelled.
-static void test_source_hash_cancel() {
-    constexpr size_t chunk = spirula::kFileBufferBytes;
-    const fs::path root = scratch("source_hash_cancel").lexically_normal();
-    const fs::path source = root / "source.mp4";
-    {
-        std::ofstream out(source, std::ios::binary);
-        const std::vector<char> zeros(2 * chunk + 1);
-        out.write(zeros.data(), (std::streamsize)zeros.size());
-    }
-    gui::PrepJob job;
-    job.workspace = (root / "dataset").string();
-    gui::PrepInput input;
-    input.path = source.string();
-    input.is_video = true;
-    input.lut = gui::kLutNone;
-    job.inputs = {input};
-    const std::string checking = spirula::i18n::msg::log::stage_check_sources.get();
-
-    gui::RunProgress prog;
-    std::atomic<bool> cancel{false};
-    bool shown = false;
-    source_hash_read_hook = [&](const fs::path&, uintmax_t offset) {
-        if (offset != chunk) return;
-        const gui::StageProgress frames = prog.stage(gui::Stage::Frames);
-        shown = frames.status == gui::StageStatus::Running && frames.detail == checking;
-    };
-    std::string error;
-    check(gui::snapshot_frame_sources(job, error, &prog, &cancel) && shown &&
-              job.source_content.size() == 1 &&
-              job.source_content[0] == gui::frame_source_identity(job, input, true),
-          "snapshot shows its check on the Frames bar");
-    check(prog.stage(gui::Stage::Frames).status == gui::StageStatus::Pending &&
-              prog.stage(gui::Stage::Frames).detail.empty(),
-          "a snapshot gives the Frames step back as it found it");
-
-    const std::vector<std::string> before = job.source_content;
-    source_hash_read_hook = [&](const fs::path&, uintmax_t offset) {
-        if (offset == chunk) cancel = true;
-    };
-    check(!gui::snapshot_frame_sources(job, error, &prog, &cancel) &&
-              error == spirula::i18n::msg::log::err_cancelled.get() &&
-              job.source_content == before,
-          "cancel stops the snapshot between reads");
-    source_hash_read_hook = {};
-    fs::remove_all(root);
-}
-
-// Files are hashed by several workers, yet each input's identity is the one a
-// sequential read made, and the file that cannot be read is the one named.
-static void test_source_hash_parallel() {
-    constexpr size_t chunk = spirula::kFileBufferBytes;
-    const fs::path root = scratch("source_hash_parallel").lexically_normal();
-    const fs::path photos = root / "photos";
-    const auto digest = [](const std::string& text) {
-        spirula::Sha256 hash;
-        hash.update(reinterpret_cast<const uint8_t*>(text.data()), text.size());
-        return hash.hex();
-    };
-    fs::create_directories(photos);
-    std::string record;
-    for (int i = 0; i < 12; ++i) {
-        const std::string name = "p" + std::string(i < 10 ? "0" : "") + std::to_string(i) + ".jpg";
-        const std::string bytes(1000 + 777 * (size_t)i, (char)('a' + i));
-        std::ofstream(photos / name, std::ios::binary) << bytes;
-        record += name + '\0' + std::to_string(bytes.size()) + '\0' + digest(bytes) + '\0';
-    }
-    gui::PrepJob job;
-    job.workspace = (root / "dataset").string();
-    job.photo_import = gui::PhotoImport::Copy;
-    gui::PrepInput folder;
-    folder.path = photos.string();
-    job.inputs = {folder};
-    std::atomic<int> active{0}, most{0};
-    source_hash_read_hook = [&](const fs::path& file, uintmax_t offset) {
-        if (offset != 0 || file.parent_path() != photos) return;
-        const int now = ++active;
-        for (int seen = most.load(); now > seen && !most.compare_exchange_weak(seen, now);) {}
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        --active;
-    };
-    const bool parallel = spirula::hardware_threads() >= 2;
-    check(gui::frame_source_identity(job, folder, true) == digest(record),
-          "a photo folder hashed in parallel keeps the sequential identity");
-    check(most.load() >= (parallel ? 2 : 1), "photos are hashed by several workers");
-
-    const fs::path big = root / "big.mp4", missing = root / "missing.mp4";
-    {
-        std::ofstream out(big, std::ios::binary);
-        const std::vector<char> zeros(3 * chunk);
-        out.write(zeros.data(), (std::streamsize)zeros.size());
-    }
-    gui::PrepInput first, second;
-    first.path = big.string();
-    second.path = missing.string();
-    first.is_video = second.is_video = true;
-    first.lut = second.lut = gui::kLutNone;
-    job.inputs = {first, second};
-    bool read_on = false;
-    source_hash_read_hook = [&](const fs::path& file, uintmax_t offset) {
-        if (file != big) return;
-        if (offset == 0) std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        else read_on = true;
-    };
-    std::string error;
+    gui::PrepInput lost = plain;
+    lost.path = missing.string();
+    job.inputs = {plain, lost};
     check(!gui::snapshot_frame_sources(job, error) &&
-              error.find(missing.string()) != std::string::npos,
-          "the unreadable input is named, not one a failure cut short");
-    check(!parallel || !read_on, "a file that cannot be read stops the other workers");
-    source_hash_read_hook = {};
+              error.find(missing.string()) != std::string::npos && job.source_identity == expected,
+          "identity: a missing source is named and leaves the snapshot as it was");
     fs::remove_all(root);
 }
 
@@ -1148,14 +988,16 @@ void test_source_aware_video_resume() {
     gui::StepRecord frames;
     frames.present = frames.complete = true;
     frames.id = "fixture";
-    frames.fields = {{"source_content", ".", job.source_content[0]}};
+    // A record from before the content hash was dropped still carries one.
+    frames.fields = {{"source_inventory", ".", job.source_identity[0]},
+                     {"source_content", ".", std::string(64, '0')}};
     gui::write_step_record(job.workspace, gui::Step::Frames, frames);
     gui::RunProgress progress;
     const bool reused = run_prep(job, progress, error);
     check(reused, "unchanged video reuses its existing frames: " + error);
     const auto stamp = fs::last_write_time(source);
     { std::ofstream file(source, std::ios::binary); file << "other video bytes"; }
-    fs::last_write_time(source, stamp);
+    fs::last_write_time(source, stamp + std::chrono::seconds(1));
     std::atomic<bool> cancel{false};
     gui::DatasetPrep prep(&progress, {}, cancel);
     gui::PrepResult result;
@@ -1164,10 +1006,10 @@ void test_source_aware_video_resume() {
                     [&](gui::Stage, const gui::PrepJob&) { completed = true; }) &&
               !completed && error.find("changed") != std::string::npos,
           "source changed after planning never publishes frame completion");
-    job.source_content.clear();
+    job.source_identity.clear();
     error.clear();
     check(!run_prep(job, progress, error) && error.find("identity") != std::string::npos,
-          "same-size same-timestamp replacement cannot reuse old video frames");
+          "a replaced video cannot reuse old video frames");
     check(fs::exists(ws / "images" / "frame_000001.jpg"),
           "identity mismatch preserves existing frames until explicit rebuild");
     frames.fields.clear();
@@ -1182,18 +1024,17 @@ void test_source_aware_video_resume() {
     photo.path = (root / "photos").string();
     photos.inputs = {photo};
     write_jpg(root / "photos" / "a.jpg", 16, 12, 1);
-    const std::string inventory = gui::frame_source_identity(photos, photos.inputs[0], true);
+    const std::string inventory = gui::frame_source_identity(photos, photos.inputs[0]);
     fs::rename(root / "photos" / "a.jpg", root / "photos" / "b.jpg");
-    check(!inventory.empty() &&
-              inventory != gui::frame_source_identity(photos, photos.inputs[0], true),
-          "photo inventory identity includes relative names, not just image bytes");
+    check(!inventory.empty() && inventory != gui::frame_source_identity(photos, photos.inputs[0]),
+          "photo inventory identity includes relative names");
     const fs::path lut = root / "look.cube";
     { std::ofstream file(lut); file << "first LUT"; }
     job.inputs[0].lut = lut.string();
-    const std::string with_lut = gui::frame_source_identity(job, job.inputs[0], true);
-    { std::ofstream file(lut); file << "other LUT"; }
-    check(!with_lut.empty() && with_lut != gui::frame_source_identity(job, job.inputs[0], true),
-          "file-backed LUT content is a frame source dependency");
+    const std::string with_lut = gui::frame_source_identity(job, job.inputs[0]);
+    { std::ofstream file(lut); file << "longer LUT"; }
+    check(!with_lut.empty() && with_lut != gui::frame_source_identity(job, job.inputs[0]),
+          "a file-backed LUT is a frame source dependency");
 }
 
 void test_mask_output_ownership() {
@@ -1276,9 +1117,7 @@ int main() {
     test_photo_folder_sequences();
     test_geometry_reel_outputs();
     test_mask_output_ownership();
-    test_source_hash_overlap();
-    test_source_hash_cancel();
-    test_source_hash_parallel();
+    test_source_identity_stamps();
     test_source_aware_video_resume();
     test_bare_model_is_not_a_dataset();
     test_rerun_reapplies_corrections();
@@ -1290,6 +1129,7 @@ int main() {
     test_model_masking_needs_segmentation();
     test_heif_folder();
     test_skipped_photos();
+    test_move_across_drives();
     test_frames_reel_counts_images();
     test_packed_photo_one_lens();
     test_packed_photo_keeps_exif();

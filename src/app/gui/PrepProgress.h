@@ -78,8 +78,6 @@ public:
     void fraction(Stage s, float f);
     void detail(Stage s, const std::string& text);
     void mark(Stage s, StageStatus st);
-    // Back to Pending, as a step that has not been entered.
-    void clear(Stage s);
     // The run ended: whatever was running takes `st`.
     void finish(StageStatus st);
 
