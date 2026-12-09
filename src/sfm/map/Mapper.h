@@ -455,7 +455,8 @@ public:
     // all yields at least one model, and one that does not yields a single
     // empty reconstruction so callers have something to report on.
     std::vector<Reconstruction> run() {
-        auto prof_start = std::chrono::steady_clock::now();
+        const ProfClock prof_wall;
+        const MapProf prof_begin = g_map_prof.capture();
         ensureSetup();
         std::vector<Reconstruction> models;
 
@@ -503,7 +504,7 @@ public:
             // caller has a model to report on, as before D41.
             resetModel();
             models.push_back(snapshotModel());
-            return finishRun(models, prof_start);
+            return finishRun(models, prof_wall, prof_begin);
         }
 
         // Largest attempt first, so the primary model is the one D19 would have
@@ -535,7 +536,7 @@ public:
         // nothing at all when the primary model covers the dataset -- a
         // single-component capture takes the pre-D41 path exactly.
         seedFurtherModels(models);
-        return finishRun(models, prof_start);
+        return finishRun(models, prof_wall, prof_begin);
     }
 
     // ---- the engine, driven from outside (D44) ----------------------------
@@ -3290,7 +3291,7 @@ private:
 
     // Sort, report and return. Split out only because run() has two exits.
     std::vector<Reconstruction> finishRun(std::vector<Reconstruction>& models,
-                                          std::chrono::steady_clock::time_point prof_start) {
+                                          const ProfClock& prof_wall, const MapProf& prof_begin) {
         // COLMAP orders the written models by 3D point count, descending
         // (ReconstructionManager::Write); sparse/0 is therefore the model with
         // the most structure, not the first one found.
@@ -3357,8 +3358,7 @@ private:
                            opt_.min_pnp_inlier_ratio, reg_fail_.refined_out, reg_fail_.strong,
                            reg_fail_.ambiguous, reg_fail_.occluded);
         }
-        g_map_prof.report(std::chrono::duration<double>(
-                              std::chrono::steady_clock::now() - prof_start).count());
+        g_map_prof.report(prof_wall.elapsed(), prof_begin);
         return models;
     }
 
@@ -4068,7 +4068,10 @@ private:
         resetModel();
         FocalTrial t;
         t.focal = focal;
-        if (!trySeedPair(pm, 0.0, 0, true, false)) return t;
+        {
+            ProfTimer seed_search(g_map_prof.init_seed);
+            if (!trySeedPair(pm, 0.0, 0, true, false)) return t;
+        }
         globalRefine(false);
         growLoop(cap);
         globalRefine(false);

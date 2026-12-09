@@ -963,6 +963,8 @@ static int cmdMap(int argc, char** argv) {
     std::unique_ptr<TrackPriors> track_priors =
         cfg.sensor_map ? makeTrackPriors(tracks, db, mapped, opt.verbose) : nullptr;
     if (track_priors) mapped = track_priors.get();
+    const ProfClock map_wall;
+    const MapProf prof_begin = g_map_prof.capture();
     Mapper mapper(db, feats, opt, cs.ids, &rigs, &seqs, mapped);
     std::vector<Reconstruction> models;
     AssembleStats ast;
@@ -1085,16 +1087,14 @@ static int cmdMap(int argc, char** argv) {
         }
     }
 
-    {
-        double t_finish = 0;
-        models = finishModels(mapper, std::move(models), cfg, opt.verbose, t_finish);
-    }
+    models = finishModels(mapper, std::move(models), cfg, opt.verbose);
+    const double map_s = map_wall.elapsed();
     printAssembly(ast, models.size());
 
     resolveImageNames(models, cfg.image_dir);
-    // The mapper reported its own stage when run() returned; the passes that
-    // assemble its models add to the same counters.
-    g_map_prof.report(0, "map");
+    const double assembly_s = cfg.mapper_mode == "flat"
+        ? ast.t_levels_wall + ast.t_finish_wall - ast.prof_accounted : 0;
+    g_map_prof.report(map_s, prof_begin, "map", 0, assembly_s);
 
     const Reconstruction& rec = models.front();
     double mean = 0, median = 0;

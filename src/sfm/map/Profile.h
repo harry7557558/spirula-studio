@@ -14,6 +14,12 @@
 
 namespace sfm {
 
+template <typename T>
+struct ProfCounter : std::atomic<T> {
+    explicit ProfCounter(T value) : std::atomic<T>(value) {}
+    ProfCounter(const ProfCounter& other) : ProfCounter(other.load(std::memory_order_relaxed)) {}
+};
+
 // An accumulator several threads may add to. The atom phase reconstructs
 // clusters concurrently (sfm/map/Atoms.h) and every one of them runs the same
 // instrumented code, so a plain `double +=` here is a data race in every
@@ -30,7 +36,7 @@ public:
     double get() const { return v_.load(std::memory_order_relaxed); }
 
 private:
-    std::atomic<double> v_{0};
+    ProfCounter<double> v_{0};
 };
 
 struct MapProf {
@@ -64,14 +70,14 @@ struct MapProf {
     ProfAcc ba_init;     // BundleSolver ctor + init (device + pipelines + upload)
     ProfAcc ba_solve;    // solver.solve()
     ProfAcc ba_write;    // download + writeback
-    std::atomic<long> n_ba{0}, n_ba_iters{0}, n_choose{0}, n_reg_try{0}, n_reg_ok{0};
-    std::atomic<long> n_seed_geom{0};  // two-view RANSACs run (cache misses)
-    std::atomic<long> n_merged{0};  // observations absorbed by track merging
-    std::atomic<uint64_t> track_completed{0}, track_created{0}, track_removed{0};
-    std::atomic<uint64_t> fusion_cap{0}, fusion_clash{0}, fusion_error{0}, fusion_angle{0};
-    std::atomic<uint64_t> association_features{0}, association_ambiguous{0};
-    std::atomic<uint64_t> association_changed{0}, association_deferred{0};
-    std::atomic<uint64_t> association_duplicates{0};
+    ProfCounter<long> n_ba{0}, n_ba_iters{0}, n_choose{0}, n_reg_try{0}, n_reg_ok{0};
+    ProfCounter<long> n_seed_geom{0};  // two-view RANSACs run (cache misses)
+    ProfCounter<long> n_merged{0};  // observations absorbed by track merging
+    ProfCounter<uint64_t> track_completed{0}, track_created{0}, track_removed{0};
+    ProfCounter<uint64_t> fusion_cap{0}, fusion_clash{0}, fusion_error{0}, fusion_angle{0};
+    ProfCounter<uint64_t> association_features{0}, association_ambiguous{0};
+    ProfCounter<uint64_t> association_changed{0}, association_deferred{0};
+    ProfCounter<uint64_t> association_duplicates{0};
 
     static bool enabled() {
         static bool e = spirula::env("SFM_MAP_PROF") != nullptr;
@@ -88,25 +94,26 @@ struct MapProf {
                ba_solve.get() + ba_write.get();
     }
 
-    // Counters are cumulative, so a caller may report more than once: the
-    // mapper reports its own stage, the CLI reports again once the passes that
-    // assemble its models have finished adding to them. `what` says which.
-    void report(double total_s, const char* what = "mapper", double pipeline_s = 0) const {
+    MapProf capture() const { return enabled() ? *this : MapProf{}; }
+
+    void report(double total_s, const MapProf& start, const char* what = "mapper",
+                double prepare_s = 0, double assembly_s = 0) const {
         if (!enabled()) return;
-        const double init_seed = this->init_seed.get(), choose = this->choose.get();
-        const double seed_geom = this->seed_geom.get(), bootstrap = this->bootstrap.get();
-        const long n_seed_geom = this->n_seed_geom;
-        const double reg = this->reg.get(), tri = this->tri.get(), retri = this->retri.get();
-        const double merge = this->merge.get(), filter = this->filter.get();
-        const double snapshot = this->snapshot.get(), ba_build = this->ba_build.get();
-        const double audit_check = this->audit_check.get(), audit_fix = this->audit_fix.get();
-        const double ba_init = this->ba_init.get(), ba_solve = this->ba_solve.get();
-        const double ba_write = this->ba_write.get();
-        const long n_ba = this->n_ba, n_ba_iters = this->n_ba_iters, n_choose = this->n_choose;
-        const long n_reg_try = this->n_reg_try, n_reg_ok = this->n_reg_ok;
-        const long n_merged = this->n_merged;
-        double ba = ba_build + ba_init + ba_solve + ba_write;
-        const double accounted = accountedSeconds() + pipeline_s;
+        const MapProf end = *this;
+        auto seconds = [&](ProfAcc MapProf::*field) {
+            return (end.*field).get() - (start.*field).get();
+        };
+        auto count = [&](auto field) {
+            return (end.*field).load(std::memory_order_relaxed) -
+                   (start.*field).load(std::memory_order_relaxed);
+        };
+        const double snapshot_s = seconds(&MapProf::snapshot);
+        const double merge_s = seconds(&MapProf::merge);
+        const double audit_check_s = seconds(&MapProf::audit_check);
+        const double audit_fix_s = seconds(&MapProf::audit_fix);
+        const double build_s = seconds(&MapProf::ba_build), init_s = seconds(&MapProf::ba_init);
+        const double solve_s = seconds(&MapProf::ba_solve), write_s = seconds(&MapProf::ba_write);
+        const double accounted = end.accountedSeconds() - start.accountedSeconds() + prepare_s + assembly_s;
         slog::diag(slog::Tag::Map, "[prof] %s total %.2f s, accounted %.2f s (%.0f%%)\n"
                    "[prof]   seed search   %8.2f s  (two-view %.2f worker-s over %ld pair(s))\n"
                    "[prof]   focal bootstrap (inclusive) %.2f s\n"
@@ -120,50 +127,65 @@ struct MapProf {
                    "[prof]   BA            %8.2f s  (%ld calls, %ld LM iters): "
                    "build %.2f + init %.2f + solve %.2f + write %.2f",
                    what, total_s, accounted, total_s > 0 ? 100.0 * accounted / total_s : 0.0,
-                   init_seed, seed_geom, n_seed_geom, bootstrap, choose, n_choose, reg, n_reg_try,
-                   n_reg_ok, tri, retri, merge,
-                   n_merged, filter, snapshot, audit_check + audit_fix, audit_check, audit_fix,
-                   ba, n_ba, n_ba_iters, ba_build, ba_init, ba_solve, ba_write);
+                   seconds(&MapProf::init_seed), seconds(&MapProf::seed_geom),
+                   count(&MapProf::n_seed_geom), seconds(&MapProf::bootstrap), seconds(&MapProf::choose),
+                   count(&MapProf::n_choose), seconds(&MapProf::reg), count(&MapProf::n_reg_try),
+                   count(&MapProf::n_reg_ok), seconds(&MapProf::tri), seconds(&MapProf::retri), merge_s,
+                   count(&MapProf::n_merged), seconds(&MapProf::filter), snapshot_s,
+                   audit_check_s + audit_fix_s, audit_check_s, audit_fix_s,
+                   build_s + init_s + solve_s + write_s, count(&MapProf::n_ba), count(&MapProf::n_ba_iters),
+                   build_s, init_s, solve_s, write_s);
+        slog::diag(slog::Tag::Map,
+                   "[prof]   pipeline: prepare %.3f s, assembly outside listed work %.3f s; "
+                   "unattributed %.3f s",
+                   prepare_s, assembly_s, total_s - accounted);
         slog::diag(slog::Tag::Map,
                    "[prof]   registration: joint frame %.3f s (gather %.3f, PnP and gates %.3f, "
                    "rig-mate triangulation %.3f), predicted frame %.3f s, single lens %.3f s "
                    "(gather %.3f, PnP and gates %.3f)",
-                   reg_frame.get(), gather_frame.get(), pnp_frame.get(), reg_frame_tri.get(),
-                   reg_predicted.get(), reg_single.get(), gather_single.get(), pnp_single.get());
+                   seconds(&MapProf::reg_frame), seconds(&MapProf::gather_frame),
+                   seconds(&MapProf::pnp_frame), seconds(&MapProf::reg_frame_tri),
+                   seconds(&MapProf::reg_predicted), seconds(&MapProf::reg_single),
+                   seconds(&MapProf::gather_single), seconds(&MapProf::pnp_single));
         slog::diag(slog::Tag::Map,
                    "[prof]   rig: calibration %.3f s, completion outside registration and seed "
                    "%.3f s, pose snap %.3f s",
-                   rig_calibration.get(), rig_completion.get(), rig_snap.get());
+                   seconds(&MapProf::rig_calibration), seconds(&MapProf::rig_completion),
+                   seconds(&MapProf::rig_snap));
         slog::diag(slog::Tag::Map,
                    "[prof]   rollback: copy %.3f s, restore %.3f s, release %.3f s",
-                   snapshot, snapshot_restore.get(), snapshot_release.get());
+                   snapshot_s, seconds(&MapProf::snapshot_restore), seconds(&MapProf::snapshot_release));
         slog::diag(slog::Tag::Map,
                    "[prof]   lifecycle: setup %.3f s (graph build %.3f, spill %.3f), reset %.3f s, "
                    "adopt %.3f s, export snapshot %.3f s, lens split %.3f s, prior factors %.3f s, "
                    "observation count %.3f s",
-                   setup.get(), graph_build.get(), graph_spill.get(), model_reset.get(),
-                   model_adopt.get(), model_snapshot.get(), lens_split.get(), prior_factors.get(),
-                   observation_count.get());
+                   seconds(&MapProf::setup), seconds(&MapProf::graph_build),
+                   seconds(&MapProf::graph_spill), seconds(&MapProf::model_reset),
+                   seconds(&MapProf::model_adopt), seconds(&MapProf::model_snapshot),
+                   seconds(&MapProf::lens_split), seconds(&MapProf::prior_factors),
+                   seconds(&MapProf::observation_count));
+        const double propose_s = seconds(&MapProf::merge_propose);
+        const double check_s = seconds(&MapProf::merge_check);
+        const double commit_s = seconds(&MapProf::merge_commit);
         slog::diag(slog::Tag::Map,
                    "[prof]   fusion: propose %.2f s, checks %.2f s, commit %.2f s, walk %.2f s",
-                   merge_propose.get(), merge_check.get(), merge_commit.get(),
-                   merge - merge_propose.get() - merge_check.get() - merge_commit.get());
+                   propose_s, check_s, commit_s, merge_s - propose_s - check_s - commit_s);
         slog::diag(slog::Tag::Map,
                    "[tracks] completed %llu created %llu removed %llu | fusion refusals "
                    "cap %llu clash %llu reprojection %llu angle %llu | associations "
                    "features %llu ambiguous %llu changed %llu deferred %llu duplicates %llu",
-                   (unsigned long long)track_completed.load(),
-                   (unsigned long long)track_created.load(),
-                   (unsigned long long)track_removed.load(),
-                   (unsigned long long)fusion_cap.load(),
-                   (unsigned long long)fusion_clash.load(),
-                   (unsigned long long)fusion_error.load(),
-                   (unsigned long long)fusion_angle.load(),
-                   (unsigned long long)association_features.load(),
-                   (unsigned long long)association_ambiguous.load(),
-                   (unsigned long long)association_changed.load(),
-                   (unsigned long long)association_deferred.load(),
-                   (unsigned long long)association_duplicates.load());
+                   (unsigned long long)count(&MapProf::track_completed),
+                   (unsigned long long)count(&MapProf::track_created),
+                   (unsigned long long)count(&MapProf::track_removed),
+                   (unsigned long long)count(&MapProf::fusion_cap),
+                   (unsigned long long)count(&MapProf::fusion_clash),
+                   (unsigned long long)count(&MapProf::fusion_error),
+                   (unsigned long long)count(&MapProf::fusion_angle),
+                   (unsigned long long)count(&MapProf::association_features),
+                   (unsigned long long)count(&MapProf::association_ambiguous),
+                   (unsigned long long)count(&MapProf::association_changed),
+                   (unsigned long long)count(&MapProf::association_deferred),
+                   (unsigned long long)count(&MapProf::association_duplicates));
     }
 };
 
