@@ -15,12 +15,20 @@
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <limits>
 
 namespace fs = std::filesystem;
 
 namespace spirula::codec {
+#ifdef SS_SOG_TEST_HOOKS
+std::vector<std::string>& sog_texture_decodes_for_test() {
+    static thread_local std::vector<std::string> decodes;
+    return decodes;
+}
+#endif
+
 namespace {
 
 constexpr double kHalfPi = 1.5707963267948966;
@@ -58,39 +66,74 @@ const JsonValue& need(const JsonValue& v, const char* key, const std::string& pa
     return *f;
 }
 
+template <class Read>
+auto with_sog_input(const std::string& input, Read read) {
+    fs::path path(input);
+    std::error_code ec;
+    if (fs::is_directory(path, ec)) path /= "meta.json";
+    const std::string where = path.string();
+    std::ifstream head(where, std::ios::binary);
+    if (!head) throw std::runtime_error("cannot open " + where);
+    char prefix[4];
+    const bool bundled = head.read(prefix, sizeof prefix) && prefix[0] == 'P' && prefix[1] == 'K';
+    if (head.bad()) throw std::runtime_error("cannot read " + where);
+    head.close();
+
+    mz_zip_archive archive{};
+    if (bundled && !mz_zip_reader_init_file(&archive, where.c_str(), 0))
+        throw std::runtime_error(where + ": not a readable SOG archive");
+    const std::unique_ptr<mz_zip_archive, decltype(&mz_zip_reader_end)> close_archive(
+        bundled ? &archive : nullptr, mz_zip_reader_end);
+    auto load = [&](const std::string& name) -> std::vector<uint8_t> {
+        if (name.find("..") != std::string::npos) throw std::runtime_error(where + ": SOG file name '" + name + "' leaves its folder");
+        if (!bundled) return read_file(name == "meta.json" ? where : (path.parent_path() / name).string());
+        size_t size = 0;
+        const std::unique_ptr<void, decltype(&mz_free)> data(
+            mz_zip_reader_extract_file_to_heap(&archive, name.c_str(), &size, 0), mz_free);
+        if (!data) throw std::runtime_error(where + ": SOG archive lacks " + name);
+        const auto* first = static_cast<const uint8_t*>(data.get());
+        return {first, first + size};
+    };
+    const std::vector<uint8_t> text = load("meta.json");
+    return read(json_parse(std::string(text.begin(), text.end())), load, where);
+}
+
+int sog_version(const JsonValue& meta, const std::string& where) {
+    const JsonValue* field = meta.find("version");
+    if (!field) throw std::runtime_error(where + ": SOG version 1 is not supported");
+    const int version = int(field->as_int());
+    if (version != 2 && version != 3) throw std::runtime_error(where + ": SOG version " + std::to_string(version) + " is not supported");
+    return version;
+}
+
+SplatFileInfo sog_info(const JsonValue& meta, int version, const std::string& where) {
+    SplatFileInfo info;
+    info.format = SplatFormat::Sog;
+    info.num = need(meta, "count", where).as_int(-1);
+    if (info.num < 0) throw std::runtime_error(where + ": bad SOG count");
+    if (const JsonValue* model = meta.find("model")) {
+        const std::string& m = model->as_string();
+        info.primitive = m == "antialiased" ? "mip" : m == "2dgs" ? "2dgs" : "";
+    }
+    if (const JsonValue* opacity = meta.find("opacity"); opacity && version == 3 && opacity->get_double("max", 1) > 1)
+        throw std::runtime_error(where + ": SOG splats with opacity above 1 (an opaque core) are not supported");
+    if (const JsonValue* comments = meta.find("comments"))
+        for (const JsonValue& c : comments->arr) info.y_up |= c.as_string() == kYUpComment;
+    return info;
+}
+
+int sog_sh_degree(const JsonValue* shn, int version, const std::string& where) {
+    const int bands = shn ? int(shn->get_double("bands", 0)) : 0;
+    if (bands < 0 || bands > (version == 3 ? 4 : 3)) throw std::runtime_error(where + ": unsupported SOG SH band count");
+    return bands;
+}
+
 class SogDecoder : public Decoder {
 public:
     explicit SogDecoder(const std::string& input) {
-        fs::path path(input);
-        std::error_code ec;
-        if (fs::is_directory(path, ec)) path /= "meta.json";
-        const std::string where = path.string();
-        std::vector<uint8_t> zip;
-        mz_zip_archive archive{};
-        const std::vector<uint8_t> head = read_file(where);
-        const bool bundled = head.size() >= 4 && head[0] == 'P' && head[1] == 'K';
-        if (bundled) {
-            zip = head;
-            if (!mz_zip_reader_init_mem(&archive, zip.data(), zip.size(), 0))
-                throw std::runtime_error(where + ": not a readable SOG archive");
-        }
-        auto load = [&](const std::string& name) -> std::vector<uint8_t> {
-            if (name.find("..") != std::string::npos) throw std::runtime_error(where + ": SOG file name '" + name + "' leaves its folder");
-            if (!bundled) return name == "meta.json" ? head : read_file((path.parent_path() / name).string());
-            size_t size = 0;
-            void* data = mz_zip_reader_extract_file_to_heap(&archive, name.c_str(), &size, 0);
-            if (!data) throw std::runtime_error(where + ": SOG archive lacks " + name);
-            std::vector<uint8_t> out((uint8_t*)data, (uint8_t*)data + size);
-            mz_free(data);
-            return out;
-        };
-        try {
-            read(load, where);
-        } catch (...) {
-            if (bundled) mz_zip_reader_end(&archive);
-            throw;
-        }
-        if (bundled) mz_zip_reader_end(&archive);
+        with_sog_input(input, [&](const JsonValue& meta, auto& load, const std::string& where) {
+            read(meta, load, where);
+        });
     }
 
     void read_row(int64_t g, SplatCloud& dst, int64_t at, bool want_sh) const override {
@@ -136,23 +179,9 @@ public:
 
 private:
     template <class Load>
-    void read(Load& load, const std::string& where) {
-        const std::vector<uint8_t> text = load("meta.json");
-        const JsonValue meta = json_parse(std::string(text.begin(), text.end()));
-        const JsonValue* version = meta.find("version");
-        if (!version) throw std::runtime_error(where + ": SOG version 1 is not supported");
-        _version = int(version->as_int());
-        if (_version != 2 && _version != 3) throw std::runtime_error(where + ": SOG version " + std::to_string(_version) + " is not supported");
-        const int64_t count = need(meta, "count", where).as_int(-1);
-        if (count < 0) throw std::runtime_error(where + ": bad SOG count");
-        if (const JsonValue* model = meta.find("model")) {
-            const std::string m = model->as_string();
-            info.primitive = m == "antialiased" ? "mip" : m == "2dgs" ? "2dgs" : "";
-        }
-        if (const JsonValue* opacity = meta.find("opacity"); opacity && _version == 3 && opacity->get_double("max", 1) > 1)
-            throw std::runtime_error(where + ": SOG splats with opacity above 1 (an opaque core) are not supported");
-        if (const JsonValue* comments = meta.find("comments"))
-            for (const JsonValue& c : comments->arr) info.y_up |= c.as_string() == kYUpComment;
+    void read(const JsonValue& meta, Load& load, const std::string& where) {
+        _version = sog_version(meta, where);
+        info = sog_info(meta, _version, where);
 
         auto texture = [&](const JsonValue& section, size_t file, int* w = nullptr, int* h = nullptr) {
             const JsonValue& files = need(section, "files", where);
@@ -162,9 +191,12 @@ private:
             std::vector<uint8_t> rgba;
             int width = 0, height = 0;
             std::string error;
+#ifdef SS_SOG_TEST_HOOKS
+            sog_texture_decodes_for_test().push_back(name);
+#endif
             if (!decode_webp_lossless(bytes.data(), bytes.size(), rgba, width, height, &error))
                 throw std::runtime_error(where + ": " + name + ": " + error);
-            if (!w && int64_t(width) * height < count) throw std::runtime_error(where + ": " + name + " is smaller than the splat count");
+            if (!w && int64_t(width) * height < info.num) throw std::runtime_error(where + ": " + name + " is smaller than the splat count");
             if (w) { *w = width; *h = height; }
             return rgba;
         };
@@ -191,21 +223,16 @@ private:
         const JsonValue& sh0 = need(meta, "sh0", where);
         _sh0 = texture(sh0, 0);
         _color_book = book(sh0);
-        if (const JsonValue* shn = meta.find("shN")) {
-            const int bands = int(shn->get_double("bands", 0));
-            if (bands < 0 || bands > (_version == 3 ? 4 : 3)) throw std::runtime_error(where + ": unsupported SOG SH band count");
-            if (bands > 0) {
-                info.sh_degree = bands;
-                _coeffs = (bands + 1) * (bands + 1) - 1;
-                _palette = int64_t(shn->get_double("count", 0));
-                _sh_book = book(*shn);
-                _centroids = texture(*shn, 0, &_centroid_w, &_centroid_h);
-                if (_centroid_w != 64 * _coeffs) throw std::runtime_error(where + ": SOG SH palette width does not match its bands");
-                _labels = texture(*shn, 1);
-            }
+        const JsonValue* shn = meta.find("shN");
+        const int bands = info.sh_degree = sog_sh_degree(shn, _version, where);
+        if (bands > 0) {
+            _coeffs = (bands + 1) * (bands + 1) - 1;
+            _palette = int64_t(shn->get_double("count", 0));
+            _sh_book = book(*shn);
+            _centroids = texture(*shn, 0, &_centroid_w, &_centroid_h);
+            if (_centroid_w != 64 * _coeffs) throw std::runtime_error(where + ": SOG SH palette width does not match its bands");
+            _labels = texture(*shn, 1);
         }
-        info.format = SplatFormat::Sog;
-        info.num = count;
     }
 
     int _version = 3, _coeffs = 0, _centroid_w = 0, _centroid_h = 0;
@@ -222,6 +249,15 @@ std::vector<float> column(const std::vector<float>& rows, int stride, int k) {
 }
 
 }  // namespace
+
+SplatFileInfo sog_file_info(const std::string& path) {
+    return with_sog_input(path, [](const JsonValue& meta, auto&, const std::string& where) {
+        const int version = sog_version(meta, where);
+        SplatFileInfo info = sog_info(meta, version, where);
+        info.sh_degree = sog_sh_degree(meta.find("shN"), version, where);
+        return info;
+    });
+}
 
 std::unique_ptr<Decoder> open_sog(const std::string& path) { return std::make_unique<SogDecoder>(path); }
 
