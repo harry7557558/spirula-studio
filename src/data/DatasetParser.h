@@ -129,12 +129,12 @@ struct DatasetParserConfig {
     std::string depth_dir  = "depths";
     std::string normal_dir = "normals";
 
-    // When false, frames whose image file is missing on disk are kept (with
-    // their computed path) instead of being skipped/rejected. The trainer
-    // needs the pixels (default true); the standalone viewer only needs the
-    // camera poses, so it parses cameras from a dataset whose images were not
-    // provided (e.g. dropping just the sparse/ folder).
+    // Training needs pixels; pose-only import keeps cameras with unresolved
+    // photos and uses their declared paths or labels for identification.
     bool require_image_files = true;
+
+    // Pixel-only tools can proceed without the PLY named by transforms.json.
+    bool allow_missing_seed_pointcloud = false;
 
     // Fraction of training images held out for validation (linspace-spread,
     // matching get_train_eval_split_fraction). 0 = no validation set.

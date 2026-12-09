@@ -13,12 +13,12 @@
 #include "app/InferenceWorkerDevices.h"
 #include "app/DepthPng.h"
 #include "app/FrameLook.h"
+#include "app/GeometryDataset.h"
 #include "app/GeometryModel.h"
 #include "app/GeometryWarp.h"
 #include "app/WriterPool.h"
 #include "app/cli/LicenseCli.h"
 #include "data/CameraMath.h"
-#include "data/DatasetParser.h"
 #include "data/ImageColors.h"
 #include "data/ImageProbe.h"
 #include "data/JsonWrite.h"
@@ -246,6 +246,21 @@ int output_self_check() {
     nn::Image image;
     image.width = 4; image.height = 3; image.channels = 3;
     image.data.assign(36, 127);
+    fs::create_directories(root / "images");
+    const auto source = root / "images/source.png";
+    check(nn::save_image(image, source.string(), -1), "create geometry source photo");
+    {
+        std::ofstream out(root / "transforms.json");
+        const char* pose = R"("transform_matrix":[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]})";
+        out << R"({"camera_model":"PINHOLE","w":4,"h":3,"fl_x":4,"fl_y":4,)"
+               R"("cx":2,"cy":1.5,"ply_file_path":"missing.ply","frames":[)"
+               R"({"file_path":"images/absent.png","fl_x":9,)" << pose << ','
+            << R"({"file_path":"images/source.png",)" << pose << "]}";
+    }
+    const auto ds = app::parse_geometry_dataset(root.string(), "images");
+    check(ds.num_cameras == 1 && ds.image_filenames.size() == 1 &&
+          fs::path(ds.image_filenames[0]) == source && ds.intrins[0] == 4,
+          "only the available photo and its camera are used");
     check(nn::save_image(image, normal.string(), -1), "create legacy fixture");
     const auto legacy_hash = spirula::sha256_file(normal.string());
     check(!app::geometry_output_complete(normal, normal_key),
@@ -934,11 +949,7 @@ int spirula_geometry_main(int argc, char** argv) {
         auto worker_devices = app::expand_worker_devices(
             app::parse_worker_devices(o.worker_devices), copies);
         // ---- the dataset --------------------------------------------------
-        DatasetParserConfig cfg;
-        cfg.require_image_files = false;   // the point cloud is not our business
-        cfg.image_dir = o.image_dir;
-        cfg.probe_image_size = probe_image_size;
-        const ParsedDataset ds = parse_dataset(o.dataset, cfg, "");
+        const ParsedDataset ds = app::parse_geometry_dataset(o.dataset, o.image_dir);
         const int64_t N = ds.num_cameras;
         NN_CHECK(N > 0, "'%s' holds no images", o.dataset.c_str());
 
@@ -1094,9 +1105,9 @@ int spirula_geometry_main(int argc, char** argv) {
 
         // ---- where the output goes -----------------------------------------
         const fs::path root(o.dataset);
-        const fs::path image_root = root / cfg.image_dir;
-        const fs::path normal_dir = root / cfg.normal_dir;
-        const fs::path depth_dir = root / cfg.depth_dir;
+        const fs::path image_root = root / o.image_dir;
+        const fs::path normal_dir = root / "normals";
+        const fs::path depth_dir = root / "depths";
         std::error_code ec;
         if (!o.worker && o.want_normal) fs::create_directories(normal_dir, ec);
         if (!o.worker && o.want_depth) fs::create_directories(depth_dir, ec);

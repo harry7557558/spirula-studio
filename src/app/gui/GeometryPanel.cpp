@@ -14,10 +14,9 @@
 #include "imgui.h"
 
 #ifdef SS_TOOL_GEOMETRY
+#include "app/GeometryDataset.h"
 #include "app/GeometryWarp.h"
 #include "data/CameraMath.h"
-#include "data/DatasetParser.h"
-#include "data/ImageProbe.h"
 #include "app/GeometryModel.h"
 #include "nn/Device.h"
 #include "nn/core/Log.h"
@@ -239,7 +238,7 @@ void GeometryPanel::start_job(const GeometryJob& settings) {
     const int idx = _frame_idx;
     const PreviewSource src = _src;
     const std::string dataset = _dataset;
-    const std::string image_dir = _image_dir;
+    const std::string image_dir = _image_dir.empty() ? "images" : _image_dir;
     const std::string lens = _lens;
     const float focal_factor = _focal_factor;
     const bool frame_dirty = _frame_dirty;
@@ -294,11 +293,7 @@ void GeometryPanel::start_job(const GeometryJob& settings) {
                 // something has reconstructed them.
                 if (!dataset.empty() && folder_looks_like_dataset(dataset)) {
                     try {
-                        DatasetParserConfig cfg;
-                        cfg.require_image_files = false;
-                        cfg.probe_image_size = probe_image_size;
-                        if (!image_dir.empty()) cfg.image_dir = image_dir;
-                        const ParsedDataset ds = parse_dataset(dataset, cfg, "");
+                        const ParsedDataset ds = app::parse_geometry_dataset(dataset, image_dir);
                         const int64_t total = ds.num_cameras;
                         const int64_t offers = std::min<int64_t>(total, 12);
                         for (int64_t k = 0; k < offers; k++) {
