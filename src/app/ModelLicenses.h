@@ -7,6 +7,7 @@
 #include "core/LicenseTexts.h"
 #include "flexglue/model/Fetch.h"
 #include "roma/model/Fetch.h"
+#include "yolo/model/Fetch.h"
 
 #include <string>
 
@@ -27,6 +28,11 @@ inline void register_model_licenses() {
         flexglue::kLicenseFamily, "DINOv3 License (Meta) and FlexGlue License (MIT)",
         spirula::roma::kDinoTerms, flexglue_text.c_str()};
     spirula::license::register_terms(&flexglue);
+    // Ultralytics publishes the YOLO26 weights under this licence.
+    static const spirula::license::Terms yolo_terms{
+        yolo::kLicenseFamily, "GNU Affero General Public License v3.0 (Ultralytics YOLO26)",
+        yolo::kLicenseUrl, spirula::license::kUltralyticsAgpl};
+    spirula::license::register_terms(&yolo_terms);
 }
 
 }  // namespace app
