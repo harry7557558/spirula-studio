@@ -3,8 +3,9 @@
 // The laser-scan half of a dataset run (docs/notes/lidar-alignment.md): before
 // the reconstruction, the scans' photographs -- or, for a scan that has none,
 // views rendered from where it was taken -- go in beside the frames with their
-// poses as anchors; after it, `spirula lidar` moves the model into the scans'
-// frame and renders depth and normals from them, in place of the geometry step.
+// poses as anchors; after it, app::lidar::write_lidar_dataset moves the model
+// into the scans' frame and renders depth and normals from them, in place of
+// the geometry step.
 
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/FilmReel.h"

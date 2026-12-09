@@ -1,6 +1,6 @@
 // spirula lidar -- a reconstruction aligned with a laser scan and given its
-// geometry (app/LidarDataset.h). The dataset screen's Align step runs this as a
-// child process and reads its progress lines back, so every line is a Msg.
+// geometry (app/LidarDataset.h). The dataset screen's Align step calls the same
+// write_lidar_dataset in process (app/gui/LidarStep.cpp).
 
 #include "app/LidarDataset.h"
 #include "app/Tools.h"
@@ -21,9 +21,6 @@ namespace {
 namespace L = spirula::i18n::msg::lidar;
 using spirula::i18n::format;
 
-constexpr long long kDefaultPoints = 500000;
-constexpr int kDefaultTrackCap = 12;
-
 void help_row(const char* flags, const std::string& text, int col = 22) {
     std::string left = std::string("    ") + flags;
     if (spirula::i18n::display_width(left) >= col + 4) {
@@ -39,6 +36,7 @@ void help_row(const char* flags, const std::string& text, int col = 22) {
 
 void usage() {
     const std::string prog = app::program_name();
+    const app::lidar::DatasetOptions defaults;
     std::fprintf(stderr, "%s -- %s\n\n", prog.c_str(), L::tagline.get());
     std::fprintf(stderr, "    %s <dataset folder> --cloud <scan> [options]\n", prog.c_str());
     std::fprintf(stderr, "    %s --extract <scan.e57> <dataset folder> [<subfolder>]\n",
@@ -52,8 +50,8 @@ void usage() {
     std::fprintf(stderr, "\n%s\n", L::head_options.get());
     help_row("--cloud <file>", L::opt_cloud.get());
     help_row("--mode <m>", L::opt_mode.get());
-    help_row("--points <n>|all", format(L::opt_points, {kDefaultPoints}));
-    help_row("--track-cap <n>", format(L::opt_track_cap, {(long long)kDefaultTrackCap}));
+    help_row("--points <n>|all", format(L::opt_points, {(long long)defaults.seed_points}));
+    help_row("--track-cap <n>", format(L::opt_track_cap, {(long long)defaults.track_cap}));
     help_row("--no-depth", L::opt_no_depth.get());
     help_row("--no-gap-points", L::opt_no_gaps.get());
     help_row("--anchors <file>", L::opt_anchors.get());
@@ -86,8 +84,6 @@ int info(const std::string& path) {
 int spirula_lidar_main(int argc, char** argv) {
     app::set_program_name(argc > 0 ? argv[0] : nullptr, "spirula lidar");
     app::lidar::DatasetOptions opt;
-    opt.seed_points = kDefaultPoints;
-    opt.track_cap = kDefaultTrackCap;
     const char* error_word = spirula::i18n::msg::data::word_error.get();
     auto bad = [&](const std::string& flag, const std::string& v) {
         std::fprintf(stderr, "%s\n", format(L::err_bad_value, {flag, v}).c_str());

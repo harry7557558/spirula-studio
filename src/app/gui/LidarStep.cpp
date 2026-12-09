@@ -1,16 +1,13 @@
 #include "app/gui/LidarStep.h"
 
-#include "app/AppPaths.h"
 #include "app/LidarDataset.h"
-#include "app/gui/Subprocess.h"
 #include "data/PointCloudFile.h"
-#include "i18n/Locale.h"
+#include "i18n/Message.h"
 #include "i18n/catalog/Lidar.h"
 #include "i18n/catalog/Log.h"
 
 #include <algorithm>
 #include <cctype>
-#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <set>
@@ -28,12 +25,6 @@ constexpr const char* kScanPrefix = "scan_";
 constexpr const char* kViewsDir = "scan_views";
 // The rendered views' lens: 1024 px square, 90 degrees across.
 constexpr const char* kViewsFocal = "512";
-
-std::string trim_right(const std::string& s) {
-    size_t n = s.size();
-    while (n && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r')) n--;
-    return s.substr(0, n);
-}
 
 std::string folder_name(const std::string& cloud) {
     std::string s = kScanPrefix;
@@ -163,54 +154,43 @@ bool render_scan_views(const LidarJob& job, const std::string& workspace,
 bool run_lidar_step(const LidarJob& job, const std::string& dataset,
                     const std::string& image_dir, RunProgress& prog, FilmReel* reel,
                     const std::atomic<bool>& cancel, std::string& error) {
-    if (app::exe_path().empty()) {
-        error = lmsg::err_no_exe_path.get();
-        return false;
-    }
     prog.enter(Stage::Align, ldmsg::stage_align.get());
-    std::vector<std::string> argv = {
-        app::exe_path(), "--lang", spirula::i18n::code(spirula::i18n::current()),
-        "lidar", dataset, "--image-dir", image_dir.empty() ? std::string("images") : image_dir,
-    };
-    for (const std::string& c : job.clouds) {
-        argv.push_back("--cloud");
-        argv.push_back(c);
-    }
-    if (!job.mask_dir.empty()) argv.insert(argv.end(), {"--mask-dir", job.mask_dir});
-    if (job.in_frame) argv.insert(argv.end(), {"--mode", "keep"});
-    if (job.flip_masks) argv.push_back("--flip-masks");
-    if (job.scanner_poses_only) argv.push_back("--scanner-poses");
-    if (job.overwrite) argv.push_back("--overwrite");
-    std::string cmd;
-    for (const std::string& a : argv) cmd += (cmd.empty() ? "$ " : " ") + a;
-    prog.note(cmd, true);
+    // In process, not as `spirula lidar`: a command line naming every scan
+    // passes Windows' 32,767-character limit at a few hundred scans.
+    app::lidar::DatasetOptions opt;
+    opt.dataset = dataset;
+    if (!image_dir.empty()) opt.image_dir = image_dir;
+    if (!job.mask_dir.empty()) opt.mask_dir = job.mask_dir;
+    opt.clouds = job.clouds;
+    if (job.in_frame) opt.mode = app::lidar::AlignMode::Keep;
+    opt.flip_masks = job.flip_masks;
+    opt.scanner_poses_only = job.scanner_poses_only;
+    opt.overwrite = job.overwrite;
 
     const fs::path root(dataset);
     OutputWatch watch(reel, root / "normals", image_dir, root / "depths", /*fresh_only=*/true);
-    const int rc = run_process(argv, "", [&](const std::string& raw) {
-        const std::string line = trim_right(raw);
-        if (line.empty()) return;
+    auto log = [&](const std::string& line) {
         std::vector<std::string> got;
         if (spirula::i18n::scan(ldmsg::progress_maps, line, got) && got.size() >= 2) {
             prog.count(Stage::Align, std::atoll(got[0].c_str()), std::atoll(got[1].c_str()));
             prog.detail(Stage::Align, line);
-            watch.poll();
-            return;
+        } else {
+            prog.note(line, false);
         }
-        prog.note(line, false);
         watch.poll();
-    }, cancel);
+    };
+    app::lidar::DatasetResult r;
+    bool threw = false;
+    try {
+        r = app::lidar::write_lidar_dataset(opt, log, &cancel);
+    } catch (const std::exception& e) {
+        error = e.what();
+        threw = true;
+    }
     watch.poll(/*flush=*/true);
-    if (rc == kCancelled) {
+    if (threw) return false;
+    if (r.cancelled || cancel.load()) {
         error = lmsg::err_cancelled.get();
-        return false;
-    }
-    if (rc == kSpawnFailed) {
-        error = format(ldmsg::err_spawn, {argv[0]});
-        return false;
-    }
-    if (rc != 0) {
-        error = ldmsg::err_failed.get();
         return false;
     }
     prog.mark(Stage::Align, StageStatus::Done);

@@ -962,16 +962,15 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
     }
 
     // ---- one pass over the clouds ----
+    // One reader open at a time: each keeps its file open (Windows allows 512
+    // streams), and an E57 one a 16 MiB buffer.
     int64_t total = 0;
     bool any_color = false;
-    std::vector<std::unique_ptr<spirula::cloud::Reader>> readers;
     for (size_t k = 0; k < n_clouds; k++) {
-        readers.push_back(groups.frame[k] < 0
-                              ? nullptr
-                              : std::make_unique<spirula::cloud::Reader>(opt.clouds[k]));
-        if (!readers.back()) continue;
-        total += readers.back()->info().points;
-        any_color = any_color || readers.back()->info().has_color;
+        if (groups.frame[k] < 0) continue;
+        const spirula::cloud::Reader r(opt.clouds[k]);
+        total += r.info().points;
+        any_color = any_color || r.info().has_color;
     }
     const uint64_t draw_below = draw_threshold(kDrawCap, total);
     std::vector<double> draw_xyz, all_xyz;
@@ -979,10 +978,11 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
     // Where each cloud's points end in the draw (and in all_xyz).
     std::vector<size_t> draw_end(n_clouds, 0), all_end(n_clouds, 0);
     uint64_t serial = 0;
-    for (size_t k = 0; k < readers.size(); k++) {
-        if (readers[k]) {
+    for (size_t k = 0; k < n_clouds; k++) {
+        if (groups.frame[k] >= 0) {
             log(format(lmsg::reading_cloud, {opt.clouds[k]}));
-            const bool whole = readers[k]->read([&](const spirula::e57::Point* p, size_t n) {
+            spirula::cloud::Reader r(opt.clouds[k]);
+            const bool whole = r.read([&](const spirula::e57::Point* p, size_t n) {
                 for (size_t i = 0; i < n; i++) {
                     if (opt.all_points) {
                         all_xyz.insert(all_xyz.end(), p[i].xyz, p[i].xyz + 3);
@@ -998,7 +998,6 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
         draw_end[k] = draw_xyz.size() / 3;
         all_end[k] = all_xyz.size() / 3;
     }
-    readers.clear();
 
     // Random subsets of the draw (of the clouds `only` marks): every k-th by
     // a hash, so they are repeatable.
