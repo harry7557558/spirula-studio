@@ -979,7 +979,7 @@ void save_config_json(const TrainConfig& c, const fs::path& out_dir,
                       const std::string& preset) {
     FILE* f = std::fopen((out_dir / "config.json").string().c_str(), "w");
     if (!f) throw std::runtime_error("cannot write config.json");
-    std::fprintf(f, "{\n    \"preset\": \"%s\"", preset.c_str());
+    std::fprintf(f, "{\n    \"preset\": %s", json_quote(preset).c_str());
     for (const auto& [key, value] : train_config_json_pairs(c))
         std::fprintf(f, ",\n    \"%s\": %s", key, value.c_str());
     std::fprintf(f, "\n}\n");

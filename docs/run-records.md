@@ -42,3 +42,4 @@ one step, so a reader never sees half of it.
 A run killed outright (power loss, `SIGKILL`) leaves `status: running`. A
 resumed run reuses its folder; the records already in `run.json` move into
 its `earlier_runs` array, oldest first. Eval results stay in `metrics.json`.
+On CLI resume, an explicit preset wins; otherwise the CLI keeps the saved preset label without reapplying its settings, or reports `3dgs` if the label is missing.

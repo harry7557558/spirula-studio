@@ -18,6 +18,7 @@
 #include "app/Tools.h"
 #include "app/TrainerCore.h"
 #include "app/cli/FinishCommand.h"
+#include "app/cli/TrainConfigArgs.h"
 #include "app/webviewer/Viewer.h"
 #include "checkpoint/Resume.h"
 #include "i18n/catalog/Cli.h"
@@ -78,96 +79,7 @@ extern "C" void trainOnInterrupt(int sig) {
 }
 
 
-// ===========================================================================
-// Generic flag parsing over the generated SS_CONFIG_FIELDS table
-// ===========================================================================
-
 namespace {
-
-std::string normalize_key(std::string s) {
-    while (!s.empty() && s[0] == '-') s.erase(s.begin());
-    for (auto& c : s) if (c == '-') c = '_';
-    return s;
-}
-
-[[noreturn]] void bad_value(const std::string& key, const std::string& val,
-                            const std::string& why) {
-    throw std::runtime_error("--" + key + ": invalid value '" + val + "' (" + why + ")");
-}
-
-// Single-token setters; overload resolution picks the right one per field.
-void parse_token(bool& out, const std::string& key, const std::string& v) {
-    if (v == "1" || v == "true" || v == "True")  { out = true;  return; }
-    if (v == "0" || v == "false" || v == "False") { out = false; return; }
-    bad_value(key, v, "expected 0/1/true/false");
-}
-void parse_token(int& out, const std::string& key, const std::string& v) {
-    try { size_t p; out = std::stoi(v, &p); if (p == v.size()) return; } catch (...) {}
-    bad_value(key, v, "expected an integer");
-}
-void parse_token(float& out, const std::string& key, const std::string& v) {
-    if (v == "inf" || v == "Infinity") { out = std::numeric_limits<float>::infinity(); return; }
-    try { size_t p; out = std::stof(v, &p); if (p == v.size()) return; } catch (...) {}
-    bad_value(key, v, "expected a number");
-}
-void parse_token(std::string& out, const std::string&, const std::string& v) {
-    out = (v == "none" || v == "None" || v == "null") ? "" : v;
-}
-template <typename T>
-void parse_token(std::optional<T>& out, const std::string& key, const std::string& v) {
-    if (v == "none" || v == "None" || v == "null") { out = std::nullopt; return; }
-    T t{}; parse_token(t, key, v); out = t;
-}
-
-// Arity per field type (tuples consume N CLI tokens).
-template <typename T> struct ArgArity { static constexpr int value = 1; };
-template <typename T, size_t N> struct ArgArity<std::array<T, N>> {
-    static constexpr int value = (int)N;
-};
-
-template <typename T>
-void consume(T& out, const std::string& key, int argc, char** argv, int& i) {
-    if (i + 1 >= argc) throw std::runtime_error("--" + key + ": missing value");
-    parse_token(out, key, argv[++i]);
-}
-template <typename T, size_t N>
-void consume(std::array<T, N>& out, const std::string& key, int argc, char** argv, int& i) {
-    for (size_t k = 0; k < N; k++) {
-        if (i + 1 >= argc)
-            throw std::runtime_error("--" + key + ": expected " + std::to_string(N) + " values");
-        parse_token(out[k], key, argv[++i]);
-    }
-}
-
-// Choices validation for string fields. `choices` is "a|b|c", or one of the
-// free-form spellings train_choices_free_form() knows.
-void check_choices(const std::string& value, const std::string& key, const char* choices) {
-    if (!train_choice_valid(value, choices))
-        bad_value(key, value, std::string("expected one of: ") + choices);
-}
-// non-string fields (template rather than C-variadic: clang rejects passing
-// std::string through `...`)
-template <typename T>
-void check_choices(const T&, const std::string&, const char*) {}
-
-// Returns false if the key is unknown. Records the key in `seen`, which
-// --resume needs: a flag the user actually passed wins over the checkpoint's
-// config, including when its value happens to equal the default.
-bool set_config_field(TrainConfig& c, const std::string& key,
-                      int argc, char** argv, int& i,
-                      std::set<std::string>& seen) {
-#define SS_TRY_SET(type, member, default_, section, tier, choices)            \
-    if (key == #member) {                                                      \
-        consume(c.member, key, argc, argv, i);                                 \
-        train_upgrade_background_mode(c);                                      \
-        check_choices(c.member, key, choices);                                 \
-        seen.insert(#member);                                                  \
-        return true;                                                           \
-    }
-    SS_CONFIG_FIELDS(SS_TRY_SET)
-#undef SS_TRY_SET
-    return false;
-}
 
 // ---- Help -------------------------------------------------------------------
 
@@ -490,11 +402,11 @@ int spirula_train_main(int argc, char** argv) {
                 key = key.substr(0, eq);
                 char* mini[2] = {const_cast<char*>(""), keep.back().data()};
                 int mi = 0;
-                if (!set_config_field(cfg, normalize_key(key), 2, mini, mi, seen))
+                if (!train_cli::set_config_field(cfg, key, 2, mini, mi, seen))
                     throw std::runtime_error("unknown flag: " + key);
                 continue;
             }
-            if (!set_config_field(cfg, normalize_key(key), argc, argv, i, seen))
+            if (!train_cli::set_config_field(cfg, key, argc, argv, i, seen))
                 throw std::runtime_error("unknown flag: " + key +
                                          " (see --help for the full list)");
         }
@@ -510,7 +422,7 @@ int spirula_train_main(int argc, char** argv) {
         // architecture and data config the saved engine state was built for.
         // Everything the user named on this command line is layered back on.
         if (!cfg.resume.empty()) {
-            cfg = ckpt::build_resume_config(cfg, preset_arg, seen);
+            cfg = ckpt::build_resume_config(cfg, preset_arg, seen, &preset);
             std::printf("%s\n", format(cmsg::resume_target, {cfg.resume}).c_str());
         }
 
