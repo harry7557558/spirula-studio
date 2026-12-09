@@ -4,6 +4,7 @@
 
 #include "core/BufferedFile.h"
 #include "core/HardwareThreads.h"
+#include "core/ColmapBinaryExtent.h"
 #include "data/DatasetParser.h"
 #include "i18n/catalog/Data.h"
 #include "data/FastFloat.h"
@@ -22,6 +23,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 
@@ -36,33 +38,50 @@ constexpr double kPi = 3.14159265358979323846;   // MSVC has no M_PI by default
 
 namespace {
 
+using namespace spirula::colmap_binary;
+
+#ifdef _WIN32
+using FileOffset = int64_t;
+constexpr auto seek_file = _fseeki64;
+constexpr auto tell_file = _ftelli64;
+#else
+using FileOffset = off_t;
+constexpr auto seek_file = fseeko;
+constexpr auto tell_file = ftello;
+#endif
+
+uint64_t binary_file_size(FILE* f, const std::string& path) {
+    if (!f) throw std::runtime_error("ColmapParser: cannot open " + path);
+    if (seek_file(f, 0, SEEK_END) == 0) {
+        const auto size = tell_file(f);
+        if (size >= 0 && seek_file(f, 0, SEEK_SET) == 0) return static_cast<uint64_t>(size);
+    }
+    throw std::runtime_error("ColmapParser: cannot size " + path);
+}
+
 // Its own buffer: a seek through stdio drops stdio's, and points3D.bin is a
 // few small fields and a skip per point. Keep `buffer` small where the skips
 // are long, or the reader reads what it skips.
 struct BinReader {
-    FILE* f = nullptr;
-    std::string path;
+    std::unique_ptr<FILE, decltype(&std::fclose)> f;
+    ByteBudget budget;
     std::vector<uint8_t> buf;
     size_t pos = 0, end = 0;
 
     explicit BinReader(const std::string& p, size_t buffer = spirula::kFileBufferBytes)
-        : path(p), buf(buffer) {
-        f = std::fopen(p.c_str(), "rb");
-        if (!f) throw std::runtime_error("ColmapParser: cannot open " + p);
-    }
-    ~BinReader() { if (f) std::fclose(f); }
+        : f(std::fopen(p.c_str(), "rb"), std::fclose), budget(p, binary_file_size(f.get(), p)),
+          buf(buffer) {}
 
-    [[noreturn]] void truncated() const {
-        throw std::runtime_error("ColmapParser: truncated file " + path);
-    }
-    // At least `n` (<= buf.size()) bytes buffered from `pos` on.
     void need(size_t n) {
         if (end - pos >= n) return;
+        budget.require(n);
         std::memmove(buf.data(), buf.data() + pos, end - pos);
         end -= pos;
         pos = 0;
-        end += std::fread(buf.data() + end, 1, buf.size() - end, f);
-        if (end < n) truncated();
+        const size_t refill = static_cast<size_t>(
+            std::min<uint64_t>(buf.size() - end, budget.remaining() - end));
+        if (std::fread(buf.data() + end, 1, refill, f.get()) != refill) budget.truncated();
+        end += refill;
     }
 
     template <typename T>
@@ -71,31 +90,31 @@ struct BinReader {
         need(sizeof(T));
         T v;
         std::memcpy(&v, buf.data() + pos, sizeof(T));
-        pos += sizeof(T);
+        pos += static_cast<size_t>(budget.take(sizeof(T)));
         return v;
     }
-    void skip(uint64_t bytes) {
-        if (bytes <= end - pos) { pos += (size_t)bytes; return; }
-        const uint64_t ahead = bytes - (end - pos);
-        pos = end = 0;
-#ifdef _WIN32
-        const bool ok = _fseeki64(f, (long long)ahead, SEEK_CUR) == 0;
-#else
-        const bool ok = fseeko(f, (off_t)ahead, SEEK_CUR) == 0;
-#endif
-        if (!ok) truncated();
-        // A seek past the end succeeds; the next read is what fails.
+    void skip(uint64_t count, uint64_t width = 1, uint64_t tail = 0) {
+        budget.skip(count, width, tail, [&](uint64_t bytes) {
+            const size_t buffered = end - pos;
+            if (bytes <= buffered) { pos += static_cast<size_t>(bytes); return; }
+            if (seek_file(f.get(), static_cast<FileOffset>(bytes - buffered), SEEK_CUR) != 0)
+                budget.truncated();
+            pos = end = 0;
+        });
     }
-    std::string read_cstring() {
+    std::string read_cstring(uint64_t tail) {
         std::string s;
         for (;;) {
+            budget.require(1, 1, tail);
             need(1);
             const uint8_t* b = buf.data() + pos;
-            const void* z = std::memchr(b, 0, end - pos);
-            const size_t n = z ? (size_t)((const uint8_t*)z - b) : end - pos;
-            s.append((const char*)b, n);
-            pos += n;
-            if (z) { pos++; return s; }
+            const size_t available = static_cast<size_t>(
+                std::min<uint64_t>(end - pos, budget.remaining() - tail));
+            const auto* z = static_cast<const uint8_t*>(std::memchr(b, 0, available));
+            const size_t n = z ? static_cast<size_t>(z - b) : available;
+            pos += static_cast<size_t>(budget.take(n + (z != nullptr), 1, tail));
+            s.append(reinterpret_cast<const char*>(b), n);
+            if (z) return s;
         }
     }
 };
@@ -150,6 +169,7 @@ std::map<int32_t, ColmapCamera> read_cameras_binary(const std::string& recon_dir
     BinReader r(recon_dir + "/cameras.bin");
     std::map<int32_t, ColmapCamera> cameras;
     uint64_t n = r.read<uint64_t>();
+    r.budget.require(n, kCameraMinBytes);
     for (uint64_t i = 0; i < n; i++) {
         ColmapCamera cam;
         cam.camera_id = r.read<int32_t>();
@@ -160,8 +180,9 @@ std::map<int32_t, ColmapCamera> read_cameras_binary(const std::string& recon_dir
         if (it == colmap_model_table().end())
             throw std::runtime_error("ColmapParser: unknown camera model id " +
                                      std::to_string(model_id));
+        r.budget.allocate(it->second.num_params, sizeof(double), (n - i - 1) * kCameraMinBytes,
+                          [&](uint64_t count) { cam.params.resize(static_cast<size_t>(count)); });
         cam.model = it->second.name;
-        cam.params.resize(it->second.num_params);
         for (auto& p : cam.params) p = r.read<double>();
         cameras[cam.camera_id] = std::move(cam);
     }
@@ -172,16 +193,17 @@ std::map<int32_t, ColmapImage> read_images_binary(const std::string& recon_dir) 
     BinReader r(recon_dir + "/images.bin", 4096);   // skips 2D points
     std::map<int32_t, ColmapImage> images;
     uint64_t n = r.read<uint64_t>();
+    r.budget.require(n, kImageMinBytes);
     for (uint64_t i = 0; i < n; i++) {
         ColmapImage im;
         im.image_id = r.read<int32_t>();
         for (auto& q : im.qvec) q = r.read<double>();
         for (auto& t : im.tvec) t = r.read<double>();
         im.camera_id = r.read<int32_t>();
-        im.name = r.read_cstring();
-        // Skip the 2D feature track (x, y, point3D_id) -- not needed.
+        const uint64_t tail = (n - i - 1) * kImageMinBytes;
+        im.name = r.read_cstring(tail + sizeof(uint64_t));
         uint64_t num_points2D = r.read<uint64_t>();
-        r.skip(num_points2D * (2 * sizeof(double) + sizeof(uint64_t)));
+        r.skip(num_points2D, kObservationBytes, tail);
         images[im.image_id] = std::move(im);
     }
     return images;
@@ -191,15 +213,20 @@ ColmapPoints3D read_points3D_binary(const std::string& recon_dir) {
     BinReader r(recon_dir + "/points3D.bin");
     ColmapPoints3D pts;
     uint64_t n = r.read<uint64_t>();
-    pts.xyz.reserve(n * 3);
-    pts.rgb.reserve(n * 3);
+    r.budget.allocate(n, kPointMinBytes, 0, [&](uint64_t count) {
+        if (count > std::min(pts.xyz.max_size(), pts.rgb.max_size()) / 3)
+            throw std::length_error("COLMAP point table exceeds vector capacity");
+        const size_t values = static_cast<size_t>(count * 3);
+        pts.xyz.reserve(values);
+        pts.rgb.reserve(values);
+    });
     for (uint64_t i = 0; i < n; i++) {
         r.skip(sizeof(uint64_t));                       // point3D_id
         for (int k = 0; k < 3; k++) pts.xyz.push_back(r.read<double>());
         for (int k = 0; k < 3; k++) pts.rgb.push_back(r.read<uint8_t>());
         r.skip(sizeof(double));                         // reprojection error
         uint64_t track_len = r.read<uint64_t>();
-        r.skip(track_len * 2 * sizeof(int32_t));        // (image_id, point2D_idx)
+        r.skip(track_len, kTrackEntryBytes, (n - i - 1) * kPointMinBytes);
     }
     return pts;
 }
@@ -1114,13 +1141,25 @@ ParsedDataset parse_dataset(const std::string& dataset_dir,
     }
     if (has_metashape) return parse_metashape_dataset(dataset_dir, cfg);
 
+    namespace dmsg = spirula::i18n::msg::data;
+    using spirula::i18n::format;
+    std::string colmap_search;
+    if (cfg.recon_dir.empty()) {
+        for (const auto& line : spirula::i18n::wrap(
+                 format(dmsg::colmap_search_auto,
+                        {"sparse", "colmap/sparse", "sparse/0, colmap/sparse/0, sparse, colmap, ."}),
+                 64))
+            colmap_search += "              " + line + "\n";
+    } else {
+        colmap_search = "              " + format(dmsg::colmap_search_override, {cfg.recon_dir}) + "\n";
+    }
+
     throw std::runtime_error(
         dataset_dir + " does not look like a supported dataset.\n"
         "Looked for:\n"
         "  nerfstudio  transforms.json in the dataset dir\n"
-        "  COLMAP      cameras and images, points3D if any (.bin or .txt) under\n"
-        "              sparse/0, colmap/sparse/0, sparse, colmap or the dataset\n"
-        "              dir itself\n"
+        "  COLMAP      cameras and images, points3D if any (.bin or .txt)\n" +
+        colmap_search +
         "  Metashape   a camera-export .xml or a .psx project in the dataset dir\n" +
         (colmap_near_miss.empty() ? std::string()
                                   : "Closest match: " + colmap_near_miss + ".\n") +

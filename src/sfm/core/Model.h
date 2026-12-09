@@ -7,6 +7,7 @@
 #pragma once
 
 #include "core/BufferedFile.h"
+#include "core/ColmapBinaryExtent.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -230,11 +231,31 @@ void wr(std::ostream& f, T v) {
     f.write((const char*)&v, sizeof(T));
 }
 template <class T>
-T rd(std::istream& f) {
-    T v{};
-    f.read((char*)&v, sizeof(T));
+T rd(std::istream& f, spirula::colmap_binary::ByteBudget& budget, uint64_t tail = 0) {
+    budget.take(1, sizeof(T), tail);
+    T v;
+    if (!f.read(reinterpret_cast<char*>(&v), sizeof(T))) budget.truncated();
     return v;
 }
+
+struct BinaryModelReader {
+    spirula::BufferedInputFile file;
+    spirula::colmap_binary::ByteBudget budget;
+
+    explicit BinaryModelReader(const std::string& path)
+        : file(path, std::ios::binary), budget(path, file_size(file, path)) {}
+
+    template <class T> T read(uint64_t tail = 0) { return rd<T>(file, budget, tail); }
+
+private:
+    static uint64_t file_size(std::istream& f, const std::string& path) {
+        if (!f) throw std::runtime_error("cannot read " + path);
+        f.seekg(0, std::ios::end);
+        const auto size = static_cast<std::streamoff>(f.tellg());
+        if (size < 0 || !f.seekg(0, std::ios::beg)) throw std::runtime_error("cannot size " + path);
+        return static_cast<uint64_t>(size);
+    }
+};
 }  // namespace detail
 
 inline void Reconstruction::writeBinary(const std::string& dir) const {
@@ -303,65 +324,73 @@ inline void Reconstruction::writeBinary(const std::string& dir) const {
 
 inline Reconstruction Reconstruction::readBinary(const std::string& dir) {
     using namespace detail;
+    using namespace spirula::colmap_binary;
     Reconstruction r;
     {
-        spirula::BufferedInputFile f(dir + "/cameras.bin", std::ios::binary);
-        if (!f) throw std::runtime_error("cannot read cameras.bin");
-        uint64_t n = rd<uint64_t>(f);
+        BinaryModelReader f(dir + "/cameras.bin");
+        const uint64_t n = f.read<uint64_t>();
+        f.budget.require(n, kCameraMinBytes);
         for (uint64_t i = 0; i < n; i++) {
             Camera c;
-            c.id = rd<uint32_t>(f);
-            int32_t model = rd<int32_t>(f);
-            c.width = (int)rd<uint64_t>(f);
-            c.height = (int)rd<uint64_t>(f);
+            c.id = f.read<uint32_t>();
+            int32_t model = f.read<int32_t>();
+            c.width = (int)f.read<uint64_t>();
+            c.height = (int)f.read<uint64_t>();
             c.model = camFromColmapId(model);
+            const int params = camColmapParams(c.model);
+            f.budget.require(params, sizeof(double), (n - i - 1) * kCameraMinBytes);
             double ps[12];
-            for (int k = 0; k < camColmapParams(c.model); k++) ps[k] = rd<double>(f);
+            for (int k = 0; k < params; k++) ps[k] = f.read<double>();
             unpackColmap(c, ps);
             r.cameras[c.id] = c;
         }
     }
     {
-        spirula::BufferedInputFile f(dir + "/images.bin", std::ios::binary);
-        if (!f) throw std::runtime_error("cannot read images.bin");
-        uint64_t n = rd<uint64_t>(f);
+        BinaryModelReader f(dir + "/images.bin");
+        const uint64_t n = f.read<uint64_t>();
+        f.budget.require(n, kImageMinBytes);
         for (uint64_t i = 0; i < n; i++) {
             Image im;
             im.registered = true;
-            im.id = rd<uint32_t>(f);
-            Quat q = {rd<double>(f), rd<double>(f), rd<double>(f), rd<double>(f)};
+            im.id = f.read<uint32_t>();
+            Quat q = {f.read<double>(), f.read<double>(), f.read<double>(), f.read<double>()};
             im.pose.R = quaternionToRotation(q);
-            im.pose.t = {rd<double>(f), rd<double>(f), rd<double>(f)};
-            im.camera_id = rd<uint32_t>(f);
-            std::string name;
-            char ch;
-            while (f.get(ch) && ch != '\0') name += ch;
-            im.name = name;
-            uint64_t np = rd<uint64_t>(f);
-            im.points2D.resize(np);
-            im.point3D_ids.resize(np);
+            im.pose.t = {f.read<double>(), f.read<double>(), f.read<double>()};
+            im.camera_id = f.read<uint32_t>();
+            const uint64_t tail = (n - i - 1) * kImageMinBytes;
+            for (char ch; (ch = f.read<char>(tail + sizeof(uint64_t))) != '\0';) im.name += ch;
+            const uint64_t np = f.read<uint64_t>();
+            f.budget.allocate(np, kObservationBytes, tail, [&](uint64_t count) {
+                if (count > std::min(im.points2D.max_size(), im.point3D_ids.max_size()))
+                    throw std::length_error("COLMAP observation table exceeds vector capacity");
+                im.points2D.resize(static_cast<size_t>(count));
+                im.point3D_ids.resize(static_cast<size_t>(count));
+            });
             for (uint64_t k = 0; k < np; k++) {
-                im.points2D[k] = {rd<double>(f), rd<double>(f)};
-                im.point3D_ids[k] = rd<uint64_t>(f);
+                im.points2D[k] = {f.read<double>(), f.read<double>()};
+                im.point3D_ids[k] = f.read<uint64_t>();
             }
             r.images[im.id] = im;
         }
     }
     {
-        spirula::BufferedInputFile f(dir + "/points3D.bin", std::ios::binary);
-        if (!f) throw std::runtime_error("cannot read points3D.bin");
-        uint64_t n = rd<uint64_t>(f);
+        BinaryModelReader f(dir + "/points3D.bin");
+        const uint64_t n = f.read<uint64_t>();
+        f.budget.require(n, kPointMinBytes);
         for (uint64_t i = 0; i < n; i++) {
-            uint64_t id = rd<uint64_t>(f);
+            uint64_t id = f.read<uint64_t>();
             Point3D p;
-            p.xyz = {rd<double>(f), rd<double>(f), rd<double>(f)};
-            p.rgb[0] = rd<uint8_t>(f); p.rgb[1] = rd<uint8_t>(f); p.rgb[2] = rd<uint8_t>(f);
-            p.error = rd<double>(f);
-            uint64_t tl = rd<uint64_t>(f);
-            p.track.resize(tl);
+            p.xyz = {f.read<double>(), f.read<double>(), f.read<double>()};
+            p.rgb[0] = f.read<uint8_t>(); p.rgb[1] = f.read<uint8_t>(); p.rgb[2] = f.read<uint8_t>();
+            p.error = f.read<double>();
+            const uint64_t tl = f.read<uint64_t>();
+            f.budget.allocate(tl, kTrackEntryBytes, (n - i - 1) * kPointMinBytes, [&](uint64_t count) {
+                if (count > p.track.max_size()) throw std::length_error("COLMAP track exceeds vector capacity");
+                p.track.resize(static_cast<size_t>(count));
+            });
             for (uint64_t k = 0; k < tl; k++) {
-                p.track[k].image_id = rd<uint32_t>(f);
-                p.track[k].point2D_idx = rd<uint32_t>(f);
+                p.track[k].image_id = f.read<uint32_t>();
+                p.track[k].point2D_idx = f.read<uint32_t>();
             }
             r.points3D[id] = p;
             r.next_point3D_id = std::max(r.next_point3D_id, id + 1);
