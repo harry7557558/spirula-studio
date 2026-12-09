@@ -14,6 +14,7 @@
 #include "core/Env.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -33,6 +34,7 @@ constexpr const char* kCandidates[] = {
 };
 constexpr int kNumCandidates = 3;
 constexpr uint32_t kPairs = 1024;  // a split launch takes one per range
+constexpr int kMaxUntimedLaunches = 3;
 
 thread_local uint64_t t_key_size = 0;  // FloatAddSizeScope, 0 = workgroups
 
@@ -54,6 +56,7 @@ struct Launch {
 
 struct EntryState {
     uint64_t launches = 0;
+    int untimed = 0;  // reaching the limit disables exploration for this entry
     bool open = false;
     Launch cur;
     std::deque<Launch> pending;
@@ -67,6 +70,7 @@ struct State {
     bool pinned_all = false;  // SS_VK_NATIVE_ATOMICS
     FILE* log = nullptr;
     VkQueryPool pool = VK_NULL_HANDLE;
+    bool pool_failed = false;
     std::vector<uint32_t> free_pairs;
     EntryState entries[kNumCandidates];
     FloatAddBandit bandit = make_float_add_bandit();
@@ -101,23 +105,25 @@ int candidate_index(const char* entry) {
     return -1;
 }
 
-bool timing_on(State& st) {
-    return (st.log || st.mode == Mode::Select) &&
-           Context::get().caps().timestamps;
-}
-
 bool ensure_pool(State& st) {
     if (st.pool != VK_NULL_HANDLE) return true;
+    if (st.pool_failed) return false;
     VkQueryPoolCreateInfo qci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     qci.queryType = VK_QUERY_TYPE_TIMESTAMP;
     qci.queryCount = 2 * kPairs;
-    if (vkCreateQueryPool(Context::get().device(), &qci, nullptr, &st.pool) !=
+    VkQueryPool pool = VK_NULL_HANDLE;
+    if (vkCreateQueryPool(Context::get().device(), &qci, nullptr, &pool) !=
         VK_SUCCESS) {
-        st.pool = VK_NULL_HANDLE;
+        st.pool_failed = true;
         return false;
     }
+    st.pool = pool;
     for (uint32_t i = kPairs; i-- > 0;) st.free_pairs.push_back(i);
     return true;
+}
+
+void note_missing_timing(EntryState& e) {
+    if (e.untimed < kMaxUntimedLaunches) ++e.untimed;
 }
 
 void release(State& st, Launch& l) {
@@ -148,9 +154,10 @@ bool try_read(State& st, int idx, Launch& l) {
         }
         ms += (double)(ts[1] - ts[0]) * ms_per_tick;
     }
-    if (ok) {
+    EntryState& e = st.entries[idx];
+    if (ok && ms > 0.0 && std::isfinite(ms)) {
         const int v = l.fadd == FloatAdd::Native ? kArmNative : kArmCas;
-        EntryState& e = st.entries[idx];
+        if (e.untimed < kMaxUntimedLaunches) e.untimed = 0;
         e.ms[v] += ms;
         e.n[v]++;
         if (st.mode == Mode::Select) st.bandit.update(l.key, v, ms);
@@ -160,13 +167,18 @@ bool try_read(State& st, int idx, Launch& l) {
                          v ? "native" : "cas", l.extent[0], l.extent[1],
                          l.extent[2], l.work, l.pairs.size(),
                          l.key.size_class, ms);
+    } else {
+        note_missing_timing(e);
     }
     release(st, l);
     return true;
 }
 
 void close_launch(EntryState& e) {
-    if (e.open && !e.cur.pairs.empty()) e.pending.push_back(std::move(e.cur));
+    if (e.open) {
+        if (!e.cur.pairs.empty()) e.pending.push_back(std::move(e.cur));
+        else note_missing_timing(e);
+    }
     e.cur = Launch{};
     e.open = false;
 }
@@ -197,7 +209,8 @@ FloatAdd choose_float_add(const char* entry_name, FloatAdd prior,
     if (st.pinned_all) return prior;
     std::lock_guard<std::mutex> lock(st.mu);
     EntryState& e = st.entries[idx];
-    const bool timed = timing_on(st);
+    const bool timed = (st.log || st.mode == Mode::Select) &&
+                       Context::get().caps().timestamps && ensure_pool(st);
     const FloatAddKey key{idx,
                           float_add_size_class(t_key_size ? t_key_size : groups)};
     // The previous launch has normally finished: count it before choosing, or
@@ -211,7 +224,7 @@ FloatAdd choose_float_add(const char* entry_name, FloatAdd prior,
         case Mode::Select:
             // An entry's first launch runs unsplit (no rate yet, see
             // DispatchBudget.cpp): give it the variant it had before.
-            if (timed && e.launches > 0)
+            if (timed && e.untimed < kMaxUntimedLaunches && e.launches > 0)
                 fadd = st.bandit.sample(key) == kArmNative ? FloatAdd::Native
                                                            : FloatAdd::Cas;
             break;
@@ -224,7 +237,7 @@ FloatAdd choose_float_add(const char* entry_name, FloatAdd prior,
                                               : FloatAdd::Cas;
             break;
     }
-    if (timed) {
+    if (timed && (st.log || e.untimed < kMaxUntimedLaunches)) {
         e.cur.index = e.launches;
         e.cur.fadd = fadd;
         e.cur.key = key;
@@ -243,7 +256,7 @@ int float_add_ts_begin(VkCommandBuffer cb, const char* entry_name,
     std::lock_guard<std::mutex> lock(st.mu);
     EntryState& e = st.entries[idx];
     if (!e.open || e.cur.fadd != fadd) return -1;
-    if (!ensure_pool(st) || st.free_pairs.empty()) {
+    if (st.free_pairs.empty()) {
         e.cur.lost = true;
         return -1;
     }

@@ -5,6 +5,7 @@
 #include "kernels/bilagrid/BilagridBwdSelector.h"          // ContextKey
 #include "backend/api/BackendRuntime.h"   // backend::Event, Stream, event_*
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -66,17 +67,36 @@ public:
             if (!s.pending) continue;
             backend::event_synchronize(s.end);
             double ms = (double)backend::event_elapsed_ms(s.start, s.end);
-            if (ms > 0.0) out.push_back({s.key, s.arm, ms});
+            if (ms > 0.0 && std::isfinite(ms)) {
+                out.push_back({s.key, s.arm, ms});
+                s.untimed = 0;
+            } else {
+                ++s.untimed;
+            }
             s.pending = false;
         }
     }
 
-    // Record the start event for `slot` (call immediately before the dispatch).
+    bool prepare(int slot) {
+        Slot& s = slots_[slot];
+        if (s.untimed >= kMaxUntimedLaunches) return false;
+        if (!s.start) {
+            s.start = backend::try_create_timing_event();
+            if (s.start) s.end = backend::try_create_timing_event();
+            if (!s.end) {
+                if (s.start) backend::event_destroy(s.start);
+                s.start = nullptr;
+                s.untimed = kMaxUntimedLaunches;
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // After prepare() succeeds, record the start just before dispatch.
     void begin(int slot, const ContextKey& key, int arm,
                backend::Stream stream) {
         Slot& s = slots_[slot];
-        if (!s.start) s.start = backend::event_create(/*enable_timing=*/true);
-        if (!s.end) s.end = backend::event_create(/*enable_timing=*/true);
         s.key = key;
         s.arm = arm;
         backend::event_record(s.start, stream);
@@ -92,11 +112,13 @@ public:
     int num_slots() const { return (int)slots_.size(); }
 
 private:
+    static constexpr int kMaxUntimedLaunches = 3;
     struct Slot {
         backend::Event* start = nullptr;
         backend::Event* end = nullptr;
         ContextKey key;
         int arm = -1;
+        int untimed = 0;
         bool pending = false;
     };
     std::vector<Slot> slots_;

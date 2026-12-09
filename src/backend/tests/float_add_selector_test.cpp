@@ -6,6 +6,7 @@
 #include "backend/vulkan/FloatAddSelector.h"
 
 #include <cstdio>
+#include <limits>
 #include <random>
 
 using namespace backend::vk;
@@ -121,7 +122,21 @@ static void test_discard_first() {
     CHECK(b.best_known(k) == kArmCas, "500 ms first launch is discarded");
 }
 
-// One key per resolution; near sizes share one.
+static void test_constant_timings() {
+    std::fprintf(stderr, "[constant timings]\n");
+    FloatAddBandit b = make_float_add_bandit();
+    const FloatAddKey k{2, 42};
+    for (int i = 0; i < 10000; ++i) {
+        const int arm = b.sample(k);
+        b.update(k, arm, arm == kArmNative ? 0.125 : 0.25);
+    }
+    b.update(k, kArmNative, std::numeric_limits<double>::quiet_NaN());
+    b.update(k, kArmNative, std::numeric_limits<double>::infinity());
+    b.update(k, kArmNative, 0.0);
+    CHECK(b.best_known(k) == kArmNative && b.arm_mean(k, kArmNative) == 0.125,
+          "constant timings converge and invalid samples leave the mean intact");
+}
+
 // A re-probe is one launch once the previous launch is counted before the
 // next choice; counted a launch late, the stale arm is picked twice.
 static void test_reprobe_bursts() {
@@ -181,6 +196,7 @@ int main() {
     test_drift();
     test_crossing();
     test_discard_first();
+    test_constant_timings();
     test_reprobe_bursts();
     test_keys();
     std::fprintf(stderr, g_fail ? "\n== %d CHECK(s) FAILED ==\n"

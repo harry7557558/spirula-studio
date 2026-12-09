@@ -113,9 +113,10 @@ public:
         for (int i = 0; i < n; i++) {
             if (opt_in_[i]) continue;
             const Stat& s = bk.arms[i];
-            std::normal_distribution<double> d(s.mean(),
-                                               s.stdev_mean(bk.warmup_noise));
-            double v = d(rng_);
+            const double deviation = s.stdev_mean(bk.warmup_noise);
+            const double v = deviation > 0.0
+                ? std::normal_distribution<double>(s.mean(), deviation)(rng_)
+                : s.mean();
             if (best < 0 || v < best_val) {
                 best_val = v;
                 best = i;
@@ -126,7 +127,8 @@ public:
 
     // Measured GPU time (ms) of a launch of `arm` at `key`.
     void update(const Key& key, int arm, double gpu_ms) {
-        if (arm < 0 || arm >= num_arms()) return;
+        if (arm < 0 || arm >= num_arms() || !std::isfinite(gpu_ms) ||
+            gpu_ms <= 0.0) return;
         Bucket& bk = bucket(key);
         const int n = num_arms();
         for (int i = 0; i < n; i++)

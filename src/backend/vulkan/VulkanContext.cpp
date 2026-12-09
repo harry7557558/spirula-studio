@@ -574,9 +574,7 @@ void Context::init() {
     } else {
         _caps.float32_atomic_add = false;
 #ifdef _WIN32
-        // Each CAS-loop module holds the exchange's float atomics whether its
-        // spec constant takes them or not (VUID-RuntimeSpirv-None-06338).
-        if (has_fatomic && probe.atomic_float_xchg) {
+        if (_caps.xchg_float_add && has_fatomic && probe.atomic_float_xchg) {
             fatomic.shaderBufferFloat32AtomicAdd = VK_FALSE;
             fatomic.shaderBufferFloat32Atomics = VK_TRUE;
             extensions.push_back(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);

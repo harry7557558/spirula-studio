@@ -183,9 +183,7 @@ int main() {
         BwdTimingRing ring;
         std::vector<BwdMeasurement> measurements;
         for (int i = 0; i < 2; ++i) {
-            ring.begin(BWD_RGB, ContextKey{0, 64, 64, 8, 16, 16}, 0, kDefaultStream);
-            memset_async(dev_a, 0, N * sizeof(float));
-            ring.end(BWD_RGB, kDefaultStream);
+            CHECK(!ring.prepare(BWD_RGB));
             ring.harvest(measurements);
             CHECK(measurements.empty());
             CHECK_NO_ERROR();

@@ -50,12 +50,12 @@ belongs in a capability variant (below), not a copy.
 ## Vulkan capability variants
 
 Rather than requiring optional features, each entry point is compiled into
-several SPIR-V blobs and the pipeline layer picks per device at module load —
-no in-shader branching:
+several SPIR-V blobs and the pipeline layer picks a compatible blob at pipeline creation.
 
 | suffix | feature | fallback when absent |
 |---|---|---|
 | `.atomicadd` | `VK_EXT_shader_atomic_float` | CAS-loop emulation (Intel ANV) |
+| `.xchg` (Windows) | `shaderBufferFloat32Atomics` | CAS-loop emulation |
 | `.noint64` | `shaderInt64` | `uint2` word-pair emulation for keys, morton codes, indexing |
 | `.int8` | `shaderInt8` + `storageBuffer8BitAccess` | packed u32 word access |
 
@@ -114,8 +114,9 @@ change design decisions:
   30k-step runs an R9700 picks CAS for `rasterize_bwd_2d` and `appearance_bwd`
   (wall 35% below native everywhere) and an RTX 5070 Ti native for all;
   wall stayed within -0.6..+0.3% of the old device list (Linux, garden and
-  bicycle, `3dgs`). `SS_VK_FLOAT_ADD=fixed` restores the
-  RDNA 4 device list, `=cas`, `=native` or `=alt` pin or alternate these
+  bicycle, `3dgs`). Auto mode uses the fixed device list if GPU timing is
+  unavailable. `SS_VK_FLOAT_ADD=fixed` selects that list explicitly.
+  `=cas`, `=native` or `=alt` pin or alternate these
   entries, and `SS_VK_FLOAT_ADD_LOG=<csv>` logs every timed launch.
 - Fewer workgroups means fewer same-address float atomics, ~60 ns each on RDNA 4 (RADV).
   `appearance_bwd` had one workgroup per 256 pixels adding to the same PPISP

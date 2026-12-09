@@ -213,15 +213,11 @@ const SpirvBlob* find_blob(const char* name) {
     return nullptr;
 }
 
-// Variant blob suffixes (shaders/spirv_tool.cpp builds every subset of an
-// entry's applicable ones, so the largest desired subset found is exactly
-// desired-intersect-applicable): native float add, byte access, no Int64.
-constexpr const char* kFeatureSuffixes[] = {".atomicadd", ".int8",
+// Suffix order matches shaders/spirv_tool.cpp. Native add and exchange are
+// mutually exclusive. The largest available subset matches the other features.
+constexpr const char* kFeatureSuffixes[] = {".atomicadd", ".xchg", ".int8",
                                             ".noint64"};
-constexpr uint32_t kNumFeatures = 3;
-
-// [vk::constant_id] of kXchgFloatAdd in shaders/atomic_float.slang.
-constexpr uint32_t kXchgFloatAddSpecId = 1000;
+constexpr uint32_t kNumFeatures = 4;
 
 // Entries that run at 64 lanes where the device offers 32 and 64 (RDNA); the
 // rest run at 32. Each is GPU time at 64 over 32, paired within 1500-step
@@ -282,6 +278,7 @@ const SpirvBlob* find_variant_blob(const std::string& name, bool native_fadd) {
     const Capabilities& caps = Context::get().caps();
     const bool desired[kNumFeatures] = {
         native_fadd,              // .atomicadd
+        !native_fadd && caps.xchg_float_add,
         caps.shader_int8,         // .int8
         !caps.shader_int64,       // .noint64
     };
@@ -409,24 +406,15 @@ VkPipeline get_pipeline(const std::string& blob_name, const SpecList& spec,
     const Module* module = get_module(blob_name, dispatch_base, native_fadd);
     if (!module) return VK_NULL_HANDLE;
 
-    VkSpecializationMapEntry entries[SpecList::kMax + 1];
-    uint32_t values[SpecList::kMax + 1];
-    uint32_t n = spec.count;
-    for (uint32_t i = 0; i < n; i++) {
+    VkSpecializationMapEntry entries[SpecList::kMax];
+    for (uint32_t i = 0; i < spec.count; i++) {
         entries[i] = {i, i * 4u, 4u};
-        values[i] = spec.values[i];
-    }
-    // Every module, whether it declares the constant or not: an entry for an
-    // ID the shader lacks is ignored (VkSpecializationInfo).
-    if (Context::get().caps().xchg_float_add) {
-        entries[n] = {kXchgFloatAddSpecId, n * 4u, 4u};
-        values[n++] = VK_TRUE;
     }
     VkSpecializationInfo spec_info{};
-    spec_info.mapEntryCount = n;
+    spec_info.mapEntryCount = spec.count;
     spec_info.pMapEntries = entries;
-    spec_info.dataSize = n * 4u;
-    spec_info.pData = values;
+    spec_info.dataSize = spec.count * 4u;
+    spec_info.pData = spec.values;
 
     VkComputePipelineCreateInfo pci{
         VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
@@ -445,7 +433,7 @@ VkPipeline get_pipeline(const std::string& blob_name, const SpecList& spec,
             pci.stage.flags |=
                 VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT_EXT;
     }
-    if (n) pci.stage.pSpecializationInfo = &spec_info;
+    if (spec.count) pci.stage.pSpecializationInfo = &spec_info;
     pci.layout = layout;
     if (dispatch_base) pci.flags |= VK_PIPELINE_CREATE_DISPATCH_BASE_BIT;
 

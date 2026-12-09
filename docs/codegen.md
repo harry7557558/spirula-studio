@@ -181,4 +181,4 @@ Rerun it whenever the engine gains a new kernel call, **or when a port lands**
   `vk_shaders_embedded.obj` the tool writes instead)
   (`backend/vulkan/shaders/SpirvShaders.cmake` +
   `backend/vulkan/shaders/spirv_tool.cpp`). SPIR-V is **never committed**; one `slangc` edge per blob, with capability variants
-  (`.atomicadd`, `.noint64`, `.int8`) compiled per entry point.
+  (`.atomicadd`, `.noint64`, `.int8`, and Windows-only `.xchg`) compiled per entry point.

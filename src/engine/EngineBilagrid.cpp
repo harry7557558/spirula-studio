@@ -556,8 +556,7 @@ void _engine_bilagrid_backward_hook(
     int C_batch = (int)engine().camera.num;
     const int* cam_idx_dev = engine().bilagrid_cur_cam_indices.data_ptr();
 
-    // Harvest the previous iteration's backward timings (safe/non-stalling:
-    // those events are >= 1 iteration old). Phase 2 only logs them.
+    // Use the previous iteration's timings before choosing again.
     const bool bg_timing = _bg_bwd_timing_on();
     if (bg_timing) {
         using namespace spirula::bilagrid;
@@ -606,14 +605,15 @@ void _engine_bilagrid_backward_hook(
         spirula::bilagrid::ContextKey bg_key_rgb{
             spirula::bilagrid::family_id(bg_type), H, W, L, gH, gW};
 
-        // PPISP (tile arms) and affine (tile arms + v2) are selector-driven;
-        // loglinear keeps the fixed v1 default until its arms land.
         int bg_fam = spirula::bilagrid::family_id(bg_type);
         spirula::bilagrid::BilagridBwdSelector* bg_sel =
             _bg_selector_on() ? _bg_selector_for(bg_fam) : nullptr;
-        int bg_arm = bg_sel ? bg_sel->sample(bg_key_rgb) : -1;
+        const bool rgb_timed = bg_timing &&
+            g_bg_bwd_timer.prepare(spirula::bilagrid::BWD_RGB);
+        int bg_arm = bg_sel && (rgb_timed || bg_sel->pinned())
+            ? bg_sel->sample(bg_key_rgb) : -1;
 
-        if (bg_timing)
+        if (rgb_timed)
             g_bg_bwd_timer.begin(spirula::bilagrid::BWD_RGB, bg_key_rgb, bg_arm,
                                  kBilagridStream);
 
@@ -674,7 +674,7 @@ void _engine_bilagrid_backward_hook(
                 /*N=*/C_batch, L, gH, gW, H, W,
                 5, kBilagridStream, cam_idx_dev);
         }
-        if (bg_timing)
+        if (rgb_timed)
             g_bg_bwd_timer.end(spirula::bilagrid::BWD_RGB, kBilagridStream);
     }
 
@@ -707,8 +707,11 @@ void _engine_bilagrid_backward_hook(
             spirula::bilagrid::family_id("depth"), H_d, W_d, L, gH, gW};
         spirula::bilagrid::BilagridBwdSelector* dsel =
             _bg_selector_on() ? _bg_selector_for(3) : nullptr;
-        int d_arm = dsel ? dsel->sample(bg_key_depth) : -1;
-        if (bg_timing)
+        const bool depth_timed = bg_timing &&
+            g_bg_bwd_timer.prepare(spirula::bilagrid::BWD_DEPTH);
+        int d_arm = dsel && (depth_timed || dsel->pinned())
+            ? dsel->sample(bg_key_depth) : -1;
+        if (depth_timed)
             g_bg_bwd_timer.begin(spirula::bilagrid::BWD_DEPTH, bg_key_depth,
                                  d_arm, kBilagridStream);
         if (d_arm >= 0 &&
@@ -724,7 +727,7 @@ void _engine_bilagrid_backward_hook(
                 /*N=*/C_batch, L, gH, gW, H_d, W_d,
                 tile, kBilagridStream, cam_idx_dev);
         }
-        if (bg_timing)
+        if (depth_timed)
             g_bg_bwd_timer.end(spirula::bilagrid::BWD_DEPTH, kBilagridStream);
     }
 
@@ -750,8 +753,11 @@ void _engine_bilagrid_backward_hook(
             spirula::bilagrid::family_id("normal"), H_n, W_n, L, gH, gW};
         spirula::bilagrid::BilagridBwdSelector* nsel =
             _bg_selector_on() ? _bg_selector_for(4) : nullptr;
-        int n_arm = nsel ? nsel->sample(bg_key_normal) : -1;
-        if (bg_timing)
+        const bool normal_timed = bg_timing &&
+            g_bg_bwd_timer.prepare(spirula::bilagrid::BWD_NORMAL);
+        int n_arm = nsel && (normal_timed || nsel->pinned())
+            ? nsel->sample(bg_key_normal) : -1;
+        if (normal_timed)
             g_bg_bwd_timer.begin(spirula::bilagrid::BWD_NORMAL, bg_key_normal,
                                  n_arm, kBilagridStream);
         if (n_arm >= 0 &&
@@ -767,7 +773,7 @@ void _engine_bilagrid_backward_hook(
                 /*N=*/C_batch, L, gH, gW, H_n, W_n,
                 tile, kBilagridStream, cam_idx_dev);
         }
-        if (bg_timing)
+        if (normal_timed)
             g_bg_bwd_timer.end(spirula::bilagrid::BWD_NORMAL, kBilagridStream);
     }
 }
