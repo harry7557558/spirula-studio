@@ -40,6 +40,10 @@ struct MapProf {
     ProfAcc bootstrap;   // bootstrapFocalLength(), counted inside init_seed
     ProfAcc choose;      // chooseNextImages(): ranking candidates
     ProfAcc reg;         // registerImage(): PnP RANSAC + refine + recount
+    ProfAcc reg_frame, reg_predicted, reg_single;
+    ProfAcc gather_frame, gather_single;
+    ProfAcc pnp_frame, pnp_single;
+    ProfAcc reg_frame_tri;
     ProfAcc tri;         // triangulateForImage() during growth
     ProfAcc retri;       // completeAndRetriangulate()
     ProfAcc merge;       // mergeTracks(), inside the above
@@ -48,6 +52,11 @@ struct MapProf {
     ProfAcc merge_commit;   // ... applying accepted fusions
     ProfAcc filter;      // sanitizeCameras + filterPoints + filterImages
     ProfAcc snapshot;    // checkedRefine() reconstruction copy
+    ProfAcc snapshot_restore, snapshot_release;
+    ProfAcc rig_calibration, rig_completion, rig_snap;
+    ProfAcc setup, graph_build, graph_spill;
+    ProfAcc model_reset, model_adopt, model_snapshot, lens_split, prior_factors, observation_count;
+    ProfAcc seam_scan;
     ProfAcc audit_check;  // audit(): poseContradicted over every registered image
     ProfAcc audit_fix;    // ... and everything after it, incl. the refinement
     // global BA, split (sfm/map/Bundle.h)
@@ -69,10 +78,20 @@ struct MapProf {
         return e;
     }
 
+    double accountedSeconds() const {
+        return init_seed.get() + choose.get() + reg.get() + tri.get() + retri.get() +
+               filter.get() + snapshot.get() + snapshot_restore.get() + snapshot_release.get() +
+               audit_check.get() + rig_calibration.get() + rig_completion.get() + rig_snap.get() +
+               setup.get() + model_reset.get() + model_adopt.get() + model_snapshot.get() +
+               lens_split.get() + prior_factors.get() + observation_count.get() +
+               ba_build.get() + ba_init.get() +
+               ba_solve.get() + ba_write.get();
+    }
+
     // Counters are cumulative, so a caller may report more than once: the
     // mapper reports its own stage, the CLI reports again once the passes that
     // assemble its models have finished adding to them. `what` says which.
-    void report(double total_s, const char* what = "mapper") const {
+    void report(double total_s, const char* what = "mapper", double pipeline_s = 0) const {
         if (!enabled()) return;
         const double init_seed = this->init_seed.get(), choose = this->choose.get();
         const double seed_geom = this->seed_geom.get(), bootstrap = this->bootstrap.get();
@@ -87,7 +106,7 @@ struct MapProf {
         const long n_reg_try = this->n_reg_try, n_reg_ok = this->n_reg_ok;
         const long n_merged = this->n_merged;
         double ba = ba_build + ba_init + ba_solve + ba_write;
-        double accounted = init_seed + choose + reg + tri + retri + filter + snapshot + ba;
+        const double accounted = accountedSeconds() + pipeline_s;
         slog::diag(slog::Tag::Map, "[prof] %s total %.2f s, accounted %.2f s (%.0f%%)\n"
                    "[prof]   seed search   %8.2f s  (two-view %.2f s over %ld pair(s), "
                    "focal bootstrap %.2f s)\n"
@@ -105,6 +124,26 @@ struct MapProf {
                    n_reg_ok, tri, retri, merge,
                    n_merged, filter, snapshot, audit_check + audit_fix, audit_check, audit_fix,
                    ba, n_ba, n_ba_iters, ba_build, ba_init, ba_solve, ba_write);
+        slog::diag(slog::Tag::Map,
+                   "[prof]   registration: joint frame %.3f s (gather %.3f, PnP and gates %.3f, "
+                   "rig-mate triangulation %.3f), predicted frame %.3f s, single lens %.3f s "
+                   "(gather %.3f, PnP and gates %.3f)",
+                   reg_frame.get(), gather_frame.get(), pnp_frame.get(), reg_frame_tri.get(),
+                   reg_predicted.get(), reg_single.get(), gather_single.get(), pnp_single.get());
+        slog::diag(slog::Tag::Map,
+                   "[prof]   rig: calibration %.3f s, completion outside registration and seed "
+                   "%.3f s, pose snap %.3f s",
+                   rig_calibration.get(), rig_completion.get(), rig_snap.get());
+        slog::diag(slog::Tag::Map,
+                   "[prof]   rollback: copy %.3f s, restore %.3f s, release %.3f s",
+                   snapshot, snapshot_restore.get(), snapshot_release.get());
+        slog::diag(slog::Tag::Map,
+                   "[prof]   lifecycle: setup %.3f s (graph build %.3f, spill %.3f), reset %.3f s, "
+                   "adopt %.3f s, export snapshot %.3f s, lens split %.3f s, prior factors %.3f s, "
+                   "observation count %.3f s",
+                   setup.get(), graph_build.get(), graph_spill.get(), model_reset.get(),
+                   model_adopt.get(), model_snapshot.get(), lens_split.get(), prior_factors.get(),
+                   observation_count.get());
         slog::diag(slog::Tag::Map,
                    "[prof]   fusion: propose %.2f s, checks %.2f s, commit %.2f s, walk %.2f s",
                    merge_propose.get(), merge_check.get(), merge_commit.get(),
@@ -130,18 +169,37 @@ struct MapProf {
 
 inline MapProf g_map_prof;
 
-// RAII accumulator: adds elapsed seconds to `acc` at scope exit.
+class ProfClock {
+public:
+    using Clock = std::chrono::steady_clock;
+
+    explicit ProfClock(bool enabled = MapProf::enabled())
+        : start_(enabled ? Clock::now() : Clock::time_point{}) {}
+
+    double elapsed() const {
+        return start_ == Clock::time_point{} ? 0 :
+               std::chrono::duration<double>(Clock::now() - start_).count();
+    }
+
+private:
+    Clock::time_point start_;
+};
+
 class ProfTimer {
 public:
-    explicit ProfTimer(ProfAcc& acc)
-        : acc_(acc), t0_(std::chrono::steady_clock::now()) {}
-    ~ProfTimer() {
-        acc_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0_).count();
+    explicit ProfTimer(ProfAcc& acc, bool enabled = MapProf::enabled())
+        : acc_(acc), clock_(enabled) {}
+    ~ProfTimer() { stop(); }
+
+    void start() { clock_ = ProfClock(); }
+    void stop() {
+        if (double secs = clock_.elapsed()) acc_ += secs;
+        clock_ = ProfClock(false);
     }
 
 private:
     ProfAcc& acc_;
-    std::chrono::steady_clock::time_point t0_;
+    ProfClock clock_;
 };
 
 }  // namespace sfm

@@ -445,9 +445,13 @@ focal-curve diagnostics, and the self-test binaries. The GUI reads its progress
 bar out of those same tags rather than out of English text, so a run in
 Japanese still moves the bar (`app/gui/SfmRunner.cpp`).
 
-Environment: `SS_SFM_MAP_PROF=1` prints a mapper stage breakdown,
-`SS_SFM_DUMP_SG` / `SS_SFM_CMP_STEP` are BA solver debug hooks
-(`ba/README.md`).
+`SS_SFM_MAP_PROF=1` prints a wall-time budget for flat `auto` mapping. The
+timeline and work breakdown are two views of the same time; do not add them.
+Assembly has its own wall total, with seam scoring inside the seam pass.
+Registration's gather, pose solve and rig-mate triangulation are part of
+registration, not separate additions. Parallel atom and two-view counters can
+sum time across workers. `SS_SFM_DUMP_SG` / `SS_SFM_CMP_STEP` are BA solver
+debug hooks (see [BA](ba/README.md)).
 
 `--compact-unused-features` is an in-memory representation change, on `auto`
 and `map`, and is **on by default** (`--no-compact-unused-features` is the old

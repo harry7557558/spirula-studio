@@ -1368,6 +1368,7 @@ public:
     // the scene depth apart or, in capture order, the pair turns 10x its neighbours' rate.
     std::vector<SeamPair> openSeams(const Reconstruction& m, size_t* strong = nullptr,
                                     std::vector<SeamPair>* judged_out = nullptr) const {
+        ProfTimer scan(g_map_prof.seam_scan);
         std::vector<SeamPair> cand;
         size_t judged = 0;
         const size_t min_matches = (size_t)std::max(1, opt_.seam_min_matches);
@@ -1772,7 +1773,10 @@ public:
         try {
             const double weight = PerImageLensPrior::weightFromOverride(spirula::env("SFM_LENS_PRIOR"));
             PerImageLensPrior lens_prior(weight, default_cams_);
-            if (!splitCamerasPerImage(lens_prior)) return m;
+            {
+                ProfTimer split(g_map_prof.lens_split);
+                if (!splitCamerasPerImage(lens_prior)) return m;
+            }
             final_.extra = free_extra;
             final_.no_sanitize = true;
             if (!lens_prior.empty()) final_.lens_prior = &lens_prior;
@@ -3205,6 +3209,7 @@ private:
     // are then facts, not guesses), and its points re-added as fresh tracks.
     // Images the model does not hold keep the cleared state resetModel() left.
     void adopt(const Reconstruction& m) {
+        ProfTimer adopt_time(g_map_prof.model_adopt);
         size_t missing = 0, name_mismatch = 0, count_mismatch = 0;
         if (rigs_) {
             rec_.rigs = m.rigs;
@@ -3381,6 +3386,7 @@ private:
     // (~200 kB each at 8192 features), so an unpruned 2000-image model costs
     // ~400 MB whether it registered 2000 images or 20.
     Reconstruction snapshotModel() const {
+        ProfTimer snapshot(g_map_prof.model_snapshot);
         Reconstruction m = rec_.registeredCopy();
         // Cameras that ended with no registered image (an unused resolution
         // bucket, or a group whose images were all rejected) would be written
@@ -3571,7 +3577,10 @@ private:
                     recent_regs_.push_back(img);
                     gps_regs_since_ba_++;
                     gpsScaleCheck(img);
-                    registered_here += completeFrameOf(img) + frame_regs_;
+                    {
+                        ProfTimer complete(g_map_prof.rig_completion);
+                        registered_here += completeFrameOf(img) + frame_regs_;
+                    }
                     frame_regs_ = 0;
                     break;
                 }
@@ -3621,6 +3630,7 @@ private:
     };
 
     Snapshot takeSnapshot() const {
+        ProfTimer copy(g_map_prof.snapshot);
         Snapshot s;
         s.cameras = rec_.cameras;
         s.points3D = rec_.points3D;
@@ -3634,6 +3644,7 @@ private:
     }
 
     void restoreSnapshot(Snapshot& s) {
+        ProfTimer restore(g_map_prof.snapshot_restore);
         rec_.cameras = std::move(s.cameras);
         rec_.points3D = std::move(s.points3D);
         rec_.next_point3D_id = s.next_point3D_id;
@@ -3663,11 +3674,8 @@ private:
     // restore the snapshot and de-register the images added since the last one.
     void checkedRefine(bool final_pass) {
         uint32_t reg_before = rec_.numRegistered();
-        Snapshot snap;
-        {
-            ProfTimer pt(g_map_prof.snapshot);
-            snap = takeSnapshot();
-        }
+        ProfTimer release(g_map_prof.snapshot_release, false);
+        Snapshot snap = takeSnapshot();
         try {
             globalRefine(final_pass);
         } catch (const Cancelled&) {
@@ -3678,6 +3686,7 @@ private:
                           "; keeping current model");
             restoreSnapshot(snap);
             recent_regs_.clear();
+            release.start();
             return;
         }
         // Collapse = losing half the registered images. Observation loss alone
@@ -3697,6 +3706,7 @@ private:
         }
         recent_regs_.clear();
         bssAfterBa();
+        release.start();
     }
 
     // ---- helpers ----
@@ -3870,6 +3880,7 @@ private:
     }
 
     void setup() {
+        ProfTimer setup_time(g_map_prof.setup);
         initializeCameras();
         rec_.cameras = default_cams_;
         // Priors survive every reset; see MapperOptions::known_focal_cameras.
@@ -3887,12 +3898,15 @@ private:
             for (uint32_t f = 0; f < feats_[i].count(); f++) im.points2D[f] = kp(i, f);
             rec_.images[i] = std::move(im);
         }
+        ProfTimer build(g_map_prof.graph_build);
         graph_.build(db_, [&] {
             std::vector<uint32_t> nf(db_.images.size());
             for (size_t i = 0; i < db_.images.size(); i++) nf[i] = feats_[i].count();
             return nf;
         }());
+        build.stop();
         if (!opt_.spill_dir.empty()) {
+            ProfTimer spill(g_map_prof.graph_spill);
             size_t entries = 0;
             for (const TwoViewMatches& p : db_.pairs) entries += 2 * p.matches.size();
             static std::atomic<uint32_t> serial{0};
@@ -3907,12 +3921,14 @@ private:
         // first grow() (the post-seed globalRefine retriangulates), and must
         // never index unallocated rows. Values there are throwaway -- grow()
         // rebuilds before the first ranking.
+        setup_time.stop();
         rebuildScores();
     }
 
     // Wipe everything a previous seed attempt built, so the next attempt starts
     // from the same state setup() left behind.
     void resetModel() {
+        ProfTimer reset(g_map_prof.model_reset);
         // Reset may adopt a camera consensus newer than the cached two-view pose.
         for (auto& entry : seed_geom_) entry.second.created = -1;
         scale_cache_ = 0;
@@ -4993,6 +5009,7 @@ private:
         // with no lens placed yet registers as one thing.
         Pose rig_pose;
         if (rigPredictedPose(img, rig_pose)) {
+            ProfTimer predicted(g_map_prof.reg_predicted);
             // The rest of the frame comes with it, and is placed on the same
             // pose rather than a lens at a time.
             const uint32_t placed = completeFrame(rigs_->slot(img), img);
@@ -5001,13 +5018,18 @@ private:
             return self;
         }
         if (registerFrame(img)) return true;
+        ProfTimer single(g_map_prof.reg_single);
         std::vector<Vec3> X;
         std::vector<Vec3> br;   // observed unit bearings
         std::vector<uint32_t> feat;
         std::vector<uint64_t> pid;
         std::vector<char> nearf;
-        gatherCorrespondences(img, X, br, feat, pid, seq_ ? &nearf : nullptr);
+        {
+            ProfTimer gather(g_map_prof.gather_single);
+            gatherCorrespondences(img, X, br, feat, pid, seq_ ? &nearf : nullptr);
+        }
         if ((int)X.size() < opt_.min_num_pnp_inliers) { reg_fail_.few_corr++; return false; }
+        ProfTimer pnp(g_map_prof.pnp_single);
 
         const uint32_t cid = rec_.images[img].camera_id;
         PnPResult r;
@@ -5117,6 +5139,7 @@ private:
         if (pool < X.size()) reg_fail_.occluded += (uint32_t)(X.size() - pool);
         focal_known_.insert(cid);
 
+        pnp.stop();
         commitPose(img, r.pose, feat, pid, r.inlier_mask, r.num_inliers, X.size());
         return true;
     }
@@ -5161,6 +5184,7 @@ private:
     // images the model registered independently. Returns how many were.
     size_t calibrateRigs(Reconstruction& rec) const {
         if (!rigs_) return 0;
+        ProfTimer calibration(g_map_prof.rig_calibration);
         initRigCalib(rec);
         size_t newly = 0;
         for (size_t r = 0; r < rigs_->rigs.size(); r++) {
@@ -5315,6 +5339,7 @@ private:
         if (!sl.valid() || sl.rig >= rec_.rigs.size()) return false;
         const RigCalib& c = rec_.rigs[sl.rig];
         if (!c.usable(sl.member)) return false;
+        ProfTimer place(g_map_prof.reg_frame);
         struct Member {
             uint32_t img = 0, m = 0;
             std::vector<Vec3> X, br;
@@ -5327,6 +5352,7 @@ private:
         };
         std::vector<Member> ms;
         size_t total = 0, total_near = 0;
+        ProfTimer gather(g_map_prof.gather_frame);
         for (uint32_t m = 0; m < rigs_->frameOf(sl).size(); m++) {
             const uint32_t j = rigs_->frameOf(sl)[m];
             if (j == kNoImage || !c.usable(m) || rec_.rig_detached.count(j) || !allowed(j))
@@ -5343,7 +5369,9 @@ private:
             total_near += e.Xn.size();
             ms.push_back(std::move(e));
         }
+        gather.stop();
         if (ms.size() < 2 || (int)total < opt_.min_num_pnp_inliers) return false;
+        ProfTimer pnp(g_map_prof.pnp_frame);
         auto consensus = [&](const Pose& F) {
             int n = 0;
             for (Member& e : ms) {
@@ -5494,6 +5522,7 @@ private:
         for (const Member& e : ms)
             if (!measured && e.img != img && !gpsCheck(e.img, c.camFromWorld(e.m, best), &measured))
                 return false;
+        pnp.stop();
         for (Member& e : ms) {
             if (e.X.empty() && !opt_.rig_complete_blind) continue;
             focal_known_.insert(rec_.images[e.img].camera_id);
@@ -5502,7 +5531,7 @@ private:
             if (e.n == 0) reg_rig_word_++;
             if (e.img == img) continue;
             {
-                ProfTimer pt(g_map_prof.tri);
+                ProfTimer pt(g_map_prof.reg_frame_tri);
                 triangulateForImage(e.img);
             }
             recent_regs_.push_back(e.img);
@@ -5662,10 +5691,7 @@ private:
             reg_by_rig_++;
             placed++;
             if (e.img == caller_triangulates) continue;
-            {
-                ProfTimer pt(g_map_prof.tri);
-                triangulateForImage(e.img);
-            }
+            triangulateForImage(e.img);
             recent_regs_.push_back(e.img);
         }
         return placed;
@@ -5689,6 +5715,7 @@ private:
     // ... of every registered frame, once a calibration is there to do it with.
     uint32_t completeRigFrames() {
         if (!rigs_) return 0;
+        ProfTimer complete(g_map_prof.rig_completion);
         uint32_t n = 0;
         std::vector<uint32_t> regd;
         for (const auto& kv : rec_.images)
@@ -5719,6 +5746,7 @@ private:
     // observations), from a rig-mate it solved.
     void snapRigFrames() {
         if (!rigs_) return;
+        ProfTimer snap(g_map_prof.rig_snap);
         for (auto& kv : rec_.images) {
             if (!kv.second.registered || kv.second.numPoint3D() > 0) continue;
             Pose pose;
@@ -6012,7 +6040,11 @@ private:
                 ProfTimer pt(g_map_prof.retri);
                 track_changes = completeAndRetriangulate();
             }
-            size_t before = countObservations();
+            size_t before;
+            {
+                ProfTimer count(g_map_prof.observation_count);
+                before = countObservations();
+            }
             BundleOptions bo;
             bo.real = realCfgFromName(opt_.ba_real);
             bo.device = opt_.device;
@@ -6049,6 +6081,7 @@ private:
             if (rigs_ && !final_.no_rig) calibrateRigs(rec_);
             PosePriors pf;
             if (priors_) {
+                ProfTimer factors(g_map_prof.prior_factors);
                 pf = priorFactors(rec_);
                 if (gps_latched_) pf.dropAbsoluteCentres();
                 gps_frame_ = pf.gps;
