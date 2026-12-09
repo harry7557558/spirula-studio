@@ -94,6 +94,7 @@ struct RenderWorker::Impl {
     std::mutex mu;
     std::condition_variable cv_work, cv_result;
     bool has_pending = false;
+    bool rendering = false;
     PendingReq pending;
     ViewResult result;
     std::vector<float> raw_rgb, raw_ts;   // the worker thread's own
@@ -156,6 +157,7 @@ struct RenderWorker::Impl {
                 if (!running) break;
                 p = pending;
                 has_pending = false;
+                rendering = true;
             }
             ViewResult res;
             res.id = p.id;
@@ -180,6 +182,7 @@ struct RenderWorker::Impl {
             {
                 std::lock_guard<std::mutex> lk(mu);
                 result = std::move(res);
+                rendering = false;
             }
             cv_result.notify_all();
             {
@@ -758,6 +761,11 @@ bool RenderWorker::wait_result(uint64_t id, ViewResult& out, double timeout_s) {
 
 bool RenderWorker::try_get_result(uint64_t id, ViewResult& out) {
     return _impl->try_get_result(id, out);
+}
+
+bool RenderWorker::busy() const {
+    std::lock_guard<std::mutex> lk(_impl->mu);
+    return _impl->rendering || (_impl->has_pending && _impl->running.load());
 }
 
 bool RenderWorker::take_result(uint64_t id, ViewResult& out, double timeout_s) {

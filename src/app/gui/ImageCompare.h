@@ -42,6 +42,11 @@ public:
     bool animating() const {
         return _blend_playing && ImGui::GetFrameCount() - _blend_play_frame <= 1;
     }
+    bool render_work_active() {
+        if (!_in_flight) return false;
+        std::lock_guard<std::mutex> lk(_mu);
+        return _result.id != _in_flight;
+    }
 
     // Draw into the current window. `step` is the training iteration that has
     // just finished (< 0 when unknown); `training` enables the follow-along

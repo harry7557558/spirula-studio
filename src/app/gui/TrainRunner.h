@@ -90,6 +90,10 @@ public:
     void release_engine();
 
     Phase phase() const { return _phase.load(); }
+    bool web_render_active() const {
+        // The worker publishes _web_viewer before leaving Preparing.
+        return phase() != Phase::Preparing && _web_viewer && _web_viewer->render_work_active();
+    }
     // Did the finished run write a final checkpoint? False only after a stop
     // the user asked not to save.
     bool saved_on_stop() const {
