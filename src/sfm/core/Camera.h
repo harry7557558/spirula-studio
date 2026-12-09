@@ -479,4 +479,37 @@ inline void unpackColmap(Camera& c, const double* d) {
     }
 }
 
+// The factor project() scales the undistorted point by at r2 = r^2 (theta^2 for
+// a fisheye); tangential and thin-prism terms excluded.
+inline double radialFactor(const Camera& c, double r2) {
+    if (c.model == CamModel::FullOpenCV)
+        return (1.0 + r2 * (c.k1 + r2 * (c.k2 + r2 * c.k3))) /
+               (1.0 + r2 * (c.k4 + r2 * (c.k5 + r2 * c.k6)));
+    return 1.0 + r2 * (c.k1 + r2 * (c.k2 + r2 * (c.k3 + r2 * c.k4)));
+}
+
+// How far two lenses of one model place a point apart, as a fraction of its
+// radius: RMS over the disc of normalized radius `rmax` (radians for a fisheye).
+// Coefficients that cancel cost nothing; small ones that fold the picture do.
+inline double lensDeviation(const Camera& a, const Camera& b, double rmax) {
+    // Six-point Gauss-Legendre in x = (r/rmax)^2, the disc's area measure.
+    static constexpr double kX[6] = {0.03376524289842399, 0.16939530676686776,
+                                     0.38069040695840155, 0.61930959304159845,
+                                     0.83060469323313224, 0.96623475710157601};
+    static constexpr double kW[6] = {0.08566224618958517, 0.18038078652406930,
+                                     0.23395696728634553, 0.23395696728634553,
+                                     0.18038078652406930, 0.08566224618958517};
+    const double R2 = rmax * rmax;
+    double s2 = 0;
+    for (int q = 0; q < 6; q++) {
+        const double d = radialFactor(a, R2 * kX[q]) - radialFactor(b, R2 * kX[q]);
+        s2 += kW[q] * d * d;
+    }
+    // The tangential and prism fields averaged over azimuth: orthogonal to the
+    // radial one, but p2 and sx1 (p1 and sy1) both shift x (y) by ~r^2.
+    const double p1 = a.p1 - b.p1, p2 = a.p2 - b.p2, sx = a.sx1 - b.sx1, sy = a.sy1 - b.sy1;
+    s2 += R2 * (2.5 * (p1 * p1 + p2 * p2) + 0.5 * (sx * sx + sy * sy) + 2.0 * (p2 * sx + p1 * sy));
+    return std::sqrt(std::max(s2, 0.0));
+}
+
 }  // namespace sfm
