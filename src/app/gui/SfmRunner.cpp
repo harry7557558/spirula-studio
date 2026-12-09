@@ -981,11 +981,11 @@ void SfmRunner::run(SfmJob job) {
         }
         // Their files are this run's own, just extracted from the scans, so
         // their identity is taken now; the check after the frames covers them.
-        for (size_t i = job.prep.source_content.size(); i < job.prep.inputs.size(); i++) {
-            std::string identity = frame_source_identity(job.prep, job.prep.inputs[i], true);
+        for (size_t i = job.prep.source_identity.size(); i < job.prep.inputs.size(); i++) {
+            std::string identity = frame_source_identity(job.prep, job.prep.inputs[i]);
             if (identity.empty())
                 return fail("Cannot identify frame source: " + job.prep.inputs[i].path);
-            job.prep.source_content.push_back(std::move(identity));
+            job.prep.source_identity.push_back(std::move(identity));
         }
         PrepResult prep;
         {
@@ -1237,7 +1237,7 @@ void SfmRunner::run(SfmJob job) {
         take_dense(job);
         job.dense.config.image_colors = source_colors(job.prep);
         plan = plan_dataset(plan_job(job), prior, rec, req, &plan, Step::Dense);
-        verify_dense_reuse(plan,ws.string(),_cancel);
+        verify_dense_reuse(plan, ws.string());
         say(Step::Dense);
         if (makes(plan[Step::Dense].act)) {
             record.begin(Step::Dense, dense_fields(job.dense), {"roma.ply"});

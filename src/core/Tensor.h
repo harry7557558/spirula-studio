@@ -185,9 +185,9 @@ class DevicePool {
     // Per phase: the most an instance carved beyond its reservation -- what a
     // later reservation of that phase must leave room for.
     std::array<size_t, (size_t)PoolPhase::Count> _tail{};
-    // Per phase, the most its slices came to: `pixels` in the per-image
-    // categories, `splats` in SplatXPix, `capped` in Splat -- those at what
-    // cap_max makes them, which is what the arena holds for them (_arena_bump).
+    // Per phase, the most its slices came to: `pixels` in Pixel and the rest,
+    // `splats` in SplatXPix, `capped` in Splat -- those at what cap_max makes
+    // them, which is what the arena holds for them (_arena_bump).
 public:
     struct PhaseBytes { size_t pixels = 0, splats = 0, capped = 0; };
 private:

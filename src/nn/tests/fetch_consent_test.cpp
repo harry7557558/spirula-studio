@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -248,6 +249,32 @@ void test_no_family_unaffected() {
     check(!nn::mirror_url(f).empty(), "default FetchFile keeps its project mirror");
 }
 
+// A cached file is hashed again only when its size or time moved since the
+// last check; a stale one is still refetched.
+void test_cached_checksums() {
+    reset_dirs();
+    nn::FetchFile f = never_file(nullptr);
+    f.mirror = nullptr;
+    f.sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    const fs::path dst = nn::cached_path(f);
+    fs::create_directories(dst.parent_path());
+    { std::ofstream o(dst, std::ios::binary); o << "abc"; }
+    check(nn::ensure_file(f, "test") == dst.string() &&
+              has(slurp(dst.parent_path() / ".spirula-model-hashes"), f.sha256),
+          "a verified cached file is recorded by size and time");
+    const auto stamp = fs::last_write_time(dst);
+    { std::ofstream o(dst, std::ios::binary); o << "abd"; }
+    fs::last_write_time(dst, stamp);
+    check(nn::ensure_file(f, "test") == dst.string(),
+          "the same size and time are not read again");
+    fs::last_write_time(dst, stamp + std::chrono::seconds(1));
+    SS_SETENV("SS_NO_AUTO_FETCH", "1");
+    const std::string m = message_of([&] { nn::ensure_file(f, "test"); });
+    SS_UNSETENV("SS_NO_AUTO_FETCH");
+    check(has(m, "may not download") && !fs::exists(dst),
+          "a new time is hashed again, and the mismatch is dropped for a fresh download");
+}
+
 void test_record_and_gui_key() {
     reset_dirs();
     fs::create_directories(gui_conf().parent_path());
@@ -464,6 +491,7 @@ int main() {
     try {
         test_refusal();
         test_no_family_unaffected();
+        test_cached_checksums();
         test_record_and_gui_key();
         test_prompts();
         test_terms_shown();

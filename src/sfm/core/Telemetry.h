@@ -1,9 +1,9 @@
 #pragma once
 // The IMU and GPS a video file carries alongside its pictures, recognised by
 // content rather than by extension: a GoPro `gpmd` track (GPMF), the Insta360
-// trailer after the MP4, a DJI `djmd` track (protobuf: Osmo 360 and Avata
-// 360, field numbers per proto; an Xtra 360 names it `xtmd`), a CAMM track,
-// or a Kandao `kvar` box.
+// trailer after the MP4, a DJI `djmd` track (protobuf, field numbers per
+// proto; an Xtra 360 names it `xtmd`), a CAMM track, a Kandao `kvar` box, or
+// a DJI drone's .SRT subtitles (core/DjiSrt.h), also read beside a video.
 //
 // map/SensorGauge.h consumes it through core/SensorTimeline.h;
 // `sfm_telemetry_test FILE` prints what a file carries. Only the sample
@@ -57,7 +57,7 @@ struct TelemetryExposure {
     bool has_ev = false;
 };
 
-enum class TelemetryCarrier { None, Gpmf, Insta360, DjiDvtm, Camm, Kandao };
+enum class TelemetryCarrier { None, Gpmf, Insta360, DjiDvtm, Camm, Kandao, DjiSrt };
 const char* telemetry_carrier_name(TelemetryCarrier c);
 // The same as one lowercase word, for files a program reads: "gpmf", "dji", ...
 const char* telemetry_carrier_token(TelemetryCarrier c);
@@ -109,9 +109,9 @@ inline double telemetry_frame_time(const std::vector<double>& stamps, double fps
     return stamps.back() + (double)(index - (int64_t)stamps.size() + 1) / fps;
 }
 
-// False with `error` set when the file cannot be opened or is not a container
-// this reads. A container carrying no telemetry is not an error: `carrier`
-// stays None and `out.empty()`.
+// False with `error` when the file cannot be opened or is not a container this
+// reads; one carrying no telemetry reads as empty, carrier None. By path, a
+// video with no GPS takes GPS and exposure from `<stem>.SRT` beside it.
 bool telemetry_read(const std::string& path, Telemetry& out, std::string& error);
 
 bool telemetry_read(const uint8_t* data, size_t size, Telemetry& out, std::string& error);

@@ -4507,7 +4507,7 @@ private:
         std::atomic<bool> failed{false};
         std::vector<std::exception_ptr> errors(todo.size());
         auto& pool = bacpu::Pool::get();
-        const int workers = opt_.threads > 0 ? std::min(opt_.threads, pool.size()) : pool.size();
+        const int workers = opt_.threads > 0 ? std::min(opt_.threads, pool.width()) : pool.width();
         pool.run((int)todo.size(), workers, [&](int i, int) {
             if (failed || cancel::requested()) return;
             try {

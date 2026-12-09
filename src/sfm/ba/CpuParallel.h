@@ -30,6 +30,8 @@ public:
     }
 
     int size() const { return (int)workers_.size() + 1; }
+    // What a solve may use now: the CPU thread limit can change between runs.
+    int width() const { return spirula::limit_threads(size()); }
 
     // fn(task, tid) for task in [0, ntasks), handed out dynamically over at
     // most `maxWorkers` threads. Anything reduced afterwards must be keyed on
@@ -46,7 +48,7 @@ public:
     }
     template <class F>
     void run(int ntasks, F&& fn) {
-        run(ntasks, size(), std::forward<F>(fn));
+        run(ntasks, width(), std::forward<F>(fn));
     }
 
 private:
@@ -64,7 +66,7 @@ private:
     Pool() {
         int threads = 0;
         if (const char* e = spirula::env("SFM_BA_THREADS")) threads = atoi(e);
-        unsigned hc = spirula::hardware_threads();
+        unsigned hc = spirula::logical_processors();
         int n = threads > 0 ? threads : (int)(hc ? hc : 1u);
         workers_.reserve((size_t)n - 1);
         for (int i = 1; i < n; i++) workers_.emplace_back([this, i] { loop(i); });

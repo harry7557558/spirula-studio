@@ -3,6 +3,7 @@
 #include "app/webviewer/RenderWorker.h"
 
 #include "backend/api/BackendRuntime.h"
+#include "core/HardwareThreads.h"
 #include "engine/Engine.h"    // engine render + viewer entry points
 #include "core/Camera.h"    // camera_model_from_name
 #include "app/DepthColor.h"  // error_scale -- shared with the error pane
@@ -296,7 +297,7 @@ struct RenderWorker::Impl {
         auto to8 = [](float v) {
             return (uint8_t)(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
         };
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < npx; i++) {
             const float a = std::clamp(1.0f - Ts[(size_t)i], 0.0f, 1.0f);
             // Premultiplied: a colour brighter than its coverage is clamped

@@ -27,6 +27,7 @@
 #include <string>
 
 #include "core/Env.h"
+#include "core/HardwareThreads.h"
 
 #ifdef _OPENMP
 #include <omp.h>
@@ -84,7 +85,7 @@ static std::vector<float> thickness_probes(const Mesh& mesh,
             for (int d = 0; d < 3; ++d) nrm[f[k]][d] += n[d];
     }
     std::vector<float> probes((size_t)nv * 2 * kNumProbes * 3);
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int v = 0; v < nv; ++v) {
         auto n = nrm[v];
         const float l = std::sqrt(n[0]*n[0] + n[1]*n[1] + n[2]*n[2]);

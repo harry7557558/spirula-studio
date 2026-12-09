@@ -50,12 +50,12 @@ belongs in a capability variant (below), not a copy.
 ## Vulkan capability variants
 
 Rather than requiring optional features, each entry point is compiled into
-several SPIR-V blobs and the pipeline layer picks per device at module load —
-no in-shader branching:
+several SPIR-V blobs and the pipeline layer picks a compatible blob at pipeline creation.
 
 | suffix | feature | fallback when absent |
 |---|---|---|
 | `.atomicadd` | `VK_EXT_shader_atomic_float` | CAS-loop emulation (Intel ANV) |
+| `.xchg` (Windows) | `shaderBufferFloat32Atomics` | CAS-loop emulation |
 | `.noint64` | `shaderInt64` | `uint2` word-pair emulation for keys, morton codes, indexing |
 | `.int8` | `shaderInt8` + `storageBuffer8BitAccess` | packed u32 word access |
 
@@ -65,8 +65,8 @@ pins Intel's variable width, and on RDNA picks wave32 or wave64 per kernel
 (`kWave64Entries`, src/backend/vulkan/VulkanPipelines.cpp);
 `SS_VK_SUBGROUP=N` forces one width everywhere. `SS_VK_NATIVE_ATOMICS=0`,
 `SS_VK_NATIVE_INT64=0`, `SS_VK_NATIVE_INT8=0` force the fallback blobs
-for A/B testing (on RDNA 4, `kCasFloatAddEntries` take the CAS blob by
-default; `SS_VK_NATIVE_ATOMICS=1` forces native there too), and
+for A/B testing (`SS_VK_NATIVE_ATOMICS=1` forces native where a few entries
+would choose CAS, see Performance notes), and
 `SS_VK_XCHG_FLOAT_ADD=0/1` (Windows builds) the exchange-based float add that
 AMD's Windows driver gets by default (src/backend/vulkan/README.md).
 
@@ -106,10 +106,18 @@ change design decisions:
   cost in the fused projection-backward/optimizer path on Vulkan. Staged
   coalesced writeback plus a tree reduction fixed it.
 - Float atomic add is slow on RDNA 4 (RADV, AMD's Windows driver) where many
-  lanes or workgroups add to the same address. There the entries in
-  `kCasFloatAddEntries` (src/backend/vulkan/VulkanPipelines.cpp) load their
-  CAS-loop blob instead. CAS is not a win everywhere, so the list is per
-  entry. `SS_VK_NATIVE_ATOMICS=1` turns it off.
+  lanes or workgroups add to the same address, and CAS is not a win
+  everywhere. On devices with native add, the entries in `kCandidates`
+  (src/backend/vulkan/FloatAddChoice.cpp) keep both blobs and pick one per
+  entry and image size from timestamped GPU time, with the contextual bandit
+  in src/core/ContextualBandit.h that also drives the bilagrid backward. In
+  30k-step runs an R9700 picks CAS for `rasterize_bwd_2d` and `appearance_bwd`
+  (wall 35% below native everywhere) and an RTX 5070 Ti native for all;
+  wall stayed within -0.6..+0.3% of the old device list (Linux, garden and
+  bicycle, `3dgs`). Auto mode uses the fixed device list if GPU timing is
+  unavailable. `SS_VK_FLOAT_ADD=fixed` selects that list explicitly.
+  `=cas`, `=native` or `=alt` pin or alternate these
+  entries, and `SS_VK_FLOAT_ADD_LOG=<csv>` logs every timed launch.
 - Fewer workgroups means fewer same-address float atomics, ~60 ns each on RDNA 4 (RADV).
   `appearance_bwd` had one workgroup per 256 pixels adding to the same PPISP
   parameters: 2.15 ms a call at 4,300 workgroups with native atomics, 0.16 ms

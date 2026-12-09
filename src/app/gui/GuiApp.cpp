@@ -6,6 +6,7 @@
 #include "app/gui/Artwork.h"
 
 #include "app/AppPaths.h"
+#include "app/CpuThreads.h"
 #include "app/VulkanLayers.h"
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/Ui.h"
@@ -319,6 +320,7 @@ void GuiApp::load_settings() {
         // default, which is ON: the files are what makes a run resumable.
         else if (k == "keep_intermediate") _sfm_job.keep_intermediate = v != "0";
         else if (k == "save_full_checkpoint") _keep_full_ckpt = v != "0";
+        else if (k == "cpu_threads") _cpu_threads = app::parse_cpu_threads(v.c_str()).value_or(0);
         else if (k.rfind(kDirPrefix, 0) == 0 && !v.empty())
             _dialog_dirs[k.substr(sizeof kDirPrefix - 1)] = v;
         else if (read_screenshot_setting(_shot, k, v)) {}
@@ -383,6 +385,7 @@ void GuiApp::save_settings() {
     std::fprintf(f, "banner=%s\n", artwork(appearance().banner).id);
     std::fprintf(f, "keep_intermediate=%d\n", _sfm_job.keep_intermediate ? 1 : 0);
     std::fprintf(f, "save_full_checkpoint=%d\n", _keep_full_ckpt ? 1 : 0);
+    std::fprintf(f, "cpu_threads=%u\n", _cpu_threads);
     for (const auto& [key, dir] : _dialog_dirs)
         std::fprintf(f, "%s%s=%s\n", kDirPrefix, key.c_str(), dir.c_str());
     write_screenshot_settings(f, _shot);

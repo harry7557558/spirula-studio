@@ -1,5 +1,6 @@
 // Streamed PLY export and native training-state archives; docs/training-resume.md.
 
+#include "core/HardwareThreads.h"
 #include "engine/Engine.h"
 #include "engine/EngineInternal.h"
 #include "engine/EngineState.h"
@@ -378,7 +379,7 @@ static void write_ply(std::ostream& ply, const CheckpointData& d,
                 std::max({scales[i].x, scales[i].y, scales[i].z}) > -40.0f)
                 indices[rows++] = i;
         }
-#pragma omp parallel num_threads(8) if(rows >= 4096)
+#pragma omp parallel num_threads(spirula::limit_threads(8)) if(rows >= 4096)
         {
             std::vector<float> rest(3*K);
 #pragma omp for schedule(static)

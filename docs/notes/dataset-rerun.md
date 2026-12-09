@@ -134,27 +134,35 @@ the dataset screen first, or use a fresh output folder for the batch.
 
 ### Frame source identity
 
-An unchanged path is not proof of an unchanged capture. The panel compares a
-cheap inventory (relative image names, sizes and modification times for a
-photo folder; file metadata for a video and its file-backed LUT). Before
-planning a run, the runners also hash the source bytes with SHA-256. This
-detects a video, photo or LUT replaced in place even when its size and
-timestamp were preserved, as well as photographs added, removed or renamed.
-These identities are stored with the frames step.
+An unchanged path is not proof of an unchanged capture. An input's identity
+(`source_inventory`) lists the relative name, size and modification time of
+each file it reads: the video and its file-backed LUT, or every image of a
+photo folder. It catches a source re-recorded, edited or replaced, and
+photographs added, removed or renamed. The panel computes it for its preview.
+The runners take it once before planning and store it with the frames step.
 
-A changed source inventory or content requires frame extraction again:
+The identity reads no file contents. Earlier versions also hashed every source
+byte with SHA-256 (`source_content`), so each run of any step reread the whole
+capture, which took minutes for a multi-GB video on a slow drive. That field
+is ignored in old records. A replacement that keeps a file's exact size and
+timestamp now goes unnoticed. Such a replacement needs deliberate copying
+with the timestamp kept, so use **Redo them** after one.
+
+A changed source identity requires frame extraction again:
 **Keep them, run the rest** cannot override it. An older record without the
-identities also needs a rebuild for external sources. Confirm **Redo them**
+identity also needs a rebuild for external sources. Confirm **Redo them**
 on the dataset screen, or use a fresh workspace; a batch row cannot grant
 that consent. Rebuilding frames also invalidates the downstream masks,
-reconstruction and geometry. The panel's metadata preview can miss a
-same-size, same-timestamp replacement, but the runner's content check cannot.
+reconstruction and geometry.
 
 Sources are checked again before frame completion is recorded. For **Move**
 photo imports, that check happens immediately after transfer, using the
 original inventory names and each file's current source or destination
 location, before blur sorting can move the only copy into `images_skipped/`.
-The intentionally emptied source is not rehashed at final completion.
+A photo moved to another drive is copied, and the copy gets a new timestamp.
+The check uses the original's stamp from just before the copy instead. The
+original is deleted only if its stamp is unchanged after the copy. The
+intentionally emptied source is not checked again at final completion.
 A detected source change fails the step rather than publishing completion;
 rerun preparation. Unreadable sources fail identification. Dataset images
 and photographs read in place are exempt from these external-source checks:
@@ -260,6 +268,9 @@ the encoded map is fully written and closed. Reuse requires a recognized
 record matching the current request and the map's SHA-256 checksum. The
 request includes the input image content, camera and face plan, model and
 inference options, image colour/exposure settings, and map kind and encoding.
+The image's SHA-256 is kept in `.spirula-geometry-hashes` in the dataset folder
+by size and modification time, so an image is read for it only when either
+changes. Workers and the check before publishing read the same ledger.
 Depth and normals are checked independently, so a completed normal map does
 not hide a missing depth map or an interrupted sibling write.
 

@@ -3247,38 +3247,38 @@ SS_MSG(check_help,
 // ===========================================================================
 
 SS_MSG(threads_help,
-    EN("Host worker threads: two-view verification, and the mapper's per-point and per-image passes; 0 is every core, 1 is serial, and results do not depend on the count"),
-    JA("ホスト側のワーカースレッド数。2 視点の検証と、マッパーの点ごと・画像ごとのパスに使います。0 で全コア、1 で逐次。結果はこの数に依存しません"),
-    ZH_HANS("主机端工作线程数：用于双视图验证以及建图器逐点、逐图像的处理；0 表示全部核心，1 表示串行，结果与线程数无关"),
-    ZH_HANT("主機端工作執行緒數：用於雙視圖驗證以及建圖器逐點、逐影像的處理；0 表示全部核心，1 表示串行，結果與執行緒數無關"),
-    KO("호스트 작업 스레드 수: 두 시점 검증과 매퍼의 점별·이미지별 처리에 씁니다. 0 이면 모든 코어, 1 이면 직렬이며, 결과는 이 수에 좌우되지 않습니다"),
-    DE("Arbeitsthreads auf dem Host: Zweiansichtsprüfung sowie die punkt- und bildweisen Durchgänge des Kartierers;\n0 heißt jeder Kern, 1 seriell, und die Ergebnisse hängen nicht von der Zahl ab"),
-    FR("Fils de travail côté hôte : vérification à deux vues, et passes du cartographe par point et par image ;\n0 vaut tous les cœurs, 1 est séquentiel, et les résultats ne dépendent pas du nombre"),
-    ES("Hilos de trabajo en el anfitrión: verificación de dos vistas y pasadas del cartógrafo por punto y por imagen;\n0 son todos los núcleos, 1 es en serie, y los resultados no dependen del número"),
-    PT("Threads de trabalho no hospedeiro: verificação de duas vistas e passagens do cartógrafo por ponto e por imagem;\n0 são todos os núcleos, 1 é em série, e os resultados não dependem do número"),
-    IT("Thread di lavoro sull'host: verifica a due viste e passaggi del cartografo per punto e per immagine; 0 significa ogni core, 1 seriale, e i risultati non dipendono dal numero"),
-    NL("Werkthreads op de host: tweebeeldverificatie en de per-punt- en per-beeldgangen van de kaartmaker; 0 is elke kern, 1 is serieel, en de uitkomsten hangen niet van het aantal af"),
-    RU("Рабочие потоки на хосте: двухвидовая проверка и проходы построителя по точкам и по изображениям; 0 -- все ядра, 1 -- последовательно, а результаты от их числа не зависят"),
-    TR("Ana makinedeki işçi iş parçacıkları: iki görüşlü doğrulama ile haritalayıcının nokta ve görüntü başına geçişleri;\n0 tüm çekirdekler, 1 sıralı demektir ve sonuçlar sayıya bağlı değildir"));
+    EN("Host worker threads: two-view verification, and the mapper's per-point and per-image passes; 0 is the CPU thread limit, 1 is serial, and results do not depend on the count"),
+    JA("ホスト側のワーカースレッド数。2 視点の検証と、マッパーの点ごと・画像ごとのパスに使います。0 で CPU スレッド上限、1 で逐次。結果はこの数に依存しません"),
+    ZH_HANS("主机端工作线程数：用于双视图验证以及建图器逐点、逐图像的处理；0 表示 CPU 线程上限，1 表示串行，结果与线程数无关"),
+    ZH_HANT("主機端工作執行緒數：用於雙視圖驗證以及建圖器逐點、逐影像的處理；0 表示 CPU 執行緒上限，1 表示串行，結果與執行緒數無關"),
+    KO("호스트 작업 스레드 수: 두 시점 검증과 매퍼의 점별·이미지별 처리에 씁니다. 0 이면 CPU 스레드 한도, 1 이면 직렬이며, 결과는 이 수에 좌우되지 않습니다"),
+    DE("Arbeitsthreads auf dem Host: Zweiansichtsprüfung sowie die punkt- und bildweisen Durchgänge des Kartierers;\n0 heißt CPU-Thread-Limit, 1 seriell, und die Ergebnisse hängen nicht von der Zahl ab"),
+    FR("Fils de travail côté hôte : vérification à deux vues, et passes du cartographe par point et par image ;\n0 vaut la limite de threads CPU, 1 est séquentiel, et les résultats ne dépendent pas du nombre"),
+    ES("Hilos de trabajo en el anfitrión: verificación de dos vistas y pasadas del cartógrafo por punto y por imagen;\n0 es el límite de hilos de CPU, 1 es en serie, y los resultados no dependen del número"),
+    PT("Threads de trabalho no hospedeiro: verificação de duas vistas e passagens do cartógrafo por ponto e por imagem;\n0 é o limite de threads de CPU, 1 é em série, e os resultados não dependem do número"),
+    IT("Thread di lavoro sull'host: verifica a due viste e passaggi del cartografo per punto e per immagine; 0 è il limite CPU, 1 seriale; il numero non cambia i risultati"),
+    NL("Werkthreads op de host: tweebeeldverificatie en de per-punt- en per-beeldgangen van de kaartmaker; 0 is de CPU-limiet, 1 serieel; het aantal verandert de uitkomst niet"),
+    RU("Рабочие потоки на хосте: двухвидовая проверка и проходы построителя по точкам и по изображениям; 0 -- лимит потоков CPU, 1 -- последовательно; от числа результаты не зависят"),
+    TR("Ana makinedeki işçi iş parçacıkları: iki görüşlü doğrulama ile haritalayıcının nokta ve görüntü başına geçişleri;\n0 CPU iş parçacığı sınırı, 1 sıralı demektir ve sonuçlar sayıya bağlı değildir"));
 
 SS_MSG(decode_threads_help,
-    EN("Image decode threads; 0 is every core, 1 decodes inline"),
-    JA("画像デコードのスレッド数。0 で全コア、1 ならその場でデコードします"),
-    ZH_HANS("图像解码线程数；0 表示全部核心，1 表示就地解码"),
-    ZH_HANT("影像解碼執行緒數；0 表示全部核心，1 表示就地解碼"),
-    KO("이미지 디코딩 스레드 수. 0 이면 모든 코어, 1 이면 제자리에서 디코딩합니다"),
-    DE("Threads für die Bilddekodierung; 0 heißt jeder Kern, 1 dekodiert inline"),
-    FR("Fils de décodage d'images ; 0 vaut tous les cœurs, 1 décode sur place"),
-    ES("Hilos de descodificación de imágenes; 0 son todos los núcleos, 1 "
+    EN("Image decode threads; 0 is the CPU thread limit, 1 decodes inline"),
+    JA("画像デコードのスレッド数。0 で CPU スレッド上限、1 ならその場でデコードします"),
+    ZH_HANS("图像解码线程数；0 表示 CPU 线程上限，1 表示就地解码"),
+    ZH_HANT("影像解碼執行緒數；0 表示 CPU 執行緒上限，1 表示就地解碼"),
+    KO("이미지 디코딩 스레드 수. 0 이면 CPU 스레드 한도, 1 이면 제자리에서 디코딩합니다"),
+    DE("Threads für die Bilddekodierung; 0 heißt CPU-Thread-Limit, 1 dekodiert inline"),
+    FR("Fils de décodage d'images ; 0 vaut la limite de threads CPU, 1 décode sur place"),
+    ES("Hilos de descodificación de imágenes; 0 es el límite de hilos de CPU, 1 "
        "descodifica en el sitio"),
-    PT("Threads de decodificação de imagens; 0 são todos os núcleos, 1 "
+    PT("Threads de decodificação de imagens; 0 é o limite de threads de CPU, 1 "
        "decodifica no lugar"),
-    IT("Thread di decodifica delle immagini; 0 significa ogni core, 1 decodifica "
+    IT("Thread di decodifica delle immagini; 0 è il limite di thread CPU, 1 decodifica "
        "sul posto"),
-    NL("Threads voor beelddecodering; 0 is elke kern, 1 decodeert ter plekke"),
-    RU("Потоки декодирования изображений; 0 -- все ядра, 1 -- декодировать на "
+    NL("Threads voor beelddecodering; 0 is de CPU-threadlimiet, 1 decodeert ter plekke"),
+    RU("Потоки декодирования изображений; 0 -- лимит потоков CPU, 1 -- декодировать на "
        "месте"),
-    TR("Görüntü çözme iş parçacıkları; 0 tüm çekirdekler, 1 yerinde çözer"));
+    TR("Görüntü çözme iş parçacıkları; 0 CPU iş parçacığı sınırı, 1 yerinde çözer"));
 
 SS_MSG(decode_budget_help,
     EN("Memory the decode pool may hold in flight, in MB"),
@@ -3627,19 +3627,19 @@ SS_MSG(track_seed_help,
     TR("İzlenen her parçanın modelini tohum çifti yerine izlenen pozlarından başlat, sonra parçaları birleştir ve kalan görüntüleri kaydet"));
 
 SS_MSG(telemetry_help,
-    EN("Video telemetry covering the images. Supports Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV and CAMM.\n- Accelerometer sets up. Accelerometer and GPS set scale. GPS sets heading and location.\n- Frame names need source indices. A manifest can specify one video per camera group."),
-    JA("画像を記録した IMU と GPS 付きの動画 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、Xtra .XTV、CAMM)。\n- 上方向は加速度計から、縮尺は加速度計と GPS ログから、方位と位置は GPS から求めます。\n- フレーム名には抽出時に付く元のフレーム番号が必要です。マニフェストならカメラグループごとに指定できます"),
-    ZH_HANS("记录了这些图像的、带 IMU 和 GPS 的视频 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、Xtra .XTV、CAMM): 上方向来自加速度计，缩放来自加速度计和 GPS 记录，朝向和位置来自 GPS。\n帧文件名须含提取器写入的源帧序号。清单可以按相机分组各给一个"),
-    ZH_HANT("記錄了這些影像的、帶 IMU 和 GPS 的影片 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、Xtra .XTV、CAMM): 上方向來自加速度計，縮放來自加速度計和 GPS 記錄，朝向和位置來自 GPS。\n幀檔名須含擷取器寫入的來源幀序號。清單可以按相機分組各給一個"),
-    KO("이미지를 담은, IMU 와 GPS 가 있는 영상 (Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM).\n- 위 방향은 가속도계에서, 축척은 가속도계와 GPS 로그에서, 방위와 위치는 GPS 에서 구합니다.\n- 프레임 이름에는 추출기가 쓰는 원본 프레임 번호가 있어야 합니다. 매니페스트는 카메라 그룹마다 하나씩 적을 수 있습니다"),
-    DE("Videotelemetrie zu den Bildern: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV oder CAMM.\n- Beschleunigung liefert Oben. Mit GPS liefert sie Maßstab. GPS liefert Richtung und Position.\n- Bildnamen brauchen Quellindizes. Ein Manifest kann je Kameragruppe ein Video angeben."),
-    FR("Télémétrie vidéo couvrant les images : Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV ou CAMM.\n- Accéléromètre : verticale. Avec GPS : échelle. GPS : cap et position.\n- Noms avec indices source. Un manifeste peut donner une vidéo par groupe de caméras."),
-    ES("Telemetría de las imágenes: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV o CAMM.\n- Acelerómetro: vertical. Con GPS: escala. GPS: rumbo y posición.\n- Nombres con índices originales. Un manifiesto puede indicar un vídeo por grupo de cámaras."),
-    PT("Telemetria das imagens: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV ou CAMM.\n- Acelerómetro: vertical. Com GPS: escala. GPS: rumo e posição.\n- Nomes com índices de origem. Um manifesto pode indicar um vídeo por grupo de câmaras."),
-    IT("Telemetria delle immagini: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV o CAMM.\n- Accelerometro: verticale. Con GPS: scala. GPS: direzione e posizione.\n- Nomi con indici sorgente. Un manifesto può indicare un video per gruppo di camere."),
-    NL("Videotelemetrie bij de beelden: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV of CAMM.\n- Versnellingsmeter: boven. Met GPS: schaal. GPS: richting en positie.\n- Namen met bronindex. Een manifest kan per cameragroep één video opgeven."),
-    RU("Видео, чьи IMU и GPS покрывают снимки: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM.\n- Верх по акселерометру, масштаб по акселерометру и журналу GPS, курс и место по GPS.\n- Имена кадров должны нести индекс исходного кадра, как их пишет экстрактор.\n- Манифест задаёт по одному на группу камер"),
-    TR("IMU ve GPS'i görüntüleri kapsayan bir video: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM.\n- Yukarı ivmeölçerden, ölçek ivmeölçer ile GPS kaydından, yön ve konum GPS'ten gelir.\n- Kare adları çıkarıcının yazdığı kaynak kare indeksini taşımalı.\n- Bir manifest kamera grubu başına bir tane listeler"));
+    EN("Video telemetry covering the images. Supports Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM, and DJI drone videos with their .SRT.\n- Accelerometer sets up. Accelerometer and GPS set scale. GPS sets heading and location.\n- Frame names need source indices. A manifest can specify one video per camera group."),
+    JA("画像を記録した IMU と GPS 付きの動画 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、Xtra .XTV、CAMM、.SRT 付きの DJI ドローン動画)。\n- 上方向は加速度計から、縮尺は加速度計と GPS ログから、方位と位置は GPS から求めます。\n- フレーム名には抽出時に付く元のフレーム番号が必要です。マニフェストならカメラグループごとに指定できます"),
+    ZH_HANS("记录了这些图像的、带 IMU 和 GPS 的视频 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、Xtra .XTV、CAMM、带 .SRT 的 DJI 无人机视频)。\n- 上方向来自加速度计，缩放来自加速度计和 GPS 记录，朝向和位置来自 GPS。\n- 帧文件名须含提取器写入的源帧序号。清单可以按相机分组各给一个"),
+    ZH_HANT("記錄了這些影像的、帶 IMU 和 GPS 的影片 (Insta360 .insv、GoPro .360/.mp4、DJI .OSV、Xtra .XTV、CAMM、帶 .SRT 的 DJI 無人機影片)。\n- 上方向來自加速度計，縮放來自加速度計和 GPS 記錄，朝向和位置來自 GPS。\n- 幀檔名須含擷取器寫入的來源幀序號。清單可以按相機分組各給一個"),
+    KO("이미지를 담은, IMU 와 GPS 가 있는 영상 (Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM, .SRT 가 있는 DJI 드론 영상).\n- 위 방향은 가속도계에서, 축척은 가속도계와 GPS 로그에서, 방위와 위치는 GPS 에서 구합니다.\n- 프레임 이름에는 추출기가 쓰는 원본 프레임 번호가 있어야 합니다. 매니페스트는 카메라 그룹마다 하나씩 적을 수 있습니다"),
+    DE("Videotelemetrie zu den Bildern: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM oder DJI-Drohnenvideo mit .SRT.\n- Beschleunigung liefert Oben. Mit GPS liefert sie Maßstab. GPS liefert Richtung und Position.\n- Bildnamen brauchen Quellindizes. Ein Manifest kann je Kameragruppe ein Video angeben."),
+    FR("Télémétrie vidéo couvrant les images : Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM ou vidéo de drone DJI avec son .SRT.\n- Accéléromètre : verticale. Avec GPS : échelle. GPS : cap et position.\n- Noms avec indices source. Un manifeste peut donner une vidéo par groupe de caméras."),
+    ES("Telemetría de las imágenes: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM o vídeo de dron DJI con su .SRT.\n- Acelerómetro: vertical. Con GPS: escala. GPS: rumbo y posición.\n- Nombres con índices originales. Un manifiesto puede indicar un vídeo por grupo de cámaras."),
+    PT("Telemetria das imagens: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM ou vídeo de drone DJI com o seu .SRT.\n- Acelerómetro: vertical. Com GPS: escala. GPS: rumo e posição.\n- Nomes com índices de origem. Um manifesto pode indicar um vídeo por grupo de câmaras."),
+    IT("Telemetria delle immagini: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM o video di drone DJI con il suo .SRT.\n- Accelerometro: verticale. Con GPS: scala. GPS: direzione e posizione.\n- Nomi con indici sorgente. Un manifesto può indicare un video per gruppo di camere."),
+    NL("Videotelemetrie bij de beelden: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM of DJI-dronevideo met .SRT.\n- Versnellingsmeter: boven. Met GPS: schaal. GPS: richting en positie.\n- Namen met bronindex. Een manifest kan per cameragroep één video opgeven."),
+    RU("Видео, чьи IMU и GPS покрывают снимки: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM, видео дрона DJI с его .SRT.\n- Верх по акселерометру, масштаб по акселерометру и журналу GPS, курс и место по GPS.\n- Имена кадров должны нести индекс исходного кадра, как их пишет экстрактор.\n- Манифест задаёт по одному на группу камер"),
+    TR("IMU ve GPS'i görüntüleri kapsayan bir video: Insta360 .insv, GoPro .360/.mp4, DJI .OSV, Xtra .XTV, CAMM, .SRT dosyasıyla DJI drone videosu.\n- Yukarı ivmeölçerden, ölçek ivmeölçer ile GPS kaydından, yön ve konum GPS'ten gelir.\n- Kare adları çıkarıcının yazdığı kaynak kare indeksini taşımalı.\n- Bir manifest kamera grubu başına bir tane listeler"));
 
 SS_MSG(exif_attitude_help,
     EN("Fix the model's up, and north, from the camera attitude each image records (a DJI drone's gimbal angles): `auto` takes both, `up` the tilt alone, `none` ignores it"),

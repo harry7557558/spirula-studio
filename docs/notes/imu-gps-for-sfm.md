@@ -40,6 +40,10 @@ on. Skip it if you know what a gyro bias is.
 - **A Kandao QooCam 3 Ultra `.mp4` carries a 0.83 to 1 kHz gyro+accelerometer
   log** and a timestamp per frame on the same clock, and from firmware 1.0.1 a
   1 Hz GPS log that moves (section 2.4, seven clips).
+- **A DJI drone writes its position per frame into a `.SRT` beside the
+  video**: position, both altitudes and the exposure, no IMU. Five dialects
+  since 2016; the reader takes the file when the video has no GPS of its own
+  (section 2.7).
 - The three makers put the sensor axes in three different frames, and GoPro
   puts two of its own streams in different frames from a third. None of them
   documents the rotation from the IMU to the lens. That rotation is the one
@@ -417,7 +421,8 @@ cameras. No file from either was read here.
 
 ### 2.5 What the reader does with all this
 
-`telemetry_read` picks the carrier by content, never by extension: the
+`telemetry_read` picks the carrier by content, never by extension: SubRip
+text (a DJI drone's `.SRT`, section 2.7), else the
 Insta360 magic at the end of the file, else an MP4 whose sample table has a
 `gpmd`, `camm` or `djmd` entry, else a top-level `kvar` box. CAMM (Google's camera-motion track, what a
 phone app such as Insta360's own or Google's Street View writes) is
@@ -459,6 +464,85 @@ screenshot-safe toggle hides everything that says where the capture was taken.
 `viewer/README.md` has the details. The GUI's dataset screen draws the same
 reader's output for the selected input, on a metric map without tiles, beside
 the video's frames (docs/notes/source-preview.md).
+
+### 2.7 DJI drones: the `.SRT` beside the video
+
+Added 2026-12-09 (`src/sfm/core/DjiSrt.h`). With "Video Subtitles" on, a DJI
+drone writes `DJI_<stamp>_<n>_D.SRT` beside each video: SubRip subtitles, one
+cue per frame (one per second on 2016-2017 bodies), each holding the flight
+controller's position and altitudes and the exposure. There is no IMU in it.
+Most current drone MP4s carry a `djmd` track as well, but its layout goes by
+product and this reader knows only the 360 cameras' (section 2.3); the SRT is
+the one format every DJI drone shares.
+
+`telemetry_read(path)` reads `<stem>.SRT` (or `.srt`) beside a video that
+yields no GPS of its own: the SRT's GPS, and its exposure where the video has
+none. The carrier is `DJI SRT subtitles` unless the video had one; a note names
+the file. A video's own GPS always wins, so an Avata 360 `.OSV` keeps its
+djmd fixes. An `.SRT` given alone is read too (`sfm_telemetry_test FILE.SRT`,
+the telemetry page); a film's subtitles read as empty, not as an error.
+
+The dialects, as the two references' sample files show them (body names are
+theirs):
+
+| samples | cue text | position | altitudes | exposure |
+|---|---|---|---|---|
+| Phantom 4, Mavic Pro, 1 s cues | `HOME(lon,lat) 2017.08.05 14:11:51`, `GPS(lon,lat,16) BAROMETER:1.9` (or `Hb:1.9`), `ISO:100 Shutter:60 EV: Fnum:2.2` (or `TV:60`, `IR:F2.8`) | longitude first; the third value is satellites, or altitude as `12.3m` | `BAROMETER`, `Hb`: above take-off | `Shutter:60` is 1/60 s |
+| Mavic Mini, Phantom 4 RTK, 1 s cues | `F/2.8, SS 30.15, ISO 260, EV -1.7, GPS (lon, lat, 17), D 221.21m, H 200.70m, H.S 0.00m/s, F.PRY (...), G.PRY (...)` | longitude first | `H`: above take-off; `H.S` m/s | `SS` is the denominator |
+| Matrice 300, 1 s cues | `GPS(lat,lon,0.0M) BAROMETER:0.3M` | latitude first, told by the `M` | `BAROMETER` | none |
+| Mavic 2, Mavic Air 2, Air 2S | `<font size="36">SrtCnt : 1, DiffTime : 33ms`, `[iso : 100] [shutter : 1/80.0] [fnum : 280] [ct : 5744] ... [latitude : x] [longtitude : y] [altitude: z]` | degrees; `longtitude` (sic) on a Mavic 2 | `altitude`: above sea level or above take-off, by body | f-number x100 |
+| Mavic 3, Mini 5 Pro, Air 3S, Mavic 4 Pro, Avata 360, Neo, Neo 2 | `<font size="28">FrameCnt: 1, DiffTime: 33ms`, `[iso: 220] [shutter: 1/100.0] [fnum: 2.8] [ev: 0] [ct: 5555] ... [latitude: x] [longitude: y] [rel_alt: r abs_alt: a]` | degrees | `abs_alt` and `rel_alt` | literal |
+
+Rather than a pattern per dialect, the reader strips the tags and scans each
+cue for `key: value`, `key value`, `key(a, b, c)` and `F/value` items, then
+looks quantities up by every name a dialect gives them. What else holds:
+
+- A fix is at its cue's start on the video's clock: cue k is frame k-1. The
+  1 s dialects start at 00:00:01. The wall-clock line is local time with no
+  zone, so `unix_time` stays 0.
+- 0, 0 is no fix and is dropped, as for every carrier (section 2.5). Fewer
+  than four satellites in `GPS(lon,lat,n)` clears `fix`.
+- A Mavic Air 2 firmware wrote radians under the degree keys (DJI_SRT_Parser's
+  `deduceRadians`). When every bracketed fix is within +-pi/2 and +-pi and
+  within 0.001 of the others, they are converted; in degrees that box is open
+  sea in the Gulf of Guinea.
+- DJI_SRT_Parser multiplies a DJI FPV's `[altitude]` by 10, which it says the
+  drone writes a tenth too small. No FPV file was seen here, so that is not
+  done.
+- Not read: gimbal angles (`gb_yaw`/`gb_pitch`/`gb_roll`, `G.PRY`; a note
+  counts the cues that have them), the aircraft's `F.PRY`, the stabiliser
+  quaternions `pp_target`/`pp_current` of a Neo 2 or Avata 360, focal length
+  and digital zoom.
+- `--metric-gps auto` counts an SRT whose every fix has an altitude as DJI
+  telemetry, `full`, as it does a djmd track. The 1 s dialects give only the
+  height above take-off and get `horizontal`.
+- Exposure reaches extracted frames as EXIF, aperture included: this is the
+  one video source that logs an f-number (`docs/datasets.md`).
+
+**Checked on a DJI Neo** (fw 01.00.04.00): a 9.6 s take-off clip and a 63 s
+flight, 289 and 1886 frames at 29.97 fps. The cue counts equal the frame
+counts and every cue starts within 1 ms of i / 29.97. The MP4's own
+`dvtm_dji_neo.proto` djmd track holds the same readings at the Avata 360's
+paths, except that latitude and longitude at `3.4.4.1.{2,3}` are radians.
+Against it, frame by frame, the SRT's position agrees within 5e-7 deg (its six
+decimals), both altitudes within 1 mm, ISO and colour temperature exactly, and
+shutter within the SRT's 1/3-stop rounding. The flight passes the GPS check
+(382 distinct positions, 44.6 m of path). The take-off clip does not, with a
+0.2 m spread, which is the right answer. The djmd layout itself is not read.
+From the flight's MP4 as `--telemetry` (188 frames at 3 fps, half size,
+`sfm auto --quality medium --sequence .`), auto picks `full`, every frame
+registers at 0.60 px, and the GPS scale fits to 1.6 % with all 188 cameras
+within 1 m of their fixes (RMS 0.50 m); `gauge.txt` says `alt_source dji-srt`.
+The extracted frames carry EXIF shutter, f-number and ISO.
+
+Every sample in both references parses, except DJI_SRT_Parser's
+`mavic_2_style.SRT`, which has no time ranges and is not SubRip; its Mini SE
+sample stamps every cue 00:00:00 and yields one instant. References:
+[DJI_SRT_Parser](https://github.com/JuanIrache/DJI_SRT_Parser/tree/b6ed7901b0f77dc8864eaeaf153914482bfba6da)
+(`index.js`, `samples/`) and dji-drone-metadata-embedder's
+[SRT_FORMATS.md](https://github.com/CallMarcus/dji-drone-metadata-embedder/blob/32e37d5c8a55c199a250536ddde6f0907af545e9/docs/SRT_FORMATS.md)
+and `samples/`. Its own table puts longitude second in old `GPS(...)` lines;
+the real Phantom and Mavic Pro files say otherwise.
 
 ## 3. Background: what the sensors measure
 

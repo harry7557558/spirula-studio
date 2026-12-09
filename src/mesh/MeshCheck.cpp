@@ -4,6 +4,8 @@
 
 #include "mesh/MeshCheck.h"
 
+#include "core/HardwareThreads.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -214,7 +216,7 @@ void FaceBVH::build(const MeshData& mesh, const std::vector<int>& faces) {
                 hi[a] = std::max(hi[a], V[F[t][k]][a]);
             }
     std::vector<std::pair<uint64_t,int>> code(n);
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int i = 0; i < n; ++i) {
         const auto& f = F[faces[i]];
         uint64_t q[3];
@@ -231,7 +233,7 @@ void FaceBVH::build(const MeshData& mesh, const std::vector<int>& faces) {
     std::sort(code.begin(), code.end());
     face.resize(n);
     box.resize(n);
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int i = 0; i < n; ++i) {
         face[i] = code[i].second;
         box[i] = face_box(mesh, face[i]);
@@ -302,7 +304,7 @@ MeshCheckReport check_mesh(const MeshData& mesh, const MeshCheckLimits& lim) {
     std::vector<std::pair<int,int>> boundary_pairs, dup_edge_keys;
     long n_bnd = 0, n_nm = 0, n_mis = 0, n_fold = 0, n_nmv = 0, n_low = 0, n_high = 0;
     int max_val = 0;
-    #pragma omp parallel reduction(+:n_bnd,n_nm,n_mis,n_fold,n_nmv,n_low,n_high)
+    #pragma omp parallel reduction(+:n_bnd,n_nm,n_mis,n_fold,n_nmv,n_low,n_high) num_threads(spirula::omp_threads())
     {
         int my_max_val = 0;
         struct Nb { int w, cnt, fw, bw, f0, f1; };
@@ -396,7 +398,7 @@ MeshCheckReport check_mesh(const MeshData& mesh, const MeshCheckLimits& lim) {
 
     // ---- duplicate faces (same indices); same positions are found below ----
     long n_dupf = 0;
-    #pragma omp parallel for schedule(dynamic, 4096) reduction(+:n_dupf)
+    #pragma omp parallel for schedule(dynamic, 4096) reduction(+:n_dupf) num_threads(spirula::omp_threads())
     for (long t = 0; t < nf; ++t) {
         if (!fok[t]) continue;
         std::array<int,3> a = F[t];
@@ -417,7 +419,7 @@ MeshCheckReport check_mesh(const MeshData& mesh, const MeshCheckLimits& lim) {
     double min_ang = 180.0, max_asp = 0.0;
     const double sin_min = std::sin(lim.min_angle_deg * 0.017453292519943295);
     const double sin5 = std::sin(5.0 * 0.017453292519943295), sin15 = std::sin(15.0 * 0.017453292519943295);
-    #pragma omp parallel reduction(+:n_zero,n_angle,n_aspect,n5,n15)
+    #pragma omp parallel reduction(+:n_zero,n_angle,n_aspect,n5,n15) num_threads(spirula::omp_threads())
     {
     double my_min = 180.0, my_max = 0.0;
     #pragma omp for schedule(static)
@@ -496,7 +498,7 @@ MeshCheckReport check_mesh(const MeshData& mesh, const MeshCheckLimits& lim) {
         const int n = (int)ids.size();
         std::vector<char> hit(nf, 0), dup(nf, 0);
         long pairs = 0;
-        #pragma omp parallel for schedule(dynamic, 1024) reduction(+:pairs)
+        #pragma omp parallel for schedule(dynamic, 1024) reduction(+:pairs) num_threads(spirula::omp_threads())
         for (int i = 0; i < n; ++i) {
             const int t = bvh.face[i];
             const std::array<float,3>* a[3] = {&V[F[t][0]], &V[F[t][1]], &V[F[t][2]]};

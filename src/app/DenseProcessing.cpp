@@ -13,6 +13,7 @@
 #include "core/Env.h"
 #include "core/HardwareThreads.h"
 #include "core/ImageFile.h"
+#include "core/HashLedger.h"
 #include "core/Sha256.h"
 #include "data/ImageProbe.h"
 #include "data/SparseEdit.h"
@@ -146,62 +147,7 @@ void parallel_for(size_t n, unsigned workers, const std::function<void(size_t)>&
     if (failure) std::rethrow_exception(failure);
 }
 
-class Fingerprints {
-public:
-    explicit Fingerprints(fs::path file) : file_(std::move(file)) {
-        std::ifstream in(file_);
-        std::string line;
-        while (std::getline(in, line)) {
-            std::istringstream row(line);
-            Entry entry; std::string path;
-            if (row >> entry.sha >> entry.size >> entry.mtime && std::getline(row >> std::ws, path) && entry.sha.size() == 64)
-                entries_[path] = entry;
-        }
-    }
-
-    std::string get(const std::string& file) {
-        const auto path = fs::absolute(file).lexically_normal().string();
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (verified_this_run_.count(path)) return entries_.at(path).sha;
-        }
-        std::error_code error;
-        const uint64_t size = fs::file_size(path, error);
-        if (error) return {};
-        const int64_t mtime = (int64_t)fs::last_write_time(path, error).time_since_epoch().count();
-        if (error) return {};
-        const auto sha = spirula::sha256_file(path);
-        if (sha.empty()) return {};
-        std::lock_guard<std::mutex> lock(mutex_);
-        entries_[path] = {sha, size, mtime};
-        verified_this_run_.insert(path);
-        dirty_ = true;
-        return sha;
-    }
-
-    void save() {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (!dirty_) return;
-        std::ostringstream out;
-        for (const auto& [path, entry] : entries_) out << entry.sha << ' ' << entry.size << ' ' << entry.mtime << ' ' << path << '\n';
-        try {
-            const fs::path part = file_.string() + ".part";
-            write_text(part, out.str());
-            replace_file(part, file_);
-            dirty_ = false;
-        } catch (const std::exception&) {}
-    }
-
-private:
-    struct Entry { std::string sha; uint64_t size = 0; int64_t mtime = 0; };
-    fs::path file_;
-    std::mutex mutex_;
-    std::map<std::string, Entry> entries_;
-    std::set<std::string> verified_this_run_;
-    bool dirty_ = false;
-};
-
-std::string checkpoint_path(const std::string& name, Fingerprints& fingerprints, std::string& hash) {
+std::string checkpoint_path(const std::string& name, HashLedger& fingerprints, std::string& hash) {
     if (name != "romav2.0.1") {
         if (!fs::is_regular_file(name)) throw std::runtime_error("RoMa checkpoint does not exist: " + name);
         hash = fingerprints.get(name);
@@ -824,7 +770,7 @@ DenseResult dense_run(const std::string& dataset_path, const spirula::dense::Den
     for (const char* name : {"run.lock", "job.json", "current.json"}) fs::remove(root / "dense" / name, moved);
     fs::create_directories(cache_root);
     cleanup_abandoned_runs(cache_root);
-    Fingerprints fingerprints(cache_root / "fingerprints.txt");
+    HashLedger fingerprints(cache_root / "fingerprints.txt");
     std::string checkpoint_hash;
     const auto checkpoint = checkpoint_path(config.checkpoint, fingerprints, checkpoint_hash);
     if (checkpoint_hash.empty()) throw std::runtime_error("cannot read RoMa checkpoint");
@@ -1002,6 +948,7 @@ DenseResult dense_run(const std::string& dataset_path, const spirula::dense::Den
     const auto initial_input_stamp = input_stamp(input_paths);
     const auto initial_input_content = input_content_stamp(input_paths,[&] { check_cancel(cancel); },
                                                            [&](const auto& path) { return fingerprints.get(path); });
+    fingerprints.save();
     bool face_tracks = false, tracks_aligned = false;
     if (!model_dir.empty()) {
         const auto tracks = read_sparse_stats(model_dir);
@@ -1435,8 +1382,6 @@ DenseResult dense_run(const std::string& dataset_path, const spirula::dense::Den
     manifest.field("coordinate_frame", "source file frame; seed_pointcloud compatible");
     manifest.field("cloud_bytes", (long long)fs::file_size(temporary_ply));
     if (initial_input_stamp != input_stamp(input_paths)) throw std::runtime_error("dense inputs changed during processing; rerun with stable inputs");
-    if (initial_input_content != input_content_stamp(input_paths,[&] { check_cancel(cancel); }))
-        throw std::runtime_error("dense input contents changed during processing; rerun with stable inputs");
     const double verification_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - verification_start).count();
     result.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     manifest.field("input_content_stamp",initial_input_content);

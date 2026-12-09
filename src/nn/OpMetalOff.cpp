@@ -9,6 +9,7 @@ bool metal_enabled() { return false; }
 void set_metal_enabled(bool) {}
 std::string metal_status() { return "off: not built with SS_NN_METAL"; }
 MetalCounts metal_counts() { return {}; }
+void metal_shutdown() {}
 
 namespace {
 bool g_fp16 = false;

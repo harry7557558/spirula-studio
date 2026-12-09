@@ -65,6 +65,7 @@ struct VramForecast : ResourceForecast {
     double unpooled = 0.0;
     double grow_peak_mean = 0.0;
     double grow_peak_pixels = 0.0;
+    double pixel_peak = 0.0;     // the Pixel category at the finest stage still to come
     double growth_power = 1.0;   // the rest of it ~ msplats^p, the fits' mixture
     double sh_bytes = 0.0;       // of `category[Splat]`, the SH rows
 };
@@ -246,6 +247,10 @@ private:
         return _sp_share * std::pow(r, kSplatPixelTimeExp) + 1.0 - _sp_share;
     }
     double memory_x(const MemModel& m, double msplats, int step) const;
+    // The Pixel category at `step`: its buffers grow with the pixels, never shrink.
+    double pixel_bytes_at(int step) const {
+        return _pixel_bytes * std::max(1.0, pixel_ratio(step) / _image_ratio);
+    }
     double sample_ratio(int step, int divisor) const;
     // f(first, end, coeffs, r) over [from, to) in pieces of constant SH
     // coefficients and pixel ratio.
@@ -302,7 +307,7 @@ private:
     int _history_skip = 0;
     double _others_mean = 0.0, _others_sq = 0.0;
     int _others_n = 0;
-    double _image_bytes = 0.0;           // the Image category at _image_ratio
+    double _pixel_bytes = 0.0;           // the Pixel category at _image_ratio
     double _image_ratio = 1.0;
     VramForecast _vram;
 

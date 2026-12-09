@@ -216,7 +216,7 @@ inline bool _has(const TorchTensorView& tv) { return std::get<0>(tv) != 0; }
 inline TorchTensorView _pool_alloc_f(const std::string& key, long B, long H,
                                      long W, long C) {
     float* p = (float*)DevicePool::global().acquire_dynamic(
-        VramCategory::Image, key, (size_t)(B * H * W * C) * sizeof(float),
+        VramCategory::Pixel, key, (size_t)(B * H * W * C) * sizeof(float),
         PoolPhase::Loss);
     return TorchTensorView((uint64_t)p, 4, {B, H, W, C});
 }
@@ -224,7 +224,7 @@ inline TorchTensorView _pool_alloc_f(const std::string& key, long B, long H,
 inline TorchTensorView _pool_alloc_rgb(const std::string& key, long B, long H,
                                        long W, PixelFormat f) {
     void* p = DevicePool::global().acquire_dynamic(
-        VramCategory::Image, key, pixel_buffer_bytes(f, B * H * W, 3),
+        VramCategory::Pixel, key, pixel_buffer_bytes(f, B * H * W, 3),
         PoolPhase::Loss);
     return TorchTensorView((uint64_t)p, pixel_format_bytes(f), {B, H, W, 3});
 }
@@ -232,7 +232,7 @@ inline TorchTensorView _pool_alloc_b(const std::string& key, long B, long H,
                                      long W) {
     // Word-rounded: the bool downsample kernel writes whole u32 words.
     bool* p = (bool*)DevicePool::global().acquire_dynamic(
-        VramCategory::Image, key, ((size_t)(B * H * W) + 3) / 4 * 4,
+        VramCategory::Pixel, key, ((size_t)(B * H * W) + 3) / 4 * 4,
         PoolPhase::Loss);
     return TorchTensorView((uint64_t)p, 1, {B, H, W, 1});
 }
@@ -256,6 +256,7 @@ void dispatch_ppl(const char* entry, int64_t pixels, int64_t B, PplParams& p) {
     p.wgs_per_row = f.per_row;
     if (B > 65535 || f.rows > 65535)
         throw std::runtime_error("ppl: image grid dimension exceeds 65535");
+    const backend::vk::FloatAddSizeScope fadd_size((uint64_t)pixels * B);
     vkk::dispatch_ring_budgeted(entry, {}, f.per_row, (uint32_t)B, f.rows,
                                 &p, sizeof(p));
 }

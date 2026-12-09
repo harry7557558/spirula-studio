@@ -249,11 +249,12 @@ inline void stream_synchronize(Stream stream) {
 
 // --- events ---
 inline Event* event_create(bool enable_timing) {
-    cudaEvent_t event;
-    cudaEventCreateWithFlags(
+    cudaEvent_t event = nullptr;
+    const cudaError_t status = cudaEventCreateWithFlags(
         &event, enable_timing ? cudaEventDefault : cudaEventDisableTiming);
-    return reinterpret_cast<Event*>(event);
+    return status == cudaSuccess ? reinterpret_cast<Event*>(event) : nullptr;
 }
+inline Event* try_create_timing_event() { return event_create(true); }
 inline void event_record(Event* event, Stream stream) {
     cudaEventRecord(reinterpret_cast<cudaEvent_t>(event), _to_cuda(stream));
 }

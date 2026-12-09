@@ -1902,7 +1902,7 @@ namespace delaunay3d {
             unsigned hc = spirula::hardware_threads();
             nthreads = (hc == 0) ? 1u : index_t(hc);
         } else {
-            nthreads = index_t(num_threads);
+            nthreads = index_t(spirula::limit_threads(num_threads));
         }
         nthreads = std::min(nthreads, CellStatusArray::MAX_THREADS);
         if(nthreads < 1) nthreads = 1;

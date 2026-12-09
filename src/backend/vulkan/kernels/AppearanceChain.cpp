@@ -93,6 +93,8 @@ void dispatch_image(const char* entry, const AppearanceChainParams& c,
     if (p.B > 65535)
         throw std::runtime_error("appearance: image grid dimension exceeds 65535");
     p.wgs_per_row = (uint32_t)std::min((pixels + 255) / 256, kBwdGroupsPerImage);
+    // The cap makes every image from 256x256 up the same grid.
+    const backend::vk::FloatAddSizeScope fadd_size((uint64_t)p.B * pixels);
     vkk::dispatch_ring(entry, spec_list(c), p.wgs_per_row, (uint32_t)p.B, 1,
                        &p, sizeof(p));
 }

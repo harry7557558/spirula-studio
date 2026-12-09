@@ -28,6 +28,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cctype>
+#include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -419,6 +421,17 @@ inline bool xmpProperty(const std::string& xmp, const std::string& name, std::st
     return false;
 }
 
+// std::stod's leading number without its exceptions, which the browser
+// telemetry module is built without.
+inline bool parseXmpNumber(const std::string& s, double& v) {
+    char* end = nullptr;
+    errno = 0;
+    const double x = std::strtod(s.c_str(), &end);
+    if (end == s.c_str() || errno == ERANGE) return false;
+    v = x;
+    return true;
+}
+
 inline bool parseXmpCoordinate(const std::string& text, double& deg) {
     std::string s = text;
     char hemi = 0;
@@ -426,37 +439,29 @@ inline bool parseXmpCoordinate(const std::string& text, double& deg) {
         hemi = (char)std::toupper((unsigned char)s.back());
         s.pop_back();
     }
-    try {
-        const size_t comma = s.find(',');
-        double value;
-        if (comma != std::string::npos) {
-            value = std::stod(s.substr(0, comma)) + std::stod(s.substr(comma + 1)) / 60.0;
-        } else {
-            value = std::stod(s);
-        }
-        if (hemi == 'S' || hemi == 'W') value = -std::fabs(value);
-        else if (hemi == 'N' || hemi == 'E') value = std::fabs(value);
-        deg = value;
-        return std::isfinite(deg);
-    } catch (const std::exception&) {
+    const size_t comma = s.find(',');
+    double value = 0;
+    if (comma != std::string::npos) {
+        double minutes = 0;
+        if (!parseXmpNumber(s.substr(0, comma), value) || !parseXmpNumber(s.substr(comma + 1), minutes)) return false;
+        value += minutes / 60.0;
+    } else if (!parseXmpNumber(s, value)) {
         return false;
     }
+    if (hemi == 'S' || hemi == 'W') value = -std::fabs(value);
+    else if (hemi == 'N' || hemi == 'E') value = std::fabs(value);
+    deg = value;
+    return std::isfinite(deg);
 }
 
 inline bool parseXmpRational(const std::string& text, double& v) {
-    try {
-        const size_t slash = text.find('/');
-        if (slash == std::string::npos) {
-            v = std::stod(text);
-        } else {
-            const double den = std::stod(text.substr(slash + 1));
-            if (den == 0) return false;
-            v = std::stod(text.substr(0, slash)) / den;
-        }
-        return std::isfinite(v);
-    } catch (const std::exception&) {
-        return false;
-    }
+    const size_t slash = text.find('/');
+    if (slash == std::string::npos) return parseXmpNumber(text, v) && std::isfinite(v);
+    double num = 0, den = 0;
+    if (!parseXmpNumber(text.substr(slash + 1), den) || den == 0) return false;
+    if (!parseXmpNumber(text.substr(0, slash), num)) return false;
+    v = num / den;
+    return std::isfinite(v);
 }
 
 }  // namespace detail

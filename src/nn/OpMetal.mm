@@ -58,9 +58,16 @@ struct Cache {
     std::unordered_map<std::string, std::pair<Graph, std::list<std::string>::iterator>> map;
 };
 
+// Never destroyed: MPSGraph's own statics can die first at exit, and an
+// executable released after them aborts the process. metal_shutdown() empties it.
+Cache& cache() {
+    static Cache* c = new Cache;
+    return *c;
+}
+
 // The executable for `key`, or a fresh empty slot to compile into.
 Graph& cached(const std::string& key) {
-    static Cache c;
+    Cache& c = cache();
     auto it = c.map.find(key);
     if (it != c.map.end()) {
         c.order.splice(c.order.begin(), c.order, it->second.second);
@@ -239,6 +246,14 @@ MetalCounts metal_counts() {
     c.sections = s.sections;
     c.rotations = s.rotations;
     return c;
+}
+
+void metal_shutdown() {
+    @autoreleasepool {
+        Cache& c = cache();
+        c.map.clear();
+        c.order.clear();
+    }
 }
 
 Fp16Scope::Fp16Scope(bool on) : prev_(g_fp16) { g_fp16 = g_fp16 || on; }

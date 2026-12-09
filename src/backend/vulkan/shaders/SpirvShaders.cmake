@@ -32,10 +32,10 @@ function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp out_sources
     # strips line directives and slang's capability diagnostics (the embed
     # step's capability audit still runs).
     set(spirv_args -target spirv -stage compute -O2)
-    # atomic_float.slang's exchange-based add, for AMD's Windows driver only:
-    # MoltenVK turns its float exchange into atomic_float, which MSL < 3.0 lacks.
+    # The float-exchange workaround is a separate Windows shader variant.
+    set(discover_flags "")
     if(WIN32)
-        list(APPEND spirv_args -DSS_XCHG_FLOAT_ADD)
+        set(discover_flags --float-exchange)
     endif()
     if(debug)
         list(APPEND spirv_args -g2)
@@ -46,7 +46,7 @@ function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp out_sources
     # Discover every blob (name / source / entry / defines / include-closure).
     file(GLOB slang_sources CONFIGURE_DEPENDS ${vk_dir}/*.slang)
     execute_process(
-        COMMAND ${tool_exe} discover ${incdirs} ${slang_sources}
+        COMMAND ${tool_exe} discover ${discover_flags} ${incdirs} ${slang_sources}
         OUTPUT_VARIABLE manifest
         RESULT_VARIABLE disc_rv
         ERROR_VARIABLE disc_err)

@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/HardwareThreads.h"
 #include "sfm/core/Features.h"
 #include "sfm/core/Cancel.h"
 #include "sfm/core/Matches.h"
@@ -215,7 +216,7 @@ inline std::vector<RelativeViewEdge> buildRelativeViewGraph(
         throw std::invalid_argument("relative view graph: image, feature and camera counts differ");
     std::vector<RelativeViewEdge> edges(db.pairs.size());
     std::atomic<size_t> next{0};
-    const unsigned hc = std::thread::hardware_concurrency();
+    const unsigned hc = spirula::hardware_threads();
     const size_t requested = options.threads > 0 ? (size_t)options.threads : (hc ? hc : 1);
     const size_t count = std::max<size_t>(1, std::min(requested, db.pairs.size()));
     std::mutex progress_mutex;

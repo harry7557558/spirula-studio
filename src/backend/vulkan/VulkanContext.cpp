@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <iterator>
 #include <thread>
 #include <vector>
@@ -574,9 +575,7 @@ void Context::init() {
     } else {
         _caps.float32_atomic_add = false;
 #ifdef _WIN32
-        // Each CAS-loop module holds the exchange's float atomics whether its
-        // spec constant takes them or not (VUID-RuntimeSpirv-None-06338).
-        if (has_fatomic && probe.atomic_float_xchg) {
+        if (_caps.xchg_float_add && has_fatomic && probe.atomic_float_xchg) {
             fatomic.shaderBufferFloat32AtomicAdd = VK_FALSE;
             fatomic.shaderBufferFloat32Atomics = VK_TRUE;
             extensions.push_back(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME);
@@ -692,7 +691,12 @@ void Context::init() {
 Context::~Context() {
     if (_device != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(_device);
-        if (_shutdown_hook) _shutdown_hook();
+        // Runs at exit: a throw escaping here would abort a run that succeeded.
+        try {
+            if (_shutdown_hook) _shutdown_hook();
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "[spirula-vk] teardown: %s\n", e.what());
+        }
         vkDestroySemaphore(_device, _timeline, nullptr);
         vkDestroyDevice(_device, nullptr);
     }
@@ -722,6 +726,13 @@ uint64_t Context::submit(VkCommandBuffer cb) {
     }
     _last_value = value;
     return value;
+}
+
+bool Context::reached(uint64_t value) {
+    uint64_t current = 0;
+    return vkGetSemaphoreCounterValue(_device, _timeline, &current) ==
+               VK_SUCCESS &&
+           current >= value;
 }
 
 bool Context::wait(uint64_t value) {

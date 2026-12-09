@@ -345,8 +345,8 @@ struct PrepJob {
     // Drawn areas for a laser scan's photographs, by scan file: given to the
     // inputs they become (add_scan_photo_inputs) and recorded under the scan.
     std::map<std::string, app::FrameStencil> scan_stencils;
-    // Frozen by the runner before planning; empty in the panel's cheap preview.
-    std::vector<std::string> source_content;
+    // Each input's frame_source_identity, frozen by the runner before planning.
+    std::vector<std::string> source_identity;
     std::string workspace;           // output dataset dir (created)
     bool resume = true;              // reuse what a previous run completed
     // Steps a re-run is redoing rather than reusing: their output is thrown
@@ -478,8 +478,9 @@ inline app::Pano360Options input_pano(const PrepJob& job, const PrepInput& in) {
     return input_pano(job.pano, in);
 }
 
-// Empty on an unreadable/changing source. Includes photo inventory and LUT bytes.
-std::string frame_source_identity(const PrepJob& job, const PrepInput& in, bool content);
+// Relative names, sizes and modification times of an input's files, its
+// file-backed LUT included. Empty when a source cannot be listed or read.
+std::string frame_source_identity(const PrepJob& job, const PrepInput& in);
 bool snapshot_frame_sources(PrepJob& job, std::string& error);
 
 // The rate a row is actually extracted at (0 = every frame). A row's 0 means

@@ -21,8 +21,8 @@ namespace vk {
 // kernel behaves identically on either path.
 struct Capabilities {
     bool float32_atomic_add = false;  // VK_EXT_shader_atomic_float
-    // Native add slower than the CAS loop for the kCasFloatAddEntries kernels
-    // (VulkanPipelines.cpp), which then load their CAS blob. RDNA4.
+    // RDNA4: the kCasFloatAddEntries kernels (VulkanPipelines.cpp) take their
+    // CAS blob when the float-add selector is off or has no timing.
     bool slow_float_atomic_add = false;
     // The CAS-loop blobs' exchange-based add (shaders/atomic_float.slang), for
     // AMD's Windows driver, which miscompiles their CAS.
@@ -73,6 +73,8 @@ public:
     // spin-polls vkGetSemaphoreCounterValue briefly before falling back to
     // the (slower) blocking vkWaitSemaphores.
     bool wait(uint64_t value);
+    // Whether the timeline has passed `value`, without waiting.
+    bool reached(uint64_t value);
 
     // Last value handed out by submit(). wait(last_submitted()) is a full
     // device sync for work submitted through this context.
@@ -83,12 +85,9 @@ public:
     uint32_t find_memory_type(uint32_t type_bits,
                               VkMemoryPropertyFlags required) const;
 
-    // Called by the runtime layer so its device children (command pools,
-    // staging buffer, query pool, leaked allocations) are destroyed inside
-    // ~Context, after the device-idle wait but before vkDestroyDevice.
-    // The runtime's namespace-scope statics outlive the function-local
-    // Context singleton (reverse construction order), so the hook may
-    // safely touch them.
+    // Runs inside ~Context, device idle, to destroy the runtime's device children.
+    // It may touch namespace-scope statics, which outlive the Context, but not a
+    // function-local static first built after it: that one is already destroyed.
     void set_shutdown_hook(void (*hook)()) { _shutdown_hook = hook; }
 
     ~Context();

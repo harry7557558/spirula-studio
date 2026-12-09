@@ -1,6 +1,7 @@
 #include "nn/io/Fetch.h"
 
 #include "core/Env.h"
+#include "core/HashLedger.h"
 #include "core/ModelMirror.h"
 #include "core/Sha256.h"
 #include "nn/core/Error.h"
@@ -101,10 +102,15 @@ void require_licenses(const char* families) {
 std::string ensure_file(const FetchFile& f, const char* tag) {
     const fs::path dst = cached_path(f);
     std::error_code ec;
+    // Hashing a GB checkpoint on every load took 0.5-4 s per model.
+    spirula::HashLedger hashes(cache_root() / "models" / ".spirula-model-hashes");
 
     if (fs::exists(dst, ec)) {
-        const std::string got = sha256_file(dst.string());
-        if (got == f.sha256) return dst.string();
+        const std::string got = hashes.get(dst.string());
+        if (got == f.sha256) {
+            hashes.save();
+            return dst.string();
+        }
         // A cached file that does not hash is a failed or interrupted download
         // from a previous run, not a reason to stop: say so and refetch.
         NN_LOG_WARN("[%s] cached %s does not match its checksum; re-downloading\n", tag,
@@ -174,6 +180,8 @@ std::string ensure_file(const FetchFile& f, const char* tag) {
 
     fs::rename(part, dst, ec);
     NN_CHECK(!ec, "cannot move the download into place: %s", ec.message().c_str());
+    hashes.remember(dst.string(), f.sha256);
+    hashes.save();
     NN_LOG_INFO("[%s] saved %s\n", tag, dst.string().c_str());
     return dst.string();
 }

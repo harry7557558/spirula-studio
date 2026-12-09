@@ -12,7 +12,7 @@
 #include "core/BufferedFile.h"
 #include "core/ColorSpace.h"
 #include "core/HardwareThreads.h"
-#include "core/Sha256.h"
+#include "core/FileStamp.h"
 #include "data/JsonWrite.h"
 #include "external/stb_image.h"
 #include "gdino/GroundingDino.h"
@@ -269,12 +269,12 @@ bool run_workers(const MaskFramesJob& job, const MaskFramesSinks& sinks,
         const std::string recipe = mask_worker_recipe(mo, job.gamut, job.linear, job.exposure);
         std::vector<WorkerTask> tasks;
         std::vector<std::vector<size_t>> groups;
-        std::vector<std::string> source_hashes;
-        source_hashes.reserve(frames.size());
+        std::vector<std::string> source_stamps;
+        source_stamps.reserve(frames.size());
         for (const MaskFrame& f : frames) {
-            auto hash = spirula::sha256_file(f.source.string());
-            if (hash.empty()) throw std::runtime_error("Cannot freeze mask source identity");
-            source_hashes.push_back(std::move(hash));
+            auto stamp = spirula::size_time_stamp(f.source);
+            if (stamp.empty()) throw std::runtime_error("Cannot freeze mask source identity");
+            source_stamps.push_back(std::move(stamp));
         }
         if (mo.video) {
             groups.emplace_back();
@@ -309,7 +309,7 @@ bool run_workers(const MaskFramesJob& job, const MaskFramesSinks& sinks,
                     // Feature prompts participate in inference even for a retained destination.
                     write_mask_manifest_record(records, item.object()
                         .field("source", source.string())
-                        .field("source_sha256", source_hashes[k])
+                        .field("source_stamp", source_stamps[k])
                         .field("stage", (local_scratch / std::to_string(k)).string())
                         .field("frame", std::to_string(frames[k].frame))
                         .field("train", frames[k].write && write_train)
@@ -400,7 +400,7 @@ bool run_workers(const MaskFramesJob& job, const MaskFramesSinks& sinks,
                         why = "Mask output does not match its source orientation/dimensions";
                         return false;
                     }
-                    if (spirula::sha256_file(source.string()) != source_hashes[k]) {
+                    if (spirula::size_time_stamp(source) != source_stamps[k]) {
                         why = "Mask source changed during inference";
                         return false;
                     }

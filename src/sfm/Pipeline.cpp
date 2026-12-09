@@ -600,7 +600,10 @@ MetricGpsEvidence metricGpsEvidence(const SfmConfig& cfg, const SensorCaptures& 
     for (const auto& lc : sensors.loaded) {
         if (!lc->timeline.hasGps()) continue;
         e.telemetry_gps++;
-        e.telemetry_dji += lc->cap.carrier == TelemetryCarrier::DjiDvtm;
+        const std::vector<TelemetryGps>& fixes = lc->timeline.gpsFixes();
+        const bool dji = lc->cap.carrier == TelemetryCarrier::DjiDvtm || lc->cap.carrier == TelemetryCarrier::DjiSrt;
+        e.telemetry_dji += dji && std::all_of(fixes.begin(), fixes.end(),
+                                              [](const TelemetryGps& g) { return g.has_alt; });
     }
     if (imagedir.empty() || e.positions_file || e.telemetry_gps) return e;
     std::error_code walk, ec;
