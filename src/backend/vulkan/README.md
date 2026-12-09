@@ -62,6 +62,8 @@ for A/B testing):
   compiler in amdvlk64.dll, and the gindex_t loads index before they cast,
   the shape the float CAS was miscompiled in.
   On an RDNA4 R9700 (driver 26.10.44) the plain CAS blobs run correctly.
+  Where native add exists, the entries in `FloatAddChoice.cpp` keep both
+  blobs and choose per launch from measured GPU time (docs/backends.md).
 - `shaderInt64` — 64-bit sort keys, morton codes, large-buffer indexing.
   Entries in an int64_compat-including source get a `.noint64` variant
   compiled with `-DSS_EMULATE_INT64` (`backend/vulkan/shaders/int64_compat.slang`),

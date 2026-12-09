@@ -21,8 +21,8 @@ namespace vk {
 // kernel behaves identically on either path.
 struct Capabilities {
     bool float32_atomic_add = false;  // VK_EXT_shader_atomic_float
-    // Native add slower than the CAS loop for the kCasFloatAddEntries kernels
-    // (VulkanPipelines.cpp), which then load their CAS blob. RDNA4.
+    // RDNA4: the kCasFloatAddEntries kernels (VulkanPipelines.cpp) take their
+    // CAS blob when the float-add selector is off or has no timing.
     bool slow_float_atomic_add = false;
     // The CAS-loop blobs' exchange-based add (shaders/atomic_float.slang), for
     // AMD's Windows driver, which miscompiles their CAS.
@@ -73,6 +73,8 @@ public:
     // spin-polls vkGetSemaphoreCounterValue briefly before falling back to
     // the (slower) blocking vkWaitSemaphores.
     bool wait(uint64_t value);
+    // Whether the timeline has passed `value`, without waiting.
+    bool reached(uint64_t value);
 
     // Last value handed out by submit(). wait(last_submitted()) is a full
     // device sync for work submitted through this context.

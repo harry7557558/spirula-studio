@@ -256,6 +256,7 @@ void dispatch_ppl(const char* entry, int64_t pixels, int64_t B, PplParams& p) {
     p.wgs_per_row = f.per_row;
     if (B > 65535 || f.rows > 65535)
         throw std::runtime_error("ppl: image grid dimension exceeds 65535");
+    const backend::vk::FloatAddSizeScope fadd_size((uint64_t)pixels * B);
     vkk::dispatch_ring_budgeted(entry, {}, f.per_row, (uint32_t)B, f.rows,
                                 &p, sizeof(p));
 }

@@ -221,6 +221,7 @@
   X("sort_scan.sort_spine_global",                   Scope,       Scope) \
   X("sort_scan.sort_spine_local",                    Scope,       Scope) \
   X("surfel_test.surfel_eval",                       Other,       Fixed) \
+  X("test_kernels.add_f32",                          Other,       Fixed) \
   X("test_kernels.dispatch_grid",                    Other,       Fixed) \
   X("test_kernels.dispatch_group_only",              Other,       Fixed) \
   X("test_kernels.iota_u32",                         Other,       Fixed) \

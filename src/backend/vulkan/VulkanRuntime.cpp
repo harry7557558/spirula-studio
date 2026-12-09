@@ -272,6 +272,7 @@ VkCommandBuffer stream_begin(StreamImpl* s) {
     int next = (s->cur + 1) % StreamImpl::kRing;
     if (!ctx.wait(s->cb_submitted[next])) return VK_NULL_HANDLE;
     s->cur = next;
+    s->cb_begun[s->cur]++;
     VkCommandBuffer cb = s->cbs[s->cur];
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -1225,12 +1226,14 @@ void dispatch_ts_end(VkCommandBuffer cb, int handle) {
 }
 
 void pipelines_shutdown();  // VulkanPipelines.cpp
+void float_add_shutdown();  // FloatAddChoice.cpp
 
 void runtime_shutdown() {
     Context& ctx = Context::get();  // called from within ~Context's body;
     VkDevice dev = ctx.device();    // the device is still alive here
 
     gpu_ts_report_by_entry();  // per-kernel GPU breakdown (SS_PROFILE)
+    float_add_shutdown();
     pipelines_shutdown();
     {
         std::lock_guard<std::mutex> lock(g_stream_mutex);
