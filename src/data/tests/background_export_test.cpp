@@ -4,6 +4,8 @@
 #include "core/CheckpointIO.h"
 #include "core/ColorSpace.h"
 #include "core/SphericalVoronoi.h"
+#include "core/WebpReader.h"
+#include "core/WebpWriter.h"
 
 #include <algorithm>
 #include <chrono>
@@ -13,6 +15,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <random>
 #include <sstream>
 #include <vector>
@@ -172,9 +175,16 @@ static void test_sky_image_frame() {
     using F = ckpt::SkyImageFrame;
     check(frame(y_up.str(), "sky.webp") == F::YUp, "tagged WebP is y_up under any name");
     check(frame(y_up.str(), "background.webp") == F::YUp, "tag wins over the name");
-    check(frame(plain.str(), "Background.WEBP") == F::Training,
+    check(frame(plain.str(), "pano.webp") == F::Training,
+          "training-axes export is tagged too");
+    // Files from before every export was tagged.
+    const uint8_t px[3] = {10, 20, 30};
+    std::vector<uint8_t> bare;
+    check(spirula::encode_webp_lossless(px, 3, 1, 1, 3, bare), "untagged WebP encodes");
+    const std::string old(bare.begin(), bare.end());
+    check(frame(old, "Background.WEBP") == F::Training,
           "untagged background.webp is in training axes");
-    check(frame(plain.str(), "pano.webp") == F::Other, "other untagged WebP is not ours");
+    check(frame(old, "pano.webp") == F::Other, "other untagged WebP is not ours");
     check(frame("\x89PNG\r\n\x1a\n0000", "background.webp") == F::Other, "a PNG is not ours");
 }
 
@@ -250,9 +260,13 @@ static void test_state_tar_roundtrip() {
     check(ckpt::export_background_from_checkpoint(tarpath, output, 64, 32),
           "native export succeeds without external programs");
     std::ifstream webp(output, std::ios::binary);
-    char magic[16]{}; webp.read(magic, sizeof(magic));
-    check(std::string(magic, 4) == "RIFF" && std::string(magic + 8, 8) == "WEBPVP8L",
-          "export writes real lossless WebP");
+    const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(webp), {}};
+    std::vector<uint8_t> rgba;
+    int ww = 0, wh = 0;
+    check(spirula::decode_webp_lossless(bytes.data(), bytes.size(), rgba, ww, wh) && ww == 64 &&
+              wh == 32 && ckpt::sky_image_frame(output, bytes.data(), bytes.size()) ==
+                              ckpt::SkyImageFrame::Training,
+          "export writes real lossless WebP that names its frame");
     webp.close();
     check(fs::file_size(png) == 4, "neighboring PNG is untouched");
     check(!ckpt::export_background_from_checkpoint(tarpath, latest, 64, 32),

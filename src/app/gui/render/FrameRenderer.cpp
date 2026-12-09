@@ -59,72 +59,23 @@ void camera_in(const CameraState& c, const spirula::Sim3& norm_to_world,
     }
 }
 
-// Turns the sampling about the image's own pole, so its horizon stays level.
-void heading_rows(float q[12], float degrees) {
-    if (degrees == 0.0f) return;
-    const double a = (double)degrees * 3.14159265358979323846 / 180.0;
-    const double c = std::cos(a), s = std::sin(a);
-    for (int k = 0; k < 4; k++) {
-        const double x = q[k], z = q[8 + k];
-        q[k]     = (float)(c * x + s * z);
-        q[8 + k] = (float)(-s * x + c * z);
-    }
-}
-
-// The camera's rays in a panorama's frame, rows as camera_in's: `up` at its
-// top and the world's +X (+Y when up is near X) at its centre, longitude
-// growing to the right -- Blender's and three.js's layout.
-void camera_in_panorama(const CameraState& c, const double up[3], float out[12]) {
-    double u[3] = {up[0], up[1], up[2]};
-    double n = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
-    if (!(n > 1e-12)) { u[0] = 0; u[1] = 0; u[2] = 1; n = 1; }
-    for (double& v : u) v /= n;
-    double f[3] = {1, 0, 0};
-    if (std::fabs(u[0]) > 0.9) { f[0] = 0; f[1] = 1; }
-    const double fu = f[0] * u[0] + f[1] * u[1] + f[2] * u[2];
-    for (int k = 0; k < 3; k++) f[k] -= fu * u[k];
-    n = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
-    for (double& v : f) v /= n;
-    const double x[3] = {f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2],
-                         f[0] * u[1] - f[1] * u[0]};
-    const double* B[3] = {x, u, f};
-    double R[9];
+// The camera's rays in a panorama's frame, rows as camera_in's: `to_world`
+// places the model whose axes the picture lies against.
+void camera_in_panorama(const CameraState& c, const spirula::Sim3& to_world, PanoramaAxes axes,
+                        const double up[3], double heading, float out[12]) {
+    double up_model[3], rows[9], R[9];
+    for (int k = 0; k < 3; k++)
+        up_model[k] = to_world.R[k] * up[0] + to_world.R[3 + k] * up[1] + to_world.R[6 + k] * up[2];
+    panorama_rows(axes, up_model, heading, rows);
     quat_to_matrix3(c.rot, R);
     for (int r = 0; r < 3; r++) {
         for (int k = 0; k < 3; k++) {
             double v = 0.0;
-            for (int m = 0; m < 3; m++) v += B[r][m] * R[m * 3 + k];
+            for (int m = 0; m < 3; m++)
+                for (int j = 0; j < 3; j++) v += rows[r * 3 + m] * to_world.R[j * 3 + m] * R[j * 3 + k];
             out[r * 4 + k] = (float)v;
         }
         out[r * 4 + 3] = 0.0f;
-    }
-}
-
-// The camera's rays in a sky image Spirula wrote, rows as camera_in's: held
-// to the model's file axes as its own sky is, laid out as equirect_dir in
-// BackgroundExport.cpp. The heading turns it about file +Z, the y_up pole.
-void camera_in_sky_image(const CameraState& c, const spirula::Sim3& file_to_world, bool y_up,
-                         float heading, float out[12]) {
-    double R[9];
-    quat_to_matrix3(c.rot, R);
-    for (int k = 0; k < 3; k++) {
-        double v[3];
-        for (int r = 0; r < 3; r++) {
-            v[r] = 0.0;
-            for (int m = 0; m < 3; m++) v[r] += file_to_world.R[m * 3 + r] * R[m * 3 + k];
-        }
-        out[k] = (float)-v[0];
-        out[4 + k] = (float)v[2];
-        out[8 + k] = (float)-v[1];
-    }
-    out[3] = out[7] = out[11] = 0.0f;
-    heading_rows(out, heading);
-    if (y_up) return;
-    for (int k = 0; k < 3; k++) {
-        const float x = out[k], y = out[4 + k], z = out[8 + k];
-        out[k] = -x;
-        out[4 + k] = -z;
-        out[8 + k] = y;
     }
 }
 
@@ -1099,6 +1050,16 @@ void FrameRenderer::reload_image() {
     _image_error.clear();
 }
 
+bool FrameRenderer::image_axes(const std::string& path, PanoramaAxes& out) const {
+    for (const Panorama& p : _pano)
+        if (p.tex && p.key.size() > path.size() && p.key.compare(0, path.size(), path) == 0 &&
+            p.key[path.size()] == '|') {
+            out = detected_axes(p.frame);
+            return true;
+        }
+    return false;
+}
+
 std::string FrameRenderer::image_error(const std::string& path) const {
     return path == _image_for ? _image_error : std::string();
 }
@@ -1213,17 +1174,15 @@ void FrameRenderer::composite() {
         glx::Uniform1i(_u[22 + i], 2 + i);
         glx::Uniform1i(_u[24 + i], sky[i] ? 1 : 0);
         float q[12] = {};
-        if (pano[i] && frame[i] != ckpt::SkyImageFrame::Other) {
-            // A sky Spirula wrote sits as the primary model's own sky would.
+        if (pano[i]) {
+            // Against the primary model's axes, as its own sky is.
             const spirula::Sim3 file_to_world =
                 _slots.empty() ? spirula::Sim3()
                                : _slots[0]->view.norm_to_world * _slots[0]->view.file_to_norm;
-            camera_in_sky_image(_spec.cam, file_to_world, frame[i] == ckpt::SkyImageFrame::YUp,
-                                _spec.image_heading, q);
-        } else if (pano[i]) {
-            // Any other lat-long is read the way this scene is: +Z up.
-            camera_in_panorama(_spec.cam, _spec.up, q);
-            heading_rows(q, _spec.image_heading);
+            const PanoramaAxes axes = _spec.image_axes >= 0 && _spec.image_axes < kNumPanoramaAxes
+                                          ? (PanoramaAxes)_spec.image_axes
+                                          : detected_axes(frame[i]);
+            camera_in_panorama(_spec.cam, file_to_world, axes, _spec.up, _spec.image_heading, q);
         } else if (sky[i]) {
             camera_in(_spec.cam, _slots[(size_t)(i ? _spec.b : _spec.a).source]->view.norm_to_world, q);
         }

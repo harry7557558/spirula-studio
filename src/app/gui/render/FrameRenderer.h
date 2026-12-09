@@ -9,6 +9,7 @@
 // RenderWorker threads under the engine lock the viewer panes share.
 
 #include "app/gui/PreviewRenderer.h"
+#include "app/gui/render/Panorama.h"
 #include "app/gui/render/TransitionFx.h"
 #include "app/gui/render/Trajectory.h"
 #include "app/webviewer/RenderWorker.h"
@@ -129,7 +130,8 @@ struct FrameSpec {
     float background[3] = {0, 0, 0};
     int backdrop = 0;                   // Backdrop (RenderProject.h)
     std::string image;                  // Sky: a panorama in place of the skies
-    float image_heading = 0.0f;         // degrees about that pole
+    float image_heading = 0.0f;         // degrees about up
+    int image_axes = -1;                // PanoramaAxes; -1: what the file names
     bool transparent = false;
 };
 
@@ -175,6 +177,8 @@ public:
     // Why `path` could not be the panorama, once a frame has tried it; the
     // frame shows what is behind it instead.
     std::string image_error(const std::string& path) const;
+    // The axes `path` names for itself, once a frame has read it.
+    bool image_axes(const std::string& path, PanoramaAxes& out) const;
     // Read the panorama again: the same path may hold a new file.
     void reload_image();
     void destroy_gl();

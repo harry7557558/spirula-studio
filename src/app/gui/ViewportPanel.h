@@ -519,6 +519,8 @@ private:
     std::string _bg_error;   // why _bg_image did not load
     std::shared_ptr<const ViewerBackgroundPicture> _bg_picture;
     float _bg_heading = 0.0f;   // degrees about the viewport's up
+    int _bg_axes = -1;          // gui::render::PanoramaAxes; -1: what the file names
+    int _bg_named_axes = 0;     // what it names
     FileDialog _bg_dialog;
     void load_background_picture();
     bool background_options() const { return _mode == Mode::Engine && _scene_options; }

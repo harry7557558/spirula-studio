@@ -22,16 +22,6 @@ bool render_background_sh_equirectangular(const float3* coeffs, int degree,
                                           const float* color_matrix = nullptr,
                                           bool y_up = false);
 
-bool export_background_sh_webp(const std::filesystem::path& out_path,
-                               const float3* coeffs, int degree,
-                               int width = 1024, int height = 512,
-                               int transfer = 0, bool is_linear = false,
-                               const float* color_matrix = nullptr);
-
-bool export_background_sh_webp(std::ostream& out, const float3* coeffs, int degree,
-                               int width, int height, int transfer, bool is_linear,
-                               const float* color_matrix);
-
 // Missing color metadata leaves the caller's transfer and linear defaults intact.
 bool load_background_sh(const std::filesystem::path& ckpt_dir,
                         int& out_degree,
@@ -54,13 +44,14 @@ bool render_skybox_equirectangular(const Skybox& sky, int width, int height,
                                    bool is_linear = false, const float* color_matrix = nullptr,
                                    bool y_up = false);
 
-// A y_up image carries this chunk, so viewers can tell the two frames apart
-// (viewer/js/main.js reads it).
+// Every sky image carries this chunk naming its frame (viewer/js/main.js
+// reads it too).
 inline constexpr char kSkyFrameTag[4] = {'S', 'P', 'R', 'L'};
 inline constexpr const char* kSkyFrameYUp = "sky_frame supersplat_y_up";
+inline constexpr const char* kSkyFrameTraining = "sky_frame training_axes";
 
-// How a sky image Spirula wrote is laid out, from the bytes of `file`: y_up by
-// its tag, else training axes if named background.webp. Other: not ours.
+// How a sky image Spirula wrote is laid out, from the bytes of `file`: by its
+// tag, else training axes if an older untagged background.webp. Other: not ours.
 enum class SkyImageFrame { Other, Training, YUp };
 SkyImageFrame sky_image_frame(const std::filesystem::path& file, const uint8_t* data,
                               size_t size);

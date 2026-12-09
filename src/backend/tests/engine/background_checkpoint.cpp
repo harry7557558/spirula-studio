@@ -53,13 +53,18 @@ void check_dimensions(const std::filesystem::path& path, int width, int height) 
     require(false, "saved background has no VP8L image");
 }
 
-// background_y_up rotates the image and names that frame in a trailing chunk.
+// background_y_up rotates the image; either frame is named in a trailing chunk.
 void check_y_up(const std::filesystem::path& root) {
+    auto names = [](const std::filesystem::path& file, const char* frame) {
+        const auto chunks = webp_chunks(read_file(file));
+        return chunks.size() == 3 && chunks[0].first == "VP8X" && chunks[1].first == "VP8L" &&
+               chunks[2].first == std::string(ckpt::kSkyFrameTag, 4) && chunks[2].second == frame;
+    };
+    require(names(root / "custom" / "background.webp", ckpt::kSkyFrameTraining),
+            "training-axes background lacks its frame chunk");
     engine_save_checkpoint((root / "y_up").string(), true, 123, {64, "", false, true});
-    const auto chunks = webp_chunks(read_file(root / "y_up" / "background.webp"));
-    require(chunks.size() == 3 && chunks[0].first == "VP8X" && chunks[1].first == "VP8L" &&
-            chunks[2].first == std::string(ckpt::kSkyFrameTag, 4) &&
-            chunks[2].second == ckpt::kSkyFrameYUp, "Y-up background lacks its frame chunk");
+    require(names(root / "y_up" / "background.webp", ckpt::kSkyFrameYUp),
+            "Y-up background lacks its frame chunk");
     check_dimensions(root / "y_up" / "background.webp", 128, 64);
     require(ckpt::export_background_from_checkpoint(root / "y_up", root / "y_up.webp", 128, 64, true),
             "standalone Y-up export failed");

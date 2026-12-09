@@ -2,14 +2,17 @@
 // trajectory through its keys, holds, eased ends, constant speed, C2 joins
 // and closed loops; when each key is passed; the lens arithmetic and its
 // glide between keys; per-key looks; a project's JSON round trip; moved-
-// project copies; and a GIF read back through a decoder of its own.
+// project copies; a GIF read back through a decoder of its own; and how a
+// panorama's axes turn into the scene's.
 
 #include "app/gui/render/FlightFit.h"
 #include "app/gui/render/GifWriter.h"
 #include "app/gui/render/LensPresets.h"
+#include "app/gui/render/Panorama.h"
 #include "app/gui/render/RenderProject.h"
 #include "app/gui/render/Trajectory.h"
 #include "app/gui/render/TransitionFx.h"
+#include "checkpoint/BackgroundExport.h"
 #include "data/DatasetParser.h"
 
 #include <cstddef>
@@ -1097,7 +1100,73 @@ void test_gif() {
 
 }  // namespace
 
+// Each choice of axes as rows; Spirula's two sky layouts of one sky must
+// sample the same direction at any up and heading.
+void test_panorama_axes() {
+    const double A[9] = {-1, 0, 0, 0, 0, 1, 0, -1, 0};  // equirect_dir's y_up, inverted
+    auto near9 = [](const double* a, const double* b) {
+        for (int i = 0; i < 9; i++)
+            if (std::fabs(a[i] - b[i]) > 1e-9) return false;
+        return true;
+    };
+    auto apply = [](const double* m, const double v[3], double o[3]) {
+        for (int r = 0; r < 3; r++) o[r] = m[r * 3] * v[0] + m[r * 3 + 1] * v[1] + m[r * 3 + 2] * v[2];
+    };
+    const double z[3] = {0, 0, 1}, I[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    const double At[9] = {A[0], A[3], A[6], A[1], A[4], A[7], A[2], A[5], A[8]};
+    double y2z[9], z2y[9], same[9];
+    panorama_rows(PanoramaAxes::YUpToZUp, z, 0.0, y2z);
+    panorama_rows(PanoramaAxes::ZUpToYUp, z, 0.0, z2y);
+    panorama_rows(PanoramaAxes::Unchanged, z, 0.0, same);
+    check(near9(y2z, A) && near9(z2y, At) && near9(same, I),
+          "on a Z-up scene the choices are Spirula's Y-up layout, its inverse and none");
+    const double ups[][3] = {{0, 0, 1}, {0, -1, 0}, {0.3, 0.2, 0.9}, {1, 0, 0}, {0, 0, -1}};
+    bool top_on_up = true, layouts_agree = true, heading_keeps_up = true;
+    for (const auto& up : ups)
+        for (double h : {0.0, 45.0, 200.0}) {
+            double a[9], b[9], t[3], u[3], pre[9];
+            panorama_rows(PanoramaAxes::YUpToZUp, up, h, a);
+            panorama_rows(PanoramaAxes::Unchanged, up, h, b);
+            const double n = std::sqrt(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
+            for (int k = 0; k < 3; k++) u[k] = up[k] / n;
+            apply(a, u, t);
+            top_on_up &= std::fabs(t[0]) < 1e-9 && std::fabs(t[1] - 1.0) < 1e-9 && std::fabs(t[2]) < 1e-9;
+            for (int r = 0; r < 3; r++)
+                for (int k = 0; k < 3; k++)
+                    pre[r * 3 + k] = At[r * 3] * a[k] + At[r * 3 + 1] * a[3 + k] + At[r * 3 + 2] * a[6 + k];
+            layouts_agree &= near9(pre, b);
+            double c[9], tc[3], t0[3];
+            panorama_rows(PanoramaAxes::ZUpToYUp, up, h, c);
+            panorama_rows(PanoramaAxes::ZUpToYUp, up, 0.0, pre);
+            apply(c, u, tc);
+            apply(pre, u, t0);
+            heading_keeps_up &= std::fabs(tc[0] - t0[0]) + std::fabs(tc[1] - t0[1]) +
+                                    std::fabs(tc[2] - t0[2]) < 1e-9;
+        }
+    check(top_on_up, "Y-up to Z-up puts the top row on any up");
+    check(layouts_agree, "a training-axes sky and its Y-up copy sample alike at any up and heading");
+    check(heading_keeps_up, "the heading turns about up");
+    check(detected_axes(ckpt::SkyImageFrame::Training) == PanoramaAxes::Unchanged &&
+              detected_axes(ckpt::SkyImageFrame::YUp) == PanoramaAxes::YUpToZUp &&
+              detected_axes(ckpt::SkyImageFrame::Other) == PanoramaAxes::YUpToZUp,
+          "a file's frame picks its axes");
+
+    RenderProject p;
+    p.background_image = "sky.webp";
+    check(project_from_json(project_to_json(p)).background_axes == -1,
+          "unset axes stay what the file names");
+    for (int a = 0; a < kNumPanoramaAxes; a++) {
+        p.background_axes = a;
+        check(project_from_json(project_to_json(p)).background_axes == a,
+              "a chosen axes survives the JSON round trip");
+    }
+    check(project_from_json("{\"format\":\"spirula-render\",\"version\":1,"
+                            "\"background_axes\":\"sideways\"}").background_axes == -1,
+          "an unknown axes name is what the file names");
+}
+
 int main() {
+    test_panorama_axes();
     test_keys_are_hit();
     test_constant_speed();
     test_aim_and_lens();

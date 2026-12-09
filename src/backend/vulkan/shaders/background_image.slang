@@ -39,6 +39,25 @@ static float3 image_texel(uint* px, float* lut, uint iw, uint ih, int x, int y) 
     return float3(lut[t & 255u], lut[(t >> 8) & 255u], lut[(t >> 16) & 255u]);
 }
 
+// atan2 to ~2 ulp (Cephes atanf on [0, 1]). Mesa's asin and atan2 (RADV,
+// llvmpipe) are coarse enough to cross texel edges of a 1024-wide picture.
+static float atan2_precise(float y, float x) {
+    float ax = abs(x), ay = abs(y);
+    float hi = max(ax, ay);
+    float a = hi > 0.0f ? min(ax, ay) / hi : 0.0f;
+    float base = 0.0f;
+    if (a > 0.41421356f) {
+        a = (a - 1.0f) / (a + 1.0f);
+        base = 0.78539816f;
+    }
+    float z = a * a;
+    float r = base + (((8.05374449538e-2f * z - 1.38776856032e-1f) * z + 1.99777106478e-1f) * z -
+                      3.33329491539e-1f) * z * a + a;
+    if (ay > ax) r = 1.57079633f - r;
+    if (x < 0.0f) r = 3.14159265f - r;
+    return y < 0.0f ? -r : r;
+}
+
 // Workgroups are a flat 128x1 pixel-row segment, like background_sh.slang.
 #define _bg_image_ray(D) \
     ray_ok = pixel_ray<D>(p.dist_coeffs, bi, p.camera_model, uv, raydir)
@@ -73,8 +92,8 @@ void background_image_fwd(uint3 gtid: SV_DispatchThreadID,
         float len = length(q);
         if (len > 1e-12f) {
             const float kInvPi = 0.3183098861837907f;
-            float lat = asin(clamp(q.z / len, -1.0f, 1.0f));
-            float lon = atan2(-q.y, q.x);
+            float lat = atan2_precise(q.z, length(q.xy));
+            float lon = atan2_precise(-q.y, q.x);
             float fx = (lon * (0.5f * kInvPi) + 0.5f) * float(p.img_w) - 0.5f;
             float fy = (0.5f - lat * kInvPi) * float(p.img_h) - 0.5f;
             int x0 = int(floor(fx)), y0 = int(floor(fy));

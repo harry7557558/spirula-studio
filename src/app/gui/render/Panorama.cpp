@@ -40,6 +40,50 @@ void halve(std::vector<uint8_t>& rgb, int& w, int& h) {
     h = nh;
 }
 
+PanoramaAxes detected_axes(ckpt::SkyImageFrame frame) {
+    return frame == ckpt::SkyImageFrame::Training ? PanoramaAxes::Unchanged
+                                                  : PanoramaAxes::YUpToZUp;
+}
+
+void panorama_rows(PanoramaAxes axes, const double up[3], double heading, double out[9]) {
+    double u[3] = {up[0], up[1], up[2]};
+    const double n = std::sqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+    if (!(n > 1e-12)) { u[0] = 0; u[1] = 0; u[2] = 1; }
+    else for (double& v : u) v /= n;
+    // L: the levelled frame's axes as columns, the least turn taking +Z to up.
+    double L[9] = {1, 0, 0, 0, -1, 0, 0, 0, -1};
+    if (u[2] > -1.0 + 1e-9) {
+        const double k[3] = {-u[1], u[0], 0.0}, f = 1.0 / (1.0 + u[2]);
+        const double K[9] = {0, -k[2], k[1], k[2], 0, -k[0], -k[1], k[0], 0};
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++) {
+                double kk = 0.0;
+                for (int m = 0; m < 3; m++) kk += K[r * 3 + m] * K[m * 3 + c];
+                L[r * 3 + c] = (r == c ? 1.0 : 0.0) + K[r * 3 + c] + f * kk;
+            }
+    }
+    // A: levelled axes into Spirula's Y-up sky layout (equirect_dir's y_up).
+    static const double A[9] = {-1, 0, 0, 0, 0, 1, 0, -1, 0};
+    const double a = heading * 3.14159265358979323846 / 180.0, c = std::cos(a), s = std::sin(a);
+    const double H[9] = {c, 0, s, 0, 1, 0, -s, 0, c};
+    auto mul = [](const double* x, bool tx, const double* y, bool ty, double* o) {
+        for (int r = 0; r < 3; r++)
+            for (int k = 0; k < 3; k++) {
+                double v = 0.0;
+                for (int m = 0; m < 3; m++)
+                    v += (tx ? x[m * 3 + r] : x[r * 3 + m]) * (ty ? y[k * 3 + m] : y[m * 3 + k]);
+                o[r * 3 + k] = v;
+            }
+    };
+    // The heading about levelled +Z, A^T H A, so the slider turns every choice alike.
+    double HA[9], G[9], GL[9];
+    mul(H, false, A, false, HA);
+    mul(A, true, HA, false, G);
+    mul(G, false, L, true, GL);
+    if (axes == PanoramaAxes::Unchanged) std::copy(GL, GL + 9, out);
+    else mul(A, axes == PanoramaAxes::ZUpToYUp, GL, false, out);
+}
+
 std::string load_panorama(const std::string& path, int transfer, std::vector<uint8_t>& rgb,
                           int& w, int& h, ckpt::SkyImageFrame* frame) {
     if (frame) *frame = ckpt::SkyImageFrame::Other;

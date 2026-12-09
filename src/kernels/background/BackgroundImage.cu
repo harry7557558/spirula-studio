@@ -70,7 +70,7 @@ __global__ void render_background_image_forward_kernel(
         const float len = sqrtf(x * x + y * y + z * z);
         if (len > 1e-12f) {
             constexpr float kInvPi = 0.3183098861837907f;
-            const float lat = asinf(fminf(fmaxf(z / len, -1.0f), 1.0f));
+            const float lat = atan2f(z, hypotf(x, y));
             const float lon = atan2f(-y, x);
             const float fx = (lon * (0.5f * kInvPi) + 0.5f) * (float)iw - 0.5f;
             const float fy = (0.5f - lat * kInvPi) * (float)ih - 0.5f;

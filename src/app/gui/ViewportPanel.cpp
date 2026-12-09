@@ -14,6 +14,7 @@
 #include "i18n/catalog/TrainFields.h"
 #include "app/gui/GlLoader.h"   // GL types + 1.1 entry points
 #include "app/gui/render/Panorama.h"
+#include "checkpoint/BackgroundExport.h"
 
 #include "imgui.h"
 
@@ -634,37 +635,24 @@ void ViewportPanel::build_request(ViewRequest& q, int W, int H) const {
     if (background_options()) background_request(q);
 }
 
-// The picture's frame is the viewport's: its top row on world_up, its middle
-// column on +X (+Y when up is near X), turned by the heading.
+// Rows from the model (the request's frame) into the picture's: the shared
+// axes and heading, then the kernel's frame (+Z up, the middle column +X).
 void ViewportPanel::background_request(ViewRequest& q) const {
     q.bg_mode = _bg_mode;
     for (int k = 0; k < 3; k++) q.bg_color[k] = _bg_color[k];
     if (_bg_mode != 2) return;
     q.bg_picture = _bg_picture;
-    float u[3] = {_cam.world_up[0], _cam.world_up[1], _cam.world_up[2]};
-    float f[3] = {1.0f, 0.0f, 0.0f};
-    if (std::fabs(u[0]) > 0.9f) { f[0] = 0.0f; f[1] = 1.0f; }
-    const float fu = f[0] * u[0] + f[1] * u[1] + f[2] * u[2];
-    for (int k = 0; k < 3; k++) f[k] -= fu * u[k];
-    const float fn = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
-    for (float& v : f) v /= fn;
-    const float y[3] = {u[1] * f[2] - u[2] * f[1], u[2] * f[0] - u[0] * f[2],
-                        u[0] * f[1] - u[1] * f[0]};
-    const float a = _bg_heading * 3.14159265f / 180.0f, c = std::cos(a), s = std::sin(a);
-    // Rows: world -> picture, the heading turning about the picture's +Z.
-    float B[9];
+    double up[3], rows[9];
+    for (int k = 0; k < 3; k++)
+        up[k] = (_m2s[k] * _cam.world_up[0] + _m2s[4 + k] * _cam.world_up[1] +
+                 _m2s[8 + k] * _cam.world_up[2]) / _m2s_scale;
+    const int axes = _bg_axes >= 0 ? _bg_axes : _bg_named_axes;
+    gui::render::panorama_rows((gui::render::PanoramaAxes)axes, up, _bg_heading, rows);
     for (int k = 0; k < 3; k++) {
-        B[k] = c * f[k] - s * y[k];
-        B[3 + k] = s * f[k] + c * y[k];
-        B[6 + k] = u[k];
+        q.bg_rot[k] = (float)rows[6 + k];
+        q.bg_rot[3 + k] = (float)-rows[k];
+        q.bg_rot[6 + k] = (float)rows[3 + k];
     }
-    // The request's frame is the model's: world = _m2s rotation / scale.
-    for (int r = 0; r < 3; r++)
-        for (int k = 0; k < 3; k++) {
-            float v = 0.0f;
-            for (int m = 0; m < 3; m++) v += B[r * 3 + m] * _m2s[m * 4 + k];
-            q.bg_rot[r * 3 + k] = v / _m2s_scale;
-        }
 }
 
 void ViewportPanel::load_background_picture() {
@@ -673,7 +661,10 @@ void ViewportPanel::load_background_picture() {
     if (_bg_image.empty()) return;
     std::vector<uint8_t> rgb;
     int w = 0, h = 0;
-    _bg_error = gui::render::load_panorama(_bg_image, (int)colorspace::Transfer::Srgb, rgb, w, h);
+    ckpt::SkyImageFrame frame = ckpt::SkyImageFrame::Other;
+    _bg_error = gui::render::load_panorama(_bg_image, (int)colorspace::Transfer::Srgb, rgb, w, h,
+                                           &frame);
+    _bg_named_axes = (int)gui::render::detected_axes(frame);
     if (!_bg_error.empty()) return;
     // Past 16384 wide the viewport cannot show the detail; 4 bytes a texel of VRAM.
     while (w > 16384) gui::render::halve(rgb, w, h);
@@ -1947,7 +1938,7 @@ void ViewportPanel::draw_options(bool engine) {
                         dir.clear();
                 }
                 _bg_dialog.open(msg::viewport_bg_image.get(), FileDialog::Mode::File,
-                                {".png", ".jpg", ".jpeg", ".hdr", ".exr"}, dir);
+                                {".png", ".jpg", ".jpeg", ".webp", ".hdr", ".exr"}, dir);
             }
             ui::help_on_hover(msg::viewport_bg_image_help);
             // The name alone, red when it did not load; the path or why on hover.
@@ -1961,9 +1952,22 @@ void ViewportPanel::draw_options(bool engine) {
             if (!_bg_image.empty() && ImGui::IsItemHovered())
                 ui::SetTooltipRaw(_bg_error.empty() ? _bg_image : _bg_error);
             if (_bg_picture) {
-                ImGui::SetNextItemWidth(-1.0f);
-                if (ui::SliderFloatRaw("##bgheading", &_bg_heading, 0.0f, 360.0f,
-                                       "%.0f\xc2\xb0"))
+                int axes = _bg_axes >= 0 ? _bg_axes : _bg_named_axes;
+                const std::initializer_list<ui::ComboChoice> choices = {
+                    {msg::panorama_axes_y_to_z, msg::panorama_axes_y_to_z_help},
+                    {msg::panorama_axes_z_to_y, msg::panorama_axes_z_to_y_help},
+                    {msg::panorama_axes_unchanged, msg::panorama_axes_unchanged_help}};
+                ImGui::SetNextItemWidth(
+                    ui::combo_fit_width(choices, 0.5f * ImGui::GetContentRegionAvail().x));
+                if (ui::ComboWithHelpRaw("##bgaxes", &axes, msg::panorama_axes_help, choices)) {
+                    _bg_axes = axes;
+                    _dirty = true;
+                }
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+                const std::string fmt =
+                    spirula::i18n::format(msg::panorama_azimuth, {"%.0f\xc2\xb0"});
+                if (ui::SliderFloatRaw("##bgheading", &_bg_heading, 0.0f, 360.0f, fmt.c_str()))
                     _dirty = true;
                 ui::help_on_hover(msg::viewport_bg_heading_help);
             }
@@ -2043,6 +2047,7 @@ void ViewportPanel::draw(bool training, int step) {
     // Every frame, not in the options: a pick outlives the overlay closing.
     if (_bg_dialog.draw()) {
         _bg_image = _bg_dialog.result();
+        _bg_axes = -1;
         load_background_picture();
         _dirty = true;
     }

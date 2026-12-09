@@ -762,6 +762,7 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/gui/render/FlightFit.cpp
         ${SS_SRC}/app/gui/render/GifWriter.cpp
         ${SS_SRC}/app/gui/render/LensPresets.cpp
+        ${SS_SRC}/app/gui/render/Panorama.cpp
         ${SS_SRC}/app/gui/render/RenderProject.cpp
         ${SS_SRC}/app/gui/render/Trajectory.cpp)
     ss_configure_app(render_project_test)

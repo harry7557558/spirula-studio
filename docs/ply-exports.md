@@ -42,10 +42,11 @@ SuperSplat's skybox samples an equirectangular image (+Y up, +Z at the centre,
 up direction. It also shares the heading when its rotation ends up as X -90
 degrees alone, Euler (-90, 0, 0), and is a half turn off when the import's
 Z 180 degrees is kept. Off, the image keeps the training axes (+Y at the top,
-+Z at the centre). A Y-up image ends with a private WebP chunk, `SPRL`
-holding `sky_frame supersplat_y_up`, so viewers can tell the two apart; the
-web viewer reads it. The trained sky in the TAR stays in native coordinates
-either way.
++Z at the centre). Either image ends with a private WebP chunk, `SPRL`,
+holding `sky_frame supersplat_y_up` or `sky_frame training_axes`, so viewers
+can tell the two apart; the GUI and the web viewer read it, and take an older
+untagged `background.webp` as training axes. The trained sky in the TAR stays
+in native coordinates either way.
 
 Saving stages bounded GPU chunks and overlaps packing/device transfers with
 disk writes. Reading overlaps disk reads with decoding. Training state in the

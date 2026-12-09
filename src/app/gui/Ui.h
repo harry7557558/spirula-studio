@@ -1301,6 +1301,8 @@ inline bool BeginPopupModalRaw(const char* title, bool* open = nullptr,
 namespace detail {
 
 
+inline float combo_chevron() { return std::round(ImGui::GetFrameHeight() * 0.46f); }
+
 // Every dropdown's box: ImGui's frame with a thin outline and a chevron in
 // place of its square arrow button, the choice cut short of the chevron.
 inline bool begin_combo(const char* label, const char* preview, ImGuiComboFlags flags) {
@@ -1308,7 +1310,7 @@ inline bool begin_combo(const char* label, const char* preview, ImGuiComboFlags 
     if (flags & ImGuiComboFlags_NoPreview) return ImGui::BeginCombo(label, preview, flags);
     const ImGuiStyle& st = ImGui::GetStyle();
     const float h = ImGui::GetFrameHeight(), w = ImGui::CalcItemWidth();
-    const float chev = std::round(h * 0.46f);
+    const float chev = combo_chevron();
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();   // before an open popup becomes current
     std::string cut;
@@ -1451,6 +1453,17 @@ inline bool ComboWithHelpRaw(const char* widget, int* value, const Msg& help,
     }
     ImGui::EndCombo();
     return changed;
+}
+
+// The narrowest box that shows every choice whole, at most `cap` wide.
+inline float combo_fit_width(std::initializer_list<ComboChoice> choices, float cap) {
+    const ImGuiStyle& st = ImGui::GetStyle();
+    float text = 0.0f;
+    for (const ComboChoice& c : choices) text = std::max(text, ImGui::CalcTextSize(c.label.get()).x);
+    // A pixel spare, so begin_combo's rounding never cuts the widest.
+    const float fit = std::ceil(text + 2.0f * st.FramePadding.x + detail::combo_chevron() +
+                                st.ItemInnerSpacing.x) + 1.0f;
+    return std::min(fit, cap);
 }
 
 inline bool ComboWithHelp(const Msg& label, int* value, const Msg& help,

@@ -1039,10 +1039,12 @@ async function webpSkyTag(file) {
 }
 
 // A frame the caller names, else the one Spirula's sky tags itself with. An
-// untagged background.webp is in the model's axes; any other panorama is upright.
+// older untagged background.webp is in the model's axes; any other panorama is upright.
 async function sphereFrame(file, frame) {
   if (SKY_FRAMES.includes(frame)) return frame;
-  if (await webpSkyTag(file) === 'sky_frame supersplat_y_up') return 'supersplat';
+  const tag = await webpSkyTag(file);
+  if (tag === 'sky_frame supersplat_y_up') return 'supersplat';
+  if (tag === 'sky_frame training_axes') return 'model';
   return file.name.toLowerCase() === MODEL_SKY ? 'model' : 'upright';
 }
 

@@ -202,13 +202,15 @@ over the old; then two tints (a dip, then the fades) and the background.
 Readback is one `glReadPixels` of the result.
 
 Behind each layer is its model's trained sky, looked up along the camera's
-rays in that model's frame, or the project's panorama, looked up in the world:
-`up` at its top and +X (+Y when `up` is near X) at its centre, longitude
-growing to the right, as Blender and three.js lay one out. A sky Spirula
-wrote is looked up in the primary model's frame instead, as its own sky is:
-a `background.webp` in training axes, or the Y-up layout its `SPRL` chunk
-names (`ckpt::sky_image_frame`). The heading then turns it about file +Z.
-The panorama is tone mapped from linear light with the curve of the model in
+rays in that model's frame, or the project's panorama, looked up against the
+primary model's axes levelled so `up` is +Z (`panorama_rows` in
+`render/Panorama.cpp`, shared with the viewport's background). How its axes
+turn into those is `background_axes`: Y-up to Z-up puts the top row on `up`
+and the middle column on -Y, Spirula's Y-up sky layout; Unchanged reads it
+in the model's training axes; Z-up to Y-up is the opposite turn. Absent, it
+is what the file names (`ckpt::sky_image_frame`): a Spirula sky by its `SPRL`
+chunk, an older untagged `background.webp` as training axes, anything else
+Y-up to Z-up. The heading then turns it about `up`. The panorama is tone mapped from linear light with the curve of the model in
 front of it, as that model's sky is; when a layer fades over nothing it stays
 under the frame rather than fading with the layer.
 
@@ -464,6 +466,7 @@ x right, y up, looking down -z.
 | `background` | `[0, 0, 0]` | RGB, 0..1: the colour backdrop, and what shows behind a model with no sky |
 | `backdrop` | `"sky"` | `"sky"` or `"colour"`. Without it, black is `"sky"` and any other colour `"colour"` |
 | `background_image` | none | With `"sky"`: an equirectangular PNG, JPEG, lossless WebP, HDR or EXR drawn in place of the models' skies (above). Empty draws each model's own sky, the picture `background.webp` holds |
+| `background_axes` | from the file | `"y_up_to_z_up"`, `"z_up_to_y_up"` or `"unchanged"`: how the image's axes turn into the scene's (above) |
 | `end` | `0` | A loop's end, in seconds; 0 is one average key spacing after the last key |
 | `placement` | identity | Row-major 3x4 `[sR\|t]`: the editor placement the keys were laid out against |
 | `keyframes` | `[]` | The camera's path (below) |

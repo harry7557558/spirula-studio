@@ -482,10 +482,10 @@ export class Renderer {
 
   // World (z up) -> sphere frame. 'model': training axes (untagged background.webp);
   // 'supersplat': upright as SuperSplat shows the Y-up PLY. Both follow a Y-up PLY's
-  // turned axes. 'upright': z up, +X at the image centre, as the desktop renderer places one.
+  // turned axes. 'upright': z up, -Y at the image centre, as the desktop places one.
   _sphereFrame(U) {
     const frame = this.sphere.frame;
-    if (frame === 'upright') return [0,0,1, -1,0,0, 0,1,0];
+    if (frame === 'upright') return [-1,0,0, 0,0,-1, 0,1,0];
     let toSky = mat3.transpose(U);
     if (this.model?.type === 'splat' && this.model.yUp) toSky = mat3.mul([-1,0,0, 0,0,-1, 0,-1,0], toSky);
     if (frame === 'supersplat') toSky = mat3.mul([-1,0,0, 0,0,-1, 0,1,0], toSky);

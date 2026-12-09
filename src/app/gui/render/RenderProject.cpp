@@ -1,6 +1,7 @@
 // RenderProject.cpp -- see RenderProject.h.
 
 #include "app/gui/render/RenderProject.h"
+#include "app/gui/render/Panorama.h"
 
 #include "data/CameraMath.h"
 #include "data/Json.h"
@@ -33,6 +34,7 @@ const char* const kPointStyleNames[kNumPointStyles] = {
 const char* const kOutputNames[3] = {"photo", "video", "frames"};
 const char* const kFadeNames[3] = {"none", "black", "white"};
 const char* const kBackdropNames[kNumBackdrops] = {"sky", "colour"};
+const char* const kAxesNames[kNumPanoramaAxes] = {"y_up_to_z_up", "z_up_to_y_up", "unchanged"};
 const char* const kImageFormatNames[kNumImageFormats] = {"png", "png_alpha", "jpeg"};
 const char* const kCodecNames[kNumCodecs] = {"h264", "h265", "av1", "gif", "av1_webm"};
 const char* const kCurveNames[kNumCurves] = {"spline", "catmull_rom", "linear"};
@@ -562,6 +564,8 @@ std::string project_to_json(const RenderProject& p) {
     write_vecf(w, "background", p.background, 3);
     w.field("backdrop", kBackdropNames[std::clamp(p.backdrop, 0, kNumBackdrops - 1)]);
     if (!p.background_image.empty()) w.field("background_image", p.background_image);
+    if (p.background_axes >= 0 && p.background_axes < kNumPanoramaAxes)
+        w.field("background_axes", kAxesNames[p.background_axes]);
     if (p.background_heading != 0.0f) w.field("background_heading", (double)p.background_heading);
     if (p.end > 0.0) w.key("end").raw(json_number_exact(p.end));
     if (!p.placement.is_identity(1e-12)) {
@@ -683,6 +687,7 @@ RenderProject project_from_json(const std::string& text) {
                  : black           ? (int)Backdrop::Sky
                                    : (int)Backdrop::Colour;
     p.background_image = get_str(root, "background_image");
+    p.background_axes = name_index(kAxesNames, get_str(root, "background_axes"), -1);
     {
         double h = std::fmod(get_num(root, "background_heading", 0.0), 360.0);
         if (h < 0.0) h += 360.0;
