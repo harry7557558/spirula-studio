@@ -9,6 +9,7 @@
 #include "checkpoint/SplatFormats.h"
 #include "core/ColorSpace.h"
 #include "core/ExrImage.h"
+#include "core/WebpReader.h"
 #include "data/CameraMath.h"
 #include "engine/Engine.h"
 #include "external/stb_image.h"
@@ -107,6 +108,34 @@ void camera_in_panorama(const CameraState& c, const double up[3], float out[12])
     }
 }
 
+// The camera's rays in a sky image Spirula wrote, rows as camera_in's: held
+// to the model's file axes as its own sky is, laid out as equirect_dir in
+// BackgroundExport.cpp. The heading turns it about file +Z, the y_up pole.
+void camera_in_sky_image(const CameraState& c, const spirula::Sim3& file_to_world, bool y_up,
+                         float heading, float out[12]) {
+    double R[9];
+    quat_to_matrix3(c.rot, R);
+    for (int k = 0; k < 3; k++) {
+        double v[3];
+        for (int r = 0; r < 3; r++) {
+            v[r] = 0.0;
+            for (int m = 0; m < 3; m++) v[r] += file_to_world.R[m * 3 + r] * R[m * 3 + k];
+        }
+        out[k] = (float)-v[0];
+        out[4 + k] = (float)v[2];
+        out[8 + k] = (float)-v[1];
+    }
+    out[3] = out[7] = out[11] = 0.0f;
+    heading_rows(out, heading);
+    if (y_up) return;
+    for (int k = 0; k < 3; k++) {
+        const float x = out[k], y = out[4 + k], z = out[8 + k];
+        out[k] = -x;
+        out[4 + k] = -z;
+        out[8 + k] = y;
+    }
+}
+
 // A 2x2 box down, for a panorama past the GPU's texture size.
 void halve(std::vector<uint8_t>& rgb, int& w, int& h) {
     const int nw = std::max(w / 2, 1), nh = std::max(h / 2, 1);
@@ -131,7 +160,8 @@ void halve(std::vector<uint8_t>& rgb, int& w, int& h) {
 // as a model's sky is made: HDR and EXR as stored, the rest decoded from sRGB.
 // "" on success, else why not, for the user.
 std::string load_panorama(const std::string& path, int transfer, std::vector<uint8_t>& rgb,
-                          int& w, int& h) {
+                          int& w, int& h, ckpt::SkyImageFrame& frame) {
+    frame = ckpt::SkyImageFrame::Other;
     const std::filesystem::path file = std::filesystem::u8path(path);
     std::error_code ec;
     if (!std::filesystem::is_regular_file(file, ec))
@@ -175,6 +205,22 @@ std::string load_panorama(const std::string& path, int transfer, std::vector<uin
         in.seekg(0);
         if (!in.read((char*)bytes.data(), n)) return unreadable("read failed");
     }
+    uint8_t lut[256];
+    for (int c = 0; c < 256; c++) lut[c] = encode(colorspace::srgb_to_linear((float)c / 255.0f));
+    if (bytes.size() >= 12 && !std::memcmp(bytes.data(), "RIFF", 4) &&
+        !std::memcmp(bytes.data() + 8, "WEBP", 4)) {
+        std::vector<uint8_t> rgba;
+        std::string why;
+        if (!spirula::decode_webp_lossless(bytes.data(), bytes.size(), rgba, w, h, &why))
+            return unreadable(why.c_str());
+        frame = ckpt::sky_image_frame(file, bytes.data(), bytes.size());
+        const size_t n = (size_t)w * (size_t)h;
+        for (size_t i = 0; i < n; i++)
+            for (size_t c = 0; c < 3; c++) rgba[i * 3 + c] = lut[rgba[i * 4 + c]];
+        rgba.resize(n * 3);
+        rgb.swap(rgba);
+        return "";
+    }
     const int len = (int)bytes.size();
     int comp = 0;
     if (stbi_is_hdr_from_memory(bytes.data(), len)) {
@@ -189,8 +235,6 @@ std::string load_panorama(const std::string& path, int transfer, std::vector<uin
     }
     unsigned char* px = stbi_load_from_memory(bytes.data(), len, &w, &h, &comp, 3);
     if (!px) return unreadable(stbi_failure_reason());
-    uint8_t lut[256];
-    for (int c = 0; c < 256; c++) lut[c] = encode(colorspace::srgb_to_linear((float)c / 255.0f));
     rgb.resize((size_t)w * (size_t)h * 3);
     for (size_t i = 0; i < rgb.size(); i++) rgb[i] = lut[px[i]];
     stbi_image_free(px);
@@ -1117,12 +1161,15 @@ unsigned FrameRenderer::sky_of(int source) {
 }
 
 // The two layers share one texture when their tone curves agree.
-unsigned FrameRenderer::image_of(int layer, int transfer) {
+unsigned FrameRenderer::image_of(int layer, int transfer, ckpt::SkyImageFrame& frame) {
     const std::string key = _spec.image + "|" + std::to_string(transfer);
     Panorama& mine = _pano[layer];
     const Panorama& other = _pano[1 - layer];
-    if (mine.key == key) return mine.tex;
-    if (other.key == key) return other.tex;
+    if (mine.key == key || other.key == key) {
+        const Panorama& p = mine.key == key ? mine : other;
+        frame = p.frame;
+        return p.tex;
+    }
     if (mine.tex) {
         GLuint t = mine.tex;
         glDeleteTextures(1, &t);
@@ -1132,7 +1179,8 @@ unsigned FrameRenderer::image_of(int layer, int transfer) {
     std::vector<uint8_t> rgb;
     int w = 0, h = 0;
     _image_for = _spec.image;
-    _image_error = load_panorama(_spec.image, transfer, rgb, w, h);
+    _image_error = load_panorama(_spec.image, transfer, rgb, w, h, mine.frame);
+    frame = mine.frame;
     if (!_image_error.empty()) return 0;
     GLint max_side = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_side);
@@ -1258,11 +1306,12 @@ void FrameRenderer::composite() {
     };
     unsigned sky[2] = {0u, 0u};
     bool pano[2] = {false, false};
+    ckpt::SkyImageFrame frame[2] = {};
     for (int i = 0; _spec.backdrop == (int)Backdrop::Sky && i < 2; i++) {
         const LayerSpec& l = i ? _spec.b : _spec.a;
         const LayerSpec& o = i ? _spec.a : _spec.b;
         if (!_spec.image.empty()) {
-            sky[i] = image_of(i, transfer_of(l.source >= 0 ? l.source : o.source));
+            sky[i] = image_of(i, transfer_of(l.source >= 0 ? l.source : o.source), frame[i]);
             pano[i] = sky[i] != 0;
         }
         if (!sky[i]) sky[i] = sky_of(l.source);
@@ -1277,9 +1326,15 @@ void FrameRenderer::composite() {
         glx::Uniform1i(_u[22 + i], 2 + i);
         glx::Uniform1i(_u[24 + i], sky[i] ? 1 : 0);
         float q[12] = {};
-        if (pano[i]) {
-            // A lat-long is read the way this scene is: +Z up. A file written
-            // for a Y-up viewer is not our frame to guess.
+        if (pano[i] && frame[i] != ckpt::SkyImageFrame::Other) {
+            // A sky Spirula wrote sits as the primary model's own sky would.
+            const spirula::Sim3 file_to_world =
+                _slots.empty() ? spirula::Sim3()
+                               : _slots[0]->view.norm_to_world * _slots[0]->view.file_to_norm;
+            camera_in_sky_image(_spec.cam, file_to_world, frame[i] == ckpt::SkyImageFrame::YUp,
+                                _spec.image_heading, q);
+        } else if (pano[i]) {
+            // Any other lat-long is read the way this scene is: +Z up.
             camera_in_panorama(_spec.cam, _spec.up, q);
             heading_rows(q, _spec.image_heading);
         } else if (sky[i]) {

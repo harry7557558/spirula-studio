@@ -106,6 +106,24 @@ int main(int argc, char** argv) {
 #endif
         }
 
+    // A private chunk (VP8X layout) neither hides the image nor gets lost.
+    {
+        const auto rgb = pattern_rgba(33, 17, 5, 9);
+        const spirula::WebpChunk chunk{{'S', 'P', 'R', 'L'}, "odd"};
+        std::vector<uint8_t> tagged;
+        check(spirula::encode_webp_lossless(rgb.data(), rgb.size(), 33, 17, 4, tagged, &chunk),
+              "tagged: our encoder");
+        expect_same(tagged, rgb, 33, 17, "tagged");
+        std::string payload;
+        check(spirula::find_webp_chunk(tagged.data(), tagged.size(), chunk.tag, payload) &&
+                  payload == chunk.payload,
+              "tagged: chunk found");
+        check(!spirula::find_webp_chunk(tagged.data(), tagged.size(), "ALPH", payload),
+              "tagged: no other chunk");
+        check(!spirula::find_webp_chunk(tagged.data(), tagged.size() - 6, chunk.tag, payload),
+              "tagged: cut chunk not found");
+    }
+
     // Damaged and foreign input fails cleanly.
     const auto rgba = pattern_rgba(64, 64, 7, 3);
     std::vector<uint8_t> encoded, out;

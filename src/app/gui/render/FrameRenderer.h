@@ -12,6 +12,7 @@
 #include "app/gui/render/TransitionFx.h"
 #include "app/gui/render/Trajectory.h"
 #include "app/webviewer/RenderWorker.h"
+#include "checkpoint/BackgroundExport.h"
 #include "core/Similarity.h"
 
 #include <atomic>
@@ -202,7 +203,7 @@ private:
     unsigned target(int index);
     unsigned sky_of(int source);
     // The panorama as `layer` draws it, through its model's tone curve.
-    unsigned image_of(int layer, int transfer);
+    unsigned image_of(int layer, int transfer, ckpt::SkyImageFrame& frame);
     void ensure_sky_rays();
     void composite();
 
@@ -220,6 +221,7 @@ private:
     struct Panorama {
         std::string key;
         unsigned tex = 0;
+        ckpt::SkyImageFrame frame = ckpt::SkyImageFrame::Other;
     } _pano[2];
     std::string _image_for, _image_error;
     int _out_w = 0, _out_h = 0;

@@ -59,6 +59,12 @@ bool render_skybox_equirectangular(const Skybox& sky, int width, int height,
 inline constexpr char kSkyFrameTag[4] = {'S', 'P', 'R', 'L'};
 inline constexpr const char* kSkyFrameYUp = "sky_frame supersplat_y_up";
 
+// How a sky image Spirula wrote is laid out, from the bytes of `file`: y_up by
+// its tag, else training axes if named background.webp. Other: not ours.
+enum class SkyImageFrame { Other, Training, YUp };
+SkyImageFrame sky_image_frame(const std::filesystem::path& file, const uint8_t* data,
+                              size_t size);
+
 bool export_skybox_webp(std::ostream& out, const Skybox& sky, int width, int height,
                         int transfer, bool is_linear, const float* color_matrix,
                         bool y_up = false);

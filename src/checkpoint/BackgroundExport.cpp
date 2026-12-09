@@ -3,11 +3,14 @@
 #include "core/CheckpointIO.h"
 #include "core/ColorSpace.h"
 #include "core/SphericalVoronoi.h"
+#include "core/WebpReader.h"
 #include "core/WebpWriter.h"
 #include "checkpoint/Resume.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <string>
 
@@ -263,6 +266,17 @@ bool export_skybox_webp(std::ostream& out, const Skybox& sky, int width, int hei
         spirula::encode_webp_lossless(rgb8.data(), rgb8.size(), width, height, 3, encoded,
                                       y_up ? &tag : nullptr) &&
         bool(out.write(reinterpret_cast<const char*>(encoded.data()), (std::streamsize)encoded.size()));
+}
+
+SkyImageFrame sky_image_frame(const fs::path& file, const uint8_t* data, size_t size) {
+    if (!data || size < 12 || std::memcmp(data, "RIFF", 4) || std::memcmp(data + 8, "WEBP", 4))
+        return SkyImageFrame::Other;
+    std::string tag;
+    if (spirula::find_webp_chunk(data, size, kSkyFrameTag, tag) && tag == kSkyFrameYUp)
+        return SkyImageFrame::YUp;
+    std::string name = file.filename().u8string();
+    for (char& c : name) c = (char)std::tolower((unsigned char)c);
+    return name == "background.webp" ? SkyImageFrame::Training : SkyImageFrame::Other;
 }
 
 bool export_background_sh_webp(const fs::path& out_path,

@@ -459,4 +459,20 @@ bool decode_webp_lossless(const uint8_t* data, size_t size, std::vector<uint8_t>
     return fail("no VP8L image in WebP file");
 }
 
+bool find_webp_chunk(const uint8_t* data, size_t size, const char tag[4], std::string& payload) {
+    if (!data || size < 12 || std::memcmp(data, "RIFF", 4) || std::memcmp(data + 8, "WEBP", 4))
+        return false;
+    const size_t end = std::min(size, size_t(le32(data + 4)) + 8);
+    for (size_t at = 12; at + 8 <= end;) {
+        const uint32_t length = le32(data + at + 4);
+        if (length > end - at - 8) return false;
+        if (!std::memcmp(data + at, tag, 4)) {
+            payload.assign(reinterpret_cast<const char*>(data + at + 8), length);
+            return true;
+        }
+        at += 8 + size_t(length) + (length & 1);
+    }
+    return false;
+}
+
 }  // namespace spirula

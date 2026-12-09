@@ -138,7 +138,8 @@ GuiApp::GuiApp() {
                         if (it != _dialog_dirs.end()) dir = it->second;
                     }
                     open_pick(PickAction::RenderBackground, rmsg::pick_background.get(),
-                              FileDialog::Mode::File, {".png", ".jpg", ".jpeg", ".hdr", ".exr"}, dir);
+                              FileDialog::Mode::File,
+                              {".png", ".jpg", ".jpeg", ".webp", ".hdr", ".exr"}, dir);
                     break;
                 }
             }

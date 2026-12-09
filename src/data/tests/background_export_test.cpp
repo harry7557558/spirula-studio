@@ -156,6 +156,28 @@ static void test_supersplat_frame() {
           "y_up WebP names its frame in a trailing chunk");
 }
 
+// A file Spirula wrote names its own layout; others are left to the user.
+static void test_sky_image_frame() {
+    ckpt::Skybox sh;
+    sh.size = 0;
+    sh.data = {.2f, .1f, 0};
+    std::ostringstream y_up, plain;
+    check(ckpt::export_skybox_webp(y_up, sh, 8, 4, 0, false, nullptr, true) &&
+              ckpt::export_skybox_webp(plain, sh, 8, 4, 0, false, nullptr, false),
+          "sky WebPs export");
+    auto frame = [](const std::string& bytes, const char* name) {
+        return ckpt::sky_image_frame(name, reinterpret_cast<const uint8_t*>(bytes.data()),
+                                     bytes.size());
+    };
+    using F = ckpt::SkyImageFrame;
+    check(frame(y_up.str(), "sky.webp") == F::YUp, "tagged WebP is y_up under any name");
+    check(frame(y_up.str(), "background.webp") == F::YUp, "tag wins over the name");
+    check(frame(plain.str(), "Background.WEBP") == F::Training,
+          "untagged background.webp is in training axes");
+    check(frame(plain.str(), "pano.webp") == F::Other, "other untagged WebP is not ours");
+    check(frame("\x89PNG\r\n\x1a\n0000", "background.webp") == F::Other, "a PNG is not ours");
+}
+
 static void test_state_tar_roundtrip() {
     fs::path tmp_dir = fs::temp_directory_path() / ("spirula_bg_test_" +
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -260,6 +282,7 @@ int main() {
     test_eval_sh_constant();
     test_equirectangular_render();
     test_supersplat_frame();
+    test_sky_image_frame();
     test_state_tar_roundtrip();
 
     if (failures == 0) {
