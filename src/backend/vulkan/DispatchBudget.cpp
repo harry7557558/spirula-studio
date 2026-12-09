@@ -29,6 +29,9 @@ std::map<std::string, LaunchBudget> g_budgets;
 // kSiblingMargin since they differ.
 std::map<std::string, double> g_entry_rates;
 constexpr double kSiblingMargin = 4.0;
+// A float-add variant without a rate of its own takes the other one's over
+// this: the widest gap measured between them is 19x (ppl_fwd CAS, RTX 5070 Ti).
+constexpr double kVariantMargin = 32.0;
 
 // A sample drains the queue first, so a short launch is re-timed only every
 // this many: often enough to follow splat sizes and binning as they drift.
@@ -80,7 +83,13 @@ bool dispatch_budgeted(Stream stream, const char* entry_name,
     double rate = b.budget.rate();
     if (!timed) {
         auto it = g_entry_rates.find(entry_key);
-        if (it != g_entry_rates.end()) rate = it->second / kSiblingMargin;
+        if (it != g_entry_rates.end()) {
+            rate = it->second / kSiblingMargin;
+        } else {
+            it = g_entry_rates.find(*variant ? std::string(entry_name)
+                                             : entry_key + "|cas");
+            if (it != g_entry_rates.end()) rate = it->second / kVariantMargin;
+        }
     }
     const bool long_launch = rate > 0 && work / rate >= target / 4;
     const bool sample =

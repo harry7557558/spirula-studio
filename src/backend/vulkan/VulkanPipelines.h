@@ -43,6 +43,19 @@ enum class FloatAdd : uint8_t { Auto, Cas, Native };
 FloatAdd resolve_float_add(const char* entry_name, FloatAdd fadd,
                            uint64_t groups = 0, double work = 0);
 
+// Keys this thread's Auto float-add choices by `size` instead of the launch's
+// workgroups while alive: for launchers whose grid does not follow the image.
+class FloatAddSizeScope {
+public:
+    explicit FloatAddSizeScope(uint64_t size);
+    ~FloatAddSizeScope();
+    FloatAddSizeScope(const FloatAddSizeScope&) = delete;
+    FloatAddSizeScope& operator=(const FloatAddSizeScope&) = delete;
+
+private:
+    uint64_t saved_;
+};
+
 // FloatAddChoice.cpp: the Auto choice from the static `prior`, and the
 // timestamp pair of each dispatch recorded under the launch it starts.
 FloatAdd choose_float_add(const char* entry_name, FloatAdd prior,

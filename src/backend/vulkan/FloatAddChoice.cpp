@@ -34,6 +34,8 @@ constexpr const char* kCandidates[] = {
 constexpr int kNumCandidates = 3;
 constexpr uint32_t kPairs = 1024;  // a split launch takes one per range
 
+thread_local uint64_t t_key_size = 0;  // FloatAddSizeScope, 0 = workgroups
+
 enum class Mode { Select, Fixed, Alternate, Cas, Native };
 
 struct Launch {
@@ -46,7 +48,8 @@ struct Launch {
     bool lost = false;               // a range ran untimed
     StreamImpl* stream = nullptr;
     uint64_t before = 0;    // stream's last submit when the last range was recorded
-    uint64_t upper = 0;     // a submit at or after the launch's own, once seen
+    int ring = 0;           // its command buffer's slot in the stream's ring
+    uint64_t begun = 0;     // that slot's StreamImpl::cb_begun then
 };
 
 struct EntryState {
@@ -125,11 +128,12 @@ void release(State& st, Launch& l) {
 // Reads the launch if its last submission has completed; false = not yet.
 bool try_read(State& st, int idx, Launch& l) {
     Context& ctx = Context::get();
-    if (!l.upper) {
-        if (l.stream->last_value <= l.before) return false;  // not submitted
-        l.upper = l.stream->last_value;
+    // A slot is begun again only once its submission completed; until then,
+    // that submission is the slot's latest.
+    if (l.stream->cb_begun[l.ring] == l.begun) {
+        const uint64_t done = l.stream->cb_submitted[l.ring];
+        if (done <= l.before || !ctx.reached(done)) return false;
     }
-    if (!ctx.reached(l.upper)) return false;
     double ms = 0;
     bool ok = !l.lost && !l.pairs.empty();
     const double ms_per_tick = ctx.caps().timestamp_period_ns * 1e-6;
@@ -179,6 +183,12 @@ void harvest(State& st, int idx) {
 
 }  // namespace
 
+FloatAddSizeScope::FloatAddSizeScope(uint64_t size) : saved_(t_key_size) {
+    t_key_size = size;
+}
+
+FloatAddSizeScope::~FloatAddSizeScope() { t_key_size = saved_; }
+
 FloatAdd choose_float_add(const char* entry_name, FloatAdd prior,
                           uint64_t groups, double work) {
     const int idx = candidate_index(entry_name);
@@ -188,11 +198,20 @@ FloatAdd choose_float_add(const char* entry_name, FloatAdd prior,
     std::lock_guard<std::mutex> lock(st.mu);
     EntryState& e = st.entries[idx];
     const bool timed = timing_on(st);
-    const FloatAddKey key{idx, float_add_size_class(groups)};
+    const FloatAddKey key{idx,
+                          float_add_size_class(t_key_size ? t_key_size : groups)};
+    // The previous launch has normally finished: count it before choosing, or
+    // a re-probed arm is picked twice.
+    if (timed) {
+        close_launch(e);
+        harvest(st, idx);
+    }
     FloatAdd fadd = prior;
     switch (st.mode) {
         case Mode::Select:
-            if (timed)
+            // An entry's first launch runs unsplit (no rate yet, see
+            // DispatchBudget.cpp): give it the variant it had before.
+            if (timed && e.launches > 0)
                 fadd = st.bandit.sample(key) == kArmNative ? FloatAdd::Native
                                                            : FloatAdd::Cas;
             break;
@@ -206,8 +225,6 @@ FloatAdd choose_float_add(const char* entry_name, FloatAdd prior,
             break;
     }
     if (timed) {
-        close_launch(e);
-        harvest(st, idx);
         e.cur.index = e.launches;
         e.cur.fadd = fadd;
         e.cur.key = key;
@@ -255,6 +272,8 @@ void float_add_ts_end(VkCommandBuffer cb, int handle, StreamImpl* s,
         l.extent[i] = std::max(l.extent[i], (base ? base[i] : 0) + count[i]);
     l.stream = s;
     l.before = s->last_value;
+    l.ring = s->cur;
+    l.begun = s->cb_begun[s->cur];
 }
 
 void float_add_shutdown() {

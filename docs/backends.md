@@ -109,7 +109,7 @@ change design decisions:
   lanes or workgroups add to the same address, and CAS is not a win
   everywhere. On devices with native add, the entries in `kCandidates`
   (src/backend/vulkan/FloatAddChoice.cpp) keep both blobs and pick one per
-  entry and launch size from timestamped GPU time, with the contextual bandit
+  entry and image size from timestamped GPU time, with the contextual bandit
   in src/core/ContextualBandit.h that also drives the bilagrid backward. In
   30k-step runs an R9700 picks CAS for `rasterize_bwd_2d` and `appearance_bwd`
   (wall 35% below native everywhere) and an RTX 5070 Ti native for all;

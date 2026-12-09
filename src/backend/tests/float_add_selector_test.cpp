@@ -27,15 +27,18 @@ struct Sim {
 
 struct RunStats {
     int wrong = 0, wrong_tail = 0;
-    double extra_ms = 0;  // GPU time lost to the slower arm
+    int longest_burst = 0;  // consecutive slower-arm launches after launch 100
+    double extra_ms = 0;    // GPU time lost to the slower arm
 };
 
-// `cas(i)` / `native(i)`: mean ms at launch i. One harvest lag, as on device.
+// `cas(i)` / `native(i)`: mean ms at launch i. `lag` 0: a launch is counted
+// before the next choice, as on device; 1: one launch later.
 template <typename Cas, typename Native>
 static RunStats run(FloatAddBandit& b, FloatAddKey k, int n, Cas cas,
-                    Native native, Sim& sim, double first_ms = 0) {
+                    Native native, Sim& sim, double first_ms = 0,
+                    int lag = 0) {
     RunStats r;
-    int prev = -1;
+    int prev = -1, burst = 0;
     double prev_ms = 0;
     bool first[2] = {true, true};
     for (int i = 0; i < n; i++) {
@@ -46,10 +49,17 @@ static RunStats run(FloatAddBandit& b, FloatAddKey k, int n, Cas cas,
             r.wrong++;
             if (i >= n - n / 10) r.wrong_tail++;
             r.extra_ms += c > nv ? c - nv : nv - c;
+            if (i >= 100 && ++burst > r.longest_burst) r.longest_burst = burst;
+        } else {
+            burst = 0;
         }
         double ms = sim.time(arm == kArmCas ? c : nv);
         if (first[arm] && first_ms > 0) ms = first_ms;  // pipeline compile
         first[arm] = false;
+        if (lag == 0) {
+            b.update(k, arm, ms);
+            continue;
+        }
         if (prev >= 0) b.update(k, prev, prev_ms);
         prev = arm;
         prev_ms = ms;
@@ -112,12 +122,44 @@ static void test_discard_first() {
 }
 
 // One key per resolution; near sizes share one.
+// A re-probe is one launch once the previous launch is counted before the
+// next choice; counted a launch late, the stale arm is picked twice.
+static void test_reprobe_bursts() {
+    std::fprintf(stderr, "[re-probe bursts]\n");
+    int longest[2];
+    for (int lag = 0; lag < 2; lag++) {
+        FloatAddBandit b = make_float_add_bandit();
+        Sim sim;
+        longest[lag] = run(b, FloatAddKey{0, 32}, 30000,
+                           [](int) { return 6.064; },
+                           [](int) { return 22.585; }, sim, 0, lag)
+                           .longest_burst;
+    }
+    std::fprintf(stderr, "  (longest slower-arm burst: %d counted at once, "
+                         "%d a launch late)\n", longest[0], longest[1]);
+    CHECK(longest[0] == 1, "re-probes are single launches");
+}
+
+// Keys on image size; the raster grid is padded to the binning tile, which
+// would split one resolution into several keys during the tile search.
 static void test_keys() {
     std::fprintf(stderr, "[keys]\n");
-    CHECK(float_add_size_class(4256) == float_add_size_class(4300),
+    const int k779 = float_add_size_class(float_add_raster_size(1, 779, 520));
+    int split_at = 0;
+    for (uint64_t px = 8; px <= 128; px *= 2) {
+        const uint64_t tw = (779 + px - 1) / px, th = (520 + px - 1) / px;
+        if (!split_at && float_add_size_class(tw * th * (px / 8) * (px / 8)) != k779)
+            split_at = (int)px;
+    }
+    CHECK(split_at == 64, "779x520: the padded grid would change key at 64 px");
+    CHECK(float_add_size_class(1297 * 840) == float_add_size_class(1300 * 840),
           "near sizes share a class");
-    CHECK(float_add_size_class(4 * 4256) - float_add_size_class(4256) == 4,
-          "4x the pixels is 4 classes up");
+    CHECK(float_add_size_class(2594 * 1681) - float_add_size_class(1297 * 840) ==
+              4 &&
+              float_add_size_class(float_add_raster_size(1, 2594, 1681)) -
+                      float_add_size_class(float_add_raster_size(1, 1297, 840)) ==
+                  4,
+          "images_2 is 4 classes above images_4");
     FloatAddBandit b = make_float_add_bandit();
     Sim sim;
     const FloatAddKey lo{1, 24}, hi{1, 28};
@@ -139,6 +181,7 @@ int main() {
     test_drift();
     test_crossing();
     test_discard_first();
+    test_reprobe_bursts();
     test_keys();
     std::fprintf(stderr, g_fail ? "\n== %d CHECK(s) FAILED ==\n"
                                 : "\n== all checks passed ==\n", g_fail);

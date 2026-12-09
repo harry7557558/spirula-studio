@@ -272,6 +272,7 @@ VkCommandBuffer stream_begin(StreamImpl* s) {
     int next = (s->cur + 1) % StreamImpl::kRing;
     if (!ctx.wait(s->cb_submitted[next])) return VK_NULL_HANDLE;
     s->cur = next;
+    s->cb_begun[s->cur]++;
     VkCommandBuffer cb = s->cbs[s->cur];
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;

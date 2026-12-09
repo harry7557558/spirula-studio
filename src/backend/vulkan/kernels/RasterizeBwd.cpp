@@ -11,6 +11,7 @@
 #include <kernels/raster/RasterizationEval3DBwd.cuh>
 
 #include "backend/vulkan/kernels/KernelCommon.h"
+#include "backend/vulkan/FloatAddSelector.h"
 
 #include <optional>
 
@@ -212,6 +213,8 @@ std::tuple<
                                    md ? 1u : 0u, (uint32_t)accum_mode,
                                    0u,           packed ? 1u : 0u,
                                    mw ? 1u : 0u};
+        const backend::vk::FloatAddSizeScope fadd_size(
+            backend::vk::float_add_raster_size(I, image_width, image_height));
         vkk::dispatch_ring_budgeted(
             "rasterize_bwd.rasterize_bwd_2d", spec, I,
             tile_height << macro_log2, tile_width << macro_log2, &p,
