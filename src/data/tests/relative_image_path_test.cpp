@@ -144,6 +144,27 @@ int main() {
         }
     }
 
+    {
+        const fs::path root = base / "colmap_components";
+        const std::vector<std::string> names = {"room one.png", "room_two.png"};
+        const std::vector<std::string> expected_stems = {"room one", "room_two"};
+        for (const auto& stem : expected_stems) {
+            touch(root / "images" / (stem + ".png"));
+            touch(root / "masks" / (stem + ".png"));
+        }
+        write_colmap(root / "sparse/0", names, false);
+        write_colmap(root / "sparse/1", names, true);
+        DatasetParserConfig component = cfg;
+        component.recon_dir = "sparse/0";
+        const auto binary = parse_colmap_dataset(root.string(), component);
+        component.recon_dir = "sparse/1";
+        const auto text = parse_colmap_dataset(root.string(), component);
+        expect(binary, root, expected_stems, "binary component");
+        expect(text, root, expected_stems, "text component");
+        check(text.image_filenames == binary.image_filenames && text.c2w == binary.c2w,
+              "selected text and binary components import the same paths and poses");
+    }
+
     for (size_t k = 0; k < nerfstudio_names.size(); k++) {
         const fs::path root = base / ("nerfstudio" + std::to_string(k));
         for (const auto& s : stems) {

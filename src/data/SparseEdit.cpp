@@ -6,6 +6,7 @@
 #include "data/DatasetParser.h"
 #include "data/Json.h"
 #include "data/JsonWrite.h"
+#include "data/parsers/ColmapImageText.h"
 
 #include "core/AtomicFile.h"
 #include "core/FileLock.h"
@@ -15,8 +16,10 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <cinttypes>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -25,6 +28,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace fs = std::filesystem;
 
@@ -65,7 +69,7 @@ void keep_original(const fs::path& p) {
 // Images are matched by the leaf of their path: the reconstruction stores a
 // name relative to its own image folder and the parser stores an absolute
 // one, and the leaf is the part the two always agree on.
-std::string leaf_of(const std::string& path) {
+std::string leaf_of(std::string_view path) {
     return fs::path(path).filename().string();
 }
 
@@ -115,13 +119,14 @@ void move_w2c(const Sim3& T, double q[4], double t[3]) {
 }
 
 
-// images.bin: a count, then per image an id, a pose, a camera id, a
-// null-terminated name and the 2D observations. Rows are copied byte for
-// byte, so nothing an edit did not ask about is rewritten.
+using PointIds = std::unordered_set<uint64_t>;
+constexpr uint64_t kUnassociatedPointId = uint64_t(-1);
+
 std::string filter_images_bin(const std::string& src,
                               const std::set<std::string>& drop,
                               std::set<int32_t>& dropped_ids,
-                              const Sim3* moved) {
+                              const Sim3* moved, const PointIds& removed,
+                              bool& associations_filtered) {
     const char* p = src.data();
     const char* end = src.data() + src.size();
     if ((size_t)(end - p) < sizeof(uint64_t))
@@ -139,15 +144,16 @@ std::string filter_images_bin(const std::string& src,
         const char* name = p;
         while (p < end && *p) p++;
         if (p >= end) throw std::runtime_error("images.bin is truncated");
-        const std::string image_name(name, (size_t)(p - name));
+        const size_t name_size = (size_t)(p - name);
         p++;                                          // the terminator
         if ((size_t)(end - p) < sizeof(uint64_t))
             throw std::runtime_error("images.bin is truncated");
         const uint64_t pts = read_le<uint64_t>(p);
-        const size_t pt_bytes = (size_t)pts * (8 + 8 + 8);
-        if ((size_t)(end - p) < pt_bytes) throw std::runtime_error("images.bin is truncated");
-        p += pt_bytes;
-        if (drop.count(leaf_of(image_name))) {
+        constexpr size_t stride = 2 * sizeof(double) + sizeof(uint64_t);
+        if (pts > (size_t)(end - p) / stride) throw std::runtime_error("images.bin is truncated");
+        const char* observations = p;
+        p += pts * stride;
+        if (!drop.empty() && drop.count(leaf_of(std::string(name, name_size)))) {
             dropped_ids.insert(id);
             continue;
         }
@@ -158,6 +164,17 @@ std::string filter_images_bin(const std::string& src,
             std::memcpy(pose, &out[at + 4], sizeof pose);
             move_w2c(*moved, pose, pose + 4);
             std::memcpy(&out[at + 4], pose, sizeof pose);
+        }
+        if (!removed.empty()) {
+            for (const char* obs = observations; obs != p; obs += stride) {
+                const char* id_at = obs + 2 * sizeof(double);
+                const char* read_at = id_at;
+                if (removed.count(read_le<uint64_t>(read_at))) {
+                    std::memcpy(out.data() + at + (id_at - row), &kUnassociatedPointId,
+                                sizeof(kUnassociatedPointId));
+                    associations_filtered = true;
+                }
+            }
         }
         kept++;
     }
@@ -191,8 +208,57 @@ std::string move_frames_bin(const std::string& src, const Sim3& moved) {
     return p == end ? out : std::string();
 }
 
-// points3D.bin: the same, except that a track entry naming a dropped image
-// has to go with it, which makes the row a rewrite rather than a copy.
+constexpr size_t kPoint3DBinHeadBytes = 8 + 24 + 3 + 8;
+
+uint64_t skip_point3d_bin_row(const char*& p, const char* end) {
+    if ((size_t)(end - p) < kPoint3DBinHeadBytes + sizeof(uint64_t))
+        throw std::runtime_error("points3D.bin is truncated");
+    p += kPoint3DBinHeadBytes;
+    const uint64_t track = read_le<uint64_t>(p);
+    if (track > (size_t)(end - p) / (2 * sizeof(int32_t)))
+        throw std::runtime_error("points3D.bin is truncated");
+    p += track * 2 * sizeof(int32_t);
+    return track;
+}
+
+size_t point3d_txt_row_start(const std::string& src, size_t b, size_t end) {
+    while (b < end && (src[b] == ' ' || src[b] == '\t' || src[b] == '\r')) b++;
+    return b < end && src[b] != '#' ? b : std::string::npos;
+}
+
+PointIds removed_point_ids(const std::string& src, bool text, const std::vector<uint8_t>& keep) {
+    const size_t limit = (size_t)(std::find(keep.rbegin(), keep.rend(), 0).base() - keep.begin());
+    PointIds removed;
+    if (!limit) return removed;
+    if (!text) {
+        const char* p = src.data();
+        const char* end = p + src.size();
+        if (src.size() < sizeof(uint64_t))
+            throw std::runtime_error("points3D.bin is truncated");
+        const uint64_t count = read_le<uint64_t>(p);
+        for (size_t i = 0; i < limit && i < count; i++) {
+            const char* row = p;
+            skip_point3d_bin_row(p, end);
+            if (!keep[i]) removed.insert(read_le<uint64_t>(row));
+        }
+    } else {
+        size_t row = 0;
+        for (size_t pos = 0; pos < src.size() && row < limit;) {
+            size_t eol = src.find('\n', pos);
+            if (eol == std::string::npos) eol = src.size();
+            const size_t b = point3d_txt_row_start(src, pos, eol);
+            pos = eol + 1;
+            if (b == std::string::npos || keep[row++]) continue;
+            char* end_id;
+            const uint64_t id = std::strtoull(src.data() + b, &end_id, 10);
+            if (end_id != src.data() + b &&
+                (end_id == src.data() + eol || std::isspace((unsigned char)*end_id)))
+                removed.insert(id);
+        }
+    }
+    return removed;
+}
+
 std::string filter_points3d_bin(const std::string& src,
                                 const std::vector<uint8_t>& keep,
                                 const std::set<int32_t>& dropped_ids,
@@ -208,19 +274,12 @@ std::string filter_points3d_bin(const std::string& src,
     uint64_t kept = 0;
     for (uint64_t i = 0; i < n; i++) {
         const char* head = p;
-        if (end - p < 8 + 24 + 3 + 8 + 8)
-            throw std::runtime_error("points3D.bin is truncated");
-        p += 8 + 24 + 3 + 8;                          // id, xyz, rgb, error
-        const size_t head_bytes = (size_t)(p - head);
-        const uint64_t track = read_le<uint64_t>(p);
-        const char* track_at = p;
-        const size_t track_bytes = (size_t)track * 2 * sizeof(int32_t);
-        if ((size_t)(end - p) < track_bytes)
-            throw std::runtime_error("points3D.bin is truncated");
-        p += track_bytes;
+        const uint64_t track = skip_point3d_bin_row(p, end);
+        const char* track_at = head + kPoint3DBinHeadBytes + sizeof(uint64_t);
+        const size_t track_bytes = (size_t)(p - track_at);
         if (i < keep.size() && !keep[(size_t)i]) continue;
         const size_t at = out.size();
-        out.append(head, head_bytes);
+        out.append(head, kPoint3DBinHeadBytes);
         if (moved) {
             double xyz[3], q[3];
             std::memcpy(xyz, &out[at + 8], sizeof xyz);
@@ -250,60 +309,82 @@ std::string filter_points3d_bin(const std::string& src,
     return out;
 }
 
-// The text model, one record per non-comment line -- except images.txt, where
-// a record is two lines and the second may be empty.
+void append_colmap_observations_txt(std::string& out, const std::string& src,
+                                   size_t begin, size_t end, const PointIds& removed,
+                                   bool& associations_filtered) {
+    size_t copy = begin;
+    if (!removed.empty()) {
+        int field = 0;
+        for (size_t pos = begin; pos < end;) {
+            if (std::isspace((unsigned char)src[pos])) {
+                pos++;
+                continue;
+            }
+            const size_t token = pos++;
+            while (pos < end && !std::isspace((unsigned char)src[pos])) pos++;
+            if (++field != 3) continue;
+            field = 0;
+            char* id_end;
+            const uint64_t id = std::strtoull(src.data() + token, &id_end, 10);
+            if (id_end != src.data() + pos || !removed.count(id)) continue;
+            out.append(src, copy, token - copy);
+            out += "-1";
+            copy = pos;
+            associations_filtered = true;
+        }
+    }
+    out.append(src, copy, end - copy);
+}
+
 std::string filter_images_txt(const std::string& src,
                               const std::set<std::string>& drop,
                               std::set<int32_t>& dropped_ids,
-                              const Sim3* moved) {
+                              const Sim3* moved, const PointIds& removed,
+                              bool& associations_filtered) {
     std::string out;
     out.reserve(src.size());
     size_t pos = 0;
-    auto take_line = [&](size_t& at, std::string& line) {
-        if (at >= src.size()) return false;
-        size_t eol = src.find('\n', at);
-        if (eol == std::string::npos) eol = src.size();
-        line = src.substr(at, std::min(eol, src.size()) - at);
-        at = eol + 1;
-        return true;
+    const auto next_line = [&](size_t at) {
+        const size_t eol = src.find('\n', at);
+        return eol == std::string::npos ? src.size() : eol + 1;
     };
-    std::string line;
     while (pos < src.size()) {
         const size_t start = pos;
-        if (!take_line(pos, line)) break;
-        size_t b = 0;
-        while (b < line.size() && std::isspace((unsigned char)line[b])) b++;
-        if (b >= line.size() || line[b] == '#') {
+        pos = next_line(pos);
+        const std::string_view line(src.data() + start, pos - start);
+        if (!is_colmap_image_text_header(line)) {
             out.append(src, start, pos - start);
             continue;
         }
-        // id qw qx qy qz tx ty tz camera_id name
+        // The second line belongs to this image even when it contains no features.
         const size_t obs_start = pos;
-        std::string obs;
-        take_line(pos, obs);
-        int32_t id = 0;
-        char name[1024] = {0};
-        double d[7];
-        int cam = 0;
-        const bool parsed =
-            std::sscanf(line.c_str() + b, "%d %lf %lf %lf %lf %lf %lf %lf %d %1023s",
-                        &id, &d[0], &d[1], &d[2], &d[3], &d[4], &d[5], &d[6],
-                        &cam, name) == 10;
-        if (parsed && drop.count(leaf_of(name))) {
-            dropped_ids.insert(id);
+        pos = next_line(pos);
+        ColmapImageTextRow row;
+        const bool parsed = parse_colmap_image_text_row(line, row);
+        if (parsed && !drop.empty() && drop.count(leaf_of(row.name))) {
+            dropped_ids.insert(row.image_id);
             continue;
         }
         if (parsed && moved) {
-            move_w2c(*moved, d, d + 4);
-            char buf[512];
-            std::snprintf(buf, sizeof buf,
-                          "%d %.17g %.17g %.17g %.17g %.17g %.17g %.17g %d %s\n",
-                          id, d[0], d[1], d[2], d[3], d[4], d[5], d[6], cam, name);
-            out += buf;
-            out.append(src, obs_start, pos - obs_start);
-            continue;
+            move_w2c(*moved, row.qvec.data(), row.tvec.data());
+            const auto& q = row.qvec;
+            const auto& t = row.tvec;
+            char prefix[256];
+            std::snprintf(prefix, sizeof prefix,
+                          "%" PRIu32 " %.17g %.17g %.17g %.17g %.17g %.17g %.17g %" PRIu32 " ",
+                          (uint32_t)row.image_id, q[0], q[1], q[2], q[3], t[0], t[1], t[2],
+                          (uint32_t)row.camera_id);
+            out += prefix;
+            out += row.name;
+            out += '\n';
+        } else {
+            out.append(src, start, obs_start - start);
         }
-        out.append(src, start, pos - start);
+        if (parsed)
+            append_colmap_observations_txt(out, src, obs_start, pos, removed,
+                                           associations_filtered);
+        else
+            out.append(src, obs_start, pos - obs_start);
     }
     return out;
 }
@@ -319,10 +400,8 @@ std::string filter_points3d_txt(const std::string& src,
         size_t eol = src.find('\n', pos);
         if (eol == std::string::npos) eol = src.size();
         const size_t next = eol + 1;
-        size_t b = pos, t = eol;
-        while (b < t && (src[b] == ' ' || src[b] == '\t' || src[b] == '\r')) b++;
-        const bool record = b < t && src[b] != '#';
-        if (!record) {
+        const size_t b = point3d_txt_row_start(src, pos, eol);
+        if (b == std::string::npos) {
             out.append(src, pos, std::min(next, src.size()) - pos);
             pos = next;
             continue;
@@ -340,7 +419,7 @@ std::string filter_points3d_txt(const std::string& src,
         }
         // Rewrite the row: the first eight fields are the point -- its id,
         // xyz, rgb and error -- and the rest is (image_id, point2D_idx) pairs.
-        std::string line = src.substr(b, t - b);
+        std::string line = src.substr(b, eol - b);
         const char* s = line.c_str();
         char* q = nullptr;
         std::string head;
@@ -378,17 +457,6 @@ std::string filter_points3d_txt(const std::string& src,
         pos = next;
     }
     return out;
-}
-
-std::string nerf_ply_rel(const JsonValue& meta) {
-    if (const JsonValue* v = meta.find("ply_file_path")) return v->as_string();
-    return {};
-}
-
-ColmapPoints3D read_points_of(const std::string& dataset_dir,
-                              const std::string& ply_rel) {
-    if (ply_rel.empty()) return {};
-    return read_ply_points((fs::path(dataset_dir) / ply_rel).string());
 }
 
 // The frames a Nerfstudio meta keeps, by the leaf of their file_path.
@@ -494,14 +562,11 @@ void set_string(JsonValue& obj, const char* key, const std::string& value) {
     obj.obj.emplace_back(key, std::move(v));
 }
 
-}  // namespace
-
-
-SparseFormat sparse_format_of(const std::string& dataset_dir) {
+SparseFormat detect_sparse_format(const std::string& dataset_dir, ColmapModelFiles* colmap) {
     std::error_code ec;
     if (fs::exists(fs::path(dataset_dir) / "transforms.json", ec))
         return SparseFormat::Nerfstudio;
-    if (!find_colmap_model(dataset_dir, "").empty()) return SparseFormat::Colmap;
+    if (!find_colmap_model(dataset_dir, "", colmap).empty()) return SparseFormat::Colmap;
     for (fs::directory_iterator it(fs::path(dataset_dir), ec), end;
          !ec && it != end; it.increment(ec)) {
         std::string e = it->path().extension().string();
@@ -509,6 +574,12 @@ SparseFormat sparse_format_of(const std::string& dataset_dir) {
         if (e == ".xml" || e == ".psx") return SparseFormat::Metashape;
     }
     return SparseFormat::None;
+}
+
+}  // namespace
+
+SparseFormat sparse_format_of(const std::string& dataset_dir) {
+    return detect_sparse_format(dataset_dir, nullptr);
 }
 
 
@@ -556,14 +627,12 @@ std::string resolve_sparse_dir(const std::string& path) {
 
 SparseStats read_sparse_stats(const std::string& dataset_dir) {
     SparseStats out;
-    if (sparse_format_of(dataset_dir) != SparseFormat::Colmap) return out;
-    bool text = false;
-    const std::string model = find_colmap_model(dataset_dir, "", &text);
-    if (model.empty()) return out;
+    ColmapModelFiles files;
+    if (detect_sparse_format(dataset_dir, &files) != SparseFormat::Colmap) return out;
     std::map<int32_t, int32_t> index_of_id;
 
-    if (!text) {
-        const std::string im = read_file(fs::path(model) / "images.bin");
+    if (!files.images.text) {
+        const std::string im = read_file(files.images.path);
         const char* p = im.data();
         const char* end = p + im.size();
         if ((size_t)(end - p) < 8) return out;
@@ -590,9 +659,38 @@ SparseStats read_sparse_stats(const std::string& dataset_dir) {
             out.image_points.push_back(seen);
             p += pts * 24;
         }
-        const std::string pt = read_file(fs::path(model) / "points3D.bin");
-        p = pt.data();
-        end = p + pt.size();
+    } else {
+        BufferedInputFile f(files.images.path);
+        std::string line, obs;
+        while (std::getline(f, line)) {
+            if (!is_colmap_image_text_header(line)) continue;
+            std::getline(f, obs);
+            ColmapImageTextRow row;
+            if (!parse_colmap_image_text_row(line, row)) continue;
+            index_of_id[row.image_id] = (int32_t)out.image_names.size();
+            out.image_names.emplace_back(row.name);
+            // x y point3D_id triples; -1 marks a feature that matched nothing.
+            int32_t seen = 0;
+            const char* q = obs.c_str();
+            char* e = nullptr;
+            while (true) {
+                std::strtod(q, &e);
+                if (e == q) break;
+                q = e;
+                std::strtod(q, &e);
+                q = e;
+                const long long pid = std::strtoll(q, &e, 10);
+                if (e == q) break;
+                q = e;
+                seen += pid >= 0 ? 1 : 0;
+            }
+            out.image_points.push_back(seen);
+        }
+    }
+    if (!files.points.text) {
+        const std::string pt = read_file(files.points.path);
+        const char* p = pt.data();
+        const char* end = p + pt.size();
         if ((size_t)(end - p) < 8) return SparseStats{};
         const uint64_t m = read_le<uint64_t>(p);
         out.track_beg.push_back(0);
@@ -613,42 +711,7 @@ SparseStats read_sparse_stats(const std::string& dataset_dir) {
         }
         return out;
     }
-
-    // The text model: images.txt is two lines a record, points3D.txt one.
-    {
-        BufferedInputFile f(fs::path(model) / "images.txt");
-        std::string line, obs;
-        while (std::getline(f, line)) {
-            if (line.empty() || line[0] == '#') continue;
-            std::getline(f, obs);
-            int32_t id = 0, cam = 0;
-            double d[7];
-            char name[1024] = {0};
-            if (std::sscanf(line.c_str(), "%d %lf %lf %lf %lf %lf %lf %lf %d %1023s",
-                            &id, &d[0], &d[1], &d[2], &d[3], &d[4], &d[5], &d[6],
-                            &cam, name) != 10)
-                continue;
-            index_of_id[id] = (int32_t)out.image_names.size();
-            out.image_names.emplace_back(name);
-            // x y point3D_id triples; -1 marks a feature that matched nothing.
-            int32_t seen = 0;
-            const char* q = obs.c_str();
-            char* e = nullptr;
-            while (true) {
-                std::strtod(q, &e);
-                if (e == q) break;
-                q = e;
-                std::strtod(q, &e);
-                q = e;
-                const long long pid = std::strtoll(q, &e, 10);
-                if (e == q) break;
-                q = e;
-                seen += pid >= 0 ? 1 : 0;
-            }
-            out.image_points.push_back(seen);
-        }
-    }
-    BufferedInputFile f(fs::path(model) / "points3D.txt");
+    BufferedInputFile f(files.points.path);
     std::string line;
     out.track_beg.push_back(0);
     while (std::getline(f, line)) {
@@ -743,35 +806,37 @@ namespace {
 // Read everything an edit of `dataset_dir` starts from.
 SparseBaseline load_baseline(const std::string& dataset_dir) {
     SparseBaseline b;
-    b.format = sparse_format_of(dataset_dir);
+    b.format = detect_sparse_format(dataset_dir, &b.colmap);
     std::error_code ec;
     switch (b.format) {
         case SparseFormat::Colmap: {
-            b.model_dir = find_colmap_model(dataset_dir, "", &b.text);
-            if (b.model_dir.empty())
-                throw std::runtime_error("no COLMAP points3D under " + dataset_dir);
-            const fs::path m(b.model_dir);
-            b.images = read_file(m / (b.text ? "images.txt" : "images.bin"));
-            b.points = read_file(m / (b.text ? "points3D.txt" : "points3D.bin"));
-            if (!b.text && fs::exists(m / "frames.bin", ec))
-                b.frames = read_file(m / "frames.bin");
+            b.images = read_file(b.colmap.images.path);
+            b.points = read_file(b.colmap.points.path);
+            const fs::path frames = b.colmap.images.path.parent_path() / "frames.bin";
+            if (fs::exists(frames, ec)) b.frames = read_file(frames);
             break;
         }
         case SparseFormat::Nerfstudio: {
-            b.meta = read_file(fs::path(dataset_dir) / "transforms.json");
-            b.ply_rel = nerf_ply_rel(json_parse(b.meta));
-            if (!b.ply_rel.empty() &&
-                fs::exists(fs::path(dataset_dir) / b.ply_rel, ec))
-                b.cloud = read_ply_points((fs::path(dataset_dir) / b.ply_rel).string());
+            const fs::path root(dataset_dir);
+            b.meta = read_file(root / "transforms.json");
+            const JsonValue meta = json_parse(b.meta);
+            std::string source = dsparse::nerfstudio_ply_path(meta, root);
+            if (!source.empty()) {
+                const fs::path ply = root / source;
+                if (fs::exists(ply, ec)) b.cloud = read_ply_points(ply.string());
+            }
+            // Implicit inputs can carry properties the edited PLY writer does not keep.
+            if (meta.has("ply_file_path")) b.ply_rel = std::move(source);
             break;
         }
         case SparseFormat::Metashape: {
             DatasetParserConfig cfg;
             ColmapPoints3D psx_points;
             const JsonValue meta = metashape_meta(dataset_dir, cfg, &psx_points);
-            const std::string ply_rel = nerf_ply_rel(meta);
-            b.cloud = ply_rel.empty() ? std::move(psx_points)
-                                      : read_points_of(dataset_dir, ply_rel);
+            const JsonValue* ply = meta.find("ply_file_path");
+            b.cloud = ply && !ply->as_string().empty()
+                ? read_ply_points((fs::path(dataset_dir) / ply->as_string()).string())
+                : std::move(psx_points);
             JsonWriter w;
             json_write(w, meta);
             b.meta = w.str();
@@ -1021,6 +1086,8 @@ std::vector<std::string> sparse_write_filtered(const std::string& dataset_dir,
     std::vector<std::string> written;
     std::vector<Staged> staged;
     std::vector<fs::path> backups;
+    size_t images_stage = size_t(-1);
+    bool associations_filtered = false;
     const auto stage = [&](const fs::path& target, const std::string& body, bool backup = true) {
         if (backup) keep_original(target);
         staged.push_back({part_of(target), target});
@@ -1035,23 +1102,39 @@ std::vector<std::string> sparse_write_filtered(const std::string& dataset_dir,
         const std::set<std::string> drop = leaf_set(keep.drop_images);
         switch (b.format) {
             case SparseFormat::Colmap: {
-                const fs::path model(b.model_dir);
+                const auto& images_file = b.colmap.images;
+                const auto& points_file = b.colmap.points;
                 std::set<int32_t> dropped_ids;
                 // A file an earlier save of the session moved has to be written back too.
                 const bool undo = !moved && !b.saved.is_identity();
-                if (!drop.empty() || moved || undo)
-                    stage(model / (b.text ? "images.txt" : "images.bin"),
-                          b.text ? filter_images_txt(b.images, drop, dropped_ids, moved)
-                                 : filter_images_bin(b.images, drop, dropped_ids, moved));
+                const auto removed = removed_point_ids(b.points, points_file.text, keep.points);
+                const bool edit_images = !drop.empty() || moved || undo;
+                const auto stage_images = [&](const std::string& images) {
+                    images_stage = staged.size();
+                    stage(images_file.path, images);
+                };
+                if (edit_images || !removed.empty()) {
+                    const auto images = images_file.text
+                        ? filter_images_txt(b.images, drop, dropped_ids, moved, removed,
+                                            associations_filtered)
+                        : filter_images_bin(b.images, drop, dropped_ids, moved, removed,
+                                            associations_filtered);
+                    if (edit_images || associations_filtered || b.point_associations_filtered)
+                        stage_images(images);
+                } else if (b.point_associations_filtered) {
+                    stage_images(b.images);
+                }
                 // COLMAP itself reads rig_from_world in preference to the image's
                 // own pose, so a model that has the file has to have it moved.
                 if (moved && !b.frames.empty()) {
                     const std::string body = move_frames_bin(b.frames, *moved);
-                    if (!body.empty()) stage(model / "frames.bin", body);
-                } else if (undo && !b.frames.empty()) stage(model / "frames.bin", b.frames);
-                stage(model / (b.text ? "points3D.txt" : "points3D.bin"),
-                      b.text ? filter_points3d_txt(b.points, keep.points, dropped_ids, moved)
-                             : filter_points3d_bin(b.points, keep.points, dropped_ids, moved));
+                    if (!body.empty()) stage(images_file.path.parent_path() / "frames.bin", body);
+                } else if (undo && !b.frames.empty()) {
+                    stage(images_file.path.parent_path() / "frames.bin", b.frames);
+                }
+                stage(points_file.path,
+                      points_file.text ? filter_points3d_txt(b.points, keep.points, dropped_ids, moved)
+                                       : filter_points3d_bin(b.points, keep.points, dropped_ids, moved));
                 break;
             }
             case SparseFormat::Nerfstudio:
@@ -1120,6 +1203,7 @@ std::vector<std::string> sparse_write_filtered(const std::string& dataset_dir,
             drop_parts(i);
             throw;
         }
+        if (i == images_stage) base->point_associations_filtered = associations_filtered;
         if (i + 1 == sparse) base->saved = to;
         const DenseCloud* c = staged[i].cloud;
         if (!c) continue;
@@ -1160,11 +1244,10 @@ std::vector<std::string> sparse_write_model(const std::string& dataset_dir,
         throw std::runtime_error(model.string() + " already exists");
     fs::create_directories(model, ec);
     if (ec) throw std::runtime_error("cannot create " + model.string());
-    const std::string ext = base.text ? ".txt" : ".bin";
-    const fs::path images = model / ("images" + ext);
-    const fs::path points = model / ("points3D" + ext);
+    const fs::path images = model / base.colmap.images.path.filename();
+    const fs::path points = model / base.colmap.points.path.filename();
     const fs::path frames = model / "frames.bin";
-    for (fs::directory_iterator it(base.model_dir, ec), end; !ec && it != end;
+    for (fs::directory_iterator it(base.colmap.images.path.parent_path(), ec), end; !ec && it != end;
          it.increment(ec)) {
         const fs::path name = it->path().filename();
         if (!it->is_regular_file(ec) || it->path().extension() == ".orig" ||
@@ -1175,7 +1258,10 @@ std::vector<std::string> sparse_write_model(const std::string& dataset_dir,
         if (ec) throw std::runtime_error("cannot copy " + it->path().string());
     }
     SparseBaseline b = base;
-    b.model_dir = model.string();
+    b.colmap.cameras.path = model / base.colmap.cameras.path.filename();
+    b.colmap.images.path = images;
+    b.colmap.points.path = points;
+    b.point_associations_filtered = false;
     std::vector<std::string> written = sparse_write_filtered(model_dir, keep, moved, &b);
     // Only what the edit changed was written; the rest is the model as found.
     if (!fs::exists(images, ec)) write_file(images, b.images);
