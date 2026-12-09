@@ -2599,10 +2599,10 @@ SS_MSG(vram_cat_splat_x_pix,
     IT("Splat × pixel"), NL("Splats × pixels"), RU("Сплаты × пиксели"),
     TR("Splat × piksel"));
 
-SS_MSG(vram_cat_image,
-    EN("Images"), JA("画像"), ZH_HANS("图像"), ZH_HANT("影像"), KO("이미지"),
-    DE("Bilder"), FR("Images"), ES("Imágenes"), PT("Imagens"), IT("Immagini"),
-    NL("Beelden"), RU("Изображения"), TR("Görüntüler"));
+SS_MSG(vram_cat_pixel,
+    EN("Pixels"), JA("画素"), ZH_HANS("像素"), ZH_HANT("像素"), KO("픽셀"),
+    DE("Pixel"), FR("Pixels"), ES("Píxeles"), PT("Pixels"), IT("Pixel"),
+    NL("Pixels"), RU("Пиксели"), TR("Pikseller"));
 
 SS_MSG(vram_cat_appearance,
     EN("Appearance"), JA("外観補正"), ZH_HANS("外观校正"), ZH_HANT("外觀校正"),

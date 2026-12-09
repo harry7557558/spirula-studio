@@ -166,7 +166,7 @@ is largest before those resolutions and counts have been measured.
 
 **Forecasting.** ETA integrates the planned resolution stages and splat
 ceilings, including its provisional estimate before the first fitted window.
-Memory projects per-image buffers and per-pixel arena slices at the later
+Memory projects per-pixel buffers and arena slices at the later
 sizes, and the graph includes each resolution boundary. Measurements use the
 batch's actual divisor because disk prefetch can deliver batches out of order
 near a switch. Retained allocations are associated with the finest size seen,

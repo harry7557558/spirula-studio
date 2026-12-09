@@ -37,7 +37,7 @@ static inline bool _has(const TorchTensorView& tv) { return std::get<0>(tv) != 0
 // it dies inside the loss, so it lives in the Loss phase of the alias arena.
 static inline TorchTensorView _pool_alloc_f(const std::string& key, long B, long H, long W, long C) {
     float* p = (float*)DevicePool::global().acquire_dynamic(
-        VramCategory::Image, key, (size_t)(B * H * W * C) * sizeof(float),
+        VramCategory::Pixel, key, (size_t)(B * H * W * C) * sizeof(float),
         PoolPhase::Loss);
     return TorchTensorView((uint64_t)p, 4, {B, H, W, C});
 }
@@ -45,12 +45,12 @@ static inline TorchTensorView _pool_alloc_f(const std::string& key, long B, long
 static inline TorchTensorView _pool_alloc_rgb(const std::string& key, long B, long H,
                                               long W, PixelFormat f) {
     void* p = DevicePool::global().acquire_dynamic(
-        VramCategory::Image, key, pixel_buffer_bytes(f, B * H * W, 3), PoolPhase::Loss);
+        VramCategory::Pixel, key, pixel_buffer_bytes(f, B * H * W, 3), PoolPhase::Loss);
     return TorchTensorView((uint64_t)p, pixel_format_bytes(f), {B, H, W, 3});
 }
 static inline TorchTensorView _pool_alloc_b(const std::string& key, long B, long H, long W) {
     bool* p = (bool*)DevicePool::global().acquire_dynamic(
-        VramCategory::Image, key, (size_t)(B * H * W) * sizeof(bool),
+        VramCategory::Pixel, key, (size_t)(B * H * W) * sizeof(bool),
         PoolPhase::Loss);
     return TorchTensorView((uint64_t)p, 1, {B, H, W, 1});
 }
@@ -1019,7 +1019,7 @@ static void _loss_map_nms_inplace(const TorchTensorView& img,
         return;
     falloff = fmaxf(falloff, 0.0f);
     uint8_t* fails = (uint8_t*)DevicePool::global().acquire_dynamic(
-        VramCategory::Image, key, (size_t)(B * H * W), PoolPhase::Loss);
+        VramCategory::Pixel, key, (size_t)(B * H * W), PoolPhase::Loss);
     auto view = _tv_view4(img);
     loss_map_nms_mask_kernel<<<_LAUNCH_ARGS_3D(W, H, B, 32, 32, 1)>>>(view, fails);
     CHECK_DEVICE_ERROR(cudaGetLastError());

@@ -46,15 +46,15 @@
 #include <cstddef>
 
 
-// VRAM report buckets: splat / splat x pixel / image / appearance / viewer /
+// VRAM report buckets: splat / splat x pixel / pixel / appearance / viewer /
 // other.
 enum class VramCategory : uint8_t {
     Splat = 0,   // per-splat params, gradients, optimizer state, densify aux
     // Scratch sized by (camera, gaussian), visible or splat-tile PAIRS, and
-    // the alias arena: the one category that grows during training. Splat is
+    // the alias arena: the one category that grows with the splats. Splat is
     // sized for cap_max (POOL_LIVE_SPLAT_TABLE) -- docs/notes/vram-splat-x-pixel.md.
     SplatXPix,
-    Image,       // per-image buffers: render outputs, GT, loss maps, img grads
+    Pixel,       // per-pixel buffers: render outputs, GT, loss maps, image grads
     Appearance,  // bilagrid / background-SH / PPISP / color-space / color-shift
     Viewer,      // interactive viewer + sync visualizer caches and scratch
     Other,       // camera tables, data-manager staging, misc scratch
@@ -160,23 +160,23 @@ enum class SaveClass : uint8_t {
   X(EngVOpacitiesQ                 , "eng.v_opacities_q",                 Splat    , Never)  /* +.q/.qb */ \
   X(EngVFeaturesDcQ                , "eng.v_features_dc_q",               Splat    , Never)  /* +.q/.qb */ \
   X(EngVFeaturesShQ                , "eng.v_features_sh_q",               Splat    , Never)  /* +.q/.qb */ \
-  X(EngVRgb                        , "eng.v_rgb",                         Image    , Never) \
-  X(EngVDepth                      , "eng.v_depth",                       Image    , Never) \
-  X(EngVTs                         , "eng.v_Ts",                          Image    , Never) \
-  X(EngVDepthNormal                , "eng.v_depth_normal",                Image    , Never) \
-  X(EngVRenderNormal               , "eng.v_render_normal",               Image    , Never) \
-  X(EngVRefDepth                   , "eng.v_ref_depth",                   Image    , Never) \
-  X(EngVRefNormal                  , "eng.v_ref_normal",                  Image    , Never) \
-  X(EngVRgbDist                    , "eng.v_rgb_dist",                    Image    , Never) \
-  X(EngVDepthDist                  , "eng.v_depth_dist",                  Image    , Never) \
-  X(EngVNormalDist                 , "eng.v_normal_dist",                 Image    , Never) \
-  X(EngVMedianDepth                , "eng.v_median_depth",                Image    , Never) \
-  X(EngVMedianNormal               , "eng.v_median_normal",               Image    , Never) \
-  X(EngVLosses                     , "eng.v_losses",                      Image    , Never) \
+  X(EngVRgb                        , "eng.v_rgb",                         Pixel    , Never) \
+  X(EngVDepth                      , "eng.v_depth",                       Pixel    , Never) \
+  X(EngVTs                         , "eng.v_Ts",                          Pixel    , Never) \
+  X(EngVDepthNormal                , "eng.v_depth_normal",                Pixel    , Never) \
+  X(EngVRenderNormal               , "eng.v_render_normal",               Pixel    , Never) \
+  X(EngVRefDepth                   , "eng.v_ref_depth",                   Pixel    , Never) \
+  X(EngVRefNormal                  , "eng.v_ref_normal",                  Pixel    , Never) \
+  X(EngVRgbDist                    , "eng.v_rgb_dist",                    Pixel    , Never) \
+  X(EngVDepthDist                  , "eng.v_depth_dist",                  Pixel    , Never) \
+  X(EngVNormalDist                 , "eng.v_normal_dist",                 Pixel    , Never) \
+  X(EngVMedianDepth                , "eng.v_median_depth",                Pixel    , Never) \
+  X(EngVMedianNormal               , "eng.v_median_normal",               Pixel    , Never) \
+  X(EngVLosses                     , "eng.v_losses",                      Pixel    , Never) \
   /* ---- render scratch ---- */ \
-  X(EngDepthNormal                 , "eng.depth_normal",                  Image    , Never) \
-  X(EngMedianNormal                , "eng.median_normal",                 Image    , Never) \
-  X(EngLossMap                     , "eng.loss_map",                      Image    , Never) \
+  X(EngDepthNormal                 , "eng.depth_normal",                  Pixel    , Never) \
+  X(EngMedianNormal                , "eng.median_normal",                 Pixel    , Never) \
+  X(EngLossMap                     , "eng.loss_map",                      Pixel    , Never) \
   /* ---- projection scratch ---- */ \
   X(ProjAabb                       , "proj.aabb",                         SplatXPix, Never) \
   X(ProjDepths                     , "proj.depths",                       SplatXPix, Never) \
@@ -195,16 +195,16 @@ enum class SaveClass : uint8_t {
   X(IsectIdsB                      , "isect.ids_b",                       SplatXPix, Never) \
   X(IsectFlatA                     , "isect.flat_a",                      SplatXPix, Never) \
   X(IsectFlatB                     , "isect.flat_b",                      SplatXPix, Never) \
-  X(IsectTileActive                , "isect.tile_active",                 Image    , Never) \
-  X(IsectTileRays                  , "isect.tile_rays",                   Image    , Never) \
+  X(IsectTileActive                , "isect.tile_active",                 Pixel    , Never) \
+  X(IsectTileRays                  , "isect.tile_rays",                   Pixel    , Never) \
   /* ---- render outputs ---- */ \
-  X(RenderTs                       , "render.Ts",                         Image    , Never) \
-  X(RenderLastIds                  , "render.last_ids",                   Image    , Never) \
-  X(RenderMedian                   , "render.median",                     Image    , Never) \
-  X(RenderScore                    , "render.score",                      Image    , Never) \
+  X(RenderTs                       , "render.Ts",                         Pixel    , Never) \
+  X(RenderLastIds                  , "render.last_ids",                   Pixel    , Never) \
+  X(RenderMedian                   , "render.median",                     Pixel    , Never) \
+  X(RenderScore                    , "render.score",                      Pixel    , Never) \
   /* render/distortion channel tuples: sub-buffers ".rgb"/".depth"/".normal" */ \
-  X(Renders                        , "renders",                           Image    , Never) \
-  X(Distortions                    , "distortions",                       Image    , Never) \
+  X(Renders                        , "renders",                           Pixel    , Never) \
+  X(Distortions                    , "distortions",                       Pixel    , Never) \
   /* ---- raster backward scratch ---- */ \
   X(RasterBwdAccumWeight           , "raster_bwd.accum_weight",           Splat    , Never) \
   X(RasterBwdVViewmats             , "raster_bwd.v_viewmats",             Other    , Never) \
@@ -244,10 +244,10 @@ enum class SaveClass : uint8_t {
   /* ---- meshing scratch ---- */ \
   X(MeshingRenderRadii             , "meshing.render.radii",              Splat    , Never) \
   /* ---- per-pixel-loss scratch ---- */ \
-  X(PplLosses                      , "ppl.losses",                        Image    , Never) \
-  X(PplRawLosses                   , "ppl.raw_losses",                    Image    , Never) \
-  X(PplTotalLosses                 , "ppl.total_losses",                  Image    , Never) \
-  X(PplVRawLosses                  , "ppl.v_raw_losses",                  Image    , Never) \
+  X(PplLosses                      , "ppl.losses",                        Pixel    , Never) \
+  X(PplRawLosses                   , "ppl.raw_losses",                    Pixel    , Never) \
+  X(PplTotalLosses                 , "ppl.total_losses",                  Pixel    , Never) \
+  X(PplVRawLosses                  , "ppl.v_raw_losses",                  Pixel    , Never) \
   /* ---- bilagrid rgb ---- */ \
   X(EngBgRgbGrids                  , "eng.bg.rgb.grids",                  Appearance, Always) \
   /* ---- bilagrid depth ---- */ \
@@ -281,8 +281,8 @@ enum class SaveClass : uint8_t {
   X(EngBgSkyShCoeffs               , "eng.bg_sky.sh_coeffs",              Appearance, Always) \
   X(EngBgSkyG1                     , "eng.bg_sky.g1",                     Appearance, Resume) \
   X(EngBgSkyG2                     , "eng.bg_sky.g2",                     Appearance, Resume) \
-  X(EngBgSkyImage                  , "eng.bg_sky.image",                  Image    , Never) \
-  X(EngBgSkyImageBwd               , "eng.bg_sky.image_bwd",              Image    , Never) \
+  X(EngBgSkyImage                  , "eng.bg_sky.image",                  Pixel    , Never) \
+  X(EngBgSkyImageBwd               , "eng.bg_sky.image_bwd",              Pixel    , Never) \
   X(EngBgSkyRgbPost                , "eng.bg_sky.rgb_post",               Appearance, Never) \
   X(EngBgExponentByCam             , "eng.bg.exponent_by_cam",            Appearance, Never) \
   X(EngBgSkyVSh                    , "eng.bg_sky.v_sh",                   Appearance, Never) \
@@ -290,7 +290,7 @@ enum class SaveClass : uint8_t {
   X(EngBgSkySvParams               , "eng.bg_sky.sv_params",              Appearance, Always) \
   X(EngBgSkySvG1                   , "eng.bg_sky.sv_g1",                  Appearance, Resume) \
   X(EngBgSkySvG2                   , "eng.bg_sky.sv_g2",                  Appearance, Resume) \
-  X(EngBgSkySvLse                  , "eng.bg_sky.sv_lse",                 Image    , Never) \
+  X(EngBgSkySvLse                  , "eng.bg_sky.sv_lse",                 Pixel    , Never) \
   X(EngBgSkyVSv                    , "eng.bg_sky.v_sv",                   Appearance, Never) \
   /* ---- PPISP ---- */ \
   X(EngPpispParams                 , "eng.ppisp.params",                  Appearance, Always) \
@@ -311,17 +311,17 @@ enum class SaveClass : uint8_t {
   /* ---- color space ---- */ \
   X(ColorSpaceSplatMatrix          , "color_space.splat_matrix",          Appearance, Always) \
   X(ColorSpaceImageMatrix          , "color_space.image_matrix",          Appearance, Always) \
-  X(ColorSpaceFwdPost              , "color_space.fwd_post",              Image    , Never) \
-  X(EngAppearancePost              , "eng.appearance.post",               Image    , Never) \
-  X(EngAppearanceLinear            , "eng.appearance.linear",             Image    , Never) \
-  X(EngAppearanceRaw16             , "eng.appearance.raw16",              Image    , Never) \
+  X(ColorSpaceFwdPost              , "color_space.fwd_post",              Pixel    , Never) \
+  X(EngAppearancePost              , "eng.appearance.post",               Pixel    , Never) \
+  X(EngAppearanceLinear            , "eng.appearance.linear",             Pixel    , Never) \
+  X(EngAppearanceRaw16             , "eng.appearance.raw16",              Pixel    , Never) \
   /* ---- ground-truth staging ---- */ \
-  X(GtRgb                          , "gt.rgb",                            Image    , Never) \
-  X(GtDepth                        , "gt.depth",                          Image    , Never) \
-  X(GtNormal                       , "gt.normal",                         Image    , Never) \
-  X(GtAlpha                        , "gt.alpha",                          Image    , Never) \
-  X(GtStagingU8                    , "gt.staging_u8",                     Image    , Never) \
-  X(GtStagingU16                   , "gt.staging_u16",                    Image    , Never) \
+  X(GtRgb                          , "gt.rgb",                            Pixel    , Never) \
+  X(GtDepth                        , "gt.depth",                          Pixel    , Never) \
+  X(GtNormal                       , "gt.normal",                         Pixel    , Never) \
+  X(GtAlpha                        , "gt.alpha",                          Pixel    , Never) \
+  X(GtStagingU8                    , "gt.staging_u8",                     Pixel    , Never) \
+  X(GtStagingU16                   , "gt.staging_u16",                    Pixel    , Never) \
   /* ---- camera table ---- */ \
   X(CamViewmats                    , "cam.viewmats",                      Other    , Never) \
   X(CamIntrins                     , "cam.intrins",                       Other    , Never) \
@@ -341,12 +341,12 @@ enum class SaveClass : uint8_t {
   X(RdtedMaxDepth                  , "rdted_max_depth",                   Other    , Never) \
   X(SemiOffloadedAdamBuf           , "semi_offloaded_adam_buf",           Other    , Never) \
   X(SsimScalar                     , "ssim_scalar",                       Other    , Never) \
-  X(SsimMaskWeight                 , "ssim.mask_weight",                  Image    , Never) \
-  X(SsimBlurred                    , "ssim.blurred",                      Image    , Never) \
-  X(SsimBlurNorm                   , "ssim.blur_norm",                    Image    , Never) \
-  X(SsimBlurGrad                   , "ssim.blur_grad",                    Image    , Never) \
-  X(ScielabMaskWeight              , "scielab.mask_weight",               Image    , Never) \
-  X(FlipMaskWeight                 , "flip.mask_weight",                  Image    , Never) \
+  X(SsimMaskWeight                 , "ssim.mask_weight",                  Pixel    , Never) \
+  X(SsimBlurred                    , "ssim.blurred",                      Pixel    , Never) \
+  X(SsimBlurNorm                   , "ssim.blur_norm",                    Pixel    , Never) \
+  X(SsimBlurGrad                   , "ssim.blur_grad",                    Pixel    , Never) \
+  X(ScielabMaskWeight              , "scielab.mask_weight",               Pixel    , Never) \
+  X(FlipMaskWeight                 , "flip.mask_weight",                  Pixel    , Never) \
   /* ---- densify scratch ---- */ \
   X(DensifyQuantileTemp            , "densify_quantile_temp",             Other    , Never) \
   X(DensifyMapNorm                 , "densify_map_norm",                  Other    , Never) \
@@ -472,7 +472,7 @@ constexpr const char* to_string(VramCategory c) {
     switch (c) {
         case VramCategory::Splat:      return "splat";
         case VramCategory::SplatXPix:  return "splat x pixel";
-        case VramCategory::Image:      return "image";
+        case VramCategory::Pixel:      return "pixel";
         case VramCategory::Appearance: return "appearance";
         case VramCategory::Viewer:     return "viewer";
         case VramCategory::Other:      return "other";

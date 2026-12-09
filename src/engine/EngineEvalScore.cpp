@@ -259,7 +259,7 @@ std::vector<EngineScoredView> engine_score_views(const EngineScoreConfig& cfg) {
     pool.begin_phase(PoolPhase::Loss, score_reserve(H, W, has_mask, cfg));
     const size_t img_bytes = (size_t)(H * W * 3) * sizeof(float);
     auto buffer = [&](const char* key, size_t size) {
-        return (uint64_t)pool.acquire_dynamic(VramCategory::Image, std::string("eng.eval_score.") + key,
+        return (uint64_t)pool.acquire_dynamic(VramCategory::Pixel, std::string("eng.eval_score.") + key,
                                               size, PoolPhase::Loss);
     };
     const uint64_t mask01 = has_mask ? buffer("mask", (size_t)(H * W)) : 0;
