@@ -788,6 +788,17 @@ void engine_scene_set_background_sh(int slot, int sh_degree,
 // `params` is [7 * cells] floats (core/SphericalVoronoi.h); null clears it.
 void engine_scene_set_background_sv(int slot, int cells, int version, TorchTensorView params,
                                    int transfer = 0, bool is_linear = false);
+// An equirectangular picture a viewer can show in the slot's sky
+// (engine_scene_bind_fill): RGBA8 display sRGB, row 0 the zenith, named by a
+// non-zero `key`. Null frees it.
+void engine_scene_set_background_image(int slot, const uint32_t* rgba, int w, int h,
+                                       uint64_t key);
+// The key of the picture the slot holds, 0 for none.
+uint64_t engine_scene_background_image_key(int slot);
+// After engine_scene_activate, for this render only: 1 fills the sky with
+// `rgb` (display sRGB), 2 with the slot's picture, `rot` (row-major) taking
+// world rays into its frame (BackgroundImageFrame). Else the slot's own sky.
+void engine_scene_bind_fill(int slot, int mode, const float rgb[3], const float rot[9]);
 
 // Overwrite one attribute array of a loaded slot in place, at the shape
 // engine_scene_set_data_3dgs uploaded it with. `field` names one of means /

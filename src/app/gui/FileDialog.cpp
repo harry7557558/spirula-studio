@@ -119,7 +119,7 @@ void FileDialog::open(const std::string& title, Mode mode,
                                   : mode == Mode::FileOrFolder
                                       ? NativeDialog::Mode::FileOrFolder
                                       : NativeDialog::Mode::File;
-    if (_use_native && NativeDialog::available()) {
+    if (s_use_native && NativeDialog::available()) {
         // A second request while one is up is a repeated click, not a reason
         // to put the fallback browser on top of the system picker.
         if (_native.busy()) return;

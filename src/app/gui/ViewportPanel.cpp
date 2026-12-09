@@ -13,14 +13,17 @@
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/TrainFields.h"
 #include "app/gui/GlLoader.h"   // GL types + 1.1 entry points
+#include "app/gui/render/Panorama.h"
 
 #include "imgui.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include "core/Env.h"
 
 namespace msg = spirula::i18n::msg::gui;
@@ -628,6 +631,62 @@ void ViewportPanel::build_request(ViewRequest& q, int W, int H) const {
     q.grid_dist = nav_dist() / _m2s_scale;
     model_point(_cam.target, q.grid_target);
     q.cam_size_scale = _frustum_scale;
+    if (background_options()) background_request(q);
+}
+
+// The picture's frame is the viewport's: its top row on world_up, its middle
+// column on +X (+Y when up is near X), turned by the heading.
+void ViewportPanel::background_request(ViewRequest& q) const {
+    q.bg_mode = _bg_mode;
+    for (int k = 0; k < 3; k++) q.bg_color[k] = _bg_color[k];
+    if (_bg_mode != 2) return;
+    q.bg_picture = _bg_picture;
+    float u[3] = {_cam.world_up[0], _cam.world_up[1], _cam.world_up[2]};
+    float f[3] = {1.0f, 0.0f, 0.0f};
+    if (std::fabs(u[0]) > 0.9f) { f[0] = 0.0f; f[1] = 1.0f; }
+    const float fu = f[0] * u[0] + f[1] * u[1] + f[2] * u[2];
+    for (int k = 0; k < 3; k++) f[k] -= fu * u[k];
+    const float fn = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+    for (float& v : f) v /= fn;
+    const float y[3] = {u[1] * f[2] - u[2] * f[1], u[2] * f[0] - u[0] * f[2],
+                        u[0] * f[1] - u[1] * f[0]};
+    const float a = _bg_heading * 3.14159265f / 180.0f, c = std::cos(a), s = std::sin(a);
+    // Rows: world -> picture, the heading turning about the picture's +Z.
+    float B[9];
+    for (int k = 0; k < 3; k++) {
+        B[k] = c * f[k] - s * y[k];
+        B[3 + k] = s * f[k] + c * y[k];
+        B[6 + k] = u[k];
+    }
+    // The request's frame is the model's: world = _m2s rotation / scale.
+    for (int r = 0; r < 3; r++)
+        for (int k = 0; k < 3; k++) {
+            float v = 0.0f;
+            for (int m = 0; m < 3; m++) v += B[r * 3 + m] * _m2s[m * 4 + k];
+            q.bg_rot[r * 3 + k] = v / _m2s_scale;
+        }
+}
+
+void ViewportPanel::load_background_picture() {
+    _bg_picture = nullptr;
+    _bg_error.clear();
+    if (_bg_image.empty()) return;
+    std::vector<uint8_t> rgb;
+    int w = 0, h = 0;
+    _bg_error = gui::render::load_panorama(_bg_image, (int)colorspace::Transfer::Srgb, rgb, w, h);
+    if (!_bg_error.empty()) return;
+    // Past 16384 wide the viewport cannot show the detail; 4 bytes a texel of VRAM.
+    while (w > 16384) gui::render::halve(rgb, w, h);
+    auto pic = std::make_shared<ViewerBackgroundPicture>();
+    pic->w = w;
+    pic->h = h;
+    pic->rgba.resize((size_t)w * h);
+    for (size_t i = 0; i < pic->rgba.size(); i++)
+        pic->rgba[i] = (uint32_t)rgb[3 * i] | (uint32_t)rgb[3 * i + 1] << 8 |
+                       (uint32_t)rgb[3 * i + 2] << 16 | 0xff000000u;
+    static std::atomic<uint64_t> next_key{0};
+    pic->key = ++next_key;
+    _bg_picture = std::move(pic);
 }
 
 // The grid's cell size, as the control row shows it; "" with the grid off.
@@ -1859,6 +1918,59 @@ void ViewportPanel::draw_options(bool engine) {
         ImGui::TreePop();
     }
 
+    // ---- what shows behind the model ----
+    if (background_options() &&
+        ui::TreeNodeEx(msg::viewport_sec_background, ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::SetNextItemWidth(px(120.0f));
+        const int was = _bg_mode;
+        if (ui::ComboWithHelpRaw("##bgmode", &_bg_mode, msg::viewport_bg_help,
+                                 {{msg::viewport_bg_sky, msg::viewport_bg_sky_help},
+                                  {msg::viewport_bg_solid, msg::viewport_bg_solid_help},
+                                  {msg::viewport_bg_image, msg::viewport_bg_image_help}})) {
+            // The picture is held only while it shows; back on, it is read again.
+            if (was == 2) _bg_picture = nullptr;
+            if (_bg_mode == 2) load_background_picture();
+            _dirty = true;
+        }
+        if (_bg_mode == 1) {
+            ImGui::SameLine();
+            if (ui::ColorEdit3Raw("##bgcol", _bg_color, ImGuiColorEditFlags_NoInputs))
+                _dirty = true;
+        } else if (_bg_mode == 2) {
+            ImGui::SameLine();
+            if (ui::IconButtonRaw("##bgimage_pick", Icon::Folder)) {
+                std::string dir;
+                if (!_bg_image.empty()) {
+                    std::error_code ec;
+                    dir = std::filesystem::u8path(_bg_image).parent_path().u8string();
+                    if (!std::filesystem::is_directory(std::filesystem::u8path(dir), ec))
+                        dir.clear();
+                }
+                _bg_dialog.open(msg::viewport_bg_image.get(), FileDialog::Mode::File,
+                                {".png", ".jpg", ".jpeg", ".hdr", ".exr"}, dir);
+            }
+            ui::help_on_hover(msg::viewport_bg_image_help);
+            // The name alone, red when it did not load; the path or why on hover.
+            std::string name = "-";
+            if (!_bg_image.empty())
+                name = std::filesystem::u8path(_bg_image).filename().u8string();
+            const std::string shown = ui::detail::elide_end(name.c_str(), px(150.0f));
+            ImGui::SameLine();
+            if (!_bg_error.empty()) ui::TextColoredRaw(kErr, shown);
+            else ui::TextRaw(shown);
+            if (!_bg_image.empty() && ImGui::IsItemHovered())
+                ui::SetTooltipRaw(_bg_error.empty() ? _bg_image : _bg_error);
+            if (_bg_picture) {
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ui::SliderFloatRaw("##bgheading", &_bg_heading, 0.0f, 360.0f,
+                                       "%.0f\xc2\xb0"))
+                    _dirty = true;
+                ui::help_on_hover(msg::viewport_bg_heading_help);
+            }
+        }
+        ImGui::TreePop();
+    }
+
     // ---- how the model is rendered ----
     if (!engine || (_mode == Mode::Hardware && !_scene_options)) return;
     if (!ui::TreeNodeEx(msg::viewport_sec_rendering, ImGuiTreeNodeFlags_DefaultOpen)) return;
@@ -1928,6 +2040,12 @@ void ViewportPanel::draw_scene_options() {
 void ViewportPanel::draw(bool training, int step) {
     const double now = ImGui::GetTime();
     note_motion(now);
+    // Every frame, not in the options: a pick outlives the overlay closing.
+    if (_bg_dialog.draw()) {
+        _bg_image = _bg_dialog.result();
+        load_background_picture();
+        _dirty = true;
+    }
     // Seconds per training step, from the steps the caller reports. Measured
     // here rather than taken from the trainer's own timing because what the
     // refresh has to be paced against is how fast the number it displays is
