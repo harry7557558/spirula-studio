@@ -2187,14 +2187,34 @@ public:
             return x;
         };
         const double scale = modelScaleOf(m);
+        auto score = [&](const TwoViewMatches& p) {
+            return (int)p.matches.size() < min_matches ? -1.0
+                : pairAgreement(m, p, max_error_px, scale);
+        };
+        const size_t pairs = db_.pairs.size();
+        std::vector<double> scores;
+        constexpr int64_t grain = 256;
+        if (pairs > grain && opt_.threads != 1) {
+            auto& pool = bacpu::Pool::get();
+            const int workers = opt_.threads > 0 ? std::min(opt_.threads, pool.size()) : pool.size();
+            if (workers > 1) {
+                scores.resize(pairs);
+                const int tasks = bacpu::taskCount(pairs, grain, 8 * workers);
+                pool.run(tasks, workers, [&](int task, int) {
+                    int64_t lo, hi;
+                    bacpu::taskRange(pairs, tasks, task, lo, hi);
+                    for (int64_t i = lo; i < hi; i++) scores[i] = score(db_.pairs[i]);
+                });
+            }
+        }
         std::vector<std::pair<size_t, size_t>> against;   // pairs tested that the model does not reproduce
-        for (const TwoViewMatches& p : db_.pairs) {
-            if ((int)p.matches.size() < min_matches) continue;
+        // Consume in database order so path disputes and union roots stay unchanged.
+        for (size_t i = 0; i < pairs; i++) {
+            const TwoViewMatches& p = db_.pairs[i];
+            const double frac = scores.empty() ? score(p) : scores[i];
+            if (frac < 0) continue;
             auto a = pos.find(p.image1);
             auto b = pos.find(p.image2);
-            if (a == pos.end() || b == pos.end()) continue;
-            double frac = pairAgreement(m, p, max_error_px, scale);
-            if (frac < 0) continue;
             st.pairs_tested++;
             st.fractions.push_back(frac);
             if (frac < min_pair_frac) {
