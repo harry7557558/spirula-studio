@@ -1,4 +1,4 @@
-// Telemetry: the five carriers on synthetic files, and the checks on
+// Telemetry: the carriers and DJI SRT dialects on synthetic files, and the checks on
 // synthetic readings. With file arguments it prints what each file carries.
 #include <cmath>
 #include <cstdio>
@@ -968,6 +968,212 @@ static void test_avata_hover() {
 }
 
 // ================
+// DJI SRT subtitles: one cue per dialect, coordinates made up
+// ================
+
+static Telemetry read_srt(const std::string& text, const std::string& tag) {
+    Telemetry tm;
+    std::string err;
+    check(telemetry_read((const uint8_t*)text.data(), text.size(), tm, err), tag + "read (" + err + ")");
+    return tm;
+}
+
+static std::string srt_cue(int n, const char* range, const std::string& body) {
+    return std::to_string(n) + "\n" + range + "\n" + body + "\n\n";
+}
+
+static void test_srt_current() {
+    // A BOM and CRLF, as Windows tools leave them; FrameCnt and decimal units.
+    std::string text = "\xEF\xBB\xBF";
+    const char* ranges[3] = {"00:00:00,000 --> 00:00:00,033", "00:00:00,033 --> 00:00:00,066",
+                             "00:00:00,066 --> 00:00:00,100"};
+    for (int i = 0; i < 3; i++) {
+        std::string cue = srt_cue(i + 1, ranges[i],
+                                  "<font size=\"28\">FrameCnt: " + std::to_string(i + 1) + ", DiffTime: 33ms\n"
+                                  "2026-01-02 10:00:00.0" + std::to_string(33 * i) + "\n"
+                                  "[iso: 220] [shutter: 1/100.0] [fnum: 2.8] [ev: -0.7] [ct: 5555, tint: 0] "
+                                  "[color_md: default] [ae_meter_md: 1] [dzoom_ratio: 1.00], [latitude: 10.25000" +
+                                  std::to_string(i) + "] [longitude: -20.5] [rel_alt: 3.000 abs_alt: 519.726] "
+                                  "[gb_yaw: -162.8 gb_pitch: 0.0 gb_roll: 0.0] [shift x: 0.00, y: 0.00] </font>");
+        for (size_t k = 0; k < cue.size(); k++)
+            if (cue[k] == '\n') cue.insert(k++, 1, '\r');
+        text += cue;
+    }
+    const Telemetry tm = read_srt(text, "srt current: ");
+    check(tm.carrier == TelemetryCarrier::DjiSrt && tm.gps.size() == 3 && tm.exposure.size() == 3,
+          "srt current: 3 fixes and 3 exposures");
+    if (tm.gps.size() == 3) {
+        const TelemetryGps& g = tm.gps[2];
+        check(close_to(g.t, 0.066, 1e-9) && close_to(g.lat, 10.250002, 1e-12) && close_to(g.lon, -20.5, 1e-12),
+              "srt current: third fix at its cue's start");
+        check(g.fix && g.has_alt && close_to(g.alt, 519.726, 1e-9) && g.has_rel_alt && close_to(g.rel_alt, 3.0, 1e-9),
+              "srt current: abs_alt and rel_alt");
+    }
+    if (tm.exposure.size() == 3) {
+        const TelemetryExposure& e = tm.exposure[0];
+        check(e.iso == 220 && close_to(e.shutter, 0.01, 1e-12) && close_to(e.fnum, 2.8, 1e-12) &&
+                  e.color_temp == 5555 && e.has_ev && close_to(e.ev, -0.7, 1e-12),
+              "srt current: ISO, shutter, f-number, ct, EV");
+    }
+    check(close_to(tm.video_fps, 1 / 0.033, 1e-6) && close_to(tm.video_duration, 0.1, 1e-9), "srt current: fps, duration");
+    check(has_note(tm, "gimbal angles in 3 cues", false), "srt current: gimbal angles noted");
+}
+
+static void test_srt_legacy() {
+    // Mavic 2 and Air 2S, 2018-2022: spaced colons, x100 f-number, "longtitude".
+    std::string m2 = srt_cue(1, "00:00:00,000 --> 00:00:00,040",
+                             "<font size=\"36\">SrtCnt : 1, DiffTime : 40ms\n2020-08-12 08:55:21,745,078\n"
+                             "[iso : 100] [shutter : 1/4000.0] [fnum : 280] [ev : 0] [ct : 5574] [color_md : default] "
+                             "[focal_len : 280] [latitude : -30.5] [longtitude : -50.25] [altitude: 74.725998] </font>");
+    Telemetry tm = read_srt(m2, "srt mavic 2: ");
+    check(tm.gps.size() == 1 && close_to(tm.gps[0].lon, -50.25, 1e-12) && tm.gps[0].has_alt &&
+              close_to(tm.gps[0].alt, 74.725998, 1e-9) && !tm.gps[0].has_rel_alt,
+          "srt mavic 2: longtitude, altitude");
+    check(tm.exposure.size() == 1 && close_to(tm.exposure[0].fnum, 2.8, 1e-12) &&
+              close_to(tm.exposure[0].shutter, 1 / 4000.0, 1e-15),
+          "srt mavic 2: fnum 280 is f/2.8");
+
+    // Phantom 4 and Mavic Pro, 2016-2018: GPS(lon, lat, satellites), one cue a second.
+    std::string pro = srt_cue(1, "00:00:01,000 --> 00:00:02,000",
+                              "HOME(140.25,-20.5) 2017.08.05 14:11:51\nGPS(140.25,-20.5,16) BAROMETER:1.9\n"
+                              "ISO:100 Shutter:60 EV: Fnum:2.2") +
+                      srt_cue(2, "00:00:02,000 --> 00:00:03,000",
+                              "HOME(140.25,-20.5) 2017.8.5 14:11:52\nGPS(140.2501,-20.5001,3) Hb:2.0 Hs:2.0\n"
+                              "ISO:100 TV:60 EV:-1/3 IR:F2.8");
+    tm = read_srt(pro, "srt mavic pro: ");
+    check(tm.gps.size() == 2 && close_to(tm.gps[0].lat, -20.5, 1e-12) && close_to(tm.gps[0].lon, 140.25, 1e-12) &&
+              close_to(tm.gps[0].t, 1.0, 1e-12) && !tm.gps[0].has_alt && close_to(tm.gps[0].rel_alt, 1.9, 1e-12),
+          "srt mavic pro: longitude first, barometer as rel alt");
+    check(tm.gps.size() == 2 && tm.gps[0].fix && !tm.gps[1].fix && close_to(tm.gps[1].rel_alt, 2.0, 1e-12),
+          "srt mavic pro: 3 satellites is no fix; Hb");
+    check(tm.exposure.size() == 2 && close_to(tm.exposure[0].shutter, 1 / 60.0, 1e-15) &&
+              close_to(tm.exposure[0].fnum, 2.2, 1e-12) && !tm.exposure[0].has_ev &&
+              close_to(tm.exposure[1].ev, -1 / 3.0, 1e-12) && close_to(tm.exposure[1].fnum, 2.8, 1e-12),
+          "srt mavic pro: Shutter:60, an empty EV, TV, IR:F2.8");
+    check(tm.video_fps == 0 && close_to(tm.video_duration, 3.0, 1e-12), "srt mavic pro: no frame rate at 1 Hz");
+
+    // Mavic Mini and Phantom 4 RTK: comma-separated "key value" items.
+    tm = read_srt(srt_cue(1, "00:00:00,000 --> 00:00:01,000",
+                          "F/2.8, SS 30.15, ISO 260, EV -1.7, GPS (-120.5, 40.25, 17), HOME (-120.5, 40.24, 7.60m), "
+                          "D 221.21m, H 200.70m, H.S 1.50m/s, V.S n/a, F.PRY (2.7\xC2\xB0, -7.0\xC2\xB0, 110.1\xC2\xB0), "
+                          "G.PRY (-24.4\xC2\xB0, 0.0\xC2\xB0, 110.4\xC2\xB0)"),
+                  "srt mini: ");
+    check(tm.gps.size() == 1 && close_to(tm.gps[0].lat, 40.25, 1e-12) && close_to(tm.gps[0].lon, -120.5, 1e-12) &&
+              close_to(tm.gps[0].rel_alt, 200.7, 1e-12) && close_to(tm.gps[0].speed, 1.5, 1e-12),
+          "srt mini: GPS, H and H.S");
+    check(tm.exposure.size() == 1 && close_to(tm.exposure[0].shutter, 1 / 30.15, 1e-15) &&
+              close_to(tm.exposure[0].fnum, 2.8, 1e-12) && close_to(tm.exposure[0].ev, -1.7, 1e-12),
+          "srt mini: F/, SS, EV");
+    check(has_note(tm, "gimbal angles in 1 cues", false), "srt mini: G.PRY noted");
+
+    // Matrice 300: GPS(lat, lon, 0.0M).
+    tm = read_srt(srt_cue(1, "00:00:00,000 --> 00:00:01,000", "2022.06.21 16:06:17\nGPS(36.5,-6.25,0.0M) BAROMETER:0.3M"),
+                  "srt m300: ");
+    check(tm.gps.size() == 1 && close_to(tm.gps[0].lat, 36.5, 1e-12) && close_to(tm.gps[0].lon, -6.25, 1e-12) &&
+              close_to(tm.gps[0].rel_alt, 0.3, 1e-12),
+          "srt m300: latitude first");
+}
+
+static void test_srt_edge_cases() {
+    // A Mavic Air 2 firmware wrote radians under the degree keys.
+    std::string rad;
+    for (int i = 0; i < 2; i++)
+        rad += srt_cue(i + 1, i ? "00:00:00,033 --> 00:00:00,066" : "00:00:00,000 --> 00:00:00,033",
+                       "[latitude: 0.8369817] [longitude: 0.19383" + std::to_string(i) + "] [rel_alt: 1.0 abs_alt: 9.0]");
+    Telemetry tm = read_srt(rad, "srt radians: ");
+    check(tm.gps.size() == 2 && close_to(tm.gps[0].lat, 0.8369817 * 180 / M_PI, 1e-9) &&
+              close_to(tm.gps[0].lon, 0.193830 * 180 / M_PI, 1e-9) && has_note(tm, "radians", false),
+          "srt radians: converted to degrees");
+
+    // No fix yet: 0, 0 is dropped and counted, as for every carrier.
+    tm = read_srt(srt_cue(1, "00:00:00,000 --> 00:00:00,033", "[iso: 480] [latitude: 0.000000] [longitude: 0.000000]") +
+                      srt_cue(2, "00:00:00,033 --> 00:00:00,066", "[iso: 480] [latitude: 10.5] [longitude: 20.5]"),
+                  "srt no fix: ");
+    check(tm.gps.size() == 1 && tm.gps_zero == 1 && tm.exposure.size() == 2, "srt no fix: 0, 0 dropped");
+
+    // A film's subtitles are SubRip too, and carry nothing.
+    tm = read_srt(srt_cue(1, "00:00:01,000 --> 00:00:02,500", "Hello there.") +
+                      srt_cue(2, "00:00:03,000 --> 00:00:04,000", "- General Kenobi!"),
+                  "srt film: ");
+    check(tm.carrier == TelemetryCarrier::None && tm.empty() && tm.exposure.empty(), "srt film: no telemetry");
+
+    // Lines cut by the 1 MiB read chunks reassemble.
+    std::string big;
+    for (int i = 0; i < 12000; i++) {
+        char range[64];
+        std::snprintf(range, sizeof range, "%02d:%02d:%02d,%03d --> 00:59:59,999", i / 108000, i / 1800 % 60,
+                      i / 30 % 60, i % 30 * 33);
+        big += srt_cue(i + 1, range, "<font size=\"28\">FrameCnt: " + std::to_string(i + 1) +
+                                         ", DiffTime: 33ms\n[iso: 100] [shutter: 1/50.0] [latitude: " +
+                                         std::to_string(10 + i * 1e-5) + "] [longitude: 20.000000] "
+                                         "[rel_alt: 1.000 abs_alt: 2.000] </font>");
+    }
+    tm = read_srt(big, "srt large: ");
+    check(big.size() > (2u << 20) && tm.gps.size() == 12000 && close_to(tm.gps.back().lat, 10 + 11999e-5, 1e-6),
+          "srt large: 12000 cues across read chunks");
+
+    Telemetry bad;
+    std::string err;
+    const std::string not_srt = "1\nno time range here\n";
+    check(!telemetry_read((const uint8_t*)not_srt.data(), not_srt.size(), bad, err), "srt: a number alone is not SubRip");
+}
+
+// DJI_<stamp>_D.SRT beside a video with no GPS of its own is read with it.
+static void test_srt_sidecar() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "sfm_telemetry_srt_test";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    auto write = [&](const std::string& name, const Bytes& b) {
+        std::ofstream((dir / name).string(), std::ios::binary).write((const char*)b.data(), (std::streamsize)b.size());
+    };
+    Bytes srt;
+    put_str(srt, (srt_cue(1, "00:00:00,000 --> 00:00:00,033", "[iso: 100] [latitude: 10.5] [longitude: 20.5] "
+                                                               "[rel_alt: 1.000 abs_alt: 2.000]") +
+                  srt_cue(2, "00:00:00,033 --> 00:00:00,066", "[iso: 100] [latitude: 10.6] [longitude: 20.5] "
+                                                               "[rel_alt: 1.000 abs_alt: 2.000]")).c_str());
+    write("DJI_0001_D.MP4", build_mp4({}, 1000, 2000, 0));
+    write("DJI_0001_D.SRT", srt);
+
+    // A CAMM track's own GPS wins over a sidecar.
+    TrackSpec t{"camm", "camm", "CAMM", 1000, 100, {}};
+    Bytes g; put_le16(g, 0); put_le16(g, 6);
+    put_lef64(g, 1571230484.0); put_le32(g, 3); put_lef64(g, 43.5); put_lef64(g, -79.4);
+    for (float v : {100.0f, 2.5f, 4.0f, 3.0f, 4.0f, 0.0f, 0.5f}) put_lef32(g, v);
+    t.samples.push_back(g);
+    write("DJI_0002_D.MP4", build_mp4({t}, 1000, 2000, 0));
+    write("DJI_0002_D.SRT", srt);
+
+    Telemetry tm;
+    std::string err;
+    check(telemetry_read((dir / "DJI_0001_D.MP4").string(), tm, err), "srt sidecar: read (" + err + ")");
+    check(tm.carrier == TelemetryCarrier::DjiSrt && tm.gps.size() == 2 && tm.exposure.size() == 2 &&
+              close_to(tm.video_duration, 2.0, 1e-12) && has_note(tm, "flight log read from DJI_0001_D.SRT", true),
+          "srt sidecar: GPS from the SRT, duration from the movie");
+    check(telemetry_read((dir / "DJI_0002_D.MP4").string(), tm, err) && tm.carrier == TelemetryCarrier::Camm &&
+              tm.gps.size() == 1 && close_to(tm.gps[0].lat, 43.5, 1e-12),
+          "srt sidecar: a video's own GPS is kept");
+    check(telemetry_read((dir / "DJI_0001_D.SRT").string(), tm, err) && tm.carrier == TelemetryCarrier::DjiSrt &&
+              tm.gps.size() == 2,
+          "srt sidecar: the SRT alone");
+    fs::remove_all(dir);
+}
+
+// A real flight, when SS_TEST_DJI_SRT_MP4 names a video with its .SRT beside it.
+static void test_srt_flight() {
+    const char* path = spirula::env("TEST_DJI_SRT_MP4");
+    if (!path) { std::printf("SKIP dji srt real clip (SS_TEST_DJI_SRT_MP4 unset)\n"); return; }
+    Telemetry tm;
+    if (!read_file(path, tm, "srt flight: ")) return;
+    const TelemetryCheck c = telemetry_check(tm);
+    check(tm.carrier == TelemetryCarrier::DjiSrt && !tm.gps.empty() && tm.gps.size() == tm.exposure.size(),
+          "srt flight: one fix and one exposure per cue");
+    check(c.gps.rate_hz > 20 && c.gps.t_last <= tm.video_duration && tm.gps.front().has_alt && tm.gps.front().has_rel_alt,
+          "srt flight: per-frame fixes with both altitudes");
+    std::printf("srt flight: %zu fixes, GPS %s\n", tm.gps.size(), c.gps_usable ? "usable" : "not usable");
+}
+
+// ================
 // Checks
 // ================
 
@@ -1381,6 +1587,11 @@ static int cmdTelemetryTest(int argc, char** argv) {
     test_log_profile();
     test_avata_flight();
     test_avata_hover();
+    test_srt_current();
+    test_srt_legacy();
+    test_srt_edge_cases();
+    test_srt_sidecar();
+    test_srt_flight();
     test_dji_lenses();
     test_avata_lenses();
     test_checks();

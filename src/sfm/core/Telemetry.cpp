@@ -7,6 +7,7 @@
 #include "sfm/core/Telemetry.h"
 
 #include "core/KandaoBox.h"
+#include "sfm/core/DjiSrt.h"
 #include "sfm/geometry/LinAlg.h"
 
 #include <algorithm>
@@ -32,6 +33,7 @@ const char* telemetry_carrier_name(TelemetryCarrier c) {
         case TelemetryCarrier::DjiDvtm:  return "DJI djmd track";
         case TelemetryCarrier::Camm:     return "CAMM track";
         case TelemetryCarrier::Kandao:   return "Kandao kvar box";
+        case TelemetryCarrier::DjiSrt:   return "DJI SRT subtitles";
         default:                         return "none";
     }
 }
@@ -43,6 +45,7 @@ const char* telemetry_carrier_token(TelemetryCarrier c) {
         case TelemetryCarrier::DjiDvtm:  return "dji";
         case TelemetryCarrier::Camm:     return "camm";
         case TelemetryCarrier::Kandao:   return "kandao";
+        case TelemetryCarrier::DjiSrt:   return "dji-srt";
         default:                         return "none";
     }
 }
@@ -1600,6 +1603,12 @@ bool read_kandao(const Source& src, const Movie& mv, Telemetry& out, std::string
 bool read_carrier(const Source& src, Telemetry& out, std::string& error,
                   const Source* original, const std::string& original_name) {
     out = Telemetry();
+    uint8_t head[512];
+    const size_t head_n = (size_t)std::min<uint64_t>(sizeof head, src.size());
+    if (head_n && src.read(0, head, head_n) && srt_detect(head, head_n)) {
+        const TelemetryRead read = [&](uint64_t off, void* dst, size_t n) { return src.read(off, dst, n); };
+        return srt_read(src.size(), read, out, error);
+    }
     Movie mv;
     bool is_mp4 = false;
     const bool have_movie = read_movie(src, mv, is_mp4, error);
@@ -1772,14 +1781,46 @@ static std::string insta_original_of(const std::string& path) {
     return {};
 }
 
+// A DJI drone logs its position in DJI_<stamp>_D.SRT beside the video, not in
+// a djmd layout this reads; it is taken only where the video has no GPS.
+static void read_srt_sidecar(const std::string& video, Telemetry& out) {
+    namespace fs = std::filesystem;
+    if (out.carrier == TelemetryCarrier::DjiSrt || !out.gps.empty()) return;
+    for (const char* ext : {".SRT", ".srt"}) {
+        const fs::path p = fs::path(video).replace_extension(ext);
+        std::error_code ec;
+        FileSource src;
+        if (!fs::is_regular_file(p, ec) || !src.open(p.string())) continue;
+        Telemetry t;
+        std::string err;
+        if (!read_any(src, t, err) || t.carrier != TelemetryCarrier::DjiSrt) return;
+        out.gps = std::move(t.gps);
+        out.gps_zero += t.gps_zero;
+        if (out.exposure.empty()) out.exposure = std::move(t.exposure);
+        if (out.carrier == TelemetryCarrier::None) out.carrier = TelemetryCarrier::DjiSrt;
+        if (!(out.video_fps > 0)) out.video_fps = t.video_fps;
+        if (!(out.video_duration > 0)) out.video_duration = t.video_duration;
+        if (out.camera.empty()) {
+            const VideoCamera c = video_camera(video);
+            out.camera = c.camera;
+            out.serial = c.serial;
+        }
+        out.notes.push_back("flight log read from " + p.filename().string());
+        out.notes.insert(out.notes.end(), t.notes.begin(), t.notes.end());
+        return;
+    }
+}
+
 bool telemetry_read(const std::string& path, Telemetry& out, std::string& error) {
     FileSource src;
     if (!src.open(path)) { error = "cannot open '" + path + "'"; return false; }
     FileSource original;
     const std::string original_path = insta_original_of(path);
-    if (!original_path.empty() && original.open(original_path))
-        return read_any(src, out, error, &original, std::filesystem::path(original_path).filename().string());
-    return read_any(src, out, error);
+    const bool ok = !original_path.empty() && original.open(original_path)
+                        ? read_any(src, out, error, &original, std::filesystem::path(original_path).filename().string())
+                        : read_any(src, out, error);
+    if (ok) read_srt_sidecar(path, out);
+    return ok;
 }
 
 VideoProjection video_projection(const std::string& path) {
@@ -2711,15 +2752,16 @@ std::string telemetry_report(const Telemetry& t, const TelemetryCheck& c) {
         o << "\n";
     }
     if (!t.exposure.empty()) {
-        double lo[3] = {INFINITY, INFINITY, INFINITY}, hi[3] = {-INFINITY, -INFINITY, -INFINITY};
+        double lo[4] = {INFINITY, INFINITY, INFINITY, INFINITY}, hi[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
         for (const TelemetryExposure& e : t.exposure) {
-            const double v[3] = {e.iso, e.shutter, e.color_temp};
-            for (int k = 0; k < 3; k++)
+            const double v[4] = {e.iso, e.shutter, e.color_temp, e.fnum};
+            for (int k = 0; k < 4; k++)
                 if (v[k] >= 0) { lo[k] = std::min(lo[k], v[k]); hi[k] = std::max(hi[k], v[k]); }
         }
         o << "exposure     : " << t.exposure.size() << " frames";
         if (lo[0] <= hi[0]) o << fmt(", ISO %.0f..%.0f", lo[0], hi[0]);
         if (lo[1] <= hi[1] && lo[1] > 0) o << fmt(", shutter 1/%.0f..1/%.0f s", 1 / hi[1], 1 / lo[1]);
+        if (lo[3] <= hi[3]) o << fmt(", f/%.1f..%.1f", lo[3], hi[3]);
         if (lo[2] <= hi[2]) o << fmt(", ct %.0f..%.0f K", lo[2], hi[2]);
         o << "\n";
     }

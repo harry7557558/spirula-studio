@@ -153,7 +153,9 @@ the browser sees exactly what the reconstruction pipeline sees —
 
 - **Detection is by content, not extension.** A GoPro `gpmd` track (GPMF), the
   Insta360 trailer that follows the MP4, a DJI `djmd` protobuf track, a Google
-  **CAMM** track, a Kandao `kvar` box, or **EXIF GPS or exposure** in a JPEG.
+  **CAMM** track, a Kandao `kvar` box, a DJI drone's **`.SRT`** flight log, or
+  **EXIF GPS or exposure** in a JPEG. Each file is read on its own: drop the
+  `.SRT` to see a drone's track, not just its MP4.
   Anything else is skipped silently, so a folder of a few thousand mixed files
   is a reasonable thing to drop.
 - **Files stay on the machine and are never buffered whole.** The scan worker
@@ -273,7 +275,7 @@ test/run.sh metashape  # one case; see test/test_ds.html for the list
 ```
 
 The telemetry page's parser is covered by the trainer's `sfm_telemetry_test`
-(synthetic GPMF / Insta360 / DJI / CAMM fixtures). `test/telemetry_probe.mjs`
+(synthetic GPMF / Insta360 / DJI / CAMM / SRT fixtures). `test/telemetry_probe.mjs`
 checks the page itself — WASM boot, the worker's `File` reads, the clip
 model — against captures of your own, which is the only way to exercise the
 multi-GB path:
