@@ -362,7 +362,9 @@ void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tra
             given = given || o.has_focal || !o.params.empty();
             if (o.prefix == tf.prefix) exact = &o;
         }
-        if (given || lens.width <= 0) continue;
+        // A panorama has no lens to find, whatever an older track fitted to it.
+        const CamModel folder_model = exact && exact->has_model ? exact->model : cam.model;
+        if (given || lens.width <= 0 || folder_model == CamModel::Equirect) continue;
         int w = 0, h = 0;
         std::error_code ec;
         std::vector<fs::path> files;

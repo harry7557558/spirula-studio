@@ -2383,7 +2383,9 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
     fx.keep = window > 1 ? (fx.slam ? window : std::min(window, fx.skip)) : 0;
     fx.slam_overlap = job.track_overlap;
     fx.slam_lens.focal = in.focal_factor;
-    fx.slam_lens.fisheye = stated_fisheye(in.camera_model.empty() ? job.lens_model : in.camera_model);
+    const std::string& lens = in.camera_model.empty() ? job.lens_model : in.camera_model;
+    fx.slam_lens.fisheye = stated_fisheye(lens);
+    fx.slam_lens.equirect = lens == "equirectangular" && !in.pano360.valid();
     fx.slam_lens.exact = in.lens_exact && in.focal_factor > 0;
     if (!(in.focal_factor > 0) && in.track_focal_px > 0) {
         fx.slam_lens.focal_px = in.track_focal_px;

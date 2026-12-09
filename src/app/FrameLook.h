@@ -48,6 +48,7 @@ struct FrameLook {
 struct StatedLens {
     double focal = 0, focal_px = 0;
     bool fisheye = false;
+    bool equirect = false;      // each frame is a whole 2:1 panorama, followed as the sphere
     bool exact = false;
     bool said() const { return focal > 0 || focal_px > 0; }
 };

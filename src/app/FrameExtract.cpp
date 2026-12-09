@@ -355,8 +355,10 @@ bool track_with(const FrameExtractJob& job, const FrameExtractSinks& sinks, Deco
     };
     FrameLook look = job;
     look.packed_lenses = std::max(look.packed_lenses, job.track_lenses);
+    const bool equirect = job.slam_lens.equirect && look.packed_lenses < 2 && !look.eac.valid() &&
+                          d.sizes.size() == 1;
     // Nobody said: the file does, as it does for whoever cuts its frames apart.
-    if (look.packed_lenses < 2 && d.sizes.size() == 1 && !look.pano())
+    if (!equirect && look.packed_lenses < 2 && d.sizes.size() == 1 && !look.pano())
         look.packed_lenses = file_packed_lenses(job.input, d.sizes[0].first, d.sizes[0].second);
     if (look.packed_lenses < 2) look.packed_lenses = 0;
     // ffmpeg turns the picture by the container's matrix itself, so the
@@ -364,6 +366,9 @@ bool track_with(const FrameExtractJob& job, const FrameExtractSinks& sinks, Deco
     const size_t first = (size_t)std::max(job.track, 0);
     if (!d.builtin && look.auto_rotate && !look.pano() && first < d.facts.turns.size())
         look.rotate = (look.rotate + d.facts.turns[first]) % 360;
+    if (equirect && look.rotate % 360 == 0)
+        pano360_place(Pano360Packing::Sphere, d.sizes[0].first, d.sizes[0].second, {},
+                      look.eac);
     return track_camera(job.input, d.sizes, job.track, look, job.slam_lens, decode, out, error,
                         sinks.tracking, job.slam_drawn.empty() ? nullptr : &job.slam_drawn);
 }

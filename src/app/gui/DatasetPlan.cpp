@@ -782,6 +782,8 @@ StepFields frames_fields(const PrepJob& job) {
             add(f, "track_lens", scope,
                 num(in.track_focal_px) + " px" + (stated_fisheye(lens) ? " fisheye" : "") +
                     (in.track_focal_exact ? " exact" : ""));
+        else if (job.track_camera && !every && lens == "equirectangular" && !in.pano360.valid())
+            add(f, "track_lens", scope, "equirectangular");
         // So are the areas drawn as never scene, which it is not followed through.
         if (job.track_camera && !every && !in.pano360.valid()) {
             std::string drawn;

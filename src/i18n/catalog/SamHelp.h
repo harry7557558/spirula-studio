@@ -1123,6 +1123,21 @@ SS_MSG(xh_slam_fisheye,
     RU("с --slam-focal: объектив «рыбий глаз», а не прямолинейный"),
     TR("--slam-focal ile, mercek doğrusal değil balık gözüdür"));
 
+SS_MSG(xh_slam_equirect,
+    EN("with --slam, each frame is a whole 2:1 equirectangular panorama: the track follows it as the sphere"),
+    JA("--slam と併用: 各フレームは 2:1 の正距円筒パノラマ全体で、カメラ軌跡は球として追跡します"),
+    ZH_HANS("与 --slam 同用：每帧都是完整的 2:1 等距柱状全景，相机轨迹按球面跟踪"),
+    ZH_HANT("與 --slam 同用：每幀都是完整的 2:1 等距柱狀全景，相機軌跡按球面追蹤"),
+    KO("--slam과 함께: 각 프레임이 2:1 등장방형 파노라마 전체이며, 카메라 궤적은 구로 추적합니다"),
+    DE("mit --slam: jedes Bild ist ein ganzes 2:1-Equirectangular-Panorama, die Spur folgt ihm als Kugel"),
+    FR("avec --slam, chaque image est un panorama équirectangulaire 2:1 complet : la trajectoire le suit comme une sphère"),
+    ES("con --slam, cada fotograma es un panorama equirrectangular 2:1 completo: la trayectoria lo sigue como esfera"),
+    PT("com --slam, cada quadro é um panorama equirretangular 2:1 completo: a trajetória o segue como esfera"),
+    IT("con --slam, ogni fotogramma è un panorama equirettangolare 2:1 intero: la traccia lo segue come sfera"),
+    NL("met --slam: elk beeld is een heel 2:1-equirectangulair panorama, het spoor volgt het als bol"),
+    RU("с --slam: каждый кадр — целая равнопромежуточная панорама 2:1, трек ведёт её как сферу"),
+    TR("--slam ile, her kare 2:1 eşdikdörtgen panoramanın tamamıdır: iz onu küre olarak izler"));
+
 SS_MSG(xh_slam_lens_exact,
     EN("with --slam-focal, the focal is measured, not a guess: the camera track holds it as given"),
     JA("--slam-focal と併用: 焦点距離は推測ではなく実測値で、カメラ軌跡はその値を固定します"),
