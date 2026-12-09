@@ -71,11 +71,11 @@ public:
     // Async dataset preview (parse only; no GPU). Replaces the session.
     void load_dataset(const TrainConfig& cfg, const std::string& preset);
 
-    // Async full run with the final config (re-parses the dataset so any
-    // dataparser option changes apply). Replaces the session -- the caller
-    // must detach viewers from the previous one first. run.json names `run_log`.
+    // Async full run with the final config (re-parses the dataset). Replaces the
+    // session: detach viewers from the old one first. run.json names `run_log`;
+    // a non-empty `out_dir` is the run's folder, as the user confirmed it.
     void start_training(const TrainConfig& cfg, const std::string& preset,
-                        const std::string& run_log = "");
+                        const std::string& run_log = "", const std::string& out_dir = "");
 
     void set_paused(bool p);
     bool paused() const;

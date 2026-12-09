@@ -314,6 +314,8 @@ private:
     // Arm the shared save dialog for `kind`, seeded from what is on screen.
     void open_preset_save(PresetKind kind);
     void start_training();
+    // The run's folder name from the Run name field, as the trainer builds it.
+    std::string run_folder_name(const std::string& time);
     // ---- screenshots (defined in Screenshot.cpp) ----
     // The button and its settings popup, ending `right` px from the row's end.
     void draw_screenshot_controls(float right);
@@ -332,7 +334,8 @@ private:
     // the splat viewer holding the engine, the viewport's render worker --
     // is released here, so both the Start button and the batch queue go
     // through it.
-    void launch_training(const TrainConfig& cfg, const std::string& preset);
+    void launch_training(const TrainConfig& cfg, const std::string& preset,
+                         const std::string& out_dir = "");
     bool training_busy() const;   // Preparing or Training
 
     // ---- batch ----
@@ -815,6 +818,10 @@ private:
     // A stopped run, continued: its own config.json, as `spirula train --resume` builds it.
     void open_resume(const std::string& path);
     void draw_resume_error();
+    // Start pressed with a run name whose folder exists: overwrite, _2, or back.
+    void draw_run_dir_exists();
+    std::string _run_dir_taken, _run_dir_free;
+    bool _open_run_dir_exists = false;
     void draw_data_error_modal();
     void handle_dialog_result(const std::vector<std::string>& paths);
     // Take paths onto the input list; `replace` clears a fresh pick's inputs.
@@ -1308,7 +1315,7 @@ private:
     // decides it, so a frame redraw does not decode them again.
     std::string _bg_segment_probe_key;
     bool _bg_segment_probe_found = true;
-    void draw_seed_cloud(TrainRunner::Phase ph);
+    void draw_seed_cloud();
     void edit_dense_cloud(const DatasetFolders& folders);
     void refresh_dense_versions(const std::string& dataset, bool force = false);
     void draw_dense_versions();
@@ -1328,6 +1335,8 @@ private:
     double _seed_files_time = -1.0;
     void draw_dataset_aux(float width);
     bool dense_cloud_present();
+    // The loaded dataset has no points, so random_init=auto draws random ones.
+    bool seeds_at_random();
     std::string _dense_probe_data;     // dense_cloud_present()'s cache
     double _dense_probe_time = -1.0;
     bool _dense_probe_found = false;

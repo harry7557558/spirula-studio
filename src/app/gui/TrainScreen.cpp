@@ -4,6 +4,7 @@
 
 #include "app/CrashLog.h"
 #include "app/RunLog.h"
+#include "app/RunName.h"
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/ProgressView.h"
 #include "app/gui/Ui.h"
@@ -13,8 +14,10 @@
 #include "data/RegionMesh.h"
 #include "data/ScenePartition.h"
 #include "dense/Artifact.h"
+#include "dense/Clouds.h"
 #include "external/stb_image.h"
 #include "i18n/catalog/Gui.h"
+#include "i18n/catalog/Log.h"
 #include "i18n/catalog/ModelExport.h"
 #include "i18n/catalog/Render.h"
 #include "i18n/catalog/TrainFields.h"
@@ -29,6 +32,7 @@
 namespace fs = std::filesystem;
 namespace msg = spirula::i18n::msg::gui;
 namespace fld = spirula::i18n::msg::field;
+namespace lmsg = spirula::i18n::msg::log;
 namespace runlog = spirula::runlog;
 namespace rmsg = spirula::i18n::msg::render;
 namespace xmsg = spirula::i18n::msg::model_export;
@@ -62,7 +66,8 @@ bool parse_settings_equal(const TrainConfig& a, const TrainConfig& b) {
     return eq;
 }
 
-void GuiApp::launch_training(const TrainConfig& cfg, const std::string& preset) {
+void GuiApp::launch_training(const TrainConfig& cfg, const std::string& preset,
+                             const std::string& out_dir) {
     if (cfg.data.empty() || native_work_busy()) return;
     stop_inference_users();
     close_splat();
@@ -79,11 +84,51 @@ void GuiApp::launch_training(const TrainConfig& cfg, const std::string& preset) 
     set_ss_env("UNREG_LOG", "");
     write_run_settings(_train_log);
     _train_clock = ProgressClock{};
-    _runner.start_training(cfg, preset, log_file.string());
+    _runner.start_training(cfg, preset, log_file.string(), out_dir);
 }
 
+std::string GuiApp::run_folder_name(const std::string& time) {
+    // As TrainerSession::load_dataset() picks the dense cloud by itself.
+    const bool dense = _cfg.seed_pointcloud.empty()
+        ? _cfg.resume.empty() && (_cfg.init_ply.empty() || _cfg.init_ply_add_points) &&
+              _cfg.random_init != "always" && dense_cloud_present()
+        : spirula::dense::is_dense_seed(_cfg.data, _cfg.seed_pointcloud);
+    return spirula::expand_run_name(
+        _cfg, {time, spirula::run_seed_label(_cfg, dense, seeds_at_random())});
+}
+
+// The folder is fixed here, as the preview shows it; a resume goes back to its own.
 void GuiApp::start_training() {
-    launch_training(_cfg, _preset);
+    if (!_cfg.resume.empty()) { launch_training(_cfg, _preset); return; }
+    const fs::path dir = fs::path(_cfg.output_dir_prefix) /
+                         run_folder_name(spirula::run_time_stamp());
+    std::error_code ec;
+    if (!fs::exists(dir, ec)) { launch_training(_cfg, _preset, dir.string()); return; }
+    _run_dir_taken = dir.string();
+    _run_dir_free = spirula::next_free_run_dir(dir).string();
+    _open_run_dir_exists = true;
+}
+
+void GuiApp::draw_run_dir_exists() {
+    if (_open_run_dir_exists) { ui::OpenPopup(msg::run_dir_exists_title); _open_run_dir_exists = false; }
+    if (!ui::BeginPopupModal(msg::run_dir_exists_title, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        return;
+    ImGui::PushTextWrapPos(px(520.0f));
+    ui::Text(msg::run_dir_exists_body, {_run_dir_taken, fs::path(_run_dir_free).filename().string()});
+    ImGui::PopTextWrapPos();
+    ImGui::Spacing();
+    const ImVec2 size(px(kModalButtonW), 0);
+    std::string dir;
+    if (ui::ToneButton(msg::run_dir_save_new, ui::Tone::Primary, size)) dir = _run_dir_free;
+    ImGui::SameLine();
+    if (ui::ToneButton(msg::run_dir_overwrite, ui::Tone::Danger, size)) dir = _run_dir_taken;
+    ImGui::SameLine();
+    if (ui::Button(msg::run_dir_go_back, size)) ImGui::CloseCurrentPopup();
+    if (!dir.empty()) {
+        ImGui::CloseCurrentPopup();
+        launch_training(_cfg, _preset, dir);
+    }
+    ImGui::EndPopup();
 }
 
 void GuiApp::draw_train() {
@@ -335,7 +380,7 @@ void GuiApp::draw_train_settings() {
     // so the section stays out of the way; Advanced still has the flag.
     if (dense_cloud_present() ||
         (!_cfg.seed_pointcloud.empty() && _cfg.seed_pointcloud != spirula::dense::kSparseSeed))
-        draw_seed_cloud(ph);
+        draw_seed_cloud();
     draw_roi_row(px(170.0f));
     ui::EndCard();
 
@@ -554,12 +599,14 @@ void GuiApp::draw_basic_options() {
                               &_cfg.output_dir_name))
         _cfg_ui.touched.insert("output_dir_name");
     ui::help_on_hover_disabled(msg::opt_run_name_help);
-    {
-        std::string run = _cfg.output_dir_name.empty()
-            ? fs::path(_cfg.data).stem().string() + "_<time>"
-            : _cfg.output_dir_name;
-        ui::TextColoredWrappedRaw(
-            kDim, "-> " + (fs::path(_cfg.output_dir_prefix) / run).string());
+    ui::TextColoredWrappedRaw(
+        kDim, "-> " + (fs::path(_cfg.output_dir_prefix) / run_folder_name("<time>")).string());
+    if (const std::string word = spirula::unknown_run_wildcard(_cfg); !word.empty()) {
+#ifdef _WIN32
+        ui::TextColoredWrapped(kWarn, lmsg::run_name_not_wildcard_windows, {word});
+#else
+        ui::TextColoredWrapped(kWarn, lmsg::run_name_not_wildcard, {word});
+#endif
     }
     ImGui::Spacing();
 

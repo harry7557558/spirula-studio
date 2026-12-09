@@ -755,6 +755,7 @@ void GuiApp::frame() {
     draw_leave_modal();
     draw_quit_modal();
     draw_resume_error();
+    draw_run_dir_exists();
     draw_data_error_modal();
     draw_shortcuts_help();
     _export.draw(_dialog.is_open(), [this](const std::string& ext, const std::string& dir, const std::string& name) {
