@@ -45,7 +45,10 @@ struct SourceInfo {
     // Splats and meshes: the dataset the model came from, when known, for
     // its cameras and lenses.
     const ParsedDataset* dataset = nullptr;
-    // Which way is up in the model's file frame, when a dataset says.
+    // The dataset's frame into the file's: what a placement the editor saved
+    // into the file this session moved it by.
+    spirula::Sim3 dataset_to_file;
+    // Which way is up in the dataset's frame, when a dataset says.
     bool has_up = false;
     double up[3] = {0, 0, 1};
     // Changes each time the file is read again, and which pane shows it and

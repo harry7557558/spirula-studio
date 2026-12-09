@@ -372,6 +372,9 @@ private:
     int _tab = 0;                     // 0 select, 1 transform
     bool _tab_force = false;
     bool _saved_over_source = false;
+    // That save turned the file: the levelling guess stays off after, or it
+    // would tilt the model away from where it was placed.
+    bool _turned_source = false;
     bool _move_dense = true;
     int _dense_count = 0, _dense_count_target = -1, _dense_asked_frame = -10;
     uint64_t _dense_count_rev = ~0ull;

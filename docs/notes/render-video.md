@@ -69,6 +69,10 @@ pane shows: the guess while *auto-level* is on, else the file's own +Z --
 off by default for a frame that was measured or saved from the editor. A
 model turned in the editor was levelled by hand against the pane, so its up
 is the pane's, not the guess turned along with it (`RenderSession::scene_up`).
+So is one saved turned: a point cloud keeps auto-level off, and a splat or
+mesh saved moved has its run's cameras carried by the move
+(`SourceInfo::dataset_to_file`). Only this session knows that move -- the file
+records nothing -- so the same file opened later takes its run's guess again.
 Until a second key is laid out up follows all of these as they change
 (`follow_scene_up`); after that it turns with the keys. A model nothing
 levels offers *Take up from the view*. Up decides how an orbit turns, how an aimed camera stays

@@ -414,15 +414,15 @@ Sim3 RenderSession::primary_placement() const {
     return _sources[0].view.norm_to_world * _sources[0].view.file_to_norm;
 }
 
-// A dataset's guess at up holds for the frame its model was read in. A model
-// turned in the editor was levelled by hand against the pane, so up is then
-// the pane's, not the guess turned along with the model.
+// A dataset's guess at up holds for the frame it was made in. A model turned
+// in the editor, saved or not, was levelled by hand against the pane, so up
+// is then the pane's, not the guess turned along with the model.
 bool RenderSession::scene_up(double out[3]) const {
     const double z[3] = {0, 0, 1};
     _w2s.inverse().rotate(z, out);
     bool turned = false;
     for (const SourceInfo& s : _sources) {
-        const Sim3 placement = s.view.norm_to_world * s.view.file_to_norm;
+        const Sim3 placement = s.view.norm_to_world * s.view.file_to_norm * s.dataset_to_file;
         Sim3 rot;
         std::copy(placement.R, placement.R + 9, rot.R);
         if (!rot.is_identity(1e-9)) {
@@ -1136,10 +1136,10 @@ void RenderSession::follow_capture() {
         else if (_sources[i].dataset) { ds = _sources[i].dataset; source = (int)i; }
     }
     if (!ds || ds->num_cameras < 2) return;
-    // Cameras live in the model's file frame: the points' own, or the
-    // training frame a model from the dataset was saved in.
-    const Sim3 to_world = _sources[(size_t)source].view.norm_to_world *
-                          _sources[(size_t)source].view.file_to_norm;
+    // Cameras live in the points' own file frame, or in the training frame
+    // a model from the dataset was saved in, until a save moved the model.
+    const SourceInfo& from = _sources[(size_t)source];
+    const Sim3 to_world = from.view.norm_to_world * from.view.file_to_norm * from.dataset_to_file;
     std::vector<int> order((size_t)ds->num_cameras);
     for (int i = 0; i < (int)order.size(); i++) order[(size_t)i] = i;
     std::sort(order.begin(), order.end(), [&](int a, int b) {
@@ -1739,7 +1739,7 @@ double RenderSession::camera_size() const {
             _cam_base_key = key;
             _cam_base = camhost::frustum_display_size(ds->c2w.data(), ds->num_cameras);
         }
-        base = _cam_base * (s.view.norm_to_world * s.view.file_to_norm).s;
+        base = _cam_base * (s.view.norm_to_world * s.view.file_to_norm * s.dataset_to_file).s;
         break;
     }
     // Held while an operator runs, so the cameras do not swell as they move.
