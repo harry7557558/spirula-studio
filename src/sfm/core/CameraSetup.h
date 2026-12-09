@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <map>
 #include <set>
 #include <string>
@@ -303,6 +304,41 @@ inline const CameraOverride* cameraOverrideFor(const std::string& name, const Fe
     return best;
 }
 
+// What an override says about the lens, as Single's group key: overrides that
+// say the same share a camera, and one saying what the run's defaults say adds
+// nothing. Selectors only choose the images, so they are not part of it.
+inline std::string overrideLensKey(const CameraOverride& o, const CameraSetupOptions& opt) {
+    const CamModel model = o.has_model ? o.model : opt.model;
+    if (model == opt.model && !o.has_focal && !o.has_extra && o.params.empty() && !o.has_pp &&
+        !o.exact)
+        return {};
+    std::string key = "m" + std::to_string((int)model);
+    auto num = [&key](double v) {
+        char buf[32];
+        snprintf(buf, sizeof buf, ",%.17g", v);
+        key += buf;
+    };
+    if (o.has_focal) {
+        key += "|f";
+        num(o.focal);
+    }
+    if (o.has_extra) {
+        key += "|d";
+        for (double v : o.extra) num(v);
+    }
+    if (!o.params.empty()) {
+        key += "|p";
+        for (double v : o.params) num(v);
+    }
+    if (o.has_pp) {
+        key += "|c";
+        num(o.cx);
+        num(o.cy);
+    }
+    if (o.exact) key += "|x";
+    return key;
+}
+
 // Parent path of a '/'-separated relative name ("" for a top-level file).
 inline std::string parentPath(const std::string& name) {
     size_t s = name.find_last_of('/');
@@ -439,10 +475,17 @@ inline CameraSetup buildCameras(const std::vector<ImageEntry>& images,
         }
         if (mode != CameraMode::Image) group_sizes[group].insert(bucket);
         // An override splits the group it names off from everything else even
-        // when the mode would have merged them (one folder holding two lenses).
-        if (ovr && (!ovr->prefix.empty() || ovr->selectors()))
-            key += "|@" + ovr->prefix +
-                   (ovr->selectors() ? "#" + std::to_string(ovr - opt.overrides.data()) : "");
+        // when the mode would have merged them (one folder holding two lenses);
+        // under Single only by what it says, so folders given one lens share it.
+        if (ovr && (!ovr->prefix.empty() || ovr->selectors())) {
+            if (mode == CameraMode::Single) {
+                const std::string lens = detail::overrideLensKey(*ovr, opt);
+                if (!lens.empty()) key += "|@" + lens;
+            } else {
+                key += "|@" + ovr->prefix +
+                       (ovr->selectors() ? "#" + std::to_string(ovr - opt.overrides.data()) : "");
+            }
+        }
         base_key[i] = key;
     }
 

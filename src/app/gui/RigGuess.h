@@ -2,7 +2,9 @@
 
 // Which camera folders are one rig, guessed from their names: folders whose
 // names differ in exactly one token (left/right, cam0/cam1) and whose image
-// file names match are the lenses of one rig. No GUI and no disk access.
+// file names match are the lenses of one rig. Frame counters (00000, 00001,
+// ...) match for any two clips, so those also need a lens-like name. No GUI
+// and no disk access.
 
 #include <string>
 #include <vector>

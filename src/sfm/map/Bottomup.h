@@ -136,8 +136,9 @@ inline std::vector<Reconstruction> bottomUpReconstruct(Mapper& mapper, const Mat
     // pick for all the others from a few dozen images (D48).
     mapper.bootstrapCameras();
 
-    // Along a sequence somebody marked, the atoms are stretches of it; and
-    // about the stretches something followed, where there are any.
+    // About the stretches something followed, where there are any; else by
+    // content, a marked sequence too: one pass's stretch alone builds weak and
+    // bent, and the passes that saw its places are what a merge aligns on.
     const SequenceTable* seqs = mapper.sequences();
     std::vector<std::vector<uint32_t>> blocks;
     if (opt.follow_paths && mapper.priors())
@@ -147,9 +148,7 @@ inline std::vector<Reconstruction> bottomUpReconstruct(Mapper& mapper, const Mat
         }
     std::vector<std::vector<uint32_t>> atoms;
     if (!blocks.empty()) atoms = partitionAboutStretches(db, seqs, blocks, opt.partition);
-    if (atoms.empty())
-        atoms = seqs && !seqs->empty() ? partitionAlongSequences(db, *seqs, opt.partition)
-                                       : partitionViewGraph(buildViewGraph(db), opt.partition);
+    if (atoms.empty()) atoms = partitionViewGraph(buildViewGraph(db), opt.partition);
     st.atoms = atoms.size();
     for (const std::vector<uint32_t>& a : atoms) st.atom_images += a.size();
     if (opt.verbose) {

@@ -343,17 +343,19 @@ std::vector<LensResolved> resolve_lens_rows(const std::vector<LensRow>& rows,
             int w = 0, h = 0;
             const float factor = row.sub >= 0 ? in.subcameras[(size_t)row.sub].focal_factor
                                               : in.focal_factor;
-            if (fac && !(same_model && above->focal.factory && above->focal_px == f &&
-                         above->focal_ref_w == fac->width)) {
+            // The factory focal of the row above reads "^", not the next source down.
+            const bool fac_above = fac && same_model && above->focal.factory &&
+                                   above->focal_px == f && above->focal_ref_w == fac->width;
+            if (fac && !fac_above) {
                 r.focal_px = f;
                 r.focal.factory = true;
                 r.focal_ref_w = fac->width;
                 r.focal_ref_h = fac->height;
-            } else if (factor > 0 && frame_size && frame_size(row, w, h)) {
+            } else if (!fac_above && factor > 0 && frame_size && frame_size(row, w, h)) {
                 // The input's own, as a scan's photographs bring it (LidarStep.h).
                 r.focal_px = (double)factor * w;
                 focal_legacy = true;
-            } else if (row.group.focal > 0 &&
+            } else if (!fac_above && row.group.focal > 0 &&
                        !(same_model && above->focal.exif && above->focal_px == row.group.focal &&
                          above->focal_ref_w == row.group.width)) {
                 r.focal_px = row.group.focal;

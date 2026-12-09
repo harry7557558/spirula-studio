@@ -385,6 +385,13 @@ split by frame size, and by EXIF camera and focal cluster unless
 relative gap. Photos without EXIF form their own group in each folder rather
 than join one whose lens they may not share.
 
+Under `--camera-mode single` a manifest camera or `PREFIX=` override splits
+off only by what it says (model, focal, distortion, parameters, principal
+point, `exact`; `detail::overrideLensKey`): folders given the same lens share
+one camera, and an entry saying what the run's defaults say adds nothing, so
+eleven flights each given `opencv` are one camera and a fisheye folder among
+them its own. Under `folder` and `image` every named prefix stays apart.
+
 Spirula Studio writes its "Starting intrinsics" table (Advanced > Mapping) as
 one manifest camera per lens folder, or per group of a photo folder the run
 will split (with the selectors above): focal, distortion in the model's order,
@@ -1034,8 +1041,11 @@ and cam1/00017), so a rig's lenses are one sequence and not two. The manifest's
 `sequences:` list spells the same thing (`members:` per entry), and Spirula
 Studio writes one entry per input whose "Sequential" switch is on -- off by
 default for videos and photo folders alike, since content alone came out more
-accurate on captures with nothing repeated in them. `match` and `map` take
-`--sequence` too.
+accurate on captures with nothing repeated in them. A photo folder's camera
+folders get an entry each, unless they are a rig's lenses or the `cam0`, `cam1`
+... of one file: clips extracted one per folder all number their frames from
+`00000`, and one sequence over them would make frame 5 of every clip one
+position. `match` and `map` take `--sequence` too.
 Without a sequence, mapper association votes have no temporal-neighbor
 preference.
 
@@ -1091,15 +1101,22 @@ never a folded one. What the sequence cannot repair is a neighbour that was
 itself placed wrongly: the chain then follows it, as a tracker's would.
 
 **The other mappers.** Under `--mapper bottom-up` a sequence's images are
-cut into atoms *along it* -- stretches of consecutive positions that share
-their ends (`partitionAlongSequences`) -- instead of by content, which put a
-place and its look-alike in one atom to be folded there; images outside
-every sequence are cut by content as before, and each atom is built with
-the rules above. Under `--mapper global` the first tree the rotations are
-laid through takes neighbours along a sequence before any other pair
+cut into atoms by content as any others are, and each atom is built with the
+rules above. Cutting *along* the sequence instead -- stretches of consecutive
+positions -- left each atom one pass of a place: on a drone capture flown
+twice its 37 atoms built into 49 models, merges were refused at the seams,
+and the largest model held 415 of 1,330 images (AUC@5 7.5, against 88.7 by
+content, and 76.8 by content with no sequence), while a parking garage
+walked as one sequence, 98% of its images seen again elsewhere along it, came
+out the same either way (430 of 430, 99.5), and so did five geotagged survey
+flights of 2,909 photos, a sequence each (9 to 21 images over 5 m from their
+GPS in three runs of each cut).
+
+Under `--mapper global` the first tree the rotations are laid through takes
+neighbours along a sequence before any other pair
 (`RotationAverageOptions::preferred`), so a look-alike far along the walk
-meets the averaging as an outlier and not as its start. Neither changes a
-capture with nothing repeated in it: the same 441 images, one model.
+meets the averaging as an outlier and not as its start. That changes nothing
+on a capture with nothing repeated in it: the same 441 images, one model.
 
 With a camera track, bottom-up cuts its atoms about the track's chunks
 (`partitionAboutStretches`): a chunk is whole in one atom and is never cut;

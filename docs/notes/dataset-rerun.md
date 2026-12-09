@@ -284,8 +284,9 @@ Dropping `<dataset>/images` gives the panel one photo folder with a
 sub-folder per camera. `restore_record_inputs()` gives each sub-folder the
 lens, focal, rig and order the reconstruction's fields recorded for that
 folder, so the reconstruction's fields come out the same and it is reused.
-A folder marked Sequential whose camera folders nest (`a/cam0`, `a/cam1`, `b`)
-is one sequence per top-level folder (`input_sequences()`), which is what a
+A folder marked Sequential is one sequence per camera folder
+(`input_sequences()`), except that a rig's lenses, and the `cam0`, `cam1`, ...
+under one top-level folder (`a/cam0`, `a/cam1`, `b`), are one: that is what a
 dataset made from several videos is. A video row restored from a record made
 before its Sequential switch existed comes back on when the model's fields
 hold a sequence under its folder: every video went in order then. What cannot be carried over is noted
