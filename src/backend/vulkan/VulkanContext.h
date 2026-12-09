@@ -85,12 +85,9 @@ public:
     uint32_t find_memory_type(uint32_t type_bits,
                               VkMemoryPropertyFlags required) const;
 
-    // Called by the runtime layer so its device children (command pools,
-    // staging buffer, query pool, leaked allocations) are destroyed inside
-    // ~Context, after the device-idle wait but before vkDestroyDevice.
-    // The runtime's namespace-scope statics outlive the function-local
-    // Context singleton (reverse construction order), so the hook may
-    // safely touch them.
+    // Runs inside ~Context, device idle, to destroy the runtime's device children.
+    // It may touch namespace-scope statics, which outlive the Context, but not a
+    // function-local static first built after it: that one is already destroyed.
     void set_shutdown_hook(void (*hook)()) { _shutdown_hook = hook; }
 
     ~Context();

@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <iterator>
 #include <thread>
 #include <vector>
@@ -690,7 +691,12 @@ void Context::init() {
 Context::~Context() {
     if (_device != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(_device);
-        if (_shutdown_hook) _shutdown_hook();
+        // Runs at exit: a throw escaping here would abort a run that succeeded.
+        try {
+            if (_shutdown_hook) _shutdown_hook();
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "[spirula-vk] teardown: %s\n", e.what());
+        }
         vkDestroySemaphore(_device, _timeline, nullptr);
         vkDestroyDevice(_device, nullptr);
     }
