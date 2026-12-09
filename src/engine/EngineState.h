@@ -483,11 +483,12 @@ struct EngineBackground {
     // Color mode: the user's colour in the working space the blend wants.
     float3 color         = {0.0f, 0.0f, 0.0f};
 
-    // Image mode: an equirectangular picture in the working space, +Z up and
-    // +X at its middle column, three floats a texel.
+    // Image mode, a viewer's picture (engine_scene_bind_fill): RGBA8 code
+    // values, the table into the working space, and world -> its frame.
     int image_w = 0, image_h = 0;
-    float image_heading = 0.0f;   // degrees about the pole
-    DeviceVector<float> image;
+    float image_rot[9] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    DeviceVector<uint32_t> image;
+    DeviceVector<float> image_lut;
 
     // SH mode config
     int  sh_degree       = 0;            // 0..4

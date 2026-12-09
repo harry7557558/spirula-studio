@@ -88,6 +88,14 @@ struct ViewerHooks {
     std::function<void(bool)> set_render_pending;
 };
 
+// An equirectangular picture, RGBA8 display sRGB, row 0 the zenith; `key` is
+// unique per load, so a slot can tell whether it already holds it.
+struct ViewerBackgroundPicture {
+    std::vector<uint32_t> rgba;
+    int w = 0, h = 0;
+    uint64_t key = 0;
+};
+
 // One interactive render request. c2w is a row-major 3x4 camera-to-world in
 // the OpenGL/nerfstudio convention, expressed in the client's normalized
 // frame (the worker remaps through cfg.train_to_normalized).
@@ -116,13 +124,13 @@ struct ViewRequest {
     // pixel (render resolution), read from the ray-depth channel the render
     // already downloads -- no extra VRAM or render pass.
     int pick_px = -1, pick_py = -1;
-    // A flat fill behind the splats instead of the scene's own sky, in display
-    // sRGB. -1 leaves the scene's background alone, so a request with no
-    // opinion cannot make it flicker. 2 draws the picture in `bg_image`.
-    int bg_mode = -1;   // -1 leave, 0 the model's sky, 1 the fill, 2 an image
+    // A scene viewer's fill over the model's sky: 1 `bg_color` (display sRGB),
+    // 2 `bg_picture`, `bg_rot` taking this request's frame into its. 0 frees
+    // the slot's copy of the picture; -1 (the sky) leaves it for its owner.
+    int bg_mode = -1;
     float bg_color[3] = {0.0f, 0.0f, 0.0f};
-    std::string bg_image;   // equirectangular; used by bg_mode 2
-    float bg_heading = 0.0f;   // degrees about the image's pole
+    std::shared_ptr<const ViewerBackgroundPicture> bg_picture;
+    float bg_rot[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
 
     // ---- per-request overrides of the static config ----
     // A viewer looking at a finished model can legitimately want to see it

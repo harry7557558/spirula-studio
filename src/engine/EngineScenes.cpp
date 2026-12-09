@@ -29,14 +29,13 @@ struct Scene {
     std::vector<float> cs_matrix;
     uint64_t cs_gen = 1;
     bool has_bg_sh = false;
-    // A flat fill, in working space, that outranks the sky while it is set.
-    bool has_bg_color = false;
-    float bg_color[3] = {0.0f, 0.0f, 0.0f};
-    // An equirectangular picture, in working space, that outranks both.
-    bool has_bg_image = false;
+    // A viewer's picture, and its code-value table for colour space cs_gen
+    // bg_lut_gen.
+    DeviceVector<uint32_t> bg_image;
     int bg_image_w = 0, bg_image_h = 0;
-    float bg_image_heading = 0.0f;
-    DeviceVector<float> bg_image;
+    uint64_t bg_image_key = 0;
+    DeviceVector<float> bg_lut;
+    uint64_t bg_lut_gen = 0;
     int bg_sh_degree = 0;
     int bg_transfer = 0;
     bool bg_is_linear = false;
@@ -295,55 +294,97 @@ void engine_scene_set_background_sv(int slot, int cells, int version, TorchTenso
     s.bg_sv_params = upload_dv<float>(buffer_name(slot, "bg_sv_params"), params);
 }
 
-// `rgb` is display-referred sRGB, as the colour picker gives it; null clears
-// the fill and the scene's sky shows again. The sky stays uploaded underneath,
-// so switching back is free.
-void engine_scene_set_background_color(int slot, const float rgb[3]) {
-    Scene& s = at(slot);
-    if (!rgb) {
-        s.has_bg_color = false;
+namespace {
+
+// Drops the bound background if it reads `s`'s buffers, which are about to go.
+void unbind_scene_background(const Scene& s) {
+    auto& bg = engine().background;
+    const auto bound = [](const auto& mine, const auto& b) {
+        return mine.data_ptr() && b.data_ptr() == mine.data_ptr();
+    };
+    if (!bound(s.bg_sh_coeffs, bg.sh_coeffs) && !bound(s.bg_sv_params, bg.sv_params) &&
+        !bound(s.bg_image, bg.image))
         return;
-    }
-    const auto t = s.cs_enabled ? (colorspace::Transfer)s.cs_transfer
-                                : colorspace::Transfer::Srgb;
-    for (int c = 0; c < 3; c++)
-        s.bg_color[c] = colorspace::display_to_working(std::clamp(rgb[c], 0.0f, 1.0f), t,
-                                                       s.cs_enabled && s.cs_is_linear);
-    s.has_bg_color = true;
-    s.has_bg_image = false;
-    s.bg_image = DeviceVector<float>{};
+    bg.enabled = false;
+    bg.mode = EngineBackground::Mode::None;
+    bg.suppress = BackgroundSuppression::None;
+    bg.sh_coeffs = DeviceVector<float3>{};
+    bg.sv_params = DeviceVector<float>{};
+    bg.image = DeviceVector<uint32_t>{};
+    bg.image_lut = DeviceVector<float>{};
 }
 
-// `rgb` is display-referred sRGB, 3 floats a texel, row-major from the top;
-// null clears it. The scene converts into its own working space once, here.
-void engine_scene_set_background_image(int slot, const float* rgb, int w, int h) {
+}  // namespace
+
+// The views alone would leave the VRAM allocated until the slot is freed.
+void engine_scene_set_background_image(int slot, const uint32_t* rgba, int w, int h,
+                                       uint64_t key) {
     Scene& s = at(slot);
-    s.has_bg_image = false;
-    s.bg_image = DeviceVector<float>{};
+    auto& bg = engine().background;
+    if (s.bg_image.data_ptr() && bg.image.data_ptr() == s.bg_image.data_ptr()) {
+        if (bg.mode == EngineBackground::Mode::Image) {
+            bg.mode = EngineBackground::Mode::None;
+            bg.enabled = bg.suppress != BackgroundSuppression::None;
+        }
+        bg.image = DeviceVector<uint32_t>{};
+        bg.image_lut = DeviceVector<float>{};
+    }
+    s.bg_image = DeviceVector<uint32_t>{};
+    s.bg_lut = DeviceVector<float>{};
     s.bg_image_w = s.bg_image_h = 0;
-    if (!rgb || w < 2 || h < 1) return;
-    if (w % 2 != 0)
-        throw std::runtime_error(
-            "engine_scene_set_background_image: the image must be twice as wide as it is tall");
+    s.bg_image_key = 0;
+    s.bg_lut_gen = 0;
+    auto& pool = DevicePool::global();
+    pool.free_dynamic_prefix(buffer_name(slot, "bg_image"));
+    pool.free_dynamic_prefix(buffer_name(slot, "bg_lut"));
+    if (!rgba || w < 1 || h < 1 || key == 0) return;
+    const int64_t n = (int64_t)w * h;
+    s.bg_image.resize_dynamic(VramCategory::Viewer, buffer_name(slot, "bg_image"), n);
+    backend::memcpy_sync(s.bg_image.data_ptr(), rgba, (size_t)n * sizeof(uint32_t),
+                         backend::MemcpyKind::HostToDevice);
+    s.bg_image_w = w;
+    s.bg_image_h = h;
+    s.bg_image_key = key;
+}
+
+uint64_t engine_scene_background_image_key(int slot) {
+    return at(slot).bg_image_key;
+}
+
+// Colours convert through the slot's transfer, not its gamut matrix, as
+// engine_init_background_color does.
+void engine_scene_bind_fill(int slot, int mode, const float rgb[3], const float rot[9]) {
+    Scene& s = at(slot);
+    auto& bg = engine().background;
     const auto t = s.cs_enabled ? (colorspace::Transfer)s.cs_transfer
                                 : colorspace::Transfer::Srgb;
     const bool lin = s.cs_enabled && s.cs_is_linear;
-    std::vector<float> host((size_t)w * h * 3);
-    for (size_t i = 0; i < host.size(); i++)
-        host[i] = colorspace::display_to_working(std::clamp(rgb[i], 0.0f, 1.0f), t, lin);
-    TorchTensorView tv((uint64_t)(uintptr_t)host.data(), sizeof(float),
-                       {(int64_t)w * h * 3});
-    s.bg_image = upload_dv<float>(buffer_name(slot, "bg_image"), tv);
-    s.bg_image_w = w;
-    s.bg_image_h = h;
-    s.has_bg_image = true;
-    s.has_bg_color = false;
-}
-
-// Which axis the picture is up on, and how far it is turned about that axis.
-void engine_scene_set_background_heading(int slot, float degrees) {
-    Scene& s = at(slot);
-    s.bg_image_heading = degrees;
+    if (mode == 1 && rgb) {
+        bg.mode = EngineBackground::Mode::Color;
+        bg.color = {colorspace::display_to_working(std::clamp(rgb[0], 0.0f, 1.0f), t, lin),
+                    colorspace::display_to_working(std::clamp(rgb[1], 0.0f, 1.0f), t, lin),
+                    colorspace::display_to_working(std::clamp(rgb[2], 0.0f, 1.0f), t, lin)};
+    } else if (mode == 2 && s.bg_image.size() > 0) {
+        if (s.bg_lut_gen != s.cs_gen) {
+            float lut[256];
+            for (int c = 0; c < 256; c++)
+                lut[c] = colorspace::display_to_working((float)c / 255.0f, t, lin);
+            s.bg_lut.resize_dynamic(VramCategory::Viewer, buffer_name(slot, "bg_lut"), 256);
+            backend::memcpy_sync(s.bg_lut.data_ptr(), lut, sizeof lut,
+                                 backend::MemcpyKind::HostToDevice);
+            s.bg_lut_gen = s.cs_gen;
+        }
+        bg.mode = EngineBackground::Mode::Image;
+        bg.image = s.bg_image;
+        bg.image_lut = s.bg_lut;
+        bg.image_w = s.bg_image_w;
+        bg.image_h = s.bg_image_h;
+        if (rot) std::copy(rot, rot + 9, bg.image_rot);
+    } else {
+        return;
+    }
+    bg.suppress = BackgroundSuppression::None;
+    bg.enabled = true;
 }
 
 
@@ -420,24 +461,9 @@ void engine_scene_activate(int slot) {
         g_cs_gen = s.cs_gen;
     }
     auto& bg = engine().background;
-    if (s.has_bg_image && s.bg_image.size() > 0) {
-        bg.mode = EngineBackground::Mode::Image;
-        bg.suppress = BackgroundSuppression::None;
-        bg.enabled = true;
-        bg.image_w = s.bg_image_w;
-        bg.image_h = s.bg_image_h;
-        bg.image_heading = s.bg_image_heading;
-        bg.image = s.bg_image;
-        bg.sh_coeffs = DeviceVector<float3>{};
-        bg.sv_params = DeviceVector<float>{};
-    } else if (s.has_bg_color) {
-        bg.mode = EngineBackground::Mode::Color;
-        bg.suppress = BackgroundSuppression::None;
-        bg.enabled = true;
-        bg.color = {s.bg_color[0], s.bg_color[1], s.bg_color[2]};
-        bg.sh_coeffs = DeviceVector<float3>{};
-        bg.sv_params = DeviceVector<float>{};
-    } else if (s.has_bg_sh && s.bg_sh_coeffs.size() > 0) {
+    bg.image = DeviceVector<uint32_t>{};
+    bg.image_lut = DeviceVector<float>{};
+    if (s.has_bg_sh && s.bg_sh_coeffs.size() > 0) {
         bg.mode = EngineBackground::Mode::Sh;
         bg.suppress = BackgroundSuppression::None;
         bg.enabled = true;
@@ -462,7 +488,6 @@ void engine_scene_activate(int slot) {
         bg.suppress = BackgroundSuppression::None;
         bg.sh_coeffs = DeviceVector<float3>{};
         bg.sv_params = DeviceVector<float>{};
-        bg.image = DeviceVector<float>{};
     }
 }
 
@@ -482,18 +507,7 @@ void engine_scene_free(int slot) {
     if (s.world.means.data_ptr() &&
         engine().world.means.data_ptr() == s.world.means.data_ptr())
         engine().world = WorldSplats{};
-    auto& bg = engine().background;
-    const bool sh_bound = s.bg_sh_coeffs.data_ptr() &&
-                          bg.sh_coeffs.data_ptr() == s.bg_sh_coeffs.data_ptr();
-    const bool sv_bound = s.bg_sv_params.data_ptr() &&
-                          bg.sv_params.data_ptr() == s.bg_sv_params.data_ptr();
-    if (sh_bound || sv_bound) {
-        bg.enabled = false;
-        bg.mode = EngineBackground::Mode::None;
-        bg.suppress = BackgroundSuppression::None;
-        bg.sh_coeffs = DeviceVector<float3>{};
-        bg.sv_params = DeviceVector<float>{};
-    }
+    unbind_scene_background(s);
     DevicePool::global().free_dynamic_prefix(slot_prefix(slot));
     s = Scene{};
     if (g_cs_slot == slot) g_cs_slot = -1;

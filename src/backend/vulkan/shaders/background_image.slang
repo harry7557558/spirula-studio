@@ -1,7 +1,7 @@
-// Background equirectangular image (Vulkan backend): each pixel's world ray
-// picks a texel. The image is +Z up and +X at its middle column, the same
-// convention the render page uses for an imported panorama, so a lat-long
-// panorama stands upright in the scene. `kDistortion` (declared last) is the
+// A viewer's equirectangular picture behind the splats (Vulkan backend),
+// mirroring kernels/background/BackgroundImage.cu: each pixel's world ray is
+// turned into the picture's frame and sampled bilinearly, texels RGBA8 code
+// values through a 256-entry table. `kDistortion` (declared last) is the
 // specialization constant.
 
 #define CudaDeviceExport ForceInline
@@ -10,11 +10,12 @@
 #undef CudaDeviceExport
 #include "dist_spec.slang"
 
-struct BackgroundImageFwdParams {  // 64 bytes: pushed directly
+struct BackgroundImageFwdParams {  // 112 bytes: pushed directly
     float* viewmats;     // [B,16] row-major world->camera
     float4* intrins;     // [B] fx, fy, cx, cy
     float* dist_coeffs;  // [B,8] or null
-    float* image;        // [img_h, img_w, 3]
+    uint* image;         // [img_h * img_w] RGBA8, row 0 the zenith
+    float* lut;          // [256] code value -> working value
     float* out_img;      // [B,H,W,3]
     uint32_t width;
     uint32_t height;
@@ -22,40 +23,20 @@ struct BackgroundImageFwdParams {  // 64 bytes: pushed directly
     int camera_model;
     uint32_t img_w;
     uint32_t img_h;
-    float heading;   // radians about the pole
+    // World -> the picture's frame, row-major; scalars, not an array, so the
+    // push-constant layout cannot pad them.
+    float r0, r1, r2, r3, r4, r5, r6, r7, r8;
 };
 
-// One texel, with the longitude wrapping and the latitude clamped: the image
-// is 360 degrees around and 180 up, so its top and bottom rows are the poles.
-static float3 image_texel(float* px, uint iw, uint ih, int x, int y) {
-    int xi = x % int(iw);
-    if (xi < 0) xi += int(iw);
+// One texel through the table; longitude wraps, latitude clamps at the poles.
+// x is in [-1, iw]. Not `%`: at x = -1 it read the wrong texel unless iw is a
+// power of 2, as if taken unsigned.
+static float3 image_texel(uint* px, float* lut, uint iw, uint ih, int x, int y) {
+    int xi = x < 0 ? x + int(iw) : (x >= int(iw) ? x - int(iw) : x);
+    xi = clamp(xi, 0, int(iw) - 1);
     int yi = clamp(y, 0, int(ih) - 1);
-    uint i = (uint(yi) * iw + uint(xi)) * 3;
-    return float3(px[i], px[i + 1], px[i + 2]);
-}
-
-static float3 image_bilinear(float* px, uint iw, uint ih, float u, float v) {
-    float x = u * float(iw) - 0.5f;
-    float y = v * float(ih) - 0.5f;
-    int x0 = int(floor(x)), y0 = int(floor(y));
-    float fx = x - float(x0), fy = y - float(y0);
-    float3 c00 = image_texel(px, iw, ih, x0, y0);
-    float3 c10 = image_texel(px, iw, ih, x0 + 1, y0);
-    float3 c01 = image_texel(px, iw, ih, x0, y0 + 1);
-    float3 c11 = image_texel(px, iw, ih, x0 + 1, y0 + 1);
-    return lerp(lerp(c00, c10, fx), lerp(c01, c11, fx), fy);
-}
-
-// A lat-long written for a +Z-up world: its middle column is +X and the
-// longitude grows to the right, which is -Y.
-static float3 image_sample(float* px, uint iw, uint ih, float3 d, float heading) {
-    const float kInvPi = 0.3183098861837907f;
-    float c = cos(heading), s = sin(heading);
-    d = float3(c * d.x - s * d.y, s * d.x + c * d.y, d.z);
-    float lat = asin(clamp(d.z, -1.0f, 1.0f));
-    float lon = atan2(-d.y, d.x);
-    return image_bilinear(px, iw, ih, lon * (0.5f * kInvPi) + 0.5f, 0.5f - lat * kInvPi);
+    uint t = px[uint(yi) * iw + uint(xi)];
+    return float3(lut[t & 255u], lut[(t >> 8) & 255u], lut[(t >> 16) & 255u]);
 }
 
 // Workgroups are a flat 128x1 pixel-row segment, like background_sh.slang.
@@ -86,10 +67,23 @@ void background_image_fwd(uint3 gtid: SV_DispatchThreadID,
     SS_DISPATCH_DIST(_bg_image_ray)
     if (ray_ok) {
         float3 d = transform_ray_d(R, raydir);
-        float len = length(d);
+        float3 q = float3(p.r0 * d.x + p.r1 * d.y + p.r2 * d.z,
+                          p.r3 * d.x + p.r4 * d.y + p.r5 * d.z,
+                          p.r6 * d.x + p.r7 * d.y + p.r8 * d.z);
+        float len = length(q);
         if (len > 1e-12f) {
-            d = d / len;
-            color = image_sample(p.image, p.img_w, p.img_h, d, p.heading);
+            const float kInvPi = 0.3183098861837907f;
+            float lat = asin(clamp(q.z / len, -1.0f, 1.0f));
+            float lon = atan2(-q.y, q.x);
+            float fx = (lon * (0.5f * kInvPi) + 0.5f) * float(p.img_w) - 0.5f;
+            float fy = (0.5f - lat * kInvPi) * float(p.img_h) - 0.5f;
+            int x0 = int(floor(fx)), y0 = int(floor(fy));
+            float ax = fx - float(x0), ay = fy - float(y0);
+            float3 c00 = image_texel(p.image, p.lut, p.img_w, p.img_h, x0, y0);
+            float3 c10 = image_texel(p.image, p.lut, p.img_w, p.img_h, x0 + 1, y0);
+            float3 c01 = image_texel(p.image, p.lut, p.img_w, p.img_h, x0, y0 + 1);
+            float3 c11 = image_texel(p.image, p.lut, p.img_w, p.img_h, x0 + 1, y0 + 1);
+            color = lerp(lerp(c00, c10, ax), lerp(c01, c11, ax), ay);
         }
     }
 

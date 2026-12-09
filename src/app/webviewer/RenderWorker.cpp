@@ -3,7 +3,6 @@
 #include "app/webviewer/RenderWorker.h"
 
 #include "backend/api/BackendRuntime.h"
-#include "external/stb_image.h"
 #include "engine/Engine.h"    // engine render + viewer entry points
 #include "core/Camera.h"    // camera_model_from_name
 #include "app/DepthColor.h"  // error_scale -- shared with the error pane
@@ -34,84 +33,6 @@ struct BackgroundView {
     BackgroundView& operator=(const BackgroundView&) = delete;
 };
 
-
-// ---------------------------------------------------------------------------
-// The viewport's own background
-// ---------------------------------------------------------------------------
-namespace {
-
-std::string g_bg_path;        // the pixels g_bg_rgb holds
-std::vector<float> g_bg_rgb;  // display sRGB, 3 a texel
-int g_bg_w = 0, g_bg_h = 0;
-std::string g_bg_uploaded;    // what the bound scene carries
-int g_bg_slot = -1;
-std::string g_bg_failed;      // a path that failed; not retried
-
-bool load_equirect(const std::string& path, std::vector<float>& rgb, int& w, int& h) {
-    int comp = 0;
-    if (stbi_is_hdr(path.c_str())) {
-        float* px = stbi_loadf(path.c_str(), &w, &h, &comp, 3);
-        if (!px) return false;
-        // Radiance comes back linear; the scene takes a display-referred
-        // picture, so encode it once, here.
-        rgb.resize((size_t)w * h * 3);
-        const float kInvGamma = 1.0f / 2.2f;
-        for (size_t i = 0; i < rgb.size(); i++) {
-            const float v = std::clamp(px[i], 0.0f, 1.0f);
-            rgb[i] = std::pow(v, kInvGamma);
-        }
-        stbi_image_free(px);
-        return true;
-    }
-    unsigned char* px = stbi_load(path.c_str(), &w, &h, &comp, 3);
-    if (!px) return false;
-    rgb.resize((size_t)w * h * 3);
-    for (size_t i = 0; i < rgb.size(); i++) rgb[i] = px[i] / 255.0f;
-    stbi_image_free(px);
-    return true;
-}
-
-}  // namespace
-
-// Applied before the scene is bound, so a flip shows on this frame. -1 leaves
-// whatever the scene carries (a shot, a pick).
-static void apply_background(int slot, const ViewRequest& q) {
-    if (q.bg_mode < 0) return;
-    if (q.bg_mode == 2) {
-        if (q.bg_image != g_bg_path && q.bg_image != g_bg_failed) {
-            g_bg_path = q.bg_image;
-            g_bg_rgb.clear();
-            g_bg_w = g_bg_h = 0;
-            if (!load_equirect(q.bg_image, g_bg_rgb, g_bg_w, g_bg_h)) {
-                g_bg_failed = q.bg_image;
-                g_bg_path.clear();
-            }
-            g_bg_uploaded.clear();
-            g_bg_slot = -1;
-        }
-        engine_scene_set_background_color(slot, nullptr);
-        engine_scene_set_background_heading(slot, q.bg_heading);
-        if (g_bg_w > 0 && (g_bg_uploaded != q.bg_image || g_bg_slot != slot)) {
-            try {
-                engine_scene_set_background_image(slot, g_bg_rgb.data(), g_bg_w, g_bg_h);
-                g_bg_uploaded = q.bg_image;
-                g_bg_slot = slot;
-            } catch (const std::exception&) {
-                g_bg_failed = q.bg_image;
-                g_bg_uploaded.clear();
-                g_bg_slot = -1;
-                engine_scene_set_background_image(slot, nullptr, 0, 0);
-            }
-        }
-        return;
-    }
-    if (!g_bg_uploaded.empty()) {
-        engine_scene_set_background_image(slot, nullptr, 0, 0);
-        g_bg_uploaded.clear();
-        g_bg_slot = -1;
-    }
-    engine_scene_set_background_color(slot, q.bg_mode == 1 ? q.bg_color : nullptr);
-}
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -303,6 +224,35 @@ struct RenderWorker::Impl {
         vm[15] = 1.f;
     }
 
+    // The request's fill over the bound slot, for this render only. The
+    // picture is uploaded once per slot and freed when a request drops it.
+    void bind_background(const ViewRequest& q) {
+        if (q.bg_mode < 0) return;
+        const int slot = cfg.scene_slot;
+        const ViewerBackgroundPicture* pic = q.bg_mode == 2 ? q.bg_picture.get() : nullptr;
+        const uint64_t held = engine_scene_background_image_key(slot);
+        if (!pic || pic->rgba.empty()) {
+            if (held) engine_scene_set_background_image(slot, nullptr, 0, 0, 0);
+            if (q.bg_mode == 2) return;
+        } else if (held != pic->key) {
+            engine_scene_set_background_image(slot, pic->rgba.data(), pic->w, pic->h, pic->key);
+        }
+        // Engine rays are the request's turned by the train-frame remap.
+        float rot[9];
+        std::memcpy(rot, q.bg_rot, sizeof rot);
+        if (remaps(cfg.train_to_normalized)) {
+            const auto& T = cfg.train_to_normalized;
+            const double s = std::sqrt((double)T[0]*T[0] + (double)T[4]*T[4] + (double)T[8]*T[8]);
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 3; c++) {
+                    double v = 0.0;
+                    for (int k = 0; k < 3; k++) v += (double)q.bg_rot[r*3 + k] * T[c*4 + k] / s;
+                    rot[r*3 + c] = (float)v;
+                }
+        }
+        engine_scene_bind_fill(slot, q.bg_mode, q.bg_color, rot);
+    }
+
     std::vector<uint8_t> render_raw(const ViewRequest& q) {
         const int W = q.W, H = q.H;
         const int64_t npx = (int64_t)W * H;
@@ -325,12 +275,7 @@ struct RenderWorker::Impl {
         Ts.resize((size_t)npx);
         {
             std::lock_guard<std::mutex> lk(*hooks.engine_mutex);
-            if (cfg.scene_slot >= 0) {
-        // Before the activate, so a request that flips the fill shows it on
-        // this frame rather than the next.
-        apply_background(cfg.scene_slot, q);
-        engine_scene_activate(cfg.scene_slot);
-    }
+            if (cfg.scene_slot >= 0) engine_scene_activate(cfg.scene_slot);
             // The restore has to run whatever the render does.
             struct After {
                 const std::function<void()>& f;
@@ -702,11 +647,9 @@ struct RenderWorker::Impl {
             // binding one is a pointer swap, so it is done per render rather
             // than by whoever last touched the engine.
             if (cfg.scene_slot >= 0) {
-        // Before the activate, so a request that flips the fill shows it on
-        // this frame rather than the next.
-        apply_background(cfg.scene_slot, q);
-        engine_scene_activate(cfg.scene_slot);
-    }
+                engine_scene_activate(cfg.scene_slot);
+                bind_background(q);
+            }
 
             set_camera_params(W, H, q.model, "NONE",
                               tvp(vm, 4, {1, 4, 4}),

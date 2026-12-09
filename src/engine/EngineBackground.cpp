@@ -251,10 +251,12 @@ static void _bg_render_skybox(DeviceTensor3D<float3>& img, PoolSlot slot, bool w
     img.resize(slot, C_batch, H, W);
     BgShViews vs = _engine_bg_sh_views(C_batch);
     if (bg.mode == EngineBackground::Mode::Image) {
+        BackgroundImageFrame frame;
+        std::copy(bg.image_rot, bg.image_rot + 9, frame.rot);
         render_background_image_forward(
             W, H, engine().camera.model_str, engine().camera.distortion_str,
             bg.image_w, bg.image_h, vs.viewmats, vs.intrins, vs.dist_coeffs,
-            _dv_tv(bg.image), bg.image_heading, _dt3d_tv(img));
+            _dv_tv(bg.image), _dv_tv(bg.image_lut), frame, _dt3d_tv(img));
         return;
     }
     if (bg.mode == EngineBackground::Mode::Sh) {
