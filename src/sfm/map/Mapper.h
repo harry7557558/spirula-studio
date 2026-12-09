@@ -470,11 +470,7 @@ public:
         // admitted below rather than rebuilt from scratch.
         // Before anything is built on it: is the focal something this capture
         // can actually determine? (D48; a no-op unless it cannot.)
-        {
-            ProfTimer pt(g_map_prof.init_seed);
-            ProfTimer pb(g_map_prof.bootstrap);
-            bootstrapFocalLength();
-        }
+        bootstrapFocalLength();
 
         std::vector<Reconstruction> attempts;
         size_t seed_from = 0;
@@ -482,11 +478,7 @@ public:
         for (int attempt = 0; attempt < std::max(1, opt_.max_init_trials); attempt++) {
             cancel::check();
             resetModel();
-            bool seeded;
-            {
-                ProfTimer pt(g_map_prof.init_seed);
-                seeded = initialize(seed_from);
-            }
+            const bool seeded = initialize(seed_from);
             if (!seeded) {
                 if (opt_.verbose && attempt == 0) reportInitFailure();
                 break;
@@ -1978,11 +1970,7 @@ public:
             }
             resetModel();
             size_t from = 0;
-            bool seeded;
-            {
-                ProfTimer pt(g_map_prof.init_seed);
-                seeded = initialize(from);
-            }
+            const bool seeded = initialize(from);
             if (!seeded) break;  // nothing left that can seed a model
             globalRefine(false);
             grow();
@@ -4118,6 +4106,7 @@ private:
     // stops. Everything is grown from the *same* seed pair, so the trials'
     // scores differ only by the focal.
     void bootstrapFocalLength() {
+        ProfTimer bootstrap(g_map_prof.bootstrap);
         if (opt_.focal_trials <= 0) return;
         std::vector<uint32_t> cams = guessedFocalCameras();
         if (cams.empty()) return;
@@ -4291,6 +4280,7 @@ private:
     }
 
     bool initialize(size_t& from) {
+        ProfTimer seed_search(g_map_prof.init_seed);
         cancel::check();
         init_tally_ = InitTally();
         // The relaxation level and, with sequences, the phase (neighbour pairs

@@ -36,8 +36,8 @@ private:
 struct MapProf {
     // mapper host phases
     ProfAcc init_seed;   // initialize(): seed search incl. two-view RANSAC
-    ProfAcc seed_geom;   // of which seedGeometry(): the two-view RANSAC itself
-    ProfAcc bootstrap;   // bootstrapFocalLength(), counted inside init_seed
+    ProfAcc seed_geom;   // two-view worker time, inside seed search
+    ProfAcc bootstrap;   // inclusive: may seed, grow and refine trial models
     ProfAcc choose;      // chooseNextImages(): ranking candidates
     ProfAcc reg;         // registerImage(): PnP RANSAC + refine + recount
     ProfAcc reg_frame, reg_predicted, reg_single;
@@ -108,8 +108,8 @@ struct MapProf {
         double ba = ba_build + ba_init + ba_solve + ba_write;
         const double accounted = accountedSeconds() + pipeline_s;
         slog::diag(slog::Tag::Map, "[prof] %s total %.2f s, accounted %.2f s (%.0f%%)\n"
-                   "[prof]   seed search   %8.2f s  (two-view %.2f s over %ld pair(s), "
-                   "focal bootstrap %.2f s)\n"
+                   "[prof]   seed search   %8.2f s  (two-view %.2f worker-s over %ld pair(s))\n"
+                   "[prof]   focal bootstrap (inclusive) %.2f s\n"
                    "[prof]   choose-next   %8.2f s  (%ld calls)\n"
                    "[prof]   register      %8.2f s  (%ld tries, %ld ok)\n"
                    "[prof]   triangulate   %8.2f s\n"

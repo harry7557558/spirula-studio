@@ -449,8 +449,9 @@ Japanese still moves the bar (`app/gui/SfmRunner.cpp`).
 timeline and work breakdown are two views of the same time; do not add them.
 Assembly has its own wall total, with seam scoring inside the seam pass.
 Registration's gather, pose solve and rig-mate triangulation are part of
-registration, not separate additions. Parallel atom and two-view counters can
-sum time across workers. `SS_SFM_DUMP_SG` / `SS_SFM_CMP_STEP` are BA solver
+registration, not separate additions. The focal bootstrap includes work counted
+in the seed, growth and refinement phases. Parallel atom and two-view counters
+can sum time across workers. `SS_SFM_DUMP_SG` / `SS_SFM_CMP_STEP` are BA solver
 debug hooks (see [BA](ba/README.md)).
 
 `--compact-unused-features` is an in-memory representation change, on `auto`
