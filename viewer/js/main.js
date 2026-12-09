@@ -424,7 +424,7 @@ async function loadSingleModel(entries) {
       showToast(`Out of GPU memory — SH degree reduced to ${deg}`, false);
     }
     freeSplatSh();   // SH lives on the GPU now; drop the WASM copy (+ quats)
-    if (data.linear) { opts.isLinear = true; $('linear').checked = true; }   // a GLB can say so
+    if (res.linear !== undefined) opts.isLinear = $('linear').checked = res.linear;
     sortWorkerInitModel(data);
     model = { type:'splat', count: data.count, shDegree: data.shDegree, sbLobes: data.sbLobes, primitive: data.primitive };
     syncPrimitive();
@@ -686,9 +686,12 @@ function wireInput() {
     if (!model || model.type !== 'dataset' || !dataset || e.buttons) { hideTooltip(); return; }
     const [px, py] = canvasPixel(e);
     const hit = pickCamera(px, py);
-    if (opts.hoverCam !== hit) { opts.hoverCam = hit; dirty = true; }
+    if (opts.hoverCam !== hit) {
+      opts.hoverCam = hit; dirty = true;
+      if (hit >= 0) updateTooltip(hit);
+    }
     vp.style.cursor = hit >= 0 ? 'pointer' : '';
-    if (hit >= 0) showTooltip(e, hit); else hideTooltip();
+    if (hit >= 0) showTooltip(e); else hideTooltip();
   });
   vp.addEventListener('pointerleave', () => { if (opts.hoverCam !== -1) { opts.hoverCam = -1; dirty = true; } vp.style.cursor = ''; hideTooltip(); });
 
@@ -913,7 +916,7 @@ function viewFromCamera(i) {
   dirty = true;
 }
 
-function showTooltip(e, i) {
+function updateTooltip(i) {
   const cam = dataset.cameras[i];
   const el = $('cam-tooltip');
   const MODEL = ['Pinhole','Fisheye','Equisolid','Equirectangular'];
@@ -922,12 +925,18 @@ function showTooltip(e, i) {
   const dlabels = cam.distType === 1 ? ['k1','k2','p1','p2']
                 : ['k1','k2','k3','k4','p1','p2','sx1','sy1'];
   const dstr = nz ? d.map((x,j)=> x ? `${dlabels[j]} ${x.toFixed(4)}` : null).filter(Boolean).join(', ') : 'none';
-  el.innerHTML =
-    `<b>${cam.name || 'camera ' + i}</b><br>` +
-    `${MODEL[cam.model] || 'model ' + cam.model} · ${cam.w}×${cam.h}<br>` +
-    `fx ${cam.fx.toFixed(1)}  fy ${cam.fy.toFixed(1)}<br>` +
-    `cx ${cam.cx.toFixed(1)}  cy ${cam.cy.toFixed(1)}<br>` +
-    `dist: ${dstr}`;
+  const name = document.createElement('b');
+  name.textContent = cam.name || 'camera ' + i;
+  el.replaceChildren(name);
+  for (const line of [
+    `${MODEL[cam.model] || 'model ' + cam.model} · ${cam.w}×${cam.h}`,
+    `fx ${cam.fx.toFixed(1)}  fy ${cam.fy.toFixed(1)}`,
+    `cx ${cam.cx.toFixed(1)}  cy ${cam.cy.toFixed(1)}`,
+    `dist: ${dstr}`,
+  ]) el.append(document.createElement('br'), line);
+}
+function showTooltip(e) {
+  const el = $('cam-tooltip');
   const rect = canvas.getBoundingClientRect();
   el.style.left = (e.clientX - rect.left + 14) + 'px';
   el.style.top  = (e.clientY - rect.top + 14) + 'px';

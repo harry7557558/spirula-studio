@@ -405,9 +405,8 @@ async function loadSplatFiles(main, siblings, format) {
   } finally {
     fsRmrf('/splat');
   }
-  const data = readSplat();
-  data.linear = Boolean(call('ssv_splat_linear'));
-  return { kind: 'splat', data };
+  const linear = format === 'glb' ? Boolean(call('ssv_splat_linear')) : undefined;
+  return { kind: 'splat', data: readSplat(), linear };
 }
 
 // ---------------------------------------------------------------------------
