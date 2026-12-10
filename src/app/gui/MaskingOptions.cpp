@@ -128,6 +128,38 @@ int GuiApp::panel_owner(const StencilTable& t) const {
     return -1;
 }
 
+void GuiApp::draw_border_header_menu(const StencilTable& t) {
+    const std::string help = std::string(dmsg::stencil_border_help.get()) + "\n\n" +
+                             dmsg::stencil_border_menu_hint.get();
+    ui::help_on_hover_raw(help.c_str());
+    ImGui::OpenPopupOnItemClick("##border_all", ImGuiPopupFlags_MouseButtonLeft);
+    ImGui::OpenPopupOnItemClick("##border_all", ImGuiPopupFlags_MouseButtonRight);
+    if (!ImGui::BeginPopup("##border_all")) return;
+    const StencilOwners& owners = t.owners;
+    const std::vector<StencilRow>& rows = t.rows;
+    bool any_cut = false, any_shared = false, pending = false;
+    for (size_t r = 0; r < rows.size(); r++) {
+        any_cut = any_cut || row_stencil(owners, rows[r]).detect_border;
+        any_shared = any_shared || !border_sharers(owners, rows, r).empty();
+    }
+    for (const StencilOwner& o : owners) pending = pending || o.pending;
+    if (ui::MenuItem(dmsg::stencil_border_all_off, nullptr, false, any_cut))
+        all_borders_off(owners, rows);
+    ui::help_on_hover_disabled(dmsg::stencil_rows_off_help);
+    if (ui::MenuItem(dmsg::stencil_border_unshare, nullptr, false, any_shared))
+        unshare_borders(owners, rows);
+    ui::help_on_hover_disabled(dmsg::stencil_border_unshare_help);
+    ImGui::Separator();
+    if (ui::MenuItem(dmsg::stencil_border_defaults, nullptr, false, !pending)) {
+        // A scan's photographs arrive with nothing cut.
+        std::vector<bool> cut(owners.size(), false);
+        for (size_t i = 0; i < t.inputs; i++) cut[i] = cuts_border_by_default(_sources[i]);
+        reset_borders(owners, rows, cut);
+    }
+    ui::help_on_hover_disabled(dmsg::stencil_border_defaults_help);
+    ImGui::EndPopup();
+}
+
 void GuiApp::draw_stencil_rows(const MaskingPanel& p) {
     if (_stencil_sets_stale) load_stencil_sets();
     const StencilTable t = stencil_table();
@@ -176,7 +208,7 @@ void GuiApp::draw_stencil_rows(const MaskingPanel& p) {
         if (!ImGui::TableSetColumnIndex(c)) continue;
         ImGui::TableHeader(ImGui::TableGetColumnName(c));
         if (c == 0) ui::help_on_hover(dmsg::stencil_rows_help);
-        if (c == border_col) ui::help_on_hover(dmsg::stencil_border_help);
+        if (c == border_col) draw_border_header_menu(t);
         if (c == border_col + 1) ui::help_on_hover(dmsg::stencil_areas_help);
     }
 

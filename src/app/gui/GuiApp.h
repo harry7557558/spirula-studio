@@ -1278,6 +1278,8 @@ private:
     int panel_owner(const StencilTable& t) const;
     void refresh_frame_shapes(const std::vector<PrepInput>& inputs, std::string& frame_shapes);
     void draw_stencil_rows(const MaskingPanel& p);
+    // The border column's header: a menu changing every row.
+    void draw_border_header_menu(const StencilTable& t);
     // Try the mask on a scan's photographs, extracted first on a worker.
     void open_scan_mask_preview(size_t scan, std::optional<std::string> camera = std::nullopt);
     void pump_scan_photos();
