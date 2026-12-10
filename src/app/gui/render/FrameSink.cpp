@@ -231,8 +231,8 @@ public:
         }, 3);
     }
     ~PipeSink() override {
-        _q.close(true);
         _proc.kill();
+        _q.close(true);
     }
     bool push(std::vector<uint8_t>&& px) override {
         if (!_ok) return false;
@@ -252,8 +252,8 @@ public:
         return true;
     }
     void cancel() override {
-        _q.close(true);
         _proc.kill();
+        _q.close(true);
         _proc.finish();
         _ok = false;
     }
