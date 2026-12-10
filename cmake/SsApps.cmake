@@ -238,7 +238,7 @@ if(SS_BUILD_GUI)
     set(GLFW_INSTALL        OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(glfw
         GIT_REPOSITORY https://github.com/glfw/glfw.git
-        GIT_TAG        3.4
+        GIT_TAG        3.5.1
         GIT_SHALLOW    TRUE)
     FetchContent_Declare(imgui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git

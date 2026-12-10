@@ -18,6 +18,7 @@
 #include "app/gui/SystemLook.h"
 #include "app/gui/Ui.h"
 #include "app/gui/VulkanPrime.h"
+#include "app/gui/X11Errors.h"
 #include "i18n/catalog/Brand.h"
 
 #ifdef _WIN32
@@ -153,6 +154,7 @@ int spirula_gui_main(int argc, char** argv) {
                      spirula::i18n::msg::log::err_glfw_init.get());
         return 1;
     }
+    gui::make_x11_errors_nonfatal();
 
     // GLSL 1.50 for ImGui: the macOS minimum, valid in every core context below.
     const char* glsl_version = "#version 150";
