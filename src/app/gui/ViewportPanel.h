@@ -113,6 +113,7 @@ public:
     // How large the scene is in the shared frame, for one that was not
     // normalised: panning and flying cover it as they do a normalised one.
     void set_nav_unit(float unit) { _cam.unit = _home.unit = unit > 1e-12f ? unit : 1.0f; }
+    float nav_unit() const { return _cam.unit; }
 
     // The point or triangle count on the control row; off where the owner
     // already shows it.
