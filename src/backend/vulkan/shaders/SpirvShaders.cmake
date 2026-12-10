@@ -37,6 +37,10 @@ function(ss_setup_spirv shared_dir vk_dir slangc spirv_dir embed_cpp out_sources
     if(WIN32)
         set(discover_flags --float-exchange)
     endif()
+    # The CAS float add's pointer cast survives MoltenVK only across a call.
+    if(APPLE)
+        list(APPEND spirv_args -DSS_CAS_FLOAT_ADD_CALL)
+    endif()
     if(debug)
         list(APPEND spirv_args -g2)
     else()

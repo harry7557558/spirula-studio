@@ -55,7 +55,13 @@ void atomic_add_f32(float* addr, float v) {
 
 #else
 
+// MoltenVK casts the loaded float when this is inlined (README rule 2), and
+// keeps the cast on the address when it is a parameter (SpirvShaders.cmake).
+#ifdef SS_CAS_FLOAT_ADD_CALL
+[noinline]
+#else
 [ForceInline]
+#endif
 void atomic_add_f32(float* addr, float v) {
     if (v == 0.0f) return;
     uint* w = (uint*)addr;
