@@ -1140,27 +1140,20 @@ void TrainerSession::apply_partition_config(ParsedDataset& d) {
               (long long)a.ring, (long long)a.points_after}));
     if (a.missing > 0) log(lfmt(lmsg::partition_missing_frames, {(long long)a.missing}));
     if (&d == &ds && p.field) roi = std::make_shared<LabelRegion>(p.field, cfg.partition_part);
+    // The parts cover the region the partition split; unset, the run trains in that one.
+    if (&d == &ds && cfg.roi_region.empty()) cfg.roi_region = p.options.roi_region;
 }
 
 void TrainerSession::load_region() {
     const RoiChoice choice = resolve_roi_setting(cfg.roi_region, cfg.data);
-    if (choice.path.empty()) {
+    const std::shared_ptr<const Region> user = read_roi_choice(choice);
+    if (!user) {
         // Spelled out, so a resume after a region is drawn does not pick it up.
         if (cfg.roi_region.empty()) cfg.roi_region = "off";
         return;
     }
-    std::error_code ec;
-    if (!fs::is_regular_file(choice.path, ec))
-        throw std::runtime_error(lfmt(lmsg::roi_file_missing, {choice.path}));
-    std::string err;
-    std::shared_ptr<const Region> user = region_from_json(
-        json_parse_file(choice.path), fs::path(choice.path).parent_path().string(), err);
-    if (!user) throw std::runtime_error(choice.path + ": " + err);
     log(lfmt(choice.automatic ? lmsg::roi_file_auto : lmsg::roi_file, {choice.path}));
-    if (choice.automatic) {
-        const fs::path rel = fs::path(choice.path).lexically_relative(cfg.data);
-        cfg.roi_region = rel.empty() ? choice.path : rel.generic_string();
-    }
+    if (choice.automatic) cfg.roi_region = roi_setting_of(choice, cfg.data);
     // A partitioned run keeps to its part of the region.
     if (roi) {
         auto both = std::make_shared<CsgRegion>();

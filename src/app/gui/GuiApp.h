@@ -1377,7 +1377,7 @@ private:
     int add_batch_partition_rows(const DatasetFolders& f, const std::string& partition,
                                  int num_parts);
     void open_partition_queue(const DatasetFolders& f, const std::string& partition,
-                              int num_parts);
+                              int num_parts, const std::string& roi_region);
     void draw_partition_queue_modal();
     int queue_partition_rows(bool clear_pending);
     // A Merge task runs on its own thread: the parts' models found beside

@@ -325,12 +325,14 @@ void GuiApp::draw_batch_row_merge(BatchRow& row, int index) {
 // ---- queueing a partition's parts ----
 
 void GuiApp::open_partition_queue(const DatasetFolders& f, const std::string& partition,
-                                  int num_parts) {
+                                  int num_parts, const std::string& roi_region) {
     _pq = PartitionQueue{};
     _pq.folders = f;
     _pq.partition = partition;
     _pq.num_parts = num_parts;
     _pq.run = batch_run_on_screen(f.dir);
+    // The parts cover only the region the split kept to.
+    if (!roi_region.empty()) _pq.run.roi_region = roi_region;
     _pq.open = true;
 }
 
