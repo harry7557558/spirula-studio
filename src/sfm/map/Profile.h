@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include "core/Env.h"
 #include "sfm/core/Log.h"
 
@@ -94,11 +95,15 @@ struct MapProf {
                ba_solve.get() + ba_write.get();
     }
 
-    MapProf capture() const { return enabled() ? *this : MapProf{}; }
+    std::optional<MapProf> capture() const {
+        if (!enabled()) return std::nullopt;
+        return *this;
+    }
 
-    void report(double total_s, const MapProf& start, const char* what = "mapper",
-                double prepare_s = 0, double assembly_s = 0) const {
-        if (!enabled()) return;
+    void report(double total_s, const std::optional<MapProf>& begin, bool wall_budget,
+                const char* what = "mapper", double prepare_s = 0, double assembly_s = 0) const {
+        if (!begin) return;
+        const MapProf& start = *begin;
         const MapProf end = *this;
         auto seconds = [&](ProfAcc MapProf::*field) {
             return (end.*field).get() - (start.*field).get();
@@ -135,10 +140,11 @@ struct MapProf {
                    audit_check_s + audit_fix_s, audit_check_s, audit_fix_s,
                    build_s + init_s + solve_s + write_s, count(&MapProf::n_ba), count(&MapProf::n_ba_iters),
                    build_s, init_s, solve_s, write_s);
-        slog::diag(slog::Tag::Map,
-                   "[prof]   pipeline: prepare %.3f s, assembly outside listed work %.3f s; "
-                   "unattributed %.3f s",
-                   prepare_s, assembly_s, total_s - accounted);
+        if (wall_budget)
+            slog::diag(slog::Tag::Map,
+                       "[prof]   pipeline: prepare %.3f s, assembly outside listed work %.3f s; "
+                       "unattributed %.3f s",
+                       prepare_s, assembly_s, total_s - accounted);
         slog::diag(slog::Tag::Map,
                    "[prof]   registration: joint frame %.3f s (gather %.3f, PnP and gates %.3f, "
                    "rig-mate triangulation %.3f), predicted frame %.3f s, single lens %.3f s "

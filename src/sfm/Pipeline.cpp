@@ -1680,7 +1680,8 @@ std::vector<Reconstruction> runMapper(Mapper& mapper, const MatchesDatabase& db,
             events::stage_end(Stage::GlobalInitialize);
             start = seedTrackedModels(mapper, *track, db.images.size(), cfg.manager, !cfg.quiet);
             ao.tag = "map";
-            models = assembleModels(mapper, start.empty() ? mapper.run() : growSeeded(mapper, std::move(start), !cfg.quiet),
+            models = assembleModels(mapper, start.empty() ? mapper.run(/*wall_budget=*/false)
+                                                           : growSeeded(mapper, std::move(start), !cfg.quiet),
                                     cfg.manager, ao, ast);
             if (!models.empty()) sfm::progress::model(models.front(), /*force=*/true);
             return models;
@@ -3143,7 +3144,7 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
     mapopt.measured_focal_cameras = cs.focal_measured;
 
     t0 = now();
-    const MapProf prof_begin = g_map_prof.capture();
+    const auto prof_begin = g_map_prof.capture();
     events::stage_begin(Stage::Map, (int64_t)db.images.size());
     events::map_begin(db.images.size());
     RigTable rigs;
@@ -3205,7 +3206,8 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
     }
 
     double prof_assembly = 0;
-    if (prof && cfg.mapper_mode == "flat") {
+    const bool flat = cfg.mapper_mode == "flat";
+    if (prof && flat) {
         const double assembling = ast.t_levels_wall + ast.t_finish_wall;
         prof_assembly = assembling - ast.prof_accounted;
         L::diag(Tag::Map,
@@ -3214,7 +3216,7 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
                 map_setup, map_before_intrinsics - map_setup - assembling,
                 ast.t_levels_wall, ast.t_finish_wall, t_map - map_before_intrinsics);
     }
-    g_map_prof.report(t_map, prof_begin, "map", map_setup, prof_assembly);
+    g_map_prof.report(t_map, prof_begin, flat, "map", map_setup, prof_assembly);
 
     // ---- report ----
     const Reconstruction& rec = models.front();

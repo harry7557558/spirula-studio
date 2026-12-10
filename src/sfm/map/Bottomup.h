@@ -174,7 +174,7 @@ inline std::vector<Reconstruction> bottomUpReconstruct(Mapper& mapper, const Mat
             std::vector<Reconstruction> start = seedFollowedPaths(mapper, *mapper.priors(), db.images.size(), po);
             if (!start.empty()) return growSeeded(mapper, std::move(start), opt.verbose);
         }
-        return mapper.run();
+        return mapper.run(/*wall_budget=*/false);
     }
 
     // ---- the atoms -------------------------------------------------------
@@ -198,7 +198,7 @@ inline std::vector<Reconstruction> bottomUpReconstruct(Mapper& mapper, const Mat
     mapper.claimAll(models);
     // Every atom failed. The flat mapper will fail the same way and fail fast,
     // and it is what gives the caller a model to report the failure on.
-    if (models.empty()) return mapper.run();
+    if (models.empty()) return mapper.run(/*wall_budget=*/false);
 
     // The solve the cheap per-atom cadence is traded for: every atom in one
     // problem, intrinsics shared per camera group. Hundreds of forty-image

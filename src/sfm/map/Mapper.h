@@ -454,9 +454,9 @@ public:
     // what lands in sparse/0). Never empty in practice: a dataset that seeds at
     // all yields at least one model, and one that does not yields a single
     // empty reconstruction so callers have something to report on.
-    std::vector<Reconstruction> run() {
+    std::vector<Reconstruction> run(bool wall_budget = true) {
         const ProfClock prof_wall;
-        const MapProf prof_begin = g_map_prof.capture();
+        const auto prof_begin = g_map_prof.capture();
         ensureSetup();
         std::vector<Reconstruction> models;
 
@@ -504,7 +504,7 @@ public:
             // caller has a model to report on, as before D41.
             resetModel();
             models.push_back(snapshotModel());
-            return finishRun(models, prof_wall, prof_begin);
+            return finishRun(models, prof_wall, prof_begin, wall_budget);
         }
 
         // Largest attempt first, so the primary model is the one D19 would have
@@ -536,7 +536,7 @@ public:
         // nothing at all when the primary model covers the dataset -- a
         // single-component capture takes the pre-D41 path exactly.
         seedFurtherModels(models);
-        return finishRun(models, prof_wall, prof_begin);
+        return finishRun(models, prof_wall, prof_begin, wall_budget);
     }
 
     // ---- the engine, driven from outside (D44) ----------------------------
@@ -3291,7 +3291,8 @@ private:
 
     // Sort, report and return. Split out only because run() has two exits.
     std::vector<Reconstruction> finishRun(std::vector<Reconstruction>& models,
-                                          const ProfClock& prof_wall, const MapProf& prof_begin) {
+                                          const ProfClock& prof_wall,
+                                          const std::optional<MapProf>& prof_begin, bool wall_budget) {
         // COLMAP orders the written models by 3D point count, descending
         // (ReconstructionManager::Write); sparse/0 is therefore the model with
         // the most structure, not the first one found.
@@ -3358,7 +3359,7 @@ private:
                            opt_.min_pnp_inlier_ratio, reg_fail_.refined_out, reg_fail_.strong,
                            reg_fail_.ambiguous, reg_fail_.occluded);
         }
-        g_map_prof.report(prof_wall.elapsed(), prof_begin);
+        g_map_prof.report(prof_wall.elapsed(), prof_begin, wall_budget);
         return models;
     }
 

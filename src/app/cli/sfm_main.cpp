@@ -964,7 +964,7 @@ static int cmdMap(int argc, char** argv) {
         cfg.sensor_map ? makeTrackPriors(tracks, db, mapped, opt.verbose) : nullptr;
     if (track_priors) mapped = track_priors.get();
     const ProfClock map_wall;
-    const MapProf prof_begin = g_map_prof.capture();
+    const auto prof_begin = g_map_prof.capture();
     Mapper mapper(db, feats, opt, cs.ids, &rigs, &seqs, mapped);
     std::vector<Reconstruction> models;
     AssembleStats ast;
@@ -1092,9 +1092,11 @@ static int cmdMap(int argc, char** argv) {
     printAssembly(ast, models.size());
 
     resolveImageNames(models, cfg.image_dir);
-    const double assembly_s = cfg.mapper_mode == "flat"
-        ? ast.t_levels_wall + ast.t_finish_wall - ast.prof_accounted : 0;
-    g_map_prof.report(map_s, prof_begin, "map", 0, assembly_s);
+    if (prof_begin) {
+        const bool flat = cfg.mapper_mode == "flat";
+        const double assembly_s = flat ? ast.t_levels_wall + ast.t_finish_wall - ast.prof_accounted : 0;
+        g_map_prof.report(map_s, prof_begin, flat, "map", 0, assembly_s);
+    }
 
     const Reconstruction& rec = models.front();
     double mean = 0, median = 0;
