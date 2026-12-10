@@ -25,6 +25,8 @@
 #include "sam/Masking.h"
 #include "app/MaskWorker.h"
 #include "sam/Sam.h"
+#include "data/DatasetParser.h"
+#include "sfm/core/StaticPoints.h"
 #ifdef SS_HAVE_VIDEO
 #include "video/Video.h"
 #endif
@@ -36,6 +38,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -122,6 +125,7 @@ void usage() {
     help_row("--keep-prompted", H::trk_keep_prompted);
     help_row("--remove-prompted", H::trk_remove_prompted);
     help_row("--dilate-ratio <f>", H::mask_dilate);
+    help_row("--static-model <dir>", H::trk_static_model);
     help_row("--overlay", H::trk_overlay);
     help_row("--worker-devices <uuid,...>", H::trk_worker_devices);
     std::fprintf(stderr, "\n");
@@ -185,6 +189,7 @@ bool parse_floats(const char* s, float* out, int n) {
 struct Options {
     std::string command;
     std::string model, image, frames, out_dir, text, neg_text, feature_text, video_path;
+    std::string static_model;          // `track`: a finished model, for sam::drop_static
     std::string worker_devices;        // `track`: canonical UUIDs, comma-separated
     std::string detector;
     float detector_threshold = 0.3f;   // sam::MaskOptions, same default
@@ -260,6 +265,7 @@ bool parse_args(int argc, char** argv, Options& o) {
         else if (a == "--text") o.text = next("--text");
         else if (a == "--neg-text") o.neg_text = next("--neg-text");
         else if (a == "--feature-text") o.feature_text = next("--feature-text");
+        else if (a == "--static-model") o.static_model = next("--static-model");
         else if (a == "--worker-devices") o.worker_devices = next("--worker-devices");
         else if (a == "--mask-mode") o.mask_mode = next("--mask-mode");
         else if (a == "--detect-every") o.detect_every = std::atoi(next("--detect-every"));
@@ -515,6 +521,53 @@ int cmd_segment(const Options& o) {
     return 0;
 }
 
+// A point of the stored picture in the upright frame the masks are made in,
+// both in shares of width and height.
+sam::Point upright_point(const sfm::Vec2& p, const sfm::ExifTransform& turn) {
+    double x = p.x, y = p.y;
+    for (int t = 0; t < turn.turns_cw; ++t) {
+        const double left = 1.0 - y;
+        y = x;
+        x = left;
+    }
+    if (turn.mirror) x = 1.0 - x;
+    return {(float)x, (float)y};
+}
+
+// Hands every frame the static points of its picture in the model. The model is
+// taken as posed from the stored pixels, the default of `spirula sfm`.
+bool add_static_points(const std::string& dataset, std::vector<app::MaskFrame>& frames) {
+    bool text = false;
+    const std::string dir = find_colmap_model(dataset, "", &text);
+    if (dir.empty() || text) {
+        std::fprintf(stderr, "%s\n", format(cmsg::sam_static_no_model, {dataset}).c_str());
+        return false;
+    }
+    // The frames are one flat folder, the model may hold several: a file name it has
+    // twice could be either picture, so such a frame gets no points.
+    std::map<std::string, std::vector<sfm::Vec2>> by_file;
+    std::set<std::string> twice;
+    for (auto& [name, points] : sfm::static_points(sfm::Reconstruction::readBinary(dir))) {
+        const std::string file = fs::path(name).filename().string();
+        if (!by_file.emplace(file, std::move(points)).second) twice.insert(file);
+    }
+    for (const std::string& file : twice) by_file.erase(file);
+
+    size_t matched = 0;
+    for (app::MaskFrame& f : frames) {
+        const auto it = by_file.find(f.source.filename().string());
+        if (it == by_file.end()) continue;
+        ++matched;
+        const sfm::ExifTransform turn = app::photo_turn(f.source.string());
+        f.fixed.reserve(it->second.size());
+        for (const sfm::Vec2& p : it->second) f.fixed.push_back(upright_point(p, turn));
+    }
+    std::fprintf(stderr, "%s\n",
+                 format(cmsg::sam_static_matched,
+                        {(long long)matched, (long long)frames.size()}).c_str());
+    return true;
+}
+
 int cmd_track(const Options& o) {
     if (o.model.empty() || o.frames.empty()) {
         std::fprintf(stderr, "%s\n", cmsg::sam_track_needs.get());
@@ -556,11 +609,23 @@ int cmd_track(const Options& o) {
         job.frames.push_back({files[f], write ? fs::path(o.out_dir) / name : fs::path(),
                               (int64_t)f, write && !o.overlay});
     }
+    if (!o.static_model.empty()) {
+        if (job.mask.keep_prompted) {
+            std::fprintf(stderr, "%s\n", cmsg::sam_static_needs_remove.get());
+            return 2;
+        }
+        try {
+            if (!add_static_points(o.static_model, job.frames)) return 1;
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "%s\n", format(cmsg::error_line, {e.what()}).c_str());
+            return 1;
+        }
+    }
     if (write) fs::create_directories(o.out_dir, ec);
 
-    // Children only pay off when there are masks to write; the overlay is
-    // drawn in process.
-    if (write && !o.overlay) {
+    // Children only pay off when there are masks to write; the overlay and the
+    // static points stay in process.
+    if (write && !o.overlay && o.static_model.empty()) {
         try {
             const unsigned copies = app::workers_per_gpu();
             std::string csv = o.worker_devices;

@@ -25,6 +25,9 @@ struct MaskFrame {
     std::filesystem::path output;
     int64_t frame = 0;   // what sam::SeedPrompt::frame matches
     bool write = true;   // false: masked only to carry a track through it
+    // In process only: points on static things, in shares of the upright frame, for
+    // sam::drop_static. Empty drops nothing.
+    std::vector<sam::Point> fixed;
 };
 
 struct MaskFramesJob {

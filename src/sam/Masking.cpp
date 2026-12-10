@@ -293,7 +293,8 @@ bool Masker::init(const MaskOptions& o, std::string& error) {
 }
 
 bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_out,
-                 int64_t frame_id, sam::Mask* features_out) {
+                 int64_t frame_id, sam::Mask* features_out,
+                 const std::vector<Point>* fixed) {
     Impl& s = *impl_;
     if (frame_id < 0) frame_id = s.frame;
     if (features_out) *features_out = sam::Mask{};
@@ -470,6 +471,8 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
         Impl::append(neg, phrase_results[i]);
     for (size_t i = positive_count + negative_count; i < phrase_results.size(); ++i)
         Impl::append(feat_found, phrase_results[i]);
+
+    if (fixed) drop_static(all, *fixed, scaled_w, scaled_h);
 
     // Component bounds and margins are measured in scaled-image pixels.
     compose_hit(all, neg, s.opts.dilate_ratio, hit);

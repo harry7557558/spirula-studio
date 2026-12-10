@@ -102,6 +102,11 @@ void accumulate_dilated(const Mask& mask, int radius, std::vector<uint8_t>& hit)
 void compose_hit(const Result& positive, const Result& negative,
                  float dilate_ratio, std::vector<uint8_t>& hit);
 
+// Removes the detections that are part of the scene (README, "Objects that stay put")
+// and returns how many. `fixed` are points on static things in shares of the picture's
+// width and height (sfm/core/StaticPoints.h); masks are `width` x `height`.
+size_t drop_static(Result& found, const std::vector<Point>& fixed, int width, int height);
+
 // Whether `model` (id or path) is a BiRefNet checkpoint: the mask is the
 // subject, so a job needs neither prompt nor clicks.
 bool is_subject_model(const std::string& model);
@@ -115,11 +120,12 @@ public:
 
     bool init(const MaskOptions& o, std::string& error);
 
-    // A mask the size of `image`, 255 = KEEP; `features_out` likewise for
-    // feature_text, left empty without one. `frame_id` is what SeedPrompt::frame
-    // matches, -1 counting 0, 1, 2 (src/sam/README.md, "Clicked objects").
+    // A mask as large as `image`, 255 = KEEP; `features_out` the same for feature_text.
+    // `frame_id` is what SeedPrompt::frame matches, -1 counting 0, 1, 2 (README,
+    // "Clicked objects"). `fixed` goes to drop_static; tracks go on either way.
     bool run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_out,
-             int64_t frame_id = -1, sam::Mask* features_out = nullptr);
+             int64_t frame_id = -1, sam::Mask* features_out = nullptr,
+             const std::vector<Point>* fixed = nullptr);
 
     const std::string& lastError() const;
     sam::Session& session();
