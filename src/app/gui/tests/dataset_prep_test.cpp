@@ -1180,6 +1180,56 @@ void test_subfolder_filtering() {
               fs::exists(ws / "images" / "r2.jpg") &&
               !fs::exists(ws / "images" / "extra"),
           "re-run with root-only clears previously copied subfolder");
+
+    // Move import must ignore excluded/filtered subfolders during post-move verification.
+    const fs::path move_src = root / "move_excluded_src";
+    const fs::path move_ws = root / "move_excluded_ds";
+    write_jpg(move_src / "r0.jpg", 16, 12, 10);
+    write_jpg(move_src / "r1.jpg", 16, 12, 11);
+    write_jpg(move_src / "extra" / "e0.jpg", 16, 12, 12);
+    write_jpg(move_src / "rejected" / "x0.jpg", 16, 12, 13);
+    gui::PrepJob move_job;
+    move_job.workspace = move_ws.string();
+    move_job.photo_import = gui::PhotoImport::Move;
+    gui::PrepInput move_in;
+    move_in.path = move_src.string();
+    move_in.include_subfolders = true;
+    move_in.excluded_subfolders = {"rejected"};
+    move_job.inputs = {move_in};
+    check(run_prep(move_job, prog, err), "move with excluded subfolder: " + err);
+    check(fs::exists(move_ws / "images" / "r0.jpg") &&
+              fs::exists(move_ws / "images" / "r1.jpg") &&
+              fs::exists(move_ws / "images" / "extra" / "e0.jpg") &&
+              !fs::exists(move_ws / "images" / "rejected") &&
+              !fs::exists(move_src / "r0.jpg") &&
+              !fs::exists(move_src / "r1.jpg") &&
+              !fs::exists(move_src / "extra" / "e0.jpg") &&
+              fs::exists(move_src / "rejected" / "x0.jpg"),
+          "move with excluded subfolder moves selected photos and leaves excluded files intact");
+
+    const fs::path root_move_src = root / "move_root_src";
+    const fs::path root_move_ws = root / "move_root_ds";
+    write_jpg(root_move_src / "r0.jpg", 16, 12, 14);
+    write_jpg(root_move_src / "r1.jpg", 16, 12, 15);
+    write_jpg(root_move_src / "r2.jpg", 16, 12, 17);
+    write_jpg(root_move_src / "sub" / "s0.jpg", 16, 12, 16);
+    gui::PrepJob root_move_job;
+    root_move_job.workspace = root_move_ws.string();
+    root_move_job.photo_import = gui::PhotoImport::Move;
+    gui::PrepInput root_move_in;
+    root_move_in.path = root_move_src.string();
+    root_move_in.include_subfolders = false;
+    root_move_job.inputs = {root_move_in};
+    check(run_prep(root_move_job, prog, err), "move with root-only filter: " + err);
+    check(fs::exists(root_move_ws / "images" / "r0.jpg") &&
+              fs::exists(root_move_ws / "images" / "r1.jpg") &&
+              fs::exists(root_move_ws / "images" / "r2.jpg") &&
+              !fs::exists(root_move_ws / "images" / "sub") &&
+              !fs::exists(root_move_src / "r0.jpg") &&
+              !fs::exists(root_move_src / "r1.jpg") &&
+              !fs::exists(root_move_src / "r2.jpg") &&
+              fs::exists(root_move_src / "sub" / "s0.jpg"),
+          "move with root-only filter moves root photos and leaves subfolder intact");
 }
 
 int main() {

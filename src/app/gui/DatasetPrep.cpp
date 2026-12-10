@@ -3925,7 +3925,8 @@ bool DatasetPrep::gather_photos(const PrepJob& job, const PrepInput& in,
                 error = "Frame source changed during photo transfer; run preparation again.";
                 return false;
             }
-            for (const fs::path& file : walk_images(t.from, inside(t.to, t.from) ? t.to : fs::path())) {
+            for (const fs::path& file :
+                 walk_images(t.from, inside(t.to, t.from) ? t.to : fs::path(), filter)) {
                 if (!std::binary_search(files.begin(), files.end(), file)) {
                     error = "Frame source inventory changed during photo transfer.";
                     return false;

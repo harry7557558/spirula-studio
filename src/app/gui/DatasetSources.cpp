@@ -222,7 +222,7 @@ void GuiApp::on_source_subfolders_changed(size_t input) {
     refresh_sources();
 }
 
-void GuiApp::apply_include_subfolders_default() {
+void GuiApp::apply_include_subfolders_default(bool reapply_presets) {
     bool changed = false;
     for (PrepInput& s : _sources) {
         if (s.is_video || s.path.empty()) continue;
@@ -239,8 +239,10 @@ void GuiApp::apply_include_subfolders_default() {
     if (!changed) return;
     close_native_previews();
     mark_source_metadata_dirty();
-    apply_capture_defaults(_sources, _sfm_job, _colmap_job);
-    reapply_dataset_builtin();
+    if (reapply_presets) {
+        apply_capture_defaults(_sources, _sfm_job, _colmap_job);
+        reapply_dataset_builtin();
+    }
     refresh_sources();
 }
 

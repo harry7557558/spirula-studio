@@ -833,7 +833,7 @@ private:
                      std::optional<bool> include_subfolders_override = std::nullopt);
     void replace_source(size_t input, const std::string& path);
     void on_source_subfolders_changed(size_t input);
-    void apply_include_subfolders_default();
+    void apply_include_subfolders_default(bool reapply_presets = true);
     // Re-derive what is a function of the list: the sub-folder each input's
     // images go into, and the default workspace.
     void refresh_sources();
