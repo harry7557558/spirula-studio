@@ -99,9 +99,7 @@ bool isImageExt(const std::string& e) {
 // the original's extension, so `._00333.jpg` enumerates as an image and
 // `._00168.bin` stops the reconstruction on a magic the reader cannot place.
 bool isSidecar(const fs::path& p) {
-    const std::string n = p.filename().string();
-    return image_discovery::generated_cache(p) ||
-           (n.size() > 2 && n[0] == '.' && n[1] == '_');
+    return image_discovery::generated_cache(p) || image_discovery::is_hidden(p);
 }
 
 // Does `root` hold an image outside `nested`? Reinterpreting `auto DATASET`
@@ -370,7 +368,7 @@ void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tra
         std::vector<fs::path> files;
         for (fs::directory_iterator it(fs::path(image_dir) / tf.prefix, ec), end; !ec && it != end;
              it.increment(ec))
-            if (it->is_regular_file(ec)) files.push_back(it->path());
+            if (it->is_regular_file(ec) && !isSidecar(it->path())) files.push_back(it->path());
         std::sort(files.begin(), files.end());
         for (const fs::path& f : files)
             if (imageSize(f.string(), w, h) && w > 0 && h > 0) break;
@@ -610,7 +608,7 @@ MetricGpsEvidence metricGpsEvidence(const SfmConfig& cfg, const SensorCaptures& 
     for (auto it = fs::recursive_directory_iterator(
              imagedir, fs::directory_options::follow_directory_symlink, walk);
          !walk && it != fs::recursive_directory_iterator(); it.increment(walk)) {
-        if (image_discovery::skip_cache(it)) continue;
+        if (image_discovery::skip_ignored(it)) continue;
         if (!it->is_regular_file(ec) || isSidecar(it->path()) ||
             !isImageExt(it->path().extension().string()))
             continue;
@@ -1126,7 +1124,7 @@ void adoptFileColorSpace(SfmConfig& cfg, const std::string& imagedir,
     for (auto it = fs::recursive_directory_iterator(
              imagedir, fs::directory_options::follow_directory_symlink, walk);
          !walk && it != fs::recursive_directory_iterator(); it.increment(walk)) {
-        if (image_discovery::skip_cache(it)) continue;
+        if (image_discovery::skip_ignored(it)) continue;
         if (!it->is_regular_file(ec)) continue;
         if (!isImageExt(it->path().extension().string()) || isSidecar(it->path()))
             continue;
@@ -1438,7 +1436,7 @@ static std::map<std::string, std::string> imageStemMap(const std::string& imaged
     std::map<std::string, std::string> stem2name;
     if (imagedir.empty()) return stem2name;
     for (fs::recursive_directory_iterator it(imagedir), end; it != end; ++it) {
-        if (image_discovery::skip_cache(it)) continue;
+        if (image_discovery::skip_ignored(it)) continue;
         if (it->is_regular_file() && !isSidecar(it->path())) {
             fs::path rel = relativeTo(it->path(), imagedir);
             fs::path stem = rel;
@@ -1838,7 +1836,8 @@ std::string featureDirDigest(const fs::path& featdir, bool legacy_full_paths = f
     std::vector<std::string> rows;
     std::error_code walk, ec;
     for (auto it = fs::recursive_directory_iterator(featdir, walk);
-         !walk && it != fs::recursive_directory_iterator(); it.increment(walk))
+         !walk && it != fs::recursive_directory_iterator(); it.increment(walk)) {
+        if (image_discovery::skip_hidden(it)) continue;
         if (it->is_regular_file(ec))
             rows.push_back(
                 (legacy_full_paths ? it->path() : relativeTo(it->path(), featdir)).generic_string() +
@@ -1847,6 +1846,7 @@ std::string featureDirDigest(const fs::path& featdir, bool legacy_full_paths = f
                 std::to_string((int64_t)fs::last_write_time(it->path(), ec)
                                    .time_since_epoch()
                                    .count()));
+    }
     std::sort(rows.begin(), rows.end());
     uint64_t h = 1469598103934665603ull;   // FNV-1a
     for (const std::string& s : rows)
@@ -1901,7 +1901,7 @@ int extractDirectory(const std::string& imagedir, const fs::path& outdir,
     std::vector<fs::path> found;
     for (auto it = fs::recursive_directory_iterator(imagedir, fs::directory_options::follow_directory_symlink);
          it != fs::recursive_directory_iterator(); ++it) {
-        if (image_discovery::skip_cache(it)) continue;
+        if (image_discovery::skip_ignored(it)) continue;
         if (it->is_directory() &&
             std::any_of(skip.begin(), skip.end(), [&](const std::string& d) {
                 return fs::equivalent(it->path(), d, skip_ec);
@@ -2184,10 +2184,12 @@ int loadFeatureDir(const std::string& featdir, const SfmConfig& cfg, bool with_d
     std::vector<fs::path> files;
     std::error_code walk, ec;
     for (auto it = fs::recursive_directory_iterator(featdir, walk);
-         !walk && it != fs::recursive_directory_iterator(); it.increment(walk))
+         !walk && it != fs::recursive_directory_iterator(); it.increment(walk)) {
+        if (image_discovery::skip_hidden(it)) continue;
         if (it->is_regular_file(ec) && it->path().extension() == ".bin" &&
             !isSidecar(it->path()))
             files.push_back(it->path());
+    }
     std::sort(files.begin(), files.end());
     if (files.size() < 2) {
         L::fail(Tag::Match, M::match_need_two, {featdir});

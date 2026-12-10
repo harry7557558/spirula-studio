@@ -11,6 +11,7 @@
 
 #include "core/CameraModel.h"   // camera_model_from_name (CUDA-free)
 #include "data/DistortionFit.h"
+#include "data/ImageDiscovery.h"
 #include "data/SourceCamera.h"
 #include "sfm/core/Exif.h"
 
@@ -672,7 +673,7 @@ static std::string find_colmap_recon(const std::string& dataset_dir,
             if (!fs::is_directory(p, ec)) continue;
             for (fs::directory_iterator it(p, ec), end; !ec && it != end;
                  it.increment(ec)) {
-                if (!it->is_directory(ec)) continue;
+                if (!it->is_directory(ec) || image_discovery::is_hidden(it->path())) continue;
                 int64_t n = colmap_model_num_images(it->path());
                 if (n >= 0)
                     models.push_back({n,
@@ -1045,7 +1046,7 @@ static bool metashape_here(const std::string& dataset_dir,
     std::error_code ec;
     for (fs::directory_iterator it(dataset_dir, ec), end; !ec && it != end;
          it.increment(ec)) {
-        if (!it->is_regular_file(ec)) continue;
+        if (!it->is_regular_file(ec) || image_discovery::is_hidden(it->path())) continue;
         std::string ext = it->path().extension().string();
         for (auto& c : ext) c = (char)std::tolower((unsigned char)c);
         if ((ext == ".xml" || ext == ".psx") &&

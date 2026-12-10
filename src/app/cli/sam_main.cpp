@@ -16,6 +16,7 @@
 #include "app/FrameLook.h"
 #include "app/FrameMask.h"
 #include "app/FrameMaskSvg.h"
+#include "data/ImageDiscovery.h"
 #include "app/InferenceWorkerDevices.h"
 #include "app/MaskFrames.h"
 #include "nn/core/Log.h"
@@ -524,7 +525,7 @@ int cmd_track(const Options& o) {
     std::vector<std::string> files;
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(o.frames, ec)) {
-        if (!e.is_regular_file()) continue;
+        if (!e.is_regular_file() || image_discovery::is_hidden(e.path())) continue;
         std::string ext = e.path().extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
         if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" ||

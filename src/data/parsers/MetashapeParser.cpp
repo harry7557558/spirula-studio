@@ -133,9 +133,10 @@ bool ends_with_ci(const std::string& s, const char* suffix) {
 bool find_metashape_cameras_dict(const fs::path& root_dir,
                                  std::map<std::string, std::string>& out) {
     if (!fs::is_directory(root_dir)) return false;
-    for (const auto& entry : fs::recursive_directory_iterator(root_dir)) {
-        if (!entry.is_regular_file()) continue;
-        std::string path = entry.path().string();
+    for (fs::recursive_directory_iterator it(root_dir), end; it != end; ++it) {
+        if (image_discovery::skip_hidden(it)) continue;
+        if (!it->is_regular_file()) continue;
+        std::string path = it->path().string();
 
         if (ends_with_ci(path, ".xml")) {
             try {
@@ -322,7 +323,8 @@ fs::path resolve_input(const fs::path& root, const std::string& configured,
     }
     std::vector<fs::path> found;
     for (const auto& entry : fs::directory_iterator(root))
-        if (entry.is_regular_file() && ends_with_ci(entry.path().string(), ext))
+        if (entry.is_regular_file() && !image_discovery::is_hidden(entry.path()) &&
+            ends_with_ci(entry.path().string(), ext))
             found.push_back(entry.path());
     if (found.size() > 1)
         throw std::runtime_error(std::string("MetashapeParser: multiple ") + ext +
@@ -438,7 +440,7 @@ JsonValue metashape_meta(const std::string& dataset_dir,
     std::vector<std::string> image_filenames;
     if (fs::is_directory(image_dir)) {
         for (fs::recursive_directory_iterator it(image_dir), end; it != end; ++it) {
-            if (image_discovery::skip_cache(it)) continue;
+            if (image_discovery::skip_ignored(it)) continue;
             if (it->is_regular_file())
                 image_filenames.push_back(fs::relative(it->path(), root).generic_string());
         }

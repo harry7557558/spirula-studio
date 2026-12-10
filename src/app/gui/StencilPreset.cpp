@@ -4,6 +4,7 @@
 
 #include "app/FrameMaskSvg.h"
 #include "app/gui/PresetFile.h"
+#include "data/ImageDiscovery.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -33,7 +34,9 @@ std::vector<StencilPreset> list_sets(const fs::path& dir) {
     std::vector<fs::path> files;
     std::error_code ec;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
-        if (it->is_regular_file(ec) && it->path().extension() == ".svg") files.push_back(it->path());
+        if (it->is_regular_file(ec) && !image_discovery::is_hidden(it->path()) &&
+            it->path().extension() == ".svg")
+            files.push_back(it->path());
     std::sort(files.begin(), files.end());
     for (const fs::path& f : files) {
         std::vector<app::MaskShape> shapes;
@@ -92,7 +95,7 @@ bool replace_set(const fs::path& dir, const std::string& name, const app::MaskSe
     // Every file of the old set goes, so a set drawn once per camera and saved
     // again as one list leaves no stale camera file to be read back.
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        if (it->path().extension() != ".svg") continue;
+        if (image_discovery::is_hidden(it->path()) || it->path().extension() != ".svg") continue;
         std::vector<app::MaskShape> shapes;
         std::string title, err;
         if (app::load_mask_svg(it->path().string(), shapes, title, err) &&
@@ -113,7 +116,7 @@ std::vector<fs::path> files_of(const StencilPreset& p) {
     std::error_code ec;
     const fs::path dir = fs::path(p.path).parent_path();
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        if (it->path().extension() != ".svg") continue;
+        if (image_discovery::is_hidden(it->path()) || it->path().extension() != ".svg") continue;
         std::vector<app::MaskShape> shapes;
         std::string title, camera, err;
         if (app::load_mask_svg(it->path().string(), shapes, title, err, &camera) &&

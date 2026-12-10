@@ -10,6 +10,7 @@
 #include "app/gui/ViewportPanel.h"
 #include "checkpoint/BackgroundExport.h"
 #include "data/DatasetParser.h"
+#include "data/ImageDiscovery.h"
 #include "i18n/catalog/EditTransform.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/Render.h"
@@ -1524,7 +1525,7 @@ void RenderSession::draw_project_section(float full) {
     if (fs::is_directory(fs::u8path(dir), ec)) {
         int shown = 0;
         for (const auto& e : fs::directory_iterator(fs::u8path(dir), ec)) {
-            if (e.path().extension() != ".json" || shown >= 8) continue;
+            if (image_discovery::is_hidden(e.path()) || e.path().extension() != ".json" || shown >= 8) continue;
             ImGui::PushID(shown++);
             if (ui::SelectableRaw(e.path().filename().string())) open_from(e.path().string());
             ImGui::PopID();

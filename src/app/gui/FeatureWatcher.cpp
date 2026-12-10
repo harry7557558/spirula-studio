@@ -4,6 +4,7 @@
 
 #include "app/FrameMask.h"          // app::load_rgb, app::load_stencil
 #include "app/gui/SfmProgress.h"
+#include "data/ImageDiscovery.h"
 
 #include <algorithm>
 #include <chrono>
@@ -16,6 +17,7 @@ namespace gui {
 namespace {
 
 bool is_image(const fs::path& p) {
+    if (image_discovery::generated_cache(p) || image_discovery::is_hidden(p)) return false;
     std::string e = p.extension().string();
     for (char& c : e) c = (char)std::tolower((unsigned char)c);
     return e == ".jpg" || e == ".jpeg" || e == ".png" || e == ".webp" ||
@@ -64,9 +66,11 @@ void FeatureWatcher::run(std::string image_dir, std::string mask_dir,
              it(image_dir, fs::directory_options::skip_permission_denied |
                                fs::directory_options::follow_directory_symlink, ec),
          end;
-         !ec && it != end; it.increment(ec))
+         !ec && it != end; it.increment(ec)) {
+        if (image_discovery::skip_ignored(it)) continue;
         if (it->is_regular_file(ec) && is_image(it->path()))
             files.push_back(it->path());
+    }
     std::sort(files.begin(), files.end());
 
     const fs::path root(image_dir);

@@ -174,7 +174,7 @@ void write_unregistered_list(const fs::path& ws, const std::string& images_dir) 
     std::error_code ec;
     for (fs::recursive_directory_iterator it(images_dir, ec), end;
          !ec && it != end; it.increment(ec)) {
-        if (image_discovery::skip_cache(it)) continue;
+        if (image_discovery::skip_ignored(it)) continue;
         if (!it->is_regular_file()) continue;
         std::string ext = it->path().extension().string();
         for (char& c : ext) c = char(std::tolower((unsigned char)c));

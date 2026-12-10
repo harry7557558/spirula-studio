@@ -2,6 +2,7 @@
 
 #include "data/RoiDocument.h"
 
+#include "data/ImageDiscovery.h"
 #include "data/JsonWrite.h"
 
 #include <algorithm>
@@ -376,7 +377,7 @@ std::vector<std::string> list_roi_files(const std::string& dataset_dir) {
     std::vector<std::string> out;
     std::error_code ec;
     for (const fs::directory_entry& e : fs::directory_iterator(roi_folder(dataset_dir), ec)) {
-        if (!e.is_regular_file(ec)) continue;
+        if (!e.is_regular_file(ec) || image_discovery::is_hidden(e.path())) continue;
         std::string ext = e.path().extension().string();
         for (char& c : ext) c = (char)std::tolower((unsigned char)c);
         if (ext == ".json") out.push_back(e.path().lexically_normal().string());

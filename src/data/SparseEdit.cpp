@@ -4,6 +4,7 @@
 #include "data/SparseEdit.h"
 
 #include "data/DatasetParser.h"
+#include "data/ImageDiscovery.h"
 #include "data/Json.h"
 #include "data/JsonWrite.h"
 
@@ -504,6 +505,7 @@ SparseFormat sparse_format_of(const std::string& dataset_dir) {
     if (!find_colmap_model(dataset_dir, "").empty()) return SparseFormat::Colmap;
     for (fs::directory_iterator it(fs::path(dataset_dir), ec), end;
          !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file(ec) || image_discovery::is_hidden(it->path())) continue;
         std::string e = it->path().extension().string();
         for (char& c : e) c = (char)std::tolower((unsigned char)c);
         if (e == ".xml" || e == ".psx") return SparseFormat::Metashape;
@@ -524,7 +526,8 @@ std::string resolve_sparse_dir(const std::string& path) {
         std::vector<fs::path> subs;
         for (fs::directory_iterator it(p, fs::directory_options::skip_permission_denied, ec),
              end; !ec && it != end; it.increment(ec))
-            if (it->is_directory(ec)) subs.push_back(it->path());
+            if (it->is_directory(ec) && !image_discovery::is_hidden(it->path()))
+                subs.push_back(it->path());
         std::sort(subs.begin(), subs.end());
         for (const fs::path& s : subs)
             if (sparse_format_of(s.string()) != SparseFormat::None) {

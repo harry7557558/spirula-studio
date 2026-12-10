@@ -9,6 +9,7 @@
 #include "core/HardwareThreads.h"
 #include "data/CameraMath.h"
 #include "data/DatasetParser.h"
+#include "data/ImageDiscovery.h"
 #include "data/ImageProbe.h"
 #include "data/Json.h"
 #include "data/JsonWrite.h"
@@ -352,15 +353,18 @@ std::string resolve_image(const fs::path& root, const std::string& name) {
     const fs::path rel(name);
     const fs::path dir = root / rel.parent_path();
     for (const auto& e : fs::directory_iterator(dir, ec))
-        if (e.is_regular_file(ec) && e.path().stem() == rel.stem())
+        if (e.is_regular_file(ec) && !image_discovery::is_hidden(e.path()) &&
+            e.path().stem() == rel.stem())
             return (rel.parent_path() / e.path().filename()).generic_string();
     return "";
 }
 
 bool holds_files(const fs::path& dir) {
     std::error_code ec;
-    for (fs::recursive_directory_iterator it(dir, ec), end; it != end && !ec; it.increment(ec))
+    for (fs::recursive_directory_iterator it(dir, ec), end; it != end && !ec; it.increment(ec)) {
+        if (image_discovery::skip_ignored(it)) continue;
         if (it->is_regular_file(ec)) return true;
+    }
     return false;
 }
 

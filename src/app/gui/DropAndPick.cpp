@@ -5,6 +5,7 @@
 
 #include "app/gui/GuiAppShared.h"
 #include "checkpoint/SplatFormats.h"
+#include "data/ImageDiscovery.h"
 #include "data/SparseEdit.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Gui.h"
@@ -41,12 +42,14 @@ static std::string lower_ext(const fs::path& p) {
 // A file the viewer opens: by extension, or a splat file in another format
 // (SPZ, SOG, a SOG's meta.json) by its content.
 static bool is_viewable_file(const std::string& path) {
+    if (image_discovery::is_hidden(path)) return false;
     const std::string ext = lower_ext(path);
     return std::find(kViewableExtensions.begin(), kViewableExtensions.end(), ext) != kViewableExtensions.end() ||
            spirula::sniff_splat_format(path).has_value();
 }
 
 static bool is_image_ext(const fs::path& p) {
+    if (image_discovery::is_hidden(p)) return false;
     std::string e = p.extension().string();
     for (auto& c : e) c = (char)std::tolower((unsigned char)c);
     return e == ".jpg" || e == ".jpeg" || e == ".png" || e == ".webp" ||
