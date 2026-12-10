@@ -8,6 +8,7 @@
 #include "i18n/catalog/Data.h"
 #include "data/FastFloat.h"
 #include "data/FileBytes.h"
+#include "data/parsers/ColmapImageText.h"
 
 #include "core/CameraModel.h"   // camera_model_from_name (CUDA-free)
 #include "data/DistortionFit.h"
@@ -206,11 +207,7 @@ ColmapPoints3D read_points3D_binary(const std::string& recon_dir) {
 
 
 // ===========================================================================
-// Text-format readers (cameras.txt / images.txt / points3D.txt), port of
-// colmap_utils.py read_*_text. '#' lines are comments; fields are
-// whitespace-separated (image names therefore contain no spaces, matching
-// COLMAP's own text reader); each image record is followed by one raw
-// POINTS2D line (possibly empty) which is skipped.
+// Text-format readers
 // ===========================================================================
 
 namespace {
@@ -222,14 +219,14 @@ struct TextReader {
     explicit TextReader(const std::string& p)
         : data(spirula::read_file_bytes(p, "ColmapParser")) {}
     // next non-comment, non-empty line; false at EOF
-    bool next_line(const char** s, const char** e) {
+    bool next_line(const char** s, const char** e, bool trim_end = true) {
         while (pos < data.size()) {
             size_t eol = data.find('\n', pos);
             if (eol == std::string::npos) eol = data.size();
             size_t b = pos, t = eol;
             pos = eol + 1;
             while (b < t && (data[b]==' '||data[b]=='\t'||data[b]=='\r')) b++;
-            while (t > b && (data[t-1]=='\r'||data[t-1]==' '||data[t-1]=='\t')) t--;
+            while (trim_end && t > b && (data[t-1]=='\r'||data[t-1]==' '||data[t-1]=='\t')) t--;
             if (b >= t || data[b] == '#') continue;
             *s = data.c_str() + b;
             *e = data.c_str() + t;
@@ -278,21 +275,14 @@ std::map<int32_t, ColmapImage> read_images_text(const std::string& recon_dir) {
     TextReader r(recon_dir + "/images.txt");
     std::map<int32_t, ColmapImage> images;
     const char *s, *e;
-    while (r.next_line(&s, &e)) {
-        ColmapImage im;
-        char* p;
-        im.image_id = (int32_t)fast_strtol(s, &p);
-        for (auto& q : im.qvec) q = fast_strtod(p, &p);
-        for (auto& t : im.tvec) t = fast_strtod(p, &p);
-        im.camera_id = (int32_t)fast_strtol(p, &p);
-        while (p < e && std::isspace((unsigned char)*p)) p++;
-        const char* n0 = p;
-        while (p < e && !std::isspace((unsigned char)*p)) p++;
-        im.name.assign(n0, (size_t)(p - n0));
-        if (im.name.empty())
+    while (r.next_line(&s, &e, /*trim_end=*/false)) {
+        spirula::ColmapImageTextRow row;
+        if (!spirula::parse_colmap_image_text_row(
+                std::string_view(s, (size_t)(e - s)), row))
             throw std::runtime_error("ColmapParser: malformed images.txt line");
         r.skip_raw_line();                   // POINTS2D[] line (may be empty)
-        images[im.image_id] = std::move(im);
+        images[row.image_id] = ColmapImage{row.image_id, row.qvec, row.tvec, row.camera_id,
+                                           std::string(row.name)};
     }
     return images;
 }
@@ -596,10 +586,6 @@ bool colmap_preview_intrins(int model_id, int width, int height,
 // parse_colmap_dataset
 // ===========================================================================
 
-// Which format each file of a COLMAP model dir is stored in.
-enum class ColmapFmt { None, Bin, Text };
-struct ColmapModelFmt { ColmapFmt cameras{}, images{}, points3D{}; };
-
 // Registered-image count of a COLMAP model dir, without parsing the whole
 // reconstruction: images.bin starts with a uint64 count; images.txt carries
 // it in a header comment (else count non-comment lines / 2). -1 = no model.
@@ -635,19 +621,20 @@ static std::string join_files(const std::vector<std::string>& v) {
     return s;
 }
 
-// The three files are resolved independently rather than as one all-.bin or
-// all-.txt model: half-converted and hand-assembled reconstructions mix the
-// two, and each file parses on its own. .bin wins when both are present.
-static ColmapFmt colmap_file_fmt(const fs::path& dir, const char* base) {
+// A partially converted model can mix encodings; binary wins per table.
+static ColmapTableFile colmap_table_file(const fs::path& dir, const char* bin, const char* txt) {
     std::error_code ec;
-    if (fs::exists(dir / (std::string(base) + ".bin"), ec)) return ColmapFmt::Bin;
-    if (fs::exists(dir / (std::string(base) + ".txt"), ec)) return ColmapFmt::Text;
-    return ColmapFmt::None;
+    fs::path path = dir / bin;
+    if (fs::exists(path, ec)) return {std::move(path), false};
+    path = dir / txt;
+    if (fs::exists(path, ec)) return {std::move(path), true};
+    return {};
 }
 
-static ColmapModelFmt colmap_model_fmt(const fs::path& dir) {
-    return {colmap_file_fmt(dir, "cameras"), colmap_file_fmt(dir, "images"),
-            colmap_file_fmt(dir, "points3D")};
+static ColmapModelFiles colmap_model_files(const fs::path& dir) {
+    return {colmap_table_file(dir, "cameras.bin", "cameras.txt"),
+            colmap_table_file(dir, "images.bin", "images.txt"),
+            colmap_table_file(dir, "points3D.bin", "points3D.txt")};
 }
 
 // Locate the reconstruction; "" when there is none. `verbose` is off for
@@ -655,7 +642,7 @@ static ColmapModelFmt colmap_model_fmt(const fs::path& dir) {
 // model, so the error says what is missing rather than "not a dataset".
 static std::string find_colmap_recon(const std::string& dataset_dir,
                                      const DatasetParserConfig& cfg,
-                                     ColmapModelFmt* fmt, bool verbose,
+                                     ColmapModelFiles* files, bool verbose,
                                      std::string* near_miss = nullptr) {
     std::vector<std::string> probe;
     if (!cfg.recon_dir.empty()) {
@@ -696,31 +683,27 @@ static std::string find_colmap_recon(const std::string& dataset_dir,
 
     // points3D is optional: without it the model is poses alone, which the
     // trainer seeds at random (--random-init) and the viewer draws as frustums.
-    auto has_recon = [&](const ColmapModelFmt& f) {
-        return f.cameras != ColmapFmt::None && f.images != ColmapFmt::None;
-    };
-    *fmt = ColmapModelFmt{};
+    if (files) *files = {};
     for (const auto& rel : probe) {
         fs::path d = fs::path(dataset_dir) / rel;
-        ColmapModelFmt f = colmap_model_fmt(d);
-        if (has_recon(f)) { *fmt = f; return d.string(); }
+        ColmapModelFiles found = colmap_model_files(d);
+        if (!found.cameras.path.empty() && !found.images.path.empty()) {
+            if (files) *files = std::move(found);
+            return d.string();
+        }
     }
 
     // Nothing matched: report the first probed dir that holds *some* of the
     // files (a model that lost images.bin, say) rather than none.
     if (near_miss) {
         for (const auto& rel : probe) {
-            ColmapModelFmt f = colmap_model_fmt(fs::path(dataset_dir) / rel);
-            const std::pair<const char*, ColmapFmt> files[] = {
-                {"cameras", f.cameras}, {"images", f.images},
-                {"points3D", f.points3D}};
+            const auto model = colmap_model_files(fs::path(dataset_dir) / rel);
+            const std::pair<const char*, const ColmapTableFile&> tables[] = {
+                {"cameras", model.cameras}, {"images", model.images}, {"points3D", model.points}};
             std::vector<std::string> present, missing;
-            for (const auto& [base, e] : files) {
-                const std::string name = std::string(base) +
-                    (e == ColmapFmt::Bin  ? ".bin"
-                     : e == ColmapFmt::Text ? ".txt" : ".bin or .txt");
-                if (e != ColmapFmt::None) present.push_back(name);
-                else if (std::string(base) != "points3D") missing.push_back(name);
+            for (const auto& [base, table] : tables) {
+                if (!table.path.empty()) present.push_back(table.path.filename().string());
+                else if (&table != &model.points) missing.push_back(std::string(base) + ".bin or .txt");
             }
             if (present.empty() || missing.empty()) continue;
             *near_miss = (rel.empty() ? std::string("the dataset dir")
@@ -735,14 +718,14 @@ static std::string find_colmap_recon(const std::string& dataset_dir,
 
 ParsedDataset parse_colmap_dataset(const std::string& dataset_dir,
                                     const DatasetParserConfig& cfg) {
-    ColmapModelFmt fmt;
+    ColmapModelFiles files;
     std::string near_miss;
     DatasetParserConfig model_cfg = cfg;
     std::error_code ec;
     if (!cfg.seed_pointcloud.empty() &&
         fs::is_directory(fs::path(dataset_dir) / cfg.seed_pointcloud, ec))
         model_cfg.recon_dir = cfg.seed_pointcloud;
-    std::string recon_dir = find_colmap_recon(dataset_dir, model_cfg, &fmt,
+    std::string recon_dir = find_colmap_recon(dataset_dir, model_cfg, &files,
                                               /*verbose=*/true, &near_miss);
     if (recon_dir.empty())
         throw std::runtime_error(
@@ -750,10 +733,10 @@ ParsedDataset parse_colmap_dataset(const std::string& dataset_dir,
             " .bin or .txt) found under " + dataset_dir +
             (near_miss.empty() ? "" : " -- " + near_miss));
 
-    auto cameras = fmt.cameras == ColmapFmt::Text ? read_cameras_text(recon_dir)
-                                                  : read_cameras_binary(recon_dir);
-    auto images  = fmt.images == ColmapFmt::Text ? read_images_text(recon_dir)
-                                                 : read_images_binary(recon_dir);
+    auto cameras = files.cameras.text ? read_cameras_text(recon_dir)
+                                      : read_cameras_binary(recon_dir);
+    auto images = files.images.text ? read_images_text(recon_dir)
+                                    : read_images_binary(recon_dir);
 
     // EQUIRECTANGULAR sanity, once per camera rather than once per frame.
     for (const auto& [id, cam] : cameras) {
@@ -866,10 +849,9 @@ ParsedDataset parse_colmap_dataset(const std::string& dataset_dir,
     ColmapPoints3D points;
     if (!cfg.seed_pointcloud.empty())
         points = dsparse::read_seed_pointcloud(dataset_dir, cfg.seed_pointcloud);
-    else if (fmt.points3D == ColmapFmt::Bin)
-        points = read_points3D_binary(recon_dir);
-    else if (fmt.points3D == ColmapFmt::Text)
-        points = read_points3D_text(recon_dir);
+    else if (!files.points.path.empty())
+        points = files.points.text ? read_points3D_text(recon_dir)
+                                   : read_points3D_binary(recon_dir);
 
     // ---- Centering, over ALL post-outlier frames and every point, while
     // both are still double --------------------------------------------------
@@ -1057,13 +1039,16 @@ static bool metashape_here(const std::string& dataset_dir,
 
 std::string find_colmap_model(const std::string& dataset_dir,
                               const std::string& recon_dir_hint,
-                              bool* points_text) {
+                              ColmapModelFiles* files) {
     DatasetParserConfig cfg;
     cfg.recon_dir = recon_dir_hint;
-    ColmapModelFmt fmt;
-    const std::string dir = find_colmap_recon(dataset_dir, cfg, &fmt, false);
-    if (points_text) *points_text = fmt.points3D == ColmapFmt::Text;
-    if (fmt.points3D == ColmapFmt::None) return {};
+    ColmapModelFiles local;
+    if (!files) files = &local;
+    const std::string dir = find_colmap_recon(dataset_dir, cfg, files, false);
+    if (files->points.path.empty()) {
+        *files = {};
+        return {};
+    }
     return dir;
 }
 
@@ -1089,9 +1074,8 @@ ParsedDataset parse_dataset(const std::string& dataset_dir,
     if (fs::exists(fs::path(dataset_dir) / "transforms.json"))
         return parse_nerfstudio_dataset(dataset_dir, cfg);
 
-    ColmapModelFmt fmt;
     std::string colmap_near_miss;
-    bool has_colmap = !find_colmap_recon(dataset_dir, cfg, &fmt,
+    bool has_colmap = !find_colmap_recon(dataset_dir, cfg, nullptr,
                                          /*verbose=*/false,
                                          &colmap_near_miss).empty();
     bool has_metashape = metashape_here(dataset_dir, cfg);

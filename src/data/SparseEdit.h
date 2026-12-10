@@ -43,13 +43,13 @@ struct SparseKeep {
 // these again rather than the files the first save left behind.
 struct SparseBaseline {
     SparseFormat format = SparseFormat::None;
-    bool text = false;               // COLMAP: the .txt spelling
-    std::string model_dir;           // COLMAP
+    ColmapModelFiles colmap;
     std::string images, points, frames;
     std::string meta;                // Nerfstudio / Metashape: the JSON text
     std::string ply_rel;
     ColmapPoints3D cloud;
     Sim3 saved;                          // the placement last written over the dataset
+    bool point_associations_filtered = false;  // in the published images, not the baseline bytes
     std::map<std::string, Sim3> dense;   // each dense cloud's placement; one not listed is at `saved`
     bool loaded() const { return format != SparseFormat::None; }
 };

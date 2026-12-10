@@ -6,9 +6,11 @@
 // did before, which is the one thing a placement may never change.
 
 #include "data/DatasetParser.h"
+#include "data/Json.h"
 #include "data/SparseEdit.h"
 #include "data/SeedPointCount.h"
 #include "core/FileLock.h"
+#include "core/LongPath.h"
 #include "dense/Clouds.h"
 
 #include <algorithm>
@@ -36,10 +38,17 @@ void check(bool ok, const std::string& what) {
     if (!ok) g_failures++;
 }
 
+std::string bytes_of(const fs::path& path) {
+    std::ifstream f(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), {});
+}
+
 template <typename T>
 void put(std::string& o, T v) {
     o.append(reinterpret_cast<const char*>(&v), sizeof v);
 }
+
+constexpr int64_t kFirstPointId = 10'000'000'001;
 
 struct Cam { double q[4], t[3]; std::string name; };
 
@@ -54,6 +63,7 @@ void quat_to_R(const double q[4], double R[9]) {
 void write_colmap(const fs::path& model, const std::vector<Cam>& cams,
                   const std::vector<double>& pts, bool text) {
     fs::create_directories(model);
+    const size_t n = pts.size() / 3;
     if (text) {
         std::ofstream c(model / "cameras.txt");
         c << "# cameras\n1 PINHOLE 640 480 500 500 320 240\n";
@@ -65,14 +75,21 @@ void write_colmap(const fs::path& model, const std::vector<Cam>& cams,
                           i + 1, cams[i].q[0], cams[i].q[1], cams[i].q[2],
                           cams[i].q[3], cams[i].t[0], cams[i].t[1], cams[i].t[2],
                           cams[i].name.c_str());
-            im << buf << "10.5 20.5 " << (i + 1) << "\n";
+            im << buf;
+            if (i < 2) {
+                for (size_t j = 0; j < n; j++)
+                    im << 10.5 + j << ' ' << 20.5 - j << ' ' << kFirstPointId + (int64_t)j << ' ';
+                im << "1.25 2.5 -1";
+            }
+            im << '\n';
         }
         std::ofstream p(model / "points3D.txt");
         p << "# points\n";
-        for (size_t i = 0; i < pts.size() / 3; i++) {
+        for (size_t i = 0; i < n; i++) {
             char buf[256];
-            std::snprintf(buf, sizeof buf, "%zu %.17g %.17g %.17g 10 20 30 0.5 1 0 2 0\n",
-                          i + 1, pts[i*3], pts[i*3+1], pts[i*3+2]);
+            std::snprintf(buf, sizeof buf, "%lld %.17g %.17g %.17g 10 20 30 0.5 1 %zu 2 %zu\n",
+                          (long long)(kFirstPointId + (int64_t)i), pts[i*3], pts[i*3+1],
+                          pts[i*3+2], i, i);
             p << buf;
         }
         return;
@@ -93,27 +110,35 @@ void write_colmap(const fs::path& model, const std::vector<Cam>& cams,
         put<int32_t>(im, 1);
         im += cams[i].name;
         im.push_back('\0');
-        put<uint64_t>(im, 1);
-        put<double>(im, 10.5); put<double>(im, 20.5); put<int64_t>(im, (int64_t)i + 1);
+        put<uint64_t>(im, i < 2 ? n + 1 : 0);
+        if (i < 2) {
+            for (size_t j = 0; j < n; j++) {
+                put<double>(im, 10.5 + j); put<double>(im, 20.5 - j);
+                put<int64_t>(im, kFirstPointId + (int64_t)j);
+            }
+            put<double>(im, 1.25); put<double>(im, 2.5); put<int64_t>(im, -1);
+        }
     }
     std::ofstream(model / "images.bin", std::ios::binary) << im;
 
     std::string p;
-    put<uint64_t>(p, pts.size() / 3);
-    for (size_t i = 0; i < pts.size() / 3; i++) {
-        put<uint64_t>(p, i + 1);
+    put<uint64_t>(p, n);
+    for (size_t i = 0; i < n; i++) {
+        put<int64_t>(p, kFirstPointId + (int64_t)i);
         for (int k = 0; k < 3; k++) put<double>(p, pts[i*3+k]);
         p.push_back(10); p.push_back(20); p.push_back(30);
         put<double>(p, 0.5);
         put<uint64_t>(p, 2);
-        put<int32_t>(p, 1); put<int32_t>(p, 0);
-        put<int32_t>(p, 2); put<int32_t>(p, 0);
+        put<int32_t>(p, 1); put<int32_t>(p, (int32_t)i);
+        put<int32_t>(p, 2); put<int32_t>(p, (int32_t)i);
     }
     std::ofstream(model / "points3D.bin", std::ios::binary) << p;
 }
 
 void write_nerfstudio(const fs::path& dir, const std::vector<Cam>& cams,
-                      const std::vector<double>& pts, const double A[12]) {
+                      const std::vector<double>& pts, const double A[12],
+                      const std::string& cloud = "cloud.ply", bool explicit_cloud = true,
+                      const uint8_t* rgb = nullptr) {
     fs::create_directories(dir);
     // json = A * raw, for the poses and for the cloud.
     std::ofstream j(dir / "transforms.json");
@@ -126,7 +151,9 @@ void write_nerfstudio(const fs::path& dir, const std::vector<Cam>& cams,
         for (int c = 0; c < 4; c++) j << (c ? ", " : "") << A[r*4+c];
         j << "]";
     }
-    j << "],\n \"ply_file_path\": \"cloud.ply\",\n \"frames\": [\n";
+    j << "],\n";
+    if (explicit_cloud && !cloud.empty()) j << " \"ply_file_path\": \"" << cloud << "\",\n";
+    j << " \"frames\": [\n";
     for (size_t i = 0; i < cams.size(); i++) {
         // COLMAP w2c -> OpenGL c2w in the raw frame, then into the json one.
         double R[9];
@@ -153,13 +180,16 @@ void write_nerfstudio(const fs::path& dir, const std::vector<Cam>& cams,
         j << "[0, 0, 0, 1]]}" << (i + 1 < cams.size() ? ",\n" : "\n");
     }
     j << " ]\n}\n";
+    if (cloud.empty()) return;
     std::vector<double> q(pts.size());
     for (size_t i = 0; i < pts.size() / 3; i++)
         for (int r = 0; r < 3; r++)
             q[i*3+r] = A[r*4+0]*pts[i*3] + A[r*4+1]*pts[i*3+1] +
                        A[r*4+2]*pts[i*3+2] + A[r*4+3];
-    spirula::write_ply_points((dir / "cloud.ply").string(), q.data(), nullptr,
-                              (int64_t)q.size() / 3, nullptr);
+    const auto coordinates = explicit_cloud ? spirula::PlyCoordinates::Float32
+                                            : spirula::PlyCoordinates::Float64;
+    spirula::write_ply_points((dir / cloud).string(), q.data(), rgb,
+                              (int64_t)q.size() / 3, nullptr, nullptr, coordinates);
 }
 
 ParsedDataset parse(const fs::path& dir) {
@@ -231,6 +261,252 @@ void compare(const ParsedDataset& before, const ParsedDataset& after,
     check(worst_uv < 5e-3, tag + ": every point still lands on its pixel");
 }
 
+bool observations_match(const fs::path& model, bool text,
+                        size_t image_count, int64_t first_id) {
+    const double xs[] = {10.5, 11.5, 1.25}, ys[] = {20.5, 19.5, 2.5};
+    const int64_t ids[] = {first_id, kFirstPointId + 1, -1};
+    if (text) {
+        std::ifstream f(model / "images.txt");
+        std::string line;
+        size_t images = 0;
+        while (std::getline(f, line)) {
+            if (line.empty() || line[0] == '#') continue;
+            if (!std::getline(f, line)) return false;
+            std::istringstream obs(line);
+            for (size_t i = 0; i < 3; i++) {
+                double x, y;
+                int64_t id;
+                if (!(obs >> x >> y >> id) || x != xs[i] || y != ys[i] || id != ids[i])
+                    return false;
+            }
+            if (!(obs >> std::ws).eof()) return false;
+            images++;
+        }
+        return images == image_count;
+    }
+
+    const std::string bytes = bytes_of(model / "images.bin");
+    std::string count, obs;
+    put<uint64_t>(count, image_count);
+    put<uint64_t>(obs, 3);
+    for (size_t i = 0; i < 3; i++) {
+        put<double>(obs, xs[i]); put<double>(obs, ys[i]); put<int64_t>(obs, ids[i]);
+    }
+    if (bytes.compare(0, count.size(), count) != 0) return false;
+    size_t at = count.size();
+    for (size_t i = 0; i < image_count; i++) {
+        at = bytes.find('\0', at + 4 + 7 * 8 + 4);
+        if (at == std::string::npos || bytes.compare(++at, obs.size(), obs) != 0)
+            return false;
+        at += obs.size();
+    }
+    return at == bytes.size();
+}
+
+bool surviving_track_matches(const fs::path& model, bool text, size_t image_count) {
+    if (text) {
+        std::ifstream f(model / "points3D.txt");
+        std::string line;
+        while (std::getline(f, line)) {
+            if (line.empty() || line[0] == '#') continue;
+            std::istringstream row(line);
+            int64_t id;
+            if (!(row >> id) || id != kFirstPointId + 1) return false;
+            for (int field = 0; field < 7; field++) {
+                double ignored;
+                row >> ignored;
+            }
+            for (size_t i = 1; i <= image_count; i++) {
+                size_t image, index;
+                if (!(row >> image >> index) || image != i || index != 1) return false;
+            }
+            return (row >> std::ws).eof();
+        }
+        return false;
+    }
+
+    const std::string bytes = bytes_of(model / "points3D.bin");
+    std::string head, track;
+    put<uint64_t>(head, 1);
+    put<int64_t>(head, kFirstPointId + 1);
+    put<uint64_t>(track, image_count);
+    for (size_t i = 1; i <= image_count; i++) {
+        put<int32_t>(track, (int32_t)i); put<int32_t>(track, 1);
+    }
+    const size_t at = head.size() + 3 * 8 + 3 + 8;
+    return bytes.size() == at + track.size() &&
+           bytes.compare(0, head.size(), head) == 0 && bytes.compare(at, track.size(), track) == 0;
+}
+
+void check_mixed_colmap_rig_move(const fs::path& dir, const ParsedDataset& before) {
+    const fs::path model = dir / "sparse" / "0";
+    const auto frames_at = [](double first_x) {
+        std::string frames;
+        put<uint64_t>(frames, 2);
+        for (uint32_t id : {1u, 2u}) {
+            put<uint32_t>(frames, id);
+            put<uint32_t>(frames, 1);  // rig ID
+            for (double v : {1.0, 0.0, 0.0, 0.0, first_x + (id - 1), 0.0, 5.0})
+                put<double>(frames, v);
+            put<uint32_t>(frames, 1);
+            put<int32_t>(frames, 0);  // CAMERA sensor
+            put<uint32_t>(frames, 1);
+            put<uint64_t>(frames, id);
+        }
+        return frames;
+    };
+    std::string rigs;
+    put<uint64_t>(rigs, 1);
+    put<uint32_t>(rigs, 1);
+    put<uint32_t>(rigs, 1);
+    put<int32_t>(rigs, 0);
+    put<uint32_t>(rigs, 1);
+    const auto original = frames_at(1);
+    const auto moved = frames_at(-9);
+    std::ofstream(model / "rigs.bin", std::ios::binary) << rigs;
+    std::ofstream(model / "frames.bin", std::ios::binary) << original;
+
+    Sim3 shift;
+    shift.t[0] = 10;
+    spirula::SparseBaseline base;
+    spirula::sparse_write_filtered(dir.string(), {}, &shift, &base);
+    check(bytes_of(model / "frames.bin") == moved,
+          "mixed rig: in-place save moved both rig poses");
+    check(bytes_of(model / "frames.bin.orig") == original && bytes_of(model / "rigs.bin") == rigs,
+          "mixed rig: frame backup and untouched rig have their original bytes");
+
+    const fs::path copy = dir / "rig_copy";
+    const fs::path copied_model = copy / "sparse" / "0";
+    spirula::sparse_write_copy(dir.string(), copy.string(), {}, &shift, &base);
+    compare(before, parse(copy), shift, {0, 1}, {0, 1}, "mixed rig, copy");
+    check(bytes_of(copied_model / "frames.bin") == moved,
+          "mixed rig: reopened copy contains both moved rig poses");
+    check(bytes_of(copied_model / "rigs.bin") == rigs && !fs::exists(copied_model / "frames.bin.orig") &&
+              bytes_of(model / "frames.bin") == moved && bytes_of(model / "frames.bin.orig") == original,
+          "mixed rig: copy preserves rig metadata and leaves source frames and backup unchanged");
+
+    spirula::sparse_write_filtered(dir.string(), {}, nullptr, &base);
+    compare(before, parse(dir), Sim3(), {0, 1}, {0, 1}, "mixed rig, undo");
+    check(bytes_of(model / "frames.bin") == original && bytes_of(model / "frames.bin.orig") == original &&
+              bytes_of(model / "rigs.bin") == rigs,
+          "mixed rig: same-baseline undo restores exact frame bytes and retains the backup");
+}
+
+void check_colmap_table_encodings(const fs::path& root, bool images_text, bool points_text,
+                                  const Sim3& move) {
+    const std::string image_encoding = images_text ? "text" : "binary";
+    const std::string point_encoding = points_text ? "text" : "binary";
+    const std::string tag = "COLMAP tables: " + image_encoding + " images / " + point_encoding + " points";
+    const fs::path dir = root / (image_encoding + "_images_" + point_encoding + "_points");
+    const fs::path model = dir / "sparse" / "0", tables = dir / "tables";
+    const std::vector<Cam> cams = {
+        {{1, 0, 0, 0}, {1, 0, 5}, "a.jpg"},
+        {{1, 0, 0, 0}, {2, 0, 5}, "b.jpg"},
+    };
+    const std::vector<double> pts = {0, 0, 0, 1, 2, 3};
+    write_colmap(tables, cams, pts, images_text);
+    if (points_text != images_text) write_colmap(tables, cams, pts, points_text);
+    const fs::path cameras = points_text ? "cameras.txt" : "cameras.bin";
+    const fs::path images = images_text ? "images.txt" : "images.bin";
+    const fs::path points = points_text ? "points3D.txt" : "points3D.bin";
+    const auto backup = [](const fs::path& path) { return path.string() + ".orig"; };
+    fs::create_directories(model);
+    for (const auto& file : {cameras, images, points}) fs::copy_file(tables / file, model / file);
+    const std::string original_cameras = bytes_of(model / cameras);
+    const std::string original_images = bytes_of(model / images);
+    const std::string original_points = bytes_of(model / points);
+
+    fs::path duplicate;
+    std::string duplicate_bytes;
+    if (images_text != points_text) {
+        auto stale_cams = cams;
+        stale_cams[0].name = "stale.jpg";
+        stale_cams[0].t[0] = 30;
+        write_colmap(tables, stale_cams, {7, 0, 0, 8, 2, 3}, true);
+        duplicate = images_text ? "points3D.txt" : "images.txt";
+        fs::copy_file(tables / duplicate, model / duplicate);
+        duplicate_bytes = bytes_of(model / duplicate);
+    }
+    const auto duplicate_unchanged = [&](const fs::path& m) {
+        return duplicate.empty() || (bytes_of(m / duplicate) == duplicate_bytes &&
+                                     !fs::exists(m / backup(duplicate)));
+    };
+    const auto check_stats = [&](const fs::path& d, bool edited, const std::string& stage) {
+        try {
+            const auto stats = spirula::read_sparse_stats(d.string());
+            check(stats.image_names == (edited ? std::vector<std::string>{"a.jpg"} :
+                                                 std::vector<std::string>{"a.jpg", "b.jpg"}) &&
+                      stats.image_points == (edited ? std::vector<int32_t>{1} : std::vector<int32_t>{2, 2}) &&
+                      stats.error == std::vector<float>(edited ? 1 : 2, 0.5f) &&
+                      stats.track_beg == (edited ? std::vector<int64_t>{0, 1} : std::vector<int64_t>{0, 2, 4}) &&
+                      stats.track_image == (edited ? std::vector<int32_t>{0} : std::vector<int32_t>{0, 1, 0, 1}),
+                  stage + ": stats use authoritative names, observations and tracks");
+        } catch (const std::exception& e) {
+            check(false, stage + ": stats: " + e.what());
+        }
+    };
+    const auto before = parse(dir);
+    check(before.num_cameras == 2 && fs::path(before.image_filenames.front()).filename() == "a.jpg" &&
+              before.c2w[3] == -1 && before.points.xyz == pts,
+          tag + ": original parse uses authoritative tables");
+    check_stats(dir, false, tag + ", original");
+
+    const auto check_edit = [&](const fs::path& d, const std::string& stage) {
+        const auto after = parse(d);
+        compare(before, after, move, {0}, {1}, stage);
+        check(after.image_filenames.size() == 1 &&
+                  fs::path(after.image_filenames.front()).filename() == "a.jpg" &&
+                  after.points.rgb == std::vector<uint8_t>{10, 20, 30},
+              stage + ": only the selected image and point reopen");
+        const fs::path m = d / "sparse" / "0";
+        check(observations_match(m, images_text, 1, -1) && surviving_track_matches(m, points_text, 1),
+              stage + ": the surviving track still references its original observation slot");
+        check(bytes_of(m / cameras) == original_cameras && duplicate_unchanged(m),
+              stage + ": the camera table and lower-priority tables stay byte-identical");
+        check_stats(d, true, stage);
+    };
+    const spirula::SparseKeep keep{{0, 1}, {"b.jpg"}};
+    spirula::SparseBaseline base;
+    bool saved = false;
+    try {
+        const auto written = spirula::sparse_write_filtered(dir.string(), keep, &move, &base);
+        saved = true;
+        check(written.size() == 2 && fs::path(written[0]) == model / images &&
+                  fs::path(written[1]) == model / points &&
+                  bytes_of(model / backup(images)) == original_images &&
+                  bytes_of(model / backup(points)) == original_points,
+              tag + ": in-place save backs up and replaces only the authoritative files");
+        check_edit(dir, tag + ", in-place");
+    } catch (const std::exception& e) {
+        check(false, tag + ", in-place: " + e.what());
+    }
+
+    const fs::path copy = dir / "copy";
+    const auto saved_images = bytes_of(model / images), saved_points = bytes_of(model / points);
+    try {
+        spirula::sparse_write_copy(dir.string(), copy.string(), keep, &move, &base);
+        check_edit(copy, tag + ", copy");
+        const fs::path copied_model = copy / "sparse" / "0";
+        check(!fs::exists(model / "frames.bin") && !fs::exists(copied_model / "frames.bin"),
+              tag + ": saves do not invent a frame table");
+        check(!fs::exists(copied_model / backup(images)) && !fs::exists(copied_model / backup(points)) &&
+                  bytes_of(model / images) == saved_images && bytes_of(model / points) == saved_points &&
+                  duplicate_unchanged(model),
+              tag + ": copy leaves source tables unchanged and does not copy backups");
+    } catch (const std::exception& e) {
+        check(false, tag + ", copy: " + e.what());
+    }
+    if (!saved) return;
+    spirula::sparse_write_filtered(dir.string(), {}, nullptr, &base);
+    check(bytes_of(model / images) == original_images && bytes_of(model / points) == original_points &&
+              bytes_of(model / backup(images)) == original_images &&
+              bytes_of(model / backup(points)) == original_points && duplicate_unchanged(model),
+          tag + ": same-baseline undo restores the authoritative bytes and keeps the first backups");
+    compare(before, parse(dir), Sim3(), {0, 1}, {0, 1}, tag + ", undo");
+    check_stats(dir, false, tag + ", undo");
+    if (!images_text && points_text) check_mixed_colmap_rig_move(dir, before);
+}
+
 }  // namespace
 
 int main() {
@@ -269,6 +545,10 @@ int main() {
     spirula::SparseKeep keep_all;
     keep_all.points.assign(pts.size() / 3, 1);
 
+    for (bool images_text : {false, true})
+        for (bool points_text : {false, true})
+            check_colmap_table_encodings(root, images_text, points_text, T);
+
     for (bool text : {false, true}) {
         const std::string tag = text ? "COLMAP text" : "COLMAP binary";
         const fs::path dir = root / (text ? "colmap_txt" : "colmap_bin");
@@ -301,6 +581,173 @@ int main() {
                 tag + ", selected copy");
         check(spirula::seed_point_count(copy) == (int64_t)p2.size(),
               tag + ": selected copy reports its filtered point count");
+    }
+
+    for (bool text : {false, true}) {
+        const std::string tag = text ? "text names" : "binary names";
+        const fs::path dir = root / tag;
+        const std::vector<Cam> named = {
+            {{1, 0, 0, 0}, {1, 0, 5}, "room one.jpg"},
+            {{1, 0, 0, 0}, {2, 0, 5}, "room_two.jpg"},
+            {{1, 0, 0, 0}, {3, 0, 5}, "room view.jpg"},
+        };
+        const std::vector<std::string> names = {"room one.jpg", "room_two.jpg", "room view.jpg"};
+        fs::create_directories(dir / "images");
+        for (const auto& name : names)
+            std::ofstream(dir / "images" / name) << 'x';
+        write_colmap(dir / "sparse/0", named, {0, 0, 0, 1, 2, 3}, text);
+        const auto stats = spirula::read_sparse_stats(dir.string());
+        check(stats.image_names == names, tag + ": stats retain the full image names");
+        check(stats.image_points == std::vector<int32_t>{2, 2, 0} &&
+                  stats.track_image == std::vector<int32_t>{0, 1, 0, 1},
+              tag + ": stats pair each image with its observations");
+
+        DatasetParserConfig cfg;
+        cfg.recon_dir = "sparse/0";
+        Sim3 move;
+        move.t[0] = 10;
+        spirula::SparseBaseline base;
+        spirula::sparse_write_filtered(dir.string(), {}, &move, &base);
+        const auto reopened = parse_colmap_dataset(dir.string(), cfg);
+        check(reopened.image_filenames == std::vector<std::string>{
+                  (dir / "images" / names[0]).string(), (dir / "images" / names[2]).string(),
+                  (dir / "images" / names[1]).string()},
+              tag + ": pose-only save keeps every image path");
+        check(reopened.c2w.size() == 36 &&
+                  reopened.c2w[3] == 9 && reopened.c2w[15] == 7 && reopened.c2w[27] == 8,
+              tag + ": reopened poses moved with their original names");
+        const auto saved = spirula::read_sparse_stats(dir.string());
+        check(saved.image_names == names && saved.image_points == std::vector<int32_t>{2, 2, 0} &&
+                  saved.track_image == std::vector<int32_t>{0, 1, 0, 1},
+              tag + ": saved names and observations retain record order");
+
+        spirula::SparseKeep keep;
+        keep.drop_images = {names[0], names[1]};
+        spirula::sparse_write_filtered(dir.string(), keep, &move, &base);
+        cfg.require_image_files = false;
+        const auto selected = parse_colmap_dataset(dir.string(), cfg);
+        check(selected.image_filenames == std::vector<std::string>{(dir / "images" / names[2]).string()} &&
+                  selected.c2w.size() == 12 && selected.c2w[3] == 7,
+              tag + ": retaining one image removes both spaced and conventional names");
+    }
+
+    {
+        const fs::path dir = root / "mixed_ids";
+        const fs::path model = dir / "sparse/0";
+        const uint32_t camera_id = 3'000'000'007, first_image_id = 4'000'000'011;
+        std::string nested;
+        for (char c : {'u', 'v', 'w', 'x', 'y', 'z'})
+            nested += std::string(90, c) + '/';
+        const std::vector<std::string> names = {"room one.jpg", nested + "room view.jpg"};
+        const auto image_dir = spirula::long_path(dir / "images");
+        const std::vector<std::string> paths = {
+            spirula::long_path(image_dir / names[0]).string(),
+            spirula::long_path(image_dir / names[1]).string(),
+        };
+        fs::create_directories(model);
+        for (const fs::path& path : paths) {
+            fs::create_directories(path.parent_path());
+            std::ofstream(path) << 'x';
+        }
+        std::string camera;
+        put<uint64_t>(camera, 1);
+        put<uint32_t>(camera, camera_id);
+        put<int32_t>(camera, 1);
+        put<uint64_t>(camera, 640); put<uint64_t>(camera, 480);
+        for (double v : {500.0, 500.0, 320.0, 240.0}) put<double>(camera, v);
+        std::ofstream(model / "cameras.bin", std::ios::binary) << camera;
+        std::ofstream(model / "images.txt", std::ios::binary)
+            << first_image_id << " 1 0 0 0 1 0 5 " << camera_id << " \t  " << names[0] << "\r\n420 240 -1\r\n"
+            << first_image_id + 1 << " 1 0 0 0 2 0 5 " << camera_id << ' ' << names[1] << "\r\n520 240 -1\r\n";
+        std::ofstream(model / "points3D.txt") << "# Number of points: 0\n";
+
+        DatasetParserConfig cfg;
+        cfg.image_dir = image_dir.string();
+        const auto expect_poses = [&](float first_x, const std::string& label) {
+            try {
+                const auto loaded = parse_colmap_dataset(dir.string(), cfg);
+                check(loaded.image_filenames == paths && loaded.c2w.size() == 24 &&
+                          loaded.c2w[3] == first_x && loaded.c2w[15] == first_x - 1, label);
+            } catch (const std::exception& e) {
+                check(false, label + ": " + e.what());
+            }
+        };
+        expect_poses(-1, "mixed COLMAP: high IDs, alignment whitespace and long paths import");
+
+        Sim3 move;
+        move.t[0] = 10;
+        spirula::SparseBaseline base;
+        spirula::sparse_write_filtered(dir.string(), {}, &move, &base);
+        expect_poses(9, "mixed COLMAP: high IDs and long spaced paths survive pose-only save");
+        {
+            std::istringstream edited(bytes_of(model / "images.txt"));
+            bool ids_match = true;
+            std::string line;
+            for (uint32_t expected : {first_image_id, first_image_id + 1}) {
+                std::getline(edited, line);
+                std::istringstream row(line);
+                uint64_t image_id = 0, camera_ref = 0;
+                row >> image_id;
+                for (int i = 0; i < 7; i++) {
+                    double field;
+                    row >> field;
+                }
+                row >> camera_ref;
+                ids_match &= image_id == expected && camera_ref == camera_id;
+                std::getline(edited, line);
+            }
+            check(ids_match, "mixed COLMAP: saved IDs are the original unsigned numbers");
+        }
+        fs::remove_all(image_dir);
+    }
+
+    for (bool text : {false, true}) {
+        const std::string tag = text ? "COLMAP text" : "COLMAP binary";
+        const fs::path dir = root / (text ? "tracks_txt" : "tracks_bin");
+        write_colmap(dir / "sparse" / "0", {cams[0], cams[1]},
+                     std::vector<double>(pts.begin(), pts.begin() + 6), text);
+        const auto verify = [&](const fs::path& dataset, const char* edit,
+                                size_t images, bool removed) {
+            const std::string label = tag + ", " + edit;
+            const fs::path model = dataset / "sparse" / "0";
+            const auto stats = spirula::read_sparse_stats(dataset.string());
+            check(stats.image_points == std::vector<int32_t>(images, removed ? 1 : 2),
+                  label + ": per-image associated point count");
+            check(stats.error.size() == (removed ? 1 : 2), label + ": point row count");
+            check(observations_match(model, text, images, removed ? -1 : kFirstPointId),
+                  label + ": observation IDs, positions and slots");
+            if (removed)
+                check(surviving_track_matches(model, text, images),
+                      label + ": surviving track still names observation index 1");
+        };
+
+        spirula::SparseBaseline base;
+        spirula::SparseKeep keep;
+        keep.points = {0, 1};
+        spirula::sparse_write_filtered(dir.string(), keep, nullptr, &base);
+        verify(dir, "point-only deletion", 2, true);
+
+        const fs::path images = dir / "sparse" / "0" / (text ? "images.txt" : "images.bin");
+        const fs::path saved = images.string() + ".saved";
+        fs::rename(images, saved);
+        fs::create_directory(images);
+        bool blocked = false;
+        try { spirula::sparse_write_filtered(dir.string(), {}, nullptr, &base); }
+        catch (const fs::filesystem_error& e) { blocked = e.path1() == images; }
+        fs::remove(images);
+        fs::rename(saved, images);
+        check(blocked, tag + ": undo fails when the images file cannot be replaced");
+
+        spirula::sparse_write_filtered(dir.string(), {}, nullptr, &base);
+        verify(dir, "retry undo", 2, false);
+
+        const fs::path copy = dir / "copy";
+        spirula::sparse_write_copy(dir.string(), copy.string(), keep, nullptr, &base);
+        verify(copy, "point-only copy", 2, true);
+
+        keep.drop_images.push_back(cams[1].name);
+        spirula::sparse_write_filtered(dir.string(), keep, &T, &base);
+        verify(dir, "combined deletion and move", 1, true);
     }
 
     {
@@ -345,10 +792,6 @@ int main() {
                     worst = std::max(worst, std::fabs(got.xyz[(size_t)k * 3 + r] - want[r]));
             }
             return worst < 1e-6 * (1.0 + S.s);
-        };
-        const auto bytes_of = [](const fs::path& p) {
-            std::ifstream f(p, std::ios::binary);
-            return std::string(std::istreambuf_iterator<char>(f), {});
         };
         const auto no_parts = [&] {
             for (const auto& e : fs::recursive_directory_iterator(dir))
@@ -470,6 +913,53 @@ int main() {
                 worst = std::max(worst, std::fabs(moved.xyz[(size_t)k * 3 + r] - want[r]));
         }
         check(worst < 1e-6, "Nerfstudio: a dense cloud moves in the file's frame");
+
+        const std::vector<Cam> two_cams(cams.begin(), cams.begin() + 2);
+        const std::vector<double> two_points{1, 2, 3, 4, 5, 6};
+        const std::vector<uint8_t> colors{25, 50, 75, 100, 125, 150};
+        for (const std::string name : {"sparse_pc.ply", "pointcloud.ply", "cloud.ply", ""}) {
+            const std::string tag = name.empty() ? "poses only" : name;
+            const fs::path edit_dir = root / ("camera_only_" + tag);
+            const bool explicit_cloud = name == "cloud.ply";
+            const bool implicit_cloud = !explicit_cloud && !name.empty();
+            write_nerfstudio(edit_dir, two_cams, two_points, A, name, explicit_cloud, colors.data());
+            if (!name.empty()) {
+                const fs::path other = edit_dir / (explicit_cloud ? "sparse_pc.ply" : "points3D.ply");
+                spirula::write_ply_points(other.string(), two_points.data(), nullptr, 1, nullptr);
+            }
+            const std::string original_ply = implicit_cloud ? bytes_of(edit_dir / name) : "";
+            const std::string previous_edit = implicit_cloud ? bytes_of(edit_dir / "points3D.ply") : "";
+            const auto loaded_points = parse(edit_dir).points.num();
+            const int64_t expected_points = name.empty() ? 0 : 2;
+            check(loaded_points == expected_points, tag + ": initial seed point count");
+            spirula::SparseKeep camera_only;
+            camera_only.points.assign(loaded_points, 1);
+            camera_only.drop_images.push_back(two_cams.front().name);
+            spirula::sparse_write_filtered(edit_dir.string(), camera_only);
+            if (implicit_cloud) {
+                check(!original_ply.empty() && bytes_of(edit_dir / name) == original_ply,
+                      tag + ": original seed PLY bytes are intact");
+                check(!previous_edit.empty() && bytes_of(edit_dir / "points3D.ply.orig") == previous_edit,
+                      tag + ": backup holds the previous edited PLY");
+            }
+            if (!name.empty()) {
+                const JsonValue meta = json_parse_file((edit_dir / "transforms.json").string());
+                const JsonValue* saved_path = meta.find("ply_file_path");
+                check(saved_path && saved_path->as_string() == (explicit_cloud ? name : "points3D.ply"),
+                      tag + ": saved metadata names the edited seed PLY");
+            }
+            const ParsedDataset reopened = parse(edit_dir);
+            check(reopened.num_cameras == 1 && reopened.image_filenames.size() == 1 &&
+                      fs::path(reopened.image_filenames.front()).filename() == two_cams.back().name,
+                  tag + ": only the retained camera reopens");
+            check(reopened.points.num() == expected_points, tag + ": reopened seed point count");
+            if (expected_points && reopened.points.num() == expected_points) {
+                check(std::equal(two_points.begin(), two_points.end(), reopened.points.xyz.begin(),
+                                 [](double a, double b) { return std::fabs(a - b) < 1e-6; }),
+                      tag + ": reopened seed point coordinates");
+                check(reopened.points.rgb == colors, tag + ": reopened seed point colors");
+            }
+        }
     }
 
     {

@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <map>
@@ -319,12 +320,19 @@ JsonValue metashape_meta(const std::string& dataset_dir,
                          const DatasetParserConfig& cfg,
                          ColmapPoints3D* psx_points = nullptr);
 
-// Which directory under `dataset_dir` holds the COLMAP model the parser would
-// read, "" when none does; `points_text` reports the points3D spelling. One
-// answer, so an editor writes back over the model the trainer reads.
+struct ColmapTableFile {
+    std::filesystem::path path;
+    bool text = false;
+};
+
+struct ColmapModelFiles {
+    ColmapTableFile cameras, images, points;
+};
+
+// The model the parser would read, provided it has a points3D table.
 std::string find_colmap_model(const std::string& dataset_dir,
                               const std::string& recon_dir_hint,
-                              bool* points_text = nullptr);
+                              ColmapModelFiles* files = nullptr);
 
 // Auto-detect (format = "") or dispatch ("colmap" / "nerfstudio" /
 // "metashape").
@@ -403,6 +411,9 @@ namespace dsparse {
 
 ColmapPoints3D read_seed_pointcloud(const std::string& dataset_dir,
                                    const std::string& path);
+
+// A present ply_file_path suppresses discovery even when empty or missing.
+std::string nerfstudio_ply_path(const JsonValue& meta, const std::filesystem::path& root);
 
 // Stray cameras past this many median distances (a failed registration
 // 1700x out on a RealityScan export) are kept but set no scale. Must match
