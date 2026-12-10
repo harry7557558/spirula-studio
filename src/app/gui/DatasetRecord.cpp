@@ -316,6 +316,12 @@ std::string encode_record_inputs(const RecordInputs& in,
         w.field("sequential", s.sequential);
         w.field("imu", s.use_imu);
         w.field("gps", s.use_gps);
+        if (!s.include_subfolders) w.field("include_subfolders", false);
+        if (!s.excluded_subfolders.empty()) {
+            w.key("excluded_subfolders").array();
+            for (const std::string& d : s.excluded_subfolders) w.value(d);
+            w.end();
+        }
         w.field("camera_model", s.camera_model);
         w.field("focal_factor", s.focal_factor);
         w.field("lens_exact", s.lens_exact);
@@ -404,6 +410,12 @@ RecordInputs decode_record_inputs(const JsonValue& v,
             s.sequential = r.find("sequential") && r.find("sequential")->as_bool();
             s.use_imu = !r.find("imu") || r.find("imu")->as_bool();
             s.use_gps = !r.find("gps") || r.find("gps")->as_bool();
+            s.include_subfolders =
+                !r.find("include_subfolders") || r.find("include_subfolders")->as_bool(true);
+            if (const JsonValue* ex = r.find("excluded_subfolders"); ex && ex->is_array())
+                for (const JsonValue& d : ex->arr)
+                    if (d.type == JsonValue::Type::String && !d.str.empty())
+                        s.excluded_subfolders.push_back(d.str);
             s.camera_model = text(r, "camera_model");
             s.focal_factor = (float)r.get_double("focal_factor", 0.0);
             s.lens_exact = r.find("lens_exact") && r.find("lens_exact")->as_bool();

@@ -553,7 +553,9 @@ void SfmRunner::append_lens_rows(const SfmJob& job, const PrepResult& prep, sfm:
         const bool packed = !in.is_video && in.packed_lenses >= 2 && r.track >= 0;
         const bool photo = !packed && !in.is_video && !r.group.first.empty();
         if (!photo && !packed && (r.track < 0 || !in.is_video)) return nullptr;
-        const std::string path = photo ? r.group.first : packed ? first_packed_photo(in.path) : in.path;
+        const std::string path = photo ? r.group.first
+                                       : packed ? first_packed_photo(in.path, subfolder_filter(in))
+                                                : in.path;
         if (path.empty()) return nullptr;
         const int track = photo ? kPhotoTrack : r.track;
         const std::string key = path + '\n' + std::to_string(track) + '\n' + r.model;

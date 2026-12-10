@@ -1582,6 +1582,41 @@ int main() {
                    back.rows[0].lens_priors.at("cam1").distortion == "0",
                "the record keeps the lens table's rows");
     }
+    {
+        const fs::path dir = ws / "subfilter_photos";
+        fs::create_directories(dir / "extra");
+        std::ofstream(dir / "r0.jpg") << "x";
+        std::ofstream(dir / "extra" / "e0.jpg") << "x";
+        const fs::path w = ws.string() + "_subfilter";
+        SfmJob j;
+        j.prep.workspace = w.string();
+        j.prep.photo_import = PhotoImport::Copy;
+        PrepInput in;
+        in.path = dir.string();
+        in.include_subfolders = true;
+        in.excluded_subfolders = {"extra"};
+        j.prep.inputs = {in};
+        build(w, j);
+
+        SfmJob back;
+        back.prep.workspace = w.string();
+        back.prep.photo_import = PhotoImport::Copy;
+        PrepInput bare;
+        bare.path = dir.string();
+        back.prep.inputs = {bare};
+        restore_record_inputs(read_dataset_record(w.string()), back.prep, back.camera_model);
+        expect(back.prep.inputs[0].include_subfolders &&
+                   back.prep.inputs[0].excluded_subfolders == std::vector<std::string>{"extra"},
+               "record restores excluded subfolders");
+        expect(plan(back)[Step::Frames].act == Act::Reuse,
+               "restored subfolder filter reuses frames");
+
+        back.prep.inputs[0].excluded_subfolders.clear();
+        const DatasetPlan changed = plan(back);
+        expect(changed[Step::Frames].act == Act::Redo && changed[Step::Frames].why == Why::Stale,
+               "changing excluded subfolders marks frames stale");
+        fs::remove_all(w);
+    }
     fs::remove_all(ws);
     std::printf(g_failures ? "\nFAILED: %d\n" : "\nall passed\n", g_failures);
     return g_failures ? 1 : 0;

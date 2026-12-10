@@ -270,6 +270,7 @@ DatasetSettings GuiApp::capture_dataset_settings() const {
     s.mask_model_id = _model_id;
     s.mask_detector_id = _mask_detector_id;
     s.use_found_masks = _use_found_masks;
+    s.include_subfolders = _include_subfolders;
     s.border_enable = _border_enable;
     s.frame_shapes = _frame_shapes;
     // The panel-level copies are what the user edits; sync_dataset_jobs() fans
@@ -312,6 +313,7 @@ void GuiApp::apply_dataset_settings(const DatasetSettings& in) {
     if (find_model(s.mask_model_id)) _model_id = s.mask_model_id;
     if (find_detector(s.mask_detector_id)) _mask_detector_id = s.mask_detector_id;
     _use_found_masks = s.use_found_masks;
+    _include_subfolders = s.include_subfolders;
     _border_enable = s.border_enable;
     _frame_shapes = s.frame_shapes;
     apply_frame_shapes(_sources, _frame_shapes);
@@ -331,6 +333,7 @@ void GuiApp::apply_dataset_settings(const DatasetSettings& in) {
     // output folder whenever the user has not taken it over, and a fresh one
     // beside the last would silently orphan the run already in it.
     const std::string ws = _workspace, ws_auto = _workspace_auto;
+    apply_include_subfolders_default();
     rescan_found_masks();
     _workspace = ws;
     _workspace_auto = ws_auto;

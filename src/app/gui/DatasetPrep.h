@@ -15,6 +15,7 @@
 #include "app/Pano360Probe.h"
 #include "app/gui/FilmReel.h"
 #include "app/gui/PrepProgress.h"
+#include "app/gui/SubfolderFilter.h"
 #include "data/ImageColors.h"
 
 #include <cstddef>
@@ -179,6 +180,14 @@ struct PrepInput {
     // The camera folders found under this input, when it arrived with more
     // than one. Empty means the lens above describes all of it.
     std::vector<SubCamera> subcameras;
+    // Subfolder inclusion/exclusion for photo folders (excluded holds relative
+    // paths; empty = all included when include_subfolders is true).
+    bool include_subfolders = true;
+    std::vector<std::string> excluded_subfolders;
+    // Probed from the photo folder on load/refresh; never saved.
+    bool has_root_photos = false;
+    std::vector<std::string> available_subfolders;
+    bool subfolders_probed = false;
     // The 360 packing this file is read as, if any. Detected, so a capture
     // that is not one cannot be warped; where its tags fit both packings, its
     // read (input_pano) picks one of the probe's two.
@@ -569,13 +578,18 @@ inline bool all_videos_every_frame(const std::vector<PrepInput>& inputs,
     return any;
 }
 
+inline SubfolderFilter subfolder_filter(const PrepInput& in) {
+    return {in.include_subfolders, in.excluded_subfolders};
+}
+
 // Images read where they are instead of gathered into the dataset's own
 // images/ (see DatasetPrep::run). Several inputs reconstruct from ONE image
 // tree, so there is nowhere for a second one to be read in place from.
 inline bool reads_photos_in_place(const std::vector<PrepInput>& inputs,
                                   PhotoImport mode) {
     return mode == PhotoImport::InPlace && inputs.size() == 1 &&
-           !inputs[0].is_video && inputs[0].packed_lenses == 0 && !inputs[0].heif;
+           !inputs[0].is_video && inputs[0].packed_lenses == 0 && !inputs[0].heif &&
+           subfolder_filter(inputs[0]).unrestricted();
 }
 
 // Where a job's images will be, before it has run: what PrepResult::image_dir
@@ -703,9 +717,9 @@ inline bool has_fisheye_lens(const PrepInput& in) {
            (is_dual_fisheye_path(in.path) || is_packed_lens_path(in.path) || in.packed_lenses > 0);
 }
 // The lenses of the first .insp under `dir`, or 0 when it holds none.
-int probe_packed_lenses(const std::string& dir);
+int probe_packed_lenses(const std::string& dir, const SubfolderFilter& filter = {});
 // The first .insp under `dir` (or `dir` itself), whose trailer states the lenses; "" for none.
-std::string first_packed_photo(const std::string& dir);
+std::string first_packed_photo(const std::string& dir, const SubfolderFilter& filter = {});
 // The stitch one packed photo's own calibration gives it at its size; invalid
 // for a photo that states none, and in a build without the SfM library.
 app::Pano360Layout packed_photo_stitch(const std::string& photo);
@@ -811,7 +825,8 @@ private:
 // Every folder under `dir` holding images DIRECTLY, '/'-separated, parents
 // before children, "" being `dir` itself -- exactly the groups `--camera-mode
 // folder` will make, grouping an image on its parent path (core/CameraSetup.h).
-std::vector<std::string> camera_subfolders(const std::string& dir);
+std::vector<std::string> camera_subfolders(const std::string& dir,
+                                           const SubfolderFilter& filter = {});
 
 // Bounds on that walk: it runs on the UI thread and each entry becomes a panel
 // row. Past them a folder still reconstructs, sharing the nearest listed
@@ -824,11 +839,12 @@ inline constexpr size_t kMaxCameraFolders = 64;
 // stops at the first hit, so it is cheap enough for the UI thread.
 bool folder_has_images(const std::string& dir);
 // ... and a HEIC photo, on the same terms.
-bool folder_has_heif(const std::string& dir);
+bool folder_has_heif(const std::string& dir, const SubfolderFilter& filter = {});
 
 // The photo extensions an input folder is indexed for.
 bool is_image_file(const std::filesystem::path& p);
-spirula::ImageColor probe_photo_color(const std::string& path, const std::atomic<bool>& cancel);
+spirula::ImageColor probe_photo_color(const std::string& path, const std::atomic<bool>& cancel,
+                                      const SubfolderFilter& filter = {});
 
 // Is this folder an already-reconstructed dataset -- something the trainer's
 // dataparsers can read -- rather than raw input? True for a Nerfstudio
@@ -954,13 +970,15 @@ public:
     // garbage (the guard `spirula sfm auto` has for the same layout).
     static int count_images(const std::string& dir, const std::string& skip = "");
     // Dimensions of the first image found, for the focal-length prior.
-    static bool first_image_dims(const std::string& dir, int& w, int& h);
+    static bool first_image_dims(const std::string& dir, int& w, int& h,
+                                 const SubfolderFilter& filter = {});
     // Every image under `dir`, named relative to it, with its pixel size --
     // zero when nothing here reads that format's header (stb has no TIFF or
     // WebP decoder; COLMAP's FreeImage does).
     struct ImageSize { std::string name; int w = 0, h = 0; };
     static std::vector<ImageSize> image_sizes(const std::string& dir,
-                                              const std::string& skip = "");
+                                              const std::string& skip = "",
+                                              const SubfolderFilter& filter = {});
 
 private:
     void log(const std::string& s, bool detail = true);

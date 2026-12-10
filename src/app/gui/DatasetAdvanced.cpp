@@ -632,7 +632,8 @@ std::vector<LensRow> GuiApp::lens_table_rows() {
         const fs::path dir = sub < 0 ? fs::path(in.path) : fs::path(in.path) / in.subcameras[(size_t)sub].rel;
         std::error_code ec;
         if (!in.scan.empty() || !fs::is_directory(dir, ec)) return nullptr;
-        return _photo_groups.get(dir.string(), turn);
+        return _photo_groups.get(dir.string(), turn,
+                                 sub < 0 ? subfolder_filter(in) : SubfolderFilter{});
     };
     return lens_rows(_sources, _sfm_job.prep.pano, _sfm_job.camera_model, photos,
                      _sfm_job.camera_mode == 2);
@@ -642,8 +643,12 @@ std::vector<LensResolved> GuiApp::resolve_lens_table(const std::vector<LensRow>&
     // Only a file that states a calibration is worth a fit.
     const FactoryLookup factory = [this](const PrepInput& in, const LensRow& r) -> const FactoryFit* {
         if (!in.is_video && in.packed_lenses >= 2 && r.track >= 0) {
-            auto it = _packed_first.find(in.path);
-            if (it == _packed_first.end()) it = _packed_first.emplace(in.path, first_packed_photo(in.path)).first;
+            const SubfolderFilter filter = subfolder_filter(in);
+            const std::string fk = filter.key();
+            const std::string pk = fk.empty() ? in.path : in.path + '\n' + fk;
+            auto it = _packed_first.find(pk);
+            if (it == _packed_first.end())
+                it = _packed_first.emplace(pk, first_packed_photo(in.path, filter)).first;
             return it->second.empty() ? nullptr : _factory_lenses.get(it->second, r.track, r.model);
         }
         if (!in.is_video && !r.group.first.empty())

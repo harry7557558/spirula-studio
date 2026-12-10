@@ -737,16 +737,25 @@ bool GuiApp::input_pixel_size(const std::string& path, bool is_video,
                               int& w, int& h) {
     w = h = 0;
     if (path.empty()) return false;
-    auto it = _input_size.find(path);
+    SubfolderFilter filter;
+    if (!is_video)
+        for (const PrepInput& s : _sources)
+            if (!s.is_video && s.path == path) {
+                filter = subfolder_filter(s);
+                break;
+            }
+    const std::string fk = filter.key();
+    const std::string key = fk.empty() ? path : path + '\n' + fk;
+    auto it = _input_size.find(key);
     if (it == _input_size.end()) {
         if (is_video) return false;
         std::pair<int, int> size{0, 0};
         std::error_code ec;
         if (fs::is_directory(path, ec)) {
             int iw = 0, ih = 0;
-            if (DatasetPrep::first_image_dims(path, iw, ih)) size = {iw, ih};
+            if (DatasetPrep::first_image_dims(path, iw, ih, filter)) size = {iw, ih};
         }
-        it = _input_size.emplace(path, size).first;
+        it = _input_size.emplace(key, size).first;
     }
     w = it->second.first;
     h = it->second.second;

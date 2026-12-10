@@ -1113,7 +1113,77 @@ void test_photo_folder_sequences() {
     check(gui::input_sequences(job, in).empty(), "sequences: none unless sequential");
 }
 
+void test_subfolder_filtering() {
+    const fs::path root = scratch("subfolders");
+    const fs::path photos = root / "photos";
+    for (int i = 0; i < 3; i++) write_jpg(photos / ("r" + std::to_string(i) + ".jpg"), 16, 12, i);
+    write_jpg(photos / "extra" / "e0.jpg", 16, 12, 3);
+    write_jpg(photos / "rejected" / "x0.jpg", 16, 12, 4);
+    std::ofstream(photos / "rejected" / "x1.heic", std::ios::binary) << "not a photo";
+
+    const gui::SubfolderFilter root_only{false, {}};
+    const gui::SubfolderFilter no_rejected{true, {"rejected"}};
+
+    const auto root_sizes = gui::DatasetPrep::image_sizes(photos.string(), "", root_only);
+    check(root_sizes.size() == 3 && root_sizes[0].name == "r0.jpg" &&
+              root_sizes[2].name == "r2.jpg",
+          "root-only filter lists only top-level photos");
+    const auto partial_sizes = gui::DatasetPrep::image_sizes(photos.string(), "", no_rejected);
+    check(partial_sizes.size() == 4 && partial_sizes[0].name == "extra/e0.jpg" &&
+              partial_sizes[1].name == "r0.jpg",
+          "excluded subfolder filter keeps root and non-excluded subfolders");
+
+    check(gui::camera_subfolders(photos.string(), root_only) == std::vector<std::string>{""},
+          "camera_subfolders respects include_subfolders=false");
+    check(gui::camera_subfolders(photos.string(), no_rejected) ==
+              std::vector<std::string>{"", "extra"},
+          "camera_subfolders omits excluded subfolders");
+
+    check(!gui::folder_has_heif(photos.string(), root_only) &&
+              !gui::folder_has_heif(photos.string(), no_rejected) &&
+              gui::folder_has_heif(photos.string()),
+          "folder_has_heif ignores HEIC files inside excluded subfolders");
+
+    gui::PrepJob job;
+    const fs::path ws = root / "dataset";
+    job.workspace = ws.string();
+    job.photo_import = gui::PhotoImport::Copy;
+    gui::PrepInput in;
+    in.path = photos.string();
+    in.include_subfolders = false;
+    job.inputs = {in};
+    check(!gui::reads_photos_in_place(job.inputs, gui::PhotoImport::InPlace),
+          "filtered photo input disables in-place reading");
+
+    const std::string id_root = gui::frame_source_identity(job, job.inputs[0]);
+    job.inputs[0].include_subfolders = true;
+    job.inputs[0].excluded_subfolders = {"rejected"};
+    const std::string id_partial = gui::frame_source_identity(job, job.inputs[0]);
+    check(!id_root.empty() && !id_partial.empty() && id_root != id_partial,
+          "frame_source_identity changes when subfolder filter changes");
+
+    gui::RunProgress prog;
+    std::string err;
+    check(run_prep(job, prog, err), "prep with excluded subfolder: " + err);
+    check(fs::exists(ws / "images" / "r0.jpg") &&
+              fs::exists(ws / "images" / "r2.jpg") &&
+              fs::exists(ws / "images" / "extra" / "e0.jpg") &&
+              !fs::exists(ws / "images" / "rejected"),
+          "gather_photos copies only included subfolders");
+
+    // Switching to root-only and rebuilding must clear stale extra/ files.
+    job.inputs[0].include_subfolders = false;
+    job.inputs[0].excluded_subfolders.clear();
+    job.redo_frames = true;
+    check(run_prep(job, prog, err), "prep switched to root-only: " + err);
+    check(fs::exists(ws / "images" / "r0.jpg") &&
+              fs::exists(ws / "images" / "r2.jpg") &&
+              !fs::exists(ws / "images" / "extra"),
+          "re-run with root-only clears previously copied subfolder");
+}
+
 int main() {
+    test_subfolder_filtering();
     test_photo_folder_sequences();
     test_geometry_reel_outputs();
     test_mask_output_ownership();

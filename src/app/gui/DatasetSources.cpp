@@ -110,7 +110,9 @@ void GuiApp::pump_source_probes() {
         PrepInput& s = _sources[i];
         if (s.path.empty()) continue;
         const std::string path = s.path;
-        const SourceProbeInfo info = _source_probe.get(path, _ffmpeg_exe, s.is_video);
+        const SourceProbeInfo info =
+            s.is_video ? _source_probe.get(path, _ffmpeg_exe, true)
+                       : _source_probe.get(path, _ffmpeg_exe, false, subfolder_filter(s));
         if (!info.done) {
             pending = true;
             continue;
@@ -210,12 +212,44 @@ void GuiApp::rescan_found_masks() {
     refresh_sources();
 }
 
+void GuiApp::on_source_subfolders_changed(size_t input) {
+    if (input >= _sources.size()) return;
+    close_native_previews();
+    refresh_photo_input_props(_sources[input]);
+    mark_source_metadata_dirty();
+    apply_capture_defaults(_sources, _sfm_job, _colmap_job);
+    reapply_dataset_builtin();
+    refresh_sources();
+}
+
+void GuiApp::apply_include_subfolders_default() {
+    bool changed = false;
+    for (PrepInput& s : _sources) {
+        if (s.is_video || s.path.empty()) continue;
+        if (!s.subfolders_probed) probe_photo_subfolders(s);
+        if (!s.has_root_photos || s.available_subfolders.empty()) continue;
+        if (s.include_subfolders == _include_subfolders &&
+            (!_include_subfolders || s.excluded_subfolders.empty()))
+            continue;
+        s.include_subfolders = _include_subfolders;
+        s.excluded_subfolders.clear();
+        refresh_photo_input_props(s);
+        changed = true;
+    }
+    if (!changed) return;
+    close_native_previews();
+    mark_source_metadata_dirty();
+    apply_capture_defaults(_sources, _sfm_job, _colmap_job);
+    reapply_dataset_builtin();
+    refresh_sources();
+}
+
 void GuiApp::replace_source(size_t input, const std::string& path) {
     if (input >= _sources.size() || native_work_busy()) return;
     close_native_previews();
     close_splat();
     _sources[input] = path.empty() ? PrepInput{}
-                                   : make_source(path, _use_found_masks);
+                                   : make_source(path, _use_found_masks, _include_subfolders);
     if (input >= _source_path_edits.size())
         _source_path_edits.resize(input + 1);
     _source_path_edits[input] = _sources[input].path;
@@ -225,7 +259,8 @@ void GuiApp::replace_source(size_t input, const std::string& path) {
     reapply_dataset_builtin();
     refresh_sources();
 }
-bool GuiApp::add_sources(const std::vector<std::string>& paths, bool replace) {
+bool GuiApp::add_sources(const std::vector<std::string>& paths, bool replace,
+                         std::optional<bool> include_subfolders_override) {
     if (paths.empty() || native_work_busy()) return false;
     // A folder of masks is not an input of its own: it belongs to one, and the
     // images half may be in the same pick, in either order. Split before
@@ -251,8 +286,9 @@ bool GuiApp::add_sources(const std::vector<std::string>& paths, bool replace) {
         if (_screen != Screen::NewDataset) clear_lidar_sources();
     }
     const size_t first_new = _sources.size();
+    const bool inc = include_subfolders_override.value_or(_include_subfolders);
     for (const std::string& path : inputs) {
-        _sources.push_back(make_source(path, _use_found_masks));
+        _sources.push_back(make_source(path, _use_found_masks, inc));
         _source_path_edits.push_back(_sources.back().path);
     }
     // A 360 camera's own files always carry the lens border, so they tick the
@@ -311,7 +347,7 @@ void GuiApp::add_dataset_folder(const std::string& dir) {
     // The ordinary route already lands on the right pair for the usual
     // layout: resolve_photo_folder picks images/ out of the folder and
     // refresh_sources makes its parent -- this folder -- the output.
-    if (!add_sources({dir}, /*replace=*/true)) return;
+    if (!add_sources({dir}, /*replace=*/true, /*include_subfolders_override=*/true)) return;
     std::error_code ec;
     if (!folder_looks_like_dataset(dir) ||
         !fs::equivalent(_sources[0].path, dir, ec))
@@ -610,6 +646,72 @@ void GuiApp::draw_dataset_source() {
         }
         if (masked && ImGui::IsItemHovered())
             ui::SetTooltip(dmsg::existing_masks_tooltip, {s.mask_dir});
+        if (!s.is_video && !s.available_subfolders.empty()) {
+            const SubfolderFilter filter = subfolder_filter(s);
+            const size_t total = s.available_subfolders.size();
+            size_t included = 0;
+            if (filter.include_subfolders)
+                for (const std::string& d : s.available_subfolders)
+                    included += filter.allows(d) ? 1 : 0;
+            ImGui::SameLine();
+            const bool locked = dataset_locked(Stage::Frames);
+            ImGui::BeginDisabled(locked);
+            if (ui::Button(dmsg::source_subfolders, {(long long)included, (long long)total}))
+                ImGui::OpenPopup("##subfolders");
+            ImGui::EndDisabled();
+            if (locked) ui::help_on_hover_disabled(dmsg::step_locked);
+            else ui::help_on_hover(dmsg::source_subfolders_help);
+            if (ImGui::BeginPopup("##subfolders")) {
+                if (ui::SmallButton(dmsg::subfolders_all)) {
+                    s.include_subfolders = true;
+                    s.excluded_subfolders.clear();
+                    on_source_subfolders_changed(i);
+                }
+                ImGui::SameLine();
+                ImGui::BeginDisabled(!s.has_root_photos);
+                if (ui::SmallButton(dmsg::subfolders_none)) {
+                    s.include_subfolders = false;
+                    s.excluded_subfolders.clear();
+                    on_source_subfolders_changed(i);
+                }
+                ImGui::EndDisabled();
+                if (!s.has_root_photos)
+                    ui::help_on_hover_disabled(dmsg::subfolders_none_disabled_help);
+                ImGui::Separator();
+                const bool scroll = total > 10;
+                if (scroll) ImGui::BeginChild("##sublist", ImVec2(px(240.0f), px(220.0f)));
+                for (size_t k = 0; k < total; k++) {
+                    const std::string& rel = s.available_subfolders[k];
+                    bool on = filter.include_subfolders && filter.allows(rel);
+                    const bool sole_last = !s.has_root_photos && on && included == 1;
+                    ImGui::PushID((int)k);
+                    ImGui::BeginDisabled(sole_last);
+                    if (ui::CheckboxRaw(rel.c_str(), &on)) {
+                        std::vector<std::string> next_excluded;
+                        size_t next_on = 0;
+                        for (size_t m = 0; m < total; m++) {
+                            const std::string& d = s.available_subfolders[m];
+                            const bool keep = m == k ? on : (filter.include_subfolders && filter.allows(d));
+                            if (keep) next_on++;
+                            else next_excluded.push_back(d);
+                        }
+                        if (s.has_root_photos && next_on == 0) {
+                            s.include_subfolders = false;
+                            s.excluded_subfolders.clear();
+                        } else {
+                            s.include_subfolders = true;
+                            s.excluded_subfolders = std::move(next_excluded);
+                        }
+                        on_source_subfolders_changed(i);
+                    }
+                    ImGui::EndDisabled();
+                    if (sole_last) ui::help_on_hover_disabled(dmsg::subfolders_none_disabled_help);
+                    ImGui::PopID();
+                }
+                if (scroll) ImGui::EndChild();
+                ImGui::EndPopup();
+            }
+        }
         if (s.pano360_unsupported && !s.pano360.valid()) {
             ImGui::SameLine();
             ui::TextColored(kWarn, dmsg::pano360_unsupported);
@@ -699,6 +801,17 @@ void GuiApp::draw_dataset_source() {
     // Offered only for photo inputs; a video has none.
     bool any_photos = false;
     for (const PrepInput& s : _sources) any_photos = any_photos || !s.is_video;
+    if (any_photos || _sources.empty()) {
+        const bool locked = dataset_locked(Stage::Frames);
+        ImGui::BeginDisabled(locked);
+        if (ui::Checkbox(dmsg::include_subfolders, &_include_subfolders)) {
+            save_settings();
+            apply_include_subfolders_default();
+        }
+        ImGui::EndDisabled();
+        if (locked) ui::help_on_hover_disabled(dmsg::step_locked);
+        else ui::help_on_hover(dmsg::include_subfolders_help);
+    }
     if (any_photos) {
         if (ui::Checkbox(dmsg::use_found_masks, &_use_found_masks))
             rescan_found_masks();
@@ -715,7 +828,9 @@ void GuiApp::draw_dataset_source() {
         // A scan's photographs or views join the images, so they cannot be
         // read where they are.
         photo_import_combo(&_photo_import,
-                           _sources.size() > 1 || (!_sources.empty() && _sources[0].heif) ||
+                           _sources.size() > 1 ||
+                               (!_sources.empty() &&
+                                (_sources[0].heif || !subfolder_filter(_sources[0]).unrestricted())) ||
                                (!_lidar.empty() && !_lidar_in_frame));
     }
 

@@ -114,16 +114,19 @@ bool is_image_file(const fs::path& p) {
            e == ".insp" || is_heif_path(p.string());
 }
 
-spirula::ImageColor probe_photo_color(const std::string& path, const std::atomic<bool>& cancel) {
+spirula::ImageColor probe_photo_color(const std::string& path, const std::atomic<bool>& cancel,
+                                      const SubfolderFilter& filter) {
     std::error_code walk, ec;
     for (fs::recursive_directory_iterator it(path, fs::directory_options::skip_permission_denied, walk), end;
          !walk && it != end && !cancel.load(); it.increment(walk)) {
         if (image_discovery::skip_cache(it)) continue;
-        if (it->is_directory(ec) && it->path().filename() == "masks") {
-            it.disable_recursion_pending();
+        if (it->is_directory(ec)) {
+            if (!filter.include_subfolders || it->path().filename() == "masks")
+                it.disable_recursion_pending();
             continue;
         }
         if (!it->is_regular_file(ec) || !is_image_file(it->path())) continue;
+        if (!filter.allows(rel_folder(it->path(), path))) continue;
         imagefile::DeclaredColor declared;
         if (imagefile::declared_color_space(it->path().string(), declared))
             return {declared.gamut, declared.is_linear};
@@ -202,7 +205,8 @@ constexpr fs::directory_options kWalk =
     fs::directory_options::follow_directory_symlink;
 
 // Images under `dir`, sorted, never descending into `skip` (see count_images).
-std::vector<fs::path> walk_images(const fs::path& dir, const std::vector<fs::path>& skip) {
+std::vector<fs::path> walk_images(const fs::path& dir, const std::vector<fs::path>& skip,
+                                  const SubfolderFilter& filter = {}) {
     std::vector<fs::path> out;
     std::error_code ec;
     std::vector<fs::path> guard;
@@ -211,22 +215,27 @@ std::vector<fs::path> walk_images(const fs::path& dir, const std::vector<fs::pat
     for (fs::recursive_directory_iterator it(dir, kWalk, ec), end; !ec && it != end;
          it.increment(ec)) {
         if (image_discovery::skip_cache(it)) continue;
-        if (!guard.empty() && it->is_directory(ec) &&
-            std::any_of(guard.begin(), guard.end(), [&](const fs::path& s) {
-                std::error_code eq;
-                return fs::equivalent(it->path(), s, eq);
-            })) {
-            it.disable_recursion_pending();
+        if (it->is_directory(ec)) {
+            if (!filter.include_subfolders ||
+                (!guard.empty() &&
+                 std::any_of(guard.begin(), guard.end(), [&](const fs::path& s) {
+                     std::error_code eq;
+                     return fs::equivalent(it->path(), s, eq);
+                 }))) {
+                it.disable_recursion_pending();
+            }
             continue;
         }
-        if (it->is_regular_file(ec) && is_image_file(it->path()))
+        if (it->is_regular_file(ec) && is_image_file(it->path()) &&
+            filter.allows(rel_folder(it->path(), dir)))
             out.push_back(it->path());
     }
     std::sort(out.begin(), out.end());
     return out;
 }
-std::vector<fs::path> walk_images(const fs::path& dir, const fs::path& skip = {}) {
-    return walk_images(dir, std::vector<fs::path>{skip});
+std::vector<fs::path> walk_images(const fs::path& dir, const fs::path& skip = {},
+                                  const SubfolderFilter& filter = {}) {
+    return walk_images(dir, std::vector<fs::path>{skip}, filter);
 }
 
 // The other inputs' folders inside this one's `images`: a lone video keeps
@@ -810,12 +819,17 @@ std::string lens_setup(const PrepInput& in, int width, int height, const LensCam
     return cam.name + focal;
 }
 
-int probe_packed_lenses(const std::string& dir) {
+int probe_packed_lenses(const std::string& dir, const SubfolderFilter& filter) {
     std::error_code ec;
     for (fs::recursive_directory_iterator it(dir, kWalk, ec), end;
          !ec && it != end; it.increment(ec)) {
         if (image_discovery::skip_cache(it)) continue;
-        if (!it->is_regular_file(ec) || lower_ext(it->path().string()) != ".insp")
+        if (it->is_directory(ec)) {
+            if (!filter.include_subfolders) it.disable_recursion_pending();
+            continue;
+        }
+        if (!it->is_regular_file(ec) || lower_ext(it->path().string()) != ".insp" ||
+            !filter.allows(rel_folder(it->path(), dir)))
             continue;
         int w = 0, h = 0, ch = 0;
         if (!stbi_info(it->path().string().c_str(), &w, &h, &ch)) continue;
@@ -846,13 +860,19 @@ void apply_lens_borders(std::vector<PrepInput>& inputs, const app::Pano360Option
     }
 }
 
-std::string first_packed_photo(const std::string& dir) {
+std::string first_packed_photo(const std::string& dir, const SubfolderFilter& filter) {
     std::error_code ec;
     if (fs::is_regular_file(dir, ec)) return lower_ext(dir) == ".insp" ? dir : std::string();
     std::vector<fs::path> found;
     for (fs::recursive_directory_iterator it(dir, kWalk, ec), end; !ec && it != end; it.increment(ec)) {
         if (image_discovery::skip_cache(it)) continue;
-        if (it->is_regular_file(ec) && lower_ext(it->path().string()) == ".insp") found.push_back(it->path());
+        if (it->is_directory(ec)) {
+            if (!filter.include_subfolders) it.disable_recursion_pending();
+            continue;
+        }
+        if (it->is_regular_file(ec) && lower_ext(it->path().string()) == ".insp" &&
+            filter.allows(rel_folder(it->path(), dir)))
+            found.push_back(it->path());
     }
     return found.empty() ? std::string() : std::min_element(found.begin(), found.end())->string();
 }
@@ -1057,12 +1077,20 @@ bool any_image(const fs::path& p) {
 
 bool folder_has_images(const std::string& dir) { return any_image(dir); }
 
-bool folder_has_heif(const std::string& dir) {
+bool folder_has_heif(const std::string& dir, const SubfolderFilter& filter) {
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) return false;
     for (fs::recursive_directory_iterator it(dir, kWalk, ec), end; !ec && it != end;
-         it.increment(ec))
-        if (it->is_regular_file(ec) && is_heif_path(it->path().string())) return true;
+         it.increment(ec)) {
+        if (image_discovery::skip_cache(it)) continue;
+        if (it->is_directory(ec)) {
+            if (!filter.include_subfolders) it.disable_recursion_pending();
+            continue;
+        }
+        if (it->is_regular_file(ec) && is_heif_path(it->path().string()) &&
+            filter.allows(rel_folder(it->path(), dir)))
+            return true;
+    }
     return false;
 }
 
@@ -1072,7 +1100,7 @@ namespace {
 // image directly, then descends -- one readdir per folder, which is what
 // answering both questions at once costs.
 void collect_image_folders(const fs::path& dir, const std::string& rel, int depth,
-                           std::vector<std::string>& out) {
+                           const SubfolderFilter& filter, std::vector<std::string>& out) {
     if (out.size() >= kMaxCameraFolders) return;
     std::vector<fs::path> sub;
     bool here = false;
@@ -1081,7 +1109,8 @@ void collect_image_folders(const fs::path& dir, const std::string& rel, int dept
          it.increment(ec)) {
         if (image_discovery::generated_cache(it->path())) continue;
         if (it->is_directory(ec)) {
-            if (!is_mask_folder(it->path().string()) &&
+            if (filter.include_subfolders &&
+                !is_mask_folder(it->path().string()) &&
                 !is_mask_edits_folder(it->path().string()) &&
                 !is_feature_mask_folder(it->path().string()))
                 sub.push_back(it->path());
@@ -1089,20 +1118,21 @@ void collect_image_folders(const fs::path& dir, const std::string& rel, int dept
             here = true;
         }
     }
-    if (here) out.push_back(rel);
-    if (depth >= kMaxCameraFolderDepth) return;
+    if (here && filter.allows(rel)) out.push_back(rel);
+    if (!filter.include_subfolders || depth >= kMaxCameraFolderDepth) return;
     std::sort(sub.begin(), sub.end());
     for (const fs::path& s : sub)
         collect_image_folders(s, rel.empty() ? s.filename().string()
                                              : rel + "/" + s.filename().string(),
-                              depth + 1, out);
+                              depth + 1, filter, out);
 }
 
 }  // namespace
 
-std::vector<std::string> camera_subfolders(const std::string& dir) {
+std::vector<std::string> camera_subfolders(const std::string& dir,
+                                           const SubfolderFilter& filter) {
     std::vector<std::string> out;
-    collect_image_folders(dir, "", 0, out);
+    collect_image_folders(dir, "", 0, filter, out);
     return out;
 }
 
@@ -1413,15 +1443,19 @@ static bool list_frame_sources(const PrepJob& job, const PrepInput& in, SourceFi
     else {
         const fs::path workspace = fs::absolute(job.workspace, ec).lexically_normal();
         if (ec) return false;
+        const SubfolderFilter filter = subfolder_filter(in);
         std::vector<fs::path> found;
         for (fs::recursive_directory_iterator it(out.root, fs::directory_options::follow_directory_symlink, ec),
              end; !ec && it != end; it.increment(ec)) {
             if (image_discovery::skip_cache(it)) continue;
-            if (it->is_directory(ec) && it->path().lexically_normal() == workspace) {
-                it.disable_recursion_pending();
+            if (it->is_directory(ec)) {
+                if (!filter.include_subfolders || it->path().lexically_normal() == workspace)
+                    it.disable_recursion_pending();
                 continue;
             }
-            if (it->is_regular_file(ec) && is_image_file(it->path())) found.push_back(it->path());
+            if (it->is_regular_file(ec) && is_image_file(it->path()) &&
+                filter.allows(rel_folder(it->path(), out.root)))
+                found.push_back(it->path());
         }
         if (ec || found.empty()) return false;
         std::sort(found.begin(), found.end());
@@ -1489,16 +1523,17 @@ static bool probe_dims(const fs::path& f, int& W, int& H) {
     return stbi_info(f.string().c_str(), &W, &H, &c) != 0;
 }
 
-bool DatasetPrep::first_image_dims(const std::string& dir, int& W, int& H) {
-    for (const fs::path& f : walk_images(dir))
+bool DatasetPrep::first_image_dims(const std::string& dir, int& W, int& H,
+                                   const SubfolderFilter& filter) {
+    for (const fs::path& f : walk_images(dir, fs::path(), filter))
         if (probe_dims(f, W, H)) return true;
     return false;
 }
 
 std::vector<DatasetPrep::ImageSize> DatasetPrep::image_sizes(
-        const std::string& dir, const std::string& skip) {
+        const std::string& dir, const std::string& skip, const SubfolderFilter& filter) {
     std::vector<ImageSize> out;
-    for (const fs::path& f : walk_images(dir, skip)) {
+    for (const fs::path& f : walk_images(dir, fs::path(skip), filter)) {
         ImageSize s;
         s.name = under_root(f, dir).generic_string();
         if (!probe_dims(f, s.w, s.h)) s.w = s.h = 0;
@@ -1570,9 +1605,10 @@ int64_t DatasetPrep::estimate_frames(const PrepJob& job, const PrepInput& in,
         if (have > 0) return have;
     }
     if (!in.is_video) {
-        int64_t n = (int64_t)walk_images(in.path).size();
+        const SubfolderFilter filter = subfolder_filter(in);
+        int64_t n = (int64_t)walk_images(in.path, fs::path(), filter).size();
         // The masks an input brings move in the same pass (gather_photos).
-        if (!in.mask_dir.empty()) n += (int64_t)walk_images(in.mask_dir).size();
+        if (!in.mask_dir.empty()) n += (int64_t)walk_images(in.mask_dir, fs::path(), filter).size();
         return n;
     }
     // A 360 capture writes one image per view; its two tracks are one frame.
@@ -1628,7 +1664,7 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
     // Asked of the disk rather than trusted: a folder that gained a HEIC since
     // it was added would otherwise be read in place.
     for (PrepInput& in : job.inputs)
-        if (!in.is_video) in.heif = folder_has_heif(in.path);
+        if (!in.is_video) in.heif = folder_has_heif(in.path, subfolder_filter(in));
     if (job.source_identity.empty() && !snapshot_frame_sources(job, error)) return false;
     if (job.resume && !job.redo_frames) {
         const DatasetRecord record = read_dataset_record(job.workspace);
@@ -3663,19 +3699,23 @@ bool DatasetPrep::gather_photos(const PrepJob& job, const PrepInput& in,
             continue;
         }
         log(fmt(*t.moving, {t.from.string(), t.to.string()}), /*detail=*/false);
+        const SubfolderFilter filter = subfolder_filter(in);
         // A destination nested inside the source would otherwise be walked as
         // input, so a resumed run would gather its own output.
         const std::vector<fs::path> files =
-            walk_images(t.from, inside(t.to, t.from) ? t.to : fs::path());
+            walk_images(t.from, inside(t.to, t.from) ? t.to : fs::path(), filter);
         if (files.empty()) {
             error = fmt(*t.empty, {t.from.string()});
             return false;
         }
-        // Packed photos are always rewritten, never moved, so a redo may clear
-        // what the last cut or stitch left: its folders differ by the settings.
+        // Packed photos are always rewritten, never moved, so a redo clears
+        // prior outputs; also clear when re-gathering a filtered non-move
+        // folder so excluded subfolders do not linger in images/.
+        const bool packed_only = std::all_of(
+            files.begin(), files.end(),
+            [](const fs::path& f) { return is_packed_lens_path(f.string()); });
         if (t.photos && job.redo_frames &&
-            std::all_of(files.begin(), files.end(),
-                        [](const fs::path& f) { return is_packed_lens_path(f.string()); }))
+            (packed_only || (job.photo_import != PhotoImport::Move && !filter.unrestricted())))
             clear_generated(t.to, job.workspace);
         // Masks are never re-encoded: they are binary, and JPEG's ringing
         // around every edge is exactly what a mask cannot survive.
