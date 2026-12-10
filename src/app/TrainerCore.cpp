@@ -26,6 +26,7 @@
 #include "i18n/catalog/Log.h"
 #include "data/CameraMath.h"
 #include "data/ImageProbe.h"
+#include "data/ImageWeights.h"
 #include "data/RandomPoints.h"
 #include "data/ScenePartition.h"
 #include "data/Json.h"
@@ -846,7 +847,7 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     cfg.densify.split_weight_by_renders = c.split_weight_by_renders;
     cfg.densify.dead_after_steps = c.dead_after_epochs > 0.0f
         ? (int)std::min(65535.0, std::max(1.0, std::round(
-              (double)c.dead_after_epochs * (double)st.steps_per_epoch)))
+              (double)c.dead_after_epochs * (double)st.steps_per_epoch * (double)st.revisit_passes)))
         : 0;
     cfg.densify.growth_caps = st.growth_caps;
 
@@ -1374,6 +1375,16 @@ void TrainerSession::set_downscale_cache(DataManagerConfig& dm) const {
     dm.downscale_rounding_mode = cfg.downscale_rounding_mode;
 }
 
+void TrainerSession::set_image_weights(DataManagerConfig& dm) {
+    std::vector<image_weights::Rule> rules = image_weights::parse(cfg.image_weights);
+    const std::string dir = (fs::path(cfg.data) / cfg.image_dir).string();
+    std::vector<std::string> names;
+    for (const std::string& path : ds.image_filenames) names.push_back(image_weights::name_under(path, dir));
+    dm.image_weights = image_weights::resolve(rules, names);
+    for (const auto& rule : rules)
+        log(lfmt(lmsg::image_weight, {rule.pattern, (double)rule.weight, (long long)rule.images}));
+}
+
 // After relative_scale, so the cloud is sized by the cameras it will train
 // with. Into ds.points itself: the GUI's preview draws the seed that is used.
 void TrainerSession::seed_at_random() {
@@ -1882,6 +1893,7 @@ void TrainerSession::setup_engine_steps() {
     dm.deficit_sampling  = cfg.view_sampling == "deficit";
     dm.deficit_power     = cfg.view_deficit_power;
     dm.deficit_max_ratio = cfg.view_deficit_max_ratio;
+    set_image_weights(dm);
     const progressive::Setpoints resolution_steps =
         resolution_setpoints(cfg, progressive_short_side(post, ds.train_indices));
     _resolution_stages.clear();
@@ -1926,6 +1938,7 @@ void TrainerSession::setup_engine_steps() {
     st = RunState{};
     st.train_frame_scale = ds.train_frame_scale;
     st.steps_per_epoch   = _batches_per_epoch;
+    st.revisit_passes    = image_weights::revisit_passes(dm.image_weights, ds.train_indices);
     if (!resolution_steps.empty() && cfg.progressive_splat_budget) {
         // Per stage on the requested switches, then moved to the epoch boundaries the
         // stages really start at; stages that land together keep the later value.

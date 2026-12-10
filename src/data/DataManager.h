@@ -126,6 +126,10 @@ struct DataManagerConfig {
     float deficit_power     = 0.5f;
     float deficit_max_ratio = 8.0f;
 
+    // Draw weight per input image (data/ImageWeights.h), across the resolution
+    // groups and on top of deficit sampling. Empty draws every image alike.
+    std::vector<float> image_weights;
+
     // (first step, divisor) stages for training batches (data/ResolutionSchedule.h);
     // empty trains at the loaded size. `first_step` is the step a resumed run
     // continues from. fetch_one always uses divisor 1.

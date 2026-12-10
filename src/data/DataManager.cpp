@@ -1308,6 +1308,8 @@ DataManagerImpl::DataManagerImpl(
     // correct for equirect inputs.
     if (!_cfg.alpha_masks.empty() && (int64_t)_cfg.alpha_masks.size() != N)
         throw std::runtime_error("DataManager: alpha_masks length mismatch");
+    if (!_cfg.image_weights.empty() && (int64_t)_cfg.image_weights.size() != N)
+        throw std::runtime_error("DataManager: image_weights length mismatch");
     _synth_white_mask.assign((size_t)N, 0);
     if (_cfg.load_masks) {
         for (int64_t i = 0; i < N; ++i) {
@@ -2175,23 +2177,40 @@ void DataManagerImpl::build_train_schedule_locked() {
                      "p90 %.3f max %.3f\n", n, w[0], w[n / 10], w[n / 2],
                      w[(9 * n) / 10], w[n - 1]);
     }
+    // An image weight holds across groups, whose sizes it shifts within the pass.
+    const std::vector<float>& image_w = _cfg.image_weights;
+    double image_w_mean = 1.0;
+    if (!image_w.empty()) {
+        double sum = 0.0;
+        for (int32_t i : _train_indices) sum += image_w[(size_t)i];
+        image_w_mean = sum / (double)std::max<size_t>(_train_indices.size(), 1);
+        if (view_w.empty()) view_w.assign(_image_filenames.size(), 1.0f);
+    }
     std::vector<std::vector<int32_t>> epoch_lists(_train_groups.size());
     for (size_t gi = 0; gi < _train_groups.size(); ++gi) {
         const auto& idx = _train_groups[gi].indices;
         auto& out = epoch_lists[gi];
         if (view_w.empty()) { out = idx; continue; }
-        double wsum = 0.0;
-        for (int32_t i : idx) wsum += view_w[(size_t)i];
+        double wsum = 0.0, quota = image_w.empty() ? (double)idx.size() : 0.0;
+        for (int32_t i : idx) {
+            if (!image_w.empty()) {
+                view_w[(size_t)i] *= image_w[(size_t)i];
+                quota += image_w[(size_t)i] / image_w_mean;
+            }
+            wsum += view_w[(size_t)i];
+        }
         std::uniform_real_distribution<double> u01(0.0, 1.0);
         for (int32_t i : idx) {
-            double expect = (double)idx.size() * view_w[(size_t)i] / std::max(wsum, 1e-30);
+            double expect = quota * view_w[(size_t)i] / std::max(wsum, 1e-30);
             int n = (int)std::floor(expect);
             if (u01(_rng) < expect - (double)n) ++n;
             for (int r = 0; r < n; ++r) out.push_back(i);
         }
-        if (out.empty()) out = idx;
         std::shuffle(out.begin(), out.end(), _rng);
     }
+    // Rounding may leave a small group out of a pass, but never all of them.
+    if (std::all_of(epoch_lists.begin(), epoch_lists.end(), [](const auto& l) { return l.empty(); }))
+        for (size_t gi = 0; gi < _train_groups.size(); ++gi) epoch_lists[gi] = _train_groups[gi].indices;
 
     // Full B-image chunks become their own single-sub-batch (homogeneous)
     // steps. Sub-B remainders are collected for cross-group packing; groups
