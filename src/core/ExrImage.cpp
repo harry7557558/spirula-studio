@@ -143,13 +143,6 @@ struct Reader {
         return v;
     }
     int32_t i32() { return (int32_t)u32(); }
-    uint64_t u64() {
-        const size_t o = at;
-        if (!take(8)) return 0;
-        uint64_t v;
-        std::memcpy(&v, p + o, 8);
-        return v;
-    }
     float f32() {
         const uint32_t u = u32();
         float f;
@@ -1412,7 +1405,9 @@ struct Decoder {
     Part part;
     Selection sel;
     Info info;
-    std::vector<uint64_t> offsets;
+    const uint8_t* offset_table = nullptr;
+    size_t chunk_count = 0;
+    std::vector<uint64_t> recovered_offsets;
     int part_index = 0;
     bool multipart = false;
     int out_channels = 3;
@@ -1422,6 +1417,13 @@ struct Decoder {
     bool covers_display() const {
         return part.dx0 <= part.px0 && part.dy0 <= part.py0 &&
                part.dx1 >= part.px1 && part.dy1 >= part.py1;
+    }
+
+    uint64_t chunk_offset(size_t i) const {
+        if (!offset_table) return recovered_offsets[i];
+        uint64_t offset;
+        std::memcpy(&offset, offset_table + i * sizeof(offset), sizeof(offset));
+        return offset;
     }
 
     std::string open(const std::string& path);
@@ -1539,25 +1541,26 @@ std::string Decoder::read_offsets(Reader& r, const std::vector<int64_t>& part_ch
                                                 part_chunks.size(), (size_t)part_index);
     if (!plan || !r.take(plan->skip_bytes)) return "the chunk offset table is truncated";
 
-    offsets.resize(plan->count);
-    bool empty = true;
-    for (uint64_t& offset : offsets) {
-        offset = r.u64();
-        if (!r.ok) return "the chunk offset table is truncated";
-        if (offset != 0) empty = false;
-    }
-    if (!empty) return "";
+    chunk_count = plan->count;
+    offset_table = r.p + r.at;
+    if (!r.take(chunk_count * sizeof(uint64_t))) return "the chunk offset table is truncated";
+    for (size_t i = 0; i < chunk_count; ++i)
+        if (chunk_offset(i) != 0) return "";
     if (multipart) return "the chunk offset table is empty";
 
     // An interrupted single-part write can leave the entire offset table zeroed.
     const size_t head = part.tiled ? 16u : 4u;
-    for (size_t i = 0; i < plan->count; i++) {
-        offsets[i] = r.at;
+    if (chunk_count > (r.n - r.at) / (head + sizeof(uint32_t)))
+        return "the file ends before its last chunk";
+    recovered_offsets.reserve(chunk_count);
+    for (size_t i = 0; i < chunk_count; i++) {
+        recovered_offsets.push_back(r.at);
         if (!r.take(head)) return "the file ends before its last chunk";
         const uint32_t size = r.u32();
-        if (!r.ok || (i + 1 < plan->count && !r.take(size)))
+        if (!r.ok || (i + 1 < chunk_count && !r.take(size)))
             return "the file ends before its last chunk";
     }
+    offset_table = nullptr;
     return "";
 }
 
@@ -1639,12 +1642,13 @@ void Decoder::emit_rows(const Rect& rect, const uint8_t* blk, Scratch& s) {
 std::string Decoder::decode_chunk(size_t i, Scratch& s) {
     // Zero is never a chunk offset -- the header is there. A mipmapped file
     // whose upper levels were never written leaves those entries at zero.
-    if (offsets[i] == 0) return "";
-    const uint8_t* p = map.data() + offsets[i];
-    const uint8_t* const end = map.data() + map.size();
+    const uint64_t offset = chunk_offset(i);
+    if (offset == 0) return "";
     const size_t head = (multipart ? 4u : 0u) + (part.tiled ? 16u : 4u);
-    if (offsets[i] >= map.size() || (size_t)(end - p) < head + 4)
+    if (offset >= map.size() || map.size() - (size_t)offset < head + 4)
         return "a chunk points past the end of the file";
+    const uint8_t* p = map.data() + (size_t)offset;
+    const uint8_t* const end = map.data() + map.size();
     if (multipart) p += 4;
 
     Rect rect;
@@ -1710,11 +1714,11 @@ std::string Decoder::decode_chunk(size_t i, Scratch& s) {
 }
 
 std::string Decoder::run(int threads, size_t stride) {
-    if (offsets.empty()) return "the file has no image chunks";
-    const size_t n = (offsets.size() + stride - 1) / stride;
+    if (chunk_count == 0) return "the file has no image chunks";
+    const size_t n = (size_t)detail::div_ceil(chunk_count, stride);
     unsigned hc = spirula::hardware_threads();
     int want = threads > 0 ? threads : (hc > 0 ? (int)hc : 1);
-    want = std::max(1, std::min<int>(want, (int)n));
+    want = (int)std::min((size_t)want, n);
     // Y/RY/BY reconstructs an odd row from the chroma of the row above it, and
     // that row is in the same chunk only when the chunk is not split up.
     if (sel.luminance_chroma) want = 1;
@@ -1834,7 +1838,7 @@ std::string decode_srgb8(const std::string& path, const Options& opt, Info& info
             std::lock_guard<std::mutex> lk(mu);
             luma.insert(luma.end(), got.begin(), got.end());
         };
-        if (const std::string e = d.run(opt.threads, d.offsets.size() >= 64 ? 8 : 1);
+        if (const std::string e = d.run(opt.threads, d.chunk_count >= 64 ? 8 : 1);
             !e.empty())
             return e;
     }

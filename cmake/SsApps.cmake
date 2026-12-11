@@ -478,9 +478,6 @@ foreach(test_src ${SS_CORE_TESTS})
     ss_configure_app(${test_name})
 endforeach()
 
-add_test(NAME security_exr_offset_table_budget COMMAND security_exr_offset_table_budget)
-set_tests_properties(security_exr_offset_table_budget PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
-
 # Optional independent codec for tests; the application has no WebP dependency.
 find_path(SS_TEST_WEBP_INCLUDE_DIR webp/decode.h)
 find_library(SS_TEST_WEBP_LIBRARY NAMES webp)
@@ -568,6 +565,9 @@ set_property(TARGET subprocess_lifecycle_test PROPERTY CXX_STANDARD 17)
 target_compile_options(subprocess_lifecycle_test PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 enable_testing()
+add_test(NAME security_exr_offset_table_budget COMMAND security_exr_offset_table_budget)
+set_tests_properties(security_exr_offset_table_budget PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+
 add_test(NAME data_manager_validation_test COMMAND data_manager_validation_test)
 set_tests_properties(data_manager_validation_test PROPERTIES
     LABELS "cpu;headless" TIMEOUT 15)
