@@ -3,6 +3,7 @@
 #include "birefnet/BiRefNet.h"
 #include "gdino/GroundingDino.h"
 #include "nn/core/Parallel.h"
+#include "yolo/Yolo.h"
 
 #include <algorithm>
 #include <cstring>
@@ -115,8 +116,11 @@ struct Masker::Impl {
     sam::Session session;
     birefnet::Predictor subject;
     gdino::Detector detector;
-    bool subject_mode = false;
-    std::string loaded_subject, loaded_detector;
+    yolo::Predictor classes;
+    bool subject_mode = false, class_mode = false;
+    std::string loaded_subject, loaded_detector, loaded_classes;
+    // The class ids `pos` and `neg` name, for a class model.
+    std::vector<int> pos_ids, neg_ids;
     std::string error;
     // One tracker per positive phrase, plus -- when there are clicks -- one
     // more that only ever propagates what was seeded into it by hand.
@@ -173,6 +177,7 @@ const std::string& Masker::lastError() const {
 }
 sam::Session& Masker::session() { return impl_->session; }
 bool Masker::subjectMode() const { return impl_->subject_mode; }
+bool Masker::classMode() const { return impl_->class_mode; }
 bool Masker::hasTarget() const {
     return impl_->subject_mode || !impl_->pos.empty() || !impl_->opts.seeds.empty();
 }
@@ -184,13 +189,35 @@ void Masker::unload() {
     impl_->session.unload();
     impl_->subject.unload();
     impl_->detector.unload();
+    impl_->classes.unload();
     impl_->loaded_subject.clear();
     impl_->loaded_detector.clear();
+    impl_->loaded_classes.clear();
 }
 
 bool is_subject_model(const std::string& model) {
     return birefnet::find_model_source(model) != nullptr || birefnet::is_checkpoint(model);
 }
+
+bool is_class_model(const std::string& model) {
+    return yolo::find_model_source(model) != nullptr || yolo::is_checkpoint(model);
+}
+
+namespace {
+
+// Every phrase as a class id, or the one that is not a class in `bad`.
+bool class_ids(const std::vector<std::string>& phrases, std::vector<int>& ids,
+               std::string& bad) {
+    ids.clear();
+    for (const std::string& p : phrases) {
+        const int id = yolo::class_id(p);
+        if (id < 0) { bad = p; return false; }
+        ids.push_back(id);
+    }
+    return true;
+}
+
+}  // namespace
 
 bool Masker::init(const MaskOptions& o, std::string& error) {
     // init() is also how a policy is *changed* -- the mask preview calls it on
@@ -217,9 +244,17 @@ bool Masker::init(const MaskOptions& o, std::string& error) {
                      });
     impl_->error.clear();
     impl_->subject_mode = is_subject_model(o.model);
-    // BiRefNet reads no words, so it has none to find the sky with.
-    if (impl_->subject_mode) impl_->feat.clear();
+    // A class model already loaded is known by name; its file is not read again.
+    impl_->class_mode = !impl_->subject_mode &&
+                        ((!o.model.empty() && o.model == impl_->loaded_classes) ||
+                         is_class_model(o.model));
+    // BiRefNet reads no words and COCO has no sky class: neither can find it.
+    if (impl_->subject_mode || impl_->class_mode) impl_->feat.clear();
     try {
+        if (!impl_->class_mode && !impl_->loaded_classes.empty()) {
+            impl_->classes.unload();
+            impl_->loaded_classes.clear();
+        }
         if (impl_->subject_mode) {
             if (impl_->loaded_subject != o.model) {
                 impl_->session.unload();
@@ -233,6 +268,36 @@ bool Masker::init(const MaskOptions& o, std::string& error) {
         if (!impl_->loaded_subject.empty()) {
             impl_->subject.unload();
             impl_->loaded_subject.clear();
+        }
+        if (impl_->class_mode) {
+            if (!o.detector.empty()) {
+                error = "a YOLO model finds its own boxes; --detector does not apply to it";
+                return false;
+            }
+            if (!o.seeds.empty()) {
+                error = "a YOLO model reads class names, not clicks; name the class with --text";
+                return false;
+            }
+            if (impl_->loaded_classes != o.model) {
+                impl_->session.unload();
+                impl_->detector.unload();
+                impl_->loaded_detector.clear();
+                impl_->classes.load(o.model);
+                impl_->loaded_classes = o.model;
+            }
+            std::string bad;
+            if (!class_ids(impl_->pos, impl_->pos_ids, bad) ||
+                !class_ids(impl_->neg, impl_->neg_ids, bad)) {
+                error = "'" + bad + "' is not a class this model knows (it has person, car, "
+                        "dog, ...)";
+                return false;
+            }
+            if (impl_->pos_ids.empty()) {
+                error = "nothing to segment: give --text with a class name (person, car, "
+                        "dog, ...)";
+                return false;
+            }
+            return true;
         }
         if (o.detector.empty()) {
             impl_->detector.unload();
@@ -304,7 +369,8 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
     const int scaled_w = scaled_size.first;
     const int scaled_h = scaled_size.second;
     const bool capped = scaled_w != image.width || scaled_h != image.height;
-    const bool resize_rgb = capped && (s.subject_mode || !s.opts.detector.empty());
+    const bool resize_rgb =
+        capped && (s.subject_mode || s.class_mode || !s.opts.detector.empty());
     nn::Image scaled_rgb;
     if (resize_rgb) scaled_rgb = downscale_to_fit(image, s.opts.max_size);
     const nn::Image& rgb = resize_rgb ? scaled_rgb : image;
@@ -334,13 +400,37 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
             s.error = e.what();
             return false;
         }
+    } else if (s.class_mode) {
+        // YOLO: every instance of a named class is one detection, positive or
+        // negative by its class, on the mask grid.
+        try {
+            yolo::DetectOptions yo;
+            yo.conf = s.opts.threshold;
+            if (s.opts.img_size > 0) yo.img_size = s.opts.img_size;
+            yo.classes = s.pos_ids;
+            yo.classes.insert(yo.classes.end(), s.neg_ids.begin(), s.neg_ids.end());
+            for (yolo::Detection& f : s.classes.detect(rgb, yo)) {
+                sam::Detection d;
+                d.box = {f.box.x0, f.box.y0, f.box.x1, f.box.y1};
+                d.score = d.mask.iou_score = f.score;
+                d.mask.width = scaled_w;
+                d.mask.height = scaled_h;
+                d.mask.data = std::move(f.mask);
+                const bool positive =
+                    std::find(s.pos_ids.begin(), s.pos_ids.end(), f.cls) != s.pos_ids.end();
+                (positive ? all : neg).detections.push_back(std::move(d));
+            }
+        } catch (const std::exception& e) {
+            s.error = e.what();
+            return false;
+        }
     } else if (!s.session.encodeImage(rgb, scaled_w, scaled_h)) {
         return false;
     }
 
     std::vector<sam::Result> phrase_results;
     size_t positive_count = 0, negative_count = 0;
-    if (!s.subject_mode && s.opts.detector.empty()) {
+    if (!s.subject_mode && !s.class_mode && s.opts.detector.empty()) {
         std::vector<sam::ConceptPrompt> prompts;
         auto add = [&](const std::vector<std::string>& phrases) {
             for (const auto& phrase : phrases) {
@@ -362,8 +452,8 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
         }
     }
 
-    if (s.subject_mode) {
-        // The subject needs no prompt, no tracker and no second pass.
+    if (s.subject_mode || s.class_mode) {
+        // Neither needs a prompt pass, a tracker or a second decode.
     } else if (s.opts.video) {
         for (auto& t : s.trackers) {
             sam::Result r = t->trackEncoded();

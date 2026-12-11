@@ -123,19 +123,21 @@ user sees in the preview is what gets written.
   where the prompt names the subject rather than a distractor;
 - a longest-side cap on the working mask and prompt grid, with masks returned
   at the source resolution. SAM samples source RGB directly for its backbone.
-  BiRefNet and the Grounding DINO path also resize RGB to fit the cap;
+  BiRefNet, YOLO and the Grounding DINO path also resize RGB to fit the cap;
 - **clicked objects** (`MaskOptions::seeds`), described below;
 - **a second mask, for feature extraction only** (`MaskOptions::feature_text`,
   "sky; cloud"): matched from the same backbone pass -- the same Grounding
   DINO pass, on SAM 2 -- with no margin. The dataset screen and `sam track
   --feature-text` write it into the same mask as 128, the trainer's segment
   class, which SfM always drops;
-- **two models that are not SAM**: `MaskOptions::detector` pairs a SAM
+- **three models that are not SAM**: `MaskOptions::detector` pairs a SAM
   checkpoint with Grounding DINO (`src/gdino/`), which finds every phrase's
   boxes in one pass for SAM to cut out -- text on SAM 2, lang-segment-anything
-  style, re-detected on every frame; and a BiRefNet checkpoint as
+  style, re-detected on every frame; a BiRefNet checkpoint as
   `MaskOptions::model` (`src/birefnet/`) masks the main subject with no prompt
-  at all. Both reach the same union, margin and polarity as SAM 3's matches.
+  at all; and a YOLO26 one (`src/yolo/`) reads `text` as COCO class names and
+  masks every instance, each frame alone. All reach the same union, margin and
+  polarity as SAM 3's matches.
 
 SAM 3 submits an image's positive, negative and feature phrases together through
 `Session::segmentConcepts`, sharing the first fusion image self-attention.
@@ -206,6 +208,9 @@ SS_WORKERS_PER_GPU=2 spirula sam track --model sam2.1_hiera_base_plus_f16.ggml \
 spirula sam track --model sam2.1_hiera_small_f16.ggml --detector gdino-tiny \
     --frames frames/ --out masks/ --text "person; car"
 spirula sam track --model birefnet --frames frames/ --out masks/
+
+# COCO classes by name, each frame alone (src/yolo/).
+spirula sam track --model yolo26n-seg --frames frames/ --out masks/ --text "person; car"
 
 # Two clicked objects, the first corrected at frame 90. Works on a SAM 2
 # checkpoint, which has no text tower and no other way to be prompted.

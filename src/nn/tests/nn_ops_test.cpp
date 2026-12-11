@@ -2491,6 +2491,29 @@ void test_geometry(vk::Arena& arena) {
                 }
         check("maxpool 3x3 s2", readback(to), want, 0.0f);
     }
+    {   // MaxPool2d(5, stride=1, padding=2) -- YOLO's SPPF. A tap past the edge
+        // is skipped, so a corner is the max of the nine taps it can see.
+        vk::ArenaScope scope(arena);
+        const int Hi = 9, Wi = 7, C = 3, k = 5, stride = 1, pad = 2;
+        const int Ho = (Hi + 2 * pad - k) / stride + 1, Wo = (Wi + 2 * pad - k) / stride + 1;
+        auto x = randn((size_t)Hi * Wi * C);
+        Tensor to = arena_tensor(arena, DType::F32, Ho, Wo, C);
+        maxpool(to, upload_f32(arena, x, Hi, Wi, C), k, stride, pad);
+        std::vector<float> want((size_t)Ho * Wo * C);
+        for (int y = 0; y < Ho; ++y)
+            for (int xx = 0; xx < Wo; ++xx)
+                for (int c = 0; c < C; ++c) {
+                    float m = -INFINITY;
+                    for (int dy = 0; dy < k; ++dy)
+                        for (int dx = 0; dx < k; ++dx) {
+                            const int sy = y * stride + dy - pad, sx = xx * stride + dx - pad;
+                            if (sy < 0 || sy >= Hi || sx < 0 || sx >= Wi) continue;
+                            m = std::max(m, x[((size_t)sy * Wi + sx) * C + c]);
+                        }
+                    want[((size_t)y * Wo + xx) * C + c] = m;
+                }
+        check("maxpool 5x5 s1 pad2", readback(to), want, 0.0f);
+    }
     {   // resize_nearest at 7/2 -- the DPT read_0 upsample. The reference is
         // torch's src = floor(dst / scale) with the ASKED-FOR scale, which is
         // not the same as floor(dst * Hi / Ho) once Ho = floor(Hi * 7/2).
