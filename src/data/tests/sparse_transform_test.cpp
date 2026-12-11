@@ -269,6 +269,30 @@ int main() {
     spirula::SparseKeep keep_all;
     keep_all.points.assign(pts.size() / 3, 1);
 
+    {
+        const fs::path source = root / "camera_export_source";
+        const fs::path reference = root / "camera_export_reference";
+        const fs::path output = root / "camera_export" / "images.bin";
+        write_colmap(source / "sparse" / "0", cams, pts, false);
+        write_colmap(reference / "sparse" / "0", cams, pts, false);
+        std::ifstream source_before(source / "sparse" / "0" / "images.bin", std::ios::binary);
+        const std::string original(std::istreambuf_iterator<char>(source_before), {});
+        spirula::sparse_write_images_binary_copy(
+            (source / "sparse" / "0").string(), output.string(), T);
+        spirula::SparseBaseline baseline;
+        spirula::sparse_write_filtered(reference.string(), keep_all, &T, &baseline);
+        std::ifstream expected_file(reference / "sparse" / "0" / "images.bin", std::ios::binary);
+        const std::string expected(std::istreambuf_iterator<char>(expected_file), {});
+        std::ifstream output_file(output, std::ios::binary);
+        const std::string actual(std::istreambuf_iterator<char>(output_file), {});
+        std::ifstream source_file(source / "sparse" / "0" / "images.bin", std::ios::binary);
+        const std::string still_original(std::istreambuf_iterator<char>(source_file), {});
+        check(actual == expected, "Y-up camera export matches COLMAP's shared Sim3 pose transform");
+        check(still_original == original, "Y-up camera export leaves source images.bin untouched");
+        compare(parse(source), parse(reference), T, all_cams, all_pts,
+                "Y-up camera export reprojection");
+    }
+
     for (bool text : {false, true}) {
         const std::string tag = text ? "COLMAP text" : "COLMAP binary";
         const fs::path dir = root / (text ? "colmap_txt" : "colmap_bin");
