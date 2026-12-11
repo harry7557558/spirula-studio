@@ -478,12 +478,6 @@ foreach(test_src ${SS_CORE_TESTS})
     ss_configure_app(${test_name})
 endforeach()
 
-option(SS_SOG_TEST_HOOKS "Count SOG texture decodes in splat_formats_test" OFF)
-if(SS_SOG_TEST_HOOKS)
-    set_property(SOURCE ${SS_SRC}/checkpoint/SplatSog.cpp APPEND PROPERTY COMPILE_DEFINITIONS SS_SOG_TEST_HOOKS=1)
-    target_compile_definitions(splat_formats_test PRIVATE SS_SOG_TEST_HOOKS=1)
-endif()
-
 # Optional independent codec for tests; the application has no WebP dependency.
 find_path(SS_TEST_WEBP_INCLUDE_DIR webp/decode.h)
 find_library(SS_TEST_WEBP_LIBRARY NAMES webp)
@@ -494,6 +488,12 @@ if(SS_TEST_WEBP_INCLUDE_DIR AND SS_TEST_WEBP_LIBRARY)
     target_include_directories(webp_reader_test PRIVATE ${SS_TEST_WEBP_INCLUDE_DIR})
     target_link_libraries(webp_reader_test PRIVATE ${SS_TEST_WEBP_LIBRARY})
     target_compile_definitions(webp_reader_test PRIVATE SS_TEST_WEBP_ENCODER=1)
+endif()
+
+option(SS_SOG_TEST_HOOKS "Count SOG texture decodes in splat_formats_test" OFF)
+if(SS_SOG_TEST_HOOKS)
+    set_property(SOURCE ${SS_SRC}/checkpoint/SplatSog.cpp APPEND PROPERTY COMPILE_DEFINITIONS SS_SOG_TEST_HOOKS=1)
+    target_compile_definitions(splat_formats_test PRIVATE SS_SOG_TEST_HOOKS=1)
 endif()
 
 if(SS_BUILD_SAM)

@@ -296,12 +296,16 @@ bool glb_has_gaussian_primitive(std::istream& file) {
         return false;
     const uint32_t size = le32(header + 12);
     const std::streamoff json_end = std::streamoff(sizeof header) + size;
-    if (json_end > le32(header + 8)) return false;
+    const uint32_t length = le32(header + 8);
+    if (json_end > length) return false;
     file.seekg(0, std::ios::end);
-    if (file.tellg() < json_end) return false;
+    if (file.tellg() < length) return false;
     file.seekg(sizeof header);
     std::string json(size, '\0');
-    return file.read(json.data(), size) && find_gaussian_primitives(json_parse(json)).count != 0;
+    if (!file.read(json.data(), size)) return false;
+    if (json.find(kExt) == std::string::npos && json.find("\\u") == std::string::npos)
+        return false;
+    return find_gaussian_primitives(json_parse(json)).count != 0;
 }
 
 std::unique_ptr<Decoder> open_glb(const std::string& path) { return std::make_unique<GlbDecoder>(path); }

@@ -13,6 +13,7 @@
 #include "external/miniz.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -101,16 +102,21 @@ auto with_sog_input(const std::string& input, Read read) {
 int sog_version(const JsonValue& meta, const std::string& where) {
     const JsonValue* field = meta.find("version");
     if (!field) throw std::runtime_error(where + ": SOG version 1 is not supported");
-    const int version = int(field->as_int());
+    const double version = field->as_double(-1);
     if (version != 2 && version != 3) throw std::runtime_error(where + ": SOG version " + std::to_string(version) + " is not supported");
-    return version;
+    return int(version);
 }
 
 SplatFileInfo sog_info(const JsonValue& meta, int version, const std::string& where) {
     SplatFileInfo info;
     info.format = SplatFormat::Sog;
-    info.num = need(meta, "count", where).as_int(-1);
-    if (info.num < 0) throw std::runtime_error(where + ": bad SOG count");
+    const double count = need(meta, "count", where).as_double(-1);
+    if (!(count >= 0 && count < 0x1p63) || std::floor(count) != count)
+        throw std::runtime_error(where + ": bad SOG count");
+    info.num = int64_t(count);
+    for (const char* key : {"means", "scales", "quats", "sh0"})
+        if (!need(meta, key, where).is_object())
+            throw std::runtime_error(where + ": invalid SOG section " + key);
     if (const JsonValue* model = meta.find("model")) {
         const std::string& m = model->as_string();
         info.primitive = m == "antialiased" ? "mip" : m == "2dgs" ? "2dgs" : "";
@@ -123,9 +129,10 @@ SplatFileInfo sog_info(const JsonValue& meta, int version, const std::string& wh
 }
 
 int sog_sh_degree(const JsonValue* shn, int version, const std::string& where) {
-    const int bands = shn ? int(shn->get_double("bands", 0)) : 0;
-    if (bands < 0 || bands > (version == 3 ? 4 : 3)) throw std::runtime_error(where + ": unsupported SOG SH band count");
-    return bands;
+    const double bands = shn ? shn->get_double("bands", 0) : 0;
+    if (!(bands >= 0 && bands <= (version == 3 ? 4 : 3)) || std::floor(bands) != bands)
+        throw std::runtime_error(where + ": unsupported SOG SH band count");
+    return int(bands);
 }
 
 class SogDecoder : public Decoder {
@@ -227,7 +234,10 @@ private:
         const int bands = info.sh_degree = sog_sh_degree(shn, _version, where);
         if (bands > 0) {
             _coeffs = (bands + 1) * (bands + 1) - 1;
-            _palette = int64_t(shn->get_double("count", 0));
+            const double count = shn->get_double("count", 0);
+            if (!(count >= 0 && count < 0x1p63) || std::floor(count) != count)
+                throw std::runtime_error(where + ": bad SOG SH palette count");
+            _palette = int64_t(count);
             _sh_book = book(*shn);
             _centroids = texture(*shn, 0, &_centroid_w, &_centroid_h);
             if (_centroid_w != 64 * _coeffs) throw std::runtime_error(where + ": SOG SH palette width does not match its bands");

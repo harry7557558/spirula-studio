@@ -23,12 +23,6 @@
 
 namespace fs = std::filesystem;
 
-namespace meshing::mesh_export_detail {
-void write_gltf_file(const MeshData& mesh, MeshColorMode mode,
-                     const MeshFormatSpec& spec, const std::string& base,
-                     const std::string& name, bool glb);
-}
-
 namespace {
 
 int g_fail = 0;
@@ -115,11 +109,19 @@ void test_gltf_json(const char* fmt) {
     const auto mode = meshing::MeshColorMode::Texture;
     const auto spec = meshing::parse_one_mesh_format(fmt);
     const bool glb = spec.fmt == "glb";
-    const std::string base = (scratch() / (std::string("label_") + fmt)).string();
-    const std::string label = R"(tetra "sample" \ label %25)";
-    // Keep the metadata label separate from the legal Windows output path.
-    meshing::mesh_export_detail::write_gltf_file(tetra(mode), mode, spec, base,
-                                                label, glb);
+#ifdef _WIN32
+    const std::string label = "tetra sample #%25";
+    const std::string encoded_label = "tetra%20sample%20%23%2525";
+#else
+    const std::string label = R"(tetra "sample" \ #?%25)";
+    const std::string encoded_label = "tetra%20%22sample%22%20%5C%20%23%3F%2525";
+#endif
+    const std::string base = (scratch() / label).string();
+    meshing::write_mesh(tetra(mode), mode, spec, base, /*verbose=*/false);
+    meshing::MeshData back;
+    std::string error;
+    CHECK(meshing::read_mesh(base + "." + fmt, back, error));
+    CHECK(back.tex_width == 2 && back.tex_height == 2);
     std::ifstream file(base + "." + fmt, std::ios::binary);
     const std::string raw{std::istreambuf_iterator<char>(file), {}};
     JsonValue json;
@@ -147,8 +149,8 @@ void test_gltf_json(const char* fmt) {
     if (glb) {
         CHECK(!bin && !image);
     } else {
-        CHECK(bin && bin->as_string() == label + ".bin");
-        CHECK(image && image->as_string() == label + ".png");
+        CHECK(bin && bin->as_string() == encoded_label + ".bin");
+        CHECK(image && image->as_string() == encoded_label + ".png");
     }
 }
 
@@ -208,15 +210,8 @@ int main() {
         test_roundtrip(fmt, meshing::MeshColorMode::None);
     for (const char* fmt : {"obj", "gltf", "glb"})
         test_roundtrip(fmt, meshing::MeshColorMode::Texture);
-    for (const char* fmt : {"gltf", "glb"}) {
+    for (const char* fmt : {"gltf", "glb"})
         test_gltf_json(fmt);
-#ifndef _WIN32
-        test_roundtrip(fmt, meshing::MeshColorMode::Texture, "tetra \"sample\"");
-#endif
-    }
-#ifdef _WIN32
-    std::printf("  SKIP quoted-filename round trips: not supported on Windows\n");
-#endif
     test_plan();
     fs::remove_all(scratch());
 

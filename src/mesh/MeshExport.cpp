@@ -51,7 +51,11 @@ std::string basename_of(const std::string& path) {
 // ignored here; the subsequent fopen reports real problems with context.
 void ensure_parent_dirs(const std::string& path) {
     for (size_t i = 1; i < path.size(); ++i) {
+#ifdef _WIN32
         if (path[i] != '/' && path[i] != '\\') continue;
+#else
+        if (path[i] != '/') continue;
+#endif
         std::string dir = path.substr(0, i);
 #ifdef _WIN32
         _mkdir(dir.c_str());
@@ -253,10 +257,6 @@ void write_obj_file(const MeshData& mesh, MeshColorMode mode,
     }
 }
 
-} // namespace
-
-namespace mesh_export_detail {
-
 // ---------------------------------------------------------------------------
 // glTF 2.0 (.gltf JSON + .bin [+ .png], or single-file .glb)
 // ---------------------------------------------------------------------------
@@ -270,9 +270,28 @@ void append_bytes(std::vector<unsigned char>& v, const void* p, size_t n) {
     v.insert(v.end(), c, c + n);
 }
 
+std::string gltf_uri_name(const std::string& name) {
+    constexpr char hex[] = "0123456789ABCDEF";
+    std::string uri;
+    uri.reserve(name.size());
+    for (unsigned char c : name) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+            uri += char(c);
+        } else {
+            uri += '%';
+            uri += hex[c >> 4];
+            uri += hex[c & 15];
+        }
+    }
+    return uri;
+}
+
 void write_gltf_file(const MeshData& mesh, MeshColorMode mode,
                      const MeshFormatSpec& spec, const std::string& base,
-                     const std::string& name, bool glb) {
+                     bool glb) {
+    const std::string name = std::filesystem::path(base).filename().u8string();
+    const std::string uri_name = glb ? std::string() : gltf_uri_name(name);
     const bool has_uv = mode == MeshColorMode::Texture;
     const bool has_c = mode == MeshColorMode::Vertex;
     const bool has_n = mesh.N.size() == mesh.V.size();
@@ -390,7 +409,7 @@ void write_gltf_file(const MeshData& mesh, MeshColorMode mode,
                 view_img, mime);
         else {
             j += "\"images\":[{\"uri\":";
-            j += json_quote(name + "." + spec.tex_ext());
+            j += json_quote(uri_name + "." + spec.tex_ext());
             j += "}],";
         }
     }
@@ -429,7 +448,7 @@ void write_gltf_file(const MeshData& mesh, MeshColorMode mode,
         add("\"buffers\":[{\"byteLength\":%zu}]}", bin.size());
     else {
         j += "\"buffers\":[{\"uri\":";
-        j += json_quote(name + ".bin");
+        j += json_quote(uri_name + ".bin");
         add(",\"byteLength\":%zu}]}", bin.size());
     }
 
@@ -464,7 +483,7 @@ void write_gltf_file(const MeshData& mesh, MeshColorMode mode,
     }
 }
 
-} // namespace mesh_export_detail
+} // namespace
 
 
 // ---------------------------------------------------------------------------
@@ -697,9 +716,7 @@ void write_mesh(const MeshData& mesh, MeshColorMode mode,
     if (fmt == "ply")       write_ply_file(mesh, mode, base_path);
     else if (fmt == "obj")  write_obj_file(mesh, mode, spec, base_path);
     else if (fmt == "stl")  write_stl_file(mesh, base_path);
-    else                    mesh_export_detail::write_gltf_file(
-                                mesh, mode, spec, base_path, basename_of(base_path),
-                                fmt != "gltf");
+    else                    write_gltf_file(mesh, mode, spec, base_path, fmt != "gltf");
 
     if (verbose) {
         std::string extra;

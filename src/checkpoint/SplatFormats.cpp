@@ -60,12 +60,16 @@ std::vector<uint8_t> gunzip_head(const std::vector<uint8_t>& gz, size_t want) {
 bool is_sog_meta(const std::string& path) {
     try {
         std::ifstream f(path, std::ios::binary);
-        const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        if (text.size() > (64u << 20)) return false;
+        f.seekg(0, std::ios::end);
+        const std::streamoff size = f.tellg();
+        if (size < 0 || size > (64u << 20)) return false;
+        std::string text(size_t(size), '\0');
+        f.seekg(0);
+        if (!f.read(text.data(), size)) return false;
         const JsonValue meta = json_parse(text);
         const JsonValue* version = meta.find("version");
-        return version && (version->as_int() == 2 || version->as_int() == 3) && meta.find("means") &&
-               meta.find("count");
+        const double v = version ? version->as_double() : 0;
+        return (v == 2 || v == 3) && meta.find("means") && meta.find("count");
     } catch (const std::exception&) {
         return false;
     }
