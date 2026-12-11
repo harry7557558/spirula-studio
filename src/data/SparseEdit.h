@@ -35,7 +35,7 @@ std::string resolve_sparse_dir(const std::string& path);
 // because the parser sorts its camera list by filename and the file does not.
 struct SparseKeep {
     std::vector<uint8_t> points;            // 0 = drop
-    std::vector<std::string> drop_images;   // file names, any path prefix
+    std::vector<std::string> drop_images;   // model names or resolved image paths
 };
 
 // The files as one editing session first found them. `keep` indexes THEIR
@@ -44,12 +44,13 @@ struct SparseKeep {
 struct SparseBaseline {
     SparseFormat format = SparseFormat::None;
     ColmapModelFiles colmap;
+    std::string source_dir;
     std::string images, points, frames;
     std::string meta;                // Nerfstudio / Metashape: the JSON text
     std::string ply_rel;
     ColmapPoints3D cloud;
     Sim3 saved;                          // the placement last written over the dataset
-    bool point_associations_filtered = false;  // in the published images, not the baseline bytes
+    bool images_filtered = false;       // deletions in the published image table
     std::map<std::string, Sim3> dense;   // each dense cloud's placement; one not listed is at `saved`
     bool loaded() const { return format != SparseFormat::None; }
 };

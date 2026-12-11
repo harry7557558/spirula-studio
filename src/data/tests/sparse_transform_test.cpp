@@ -549,6 +549,29 @@ int main() {
         for (bool points_text : {false, true})
             check_colmap_table_encodings(root, images_text, points_text, T);
 
+    for (const std::string format : {"colmap", "nerfstudio"}) {
+        const fs::path dir = root / ("duplicate_image_names_" + format);
+        std::vector<Cam> cameras{cams[0], cams[1]};
+        cameras[0].name = "left/shared.jpg";
+        cameras[1].name = "right/shared.jpg";
+        const auto model = dir / "sparse" / "0";
+        if (format == "colmap") write_colmap(model, cameras, pts, true);
+        else {
+            const double identity[12] = {1,0,0,0, 0,1,0,0, 0,0,1,0};
+            write_nerfstudio(dir, cameras, pts, identity);
+        }
+        const auto original = parse(dir);
+        check(original.image_filenames.size() == 2, format + ": both nested paths parsed");
+        if (original.image_filenames.size() != 2) continue;
+
+        spirula::SparseKeep keep;
+        keep.drop_images.push_back(original.image_filenames.front());
+        spirula::sparse_write_filtered(dir.string(), keep);
+        const auto edited = parse(dir);
+        check(edited.image_filenames == std::vector<std::string>{original.image_filenames.back()},
+              format + ": deleting one resolved path keeps the other camera with the same basename");
+    }
+
     for (bool text : {false, true}) {
         const std::string tag = text ? "COLMAP text" : "COLMAP binary";
         const fs::path dir = root / (text ? "colmap_txt" : "colmap_bin");
@@ -645,8 +668,8 @@ int main() {
             spirula::long_path(image_dir / names[1]).string(),
         };
         fs::create_directories(model);
-        for (const fs::path& path : paths) {
-            fs::create_directories(path.parent_path());
+        for (const std::string& path : paths) {
+            fs::create_directories(fs::path(path).parent_path());
             std::ofstream(path) << 'x';
         }
         std::string camera;
@@ -657,7 +680,7 @@ int main() {
         for (double v : {500.0, 500.0, 320.0, 240.0}) put<double>(camera, v);
         std::ofstream(model / "cameras.bin", std::ios::binary) << camera;
         std::ofstream(model / "images.txt", std::ios::binary)
-            << first_image_id << " 1 0 0 0 1 0 5 " << camera_id << " \t  " << names[0] << "\r\n420 240 -1\r\n"
+            << first_image_id << " 1 0 0 0 1 0 5 " << camera_id << " \t  " << names[0] << " \t\r\n420 240 -1\r\n"
             << first_image_id + 1 << " 1 0 0 0 2 0 5 " << camera_id << ' ' << names[1] << "\r\n520 240 -1\r\n";
         std::ofstream(model / "points3D.txt") << "# Number of points: 0\n";
 
@@ -744,6 +767,13 @@ int main() {
         const fs::path copy = dir / "copy";
         spirula::sparse_write_copy(dir.string(), copy.string(), keep, nullptr, &base);
         verify(copy, "point-only copy", 2, true);
+
+        spirula::SparseKeep camera_only;
+        camera_only.drop_images.push_back(cams[1].name);
+        spirula::sparse_write_filtered(dir.string(), camera_only, nullptr, &base);
+        verify(dir, "camera-only deletion", 1, false);
+        spirula::sparse_write_filtered(dir.string(), {}, nullptr, &base);
+        verify(dir, "camera-only undo", 2, false);
 
         keep.drop_images.push_back(cams[1].name);
         spirula::sparse_write_filtered(dir.string(), keep, &T, &base);
@@ -933,7 +963,7 @@ int main() {
             const int64_t expected_points = name.empty() ? 0 : 2;
             check(loaded_points == expected_points, tag + ": initial seed point count");
             spirula::SparseKeep camera_only;
-            camera_only.points.assign(loaded_points, 1);
+            if (loaded_points) camera_only.points = {1};
             camera_only.drop_images.push_back(two_cams.front().name);
             spirula::sparse_write_filtered(edit_dir.string(), camera_only);
             if (implicit_cloud) {

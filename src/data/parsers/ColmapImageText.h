@@ -23,12 +23,11 @@ inline bool is_colmap_image_text_header(std::string_view line) {
 
 // The backing string ends or has a line break at the end of the view.
 inline bool parse_colmap_image_text_row(std::string_view line, ColmapImageTextRow& row) {
-    if (!line.empty() && line.back() == '\n') line.remove_suffix(1);
-    if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+    const auto separator = [](char c) { return std::isspace((unsigned char)c); };
+    while (!line.empty() && separator(line.back())) line.remove_suffix(1);
     if (line.empty()) return false;
     const char* at = line.data();
     const char* end = at + line.size();
-    const auto separator = [](char c) { return std::isspace((unsigned char)c); };
     const auto skip_separator = [&] { while (at < end && separator(*at)) ++at; };
     const auto read = [&](auto& value, auto convert) {
         skip_separator();

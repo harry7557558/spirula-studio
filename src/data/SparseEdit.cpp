@@ -23,6 +23,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -43,18 +44,25 @@ std::string os_reason() {
 }
 
 std::string read_file(const fs::path& p) {
-    BufferedInputFile f(p, std::ios::binary);
+    BufferedInputFile f(p, std::ios::binary | std::ios::ate);
     if (!f) throw std::runtime_error("cannot read " + p.string());
-    return std::string((std::istreambuf_iterator<char>(f)),
-                       std::istreambuf_iterator<char>());
+    const std::streamoff size = f.tellg();
+    std::string body;
+    if (size < 0 || (uintmax_t)size > body.max_size() ||
+        size > (std::numeric_limits<std::streamsize>::max)())
+        throw std::runtime_error("cannot size " + p.string());
+    body.resize((size_t)size);
+    f.seekg(0);
+    if (!f.read(body.data(), (std::streamsize)body.size()))
+        throw std::runtime_error("cannot read " + p.string());
+    return body;
 }
 
 void write_file(const fs::path& p, const std::string& body) {
-    std::ofstream f(p, std::ios::binary);
+    BufferedOutputFile f(p, std::ios::binary);
     if (!f) throw std::runtime_error("cannot write " + p.string());
     f.write(body.data(), (std::streamsize)body.size());
-    f.flush();
-    if (!f) throw std::runtime_error("write failed: " + p.string());
+    close_checked(f, p);
 }
 
 // Once, and only once: a second edit must not overwrite the copy of the file
@@ -66,18 +74,35 @@ void keep_original(const fs::path& p) {
     fs::copy_file(p, bak, ec);
 }
 
-// Images are matched by the leaf of their path: the reconstruction stores a
-// name relative to its own image folder and the parser stores an absolute
-// one, and the leaf is the part the two always agree on.
-std::string leaf_of(std::string_view path) {
-    return fs::path(path).filename().string();
-}
+struct ImageDrops {
+    fs::path root, image_root;
+    std::set<fs::path> names;
 
-std::set<std::string> leaf_set(const std::vector<std::string>& v) {
-    std::set<std::string> s;
-    for (const std::string& p : v) s.insert(leaf_of(p));
-    return s;
-}
+    ImageDrops(const std::string& dataset_dir, bool colmap, const std::vector<std::string>& drop) {
+        if (drop.empty()) return;
+        root = fs::absolute(dataset_dir).lexically_normal();
+        image_root = colmap ? root / DatasetParserConfig{}.image_dir : root;
+        for (const auto& name : drop) {
+            const fs::path path = fs::path(name).lexically_normal();
+            names.insert(path);
+            if (path.has_parent_path() && path.is_relative()) names.insert(fs::absolute(path));
+        }
+    }
+
+    bool empty() const { return names.empty(); }
+
+    bool contains(std::string_view name) const {
+        if (empty()) return false;
+        const fs::path path = fs::path(name).lexically_normal();
+        if (names.count(path) || names.count(path.filename())) return true;
+        if (path.is_absolute()) return false;
+        const auto from_images = (image_root / path).lexically_normal();
+        if (names.count(from_images)) return true;
+        if (image_root == root || !names.count((root / path).lexically_normal())) return false;
+        std::error_code ec;
+        return !fs::exists(from_images, ec);
+    }
+};
 
 template <typename T>
 T read_le(const char*& p) {
@@ -123,7 +148,7 @@ using PointIds = std::unordered_set<uint64_t>;
 constexpr uint64_t kUnassociatedPointId = uint64_t(-1);
 
 std::string filter_images_bin(const std::string& src,
-                              const std::set<std::string>& drop,
+                              const ImageDrops& drop,
                               std::set<int32_t>& dropped_ids,
                               const Sim3* moved, const PointIds& removed,
                               bool& associations_filtered) {
@@ -153,7 +178,7 @@ std::string filter_images_bin(const std::string& src,
         if (pts > (size_t)(end - p) / stride) throw std::runtime_error("images.bin is truncated");
         const char* observations = p;
         p += pts * stride;
-        if (!drop.empty() && drop.count(leaf_of(std::string(name, name_size)))) {
+        if (drop.contains(std::string_view(name, name_size))) {
             dropped_ids.insert(id);
             continue;
         }
@@ -337,7 +362,7 @@ void append_colmap_observations_txt(std::string& out, const std::string& src,
 }
 
 std::string filter_images_txt(const std::string& src,
-                              const std::set<std::string>& drop,
+                              const ImageDrops& drop,
                               std::set<int32_t>& dropped_ids,
                               const Sim3* moved, const PointIds& removed,
                               bool& associations_filtered) {
@@ -361,7 +386,7 @@ std::string filter_images_txt(const std::string& src,
         pos = next_line(pos);
         ColmapImageTextRow row;
         const bool parsed = parse_colmap_image_text_row(line, row);
-        if (parsed && !drop.empty() && drop.count(leaf_of(row.name))) {
+        if (parsed && drop.contains(row.name)) {
             dropped_ids.insert(row.image_id);
             continue;
         }
@@ -443,10 +468,10 @@ std::string filter_points3d_txt(const std::string& src,
         }
         std::string track;
         while (true) {
-            const long a = std::strtol(s, &q, 10);
+            const long long a = std::strtoll(s, &q, 10);
             if (q == s) break;
             const char* mid = q;
-            const long bi = std::strtol(mid, &q, 10);
+            const long long bi = std::strtoll(mid, &q, 10);
             if (q == mid) break;
             if (!dropped_ids.count((int32_t)a)) {
                 track += " " + std::to_string(a) + " " + std::to_string(bi);
@@ -459,8 +484,7 @@ std::string filter_points3d_txt(const std::string& src,
     return out;
 }
 
-// The frames a Nerfstudio meta keeps, by the leaf of their file_path.
-bool drop_frames(JsonValue& meta, const std::set<std::string>& drop) {
+bool drop_frames(JsonValue& meta, const ImageDrops& drop) {
     if (drop.empty()) return false;
     JsonValue* frames = nullptr;
     for (auto& [k, v] : meta.obj)
@@ -470,7 +494,7 @@ bool drop_frames(JsonValue& meta, const std::set<std::string>& drop) {
     kept.reserve(frames->arr.size());
     for (JsonValue& f : frames->arr) {
         const JsonValue* fp = f.find("file_path");
-        if (fp && drop.count(leaf_of(fp->as_string()))) continue;
+        if (fp && drop.contains(fp->as_string())) continue;
         kept.push_back(std::move(f));
     }
     const bool changed = kept.size() != frames->arr.size();
@@ -649,12 +673,12 @@ SparseStats read_sparse_stats(const std::string& dataset_dir) {
             p++;
             if ((size_t)(end - p) < 8) return SparseStats{};
             const uint64_t pts = read_le<uint64_t>(p);
-            if ((size_t)(end - p) < pts * 24) return SparseStats{};
+            if (pts > (size_t)(end - p) / 24) return SparseStats{};
             int32_t seen = 0;
             for (uint64_t k = 0; k < pts; k++) {
-                int64_t point_id;
+                uint64_t point_id;
                 std::memcpy(&point_id, p + k * 24 + 16, 8);
-                seen += point_id >= 0 ? 1 : 0;
+                seen += point_id != kUnassociatedPointId ? 1 : 0;
             }
             out.image_points.push_back(seen);
             p += pts * 24;
@@ -678,11 +702,12 @@ SparseStats read_sparse_stats(const std::string& dataset_dir) {
                 if (e == q) break;
                 q = e;
                 std::strtod(q, &e);
-                q = e;
-                const long long pid = std::strtoll(q, &e, 10);
                 if (e == q) break;
                 q = e;
-                seen += pid >= 0 ? 1 : 0;
+                const uint64_t pid = std::strtoull(q, &e, 10);
+                if (e == q) break;
+                q = e;
+                seen += pid != kUnassociatedPointId ? 1 : 0;
             }
             out.image_points.push_back(seen);
         }
@@ -699,7 +724,7 @@ SparseStats read_sparse_stats(const std::string& dataset_dir) {
             p += 8 + 24 + 3;
             out.error.push_back((float)read_le<double>(p));
             const uint64_t track = read_le<uint64_t>(p);
-            if ((size_t)(end - p) < track * 8) return SparseStats{};
+            if (track > (size_t)(end - p) / 8) return SparseStats{};
             for (uint64_t t = 0; t < track; t++) {
                 int32_t image_id;
                 std::memcpy(&image_id, p + t * 8, 4);
@@ -727,7 +752,7 @@ SparseStats read_sparse_stats(const std::string& dataset_dir) {
         }
         out.error.push_back((float)field[7]);
         while (true) {
-            const long a = std::strtol(q, &e, 10);
+            const long long a = std::strtoll(q, &e, 10);
             if (e == q) break;
             q = e;
             std::strtol(q, &e, 10);
@@ -786,13 +811,12 @@ void PointCloudWriter::finish() {
     finished_ = true;
 }
 
-void write_ply_points(const std::string& path, const double* xyz,
-                      const uint8_t* rgb, int64_t n, const uint8_t* keep,
-                      const Sim3* moved, PlyCoordinates coordinates) {
-    if (n < 0 || (n > 0 && !xyz)) throw std::runtime_error("invalid point cloud for " + path);
+static void write_ply_points_masked(const std::string& path, const double* xyz,
+                                    const uint8_t* rgb, size_t n, const uint8_t* keep, size_t mask_size,
+                                    const Sim3* moved, PlyCoordinates coordinates) {
     PointCloudWriter writer(path, coordinates);
-    for (int64_t i = 0; i < n; i++) {
-        if (keep && !keep[i]) continue;
+    for (size_t i = 0; i < n; i++) {
+        if (i < mask_size && !keep[i]) continue;
         double q[3] = {xyz[i * 3], xyz[i * 3 + 1], xyz[i * 3 + 2]};
         if (moved) moved->apply(&xyz[i * 3], q);
         writer.append(q, rgb ? &rgb[i * 3] : nullptr);
@@ -800,12 +824,19 @@ void write_ply_points(const std::string& path, const double* xyz,
     writer.finish();
 }
 
+void write_ply_points(const std::string& path, const double* xyz,
+                      const uint8_t* rgb, int64_t n, const uint8_t* keep,
+                      const Sim3* moved, PlyCoordinates coordinates) {
+    if (n < 0 || (n > 0 && !xyz)) throw std::runtime_error("invalid point cloud for " + path);
+    write_ply_points_masked(path, xyz, rgb, (size_t)n, keep, keep ? (size_t)n : 0, moved, coordinates);
+}
 
 namespace {
 
 // Read everything an edit of `dataset_dir` starts from.
 SparseBaseline load_baseline(const std::string& dataset_dir) {
     SparseBaseline b;
+    b.source_dir = dataset_dir;
     b.format = detect_sparse_format(dataset_dir, &b.colmap);
     std::error_code ec;
     switch (b.format) {
@@ -1087,7 +1118,7 @@ std::vector<std::string> sparse_write_filtered(const std::string& dataset_dir,
     std::vector<Staged> staged;
     std::vector<fs::path> backups;
     size_t images_stage = size_t(-1);
-    bool associations_filtered = false;
+    bool images_filtered = false;
     const auto stage = [&](const fs::path& target, const std::string& body, bool backup = true) {
         if (backup) keep_original(target);
         staged.push_back({part_of(target), target});
@@ -1099,7 +1130,7 @@ std::vector<std::string> sparse_write_filtered(const std::string& dataset_dir,
         for (size_t i = from; i < staged.size(); i++) fs::remove(staged[i].part, ec);
     };
     try {
-        const std::set<std::string> drop = leaf_set(keep.drop_images);
+        const ImageDrops drop(b.source_dir, b.format == SparseFormat::Colmap, keep.drop_images);
         switch (b.format) {
             case SparseFormat::Colmap: {
                 const auto& images_file = b.colmap.images;
@@ -1114,14 +1145,16 @@ std::vector<std::string> sparse_write_filtered(const std::string& dataset_dir,
                     stage(images_file.path, images);
                 };
                 if (edit_images || !removed.empty()) {
+                    bool associations_filtered = false;
                     const auto images = images_file.text
                         ? filter_images_txt(b.images, drop, dropped_ids, moved, removed,
                                             associations_filtered)
                         : filter_images_bin(b.images, drop, dropped_ids, moved, removed,
                                             associations_filtered);
-                    if (edit_images || associations_filtered || b.point_associations_filtered)
+                    images_filtered = !dropped_ids.empty() || associations_filtered;
+                    if (edit_images || images_filtered || b.images_filtered)
                         stage_images(images);
-                } else if (b.point_associations_filtered) {
+                } else if (b.images_filtered) {
                     stage_images(b.images);
                 }
                 // COLMAP itself reads rig_from_world in preference to the image's
@@ -1150,10 +1183,10 @@ std::vector<std::string> sparse_write_filtered(const std::string& dataset_dir,
                 const fs::path ply = fs::path(dataset_dir) / rel;
                 if (ours) keep_original(ply);
                 staged.push_back({part_of(ply), ply});
-                write_ply_points(staged.back().part.string(), b.cloud.xyz.data(),
-                                 b.cloud.rgb.empty() ? nullptr : b.cloud.rgb.data(),
-                                 b.cloud.num(), keep.points.data(),
-                                 moved ? &in_json : nullptr);
+                write_ply_points_masked(staged.back().part.string(), b.cloud.xyz.data(),
+                                        b.cloud.rgb.empty() ? nullptr : b.cloud.rgb.data(),
+                                        (size_t)b.cloud.num(), keep.points.data(), keep.points.size(),
+                                        moved ? &in_json : nullptr, PlyCoordinates::Float32);
                 written.push_back(ply.string());
                 drop_frames(meta, drop);
                 if (moved) move_frames(meta, in_json);
@@ -1203,7 +1236,7 @@ std::vector<std::string> sparse_write_filtered(const std::string& dataset_dir,
             drop_parts(i);
             throw;
         }
-        if (i == images_stage) base->point_associations_filtered = associations_filtered;
+        if (i == images_stage) base->images_filtered = images_filtered;
         if (i + 1 == sparse) base->saved = to;
         const DenseCloud* c = staged[i].cloud;
         if (!c) continue;
@@ -1261,7 +1294,7 @@ std::vector<std::string> sparse_write_model(const std::string& dataset_dir,
     b.colmap.cameras.path = model / base.colmap.cameras.path.filename();
     b.colmap.images.path = images;
     b.colmap.points.path = points;
-    b.point_associations_filtered = false;
+    b.images_filtered = false;
     std::vector<std::string> written = sparse_write_filtered(model_dir, keep, moved, &b);
     // Only what the edit changed was written; the rest is the model as found.
     if (!fs::exists(images, ec)) write_file(images, b.images);
