@@ -158,6 +158,37 @@ wrong tool: they belong to `app/FrameMask.h`, which is shapes and one
 per-camera stencil, needs no model, and intersects with whatever this produces.
 `spirula sam mask` is its command line.
 
+### Objects that stay put
+
+The model masks whatever looks like a person: a statue, a fresco, a poster. What
+must leave the training is only what moves, and a finished reconstruction knows
+which that is. `spirula sam track --static-model <dataset>` runs after SfM over
+the frames it posed and leaves such detections out of the mask.
+
+- **Static points** (`sfm/core/StaticPoints.h`): seen in at least 4 images that
+  lie 20 or more places apart in one sequence, where a sequence is the images
+  whose names differ only in their number. Someone who pauses yields points too,
+  but not over that long a stretch.
+- **The detection** (`drop_static`): at least 20 static points inside it, further
+  from its outline than 0.6% of the image width, at a tenth or more of their
+  density outside every detection. The outline is left out because the points
+  there may belong to the wall behind a person.
+- **Whole detections only.** Someone in front of a fresco keeps their mask.
+
+Measured with SAM 3.1 text masks of "person" on four indoor scans, against a
+version of the rule that knows capture times:
+
+| frames | detections | dropped |
+|---|---|---|
+| two rooms with a crew | 855 | 0 |
+| two painted halls, 360 video with the operator | 322 | 0 |
+| one painted hall, photos | 444 | 248, frescoes |
+
+At 8 places instead of 20, five detections of people were dropped in the rooms with a crew; at
+12, none. A frame the model does not hold keeps its full mask. It runs in
+process, needs the binary COLMAP model, and expects the model to be posed from
+the pixels as stored, the default of `spirula sfm`.
+
 ### Clicked objects
 
 A `SeedPrompt` is one object's clicks on one frame, and both halves of that are
@@ -206,6 +237,10 @@ SS_WORKERS_PER_GPU=2 spirula sam track --model sam2.1_hiera_base_plus_f16.ggml \
 spirula sam track --model sam2.1_hiera_small_f16.ggml --detector gdino-tiny \
     --frames frames/ --out masks/ --text "person; car"
 spirula sam track --model birefnet --frames frames/ --out masks/
+
+# After SfM: the same people, but not the statues and painted figures.
+spirula sam track --model sam3-q4_0.ggml --frames data/images --out data/masks \
+    --mask-mode image --text "person" --static-model data
 
 # Two clicked objects, the first corrected at frame 90. Works on a SAM 2
 # checkpoint, which has no text tower and no other way to be prompted.

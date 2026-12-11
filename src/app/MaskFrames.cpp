@@ -183,7 +183,7 @@ bool run_in_process(const MaskFramesJob& job, const MaskFramesSinks& sinks,
         sam::Mask mask, sky;
         sam::Result overlay;
         if (!masker.run(img, mask, sinks.overlay ? &overlay : nullptr, f.frame,
-                        job.features ? &sky : nullptr)) {
+                        job.features ? &sky : nullptr, f.fixed.empty() ? nullptr : &f.fixed)) {
             error = spirula::i18n::format(lmsg::err_masking_failed_on,
                                           {f.source.filename().string(), masker.lastError()});
             return false;

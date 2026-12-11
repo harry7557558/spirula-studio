@@ -536,6 +536,21 @@ SS_MSG(mask_dilate,
     RU("сместить контур каждого обнаружения на эту долю его собственного размера перед объединением в маску.\n- Положительное расширяет его и закрывает кайму, которую оставляет слишком плотный контур;\n- отрицательное втягивает внутрь. 0 отключает поле"),
     TR("her algılamanın dış çizgisini maskeye katılmadan önce kendi boyutunun bu oranı kadar kaydırır.\nArtı değer büyütür ve fazla dar bir sınırın bıraktığı renk kenarını kapatır; eksi değer içeri çeker. 0 payı kapatır"));
 
+SS_MSG(trk_static_model,
+    EN("with a finished COLMAP model of these frames: do not mask objects that stay put in it, such as statues or painted figures"),
+    JA("これらのフレームの完成した COLMAP モデルを使い、彫像や描かれた人物など動かない対象をマスクしません"),
+    ZH_HANS("使用这些帧已完成的 COLMAP 模型：不遮罩其中静止不动的对象，例如雕像或画中人物"),
+    ZH_HANT("使用這些影格已完成的 COLMAP 模型：不遮罩其中靜止不動的物件，例如雕像或畫中人物"),
+    KO("이 프레임들의 완성된 COLMAP 모델을 써서 조각상이나 그림 속 인물처럼 움직이지 않는 대상은 마스크하지 않습니다"),
+    DE("mit einem fertigen COLMAP-Modell dieser Bilder: was darin stillsteht, etwa Statuen oder gemalte Figuren, nicht maskieren"),
+    FR("avec un modèle COLMAP terminé de ces images : ne pas masquer ce qui y reste immobile, comme les statues ou les figures peintes"),
+    ES("con un modelo COLMAP terminado de estos fotogramas: no enmascarar lo que permanece inmóvil, como estatuas o figuras pintadas"),
+    PT("com um modelo COLMAP pronto destes quadros: não mascarar o que fica imóvel, como estátuas ou figuras pintadas"),
+    IT("con un modello COLMAP finito di questi fotogrammi: non mascherare ciò che resta fermo, come statue o figure dipinte"),
+    NL("met een voltooid COLMAP-model van deze beelden: maskeer niet wat daarin stilstaat, zoals standbeelden of geschilderde figuren"),
+    RU("с готовой моделью COLMAP этих кадров: не маскировать то, что в ней неподвижно, например статуи или нарисованные фигуры"),
+    TR("bu karelerin bitmiş bir COLMAP modeliyle: heykel veya resimdeki figür gibi yerinde duran nesneleri maskeleme"));
+
 SS_MSG(trk_overlay,
     EN("write a colour overlay instead"),
     JA("代わりにカラーのオーバーレイを書き出します"),
