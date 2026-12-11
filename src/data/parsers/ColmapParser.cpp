@@ -804,10 +804,10 @@ ParsedDataset parse_colmap_dataset(const std::string& dataset_dir,
     for (int64_t k = 0; k < n_listed; k++) {
         std::error_code ec;
         paths[k] = (fs::path(image_dir) / listed[k]->name).lexically_normal();
-        found[k] = fs::exists(paths[k], ec);
+        found[k] = fs::is_regular_file(paths[k], ec);
         if (found[k]) continue;
         const fs::path in_dataset = (fs::path(dataset_dir) / listed[k]->name).lexically_normal();
-        if (fs::exists(in_dataset, ec)) {
+        if (fs::is_regular_file(in_dataset, ec)) {
             paths[k] = in_dataset;
             found[k] = 1;
         }

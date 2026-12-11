@@ -39,6 +39,55 @@ as COLMAP writes it; a name relative to the dataset instead
 is where the file is. Masks, depths and normals are then looked up by the
 name relative to the image folder, as always.
 
+### Nerfstudio per-frame maps
+
+In `transforms.json`, `mask_path`, `depth_file_path` and `normal_file_path`
+override the lookup independently for each frame and map. Use nonempty paths
+relative to the dataset root (the folder containing `transforms.json`), not
+relative to `images/` or the map folders.
+
+```json
+{
+  "camera_model": "PINHOLE", "w": 640, "h": 480,
+  "fl_x": 500, "fl_y": 500, "cx": 320, "cy": 240,
+  "frames": [
+    {
+      "file_path": "images/frame_01.png",
+      "mask_path": "aux/subject.png",
+      "depth_file_path": "aux/z-first.png",
+      "normal_file_path": "aux/normals-first.png",
+      "transform_matrix": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]
+    },
+    {
+      "file_path": "images/frame_02.png",
+      "transform_matrix": [[1,0,0,1],[0,1,0,0],[0,0,1,0],[0,0,0,1]]
+    },
+    {
+      "file_path": "images/frame_03.png",
+      "depth_file_path": "aux/z-third.png",
+      "transform_matrix": [[1,0,0,2],[0,1,0,0],[0,0,1,0],[0,0,0,1]]
+    }
+  ]
+}
+```
+
+For an omitted key, Spirula looks in `masks/`, `depths/` or `normals/` by
+the image name relative to `images/` (or relative to the dataset root for
+images elsewhere in the dataset). For example, with these files present:
+
+| Frame | Mask | Depth | Normal |
+|---|---|---|---|
+| `frame_01.png` | `aux/subject.png` | `aux/z-first.png` | `aux/normals-first.png` |
+| `frame_02.png` | `masks/frame_02.png` | `depths/frame_02.png` | `normals/frame_02.png` |
+| `frame_03.png` | `masks/frame_03.png` | `aux/z-third.png` | `normals/frame_03.png` |
+
+An explicit path wins even if a conventional file exists or the named file
+is missing. Omit the key, rather than setting it to an empty string, to use
+conventional lookup. If that lookup finds no file, the frame has no map of
+that type.
+
+### Adding maps to a finished dataset
+
 A finished dataset -- any of the layouts above, a COLMAP model sitting at its
 root included -- is an input like any other on the GUI's dataset screen: its
 model is reused, and the run only adds what was asked for (masks, depth and
@@ -156,8 +205,9 @@ geometry tool actually runs. See
 
 A training image's mask comes from up to two places:
 
-- **a mask file** in `masks/`, found by the image's name (`frame.png`,
-  `frame.jpg.png`, `frame_mask.png`), white where the image is kept;
+- **a mask file**, found in `masks/` by the image's name (`frame.png`,
+  `frame.jpg.png`, `frame_mask.png`) or set by Nerfstudio's per-frame
+  [`mask_path`](#nerfstudio-per-frame-maps). White keeps the image;
   `flip_mask` swaps that for files that paint what to remove;
 - **the image's own alpha channel**, for an RGBA (or gray + alpha) image whose
   alpha is not opaque everywhere -- a render or a cut-out with a transparent
@@ -730,7 +780,10 @@ the geometric median of all camera positions are rejected (default: off).
 
 `require_image_files=false` keeps frames whose image file is missing — the
 standalone viewer uses this to load camera poses from a dataset shipped
-without pixels.
+without pixels. Geometry processes only photos it can resolve. For Metashape,
+it matches whole names from the project photo table or camera labels. This
+prevents a partial match from applying a missing photo's calibration to a
+different photo.
 
 ## Resolution
 
