@@ -251,6 +251,9 @@ void test_metashape_poses(const fs::path& root) {
     expect_poses(no_photos, root, {"shot", "twin", "z-missing"}, -1,
                  "Metashape without photos");
 
+    DatasetParserConfig geometry;
+    geometry.require_resolved_metashape_photo = true;
+
     write_photo(root / "images/notshot.ppm");
     expect_poses(parse_metashape_dataset(root.string(), pose_only),
                  root, {"shot", "twin", "z-missing"}, -1, "Metashape with unrelated photo");
@@ -268,6 +271,9 @@ void test_metashape_poses(const fs::path& root) {
     check(no_photos.c2w == some_photos.c2w, "Metashape poses unchanged by photos");
     expect_poses(parse_metashape_dataset(root.string(), DatasetParserConfig{}),
                  root, {"images/shot.ppm"}, -1, "Metashape strict");
+
+    expect_poses(parse_metashape_dataset(root.string(), geometry),
+                 root, {"images/shot.ppm"}, -1, "Metashape geometry with labels");
 
     write_photo_table(root, "source/shot.ppm", R"(source\archive\..\twin.ppm)");
     const auto with_table = parse_metashape_dataset(root.string(), pose_only);
@@ -293,6 +299,9 @@ void test_metashape_poses(const fs::path& root) {
     expect_poses(parse_metashape_dataset(root.string(), pose_only),
                  root, {"images/left/rig.ppm", "images/right/rig.ppm", "z-missing"}, -1,
                  "Metashape preserves distinct declarations when only one photo exists");
+
+    expect_poses(parse_metashape_dataset(root.string(), geometry),
+                 root, {"images/left/rig.ppm"}, -1, "Metashape geometry keeps the surviving rig view");
 
     write_photo_table(root, R"(old\archive\..\left\rig.ppm)", "old/right/./rig.ppm");
     expect_poses(parse_metashape_dataset(root.string(), pose_only),

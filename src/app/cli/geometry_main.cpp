@@ -246,7 +246,7 @@ int output_self_check() {
     nn::Image image;
     image.width = 4; image.height = 3; image.channels = 3;
     image.data.assign(36, 127);
-    fs::create_directories(root / "images");
+    fs::create_directories(root / "images/directory.png");
     const auto source = root / "images/source.png";
     check(nn::save_image(image, source.string(), -1), "create geometry source photo");
     {
@@ -255,6 +255,7 @@ int output_self_check() {
         out << R"({"camera_model":"PINHOLE","w":4,"h":3,"fl_x":4,"fl_y":4,)"
                R"("cx":2,"cy":1.5,"ply_file_path":"missing.ply","frames":[)"
                R"({"file_path":"images/absent.png","fl_x":9,)" << pose << ','
+            << R"({"file_path":"images/directory.png","fl_x":8,)" << pose << ','
             << R"({"file_path":"images/source.png",)" << pose << "]}";
     }
     const auto ds = app::parse_geometry_dataset(root.string(), "images");

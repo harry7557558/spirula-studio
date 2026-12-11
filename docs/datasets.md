@@ -31,16 +31,13 @@ An E57 laser scan is not read in place: it is written out once as a Nerfstudio
 dataset (below, "E57 laser scans"), which then opens like any other.
 
 Default subdirectory names: `images/`, `masks/`, `depths/`, `normals/`.
-
-### COLMAP
-
 The COLMAP reconstruction directory is auto-detected over
 `{sparse/0, colmap/sparse/0, sparse, colmap, .}` unless `recon_dir` is set.
 An image name in `images.txt` / `images.bin` is relative to the image folder,
 as COLMAP writes it; a name relative to the dataset instead
 (`images/frame_000001.png`, which some exporters write) is accepted when that
-is where the file is. COLMAP masks, depths and normals are looked up by the
-name relative to the image folder.
+is where the file is. Masks, depths and normals are then looked up by the
+name relative to the image folder, as always.
 
 ### Nerfstudio per-frame maps
 
@@ -783,7 +780,10 @@ the geometric median of all camera positions are rejected (default: off).
 
 `require_image_files=false` keeps frames whose image file is missing — the
 standalone viewer uses this to load camera poses from a dataset shipped
-without pixels.
+without pixels. Geometry processes only photos it can resolve. For Metashape,
+it matches whole names from the project photo table or camera labels. This
+prevents a partial match from applying a missing photo's calibration to a
+different photo.
 
 ## Resolution
 

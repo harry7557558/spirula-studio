@@ -451,7 +451,7 @@ ParsedDataset parse_nerfstudio_meta(const JsonValue& meta,
             continue;
         }
         const fs::path abs = (root / file_path).lexically_normal();
-        if (cfg.require_image_files && !fs::exists(abs)) {
+        if (cfg.require_image_files && !fs::is_regular_file(abs)) {
             std::fprintf(stderr, "%s %s\n", dmsg::word_warning.get(),
                          spirula::i18n::format(dmsg::image_missing,
                                                {file_path}).c_str());

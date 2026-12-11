@@ -136,6 +136,9 @@ struct DatasetParserConfig {
     // Pixel-only tools can proceed without the PLY named by transforms.json.
     bool allow_missing_seed_pointcloud = false;
 
+    // Require whole photo names when resolving Metashape cameras for geometry.
+    bool require_resolved_metashape_photo = false;
+
     // Fraction of training images held out for validation (linspace-spread,
     // matching get_train_eval_split_fraction). 0 = no validation set.
     float validation_fraction = 0.0f;
