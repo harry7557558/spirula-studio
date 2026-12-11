@@ -49,10 +49,14 @@ def check(exe, root):
     seed = root / "seed"
     config = json.loads((seed / "config.json").read_text(encoding="utf-8"))
     assert config["preset"] == "hdr" and config["ssim_lambda"] == .25
-    for case, saved, positional, expected in (("implicit", "hdr", [], "hdr"),
-                                               ("override", "hdr", ["3dgs"], "3dgs"),
-                                               ("legacy", None, [], "3dgs"),
-                                               ("label", 'Studio "HDR"', [], 'Studio "HDR"')):
+    for case, saved, positional, overrides, expected, ssim in (
+        ("implicit", "hdr", [], [], "hdr", .25),
+        ("override", "hdr", ["3dgs"], [], "3dgs", .25),
+        ("reapply", "hdr", ["hdr"], [], "hdr", .1),
+        ("explicit", "hdr", ["hdr"], ["--ssim-lambda", "0.2"], "hdr", .2),
+        ("legacy", None, [], [], "3dgs", .25),
+        ("label", 'Studio "HDR"', [], [], 'Studio "HDR"', .25),
+    ):
         run = root / case
         run.mkdir()
         for product in ("seed_step-000000001.tar", "seed_step-000000001.ply"):
@@ -66,7 +70,7 @@ def check(exe, root):
         cfg_path.write_text(json.dumps(fields), encoding="utf-8")
         # The CLI appends when two runs start in the same second.
         shutil.rmtree(data / "logs")
-        train(*positional, "--resume", str(run), "--disable-viewer", "1")
+        train(*positional, "--resume", str(run), "--disable-viewer", "1", *overrides)
         record = json.loads((run / "run.json").read_text(encoding="utf-8"))
         assert (record["status"], record["start_step"], record["final_step"]) == ("completed", 1, 2), record
         restored = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -76,8 +80,9 @@ def check(exe, root):
         print(f"{case}: log/config.json/run.json={actual}; ssim_lambda={restored['ssim_lambda']}; "
               f"steps=1->2; device={record['device']}", flush=True)
         assert actual == (expected,) * 3, f"{case}: expected {expected!r} in all three records"
+        assert restored["ssim_lambda"] == ssim, restored["ssim_lambda"]
         changed_fields = {key for key, value in config.items() if restored[key] != value}
-        assert not changed_fields - {"preset", "resume", "output_dir_prefix", "output_dir_name"}, changed_fields
+        assert not changed_fields - {"preset", "resume", "output_dir_prefix", "output_dir_name", "ssim_lambda"}, changed_fields
 
 
 if __name__ == "__main__":

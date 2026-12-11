@@ -65,6 +65,8 @@ static void literal_none_options() {
     TrainConfig cli, saved;
     cli.resume = saved.resume = "checkpoint";
     cli.data_format = saved.data_format = "colmap";
+    cli.background_transparency_suppression = saved.background_transparency_suppression = "noise";
+    cli.background_match_luminance = saved.background_match_luminance = true;
     std::set<std::string> seen;
     const auto option = [&](const char* flag, const char* value) {
         const char* argv[] = {flag, value};
@@ -74,14 +76,18 @@ static void literal_none_options() {
     option("--orientation-method", "none");
     option("--center-method", "none");
     option("--densify-loss-map-mode", "none");
+    option("--background-transparency-suppression", "none");
     option("--resume", "none");
     option("--data-format", "none");
     train_config_from_json(json_parse(R"({
         "orientation_method": "none", "center_method": "none", "densify_loss_map_mode": "none",
-        "resume": null, "data_format": ""
+        "background_transparency_suppression": "none", "resume": null, "data_format": ""
     })"), saved);
     check(cli.resume.empty() && saved.resume.empty(), "none clears a resume path");
     check(cli.data_format.empty() && saved.data_format.empty(), "none restores format detection");
+    check(cli.background_transparency_suppression == saved.background_transparency_suppression &&
+              !spirula::build_step_config(cli, {}, 0).background.match_luminance,
+          "none disables background suppression settings");
 
     const auto transform = [](const TrainConfig& cfg) {
         const double camera[] = {1,   0,    0, 2,

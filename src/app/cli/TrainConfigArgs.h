@@ -27,7 +27,8 @@ inline void parse_token(float& out, const std::string& key, const std::string& v
 }
 inline void parse_token(std::string& out, const std::string& key, const std::string& v) {
     if (v == "none" && (key == "orientation_method" || key == "center_method" ||
-                        key == "densify_loss_map_mode")) {
+                        key == "densify_loss_map_mode" ||
+                        key == "background_transparency_suppression")) {
         out = v;
         return;
     }
