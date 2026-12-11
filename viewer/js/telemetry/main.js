@@ -695,22 +695,30 @@ function scrubReport(text) {
   return text.split('\n').filter((l) => !/first fix|unix|utc/i.test(l)).join('\n');
 }
 
+function appendLine(parent, text, tag = 'span') {
+  const line = document.createElement(tag);
+  line.textContent = text;
+  if (parent.firstChild) parent.append(document.createElement('br'));
+  parent.append(line);
+  return line;
+}
+
 function updateLegend() {
   const c = state.clips[state.active];
-  if (!c) { dom.legend.innerHTML = ''; dom.report.textContent = '—'; return; }
+  dom.legend.replaceChildren();
+  if (!c) { dom.report.textContent = '—'; return; }
   const ck = c.meta.check || {};
-  const bits = [`<b>${clipLabel(c, state.active)}</b>`];
-  bits.push(`${c.meta.carrier}${c.meta.camera ? ` · ${c.meta.camera}` : ''}`);
+  appendLine(dom.legend, clipLabel(c, state.active), 'b');
+  appendLine(dom.legend, `${c.meta.carrier}${c.meta.camera ? ` · ${c.meta.camera}` : ''}`);
   const s = [];
   if (c.gyro) s.push(`gyro ${fmtHz(ck.gyro && ck.gyro.rate)}`);
   if (c.accel) s.push(`accel ${fmtHz(ck.accel && ck.accel.rate)}`);
   if (c.att) s.push(`attitude ${fmtHz(ck.orientation && ck.orientation.rate)}`);
   if (c.gps) s.push(`gps ${fmtHz(effectiveHz(ck.gps))}`);
   if (c.expo) s.push(c.kind === 'photos' ? `exposure ${c.expo.n} photos` : `exposure ${fmtHz(c.expo.rate)}`);
-  if (s.length) bits.push(s.join(' · '));
+  if (s.length) appendLine(dom.legend, s.join(' · '));
   const w = (ck.warnings || []).slice(0, 4);
-  for (const x of w) bits.push(`<span class="warn">⚠ ${escapeHtml(x)}</span>`);
-  dom.legend.innerHTML = bits.join('<br>');
+  for (const x of w) appendLine(dom.legend, `⚠ ${x}`).className = 'warn';
   dom.credit.textContent = (state.frame && !opts.privacy && opts.basemap !== 'none') ? tiles.credit() : '';
   updateColorbar();
 }
@@ -767,7 +775,8 @@ function updateReadout() {
   const ex = exposureText(c, t);
   if (ex) out.push(ex);
   if (c.kind === 'photos' && !opts.privacy && c.photos[Math.round(t)]) out.push(c.photos[Math.round(t)].name);
-  dom.readout.innerHTML = out.map(escapeHtml).join('<br>');
+  dom.readout.replaceChildren();
+  for (const line of out) appendLine(dom.readout, line);
 }
 
 function updateScaleBar() {
@@ -837,7 +846,6 @@ function fmtClock(t) {
   const s = Math.max(0, t), m = Math.floor(s / 60);
   return `${m}:${(s % 60).toFixed(2).padStart(5, '0')}`;
 }
-function escapeHtml(s) { return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
 function turboCss(x) {
   const r = 0.13572138 + x * (4.6153926 + x * (-42.66032258 + x * (132.13108234 + x * (-152.94239396 + x * 59.28637943))));
   const g = 0.09140261 + x * (2.19418839 + x * (4.84296658 + x * (-14.18503333 + x * (4.27729857 + x * 2.82956604))));
