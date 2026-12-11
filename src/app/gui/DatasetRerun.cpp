@@ -627,6 +627,8 @@ void GuiApp::restore_record_rows(const DatasetRecord& rec) {
     job.mask_clicks = _mask.clicks;
     restore_record_inputs(rec, job, _sfm_job.camera_model);
     _sources = job.inputs;
+    for (PrepInput& s : _sources) refresh_photo_input_props(s);
+    refresh_subcameras(_sources);
     if (!job.mask_clicks.empty()) {
         _mask.clicks = job.mask_clicks;
         int objects = 1;

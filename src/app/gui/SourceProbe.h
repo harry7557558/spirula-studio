@@ -36,7 +36,8 @@ class SourceProbe {
 public:
     ~SourceProbe();
 
-    SourceProbeInfo get(const std::string& path, const std::string& ffmpeg_exe, bool video);
+    SourceProbeInfo get(const std::string& path, const std::string& ffmpeg_exe, bool video,
+                        const SubfolderFilter& filter = {});
     void invalidate();
     void stop();
     // The preview's gate (app/gui/PreviewFrames.h): while it allows, a MAX 2
@@ -51,6 +52,7 @@ private:
         std::string path;
         std::string ffmpeg_exe;
         bool video = false;
+        SubfolderFilter filter;
         std::shared_ptr<std::atomic<bool>> cancel;
     };
 

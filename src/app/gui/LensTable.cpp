@@ -128,18 +128,22 @@ std::string PhotoGroup::key() const {
            std::to_string(rank);
 }
 
-PhotoScan scan_photo_groups(const std::string& dir, bool turn) {
+PhotoScan scan_photo_groups(const std::string& dir, bool turn,
+                            const SubfolderFilter& filter) {
     PhotoScan out;
 #ifdef SS_TOOL_SFM
     std::vector<fs::path> files;
     std::error_code ec;
     for (fs::recursive_directory_iterator it(dir, fs::directory_options::follow_directory_symlink, ec), end;
          !ec && it != end; it.increment(ec)) {
-        if (it->is_directory(ec) && it->path().filename() == "masks") {
-            it.disable_recursion_pending();
+        if (it->is_directory(ec)) {
+            if (!filter.include_subfolders || it->path().filename() == "masks")
+                it.disable_recursion_pending();
             continue;
         }
-        if (it->is_regular_file(ec) && is_image_file(it->path())) files.push_back(it->path());
+        if (it->is_regular_file(ec) && is_image_file(it->path()) &&
+            filter.allows(rel_folder(it->path(), dir)))
+            files.push_back(it->path());
     }
     std::sort(files.begin(), files.end());
     // What the run's features will say of each, so sfm's own grouping applies.
@@ -215,6 +219,7 @@ PhotoScan scan_photo_groups(const std::string& dir, bool turn) {
 #else
     (void)dir;
     (void)turn;
+    (void)filter;
 #endif
     return out;
 }
@@ -572,9 +577,12 @@ const FactoryFit* FactoryLensProbe::get(const std::string& path, int track,
                       [=](FactoryFit& out) { return fit_factory_lens(path, track, model, out); });
 }
 
-const PhotoScan* PhotoGroupProbe::get(const std::string& dir, bool turn) {
-    return _cache.get(dir + (turn ? "\nturn" : ""), [=](PhotoScan& out) {
-        out = scan_photo_groups(dir, turn);
+const PhotoScan* PhotoGroupProbe::get(const std::string& dir, bool turn,
+                                      const SubfolderFilter& filter) {
+    const std::string fk = filter.key();
+    const std::string k = dir + (turn ? "\nturn" : "") + (fk.empty() ? "" : "\n" + fk);
+    return _cache.get(k, [=](PhotoScan& out) {
+        out = scan_photo_groups(dir, turn, filter);
         return true;
     });
 }

@@ -478,6 +478,7 @@ PreviewSource GuiApp::preview_source_for(const PrepInput& in, const std::string&
     src.look.auto_rotate = _sfm_job.prep.auto_rotate;
     src.clip_start = in.clip_start;
     src.clip_end = in.clip_end;
+    src.subfolders = subfolder_filter(in);
     const app::Pano360Options pano = input_pano(_sfm_job.prep.pano, in);
     if (in.pano360.valid() && pano.mode != app::Pano360Mode::Off) {
         src.look.eac = in.pano360;

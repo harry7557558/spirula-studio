@@ -420,6 +420,32 @@ static void output_outside_camera_folder(const fs::path& root) {
     SS_CHECK(fs::path(gui::default_workspace({elsewhere})) == root / "clips" / "walk_dataset");
 }
 
+static void subfolder_smart_default(const fs::path& root) {
+    const fs::path mixed = root / "mixed_photos";
+    fs::create_directories(mixed / "extra");
+    fs::create_directories(mixed / "rejected");
+    std::ofstream(mixed / "r0.jpg") << "x";
+    std::ofstream(mixed / "extra" / "e0.jpg") << "x";
+    std::ofstream(mixed / "rejected" / "x0.jpg") << "x";
+
+    const gui::PrepInput off = gui::make_source(mixed.string(), true, false);
+    SS_CHECK(!off.include_subfolders && off.has_root_photos);
+    SS_CHECK(off.available_subfolders == (std::vector<std::string>{"extra", "rejected"}));
+
+    const gui::PrepInput on = gui::make_source(mixed.string(), true, true);
+    SS_CHECK(on.include_subfolders && on.has_root_photos);
+
+    const fs::path nested_only = root / "nested_only";
+    fs::create_directories(nested_only / "cam0");
+    fs::create_directories(nested_only / "cam1");
+    std::ofstream(nested_only / "cam0" / "a.jpg") << "x";
+    std::ofstream(nested_only / "cam1" / "b.jpg") << "x";
+
+    const gui::PrepInput smart = gui::make_source(nested_only.string(), true, false);
+    SS_CHECK(smart.include_subfolders && !smart.has_root_photos);
+    SS_CHECK(smart.available_subfolders == (std::vector<std::string>{"cam0", "cam1"}));
+}
+
 int main() {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path root = fs::temp_directory_path() /
@@ -440,6 +466,7 @@ int main() {
     flat_row_under_360();
     mixed_360_rows();
     output_outside_camera_folder(root);
+    subfolder_smart_default(root);
     fs::remove_all(root);
     std::printf("batch_process_test: %d failures\n", failures);
     return failures ? 1 : 0;

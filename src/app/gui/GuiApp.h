@@ -829,8 +829,11 @@ private:
     void handle_dialog_result(const std::vector<std::string>& paths);
     // Take paths onto the input list; `replace` clears a fresh pick's inputs.
     // Sets defaults and the output folder; false means no input was accepted.
-    bool add_sources(const std::vector<std::string>& paths, bool replace);
+    bool add_sources(const std::vector<std::string>& paths, bool replace,
+                     std::optional<bool> include_subfolders_override = std::nullopt);
     void replace_source(size_t input, const std::string& path);
+    void on_source_subfolders_changed(size_t input);
+    void apply_include_subfolders_default(bool reapply_presets = true);
     // Re-derive what is a function of the list: the sub-folder each input's
     // images go into, and the default workspace.
     void refresh_sources();
@@ -1551,6 +1554,9 @@ private:
     // Masks sitting beside the photos are adopted automatically; this is the
     // way out for a folder whose masks/ describes something else.
     bool _use_found_masks = true;
+    // Smart default: when off, photo folders with root photos skip subfolders
+    // unless the user includes them; folders with only subfolder photos still include.
+    bool _include_subfolders = false;
     // Those masks are white where the image is REMOVED, the other convention
     // in the wild. Declared once here; the run normalizes what it writes.
     bool _flip_found_masks = false;

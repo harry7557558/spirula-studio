@@ -1498,6 +1498,8 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
                 rows[i].pano_follows = rates.rows[i].pano_follows;
                 rows[i].stitch = rates.rows[i].stitch;
                 rows[i].pano_size = rates.rows[i].pano_size;
+                rows[i].include_subfolders = rates.rows[i].include_subfolders;
+                rows[i].excluded_subfolders = rates.rows[i].excluded_subfolders;
             }
         if (same_rows(clicks)) {
             job.mask_clicks = clicks.clicks;

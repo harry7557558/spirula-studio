@@ -43,7 +43,8 @@ struct PhotoScan {
 
 // Every photo's size and EXIF under `dir`, as `turn` (a re-encode baking the
 // EXIF orientation in) writes it. Slow: a header read per photo.
-PhotoScan scan_photo_groups(const std::string& dir, bool turn);
+PhotoScan scan_photo_groups(const std::string& dir, bool turn,
+                            const SubfolderFilter& filter = {});
 
 // The scan of a row's folder, or nullptr while there is none: `rel` is where
 // lens_rows puts it under images/.
@@ -207,7 +208,8 @@ private:
 };
 class PhotoGroupProbe {
 public:
-    const PhotoScan* get(const std::string& dir, bool turn);
+    const PhotoScan* get(const std::string& dir, bool turn,
+                         const SubfolderFilter& filter = {});
 
 private:
     BackgroundCache<PhotoScan> _cache;

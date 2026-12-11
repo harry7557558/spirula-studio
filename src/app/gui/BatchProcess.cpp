@@ -712,7 +712,7 @@ bool batch_build_dataset_job(const BatchRow& row, const std::string& ffmpeg_exe,
         }
     }
     for (const std::string& p : row.sources)
-        sources.push_back(make_source(p, settings.use_found_masks));
+        sources.push_back(make_source(p, settings.use_found_masks, settings.include_subfolders));
     probe_sources(sources, ffmpeg_exe, builtin);
 
     if (!from_file) {
