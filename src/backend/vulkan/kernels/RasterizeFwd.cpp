@@ -22,7 +22,7 @@ struct RasterFwd2dParams {
     uint32_t I, n_isects, width, height, tile_width, tile_height, macro_log2;
     uint32_t out_depth_on;
     float kernel_cut;
-    uint32_t _pad0;
+    float wrap_x;
 };
 static_assert(sizeof(RasterFwd2dParams) == 11 * 8 + 10 * 4,
               "params layout must match the slang struct");
@@ -159,7 +159,7 @@ launch_raster_2d_fwd(
     const DeviceVector<int32_t>& flatten_ids,
     int macro_log2,
     DistortionType dist_type, bool output_median, bool output_depth,
-    const SplatScoreRender& score, float kernel_cut) {
+    const SplatScoreRender& score, float kernel_cut, float wrap_x) {
     const int64_t batch = tile_offsets.size<0>();
     const uint32_t tile_height = (uint32_t)tile_offsets.size<1>();
     const uint32_t tile_width = (uint32_t)tile_offsets.size<2>();
@@ -191,6 +191,7 @@ launch_raster_2d_fwd(
     p.tile_height = tile_height;
     p.macro_log2 = (uint32_t)macro_log2;
     p.kernel_cut = kernel_cut;
+    p.wrap_x = wrap_x;
 
     // Spec IDs as in the 3dgut entry; only the score map reads gaussian_ids.
     const bool packed = score.enabled() && gaussian_ids.data_ptr();
@@ -233,7 +234,8 @@ std::tuple<
     bool output_median,
     bool output_depth,
     SplatScoreRender score,
-    float kernel_cut
+    float kernel_cut,
+    float wrap_x
 ) {
     // The 2D fragment reads only the screen buffer (as in the CUDA path);
     // num_splats / gaussian_ids reach the kernel for the score map alone.
@@ -241,7 +243,7 @@ std::tuple<
     return launch_raster_2d_fwd(num_splats, gaussian_ids, splats_s, image_width,
                                 image_height, tile_offsets, flatten_ids,
                                 macro_log2, dist_type, output_median,
-                                output_depth, score, kernel_cut);
+                                output_depth, score, kernel_cut, wrap_x);
 }
 
 std::tuple<
@@ -264,13 +266,14 @@ std::tuple<
     bool output_median,
     bool output_depth,
     SplatScoreRender score,
-    float kernel_cut
+    float kernel_cut,
+    float wrap_x
 ) {
     (void)splats_w;
     return launch_raster_2d_fwd(num_splats, gaussian_ids, splats_s, image_width,
                                 image_height, tile_offsets, flatten_ids,
                                 macro_log2, dist_type, output_median,
-                                output_depth, score, kernel_cut);
+                                output_depth, score, kernel_cut, wrap_x);
 }
 
 namespace {

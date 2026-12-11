@@ -161,7 +161,7 @@ void run_mode(bool packed, DensifyAccumMode accum_mode) {
                                              W, H, tile_offsets, flatten_ids,
                                              macro_log2,
                                              DistortionType::None, false, true,
-                                             SplatScoreRender{}, 0.0f);
+                                             SplatScoreRender{}, 0.0f, 0.0f);
     backend::device_synchronize();
     auto& renders = std::get<0>(rout);
     auto& render_Ts = std::get<1>(rout);

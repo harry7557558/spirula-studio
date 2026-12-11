@@ -498,6 +498,12 @@ void forward_3dgs(
             engine().camera.model_str, engine().camera.distortion_str, primitive == "2dgs");
     else
         ellipse.max_sigma = engine().fwd.kernel_cut;
+    // A panorama's 2D splats wrap round its seam (fx = width / 2 pi: one turn is the width).
+    const float wrap_x =
+        !engine_primitive_eval3d(primitive) &&
+                engine().camera.model == CameraModelType::EQUIRECTANGULAR
+            ? (float)engine().camera.width : 0.0f;
+    ellipse.wrap_x = wrap_x;
     ellipse.by_tile_only = stochastic && !_engine_stochastic_depth_sorted();
 
     auto& bin = bin_choice();
@@ -598,7 +604,7 @@ void forward_3dgs(
             in_splats, engine().fwd.splats_s, engine().fwd.gaussian_ids,
             (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
             tile_offsets, flatten_ids, engine().fwd.macro_log2,
-            dist_type, output_median, output_depth, score, engine().fwd.kernel_cut);
+            dist_type, output_median, output_depth, score, engine().fwd.kernel_cut, wrap_x);
         renders = r; render_Ts = rTs; last_ids = lids; render_median = med; distortions = dist;
     } else if (primitive == "mip") {
         auto [r, rTs, lids, dist, med] = rasterize_to_pixels_mip_fwd(
@@ -606,7 +612,7 @@ void forward_3dgs(
             in_splats, engine().fwd.splats_s, engine().fwd.gaussian_ids,
             (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
             tile_offsets, flatten_ids, engine().fwd.macro_log2,
-            dist_type, output_median, output_depth, score, engine().fwd.kernel_cut);
+            dist_type, output_median, output_depth, score, engine().fwd.kernel_cut, wrap_x);
         renders = r; render_Ts = rTs; last_ids = lids; render_median = med; distortions = dist;
     } else if (engine_primitive_eval3d(primitive)) {
         auto fn = primitive == "2dgs" ? rasterize_to_pixels_2dgs_fwd

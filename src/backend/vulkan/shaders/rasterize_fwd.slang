@@ -98,7 +98,7 @@ struct RasterFwd2dParams {
     uint32_t macro_log2;
     uint32_t out_depth_on;  // 0: nothing reads the depth, out_depth unbound
     float kernel_cut;  // Primitive3DGS::kernel_vis: > 0 cut and renormalized, 0 gaussian
-    uint32_t _pad0;
+    float wrap_x;      // > 0: x repeats every wrap_x pixels (an equirect panorama)
 };
 
 [shader("compute")]
@@ -183,6 +183,10 @@ void rasterize_fwd_2d(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
             f.conic = scr2_conic(r);
             f.opac = scr2_opac(r);
             f.rgb = scr2_rgb(r);
+            // Across the seam: the copy of the splat nearest this micro-tile.
+            if (p.wrap_x > 0.0f)
+                f.xy.x += p.wrap_x *
+                          round((mt_bx0 + 0.5f * float(TILE_SIZE_X) - f.xy.x) / p.wrap_x);
             _batch_2d[tid] = f;
             if (f.opac > ALPHA_THRESHOLD) {
                 float kk = 0.5f / kernel_reach(f.opac, p.kernel_cut);
