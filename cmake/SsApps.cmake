@@ -490,6 +490,12 @@ if(SS_TEST_WEBP_INCLUDE_DIR AND SS_TEST_WEBP_LIBRARY)
     target_compile_definitions(webp_reader_test PRIVATE SS_TEST_WEBP_ENCODER=1)
 endif()
 
+option(SS_SOG_TEST_HOOKS "Count SOG texture decodes in splat_formats_test" OFF)
+if(SS_SOG_TEST_HOOKS)
+    set_property(SOURCE ${SS_SRC}/checkpoint/SplatSog.cpp APPEND PROPERTY COMPILE_DEFINITIONS SS_SOG_TEST_HOOKS=1)
+    target_compile_definitions(splat_formats_test PRIVATE SS_SOG_TEST_HOOKS=1)
+endif()
+
 if(SS_BUILD_SAM)
     add_executable(dense_camera_test
         ${SS_SRC}/app/tests/dense_camera_test.cpp
