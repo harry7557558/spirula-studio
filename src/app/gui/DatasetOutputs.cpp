@@ -167,8 +167,8 @@ void GuiApp::open_partition_panel(const DatasetFolders& f) {
     PartitionPanel::Hooks hooks;
     hooks.log = [this](const std::string& s) { log(s); };
     hooks.open_splat = [this](const std::string& path) { request_open_splat(path); };
-    hooks.queue_batch = [this, f](const std::string& partition, int n) {
-        open_partition_queue(f, partition, n);
+    hooks.queue_batch = [this, f](const std::string& partition, int n, const std::string& roi) {
+        open_partition_queue(f, partition, n, roi);
         return 0;
     };
     hooks.open_batch = [this] {
@@ -186,6 +186,7 @@ void GuiApp::open_roi_editor(const std::string& dataset, const std::string& file
     // save re-reads it -- unless a run owns the session.
     hooks.changed = [this](const std::string& ds) {
         _roi_files_for.clear();
+        _partition_panel.regions_changed(ds);
         std::error_code ec;
         const TrainRunner::Phase ph = _runner.phase();
         if (!_cfg.data.empty() && fs::equivalent(ds, _cfg.data, ec) &&

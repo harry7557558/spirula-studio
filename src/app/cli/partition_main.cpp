@@ -7,6 +7,7 @@
 #include "checkpoint/SplatMerge.h"
 #include "checkpoint/SplatPly.h"
 #include "data/DatasetParser.h"
+#include "data/RoiDocument.h"
 #include "data/ScenePartition.h"
 #include "data/SparseEdit.h"
 #include "i18n/Locale.h"
@@ -57,6 +58,7 @@ void usage() {
     help_row("--max-projected-points <n>", P::opt_max_projected);
     help_row("--projection-depth-slack <fraction>", P::opt_projection_depth);
     help_row("--source auto|tracks|projection|proximity", P::opt_source);
+    help_row("--roi-region <name|file|off>", P::opt_roi_region);
     help_row("-o, --output <file>", P::opt_output);
     std::fprintf(stderr, "\n%s\n", P::head_merge.get());
     help_row("--runs <dir>", P::opt_runs);
@@ -72,7 +74,7 @@ int bad_value(const char* value, const char* flag) {
 
 int run_split(int argc, char** argv) {
     spirula::PartitionOptions opt;
-    std::string dataset, output;
+    std::string dataset, output, roi_setting;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> const char* {
@@ -106,7 +108,8 @@ int run_split(int argc, char** argv) {
         else if (a == "--source") {
             const char* v = next();
             if (!spirula::covisibility_source_from_name(v, opt.source)) return bad_value(v, "--source");
-        } else if (a == "-o" || a == "--output") output = next();
+        } else if (a == "--roi-region") roi_setting = next();
+        else if (a == "-o" || a == "--output") output = next();
         else if (!a.empty() && a[0] == '-') {
             std::fprintf(stderr, "unknown option '%s'\n\n", a.c_str());
             usage();
@@ -131,8 +134,21 @@ int run_split(int argc, char** argv) {
                                {(long long)ds.num_cameras, (long long)ds.points.num(),
                                 tracks.empty() ? P::word_no.get() : P::word_yes.get()}).c_str());
 
+    const spirula::RoiChoice roi_choice = spirula::resolve_roi_setting(roi_setting, dataset);
+    const std::shared_ptr<const spirula::Region> roi = spirula::read_roi_choice(roi_choice);
+    opt.roi_region = spirula::roi_setting_of(roi_choice, dataset);
+
     auto log = [](const std::string& s) { std::printf("%s\n", s.c_str()); };
-    const spirula::Covisibility cov = spirula::build_covisibility(ds, &tracks, opt, log);
+    spirula::RegionCrop crop;
+    if (roi) {
+        crop = spirula::crop_to_region(ds, &tracks, *roi, opt, log);
+        std::printf("%s\n", format(P::log_roi, {roi_choice.path, (long long)crop.frames.size(),
+                                                (long long)ds.num_cameras, (long long)crop.points.size(),
+                                                (long long)ds.points.num()}).c_str());
+    } else {
+        crop.cov = spirula::build_covisibility(ds, &tracks, opt, log);
+    }
+    const spirula::Covisibility& cov = crop.cov;
     if (cov.camera_graph_built)
         std::printf("%s\n", format(P::log_covisibility,
                                    {spirula::covisibility_source_name(cov.source),
@@ -140,7 +156,9 @@ int run_split(int argc, char** argv) {
     else
         std::printf("%s\n", format(P::log_covisibility_without_graph,
                                    {spirula::covisibility_source_name(cov.source)}).c_str());
-    const spirula::ScenePartition part = spirula::partition_scene(ds, cov, opt);
+    const spirula::ScenePartition part =
+        roi ? spirula::uncrop_partition(spirula::partition_scene(crop.ds, cov, opt), ds, crop)
+            : spirula::partition_scene(ds, cov, opt);
     char cut[32];
     std::snprintf(cut, sizeof cut, "%.1f", 100.0 * part.cut_fraction);
     std::printf("%s\n", format(P::log_summary, {part.num_parts, cut,

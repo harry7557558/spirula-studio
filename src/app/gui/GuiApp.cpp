@@ -905,17 +905,14 @@ void GuiApp::draw_render_exit_modal() {
 void GuiApp::open_resume(const std::string& path) {
     if (path.empty() || native_work_busy() || training_busy()) return;
     TrainConfig cfg;
-    std::string preset = _preset;
+    std::string preset;
     try {
         TrainConfig request;
         request.resume = path;
         request.finish_command = _cfg.finish_command;
-        cfg = ckpt::build_resume_config(request, "", {});
+        cfg = ckpt::build_resume_config(request, "", {}, &preset);
         if (!fs::is_directory(fs::u8path(cfg.data)))
             throw std::runtime_error("the run's dataset folder no longer exists: " + cfg.data);
-        const auto run = ckpt::resolve_checkpoint(path).run_dir;
-        if (const auto* name = json_parse_file((run / "config.json").string()).find("preset"))
-            if (!name->as_string().empty()) preset = name->as_string();
     } catch (const std::exception& e) {
         _resume_error = i18n::format(msg::resume_failed, {e.what()});
         _open_resume_error = true;
