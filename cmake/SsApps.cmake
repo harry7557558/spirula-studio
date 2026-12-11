@@ -544,6 +544,10 @@ add_executable(frame_clock_test ${SS_SRC}/app/tests/frame_clock_test.cpp)
 ss_configure_app(frame_clock_test)
 add_test(NAME frame_clock_test COMMAND frame_clock_test)
 
+add_executable(cursor_zoom_test ${SS_SRC}/app/gui/tests/cursor_zoom_test.cpp)
+ss_configure_app(cursor_zoom_test)
+add_test(NAME cursor_zoom_test COMMAND cursor_zoom_test)
+
 # "Run name" wildcards against the folder names they expand to.
 add_executable(run_name_test ${SS_SRC}/app/tests/run_name_test.cpp)
 ss_configure_app(run_name_test)
