@@ -1,5 +1,7 @@
 #include "app/TrainerCore.h"
+#include "app/cli/TrainConfigArgs.h"
 #include "config/TrainConfigJson.h"
+#include "kernels/loss/PerPixelLoss.cuh"
 
 #include <cmath>
 #include <cstdio>
@@ -57,6 +59,74 @@ static void saved_config() {
     cfg.primitive = "3dgs";
     cfg.quantization_level = 2;
     check(!spirula::train_config_error(cfg).empty(), "quantization validation is preserved");
+}
+
+static void literal_none_options() {
+    TrainConfig cli, saved;
+    cli.resume = saved.resume = "checkpoint";
+    cli.data_format = saved.data_format = "colmap";
+    cli.background_transparency_suppression = saved.background_transparency_suppression = "noise";
+    cli.background_match_luminance = saved.background_match_luminance = true;
+    std::set<std::string> seen;
+    const auto option = [&](const char* flag, const char* value) {
+        const char* argv[] = {flag, value};
+        int i = 0;
+        check(spirula::train_cli::set_config_field(cli, flag, 2, argv, i, seen), flag);
+    };
+    option("--orientation-method", "none");
+    option("--center-method", "none");
+    option("--densify-loss-map-mode", "none");
+    option("--background-transparency-suppression", "none");
+    option("--resume", "none");
+    option("--data-format", "none");
+    train_config_from_json(json_parse(R"({
+        "orientation_method": "none", "center_method": "none", "densify_loss_map_mode": "none",
+        "background_transparency_suppression": "none", "resume": null, "data_format": ""
+    })"), saved);
+    check(cli.resume.empty() && saved.resume.empty(), "none clears a resume path");
+    check(cli.data_format.empty() && saved.data_format.empty(), "none restores format detection");
+    check(cli.background_transparency_suppression == saved.background_transparency_suppression &&
+              !spirula::build_step_config(cli, {}, 0).background.match_luminance,
+          "none disables background suppression settings");
+
+    const auto transform = [](const TrainConfig& cfg) {
+        const double camera[] = {1,   0,    0, 2,
+                                 0, 0.8, -0.6, 3,
+                                 0, 0.6,  0.8, 4};
+        std::array<double, 16> t;
+        dsparse::compute_normalized_transform(camera, 1, t.data(), nullptr, nullptr,
+                                              cfg.orientation_method, cfg.center_method, false);
+        return t;
+    };
+    const std::array<double, 16> identity = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    check(transform(saved) == identity, "saved none leaves the tilted, offset camera unchanged");
+    check(transform(cli) == transform(saved), "CLI and saved none produce the same camera transform");
+    check(transform(TrainConfig{}) != identity, "default normalization moves the fixture");
+
+    const auto loss = [](const TrainConfig& cfg) {
+        return spirula::build_step_config(cfg, {}, 0).loss;
+    };
+    const auto active = loss(TrainConfig{});
+    check(active.loss_map_mode != (int)DensifyLossMapMode::None && active.compute_loss_map,
+          "auto computes a loss map at the test step");
+    for (const auto* cfg : {&saved, &cli}) {
+        try {
+            const auto disabled = loss(*cfg);
+            check(disabled.loss_map_mode == (int)DensifyLossMapMode::None && !disabled.compute_loss_map,
+                  "none disables the densification loss map at an active step");
+        } catch (const std::runtime_error& e) {
+            check(false, e.what());
+        }
+    }
+
+    for (const char* unset : {"None", "null", ""}) {
+        cli = saved;
+        option("--orientation-method", unset);
+        option("--center-method", unset);
+        option("--densify-loss-map-mode", unset);
+        check(cli.orientation_method.empty() && cli.center_method.empty() &&
+                  cli.densify_loss_map_mode.empty(), "legacy unset tokens still produce empty values");
+    }
 }
 
 static void test_suppress_initial_scales() {
@@ -342,7 +412,13 @@ static void validation_and_early_stop_options() {
           "unknown early_stop_metric rejected");
 }
 
-int main() {
+int main(int argc, char** argv) {
+    literal_none_options();
+    if (argc == 2 && std::string(argv[1]) == "--literal-none") {
+        if (failures) return 1;
+        std::puts("train_config_test: literal none OK");
+        return 0;
+    }
     presets();
     background_options();
     saved_config();
