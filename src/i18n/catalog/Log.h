@@ -4652,6 +4652,20 @@ SS_MSG(err_geometry_failed,
     TR("derinlik ve normal kestirimi başarısız oldu (günlüğe bakın). Yeniden "
        "kurmanın kendisi tamamlandı ve olduğu gibi eğitilebilir."));
 
+SS_MSG(image_weight,
+    EN("Image weight {1} for {0}: {2} images"),
+    JA("{0} の画像の重み {1}: {2} 枚"),
+    ZH_HANS("{0} 的图像权重 {1}：{2} 张"),
+    ZH_HANT("{0} 的影像權重 {1}：{2} 張"),
+    KO("{0}의 이미지 가중치 {1}: {2}장"),
+    DE("Bildgewicht {1} für {0}: {2} Bilder"),
+    FR("Poids d'image {1} pour {0} : {2} images"),
+    ES("Peso de imagen {1} para {0}: {2} imágenes"),
+    PT("Peso de imagem {1} para {0}: {2} imagens"),
+    IT("Peso immagine {1} per {0}: {2} immagini"),
+    NL("Beeldgewicht {1} voor {0}: {2} beelden"),
+    RU("Вес {1} для {0}, снимков: {2}"),
+    TR("{0} için görüntü ağırlığı {1}: {2} görüntü"));
 SS_MSG(progressive_stage,
     EN("Progressive resolution: 1/{0} of the loaded size from about step {1}"),
     JA("段階的な解像度: 約ステップ {1} から読み込みサイズの 1/{0}"),

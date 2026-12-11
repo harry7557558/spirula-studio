@@ -126,6 +126,7 @@ void append_point_seeds(SeedSplats& s, const ColmapPoints3D& pts,
 struct RunState {
     float train_frame_scale = 1.0f;
     int   steps_per_epoch = 1;   // optimizer steps per pass over the train set
+    float revisit_passes  = 1.0f;  // passes until the least drawn image returns (image_weights)
     bool  splat_linear = false;
     // Resolved against the dataset's lenses when the flag is unset; see
     // TrainerCore.cpp.
@@ -398,6 +399,7 @@ private:
     void seed_at_random();
     void set_mask_classes(DataManagerConfig& dm) const;
     void set_downscale_cache(DataManagerConfig& dm) const;
+    void set_image_weights(DataManagerConfig& dm);
     void set_alpha_config(DataManagerConfig& dm,
                           const std::vector<uint8_t>& alpha) const;
     // Swaps d's masks for what it shows of `roi`, ANDed with its own when
