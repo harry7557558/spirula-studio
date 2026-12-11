@@ -544,6 +544,14 @@ add_executable(frame_clock_test ${SS_SRC}/app/tests/frame_clock_test.cpp)
 ss_configure_app(frame_clock_test)
 add_test(NAME frame_clock_test COMMAND frame_clock_test)
 
+add_executable(frame_sink_cancel_test
+    ${SS_SRC}/app/tests/frame_sink_cancel_test.cpp
+    ${SS_SRC}/app/gui/render/FrameSink.cpp
+    ${SS_SRC}/app/gui/render/GifWriter.cpp)
+ss_configure_app(frame_sink_cancel_test)
+add_test(NAME frame_sink_cancel_test COMMAND frame_sink_cancel_test)
+set_tests_properties(frame_sink_cancel_test PROPERTIES TIMEOUT 40)
+
 # "Run name" wildcards against the folder names they expand to.
 add_executable(run_name_test ${SS_SRC}/app/tests/run_name_test.cpp)
 ss_configure_app(run_name_test)
