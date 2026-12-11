@@ -1680,7 +1680,8 @@ std::vector<Reconstruction> runMapper(Mapper& mapper, const MatchesDatabase& db,
             events::stage_end(Stage::GlobalInitialize);
             start = seedTrackedModels(mapper, *track, db.images.size(), cfg.manager, !cfg.quiet);
             ao.tag = "map";
-            models = assembleModels(mapper, start.empty() ? mapper.run() : growSeeded(mapper, std::move(start), !cfg.quiet),
+            models = assembleModels(mapper, start.empty() ? mapper.run(/*wall_budget=*/false)
+                                                           : growSeeded(mapper, std::move(start), !cfg.quiet),
                                     cfg.manager, ao, ast);
             if (!models.empty()) sfm::progress::model(models.front(), /*force=*/true);
             return models;
@@ -1714,10 +1715,11 @@ std::vector<Reconstruction> runMapper(Mapper& mapper, const MatchesDatabase& db,
 // the mapper held, then optionally another with every image on its own
 // intrinsics. src/sfm/README.md, "The finishing passes", has the reasoning.
 std::vector<Reconstruction> finishModels(Mapper& mapper,
-                                                std::vector<Reconstruction> models,
-                                                const SfmConfig& cfg, bool verbose,
-                                                double& secs) {
+                                         std::vector<Reconstruction> models,
+                                         const SfmConfig& cfg, bool verbose) {
     const double t0 = now();
+    const bool prof = MapProf::enabled();
+    double polish_s = 0, per_image_s = 0, free_rig_s = 0;
     // Nothing to release is a solve that ends where it started, and a line in
     // the log saying it ran.
     if (cfg.final_principal_point ||
@@ -1728,6 +1730,7 @@ std::vector<Reconstruction> finishModels(Mapper& mapper,
         if (verbose)
             L::err(Tag::Map, M::map_final_intrinsics,
                    {(long long)models.size(), format_duration(now() - t0)});
+        if (prof) polish_s = now() - t0;
     }
     if (cfg.final_per_image_intrinsics) {
         const double t1 = now();
@@ -1736,6 +1739,7 @@ std::vector<Reconstruction> finishModels(Mapper& mapper,
         if (verbose)
             L::err(Tag::Map, M::map_per_image_done,
                    {(long long)models.size(), format_duration(now() - t1)});
+        if (prof) per_image_s = now() - t1;
     }
     if (cfg.final_free_rig && mapper.rigs()) {
         const double t1 = now();
@@ -1743,8 +1747,14 @@ std::vector<Reconstruction> finishModels(Mapper& mapper,
         if (verbose)
             L::err(Tag::Map, M::map_free_rig_done,
                    {(long long)models.size(), format_duration(now() - t1)});
+        if (prof) free_rig_s = now() - t1;
     }
-    secs = now() - t0;
+    if (prof) {
+        const double secs = now() - t0;
+        L::diag(Tag::Map,
+                "[prof] intrinsics passes %.3f s: shared polish %.3f, per-image %.3f, free rig %.3f, other %.3f",
+                secs, polish_s, per_image_s, free_rig_s, secs - polish_s - per_image_s - free_rig_s);
+    }
     return models;
 }
 
@@ -3134,6 +3144,7 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
     mapopt.measured_focal_cameras = cs.focal_measured;
 
     t0 = now();
+    const auto prof_begin = g_map_prof.capture();
     events::stage_begin(Stage::Map, (int64_t)db.images.size());
     events::map_begin(db.images.size());
     RigTable rigs;
@@ -3148,11 +3159,13 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
     }
     PriorSource* mapped = cfg.sensor_map ? calib.mappingPriors() : nullptr;
     Mapper mapper(db, feats, mapopt, cs.ids, &rigs, &seqs, mapped);
+    const bool prof = MapProf::enabled();
+    const double map_setup = prof ? now() - t0 : 0;
     AssembleStats ast;
     std::vector<Reconstruction> models = runMapper(
         mapper, db, feats, cfg, ast,
         cfg.track_seed && cfg.sensor_map ? calib.track_priors.get() : nullptr);
-    double t_map = now() - t0;
+    const double map_before_intrinsics = now() - t0;
     if (models.empty()) {
         L::fail(Tag::Map, M::map_no_model_to_work_with);
         events::stage_end(Stage::Map);
@@ -3160,23 +3173,16 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
         return r;
     }
 
-    {
-        // A global solve per model, and up to two more passes over them: minutes
-        // on a large capture, with the last image long since placed.
-        events::stage_begin(Stage::Refine);
-        double t_finish = 0;
-        try {
-            std::vector<Reconstruction> finished =
-                finishModels(mapper, models, cfg, verbose, t_finish);
-            models = std::move(finished);
-        } catch (const std::exception& e) {
-            L::err_raw(Tag::Map,
-                       "[map] finishing passes failed: " + std::string(e.what()) +
-                       "; continuing with current model");
-        }
-        t_map += t_finish;
-        events::stage_end(Stage::Refine);
+    events::stage_begin(Stage::Refine);
+    try {
+        models = finishModels(mapper, models, cfg, verbose);
+    } catch (const std::exception& e) {
+        L::err_raw(Tag::Map,
+                   "[map] finishing passes failed: " + std::string(e.what()) +
+                   "; continuing with current model");
     }
+    const double t_map = now() - t0;
+    events::stage_end(Stage::Refine);
     events::stage_end(Stage::Map);
 
     resolveImageNames(models, _imagedir);
@@ -3199,9 +3205,18 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
         writeModels(ast.pre_weld, sparsedir / "pre_weld", verbose, {}, &rigs);
     }
 
-    // The mapper reports its own breakdown when `run()` returns; the passes
-    // that assemble its models accumulate into the same counters.
-    g_map_prof.report(t_map, "map");
+    double prof_assembly = 0;
+    const bool flat = cfg.mapper_mode == "flat";
+    if (prof && flat) {
+        const double assembling = ast.t_levels_wall + ast.t_finish_wall;
+        prof_assembly = assembling - ast.prof_accounted;
+        L::diag(Tag::Map,
+                "[prof] map timeline: prepare %.3f s, build models %.3f s, assembly levels %.3f s, "
+                "assembly finish %.3f s, intrinsics %.3f s",
+                map_setup, map_before_intrinsics - map_setup - assembling,
+                ast.t_levels_wall, ast.t_finish_wall, t_map - map_before_intrinsics);
+    }
+    g_map_prof.report(t_map, prof_begin, flat, "map", map_setup, prof_assembly);
 
     // ---- report ----
     const Reconstruction& rec = models.front();
