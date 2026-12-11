@@ -49,8 +49,11 @@ struct NavCamera {
     void pan(float dx, float dy);
     void dolly(float delta);               // browser wheel deltaY units
     void roll(float delta);                // radians
-    // What a plain drag does: orbit in the orbiting modes, look in the others.
+    // What a plain drag does: orbit in the orbiting modes, look in the others,
+    // at turn_scale() times the base rate.
     void turn(float dx, float dy);
+    // Slower turning with a slower speed, gentler than moving: the square root.
+    float turn_scale() const;
     bool orbits() const { return mode == Turntable || mode == Trackball; }
 
     struct Keys {

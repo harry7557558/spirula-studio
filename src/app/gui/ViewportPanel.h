@@ -196,6 +196,9 @@ public:
     // The scene's up, shared frame, for navigating only: the model, the grid
     // and the axes stay in the frame the data is in. +Z until set.
     void set_nav_up(const float up[3]);
+    // The same, given in the model's frame; a view not yet moved from home
+    // goes home again about the new up.
+    void set_model_up(const double up[3]);
     // The scene moved by S (row-major 3x4 [sR | t], shared frame); the camera
     // goes with it, so the picture does not change.
     void move_view(const float S[12]);

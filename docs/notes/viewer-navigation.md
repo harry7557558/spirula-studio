@@ -62,6 +62,16 @@ and training validation outlines are overlays, so they remain visible through
 the scene. Evaluation images excluded by the dataset parser are not part of
 that camera table.
 
+## Up and speed
+
+A splat model is in its run's training frame, whose +Z is seldom up. The
+viewer reads the run's dataset (as the video render does) and navigates about
+the parsers' up guess, so turntable and first person turn about the room's
+vertical, as trackball and free fly turn about the view's. A view still at
+home is re-framed about it. In first person and free fly the pivot turns with
+the view, staying ahead at its distance. Mouse and navigation-ball turning
+scale with the square root of the speed; moving scales with the speed.
+
 `navigation_hint_test` covers arcs, hemispheres, outliers, outward cameras,
 an inward ring that converges nowhere, scale/translation invariance, and
 degenerate captures. Optional dataset path arguments report the mode and both

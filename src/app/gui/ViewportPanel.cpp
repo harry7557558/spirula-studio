@@ -521,6 +521,15 @@ void ViewportPanel::set_nav_up(const float up[3]) {
     _dirty = true;
 }
 
+void ViewportPanel::set_model_up(const double up[3]) {
+    float u[3];
+    for (int k = 0; k < 3; k++)
+        u[k] = (float)(_m2s[k*4] * up[0] + _m2s[k*4+1] * up[1] + _m2s[k*4+2] * up[2]);
+    const bool at_home = same_pose(_cam, _home);
+    set_nav_up(u);
+    if (at_home) reset_pose(_home_dist);
+}
+
 void ViewportPanel::move_view(const float S[12]) {
     _cam.transform(S);
     _home.transform(S);
@@ -1380,17 +1389,19 @@ bool ViewportPanel::gizmo_input(bool hovered_image) {
     const float dx = io.MouseDelta.x, dy = io.MouseDelta.y;
     if (_giz_dragged && (dx != 0.0f || dy != 0.0f)) {
         if (_giz_button == 1) {
-            // Down is closer, the way a scroll toward you is.
-            const float k = std::exp(-dy * 0.01f);
-            for (int i = 0; i < 3; i++)
-                _cam.pos[i] = _cam.target[i] + (_cam.pos[i] - _cam.target[i]) * k;
+            // Down is closer, the way a scroll toward you is; at speed 1 a
+            // pixel is 1% of the distance. Orthographic zooms in every mode.
+            if (_ortho) {
+                const float k = std::exp(-dy * 0.01f * _cam.speed());
+                for (int i = 0; i < 3; i++)
+                    _cam.pos[i] = _cam.target[i] + (_cam.pos[i] - _cam.target[i]) * k;
+            } else {
+                _cam.dolly(-dy * 12.5f);
+            }
         } else if (_giz_button == 2) {
             _cam.pan(dx * 2.0f, dy * 2.0f);
         } else if (_giz_button == 0) {
-            if (_cam.mode == NavCamera::Turntable || _cam.mode == NavCamera::Trackball)
-                _cam.orbit(dx * 1.5f, dy * 1.5f);
-            else
-                _cam.look(dx * 1.5f, dy * 1.5f);
+            _cam.turn(dx * 1.5f, dy * 1.5f);
             if (_ortho_auto) set_ortho(false);
             _anim = false;
         }

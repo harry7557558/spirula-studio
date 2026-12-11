@@ -281,6 +281,7 @@ void CompareView::attach(Model& m) {
     const auto moved = _saved_moves.find(m.src.file());
     m.moved = moved == _saved_moves.end() ? spirula::Sim3() : moved->second;
     m.attached = true;
+    m.up_known = false;
     // Land on whatever the panes already showing are looking at, so a model
     // added to a view in progress does not arrive facing somewhere else.
     for (auto& o : _models)
@@ -409,6 +410,7 @@ void CompareView::poll() {
         if (!m->attached && m->src.ready()) attach(*m);
     ensure_viewer_overlay();
     update_placements();
+    for (auto& m : _models) adopt_run_up(*m);
     for (int i = 0; i < count(); ++i) {
         auto& m = *_models[(size_t)i];
         if (m.after_compute_load && m.src.state() == SplatViewer::State::Failed) {
@@ -753,6 +755,21 @@ const ParsedDataset* CompareView::run_dataset(const std::string& model_file) {
     if (!r.done.load()) return nullptr;
     if (r.worker.joinable()) r.worker.join();
     return r.ds.get();
+}
+
+void CompareView::adopt_run_up(Model& m) {
+    if (!m.attached || m.up_known) return;
+    if (m.src.kind() != SplatViewer::Kind::Splats) { m.up_known = true; return; }
+    const std::string& file = m.src.file();
+    const ParsedDataset* ds = run_dataset(file);
+    const auto it = _run_datasets.find(file);
+    if (it == _run_datasets.end() || !it->second->done.load()) return;
+    m.up_known = true;
+    if (!ds) return;
+    double in_file[3], in_model[3];
+    m.moved.rotate(it->second->up, in_file);
+    file_to_norm_of(m).rotate(in_file, in_model);
+    m.panel.set_model_up(in_model);
 }
 
 void CompareView::feed_render() {
