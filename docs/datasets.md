@@ -31,8 +31,21 @@ An E57 laser scan is not read in place: it is written out once as a Nerfstudio
 dataset (below, "E57 laser scans"), which then opens like any other.
 
 Default subdirectory names: `images/`, `masks/`, `depths/`, `normals/`.
-The COLMAP reconstruction directory is auto-detected over
-`{sparse/0, colmap/sparse/0, sparse, colmap, .}` unless `recon_dir` is set.
+For COLMAP, Spirula first tries the immediate children of `sparse/` and
+`colmap/sparse/`, ranked together by registered image count (most first).
+For `images.txt` without a count header, the count is estimated by halving
+the number of nonempty data rows. This can underestimate the count when
+some observation rows are empty. Ties go to the lexicographically first
+relative path. Spirula takes the first folder with both camera and image
+tables. If no ranked child matches, it tries `sparse/0`, `colmap/sparse/0`,
+`sparse`, `colmap`, then the dataset root.
+
+Use `--colmap-recon-dir sparse/0` to limit COLMAP detection to `sparse/0`
+(relative to the dataset root) and normally read it even if a sibling ranks
+higher. If `--seed-pointcloud` resolves to a COLMAP model directory, the
+parser reads that model's camera poses instead. A seed PLY replaces only
+the points.
+
 An image name in `images.txt` / `images.bin` is relative to the image folder,
 as COLMAP writes it; a name relative to the dataset instead
 (`images/frame_000001.png`, which some exporters write) is accepted when that

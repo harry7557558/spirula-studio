@@ -478,6 +478,9 @@ foreach(test_src ${SS_CORE_TESTS})
     ss_configure_app(${test_name})
 endforeach()
 
+add_test(NAME security_colmap_binary_extent COMMAND security_colmap_binary_extent)
+set_tests_properties(security_colmap_binary_extent PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+
 # Optional independent codec for tests; the application has no WebP dependency.
 find_path(SS_TEST_WEBP_INCLUDE_DIR webp/decode.h)
 find_library(SS_TEST_WEBP_LIBRARY NAMES webp)
