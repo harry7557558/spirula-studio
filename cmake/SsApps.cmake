@@ -544,6 +544,11 @@ add_executable(frame_clock_test ${SS_SRC}/app/tests/frame_clock_test.cpp)
 ss_configure_app(frame_clock_test)
 add_test(NAME frame_clock_test COMMAND frame_clock_test)
 
+add_executable(render_worker_stop_test ${SS_SRC}/app/tests/render_worker_stop_test.cpp)
+ss_configure_app(render_worker_stop_test)
+add_test(NAME render_worker_stop_test COMMAND render_worker_stop_test)
+set_tests_properties(render_worker_stop_test PROPERTIES TIMEOUT 15)
+
 add_executable(frame_sink_cancel_test
     ${SS_SRC}/app/tests/frame_sink_cancel_test.cpp
     ${SS_SRC}/app/gui/render/FrameSink.cpp
