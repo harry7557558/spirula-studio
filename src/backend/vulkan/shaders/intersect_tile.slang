@@ -135,6 +135,27 @@ int count_ellipse_grid_overlaps(
     return n_tiles;
 }
 
+// An equirect panorama repeats every wrap_x pixels, so a splat whose box meets
+// the left or right edge reaches on past it: row y's tiles that its copy one
+// period over covers, clear of its own.
+int2 seam_row(float2 xy, float3 inv_cov, float wrap_x, int y, uint tile_width, BinTile t) {
+    float shift = xy.x < 0.5f * wrap_x ? wrap_x : -wrap_x;
+    float y0 = y * t.y - xy.y;
+    float2 bound = ellipse_range(inv_cov, y0, y0 + t.y, false);
+    int w = int(tile_width);
+    int x0 = clamp(int(floor((bound.x + xy.x) * t.inv_x)), 0, w);
+    int x1 = clamp(int(ceil((bound.y + xy.x) * t.inv_x)), 0, w);
+    int s0 = clamp(int(floor((bound.x + xy.x + shift) * t.inv_x)), 0, w);
+    int s1 = clamp(int(ceil((bound.y + xy.x + shift) * t.inv_x)), 0, w);
+    if (shift > 0.0f) s0 = max(s0, x1); else s1 = min(s1, x0);
+    return int2(s0, s1);
+}
+
+bool seam_reach(float wrap_x, uint2 tile_min, uint2 tile_max, uint tile_width) {
+    return wrap_x > 0.0f && kFootprint == 0 &&
+           (tile_min.x == 0u || tile_max.x == tile_width);
+}
+
 // Choose the sweep direction on the full box and save its row span for the
 // block tests before clipping to the band [row0, row1).
 void tile_range(float4 aabb, uint tile_width, uint tile_height, BinTile t,
@@ -421,7 +442,7 @@ struct IsectCountParams {  // through the params ring
     float max_sigma;  // ProjEllipseView::max_sigma
     // Rows [band_row0, band_row1) of the I * tile_height the images stack to.
     int32_t band_row0, band_row1;
-    uint32_t _pad0;
+    float wrap_x;  // ProjEllipseView::wrap_x
 };
 
 groupshared uint _isect_wg_total;
@@ -512,6 +533,16 @@ void intersect_tile_count(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
                     int(tile_min.x), int(tile_max.x), int(tile_min.y),
                     int(tile_max.y), by_rows, p.tile_active, tile_base,
                     p.tile_width, bt);
+                if (seam_reach(p.wrap_x, tile_min, tile_max, p.tile_width)) {
+                    for (int y = int(tile_min.y); y < int(tile_max.y); y++) {
+                        int2 s = seam_row(xy, conic, p.wrap_x, y, p.tile_width, bt);
+                        for (int x = s.x; x < s.y; x++)
+                            if (kSkipTiles == 0 ||
+                                p.tile_active[tile_base + gindex_t(y) * p.tile_width +
+                                              gindex_t(x)] != 0)
+                                ++n;
+                    }
+                }
             } else if (kSkipTiles == 0) {
                 n = max(int(tile_max.y - tile_min.y) *
                         int(tile_max.x - tile_min.x), 0);
@@ -617,6 +648,7 @@ struct IsectWriteParams {  // through the params ring
     // The band's rows, as in the count pass, and the tile its keys count from.
     int32_t band_row0, band_row1;
     uint32_t key_tile_base;
+    float wrap_x;  // ProjEllipseView::wrap_x
 };
 
 [shader("compute")]
@@ -748,11 +780,11 @@ void intersect_tile_write(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
                 }
             }
         } else {
-            conic = float3(conic.z, conic.y, conic.x);
+            float3 conic_t = float3(conic.z, conic.y, conic.x);
             for (int x = int(tile_min.x); x < int(tile_max.x); x++) {
                 float x0 = x * bt.x - xy.x;
                 float x1 = x0 + bt.x;
-                float2 bound = ellipse_range(conic, x0, x1, kFootprint != 0);
+                float2 bound = ellipse_range(conic_t, x0, x1, kFootprint != 0);
                 int min_y = int(clamp(uint(floor((bound.x + xy.y) * bt.inv_y)),
                                       tile_min.y, tile_max.y));
                 int max_y = int(clamp(uint(ceil((bound.y + xy.y) * bt.inv_y)),
@@ -761,6 +793,20 @@ void intersect_tile_write(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
                     gindex_t tile_id = iid * n_img_tiles +
                                       gindex_t(y) * gindex_t(p.tile_width) +
                                       gindex_t(x);
+                    if (kSkipTiles != 0 && p.tile_active[tile_id] == 0) continue;
+                    elem_at(p.isect_ids, cur_idx)[0] =
+                        u64key_make(tile_id - key_base, depth_u32);
+                    elem_at(p.flatten_ids, cur_idx)[0] = int(idx);
+                    ++cur_idx;
+                }
+            }
+        }
+        if (seam_reach(p.wrap_x, tile_min, tile_max, p.tile_width)) {
+            for (int y = int(tile_min.y); y < int(tile_max.y); y++) {
+                int2 s = seam_row(xy, conic, p.wrap_x, y, p.tile_width, bt);
+                for (int x = s.x; x < s.y && cur_idx < max_idx; x++) {
+                    gindex_t tile_id = iid * n_img_tiles +
+                                      gindex_t(y) * gindex_t(p.tile_width) + gindex_t(x);
                     if (kSkipTiles != 0 && p.tile_active[tile_id] == 0) continue;
                     elem_at(p.isect_ids, cur_idx)[0] =
                         u64key_make(tile_id - key_base, depth_u32);

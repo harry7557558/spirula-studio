@@ -218,7 +218,7 @@ int main(int argc, char** argv) {
         return rasterize_to_pixels_3dgs_fwd(N, splats, splats_s, gauss_ids, W,
                                             H, tile_offsets, flatten_ids,
                                             macro_log2, dt, false, true,
-                                            SplatScoreRender{}, cut);
+                                            SplatScoreRender{}, cut, 0.0f);
     };
     auto rout = fwd();
     backend::device_synchronize();

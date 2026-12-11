@@ -323,7 +323,7 @@ int main(int argc, char** argv) {
                                                 flatten_ids,
                                                 macro_log2, cfg.dt,
                                                 cfg.median, true,
-                                                SplatScoreRender{}, cfg.cut);
+                                                SplatScoreRender{}, cfg.cut, 0.0f);
         }
         backend::device_synchronize();
         if (check_error()) return 1;

@@ -248,7 +248,12 @@ and the points are exact. Splats render with the primitive *Render as* names,
 whose distortion folds over itself somewhere in the frame, which
 `lens_needs_ut` finds by the engine's `is_valid_distortion` on a grid twice
 the frame's size -- and elsewhere what the model was trained as, Mip or 3DGS,
-since 3DGUT cuts a large splat near the camera along its square tiles. The
+since 3DGUT cuts a large splat near the camera along its square tiles. A 3DGS
+or Mip splat that crosses an equirectangular frame's seam is drawn on both
+sides: the tile pass bins it a second time one image width over, and the
+rasterizer measures each pixel from the copy nearest its tile
+(`ProjEllipseView::wrap_x`). Near the poles the 2D ellipse still smears,
+which is why the whole sphere goes to 3DGUT. The
 viewport, which never distorts, keeps its own three and the model's own
 default.
 
