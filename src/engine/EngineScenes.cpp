@@ -364,6 +364,16 @@ void engine_scene_bind_fill(int slot, int mode, const float rgb[3], const float 
         bg.color = {colorspace::display_to_working(std::clamp(rgb[0], 0.0f, 1.0f), t, lin),
                     colorspace::display_to_working(std::clamp(rgb[1], 0.0f, 1.0f), t, lin),
                     colorspace::display_to_working(std::clamp(rgb[2], 0.0f, 1.0f), t, lin)};
+    } else if (mode == 3) {
+        // A caller that composites the frame itself draws the backdrop.
+        bg.enabled = false;
+        bg.mode = EngineBackground::Mode::None;
+        bg.suppress = BackgroundSuppression::None;
+        bg.sh_coeffs = DeviceVector<float3>{};
+        bg.sv_params = DeviceVector<float>{};
+        bg.image = DeviceVector<uint32_t>{};
+        bg.image_lut = DeviceVector<float>{};
+        return;
     } else if (mode == 2 && s.bg_image.size() > 0) {
         if (s.bg_lut_gen != s.cs_gen) {
             float lut[256];

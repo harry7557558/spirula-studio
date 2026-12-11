@@ -125,8 +125,8 @@ struct ViewRequest {
     // already downloads -- no extra VRAM or render pass.
     int pick_px = -1, pick_py = -1;
     // A scene viewer's fill over the model's sky: 1 `bg_color` (display sRGB),
-    // 2 `bg_picture`, `bg_rot` taking this request's frame into its. 0 frees
-    // the slot's copy of the picture; -1 (the sky) leaves it for its owner.
+    // 2 `bg_picture` with `bg_rot` into its frame, 3 nothing at all. 0 frees
+    // the slot's picture; -1 (the sky) leaves it for its owner.
     int bg_mode = -1;
     float bg_color[3] = {0.0f, 0.0f, 0.0f};
     std::shared_ptr<const ViewerBackgroundPicture> bg_picture;

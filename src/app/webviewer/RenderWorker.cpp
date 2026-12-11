@@ -230,6 +230,11 @@ struct RenderWorker::Impl {
     void bind_background(const ViewRequest& q) {
         if (q.bg_mode < 0) return;
         const int slot = cfg.scene_slot;
+        // A frame its caller composites: leave the slot's own picture alone.
+        if (q.bg_mode == 3) {
+            engine_scene_bind_fill(slot, 3, q.bg_color, nullptr);
+            return;
+        }
         const ViewerBackgroundPicture* pic = q.bg_mode == 2 ? q.bg_picture.get() : nullptr;
         const uint64_t held = engine_scene_background_image_key(slot);
         if (!pic || pic->rgba.empty()) {
@@ -276,7 +281,11 @@ struct RenderWorker::Impl {
         Ts.resize((size_t)npx);
         {
             std::lock_guard<std::mutex> lk(*hooks.engine_mutex);
-            if (cfg.scene_slot >= 0) engine_scene_activate(cfg.scene_slot);
+            if (cfg.scene_slot >= 0) {
+                engine_scene_activate(cfg.scene_slot);
+                // A raw frame goes over the caller's own backdrop.
+                bind_background(q);
+            }
             // The restore has to run whatever the render does.
             struct After {
                 const std::function<void()>& f;
