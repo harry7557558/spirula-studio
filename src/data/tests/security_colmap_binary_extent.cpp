@@ -170,6 +170,25 @@ void real_readers() {
           read.points3D.at(42).error == 0.5 && read.points3D.at(42).track.at(1).point2D_idx == 170 &&
           read.points3D.at(43).track.empty(),
           "SfM reader preserves observations and tracks through exact EOF");
+
+    const fs::path custom = scratch.dir / "custom";
+    fs::create_directory(custom);
+    model.writeBinary(custom.string());
+    for (const char* name : {"cameras.bin", "images.bin", "points3D.bin"})
+        fs::remove(scratch.dir / name);
+    DatasetParserConfig cfg;
+    cfg.require_image_files = false;
+    cfg.seed_pointcloud = "custom";
+    check(parse_dataset(dir, cfg, {}).num_cameras == 3,
+          "auto-detection uses the explicitly selected seed model");
+
+    const fs::path sparse = scratch.dir / "sparse";
+    fs::create_directories(sparse / "0");
+    fs::rename(custom, sparse / "1");
+    fs::create_directory(sparse / "0" / "cameras.bin");
+    fs::copy_file(sparse / "1" / "images.bin", sparse / "0" / "images.bin");
+    check(fs::path(find_colmap_model(dir, {}, nullptr)) == sparse / "1",
+          "directory placeholders do not count as reconstruction tables");
 }
 
 } // namespace

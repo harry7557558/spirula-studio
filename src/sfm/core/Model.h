@@ -370,7 +370,7 @@ inline Reconstruction Reconstruction::readBinary(const std::string& dir) {
                 im.points2D[k] = {f.read<double>(), f.read<double>()};
                 im.point3D_ids[k] = f.read<uint64_t>();
             }
-            r.images[im.id] = im;
+            r.images[im.id] = std::move(im);
         }
     }
     {
@@ -392,7 +392,7 @@ inline Reconstruction Reconstruction::readBinary(const std::string& dir) {
                 p.track[k].image_id = f.read<uint32_t>();
                 p.track[k].point2D_idx = f.read<uint32_t>();
             }
-            r.points3D[id] = p;
+            r.points3D[id] = std::move(p);
             r.next_point3D_id = std::max(r.next_point3D_id, id + 1);
         }
     }

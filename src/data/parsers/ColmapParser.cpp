@@ -63,13 +63,17 @@ uint64_t binary_file_size(FILE* f, const std::string& path) {
 // few small fields and a skip per point. Keep `buffer` small where the skips
 // are long, or the reader reads what it skips.
 struct BinReader {
-    std::unique_ptr<FILE, decltype(&std::fclose)> f;
+    struct CloseFile {
+        void operator()(FILE* file) const { std::fclose(file); }
+    };
+
+    std::unique_ptr<FILE, CloseFile> f;
     ByteBudget budget;
     std::vector<uint8_t> buf;
     size_t pos = 0, end = 0;
 
     explicit BinReader(const std::string& p, size_t buffer = spirula::kFileBufferBytes)
-        : f(std::fopen(p.c_str(), "rb"), std::fclose), budget(p, binary_file_size(f.get(), p)),
+        : f(std::fopen(p.c_str(), "rb")), budget(p, binary_file_size(f.get(), p)),
           buf(buffer) {}
 
     void need(size_t n) {
@@ -631,13 +635,21 @@ struct ColmapModelFmt { ColmapFmt cameras{}, images{}, points3D{}; };
 // reconstruction: images.bin starts with a uint64 count; images.txt carries
 // it in a header comment (else count non-comment lines / 2). -1 = no model.
 static int64_t colmap_model_num_images(const fs::path& dir) {
-    if (FILE* f = std::fopen((dir / "images.bin").string().c_str(), "rb")) {
-        uint64_t n = 0;
-        bool ok = std::fread(&n, sizeof n, 1, f) == 1;
-        std::fclose(f);
-        if (ok) return (int64_t)n;
+    std::error_code ec;
+    const auto binary = dir / "images.bin";
+    const auto bytes = fs::file_size(binary, ec);
+    if (!ec && bytes >= sizeof(uint64_t)) {
+        if (FILE* f = std::fopen(binary.string().c_str(), "rb")) {
+            uint64_t n = 0;
+            const bool ok = std::fread(&n, sizeof n, 1, f) == 1;
+            std::fclose(f);
+            if (ok && n <= (bytes - sizeof n) / kImageMinBytes)
+                return static_cast<int64_t>(n);
+        }
     }
-    std::ifstream t(dir / "images.txt");
+    const auto text = dir / "images.txt";
+    if (!fs::is_regular_file(text, ec)) return -1;
+    std::ifstream t(text);
     if (t) {
         std::string line;
         int64_t rows = 0;
@@ -667,14 +679,23 @@ static std::string join_files(const std::vector<std::string>& v) {
 // two, and each file parses on its own. .bin wins when both are present.
 static ColmapFmt colmap_file_fmt(const fs::path& dir, const char* base) {
     std::error_code ec;
-    if (fs::exists(dir / (std::string(base) + ".bin"), ec)) return ColmapFmt::Bin;
-    if (fs::exists(dir / (std::string(base) + ".txt"), ec)) return ColmapFmt::Text;
+    if (fs::is_regular_file(dir / (std::string(base) + ".bin"), ec)) return ColmapFmt::Bin;
+    if (fs::is_regular_file(dir / (std::string(base) + ".txt"), ec)) return ColmapFmt::Text;
     return ColmapFmt::None;
 }
 
 static ColmapModelFmt colmap_model_fmt(const fs::path& dir) {
     return {colmap_file_fmt(dir, "cameras"), colmap_file_fmt(dir, "images"),
             colmap_file_fmt(dir, "points3D")};
+}
+
+static const std::string& colmap_recon_override(const std::string& dataset_dir,
+                                                const DatasetParserConfig& cfg) {
+    std::error_code ec;
+    if (!cfg.seed_pointcloud.empty() &&
+        fs::is_directory(fs::path(dataset_dir) / cfg.seed_pointcloud, ec))
+        return cfg.seed_pointcloud;
+    return cfg.recon_dir;
 }
 
 // Locate the reconstruction; "" when there is none. `verbose` is off for
@@ -684,9 +705,14 @@ static std::string find_colmap_recon(const std::string& dataset_dir,
                                      const DatasetParserConfig& cfg,
                                      ColmapModelFmt* fmt, bool verbose,
                                      std::string* near_miss = nullptr) {
+    const auto has_recon = [](const ColmapModelFmt& f) {
+        return f.cameras != ColmapFmt::None && f.images != ColmapFmt::None;
+    };
     std::vector<std::string> probe;
-    if (!cfg.recon_dir.empty()) {
-        probe = {cfg.recon_dir};
+    *fmt = {};
+    const auto& recon_override = colmap_recon_override(dataset_dir, cfg);
+    if (!recon_override.empty()) {
+        probe = {recon_override};
     } else {
         // COLMAP writes one model per subdirectory (sparse/0, sparse/1, ...)
         // and the largest is NOT necessarily sparse/0 -- enumerate them and
@@ -700,7 +726,7 @@ static std::string find_colmap_recon(const std::string& dataset_dir,
             for (fs::directory_iterator it(p, ec), end; !ec && it != end;
                  it.increment(ec)) {
                 if (!it->is_directory(ec)) continue;
-                int64_t n = colmap_model_num_images(it->path());
+                const auto n = colmap_model_num_images(it->path());
                 if (n >= 0)
                     models.push_back({n,
                         (fs::path(parent) / it->path().filename()).generic_string()});
@@ -709,24 +735,29 @@ static std::string find_colmap_recon(const std::string& dataset_dir,
         std::sort(models.begin(), models.end(), [](const Model& a, const Model& b) {
             return a.n != b.n ? a.n > b.n : a.rel < b.rel;
         });
-        if (verbose && models.size() > 1)
-            std::printf("%s\n",
-                        spirula::i18n::format(
-                            spirula::i18n::msg::data::colmap_models_found,
-                            {(long long)models.size(), dataset_dir,
-                             models[0].rel, (long long)models[0].n})
-                            .c_str());
-        for (const auto& m : models) probe.push_back(m.rel);
+        for (const auto& model : models) {
+            const fs::path dir = fs::path(dataset_dir) / model.rel;
+            const auto f = colmap_model_fmt(dir);
+            if (!has_recon(f)) {
+                probe.push_back(model.rel);
+                continue;
+            }
+            if (verbose && models.size() > 1)
+                std::printf("%s\n",
+                            spirula::i18n::format(
+                                spirula::i18n::msg::data::colmap_models_found,
+                                {(long long)models.size(), dataset_dir,
+                                 model.rel, (long long)model.n})
+                                .c_str());
+            *fmt = f;
+            return dir.string();
+        }
         for (const char* rel : {"sparse/0", "colmap/sparse/0", "sparse", "colmap", ""})
             probe.push_back(rel);
     }
 
     // points3D is optional: without it the model is poses alone, which the
     // trainer seeds at random (--random-init) and the viewer draws as frustums.
-    auto has_recon = [&](const ColmapModelFmt& f) {
-        return f.cameras != ColmapFmt::None && f.images != ColmapFmt::None;
-    };
-    *fmt = ColmapModelFmt{};
     for (const auto& rel : probe) {
         fs::path d = fs::path(dataset_dir) / rel;
         ColmapModelFmt f = colmap_model_fmt(d);
@@ -764,12 +795,8 @@ ParsedDataset parse_colmap_dataset(const std::string& dataset_dir,
                                     const DatasetParserConfig& cfg) {
     ColmapModelFmt fmt;
     std::string near_miss;
-    DatasetParserConfig model_cfg = cfg;
     std::error_code ec;
-    if (!cfg.seed_pointcloud.empty() &&
-        fs::is_directory(fs::path(dataset_dir) / cfg.seed_pointcloud, ec))
-        model_cfg.recon_dir = cfg.seed_pointcloud;
-    std::string recon_dir = find_colmap_recon(dataset_dir, model_cfg, &fmt,
+    std::string recon_dir = find_colmap_recon(dataset_dir, cfg, &fmt,
                                               /*verbose=*/true, &near_miss);
     if (recon_dir.empty())
         throw std::runtime_error(
@@ -1142,16 +1169,17 @@ ParsedDataset parse_dataset(const std::string& dataset_dir,
     if (has_metashape) return parse_metashape_dataset(dataset_dir, cfg);
 
     namespace dmsg = spirula::i18n::msg::data;
-    using spirula::i18n::format;
     std::string colmap_search;
-    if (cfg.recon_dir.empty()) {
+    const auto& recon_override = colmap_recon_override(dataset_dir, cfg);
+    if (recon_override.empty()) {
         for (const auto& line : spirula::i18n::wrap(
-                 format(dmsg::colmap_search_auto,
+                 spirula::i18n::format(dmsg::colmap_search_auto,
                         {"sparse", "colmap/sparse", "sparse/0, colmap/sparse/0, sparse, colmap, ."}),
                  64))
             colmap_search += "              " + line + "\n";
     } else {
-        colmap_search = "              " + format(dmsg::colmap_search_override, {cfg.recon_dir}) + "\n";
+        colmap_search = "              " +
+            spirula::i18n::format(dmsg::colmap_search_override, {recon_override}) + "\n";
     }
 
     throw std::runtime_error(
