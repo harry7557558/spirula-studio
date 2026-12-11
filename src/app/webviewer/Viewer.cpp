@@ -42,6 +42,7 @@ struct ViewerServer::Impl {
     bool center_cameras = false;
     bool orbit_navigation = true;
     bool focus_pivot = false;
+    float up[3] = {0, 0, 1};
     bool started = false;
 
     // ---- endpoint handlers -------------------------------------------------
@@ -192,6 +193,9 @@ struct ViewerServer::Impl {
         body += orbit_navigation ? "true" : "false";
         body += ", \"focus_pivot\": ";
         body += focus_pivot ? "true" : "false";
+        char up_json[96];
+        std::snprintf(up_json, sizeof up_json, ", \"up\": [%.9g, %.9g, %.9g]", up[0], up[1], up[2]);
+        body += up_json;
         body += "}";
         return HttpResponse::json(body);
     }
@@ -221,6 +225,7 @@ void ViewerServer::start(const std::string& host, int port,
     im.center_cameras = cfg.center_cameras;
     im.orbit_navigation = cfg.orbit_navigation;
     im.focus_pivot = cfg.focus_pivot;
+    for (int k = 0; k < 3; k++) im.up[k] = cfg.up[k];
     im.worker.start(std::move(cfg), std::move(hooks));
     im.buffer_keys = im.worker.buffer_keys();
     im.started = true;

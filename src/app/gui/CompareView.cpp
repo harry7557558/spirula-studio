@@ -10,6 +10,7 @@
 #include "app/gui/edit/SplatDoc.h"
 #include "app/gui/render/ModelSource.h"
 #include "checkpoint/SplatFormats.h"
+#include "checkpoint/SplatPly.h"
 #include "core/Camera.h"
 #include "core/HostMemory.h"
 #include "backend/api/BackendRuntime.h"
@@ -761,6 +762,15 @@ void CompareView::adopt_run_up(Model& m) {
     if (!m.attached || m.up_known) return;
     if (m.src.kind() != SplatViewer::Kind::Splats) { m.up_known = true; return; }
     const std::string& file = m.src.file();
+    // A file that records its up needs no dataset read.
+    if (float u[3]; spirula::splat_ply_up(file, u)) {
+        m.up_known = true;
+        const double in_file[3] = {u[0], u[1], u[2]};
+        double in_model[3];
+        file_to_norm_of(m).rotate(in_file, in_model);
+        m.panel.set_model_up(in_model);
+        return;
+    }
     const ParsedDataset* ds = run_dataset(file);
     const auto it = _run_datasets.find(file);
     if (it == _run_datasets.end() || !it->second->done.load()) return;

@@ -319,6 +319,8 @@ public:
     // intersected. Null for all of space.
     std::shared_ptr<const Region> roi;
     std::shared_ptr<const RegionCameras> roi_cameras;
+    // The parsers' up guess, training frame, which the dataset turns nowhere.
+    float scene_up[3] = {0, 0, 1};
     // The whole seed cloud (parsed frame) and which of it the part owns, kept
     // from before the partition cut it down: what the region masks project.
     std::vector<double> roi_cloud;

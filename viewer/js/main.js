@@ -20,6 +20,8 @@ const opts = {
   primitive: 0, gamut: toColMajor(GAMUTS['Rec.709']), transfer: 0, isLinear: false,
   shDegree: 0, exposure: 1.0, opacityScale: 1.0,
   cameraModel: 'perspective', upAxis: 'z', showGrid: true, gridRadius: 1,
+  // 'file': the up a Spirula .ply records (comment spirula_up), stored frame
+  fileUp: null, upMatrix: [1,0,0, 0,1,0, 0,0,1],
   // what the view orbits about (#center-mode; dsparse::CenterMode index)
   centerMode: 2,
   background: hexToRgb('0a0b0e'), shade: true, flatShade: false, meshColor: true,
@@ -195,8 +197,44 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
+// The shortest turn taking unit `u` onto +Z (column-major):
+// R = c I + [v]x + v v^T / (1 + c), v = u x z, c = u . z.
+function levelTo(u) {
+  const c = u[2];
+  if (c < -0.9999) return [1,0,0, 0,-1,0, 0,0,-1];
+  const v = [u[1], -u[0], 0], k = 1 / (1 + c);
+  const K = [[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]];
+  const R = new Array(9);
+  for (let i = 0; i < 3; i++)
+    for (let j = 0; j < 3; j++) R[j*3 + i] = (i === j ? c : 0) + K[i][j] + k * v[i] * v[j];
+  return R;
+}
 function upTransform() {
+  if (opts.upAxis === 'file' && opts.fileUp) return levelTo(opts.fileUp);
   return opts.upAxis === 'y' ? [1,0,0, 0,0,1, 0,-1,0] : [1,0,0, 0,1,0, 0,0,1];
+}
+// A model that records its up is shown that way up; one that does not falls
+// back from 'file' to +Z.
+function setRecordedUp(up) {
+  opts.fileUp = up;
+  const option = $('up-axis')?.querySelector('option[value=file]');
+  if (option) option.disabled = !up;
+  if (up) setUpAxis('file');
+  else if (opts.upAxis === 'file') setUpAxis('z');
+}
+// A Spirula .ply's recorded up, in the frame the splats are stored in; null
+// when it has none. The header is ASCII and ends well inside 64 KiB.
+async function plyRecordedUp(file, yUp) {
+  const head = await file.slice(0, 1 << 16).text();
+  const end = head.indexOf('end_header');
+  const m = /^comment spirula_up (\S+) (\S+) (\S+)\s*$/m.exec(end < 0 ? head : head.slice(0, end));
+  if (!m) return null;
+  let u = [+m[1], +m[2], +m[3]];
+  const n = Math.hypot(u[0], u[1], u[2]);
+  if (!(n > 1e-6)) return null;
+  u = u.map(x => x / n);
+  // Recorded before the SuperSplat Y-up turn, which this viewer keeps.
+  return yUp ? [-u[0], -u[2], -u[1]] : u;
 }
 // Fit the camera to the current model using a robust (median-based) center
 // and radius — trained splats and generated meshes often contain far-away
@@ -214,8 +252,10 @@ function fitModel() {
 // into the new canonical orientation; the camera stays put, so there is no
 // viewport reset and the toggle takes effect immediately.
 function setUpAxis(axis) {
-  if (axis === opts.upAxis) return;
+  if (axis === 'file' && !opts.fileUp) axis = 'z';
+  if ($('up-axis')) $('up-axis').value = axis;
   opts.upAxis = axis;
+  opts.upMatrix = upTransform();
   lastSortDir = [0,0,0];
   dirty = true;
 }
@@ -412,6 +452,8 @@ async function loadSingleModel(entries) {
   if (!wanted.length) wanted = entries;
   const files = await Promise.all(wanted.map(e => e.getFile()));
   const res = await loadModel(files);
+  const ply = res.kind === 'splat' && files.find(f => /\.ply$/i.test(f.name));
+  setRecordedUp(ply ? await plyRecordedUp(ply, !!res.data.yUp) : null);
   const firstModel = !model;
   if (dataset) { try { dsFree(); } catch {} }   // release the retained point cloud
   dataset = null;
@@ -479,6 +521,7 @@ async function loadDataset(entries, token) {
   const res = token
     ? { ...parseDatasetComponent(token), components: dataset.components, selectedToken: token }
     : await loadDatasetFiles(entries);
+  setRecordedUp(null);
 
   renderer.setDataset({ points: res.points, frustum: res.frustum });
   // Keep the wasm-side dataset resident so double-click point picking
@@ -655,7 +698,8 @@ function wireInput() {
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     p.x = e.clientX; p.y = e.clientY;
     if (pointers.size === 1) {
-      const panning = e.shiftKey || p.button === 1 || p.button === 2;
+      // The middle button turns, as in the app.
+      const panning = e.shiftKey || p.button === 2;
       nav.drag(dx, dy, panning);
       dirty = true;
     } else if (pointers.size === 2) {
@@ -1180,7 +1224,7 @@ function wireControls() {
     dirty=true;
   });
   bind('fov','input', e => { camera.fov = +e.target.value*Math.PI/180; fovMemory[camera.model] = camera.fov; $('v-fov').textContent = e.target.value+'°'; dirty=true; });
-  bind('up-axis','change', e => setUpAxis(e.target.checked ? 'y' : 'z'));
+  bind('up-axis','change', e => setUpAxis(e.target.value));
   bind('center-mode','change', e => setCenterMode(e.target.value));
   bind('flat-shade','change', e => { opts.flatShade = e.target.checked; dirty=true; });
   bind('mesh-color','change', e => { opts.meshColor = e.target.checked; dirty=true; });
@@ -1234,8 +1278,8 @@ function syncControls() {
 function updateNavLegend() {
   const m = $('nav-mode').value;
   const L = {
-    turntable: 'LMB Orbit · MMB/Shift Pan · Wheel Zoom · DblClick Center',
-    trackball: 'LMB Rotate · MMB/Shift Pan · Wheel Zoom · E/Q Roll · DblClick Center',
+    turntable: 'LMB/MMB Orbit · RMB/Shift Pan · Wheel Zoom · DblClick Center',
+    trackball: 'LMB/MMB Rotate · RMB/Shift Pan · Wheel Zoom · E/Q Roll · DblClick Center',
     fps: 'WASD Move · E/Q Up/Down · LMB Look · DblClick Center',
     fly: 'WASD Move · E/Q Roll · LMB Look · DblClick Center',
   };

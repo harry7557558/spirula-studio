@@ -70,6 +70,7 @@ struct ViewerRenderConfig {
     bool center_cameras = false;
     bool orbit_navigation = true;
     bool focus_pivot = false;   // orbit about the camera-focus centre
+    float up[3] = {0, 0, 1};    // the scene's up, normalized frame: what navigation turns about
     std::vector<dsparse::CameraWireSegment> held_out_cameras;
 };
 

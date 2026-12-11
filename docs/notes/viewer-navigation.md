@@ -64,13 +64,24 @@ that camera table.
 
 ## Up and speed
 
-A splat model is in its run's training frame, whose +Z is seldom up. The
-viewer reads the run's dataset (as the video render does) and navigates about
-the parsers' up guess, so turntable and first person turn about the room's
-vertical, as trackball and free fly turn about the view's. A view still at
-home is re-framed about it. In first person and free fly the pivot turns with
-the view, staying ahead at its distance. Mouse and navigation-ball turning
-scale with the square root of the speed; moving scales with the speed.
+A splat model is in its run's training frame, whose +Z is seldom up, so
+training records the parsers' up guess in the .ply header as
+`comment spirula_up x y z` (the frame the file reads back in, before any
+SuperSplat Y-up turn); the editor's moves and exports turn it with the model.
+Turntable and first person turn about it, E/Q move along it, and trackball and
+free fly turn about the view's own up, in all three viewers:
+
+- The app takes it from the header, else from the run's dataset (as the video
+  render does); a view still at home is re-framed about it.
+- The training web viewer (`src/app/webviewer/viewer.html`) gets it in the
+  normalized frame from `/scene`.
+- The standalone viewer (`viewer/`) turns the model so it is +Z, as its +Z
+  and +Y choices do, under Up: "As recorded", picked when the file has one.
+
+In first person and free fly the pivot turns with the view, staying ahead at
+its distance. Turning by mouse (or the app's navigation ball) scales with the
+square root of the speed; moving scales with the speed. A middle-button drag
+turns and a right-button or Shift drag pans everywhere.
 
 `navigation_hint_test` covers arcs, hemispheres, outliers, outward cameras,
 an inward ring that converges nowhere, scale/translation invariance, and

@@ -27,6 +27,13 @@ public:
     SplatTransform(const Sim3& T, const ColorBasis& basis);
 
     bool is_identity() const { return _identity; }
+    // A direction, such as the scene's up: turned, not scaled or moved.
+    void turn(float v[3]) const {
+        const double d[3] = {v[0], v[1], v[2]};
+        double o[3];
+        _T.rotate(d, o);
+        for (int k = 0; k < 3; k++) v[k] = (float)o[k];
+    }
     // One Gaussian in place, in the raw layout checkpoint/SplatPly.h stores:
     // log scales, a (w,x,y,z) quaternion, `rest` as [basis.coeffs(), 3].
     void apply(float mean[3], float quat[4], float log_scale[3],

@@ -399,8 +399,8 @@ export class Renderer {
     const intr = this._intrinsics(cam, w, h);
     const viewR = cam.viewR ? cam.viewR() : mat3.transpose(quat.toMat3(cam.rot));
     const camPos = cam.pos;
-    // up-axis world transform U (native -> canonical z-up)
-    const U = opts.upAxis === 'y' ? [1,0,0, 0,0,1, 0,-1,0] : [1,0,0, 0,1,0, 0,0,1];
+    // up-axis world transform U (native -> canonical z-up), main.js upTransform
+    const U = opts.upMatrix;
 
     const bg = opts.background;
     gl.viewport(0, 0, w, h);
@@ -749,7 +749,7 @@ export class Renderer {
     const prim = opts.primitive | 0;
     const intr = this._intrinsics(cam, w, h);
     const viewR = cam.viewR();
-    const U = opts.upAxis === 'y' ? [1,0,0, 0,0,1, 0,-1,0] : [1,0,0, 0,1,0, 0,0,1];
+    const U = opts.upMatrix;
 
     if (!this.pickFbo) {
       this.pickTex = gl.createTexture();
