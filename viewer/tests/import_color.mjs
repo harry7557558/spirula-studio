@@ -35,13 +35,27 @@ export async function checkImportColor(page, origin, linear = gaussianGlb('lin_r
     return await page.evaluate(() => {
       const v = window.__viewer;
       return {checked: document.getElementById('linear').checked, linear: v.opts.isLinear,
+        gamut: document.getElementById('gamut').value, gamutMatrix: Array.from(v.opts.gamut),
         degree: v.model.shDegree, rgb: v.snapshot().avg};
     });
   }
   const first = await load('linear.glb', linear);
+  const gamut = page.locator('#gamut');
+  await gamut.selectOption('DCI-P3');
+  const manualGamut = await page.evaluate(() => Array.from(window.__viewer.opts.gamut));
   const second = await load('srgb.glb', srgb);
   const toggle = page.locator('#linear + .track');
-  if (second.checked) await toggle.click();
+  const ply = Buffer.from(await fixture('plain.ply', 'default').arrayBuffer());
+  for (const setting of [false, true]) {
+    if (setting) {
+      await toggle.click();
+      await load('srgb-again.glb', srgb);
+    }
+    const untagged = await load(`manual-${setting}.ply`, ply);
+    assert.deepEqual([untagged.checked, untagged.linear, untagged.gamut, untagged.gamutMatrix],
+      [setting, setting, 'DCI-P3', manualGamut], 'untagged import restores manual color controls');
+  }
+  await toggle.click();
   await page.evaluate(async () => {
     const {Renderer} = await import('/viewer/js/renderer.js');
     const upload = Renderer.prototype.setSplat;
@@ -53,12 +67,10 @@ export async function checkImportColor(page, origin, linear = gaussianGlb('lin_r
   const fallback = await load('reduced.glb', linear);
   assert.deepEqual([first, second, fallback].map(s => [s.checked, s.linear, s.degree]),
     [[true, true, 1], [false, false, 1], [true, true, 0]], 'checkbox, renderer option and SH degree on each import');
-  assert.ok(first.rgb[0] > second.rgb[0], `Expected brighter linear rendering: ${first.rgb} vs ${second.rgb}`);
-  const ply = Buffer.from(await fixture('plain.ply', 'default').arrayBuffer());
-  for (const setting of [false, true]) {
-    await toggle.click();
-    const untagged = await load(`manual-${setting}.ply`, ply);
-    assert.deepEqual([untagged.checked, untagged.linear], [setting, setting], 'untagged import keeps manual setting');
+  for (const tagged of [first, second, fallback]) {
+    assert.equal(tagged.gamut, 'Rec.709');
+    assert.deepEqual(tagged.gamutMatrix, [1,0,0, 0,1,0, 0,0,1]);
   }
-  return `linear ${first.rgb}; sRGB ${second.rgb}; reduced SH${fallback.degree} linear; untagged manual off/on`;
+  assert.ok(first.rgb[0] > second.rgb[0], `Expected brighter linear rendering: ${first.rgb} vs ${second.rgb}`);
+  return `linear ${first.rgb}; sRGB ${second.rgb}; reduced SH${fallback.degree} linear; Rec.709 tags and untagged manual settings`;
 }

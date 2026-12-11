@@ -405,8 +405,10 @@ async function loadSplatFiles(main, siblings, format) {
   } finally {
     fsRmrf('/splat');
   }
-  const linear = format === 'glb' ? Boolean(call('ssv_splat_linear')) : undefined;
-  return { kind: 'splat', data: readSplat(), linear };
+  const color = format === 'glb'
+    ? { gamut: 'Rec.709', isLinear: Boolean(call('ssv_splat_linear')) }
+    : undefined;
+  return { kind: 'splat', data: readSplat(), color };
 }
 
 // ---------------------------------------------------------------------------

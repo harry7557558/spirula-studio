@@ -26,6 +26,7 @@ const opts = {
   // dataset (point cloud + camera frustums)
   pointSize: 2.0, frustumScale: 1.0, showPoints: true, showFrustums: true, hoverCam: -1,
 };
+const manualColor = { gamutName: 'Rec.709', gamut: opts.gamut, isLinear: opts.isLinear };
 
 // dataset session state (cameras metadata for hover/pick/view-from-camera)
 let dataset = null;   // { cameras, components, token, frustumBase, frustumMult, pickR }
@@ -146,6 +147,7 @@ window.__viewer = {
       return;
     }
     opts[k] = v;
+    if (k === 'isLinear' || k === 'gamut') manualColor[k] = v;
     dirty = true;
   },
   get nav() { return nav; },
@@ -424,7 +426,10 @@ async function loadSingleModel(entries) {
       showToast(`Out of GPU memory — SH degree reduced to ${deg}`, false);
     }
     freeSplatSh();   // SH lives on the GPU now; drop the WASM copy (+ quats)
-    if (res.linear !== undefined) opts.isLinear = $('linear').checked = res.linear;
+    opts.isLinear = res.color?.isLinear ?? manualColor.isLinear;
+    opts.gamut = res.color ? toColMajor(GAMUTS[res.color.gamut]) : manualColor.gamut;
+    if ($('linear')) $('linear').checked = opts.isLinear;
+    if ($('gamut')) $('gamut').value = res.color?.gamut ?? manualColor.gamutName;
     sortWorkerInitModel(data);
     model = { type:'splat', count: data.count, shDegree: data.shDegree, sbLobes: data.sbLobes, primitive: data.primitive };
     syncPrimitive();
@@ -1137,8 +1142,12 @@ function wireControls() {
   bind('btn-reset','click', () => { if (model) fitModel(); else nav.reset(); });
 
   bind('primitive','change', syncPrimitive);
-  bind('gamut','change', e => { opts.gamut = toColMajor(GAMUTS[e.target.value]); dirty=true; });
-  bind('linear','change', e => { opts.isLinear = e.target.checked; dirty=true; });
+  bind('gamut','change', e => {
+    manualColor.gamutName = e.target.value;
+    opts.gamut = manualColor.gamut = toColMajor(GAMUTS[manualColor.gamutName]);
+    dirty = true;
+  });
+  bind('linear','change', e => { opts.isLinear = manualColor.isLinear = e.target.checked; dirty=true; });
   bind('transfer','change', e => { opts.transfer = +e.target.value; dirty=true; });
   bind('shdeg','input', e => { opts.shDegree = +e.target.value; $('v-shdeg').textContent = e.target.value; dirty=true; });
   bind('sblobes','input', e => { opts.sbLobes = +e.target.value; $('v-sblobes').textContent = e.target.value; dirty=true; });
