@@ -12,6 +12,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <limits>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -440,14 +442,18 @@ inline void buildPairTables(BAProblem& P) {
 inline BAProblem loadBAL(const std::string& path, int model_id, bool shared_intrinsics) {
     if (model_id != 0 && model_id != 1)
         throw std::runtime_error("BAL loader supports snavely / snavely_f models");
-    FILE* fp = fopen(path.c_str(), "rb");
-    if (!fp) throw std::runtime_error("cannot open " + path);
-    fseek(fp, 0, SEEK_END);
-    long len = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    std::string text(len, 0);
-    if (fread(text.data(), 1, len, fp) != (size_t)len) throw std::runtime_error("read failed");
-    fclose(fp);
+    std::string text;
+    {
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        if (!file) throw std::runtime_error("cannot open " + path);
+        const std::streamoff size = file.tellg();
+        if (size < 0 || uintmax_t(size) > text.max_size() ||
+            size > std::numeric_limits<std::streamsize>::max())
+            throw std::runtime_error("cannot size BAL file " + path);
+        text.resize(static_cast<size_t>(size));
+        if (!file.seekg(0) || !file.read(text.data(), static_cast<std::streamsize>(size)))
+            throw std::runtime_error("cannot read BAL file " + path);
+    }
 
     const char* s = text.c_str();
     uint32_t nc, np, no;
@@ -486,6 +492,9 @@ inline BAProblem loadBAL(const std::string& path, int model_id, bool shared_intr
     std::vector<double> cam9(static_cast<size_t>(camera_values));
     for (auto& v : cam9)
         if (!sfm::bal::readDouble(s, v)) throw std::runtime_error("Invalid BAL camera parameters");
+    if (model_id == 0)
+        for (size_t i = 6; i < cam9.size(); i += 9)
+            if (cam9[i] <= 0) throw std::runtime_error("Invalid BAL focal length for snavely");
     P.points.resize(static_cast<size_t>(point_values));
     for (auto& v : P.points)
         if (!sfm::bal::readDouble(s, v)) throw std::runtime_error("Invalid BAL point coordinates");

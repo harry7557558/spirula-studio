@@ -78,6 +78,23 @@ def run_cases(exe, root):
             failures.append(f"{name}: nonfinite final cost")
     if "model-default" in costs and "model-huber" in costs and costs["model-default"] != costs["model-huber"]:
         failures.append("model: default and explicit Huber costs differ")
+    bad_focal = root / "zero-focal.txt"
+    bad_focal.write_text(bal.read_text(encoding="ascii").replace(" 100 0 0", " 0 0 0"),
+                         encoding="ascii")
+    rejection_cases = (
+        (model, ["--loss", "unknown"], "Unknown loss"),
+        (model, ["--loss-param", "0"], "--loss-param requires a finite positive number"),
+        (model, ["--loss-param", "nan"], "--loss-param requires a finite positive number"),
+        (model, ["--loss-param", "2pixels"], "--loss-param requires a finite positive number"),
+        (bad_focal, [], "Invalid BAL focal length for snavely"),
+    )
+    for source, flags, expected in rejection_cases:
+        output = root / "rejected"
+        cmd = [str(exe), "--lang", "en", "sfm", "ba", str(source), str(output), "--real", "cpu", *flags]
+        result = subprocess.run(cmd, cwd=root, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=10)
+        if result.returncode != 1 or expected not in result.stdout or output.exists():
+            failures.append(f"{source.name} {flags}: expected clean rejection\n{result.stdout}")
     for failure in failures:
         print(f"FAIL: {failure}")
     if not failures:
