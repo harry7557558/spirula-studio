@@ -1,5 +1,6 @@
 #include "mesh/GroundSplit.h"
 
+#include "core/HardwareThreads.h"
 #include "data/CameraMath.h"
 
 #include <algorithm>
@@ -40,7 +41,7 @@ void vote_ground(const TsdfCamera& c, const float* depth, const uint8_t* labels,
     const double fwd[3] = {R[6], R[7], R[8]};
 
     const long nv = (long)mesh.V.size();
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (long v = 0; v < nv; ++v) {
         const auto& g = mesh.V[(size_t)v];
         if (normals) {
