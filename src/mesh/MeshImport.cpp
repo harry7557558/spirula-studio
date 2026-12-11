@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -556,6 +557,45 @@ struct GltfBuffers {
     std::vector<std::string> blobs;
 };
 
+std::string gltf_resource_path(const std::string& model, const std::string& uri) {
+    auto hex = [](char c) {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    std::string decoded;
+    decoded.reserve(uri.size());
+    for (size_t i = 0; i < uri.size(); ++i) {
+        if (uri[i] == '%' && uri.size() - i >= 3) {
+            const int hi = hex(uri[i + 1]), lo = hex(uri[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                const char c = char(hi * 16 + lo);
+                if (c != '\0' && c != '/'
+#ifdef _WIN32
+                    && c != '\\' && c != ':'
+#endif
+                ) {
+                    decoded += c;
+                    i += 2;
+                    continue;
+                }
+            }
+        }
+        decoded += uri[i];
+    }
+    const std::string dir = std::filesystem::path(model).parent_path().string();
+    const std::string legacy = join_path(dir.empty() ? "." : dir, uri);
+    if (decoded == uri) return legacy;
+    try {
+        const auto path = std::filesystem::path(dir) / std::filesystem::u8path(decoded);
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(path, ec)) return path.string();
+    } catch (const std::filesystem::filesystem_error&) {
+    }
+    return legacy;
+}
+
 // Decode the base64 payload of a data: URI.
 std::string decode_data_uri(const std::string& uri) {
     const size_t comma = uri.find(',');
@@ -787,7 +827,7 @@ bool read_gltf(const std::string& path, MeshData& out, std::string& error) {
             } else {
                 bool bok = false;
                 bufs.blobs.push_back(read_file(
-                    join_path(dir_of(path), uri->as_string()), true, &bok));
+                    gltf_resource_path(path, uri->as_string()), true, &bok));
                 if (!bok) {
                     error = "glTF: cannot open buffer " + uri->as_string();
                     return false;
@@ -998,7 +1038,7 @@ bool read_gltf(const std::string& path, MeshData& out, std::string& error) {
                 load_texture_bytes((const unsigned char*)bytes.data(),
                                    bytes.size(), out);
             } else {
-                load_texture_file(join_path(dir_of(path), uri->as_string()),
+                load_texture_file(gltf_resource_path(path, uri->as_string()),
                                   out);
             }
         } else if (const JsonValue* bvi = im.find("bufferView")) {

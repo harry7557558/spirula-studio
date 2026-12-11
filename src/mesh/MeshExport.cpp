@@ -6,6 +6,7 @@
  */
 
 #include "core/BufferedFile.h"
+#include "data/JsonWrite.h"
 #include "mesh/MeshExport.h"
 #include "mesh/MeshLog.h"
 
@@ -50,7 +51,11 @@ std::string basename_of(const std::string& path) {
 // ignored here; the subsequent fopen reports real problems with context.
 void ensure_parent_dirs(const std::string& path) {
     for (size_t i = 1; i < path.size(); ++i) {
+#ifdef _WIN32
         if (path[i] != '/' && path[i] != '\\') continue;
+#else
+        if (path[i] != '/') continue;
+#endif
         std::string dir = path.substr(0, i);
 #ifdef _WIN32
         _mkdir(dir.c_str());
@@ -265,14 +270,32 @@ void append_bytes(std::vector<unsigned char>& v, const void* p, size_t n) {
     v.insert(v.end(), c, c + n);
 }
 
+std::string gltf_uri_name(const std::string& name) {
+    constexpr char hex[] = "0123456789ABCDEF";
+    std::string uri;
+    uri.reserve(name.size());
+    for (unsigned char c : name) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+            uri += char(c);
+        } else {
+            uri += '%';
+            uri += hex[c >> 4];
+            uri += hex[c & 15];
+        }
+    }
+    return uri;
+}
+
 void write_gltf_file(const MeshData& mesh, MeshColorMode mode,
                      const MeshFormatSpec& spec, const std::string& base,
                      bool glb) {
+    const std::string name = std::filesystem::path(base).filename().u8string();
+    const std::string uri_name = glb ? std::string() : gltf_uri_name(name);
     const bool has_uv = mode == MeshColorMode::Texture;
     const bool has_c = mode == MeshColorMode::Vertex;
     const bool has_n = mesh.N.size() == mesh.V.size();
     const size_t nv = mesh.V.size(), nf = mesh.F.size();
-    const std::string name = basename_of(base);
     // 16-bit indices whenever they fit -- larger viewer compatibility (some
     // WebGL1-era viewers need an extension for 32-bit element indices), and
     // it matches the convention of the Khronos sample models.
@@ -346,12 +369,12 @@ void write_gltf_file(const MeshData& mesh, MeshColorMode mode,
         va_end(ap);
         j += tmp;
     };
-    // NOTE: no KHR_materials_unlit. Viewers with partial support for the
-    // extension were observed rendering the material as plain white; a rough
-    // non-metal PBR material displays baked colors acceptably everywhere.
+    // Partial KHR_materials_unlit support can render baked colors white.
     j += "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Spirula Studio meshing\"},";
     j += "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],";
-    add("\"nodes\":[{\"mesh\":0,\"name\":\"%s\"}],", name.c_str());
+    j += "\"nodes\":[{\"mesh\":0,\"name\":";
+    j += json_quote(name);
+    j += "}],";
 
     // mesh + primitive
     j += "\"meshes\":[{\"primitives\":[{\"attributes\":{";
@@ -384,8 +407,11 @@ void write_gltf_file(const MeshData& mesh, MeshColorMode mode,
         if (glb)
             add("\"images\":[{\"bufferView\":%d,\"mimeType\":\"%s\"}],",
                 view_img, mime);
-        else
-            add("\"images\":[{\"uri\":\"%s.%s\"}],", name.c_str(), spec.tex_ext());
+        else {
+            j += "\"images\":[{\"uri\":";
+            j += json_quote(uri_name + "." + spec.tex_ext());
+            j += "}],";
+        }
     }
 
     // accessors
@@ -420,8 +446,11 @@ void write_gltf_file(const MeshData& mesh, MeshColorMode mode,
     j += "],";
     if (glb)
         add("\"buffers\":[{\"byteLength\":%zu}]}", bin.size());
-    else
-        add("\"buffers\":[{\"uri\":\"%s.bin\",\"byteLength\":%zu}]}", name.c_str(), bin.size());
+    else {
+        j += "\"buffers\":[{\"uri\":";
+        j += json_quote(uri_name + ".bin");
+        add(",\"byteLength\":%zu}]}", bin.size());
+    }
 
     // ---- write ----
     if (glb) {
@@ -687,8 +716,7 @@ void write_mesh(const MeshData& mesh, MeshColorMode mode,
     if (fmt == "ply")       write_ply_file(mesh, mode, base_path);
     else if (fmt == "obj")  write_obj_file(mesh, mode, spec, base_path);
     else if (fmt == "stl")  write_stl_file(mesh, base_path);
-    else if (fmt == "gltf") write_gltf_file(mesh, mode, spec, base_path, false);
-    else                    write_gltf_file(mesh, mode, spec, base_path, true);
+    else                    write_gltf_file(mesh, mode, spec, base_path, fmt != "gltf");
 
     if (verbose) {
         std::string extra;
