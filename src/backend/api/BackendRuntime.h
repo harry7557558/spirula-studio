@@ -231,6 +231,7 @@ void stream_synchronize(Stream stream = kDefaultStream);
 // --- events (async-readback fencing and perf timing) ---
 struct Event;  // opaque per-backend
 Event* event_create(bool enable_timing);
+Event* try_create_timing_event();  // nullptr if optional timing is unavailable
 void   event_record(Event* event, Stream stream = kDefaultStream);
 void   event_synchronize(Event* event);
 void   event_destroy(Event* event);

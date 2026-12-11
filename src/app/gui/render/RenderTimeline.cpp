@@ -3,7 +3,11 @@
 
 #include "app/gui/render/RenderSession.h"
 
+#include "app/gui/Layout.h"
+#include "app/gui/NavCamera.h"
 #include "app/gui/Ui.h"
+#include "app/gui/ViewportPanel.h"
+#include "i18n/catalog/Gui.h"
 #include "i18n/catalog/Render.h"
 
 #include "imgui.h"
@@ -13,6 +17,7 @@
 #include <cstdio>
 
 namespace msg = spirula::i18n::msg::render;
+namespace gmsg = spirula::i18n::msg::gui;
 using spirula::i18n::Msg;
 using spirula::i18n::format;
 
@@ -20,7 +25,8 @@ namespace gui::render {
 
 namespace {
 
-constexpr double kPi = 3.14159265358979323846;
+// Unscaled: the navigation popup's fields, as wide as the viewport's own.
+constexpr float kNavFieldW = 170.0f;
 constexpr ImU32 kShotCols[4] = {IM_COL32(70, 110, 160, 255), IM_COL32(120, 90, 160, 255),
                                 IM_COL32(80, 140, 100, 255), IM_COL32(160, 110, 70, 255)};
 
@@ -33,9 +39,11 @@ double nice_step(double seconds_per_px, double px_per) {
     return 600.0;
 }
 
-void axis_rotate(const double axis[3], double angle, const double v[3], double out[3]) {
-    const double origin[3] = {0, 0, 0};
-    spirula::Sim3::rotation_about(axis, angle, origin).rotate(v, out);
+// out = A B, row-major 3x3.
+void mat3_mul(const double A[9], const double B[9], double out[9]) {
+    for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 3; c++)
+            out[r*3+c] = A[r*3]*B[c] + A[r*3+1]*B[3+c] + A[r*3+2]*B[6+c];
 }
 
 }  // namespace
@@ -406,8 +414,11 @@ void RenderSession::draw_preview_pane() {
     ImGui::SetCursorScreenPos(ImVec2(at.x + (avail.x - dw) * 0.5f,
                                      at.y + std::max(0.0f, (room - dh) * 0.5f)));
     const ImVec2 a = ImGui::GetCursorScreenPos();
+    // The navigation button goes over it afterwards.
+    ImGui::SetNextItemAllowOverlap();
     ui::InvisibleButtonRaw("##camview", ImVec2(std::max(dw, 1.0f), std::max(dh, 1.0f)),
-                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
+                               ImGuiButtonFlags_MouseButtonMiddle);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 b(a.x + dw, a.y + dh);
     dl->AddRectFilled(a, b, IM_COL32(0, 0, 0, 255));
@@ -416,6 +427,11 @@ void RenderSession::draw_preview_pane() {
     dl->AddRect(a, b, IM_COL32(90, 220, 255, 160));
     const bool hovered = ImGui::IsItemHovered();
     const bool active = ImGui::IsItemActive();
+    // A press stops playback, as one on the view does, and steers nothing.
+    if (ImGui::IsItemActivated() && _playing) {
+        set_playing(false);
+        _pv_hold = true;
+    }
     // Through mode's caption already is the hint.
     if (_preview_mode != PreviewMode::Through)
         ui::help_on_hover(msg::pv_through_hint,
@@ -423,25 +439,80 @@ void RenderSession::draw_preview_pane() {
     ImGui::SetCursorScreenPos(ImVec2(a.x, b.y + ImGui::GetStyle().ItemSpacing.y));
     ui::TextDisabled(_preview_mode == PreviewMode::Through ? msg::pv_through_hint : msg::pv_caption,
                      {(long long)_project.output.width, (long long)_project.output.height});
-    if (_project.keys.empty()) return;
+    const float m = px(kSpaceS);
+    _pv_drawn = ImGui::GetFrameCount();
+    draw_preview_nav(a.x + m, a.y + m);
+    steer_preview(hovered, active);
+}
 
+void RenderSession::draw_preview_nav(float x, float y) {
+    ImGui::SetCursorScreenPos(ImVec2(x, y));
+    // Over the picture, as the viewport's own controls are.
+    ImGui::PushStyleColor(ImGuiCol_Button, fade(kFrameBg, 0.7f));
+    if (ui::Button(gmsg::viewport_sec_navigation)) ImGui::OpenPopup("##pvnav");
+    ImGui::PopStyleColor();
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + px(kSpaceXs)),
+                            ImGuiCond_Appearing);
+    if (!ImGui::BeginPopup("##pvnav")) return;
+    const Msg* const modes[5] = {&msg::pv_nav_auto, &gmsg::nav_turntable, &gmsg::nav_trackball,
+                                 &gmsg::nav_first_person, &gmsg::nav_free_fly};
+    ImGui::SetNextItemWidth(px(kNavFieldW));
+    ui::ComboRaw("##pvnavmode", &_pv_nav, std::vector<const Msg*>(modes, modes + 5));
+    ui::help_on_hover(msg::pv_nav_help, {modes[0]->get(), modes[1]->get(), modes[2]->get(),
+                                         modes[3]->get(), modes[4]->get()});
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(px(kNavFieldW));
+    ui::SliderFloatRaw("##pvspeed", &_pv_cam.speed_exp, NavCamera::kSpeedExpMin,
+                       NavCamera::kSpeedExpMax, "spd 10^%.1f");
+    ui::help_on_hover(msg::pv_speed_help);
+    ImGui::EndPopup();
+}
+
+// The key moves as the viewport's camera would: it is taken into the pane's
+// shared frame as a NavCamera, moved there and put back.
+void RenderSession::steer_preview(bool hovered, bool active) {
     const ImGuiIO& io = ImGui::GetIO();
-    const bool turn = active && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f) && !io.KeyShift;
-    const bool slide = active && (ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f) ||
-                                  (io.KeyShift && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)));
-    const float wheel = hovered ? io.MouseWheel : 0.0f;
-    if (!turn && !slide && wheel == 0.0f) return;
-    if (io.MouseDelta.x == 0.0f && io.MouseDelta.y == 0.0f && wheel == 0.0f) return;
+    if (hovered || active || _preview_mode == PreviewMode::Through) _pv_pad = true;
+    if (_pv_hold && !ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+        !ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle))
+        _pv_hold = false;
+    if (const int m = pressed_nav_mode(hovered || active); m >= 0) _pv_nav = m + 1;
+    // Playing or exporting, the picture only shows: a key steered there
+    // would be a new one at every frame the playhead passes.
+    if (_playing || _pv_hold || exporting() || _project.keys.empty()) return;
 
-    // The key at the playhead, or a new one there holding what is seen now.
-    // Only a drag makes one: a wheel turned over the picture is too easy to
-    // turn by accident.
-    const double frame = 1.0 / std::max(_project.output.fps, 1.0);
-    int k = -1;
-    const std::vector<double> visits = trajectory().key_times();
-    for (int i = 0; i < (int)visits.size(); i++)
-        if (std::fabs(visits[(size_t)i] - _time) < 0.5 * frame) k = i;
-    if (k < 0 && !turn && !slide) return;
+    const NavCamera::Keys keys = held_nav_keys(hovered || active, true);
+    const bool pad = _pv_pad && gamepad_deflected();
+    const bool moving = keys.any() || pad;
+    int button = -1;
+    for (int b : {ImGuiMouseButton_Left, ImGuiMouseButton_Right, ImGuiMouseButton_Middle})
+        if (active && button < 0 && ImGui::IsMouseDown(b)) button = b;
+    const bool dragged = button >= 0 && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f);
+    float wheel = hovered ? io.MouseWheel : 0.0f;
+    // With a movement key held the wheel is the speed, as in the viewport.
+    if (wheel != 0.0f && keys.any()) {
+        _pv_cam.step_speed(wheel);
+        wheel = 0.0f;
+    }
+    // One gesture steers one key, even where constant speed moves its visit
+    // away from the playhead.
+    const int frame_no = ImGui::GetFrameCount();
+    if (_pv_frame != frame_no - 1) _pv_key = -1;
+    if (active || moving) _pv_frame = frame_no;
+    if (!dragged && !moving && wheel == 0.0f) return;
+
+    int k = _pv_key < (int)_project.keys.size() ? _pv_key : -1;
+    if (k < 0) {
+        const double half = 0.5 / std::max(_project.output.fps, 1.0);
+        const std::vector<double>& visits = trajectory().key_times();
+        for (int i = 0; i < (int)visits.size(); i++)
+            if (std::fabs(visits[(size_t)i] - _time) < half ||
+                std::fabs(_project.keys[(size_t)i].time - _time) < half)
+                k = i;
+    }
+    // Only a drag or a key makes one: a wheel turned over the picture is too
+    // easy to turn by accident.
+    if (k < 0 && !dragged && !moving) return;
     if (k < 0) {
         const CameraState c = trajectory().at(_time);
         Keyframe nk;
@@ -454,65 +525,91 @@ void RenderSession::draw_preview_pane() {
             if (_project.keys[(size_t)i].time == _time) k = i;
         _sel.insert(_sel.begin() + k, 0);
     }
+    if (active || moving) _pv_key = k;
     select_only(k);
     Keyframe& key = _project.keys[(size_t)k];
-    double R[9];
-    quat_to_matrix3(key.rot, R);
-    const double right[3] = {R[0], R[3], R[6]}, up[3] = {R[1], R[4], R[7]};
-    const double back[3] = {R[2], R[5], R[8]};
-    const double reach = key.aim ? std::sqrt((key.pos[0]-key.target[0])*(key.pos[0]-key.target[0]) +
-                                             (key.pos[1]-key.target[1])*(key.pos[1]-key.target[1]) +
-                                             (key.pos[2]-key.target[2])*(key.pos[2]-key.target[2]))
-                                 : 1.0 / std::max(_w2s.s, 1e-12);
-    const float dx = io.MouseDelta.x, dy = io.MouseDelta.y;
-    if (turn) {
-        const double yaw = -dx * 0.004, pitch = -dy * 0.004;
-        if (key.aim) {
-            // An aimed camera goes round what it looks at.
-            double rel[3] = {key.pos[0]-key.target[0], key.pos[1]-key.target[1], key.pos[2]-key.target[2]};
-            double t1[3], t2[3];
-            axis_rotate(_project.up, yaw, rel, t1);
-            axis_rotate(right, pitch, t1, t2);
-            for (int d = 0; d < 3; d++) key.pos[d] = key.target[d] + t2[d];
-        } else {
-            spirula::Sim3 rot = spirula::Sim3::rotation_about(_project.up, yaw, key.pos);
-            spirula::Sim3 tilt = spirula::Sim3::rotation_about(right, pitch, key.pos);
-            spirula::Sim3 both = rot * tilt;
-            double M[9];
-            for (int r = 0; r < 3; r++)
-                for (int c = 0; c < 3; c++) {
-                    double v = 0.0;
-                    for (int m = 0; m < 3; m++) v += both.R[r*3+m] * R[m*3+c];
-                    M[r*3+c] = v;
-                }
-            quat_from_matrix3(M, key.rot);
-        }
-    }
-    if (slide) {
-        const double s = reach * 0.0015;
-        for (int d = 0; d < 3; d++) {
-            const double m = (-dx * right[d] + dy * up[d]) * s;
-            key.pos[d] += m;
-            if (key.aim) key.target[d] += m;
-        }
-    }
-    if (wheel != 0.0f) {
+
+    // Ctrl and the wheel zoom; an orthographic lens has no distance to move.
+    const Projection proj = _project.lens_at(k).projection;
+    if (wheel != 0.0f && (io.KeyCtrl || proj == Projection::Orthographic)) {
+        if (!key.own_lens) { key.lens = _project.lens_at(k); key.own_lens = true; }
         if (io.KeyCtrl) {
-            if (!key.own_lens) { key.lens = _project.lens_at(k); key.own_lens = true; }
-            if (key.lens.projection != Projection::Equirect)
+            if (proj != Projection::Equirect)
                 lens_set_fov(key.lens, std::clamp(lens_fov(key.lens) * std::exp(-wheel * 0.06), 5.0,
-                                                  key.lens.projection == Projection::Perspective || key.lens.projection == Projection::Orthographic ? 150.0 : 360.0));
-        } else if (_project.lens_at(k).projection == Projection::Orthographic) {
-            if (!key.own_lens) { key.lens = _project.lens_at(k); key.own_lens = true; }
-            key.lens.ortho_distance = std::max(key.lens.ortho_distance * std::exp(-wheel * 0.08), 1e-12);
+                                                  proj == Projection::Perspective || proj == Projection::Orthographic ? 150.0 : 360.0));
         } else {
-            const double s = reach * 0.08 * wheel;
-            for (int d = 0; d < 3; d++) key.pos[d] -= back[d] * s;
+            key.lens.ortho_distance = std::max(key.lens.ortho_distance * std::exp(-wheel * 0.08), 1e-12);
         }
+        wheel = 0.0f;
     }
-    update_aim(key, _project.up);
+
+    if (dragged || moving || wheel != 0.0f) {
+        // Automatic: an aimed camera orbits its point, a free one turns in place.
+        NavCamera& cam = _pv_cam;
+        cam.mode = _pv_nav > 0 ? (NavCamera::Mode)(_pv_nav - 1)
+                   : key.aim   ? NavCamera::Turntable
+                               : NavCamera::Fps;
+        cam.unit = _panel->nav_unit();
+        double up[3], R[9], Rs[9], q[4], p[3], t[3];
+        _w2s.rotate(_project.up, up);
+        const double up_len = std::max(std::hypot(up[0], up[1], up[2]), 1e-12);
+        quat_to_matrix3(key.rot, R);
+        mat3_mul(_w2s.R, R, Rs);
+        quat_from_matrix3(Rs, q);
+        _w2s.apply(key.pos, p);
+        // A free camera turns about a point one navigation unit ahead.
+        if (key.aim) _w2s.apply(key.target, t);
+        else for (int d = 0; d < 3; d++) t[d] = p[d] - Rs[d*3+2] * cam.unit;
+        for (int d = 0; d < 3; d++) {
+            cam.world_up[d] = (float)(up[d] / up_len);
+            cam.pos[d] = (float)p[d];
+            cam.target[d] = (float)t[d];
+        }
+        for (int d = 0; d < 4; d++) cam.rot[d] = (float)q[(d + 1) % 4];
+
+        if (dragged) {
+            if (drag_pans(button, io.KeyShift, false)) cam.pan(io.MouseDelta.x, io.MouseDelta.y);
+            else cam.turn(io.MouseDelta.x, io.MouseDelta.y);
+        }
+        if (wheel != 0.0f) cam.dolly(-wheel * 100.0f);
+        const float dt = std::min(io.DeltaTime, 0.1f);
+        if (keys.any()) cam.keyboard_tick(dt, keys);
+        // The stick looks and rolls in every mode.
+        const bool padded = pad && cam.gamepad_tick(dt);
+        if (!cam.orbits() || padded) {
+            // Looking about leaves the pivot behind; an aimed camera's point
+            // goes where it now looks, as far off as before.
+            float f[3];
+            cam.axis_forward(f);
+            const float r = std::sqrt((cam.target[0]-cam.pos[0])*(cam.target[0]-cam.pos[0]) +
+                                      (cam.target[1]-cam.pos[1])*(cam.target[1]-cam.pos[1]) +
+                                      (cam.target[2]-cam.pos[2])*(cam.target[2]-cam.pos[2]));
+            for (int d = 0; d < 3; d++) cam.target[d] = cam.pos[d] + f[d] * r;
+        }
+
+        const spirula::Sim3 s2w = _w2s.inverse();
+        float c2w[12];
+        cam.c2w(c2w);
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++) Rs[r*3+c] = c2w[r*4+c];
+        mat3_mul(s2w.R, Rs, R);
+        quat_from_matrix3(R, key.rot);
+        for (int d = 0; d < 3; d++) {
+            p[d] = cam.pos[d];
+            t[d] = cam.target[d];
+        }
+        s2w.apply(p, key.pos);
+        if (key.aim) {
+            s2w.apply(t, key.target);
+            // Only these two modes and the stick roll; the rest keep it exact.
+            if (cam.mode == NavCamera::Trackball || cam.mode == NavCamera::Fly || padded)
+                key.roll = roll_of(key.rot, key.pos, key.target, _project.up);
+        }
+        update_aim(key, _project.up);
+    }
     project_changed();
-    (void)kPi;
+    // The picture follows the key it steers.
+    _time = key_visit(k);
 }
 
 }  // namespace gui::render

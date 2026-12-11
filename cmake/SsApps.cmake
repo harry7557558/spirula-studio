@@ -97,6 +97,7 @@ list(APPEND SS_TOOL_SOURCES
      ${SS_SRC}/app/FrameSharpness.cpp
      ${SS_SRC}/app/Pano360.cpp
      ${SS_SRC}/app/AppPaths.cpp
+     ${SS_SRC}/app/CpuThreads.cpp
      ${SS_SRC}/app/RunLog.cpp
      ${SS_SRC}/app/CrashLog.cpp
      ${SS_SRC}/app/VulkanLayers.cpp)
@@ -237,7 +238,7 @@ if(SS_BUILD_GUI)
     set(GLFW_INSTALL        OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(glfw
         GIT_REPOSITORY https://github.com/glfw/glfw.git
-        GIT_TAG        3.4
+        GIT_TAG        3.5.1
         GIT_SHALLOW    TRUE)
     FetchContent_Declare(imgui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git
@@ -425,6 +426,7 @@ if(SS_SEPARATE_TOOLS)
         # link the engine library, and Main.cpp's `--lang` handling needs
         # it. It is a leaf (cmake/SsI18n.cmake), so this costs nothing.
         add_executable(${name} ${SS_SRC}/app/Main.cpp ${SS_SRC}/app/AppPaths.cpp
+                       ${SS_SRC}/app/CpuThreads.cpp
                        ${SS_SRC}/app/CrashLog.cpp ${SS_SRC}/app/VulkanLayers.cpp
                        ${sources})
         target_include_directories(${name} PRIVATE ${SS_SRC} ${CMAKE_BINARY_DIR})
@@ -537,6 +539,14 @@ add_test(NAME frame_clock_test COMMAND frame_clock_test)
 add_executable(run_name_test ${SS_SRC}/app/tests/run_name_test.cpp)
 ss_configure_app(run_name_test)
 add_test(NAME run_name_test COMMAND run_name_test)
+
+# Where the CPU thread limit comes from, and the counts it holds.
+add_executable(cpu_threads_test
+    ${SS_SRC}/app/tests/cpu_threads_test.cpp
+    ${SS_SRC}/app/CpuThreads.cpp)
+ss_configure_app(cpu_threads_test)
+target_link_libraries(cpu_threads_test PRIVATE ss_license ss_i18n)
+add_test(NAME cpu_threads_test COMMAND cpu_threads_test)
 
 add_executable(model_download_test
     ${SS_SRC}/app/tests/model_download_test.cpp
@@ -873,7 +883,6 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/Pano360.cpp
         ${SS_FILM_REEL_SOURCES})
     ss_configure_app(dataset_prep_test)
-    target_compile_definitions(dataset_prep_test PRIVATE SS_SOURCE_HASH_TEST_HOOKS=1)
 
     if(SS_BUILD_SAM)
         get_target_property(SS_DATASET_PREP_TEST_SOURCES dataset_prep_test SOURCES)

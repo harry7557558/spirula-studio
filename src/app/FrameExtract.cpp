@@ -727,7 +727,7 @@ bool extract_frames(const FrameExtractJob& job_in, const FrameExtractSinks& sink
     if (!exposure.empty()) log_line(sinks, lmsg::video_exposure_exif.get());
 
     stats.encoder_threads =
-        job.threads > 0 ? job.threads
+        job.threads > 0 ? spirula::limit_threads(job.threads)
                         : std::max(1, (int)spirula::hardware_threads() - 1);
     WriterPool pool(stats.encoder_threads);
 

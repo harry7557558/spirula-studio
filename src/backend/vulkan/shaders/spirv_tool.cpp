@@ -27,6 +27,7 @@ namespace {
 // src/backend/vulkan/VulkanPipelines.cpp) --------------------------------
 struct Feature { const char* suffix; const char* define; };
 const Feature ATOMIC{".atomicadd", "-DSS_NATIVE_F32_ATOMIC_ADD"};
+const Feature XCHG{".xchg", "-DSS_XCHG_FLOAT_ADD"};
 const Feature INT8{".int8", "-DSS_NATIVE_INT8"};
 const Feature NOINT64{".noint64", "-DSS_EMULATE_INT64"};
 
@@ -398,11 +399,14 @@ int run_nocontract(const std::string& in, const std::string& out) {
 // ---- discover mode -------------------------------------------------------
 int run_discover(const std::vector<std::string>& args) {
     std::vector<std::string> incdirs, sources;
+    bool float_exchange = false;
     for (size_t i = 0; i < args.size(); i++) {
         if (args[i] == "-I" && i + 1 < args.size())
             incdirs.push_back(args[++i]);            // "-I" "dir"
         else if (args[i].rfind("-I", 0) == 0)
             incdirs.push_back(args[i].substr(2));    // "-Idir"
+        else if (args[i] == "--float-exchange")
+            float_exchange = true;
         else
             sources.push_back(args[i]);
     }
@@ -430,8 +434,10 @@ int run_discover(const std::vector<std::string>& args) {
                          source.c_str());
 
         std::vector<Feature> feats;
-        if (closure_calls(closure, "atomic_float.slang", {"atomic_add_f32"}))
+        if (closure_calls(closure, "atomic_float.slang", {"atomic_add_f32"})) {
             feats.push_back(ATOMIC);
+            if (float_exchange) feats.push_back(XCHG);
+        }
         if (closure_calls(closure, "int8_compat.slang",
                           {"u8_load", "s8_load", "u8_store"}))
             feats.push_back(INT8);
@@ -456,6 +462,13 @@ int run_discover(const std::vector<std::string>& args) {
         };
 
         auto base_subsets = variant_subsets(feats);
+        if (float_exchange) {
+            base_subsets.erase(std::remove_if(base_subsets.begin(), base_subsets.end(),
+                [](const auto& variant) {
+                    return variant.first.find(ATOMIC.suffix) != std::string::npos &&
+                           variant.first.find(XCHG.suffix) != std::string::npos;
+                }), base_subsets.end());
+        }
         for (auto& entry : entries) {
             for (auto& [suffix, defs] : base_subsets) emit(entry, suffix, defs);
             if (noint64_cand) {
@@ -473,7 +486,7 @@ int run_discover(const std::vector<std::string>& args) {
 
 // ---- embed mode ----------------------------------------------------------
 std::string strip_feature_suffixes(std::string name) {
-    const char* sfx[] = {NOINT64.suffix, INT8.suffix, ATOMIC.suffix};
+    const char* sfx[] = {NOINT64.suffix, INT8.suffix, XCHG.suffix, ATOMIC.suffix};
     bool changed = true;
     while (changed) {
         changed = false;

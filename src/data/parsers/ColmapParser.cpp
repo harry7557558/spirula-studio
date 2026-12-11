@@ -3,6 +3,7 @@
 // DatasetCommon.cpp.
 
 #include "core/BufferedFile.h"
+#include "core/HardwareThreads.h"
 #include "data/DatasetParser.h"
 #include "i18n/catalog/Data.h"
 #include "data/FastFloat.h"
@@ -799,7 +800,7 @@ ParsedDataset parse_colmap_dataset(const std::string& dataset_dir,
     std::vector<fs::path> paths(listed.size());
     std::vector<char> found(listed.size(), 0);
     const int64_t n_listed = (int64_t)listed.size();
-#pragma omp parallel for schedule(dynamic, 64)
+#pragma omp parallel for schedule(dynamic, 64) num_threads(spirula::omp_threads())
     for (int64_t k = 0; k < n_listed; k++) {
         std::error_code ec;
         paths[k] = (fs::path(image_dir) / listed[k]->name).lexically_normal();

@@ -36,7 +36,7 @@ TorchTensorView _engine_image_view(const DeviceTensor3D<float3>& t, PixelFormat 
 static DeviceTensor3D<float3> _arena_image(const char* key, PoolPhase phase,
                                            int64_t C, int64_t H, int64_t W) {
     void* p = DevicePool::global().acquire_dynamic(
-        VramCategory::Image, key, pixel_buffer_bytes(PixelFormat::F16, C * H * W, 3),
+        VramCategory::Pixel, key, pixel_buffer_bytes(PixelFormat::F16, C * H * W, 3),
         phase);
     return DeviceTensor3D<float3>(TorchTensorView((uint64_t)p, 4, {C, H, W, 3}));
 }

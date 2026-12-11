@@ -169,11 +169,12 @@ published point has already seen every planned neighbour. References run on a
 worker pool sized from CPU count and memory, and they publish in submission
 order, so output is deterministic.
 
-**Threads.** One `WorkerPool` holds `cpu_workers - 1` threads (default: every
-hardware thread). `add_pair` splits a pair into rows, matches them on the
-consumer thread and whichever pool threads are idle, and appends them in row
-order, so tiles do not depend on the thread count. Completed references queue
-on the same pool, so the two never add up to more than `cpu_workers`.
+**Threads.** One `WorkerPool` holds `cpu_workers - 1` threads (default: the
+[CPU thread limit](../../docs/architecture.md#cpu-threads)). `add_pair` splits
+a pair into rows, matches them on the consumer thread and whichever pool
+threads are idle, and appends them in row order, so tiles do not depend on the
+thread count. Completed references queue on the same pool, so the two never
+add up to more than `cpu_workers`.
 `reference_workers` and memory bound the references being refined. Each is
 granted `reference_budget` for its arrays plus twice the bytes of its largest
 tile, and references start while their grants fit a quarter of the host

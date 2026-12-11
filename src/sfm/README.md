@@ -416,8 +416,9 @@ refitted to any other model with its worst error logged -- unless a setting
 covers the group or the picture says it was dewarped (`DewarpFlag 1`). On 60
 photos of a Matrice 4E: `opencv` refits it to 8.5 px worst and registers all
 at 0.88 px; `full-opencv --exact-intrinsics` holds it as stated, 0.86 px. The
-mapper's runaway check now measures distortion from where it started, and
-skips a held camera: it used to zero the K6 model's k1 -6.0, k2 13.6.
+mapper's [runaway check](#runaway-intrinsics) measures distortion from where
+it started, and skips a held camera: it used to zero the K6 model's k1 -6.0,
+k2 13.6.
 
 A DJI `.OSV` (Avata 360, Osmo 360, Osmo 360 II) or Xtra 360 `.XTV` named by
 `--telemetry` or a manifest capture supplies the same thing unasked: its clip
@@ -1373,6 +1374,53 @@ and computing it per candidate was the actual cost). That is 94% of the
 candidates there; results are identical with the filter on and off on all
 three stress captures. A pass over the 4000-image model went from 27.3 s to
 4.9 s, over a 3000-frame DJI walk from 8.1 s to 0.6 s.
+
+### Runaway intrinsics
+
+After each global bundle adjustment of mapping, `sanitizeCameras` puts back
+whatever has run away from where a camera started: a focal outside 0.1-10x the
+start, a principal point more than 20% of the frame off, and distortion. A
+held camera is skipped, and so are the finishing passes.
+
+Distortion is judged by what it does to the picture, not by coefficient size
+(`lensDeviation`, `core/Camera.h`): the RMS over the image's disc of how far
+the current and starting lens place a point apart, as a fraction of its
+radius. A rational lens whose numerator and denominator cancel costs nothing;
+small coefficients that fold the edge of the picture do. Past
+`max_lens_deviation` (0.20) every coefficient goes back to its start. This
+replaced a bound of 1.0 on each coefficient's change, which fired 17,695 times
+on a 240-image per-image FULL_OPENCV run and missed the runaway below.
+
+The disc is the farthest keypoint's radius over the *shorter* of the current
+and starting focal. Over the current focal's disc the test is blind to focal
+trading with distortion: on an 811-image object capture the focal went from
+2,300 to 21,000 px with k2 near 7,000 -- 0.03 from the start over the small
+disc the long focal sees, 35 to 190 over the one the starting focal sees.
+Judged on the current focal at 0.25 that capture fell apart (AUC@10 84 to 3).
+
+Real lenses end well below the limit. KITTI's (k1 -0.29) ends 0.10 from a
+distortion-free start but peaks near 0.20 while mapping, so it is reset 4-8
+times (52 at 0.15) and comes back each time: accuracy is identical to the
+digit. Fisheyes end 0.05-0.1 from equidistant, the Mip-NeRF 360 lenses under
+0.02; a >180-degree dual fisheye in `opencv-fisheye` crosses the limit twelve
+times early in mapping and still ends exactly where the old bound left it.
+
+On 24 map runs from cached front ends, single-camera ones come out the same
+at every limit. Seven per-image or object runs change course on any small
+difference, so they were run two or three times; their mean AUC@10 and time:
+
+| limit                    | 24 runs | 7 varying | their time |
+| ------------------------ | ------- | --------- | ---------- |
+| 1.0 per coefficient      | 84.51   | 60.5      | 242 s      |
+| 0.15 (one run)           |         | 57.2      | 224 s      |
+| 0.20                     | 84.73   | 61.4      | 196 s      |
+| 0.25                     | 84.68   | 61.1      | 202 s      |
+| 0.30 (two runs)          |         | 61.4      | 225 s      |
+| 0.40                     |         | 56.4      | 214 s      |
+
+0.15 and 0.40 lose the object capture to fragments in most runs. 0.20 and 0.25
+tie on accuracy, but 0.20 maps a 1,363-photo per-image internet collection in
+350-398 s against 714-820 s (the old bound: 687-704 s), at the same AUC.
 
 ### The finishing passes
 

@@ -6,6 +6,7 @@
 #include "checkpoint/SplatCodecs.h"
 #include "checkpoint/SplatYUp.h"
 #include "core/AtomicFile.h"
+#include "core/HardwareThreads.h"
 #include "data/Json.h"
 #include "external/miniz.h"
 
@@ -111,7 +112,7 @@ void decode_rows(const codec::Decoder& d, SplatCloud& dst, const int64_t* rows, 
                  bool want_sh) {
     const SplatYUp turn;
     const int64_t K = dst.coeffs();
-#pragma omp parallel for schedule(static) if (n >= 4096)
+#pragma omp parallel for schedule(static) if (n >= 4096) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; ++i) {
         d.read_row(rows ? rows[i] : first + i, dst, i, want_sh);
         if (d.info.y_up)

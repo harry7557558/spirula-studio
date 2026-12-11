@@ -68,6 +68,14 @@ void share_border(const StencilOwners& in, const std::vector<StencilRow>& rows, 
 // The rows sharing row `r`'s circle, `r` included; empty for a fit of its own.
 std::vector<size_t> border_sharers(const StencilOwners& in, const std::vector<StencilRow>& rows,
                                    size_t r);
+// Every row's border off; each keeps its shrink for later.
+void all_borders_off(const StencilOwners& in, const std::vector<StencilRow>& rows);
+// Every row that cuts fits its own circle.
+void unshare_borders(const StencilOwners& in, const std::vector<StencilRow>& rows);
+// Each row cuts as `cut[row.input]` says, with the default shrink, and shares
+// circles as settle_follow first shares them. Not while an owner is pending.
+void reset_borders(const StencilOwners& in, const std::vector<StencilRow>& rows,
+                   const std::vector<bool>& cut);
 
 // What `camera` gets from `set`, here and in Try the mask: a lens a per-camera
 // set does not name takes its first camera's list, as one camera's lenses
@@ -133,6 +141,17 @@ inline void share_border(std::vector<PrepInput>& in, const std::vector<StencilRo
 inline std::vector<size_t> border_sharers(const std::vector<PrepInput>& in,
                                           const std::vector<StencilRow>& rows, size_t r) {
     return border_sharers(stencil_owners(const_cast<std::vector<PrepInput>&>(in)), rows, r);
+}
+inline void all_borders_off(std::vector<PrepInput>& in, const std::vector<StencilRow>& rows) {
+    all_borders_off(stencil_owners(in), rows);
+}
+inline void unshare_borders(std::vector<PrepInput>& in, const std::vector<StencilRow>& rows) {
+    unshare_borders(stencil_owners(in), rows);
+}
+inline void reset_borders(std::vector<PrepInput>& in, const std::vector<StencilRow>& rows,
+                          const std::vector<bool>& cut,
+                          const std::vector<std::string>& setups = {}) {
+    reset_borders(stencil_owners(in, setups), rows, cut);
 }
 inline void set_row_areas(std::vector<PrepInput>& in, const std::vector<StencilRow>& rows,
                           size_t r, const app::MaskSet& set) {

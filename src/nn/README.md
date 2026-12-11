@@ -289,6 +289,10 @@ Every other op, and every other platform, runs the Vulkan kernels unchanged.
   which the M5's GPU neural accelerators run, and honours `LinearOpts::x_scale`
   as the tensor-core kernels do. It fails fp32 parity bars by design, so a model
   opts in with its own flag and its own bars. Nothing in `nn` sets it.
+- **Lifetime.** `nn::shutdown()` releases the compiled graphs once the stream
+  is idle. The graph cache and the interop state are never destroyed at exit.
+  MPSGraph's own statics can be gone by then, and releasing an executable
+  after them aborts the process (seen on macOS 27).
 - **MPS bugs it avoids** (macOS 26.6). SDPA aborts the process at head dim 96,
   is wrong at head dim 256, and aborts when the whole problem is one score
   (batch x heads x queries x keys = 1). Those shapes stay on Vulkan.

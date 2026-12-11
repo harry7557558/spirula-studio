@@ -265,9 +265,10 @@ per window, starting at `g0 = 0`, the exponents weighted like the ETA's by how
 well each predicted the next window, from a prior of 0.2 / 0.3 / 0.5 that
 leans linear: under-reading a peak is the costly mistake. `r^0.35` is the
 category's measured exponent in the pixel ratio (docs/notes/step-timing.md);
-under progressive resolution the Image category and the arena's per-pixel
-slices are projected in proportion to `r`. The projection splits at resolution
-boundaries even while the splat count is held constant. Pool high-water sizes
+under progressive resolution the Pixel category and the arena's per-pixel
+slices are projected in proportion to `r`; the VRAM card's Pixels row shows
+that growth faded until the finest stage has run. The projection splits at
+resolution boundaries even while the splat count is held constant. Pool high-water sizes
 are normalized by the finest batch resolution seen, so a late coarse batch
 from disk prefetch does not make retained finer buffers look larger per pixel. The peak is the larger of the
 high-water measured so far and the demand at the count that asks most, taken

@@ -2,6 +2,8 @@
 
 #include "checkpoint/SplatQuantize.h"
 
+#include "core/HardwareThreads.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -57,7 +59,7 @@ std::vector<float> quantize_finite(const std::vector<float>& sorted, int k, doub
     for (int m = 2; m <= K; ++m) {
         std::vector<int>& at = split[size_t(m)];
         at.assign(size_t(H), 0);
-#pragma omp parallel for schedule(dynamic, 16)
+#pragma omp parallel for schedule(dynamic, 16) num_threads(spirula::omp_threads())
         for (int j = m - 1; j < H; ++j) {
             double best = kInf;
             int best_s = m - 2;
@@ -134,7 +136,7 @@ void lloyd(const float* points, const float* weights, const std::vector<int64_t>
     }
     for (int c = 1; c < count; ++c) {
         const float* last = centroids + size_t(c - 1) * D;
-#pragma omp parallel for schedule(static) if (wide)
+#pragma omp parallel for schedule(static) if (wide) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < int64_t(n); ++i)
             dist[size_t(i)] = std::min(dist[size_t(i)], double(squared(point(size_t(i)), last, dims)));
         double total = 0;
@@ -152,7 +154,7 @@ void lloyd(const float* points, const float* weights, const std::vector<int64_t>
     std::vector<double> sums(size_t(count) * D), plain(size_t(count) * D), weight((size_t)count);
     std::vector<int64_t> sizes((size_t)count);
     for (int it = 0; it <= iterations; ++it) {
-#pragma omp parallel for schedule(static) if (wide)
+#pragma omp parallel for schedule(static) if (wide) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < int64_t(n); ++i)
             labels[size_t(i)] = nearest(point(size_t(i)), centroids, count, dims, &dist[size_t(i)]);
         if (it == iterations) {
@@ -274,7 +276,7 @@ Palette kmeans_palette(const float* points, int64_t rows, int dims, const float*
 
     std::vector<int> group((size_t)rows);
     std::vector<double> group_dist((size_t)rows);
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < rows; ++i)
         group[size_t(i)] = nearest(points + size_t(i) * D, coarse_centroids.data(), coarse, dims, &group_dist[size_t(i)]);
     if (stop()) return out;
@@ -352,7 +354,7 @@ Palette kmeans_palette(const float* points, int64_t rows, int dims, const float*
     std::sort(by_cost.begin(), by_cost.end(), [&](int a, int b) { return cost(a) > cost(b) || (cost(a) == cost(b) && a < b); });
     int wide = 0;
     while (wide < groups && cost(by_cost[size_t(wide)]) >= double(1 << 22)) fit(by_cost[size_t(wide++)]);
-#pragma omp parallel for schedule(dynamic, 1)
+#pragma omp parallel for schedule(dynamic, 1) num_threads(spirula::omp_threads())
     for (int k = wide; k < groups; ++k) fit(by_cost[size_t(k)]);
     return out;
 }

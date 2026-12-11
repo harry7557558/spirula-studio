@@ -3247,38 +3247,38 @@ SS_MSG(check_help,
 // ===========================================================================
 
 SS_MSG(threads_help,
-    EN("Host worker threads: two-view verification, and the mapper's per-point and per-image passes; 0 is every core, 1 is serial, and results do not depend on the count"),
-    JA("ホスト側のワーカースレッド数。2 視点の検証と、マッパーの点ごと・画像ごとのパスに使います。0 で全コア、1 で逐次。結果はこの数に依存しません"),
-    ZH_HANS("主机端工作线程数：用于双视图验证以及建图器逐点、逐图像的处理；0 表示全部核心，1 表示串行，结果与线程数无关"),
-    ZH_HANT("主機端工作執行緒數：用於雙視圖驗證以及建圖器逐點、逐影像的處理；0 表示全部核心，1 表示串行，結果與執行緒數無關"),
-    KO("호스트 작업 스레드 수: 두 시점 검증과 매퍼의 점별·이미지별 처리에 씁니다. 0 이면 모든 코어, 1 이면 직렬이며, 결과는 이 수에 좌우되지 않습니다"),
-    DE("Arbeitsthreads auf dem Host: Zweiansichtsprüfung sowie die punkt- und bildweisen Durchgänge des Kartierers;\n0 heißt jeder Kern, 1 seriell, und die Ergebnisse hängen nicht von der Zahl ab"),
-    FR("Fils de travail côté hôte : vérification à deux vues, et passes du cartographe par point et par image ;\n0 vaut tous les cœurs, 1 est séquentiel, et les résultats ne dépendent pas du nombre"),
-    ES("Hilos de trabajo en el anfitrión: verificación de dos vistas y pasadas del cartógrafo por punto y por imagen;\n0 son todos los núcleos, 1 es en serie, y los resultados no dependen del número"),
-    PT("Threads de trabalho no hospedeiro: verificação de duas vistas e passagens do cartógrafo por ponto e por imagem;\n0 são todos os núcleos, 1 é em série, e os resultados não dependem do número"),
-    IT("Thread di lavoro sull'host: verifica a due viste e passaggi del cartografo per punto e per immagine; 0 significa ogni core, 1 seriale, e i risultati non dipendono dal numero"),
-    NL("Werkthreads op de host: tweebeeldverificatie en de per-punt- en per-beeldgangen van de kaartmaker; 0 is elke kern, 1 is serieel, en de uitkomsten hangen niet van het aantal af"),
-    RU("Рабочие потоки на хосте: двухвидовая проверка и проходы построителя по точкам и по изображениям; 0 -- все ядра, 1 -- последовательно, а результаты от их числа не зависят"),
-    TR("Ana makinedeki işçi iş parçacıkları: iki görüşlü doğrulama ile haritalayıcının nokta ve görüntü başına geçişleri;\n0 tüm çekirdekler, 1 sıralı demektir ve sonuçlar sayıya bağlı değildir"));
+    EN("Host worker threads: two-view verification, and the mapper's per-point and per-image passes; 0 is the CPU thread limit, 1 is serial, and results do not depend on the count"),
+    JA("ホスト側のワーカースレッド数。2 視点の検証と、マッパーの点ごと・画像ごとのパスに使います。0 で CPU スレッド上限、1 で逐次。結果はこの数に依存しません"),
+    ZH_HANS("主机端工作线程数：用于双视图验证以及建图器逐点、逐图像的处理；0 表示 CPU 线程上限，1 表示串行，结果与线程数无关"),
+    ZH_HANT("主機端工作執行緒數：用於雙視圖驗證以及建圖器逐點、逐影像的處理；0 表示 CPU 執行緒上限，1 表示串行，結果與執行緒數無關"),
+    KO("호스트 작업 스레드 수: 두 시점 검증과 매퍼의 점별·이미지별 처리에 씁니다. 0 이면 CPU 스레드 한도, 1 이면 직렬이며, 결과는 이 수에 좌우되지 않습니다"),
+    DE("Arbeitsthreads auf dem Host: Zweiansichtsprüfung sowie die punkt- und bildweisen Durchgänge des Kartierers;\n0 heißt CPU-Thread-Limit, 1 seriell, und die Ergebnisse hängen nicht von der Zahl ab"),
+    FR("Fils de travail côté hôte : vérification à deux vues, et passes du cartographe par point et par image ;\n0 vaut la limite de threads CPU, 1 est séquentiel, et les résultats ne dépendent pas du nombre"),
+    ES("Hilos de trabajo en el anfitrión: verificación de dos vistas y pasadas del cartógrafo por punto y por imagen;\n0 es el límite de hilos de CPU, 1 es en serie, y los resultados no dependen del número"),
+    PT("Threads de trabalho no hospedeiro: verificação de duas vistas e passagens do cartógrafo por ponto e por imagem;\n0 é o limite de threads de CPU, 1 é em série, e os resultados não dependem do número"),
+    IT("Thread di lavoro sull'host: verifica a due viste e passaggi del cartografo per punto e per immagine; 0 è il limite CPU, 1 seriale; il numero non cambia i risultati"),
+    NL("Werkthreads op de host: tweebeeldverificatie en de per-punt- en per-beeldgangen van de kaartmaker; 0 is de CPU-limiet, 1 serieel; het aantal verandert de uitkomst niet"),
+    RU("Рабочие потоки на хосте: двухвидовая проверка и проходы построителя по точкам и по изображениям; 0 -- лимит потоков CPU, 1 -- последовательно; от числа результаты не зависят"),
+    TR("Ana makinedeki işçi iş parçacıkları: iki görüşlü doğrulama ile haritalayıcının nokta ve görüntü başına geçişleri;\n0 CPU iş parçacığı sınırı, 1 sıralı demektir ve sonuçlar sayıya bağlı değildir"));
 
 SS_MSG(decode_threads_help,
-    EN("Image decode threads; 0 is every core, 1 decodes inline"),
-    JA("画像デコードのスレッド数。0 で全コア、1 ならその場でデコードします"),
-    ZH_HANS("图像解码线程数；0 表示全部核心，1 表示就地解码"),
-    ZH_HANT("影像解碼執行緒數；0 表示全部核心，1 表示就地解碼"),
-    KO("이미지 디코딩 스레드 수. 0 이면 모든 코어, 1 이면 제자리에서 디코딩합니다"),
-    DE("Threads für die Bilddekodierung; 0 heißt jeder Kern, 1 dekodiert inline"),
-    FR("Fils de décodage d'images ; 0 vaut tous les cœurs, 1 décode sur place"),
-    ES("Hilos de descodificación de imágenes; 0 son todos los núcleos, 1 "
+    EN("Image decode threads; 0 is the CPU thread limit, 1 decodes inline"),
+    JA("画像デコードのスレッド数。0 で CPU スレッド上限、1 ならその場でデコードします"),
+    ZH_HANS("图像解码线程数；0 表示 CPU 线程上限，1 表示就地解码"),
+    ZH_HANT("影像解碼執行緒數；0 表示 CPU 執行緒上限，1 表示就地解碼"),
+    KO("이미지 디코딩 스레드 수. 0 이면 CPU 스레드 한도, 1 이면 제자리에서 디코딩합니다"),
+    DE("Threads für die Bilddekodierung; 0 heißt CPU-Thread-Limit, 1 dekodiert inline"),
+    FR("Fils de décodage d'images ; 0 vaut la limite de threads CPU, 1 décode sur place"),
+    ES("Hilos de descodificación de imágenes; 0 es el límite de hilos de CPU, 1 "
        "descodifica en el sitio"),
-    PT("Threads de decodificação de imagens; 0 são todos os núcleos, 1 "
+    PT("Threads de decodificação de imagens; 0 é o limite de threads de CPU, 1 "
        "decodifica no lugar"),
-    IT("Thread di decodifica delle immagini; 0 significa ogni core, 1 decodifica "
+    IT("Thread di decodifica delle immagini; 0 è il limite di thread CPU, 1 decodifica "
        "sul posto"),
-    NL("Threads voor beelddecodering; 0 is elke kern, 1 decodeert ter plekke"),
-    RU("Потоки декодирования изображений; 0 -- все ядра, 1 -- декодировать на "
+    NL("Threads voor beelddecodering; 0 is de CPU-threadlimiet, 1 decodeert ter plekke"),
+    RU("Потоки декодирования изображений; 0 -- лимит потоков CPU, 1 -- декодировать на "
        "месте"),
-    TR("Görüntü çözme iş parçacıkları; 0 tüm çekirdekler, 1 yerinde çözer"));
+    TR("Görüntü çözme iş parçacıkları; 0 CPU iş parçacığı sınırı, 1 yerinde çözer"));
 
 SS_MSG(decode_budget_help,
     EN("Memory the decode pool may hold in flight, in MB"),

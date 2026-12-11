@@ -2,6 +2,8 @@
 
 #include "app/webviewer/RegionOverlay.h"
 
+#include "core/HardwareThreads.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -137,7 +139,7 @@ void draw_region_overlay(const RegionOverlay& ov, uint8_t* rgb, int W, int H, co
         constexpr int kStep = 3;
         const int gw = (W + kStep - 1) / kStep, gh = (H + kStep - 1) / kStep;
         std::vector<int8_t> out((size_t)gw * gh, -1);
-#pragma omp parallel for schedule(dynamic, 8)
+#pragma omp parallel for schedule(dynamic, 8) num_threads(spirula::omp_threads())
         for (int gy = 0; gy < gh; gy++)
             for (int gx = 0; gx < gw; gx++) {
                 const int x = std::min(W - 1, gx * kStep + kStep / 2), y = std::min(H - 1, gy * kStep + kStep / 2);

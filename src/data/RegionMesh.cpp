@@ -2,6 +2,7 @@
 
 #include "data/RegionMesh.h"
 
+#include "core/HardwareThreads.h"
 #include "data/LabelField.h"
 
 #include <algorithm>
@@ -59,7 +60,7 @@ RegionMesh extract(const Grid& g, const std::vector<int32_t>& lab, int32_t k, co
     const int64_t n_cells = g.num_cells();
     std::vector<float> vert((size_t)n_cells * 3);
     std::vector<uint8_t> has((size_t)n_cells, 0);
-#pragma omp parallel for schedule(dynamic, 256)
+#pragma omp parallel for schedule(dynamic, 256) num_threads(spirula::omp_threads())
     for (int64_t c = 0; c < n_cells; c++) {
         const int64_t i = c / (g.cells[1] * g.cells[2]), j = (c / g.cells[2]) % g.cells[1],
                       kk = c % g.cells[2];
@@ -158,18 +159,19 @@ Aabb region_mesh_box(const Region& r, const Aabb& scene) {
 }
 
 std::vector<RegionMesh> label_boundary_meshes(const LabelField& f, const Aabb& box, int cells_long_axis,
-                                              const std::atomic<bool>* cancel) {
+                                              const std::atomic<bool>* cancel, const Region* within) {
     auto stop = [&] { return cancel && cancel->load(std::memory_order_relaxed); };
     const Grid g = make_grid(box, cells_long_axis);
     const int n = f.num_labels();
     std::vector<RegionMesh> out((size_t)std::max(0, n));
     if (!g.ok() || n <= 0) return out;
+    auto label = [&](const double* p) { return within && !within->contains(p) ? -1 : f.label(p); };
     std::vector<int32_t> lab((size_t)g.num_samples());
-#pragma omp parallel for schedule(static)
-    for (int64_t i = 0; i < g.num_samples(); i++) lab[(size_t)i] = f.label(&g.at[(size_t)i * 3]);
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
+    for (int64_t i = 0; i < g.num_samples(); i++) lab[(size_t)i] = label(&g.at[(size_t)i * 3]);
     for (int k = 0; k < n; k++) {
         if (stop()) return {};
-        out[(size_t)k] = extract(g, lab, k, [&](const double* p) { return f.label(p) == k; });
+        out[(size_t)k] = extract(g, lab, k, [&](const double* p) { return label(p) == k; });
     }
     return out;
 }

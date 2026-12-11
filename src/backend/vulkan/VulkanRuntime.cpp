@@ -272,6 +272,7 @@ VkCommandBuffer stream_begin(StreamImpl* s) {
     int next = (s->cur + 1) % StreamImpl::kRing;
     if (!ctx.wait(s->cb_submitted[next])) return VK_NULL_HANDLE;
     s->cur = next;
+    s->cb_begun[s->cur]++;
     VkCommandBuffer cb = s->cbs[s->cur];
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -958,7 +959,7 @@ std::mutex g_query_mutex;
 VkQueryPool g_query_pool = VK_NULL_HANDLE;
 std::vector<int> g_query_free;
 
-int query_slot_acquire() {
+int query_slot_acquire(bool report_failure = true) {
     vk::Context& ctx = vk::Context::get();
     if (!ctx.ok() || !ctx.caps().timestamps) return -1;
     std::lock_guard<std::mutex> lock(g_query_mutex);
@@ -966,12 +967,13 @@ int query_slot_acquire() {
         VkQueryPoolCreateInfo qci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qci.queryType = VK_QUERY_TYPE_TIMESTAMP;
         qci.queryCount = kMaxTimestamps;
-        VkResult r =
-            vkCreateQueryPool(ctx.device(), &qci, nullptr, &g_query_pool);
+        VkQueryPool pool = VK_NULL_HANDLE;
+        const VkResult r = vkCreateQueryPool(ctx.device(), &qci, nullptr, &pool);
         if (r != VK_SUCCESS) {
-            vk::set_error("vkCreateQueryPool failed", r);
+            if (report_failure) vk::set_error("vkCreateQueryPool failed", r);
             return -1;
         }
+        g_query_pool = pool;
         g_query_free.reserve(kMaxTimestamps);
         for (int i = kMaxTimestamps - 1; i >= 0; i--)
             g_query_free.push_back(i);
@@ -1006,6 +1008,11 @@ Event* event_create(bool enable_timing) {
     e->timing = enable_timing;
     if (enable_timing) e->slot = query_slot_acquire();
     return e;
+}
+
+Event* try_create_timing_event() {
+    const int slot = query_slot_acquire(/*report_failure=*/false);
+    return slot < 0 ? nullptr : new Event{0, true, slot};
 }
 
 void event_record(Event* event, Stream stream) {
@@ -1225,12 +1232,14 @@ void dispatch_ts_end(VkCommandBuffer cb, int handle) {
 }
 
 void pipelines_shutdown();  // VulkanPipelines.cpp
+void float_add_shutdown();  // FloatAddChoice.cpp
 
 void runtime_shutdown() {
     Context& ctx = Context::get();  // called from within ~Context's body;
     VkDevice dev = ctx.device();    // the device is still alive here
 
     gpu_ts_report_by_entry();  // per-kernel GPU breakdown (SS_PROFILE)
+    float_add_shutdown();
     pipelines_shutdown();
     {
         std::lock_guard<std::mutex> lock(g_stream_mutex);

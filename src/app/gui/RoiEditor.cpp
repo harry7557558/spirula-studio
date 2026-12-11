@@ -639,8 +639,7 @@ void RoiEditor::save() {
         _status = e.what();
         return;
     }
-    // A new name renames the file rather than leaving the old one behind.
-    if (!_path.empty() && fs::path(_path) != target) fs::remove(_path, ec);
+    // A new name saves a copy: the file it was opened from stays as it was last saved.
     _path = target.string();
     _name = name;
     _saved = _doc;

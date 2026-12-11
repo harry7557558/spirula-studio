@@ -1,5 +1,6 @@
 // MeshExtract.cpp -- a surface from the opacity field or a TSDF (MeshStages.h).
 
+#include "core/HardwareThreads.h"
 #include "mesh/MeshStages.h"
 #include "mesh/Delaunay3D.h"
 #include "mesh/MarchingTets.h"
@@ -30,7 +31,7 @@ long seal_pockets(const uint32_t* cv, int64_t M, const float* pts, int P, int fi
     // Lock-free union-find: a root only ever hooks under a smaller index, so
     // the roots do not depend on the thread count.
     std::vector<std::atomic<int>> parent((size_t)P);
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int i = 0; i < P; ++i) parent[i].store(i, std::memory_order_relaxed);
     auto find = [&](int x) {
         for (;;) {
@@ -50,7 +51,7 @@ long seal_pockets(const uint32_t* cv, int64_t M, const float* pts, int P, int fi
             if (parent[a].compare_exchange_strong(expect, b, std::memory_order_relaxed)) return;
         }
     };
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int64_t t = 0; t < M; ++t) {
         const uint32_t* c = cv + 4 * t;
         if (occ[c[0]] < iso && occ[c[1]] < iso && occ[c[2]] < iso && occ[c[3]] < iso) {
@@ -75,12 +76,12 @@ long seal_pockets(const uint32_t* cv, int64_t M, const float* pts, int P, int fi
         }
     }
     long reached = 0, n = 0;
-    #pragma omp parallel for schedule(static) reduction(+:reached)
+    #pragma omp parallel for schedule(static) reduction(+:reached) num_threads(spirula::omp_threads())
     for (int v = 0; v < first_obs; ++v)
         if (occ[v] < iso && open[find(v)]) ++reached;
     if (reached == 0) return 0;   // no observer in free space: nothing to tell pockets by
     sealed.assign((size_t)P, 0);
-    #pragma omp parallel for schedule(static) reduction(+:n)
+    #pragma omp parallel for schedule(static) reduction(+:n) num_threads(spirula::omp_threads())
     for (int v = 0; v < first_obs; ++v)
         if (occ[v] < iso && !open[find(v)]) { sealed[v] = 1; ++n; }
     for (int v = 0; v < first_obs; ++v) if (sealed[v]) occ[v] = 1.0f;
@@ -161,7 +162,7 @@ bool extract_opacity_field(OccupancyEvaluator& ev, const MeshingConfig& cfg,
     // read a byte instead of gathering four occupancies each.
     std::vector<uint8_t> code((size_t)M);
     int64_t n_mt_tri = 0;
-    #pragma omp parallel for schedule(static) reduction(+:n_mt_tri)
+    #pragma omp parallel for schedule(static) reduction(+:n_mt_tri) num_threads(spirula::omp_threads())
     for (int64_t t = 0; t < M; ++t) {
         const int* c = cv + 4 * t;
         int k = (occ[c[0]] < iso ? 1 : 0) | (occ[c[1]] < iso ? 2 : 0) |
@@ -217,7 +218,7 @@ bool extract_opacity_field(OccupancyEvaluator& ev, const MeshingConfig& cfg,
             mesh.V[i] = {xyz[3*i], xyz[3*i+1], xyz[3*i+2]};
         // the field has no crossing on an edge into a sealed pocket: its middle
         if (!sealed.empty()) {
-            #pragma omp parallel for schedule(static)
+            #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
             for (int i = 0; i < E; ++i)
                 if (sealed[ea[i]] || sealed[eb[i]])
                     for (int a = 0; a < 3; ++a)

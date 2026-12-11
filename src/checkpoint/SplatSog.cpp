@@ -5,6 +5,7 @@
 
 #include "checkpoint/SplatCodecs.h"
 #include "checkpoint/SplatQuantize.h"
+#include "core/HardwareThreads.h"
 #include "core/WebpReader.h"
 #include "core/WebpWriter.h"
 #include "data/Json.h"
@@ -237,9 +238,13 @@ void write_sog(const SplatCloud& c, const std::string& path, const SplatWriteOpt
     const std::vector<uint32_t> order = morton_order(c.means.data(), n);
     report(o, 0.05);
 
-    // Each texture encodes on its own thread as soon as it is filled.
+    // Each texture encodes on its own thread as soon as it is filled, beside the
+    // thread filling the next, within the CPU thread limit.
     std::vector<std::pair<std::string, std::future<std::vector<uint8_t>>>> files;
+    size_t waited = 0;
     auto encode = [&](const std::string& name, std::vector<uint8_t> rgba, int w, int h) {
+        const size_t most = std::max(1u, spirula::hardware_threads() - 1);
+        while (files.size() - waited >= most) files[waited++].second.wait();
         files.emplace_back(name, std::async(std::launch::async, [rgba = std::move(rgba), w, h, name] {
             std::vector<uint8_t> out;
             if (!encode_webp_lossless(rgba.data(), rgba.size(), w, h, 4, out))

@@ -12,6 +12,7 @@
 #include "data/DatasetParser.h"
 #include "data/Json.h"
 #include "data/Region.h"
+#include "data/ResolutionSchedule.h"
 #include "app/webviewer/RenderWorker.h"
 #include "config/TrainConfig.h"
 #include "i18n/TimeFormat.h"
@@ -153,6 +154,12 @@ void save_scene_transform_json(const ParsedDataset& ds, const TrainConfig& c,
 
 // Shared validation for CLI training and GUI preflight; empty means valid.
 std::string train_config_error(const TrainConfig& c);
+
+// Median short side the training views render at, split faces counted singly.
+int progressive_short_side(const PostSplitCameras& post, const std::vector<int32_t>& train_indices);
+// The step setpoints of progressive resolution, empty when off; throws on a bad
+// schedule. Unset, the start follows progressive_resolution_min_pixels.
+progressive::Setpoints resolution_setpoints(const TrainConfig& c, int short_side);
 
 
 // ===========================================================================

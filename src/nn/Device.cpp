@@ -2,6 +2,7 @@
 
 #include "nn/Device.h"
 
+#include "nn/OpMetal.h"
 #include "nn/core/Log.h"
 #include "nn/vk/Context.h"
 #include "nn/vk/Memory.h"
@@ -52,6 +53,7 @@ std::string current_device_selector() {
 void shutdown() {
     try {
         vk::Stream::shutdown();
+        metal_shutdown();
         vk::Pipelines::get().shutdown();
         vk::VramPool::get().releaseAll();
         vk::Allocator::get().freeAll();

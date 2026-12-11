@@ -41,6 +41,7 @@ struct StreamImpl {
     static constexpr int kRing = 4;
     VkCommandBuffer cbs[kRing] = {};
     uint64_t cb_submitted[kRing] = {};  // timeline value of each ring entry
+    uint64_t cb_begun[kRing] = {};      // times each ring entry was begun
     int cur = 0;
     bool recording = false;
     uint64_t last_value = 0;  // last timeline value signaled by this stream

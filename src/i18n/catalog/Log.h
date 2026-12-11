@@ -46,21 +46,6 @@ SS_MSG(stage_collecting_photos,
     RU("Сбор фотографий"),
     TR("Fotoğraflar toplanıyor"));
 
-SS_MSG(stage_check_sources,
-    EN("Checking source files"),
-    JA("元ファイルを確認しています"),
-    ZH_HANS("正在检查源文件"),
-    ZH_HANT("正在檢查來源檔案"),
-    KO("원본 파일을 확인하는 중"),
-    DE("Quelldateien werden geprüft"),
-    FR("Vérification des fichiers source"),
-    ES("Comprobando los archivos fuente"),
-    PT("Verificando os arquivos de origem"),
-    IT("Verifica dei file sorgente"),
-    NL("Bronbestanden controleren"),
-    RU("Проверка исходных файлов"),
-    TR("Kaynak dosyalar kontrol ediliyor"));
-
 SS_MSG(stage_extract_gpu,
     EN("Extracting frames (GPU decode)"),
     JA("フレームを取り出しています（GPUデコード）"),

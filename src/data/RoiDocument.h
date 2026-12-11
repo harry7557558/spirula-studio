@@ -74,5 +74,11 @@ struct RoiChoice {
     bool off = false;
 };
 RoiChoice resolve_roi_setting(const std::string& setting, const std::string& dataset_dir);
+// The region `choice` names, read; null when it names none. Throws when its file is missing or
+// holds no region.
+std::shared_ptr<const Region> read_roi_choice(const RoiChoice& choice);
+// `choice` as a run records it: "off", its path relative to `dataset_dir` when inside it, else
+// absolute.
+std::string roi_setting_of(const RoiChoice& choice, const std::string& dataset_dir);
 
 }  // namespace spirula

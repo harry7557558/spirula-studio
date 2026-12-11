@@ -2,6 +2,7 @@
 
 #include "core/CheckpointIO.h"
 #include "core/ColorSpace.h"
+#include "core/HardwareThreads.h"
 #include "core/SphericalVoronoi.h"
 #include "core/WebpReader.h"
 #include "core/WebpWriter.h"
@@ -140,7 +141,7 @@ static bool render_equirectangular(int width, int height, std::vector<uint8_t>& 
 
     out_rgb8.resize((size_t)width * height * 3);
 
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int py = 0; py < height; ++py) {
         for (int px = 0; px < width; ++px) {
             float dir[3], rgb[3];
@@ -206,7 +207,7 @@ bool render_skybox_equirectangular(const Skybox& sky, int width, int height,
     const SvHostCells cells = sv_host_cells(sky.size, sky.data.data(), sky.sv_version);
     std::vector<float> image((size_t)width * height * 3);
     const int tiles_x = (width + kTile - 1) / kTile, tiles_y = (height + kTile - 1) / kTile;
-#pragma omp parallel
+#pragma omp parallel num_threads(spirula::omp_threads())
     {
         std::vector<int> cand;
         std::vector<float> dirs, rgb;

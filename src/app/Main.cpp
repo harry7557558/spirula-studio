@@ -8,6 +8,7 @@
 // is the only thing such a build can do.
 
 #include "app/AppPaths.h"
+#include "app/CpuThreads.h"
 #include "app/CrashLog.h"
 #include "app/Tools.h"
 #include "app/VulkanLayers.h"
@@ -164,6 +165,7 @@ void print_usage() {
     std::printf("  %-10s %s\n", "export-bg", spirula::i18n::msg::background_export::summary.get());
 #endif
     std::printf("\n%s\n", cmsg::usage_per_command_help.get());
+    std::printf("\n%s\n", cmsg::usage_cpu_threads.get());
     std::printf("\n%s\n\n%s", cmsg::usage_lang.get(),
                 spirula::i18n::language_list().c_str());
 }
@@ -209,6 +211,12 @@ int main(int argc, char** argv) {
     const char* lang = spirula::i18n::take_lang_arg(&argc, argv);
     spirula::i18n::init(lang, nullptr);
     spirula::i18n::set_terminal_output(true);
+
+    // Before any pool is sized, and for every tool: the GUI's jobs are children too.
+    if (std::string error; !app::init_cpu_threads(&argc, argv, &error)) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 2;
+    }
 
     if (argc == 2 && std::strcmp(argv[1], "--licenses") == 0) {
         std::printf("AprilTag\n\n%s\nArUco (OpenCV)\nCopyright 2025 OpenCV\n\n%s",

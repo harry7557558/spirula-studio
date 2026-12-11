@@ -12,4 +12,7 @@ bool metal_gemm(const Tensor& out, const Tensor& x, const Tensor& w, const Tenso
                 const Tensor& residual, Act act, float alpha, int64_t x_row_stride,
                 float x_scale = 1.0f);
 
+// Releases the compiled graphs. nn::shutdown() calls it once the stream is idle.
+void metal_shutdown();
+
 }  // namespace nn

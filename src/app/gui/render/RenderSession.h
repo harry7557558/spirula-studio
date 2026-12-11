@@ -9,6 +9,7 @@
 // It reaches the pane through ViewportInteractor, as the editor does, and the
 // models through the SourceViews its owner hands it every frame.
 
+#include "app/gui/NavCamera.h"
 #include "app/gui/ProgressClock.h"
 #include "app/gui/ViewportInput.h"
 #include "app/gui/edit/TransformTool.h"
@@ -45,7 +46,10 @@ struct SourceInfo {
     // Splats and meshes: the dataset the model came from, when known, for
     // its cameras and lenses.
     const ParsedDataset* dataset = nullptr;
-    // Which way is up in the model's file frame, when a dataset says.
+    // The dataset's frame into the file's: what a placement the editor saved
+    // into the file this session moved it by.
+    spirula::Sim3 dataset_to_file;
+    // Which way is up in the dataset's frame, when a dataset says.
     bool has_up = false;
     double up[3] = {0, 0, 1};
     // Changes each time the file is read again, and which pane shows it and
@@ -111,7 +115,6 @@ public:
     // Side by side: the camera's share of the width, which a splitter drags.
     float& beside_share() { return _beside_share; }
     void draw_preview_pane();
-    void draw_status();
 
     // The project on disk has changes it does not.
     bool dirty() const;
@@ -146,6 +149,7 @@ public:
     bool owns_left_button() const override;
     bool blocks_fly_keys() const override;
     bool owns_right_button() const override { return _xform.active(); }
+    bool owns_gamepad() const override;
     bool on_viewport_input(const ViewportInput& in) override;
     void draw_viewport_overlay(const ViewportOverlay& v) override;
     bool frame_bounds(double centre[3], double& radius) override;
@@ -241,6 +245,9 @@ private:
     const camhost::FrustumShape& frustum_shape(const Lens& l) const;
     // World units every camera is drawn at, times the panel's slider.
     double camera_size() const;
+    // What the keys do now, over the view's bottom-left corner. `pip`: the
+    // corner picture was drawn, which it keeps clear of.
+    void draw_hint(const ViewportOverlay& v, bool pip);
 
     // ---- frames ----
     FrameSpec frame_spec(double t, int W, int H, bool photo);
@@ -370,7 +377,21 @@ private:
     std::string _preview_key;
     bool _preview_wanted = true;
     int _preview_w = 0, _preview_h = 0;
-    float _through_drag[2] = {0, 0};
+    // Steering the camera from its own picture: 0 automatic, else NavCamera's
+    // mode + 1; the navigation it steers with, whose pose is the key's each
+    // time; the key in hand and the last frame it was steered.
+    int _pv_nav = 0;
+    NavCamera _pv_cam;
+    int _pv_key = -1;
+    int _pv_frame = -1;
+    // A press that stopped playback, which steers nothing until let go.
+    bool _pv_hold = false;
+    // The gamepad is the picture's while the pointer was last over it rather
+    // than the view, and it was drawn last frame.
+    bool _pv_pad = false;
+    int _pv_drawn = -1;
+    void draw_preview_nav(float x, float y);
+    void steer_preview(bool hovered, bool active);
 
     // Viewport interaction.
     TransformTool _xform;

@@ -123,11 +123,6 @@ void RunProgress::mark(Stage s, StageStatus st) {
     }
 }
 
-void RunProgress::clear(Stage s) {
-    std::lock_guard<std::mutex> lk(_mu);
-    _st[(int)s] = StageProgress{};
-}
-
 void RunProgress::finish(StageStatus st) {
     std::lock_guard<std::mutex> lk(_mu);
     const double now = progress_now();

@@ -226,7 +226,7 @@ void TrainForecast::reset(const ForecastSetup& s) {
     _history_skip = 0;
     _others_mean = _others_sq = 0.0;
     _others_n = 0;
-    _image_bytes = 0.0;
+    _pixel_bytes = 0.0;
     _image_ratio = 0.0;
     _vram = VramForecast{};
     _steps.clear();
@@ -988,7 +988,16 @@ void TrainForecast::refresh_vram(const MemorySample& m) {
             std::sqrt(std::max(0.0, _others_sq - _others_mean * _others_mean)),
             0.01 * v.capacity);
     }
-    _image_bytes = v.category[(int)VramCategory::Image];
+    _pixel_bytes = v.category[(int)VramCategory::Pixel];
+    // What the finest resolution stage still to come grows it to.
+    v.pixel_peak = _pixel_bytes;
+    const int total = _setup.schedule.total_steps();
+    if (m.step + 1 < total) {
+        v.pixel_peak = pixel_bytes_at(m.step + 1);
+        for (const auto& stage : _setup.resolution_stages)
+            if (stage.first > m.step + 1 && stage.first < total)
+                v.pixel_peak = std::max(v.pixel_peak, pixel_bytes_at(stage.first));
+    }
 
     if (_history_skip++ % _history_stride == 0)
         _history.push_back({(double)m.step, ours, v.others});
@@ -1113,10 +1122,9 @@ void TrainForecast::refresh_vram(const MemorySample& m) {
     auto band = [&](int step, double g_mean, double g_sd, int64_t count, double lift,
                     double lift_sd) {
         const bool extra = provisional && step >= first;
-        // Progressive resolution: the per-image buffers follow the pixels.
-        const double images =
-            _image_bytes * std::max(0.0, pixel_ratio(step) / _image_ratio - 1.0);
-        const double rest = fixed + images + (extra ? extra_mean : 0.0);
+        // Progressive resolution: the per-pixel buffers follow the pixels.
+        const double pixels = pixel_bytes_at(step) - _pixel_bytes;
+        const double rest = fixed + pixels + (extra ? extra_mean : 0.0);
         const double grown = grown_at(step, g_mean, count, lift, nullptr);
         const double sd = grown_at(step, g_mean + g_sd, count, lift, nullptr) - grown;
         // The engine's search may yet try finer binning tiles, and a trial

@@ -9,6 +9,7 @@
 #include "checkpoint/BackgroundExport.h"
 #include "checkpoint/SplatFormats.h"
 #include "core/ColorSpace.h"
+#include "core/HardwareThreads.h"
 #include "data/CameraMath.h"
 #include "engine/Engine.h"
 
@@ -665,7 +666,7 @@ void FrameRenderer::submit(Pass& p) {
             h->base_op.resize((size_t)N);
             if (fx.kind) h->mn.resize((size_t)N * 3);
             const uint8_t* live = alive && (int64_t)alive->size() == N ? alive->data() : nullptr;
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
             for (int64_t i = 0; i < N; i++) {
                 const bool dead = live && !live[i];
                 const float o = dead ? kDeadOpacity : h->opacities[(size_t)i];
@@ -1076,7 +1077,7 @@ void FrameRenderer::ensure_sky_rays() {
     const int tier = proj >= 3 ? 0 : std::clamp(lens.tier, 0, 2);
     const bool ortho = lens.projection == Projection::Orthographic;
     std::vector<float> g((size_t)gw * gh * 4);
-#pragma omp parallel for schedule(dynamic, 4)
+#pragma omp parallel for schedule(dynamic, 4) num_threads(spirula::omp_threads())
     for (int j = 0; j < gh; j++)
         for (int i = 0; i < gw; i++) {
             double r[3] = {0.0, 0.0, 1.0};
@@ -1240,7 +1241,7 @@ void FrameRenderer::read(std::vector<uint8_t>& out, bool alpha) {
     glx::BindFramebuffer(GL_FRAMEBUFFER, 0);
     const int C = alpha ? 4 : 3;
     out.resize((size_t)W * H * C);
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int y = 0; y < H; y++) {
         const uint8_t* src = &rgba[(size_t)(H - 1 - y) * W * 4];
         uint8_t* dst = &out[(size_t)y * W * C];

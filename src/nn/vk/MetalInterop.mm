@@ -36,9 +36,11 @@ struct State {
     Stats             stats;
 };
 
+// Never destroyed: releasing Metal objects from a static destructor can run
+// after the frameworks' own statics are gone.
 State& state() {
-    static State s;
-    return s;
+    static State* s = new State;
+    return *s;
 }
 
 id<MTLBuffer> export_buffer(State& s, VkDeviceMemory memory) {

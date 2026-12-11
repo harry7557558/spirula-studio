@@ -5,6 +5,7 @@
 #include "checkpoint/Resume.h"
 #include "checkpoint/RegionCameras.h"
 #include "checkpoint/SplatTransform.h"
+#include "core/HardwareThreads.h"
 #include "core/SphericalBeta.h"
 #include "core/BufferedFile.h"
 #include "core/AtomicFile.h"
@@ -131,7 +132,7 @@ void visit_partition_splats(const ScenePartition& p, const std::vector<std::stri
             c = input;
             if (!S.is_identity()) transform_splats(c, S);
             keep.resize((size_t)c.num);
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
             for (int64_t i = 0; i < c.num; i++) {
                 const float* qf = c.means.data() + (size_t)i * 3;
                 const double q[3] = {qf[0], qf[1], qf[2]};

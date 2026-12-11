@@ -274,9 +274,10 @@ reprojection therefore do not prove surface accuracy.
 
 Prediction identities depend on each view's content and preprocessing and on
 each directed pair, separately from reconstruction settings. Moving all poses
-reuses every prediction; a hidden edit of one image (same size and timestamp)
-recomputes only its six directions; a corrupted prediction recomputes only
-itself. Input contents are hashed on every run and again before publication.
+reuses every prediction; an edit of one image recomputes only its six
+directions; a corrupted prediction recomputes only itself. Input hashes come
+from the fingerprint ledger, which rereads a file only when its size or
+timestamp changed, so an edit that keeps both is not seen.
 
 Clouds and manifests publish as generations under `dense/generations/`; the
 current record changes only after both files are complete and verified. Tests

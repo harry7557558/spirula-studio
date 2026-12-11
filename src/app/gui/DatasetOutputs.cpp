@@ -74,13 +74,18 @@ int64_t GuiApp::starting_points() {
 
 void GuiApp::draw_splat_budget(float w) {
     std::string& text = _cfg.progressive_splat_budget_schedule;
+    // Unset, the stages wait for a parsed dataset's image sizes.
+    int short_side = 0;
+    const auto ph = _runner.phase();
+    if (const auto* s = _runner.session();
+        s && (ph == TrainRunner::Phase::Ready || ph == TrainRunner::Phase::Training ||
+              ph == TrainRunner::Phase::Evaluating || ph == TrainRunner::Phase::Done))
+        short_side = spirula::progressive_short_side(s->post, s->ds.train_indices);
     progressive::Setpoints stages;
     try {
-        stages = _cfg.progressive_resolution_schedule.empty()
-            ? progressive::automatic_setpoints(_cfg.progressive_resolution_start,
-                                               _cfg.progressive_resolution_full_at, _cfg.num_iterations)
-            : progressive::parse_setpoints(_cfg.progressive_resolution_schedule);
+        stages = spirula::resolution_setpoints(_cfg, short_side);
     } catch (const std::exception&) { return; }   // the resolution fields above show the error
+    if (stages.empty()) return;
     const int64_t seed = starting_points();
     const int64_t cap = std::max(1, _cfg.cap_max);
 
@@ -162,8 +167,8 @@ void GuiApp::open_partition_panel(const DatasetFolders& f) {
     PartitionPanel::Hooks hooks;
     hooks.log = [this](const std::string& s) { log(s); };
     hooks.open_splat = [this](const std::string& path) { request_open_splat(path); };
-    hooks.queue_batch = [this, f](const std::string& partition, int n) {
-        open_partition_queue(f, partition, n);
+    hooks.queue_batch = [this, f](const std::string& partition, int n, const std::string& roi) {
+        open_partition_queue(f, partition, n, roi);
         return 0;
     };
     hooks.open_batch = [this] {
@@ -181,6 +186,7 @@ void GuiApp::open_roi_editor(const std::string& dataset, const std::string& file
     // save re-reads it -- unless a run owns the session.
     hooks.changed = [this](const std::string& ds) {
         _roi_files_for.clear();
+        _partition_panel.regions_changed(ds);
         std::error_code ec;
         const TrainRunner::Phase ph = _runner.phase();
         if (!_cfg.data.empty() && fs::equivalent(ds, _cfg.data, ec) &&

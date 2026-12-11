@@ -3,10 +3,12 @@
 
 #include "app/gui/GuiApp.h"
 
+#include "app/CpuThreads.h"
 #include "app/gui/Artwork.h"
 #include "app/gui/DesktopEntry.h"
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/Ui.h"
+#include "core/HardwareThreads.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Brand.h"
 #include "i18n/catalog/Dataset.h"
@@ -18,6 +20,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <string>
 #include <utility>
 
 namespace i18n = spirula::i18n;
@@ -142,6 +145,27 @@ const i18n::Msg* const kFillNames[kFillCount] = {
 
 }  // namespace
 
+void GuiApp::draw_cpu_threads() {
+    const unsigned all = std::max(1u, spirula::logical_processors());
+    const unsigned cur = spirula::cpu_thread_limit();
+    const bool every = cur == 0 || cur >= all;
+    const std::string all_label = i18n::format(msg::cpu_threads_all, {all});
+    const std::string shown = every ? all_label : std::to_string(cur);
+    auto pick = [&](unsigned n) {
+        _cpu_threads = n;
+        app::use_cpu_threads(n);
+        save_settings();
+    };
+    ImGui::SetNextItemWidth(px(kFieldW));
+    if (ui::BeginCombo(msg::cpu_threads, shown.c_str())) {
+        if (ui::SelectableRaw(all_label, every)) pick(0);
+        for (unsigned n = all - 1; n >= 1; n--)
+            if (ui::SelectableRaw(std::to_string(n), !every && n == cur)) pick(n);
+        ImGui::EndCombo();
+    }
+    ui::help_on_hover(msg::cpu_threads_help);
+}
+
 void GuiApp::draw_settings_window() {
     if (std::exchange(_open_settings, false)) ui::OpenPopup(dmsg::section_settings);
     const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -208,6 +232,7 @@ void GuiApp::draw_settings_window() {
 #if defined(SS_BUILD_SAM) || defined(SS_TOOL_SFM) || defined(SS_BACKEND_VULKAN)
             draw_device_picker();
 #endif
+            draw_cpu_threads();
             ImGui::Spacing();
             bool native = _dialog.native_enabled();
             ImGui::BeginDisabled(!_dialog.native_available());
