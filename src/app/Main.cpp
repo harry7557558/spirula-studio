@@ -10,6 +10,7 @@
 #include "app/AppPaths.h"
 #include "app/CpuThreads.h"
 #include "app/CrashLog.h"
+#include "app/OwnWeights.h"
 #include "app/Tools.h"
 #include "app/VulkanLayers.h"
 #include "core/LicenseTexts.h"
@@ -18,6 +19,7 @@
 #include "i18n/catalog/Dense.h"
 #include "i18n/catalog/Log.h"
 #include "i18n/catalog/ModelExport.h"
+#include "i18n/catalog/Weights.h"
 #ifdef SS_TOOL_TRAIN
 #include "checkpoint/BackgroundExport.h"
 #include "i18n/catalog/BackgroundExport.h"
@@ -27,7 +29,6 @@
 #endif
 #ifdef SS_TOOL_SAM
 #include "app/InferenceWorkerDevices.h"
-#include "app/ModelLicenses.h"
 #include "app/cli/LicenseCli.h"   // --accept-license: the inference layer is in this build
 #include "nn/Device.h"
 #endif
@@ -118,6 +119,9 @@ const std::vector<Tool>& tools() {
 #endif
 #ifdef SS_TOOL_EXPORT
         {app::kToolExport, &spirula::i18n::msg::model_export::summary, spirula_export_main},
+#endif
+#ifdef SS_OWN_WEIGHTS
+        {app::kToolWeights, &spirula::i18n::msg::weights::tagline, app::weights_main},
 #endif
     };
     return kTools;
@@ -231,7 +235,6 @@ int main(int argc, char** argv) {
     // the gate installed here answers every command that fetches a licensed model.
     try {
         app::workers_per_gpu();   // a malformed SS_WORKERS_PER_GPU fails every command here
-        app::register_model_licenses();
         app::install_license_gate();
         app::consume_accept_license_args(argc, argv);
     } catch (const std::exception& e) {
@@ -242,6 +245,7 @@ int main(int argc, char** argv) {
 #ifdef SS_HAVE_LPIPS
     spirula::install_eval_lpips();
 #endif
+    app::install_weights_lookup();
 
     // Before anything opens Vulkan, and before the crash log so that even its
     // SS_CRASH_TEST report names the layers.

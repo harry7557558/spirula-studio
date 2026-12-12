@@ -12,7 +12,7 @@ namespace spirula::license {
 // A licence displayed in full before a download. `text` is the agreement as
 // published, byte for byte (LICENSES/), for offline display.
 struct Terms {
-    const char* family;   // "sam3", "sam2", "gdino", "birefnet", or a registered one
+    const char* family;   // "sam2", "gdino", "birefnet", or a registered one
     const char* title;    // English, for the terminal; the GUI uses its Msg
     const char* url;      // the current text, which may be newer than `text`
     const char* text;
@@ -32,7 +32,7 @@ void register_terms(const Terms* t);
 // order, comma separated: what an "unknown licence" error names as the choices.
 std::string known_families();
 
-// A comma list split and trimmed, empty items dropped: "sam3, gdino" is {sam3, gdino}.
+// A comma list split and trimmed, empty items dropped: "sam2, gdino" is {sam2, gdino}.
 std::vector<std::string> split_families(const std::string& list);
 
 // A name for a file written beside `path` and renamed over it. Different for every

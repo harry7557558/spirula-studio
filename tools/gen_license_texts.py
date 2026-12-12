@@ -12,13 +12,9 @@ root = pathlib.Path(__file__).resolve().parent.parent
 # (output, header it includes, namespace, [(symbol, source file)])
 OUTPUTS = [
     ("src/core/LicenseTexts.cpp", "core/LicenseTexts.h", "spirula::license", [
-        ("kSam3License", "LICENSES/SAM3-License.txt"),
         ("kSam2Apache", "LICENSES/Apache-2.0-SAM2.txt"),
         ("kGdinoApache", "LICENSES/Apache-2.0-GroundingDINO.txt"),
         ("kBirefnetMit", "LICENSES/MIT-BiRefNet.txt"),
-        ("kRomaMit", "LICENSES/MIT-RoMaV2.txt"),
-        ("kDinov3License", "LICENSES/DINOv3-License.txt"),
-        ("kFlexGlueMit", "LICENSES/MIT-FlexGlue.txt"),
         ("kAprilTagBsd", "src/external/apriltag/LICENSE.md"),
         ("kAprilTagOpenCvApache", "src/external/apriltag/LICENSE-OpenCV.txt"),
     ]),

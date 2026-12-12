@@ -37,9 +37,6 @@ std::string env_or_empty(const char* name) {
 }
 
 const Terms* const* builtin_terms(size_t& n) {
-    static const Terms kSam3{
-        family::kSam3, "SAM License (Meta)",
-        "https://github.com/facebookresearch/sam3/blob/main/LICENSE", kSam3License};
     static const Terms kSam2{
         family::kSam2, "Apache License 2.0 (SAM 2.1, Meta)",
         "https://github.com/facebookresearch/sam2/blob/main/LICENSE", kSam2Apache};
@@ -49,7 +46,7 @@ const Terms* const* builtin_terms(size_t& n) {
     static const Terms kBirefnet{
         family::kBirefnet, "MIT License (BiRefNet)",
         "https://github.com/ZhengPeng7/BiRefNet/blob/main/LICENSE", kBirefnetMit};
-    static const Terms* const kAll[] = {&kSam3, &kSam2, &kGdino, &kBirefnet};
+    static const Terms* const kAll[] = {&kSam2, &kGdino, &kBirefnet};
     n = sizeof kAll / sizeof kAll[0];
     return kAll;
 }

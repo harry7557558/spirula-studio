@@ -3,7 +3,7 @@
 
     python3 tools/license_checks/cli_prompt_gate.py --exe build/spirula
 
-A SAM checkpoint named with --model needs its licence. On a terminal the whole
+A SAM 2.1 checkpoint named with --model needs its licence. On a terminal the whole
 text is printed and the user types `yes`; anything else refuses and records
 nothing. Each assertion reads gui.conf or the process's own exit status.
 """
@@ -66,40 +66,40 @@ def main():
                XDG_CACHE_HOME=str(work / "cache"))
     cwd = work / "cwd"
     cwd.mkdir()
-    sam3 = (ROOT / "LICENSES" / "SAM3-License.txt").read_text()
-    argv = ["sam", "segment", "--image", "x.png", "--text", "cat", "--model", "sam3-f16.ggml"]
+    sam2 = (ROOT / "LICENSES" / "Apache-2.0-SAM2.txt").read_text()
+    argv = ["sam", "segment", "--image", "x.png", "--text", "cat", "--model",
+            "sam2.1_hiera_tiny_f16.ggml"]
     prompt = "Type 'yes'"
     accepted = lambda fam: conf.exists() and ("accepted_license=%s\n" % fam) in conf.read_text()
 
     try:
         # A line of the text from each end of the file: all of it is on the screen.
-        first, last = sam3.splitlines()[0], [l for l in sam3.splitlines() if l.strip()][-1].strip()
+        first, last = sam2.splitlines()[0], [l for l in sam2.splitlines() if l.strip()][-1].strip()
 
         rc, out = run_pty(exe, argv, env, [(prompt, "no")], cwd)
-        check(prompt in out and "read and accept the terms of SAM License (Meta)" in out,
+        check(prompt in out and "read and accept the terms of Apache License 2.0 (SAM 2.1" in out,
               "a terminal is asked to confirm it has read and accepts the terms")
         check(first in out and last in out,
               "the licence is printed in full, first line and last (%r ... %r)" % (first, last[:30]))
-        check(rc != 0 and not accepted("sam3"), "answering 'no' refuses and records nothing (rc=%d)" % rc)
+        check(rc != 0 and not accepted("sam2"), "answering 'no' refuses and records nothing (rc=%d)" % rc)
 
         rc, out = run_pty(exe, argv, env, [(prompt, "y")], cwd)
-        check(rc != 0 and not accepted("sam3"), "answering 'y' is not 'yes': refused, nothing recorded")
+        check(rc != 0 and not accepted("sam2"), "answering 'y' is not 'yes': refused, nothing recorded")
 
         rc, out = run_pty(exe, argv, env, [(prompt, "")], cwd)
-        check(rc != 0 and not accepted("sam3"), "an empty answer refuses")
+        check(rc != 0 and not accepted("sam2"), "an empty answer refuses")
 
         rc, out = run_pty(exe, argv, env, [(prompt, "yes")], cwd)
-        check(accepted("sam3"), "answering 'yes' records accepted_license=sam3")
+        check(accepted("sam2"), "answering 'yes' records accepted_license=sam2")
         check("was not accepted" not in out, "... and the run goes on past the gate")
 
         rc, out = run_pty(exe, argv, env, [], cwd)
         check(prompt not in out, "once accepted it is not asked again")
 
-        # A second family on the same terminal.
+        # SAM 3 is the user's own file (app/OwnWeights.h): nothing to accept.
         rc, out = run_pty(exe, ["sam", "segment", "--image", "x.png", "--text", "cat", "--model",
-                                "sam2.1_hiera_tiny_f16.ggml"], env, [(prompt, "yes")], cwd)
-        check(accepted("sam2") and "Apache License" in out,
-              "SAM 2.1 asks on its own, and prints the Apache-2.0 text")
+                                "sam3-f16.ggml"], env, [], cwd)
+        check(prompt not in out and not accepted("sam3"), "a SAM 3 file asks for no licence")
     finally:
         shutil.rmtree(work, ignore_errors=True)
     print("\nFAILED: %d" % failures if failures else "\nall passed")

@@ -129,9 +129,9 @@ nn::FetchFile never_file(const char* family) {
 
 void test_refusal() {
     reset_dirs();
-    const nn::FetchFile f = never_file("sam3,gdino");
+    const nn::FetchFile f = never_file("sam2,gdino");
     const std::string m = message_of([&] { nn::ensure_file(f, "test"); });
-    check(refuses_family(m, "sam3") && has(m, "--accept-license sam3"),
+    check(refuses_family(m, "sam2") && has(m, "--accept-license sam2"),
           "unaccepted family: ensure_file REFUSES, naming the family and the flag");
     check(!fs::exists(g_root / "cache" / "spirula-studio" / "models" / "consent-test.bin.part") &&
               !fs::exists(g_root / "cache" / "spirula-studio" / "models" / "consent-test.bin"),
@@ -145,38 +145,38 @@ void test_refusal() {
     { std::ofstream o(dst, std::ios::binary); o << "abc"; }
     nn::FetchFile cached = f;
     cached.sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-    check(nn::ensure_file(cached, "test") == dst.string() && !lic::accepted("sam3"),
+    check(nn::ensure_file(cached, "test") == dst.string() && !lic::accepted("sam2"),
           "a cached, hash-correct copy loads with no consent recorded");
     fs::remove(dst);
     const std::string m2 = message_of([&] { nn::ensure_file(cached, "test"); });
-    check(refuses_family(m2, "sam3"), "the same file, absent: the DOWNLOAD is refused");
+    check(refuses_family(m2, "sam2"), "the same file, absent: the DOWNLOAD is refused");
 
     // Positive control: with consent, the same call gets as far as the download.
     // Without it the refusals above could be any failure at all.
     app::ConsentIO io;
     Capture cap;
     io.out = cap.f;
-    app::accept_licenses("sam3=yes", io);
+    app::accept_licenses("sam2=yes", io);
     const std::string m3 = message_of([&] { nn::ensure_file(cached, "test"); });
     check(refuses_family(m3, "gdino") && has(m3, "--accept-license gdino") &&
-              !has(m3, "--accept-license sam3"),
-          "accepting sam3 alone still refuses a file that also needs gdino, naming gdino");
+              !has(m3, "--accept-license sam2"),
+          "accepting sam2 alone still refuses a file that also needs gdino, naming gdino");
     app::accept_licenses("gdino=yes", io);
     const std::string m4 = message_of([&] { nn::ensure_file(f, "test"); });
-    check(!refuses_family(m4, "sam3") && !refuses_family(m4, "gdino") && m4 != "<did not throw>" &&
+    check(!refuses_family(m4, "sam2") && !refuses_family(m4, "gdino") && m4 != "<did not throw>" &&
               has(m4, "never-downloaded.bin"),
           "accepted but absent: it proceeds to the download, which fails on its own terms");
 }
 
 // What the dialogs and a batch lean on, in core: the tick policy and the family list.
 void test_dialog_policy() {
-    for (const char* fam : {"sam3", "sam2", "gdino", "birefnet"}) {
+    for (const char* fam : {"sam2", "gdino", "birefnet"}) {
         check(!lic::accept_enabled(fam, false), std::string(fam) + ": Accept is OFF until ticked");
         check(lic::accept_enabled(fam, true), std::string(fam) + ": Accept is ON once ticked");
     }
     check(!lic::accept_enabled("nonsense", true), "a family with no terms can never be accepted");
-    const std::vector<std::string> want = {"sam3", "gdino", "sam2", "birefnet"};
-    check(lic::unique_families({"sam3", "", "gdino, sam3", "sam2,birefnet", "birefnet"}) == want,
+    const std::vector<std::string> want = {"birefnet", "gdino", "sam2"};
+    check(lic::unique_families({"birefnet", "", "gdino, birefnet", "sam2,birefnet", "gdino"}) == want,
           "unique_families: comma lists flattened, each family once, first-seen order");
     check(lic::unique_families({}).empty() && lic::unique_families({"", " , "}).empty(),
           "unique_families: nothing named, nothing asked");
@@ -192,31 +192,31 @@ void test_require_prompt() {
     io.tty = true;
     int asked = 0;
     io.read_line = [&] { ++asked; return std::string("no"); };
-    std::string m = message_of([&] { app::require_license("sam3", io); });
+    std::string m = message_of([&] { app::require_license("sam2", io); });
     const std::string shown = cap.text();
-    check(has(m, "was not accepted") && !lic::accepted("sam3") && asked == 1,
+    check(has(m, "was not accepted") && !lic::accepted("sam2") && asked == 1,
           "TTY, 'no': refused after one question, nothing recorded");
-    check(has(shown, spirula::i18n::ascii_copy(lic::terms_for("sam3")->text)),
-          "TTY: the whole SAM license is printed before the question");
-    check(has(shown, "read and accept the terms of SAM License (Meta)"),
+    check(has(shown, spirula::i18n::ascii_copy(lic::terms_for("sam2")->text)),
+          "TTY: the whole SAM 2.1 licence is printed before the question");
+    check(has(shown, "read and accept the terms of Apache License 2.0 (SAM 2.1, Meta)"),
           "TTY: the question says the user has read and accepts, naming the licence");
     io.read_line = [&] { ++asked; return std::string("y"); };
-    m = message_of([&] { app::require_license("sam3", io); });
-    check(has(m, "was not accepted") && !lic::accepted("sam3"), "TTY, 'y': only 'yes' accepts");
+    m = message_of([&] { app::require_license("sam2", io); });
+    check(has(m, "was not accepted") && !lic::accepted("sam2"), "TTY, 'y': only 'yes' accepts");
     io.read_line = [&] { ++asked; return std::string("yes"); };
-    check(message_of([&] { app::require_license("sam3", io); }) == "<did not throw>" &&
-              lic::accepted("sam3"),
+    check(message_of([&] { app::require_license("sam2", io); }) == "<did not throw>" &&
+              lic::accepted("sam2"),
           "TTY, 'yes': proceeds, and the acceptance is recorded");
     const int before = asked;
-    app::require_license("sam3", io);
+    app::require_license("sam2", io);
     check(asked == before, "an accepted family is not asked again");
 
     // Two families: asked once each, in order, and a refusal of the second keeps the first.
     reset_dirs();
     std::vector<std::string> answers = {"yes", "no"};
     io.read_line = [&] { const std::string a = answers.front(); answers.erase(answers.begin()); return a; };
-    m = message_of([&] { app::require_license("sam3,birefnet", io); });
-    check(has(m, "MIT") && lic::accepted("sam3") && !lic::accepted("birefnet"),
+    m = message_of([&] { app::require_license("sam2,birefnet", io); });
+    check(has(m, "MIT") && lic::accepted("sam2") && !lic::accepted("birefnet"),
           "two families: the first accepted and kept, the second refused by name");
 
     // No terminal.
@@ -243,7 +243,7 @@ void test_no_family_unaffected() {
     SS_SETENV("SS_NO_AUTO_FETCH", "1");   // the mirror is a real host; do not call it
     const std::string m = message_of([&] { nn::ensure_file(f, "test"); });
     SS_UNSETENV("SS_NO_AUTO_FETCH");
-    check(has(m, "may not download") && !refuses_family(m, "sam3"),
+    check(has(m, "may not download") && !refuses_family(m, "sam2"),
           "a file with no license_family is never gated");
     check(has(m, "modelscope.cn"), "control: an ordinary file's refusal names the project mirror");
     check(!nn::mirror_url(f).empty(), "default FetchFile keeps its project mirror");
@@ -280,14 +280,14 @@ void test_record_and_gui_key() {
     fs::create_directories(gui_conf().parent_path());
     {   // What GuiApp::save_settings writes, plus an accepted family.
         std::ofstream o(gui_conf(), std::ios::binary);
-        o << "colmap_exe=/opt/colmap\nlang=de\naccepted_license=sam3\nui_scale=1.250\n";
+        o << "colmap_exe=/opt/colmap\nlang=de\naccepted_license=gdino\nui_scale=1.250\n";
     }
-    check(lic::accepted("sam3") && !lic::accepted("sam2"),
+    check(lic::accepted("gdino") && !lic::accepted("sam2"),
           "reads the GUI's accepted_license= lines");
     check(lic::record("sam2") && lic::accepted("sam2"), "record() accepts a family");
     const std::string conf = slurp(gui_conf());
     check(has(conf, "accepted_license=sam2\n"), "the key the GUI writes: accepted_license=sam2");
-    check(has(conf, "colmap_exe=/opt/colmap\nlang=de\naccepted_license=sam3\nui_scale=1.250\n"),
+    check(has(conf, "colmap_exe=/opt/colmap\nlang=de\naccepted_license=gdino\nui_scale=1.250\n"),
           "every other line survives, in order");
     lic::record("sam2");
     size_t n = 0, at = 0;
@@ -296,7 +296,7 @@ void test_record_and_gui_key() {
     check(!lic::record(""), "an empty family is not recorded");
     check(!lic::record("nonsense") && !lic::accepted("nonsense"),
           "a family with no terms is not recorded, so a typo cannot pose as consent");
-    check(lic::accepted_all() == std::vector<std::string>{"sam3", "sam2"},
+    check(lic::accepted_all() == std::vector<std::string>{"gdino", "sam2"},
           "accepted_all() lists them in file order");
     // A prefix of an accepted family is not that family.
     check(!lic::accepted("sam") && !lic::accepted("sam2x"),
@@ -340,15 +340,15 @@ void test_terms_shown() {
     Capture cap;
     app::ConsentIO io;
     io.out = cap.f;
-    app::accept_licenses("sam3=yes,birefnet=yes", io);
+    app::accept_licenses("sam2=yes,birefnet=yes", io);
     const std::string shown = cap.text();
-    const lic::Terms* d = lic::terms_for("sam3");
+    const lic::Terms* d = lic::terms_for("sam2");
     const lic::Terms* r = lic::terms_for("birefnet");
     check(d && r, "both families have terms");
     if (!d || !r) return;
     const std::string sam = spirula::i18n::ascii_copy(d->text);
     const std::string birefnet = spirula::i18n::ascii_copy(r->text);
-    check(has(shown, sam), "the full SAM License uses terminal punctuation");
+    check(has(shown, sam), "the full SAM 2.1 licence uses terminal punctuation");
     check(has(shown, birefnet), "the full BiRefNet MIT text uses terminal punctuation");
     // Everything printed besides the two texts is ours; it must add no term.
     std::string ours = shown;
@@ -361,13 +361,13 @@ void test_terms_shown() {
 
     // The embedded text is the file under LICENSES/, not a stale copy.
     const fs::path lic_dir = fs::path(SS_REPO_ROOT) / "LICENSES";
-    if (!fs::exists(lic_dir / "SAM3-License.txt")) {
+    if (!fs::exists(lic_dir / "Apache-2.0-SAM2.txt")) {
         check(false, "LICENSES/ not found next to the sources");
         return;
     }
     // Every built-in family has its terms, and they are the files under LICENSES/.
     const struct { const char* fam; const char* file; } kAll[] = {
-        {"sam3", "SAM3-License.txt"}, {"sam2", "Apache-2.0-SAM2.txt"},
+        {"sam2", "Apache-2.0-SAM2.txt"},
         {"gdino", "Apache-2.0-GroundingDINO.txt"}, {"birefnet", "MIT-BiRefNet.txt"}};
     for (const auto& e : kAll) {
         const lic::Terms* t = lic::terms_for(e.fam);
@@ -379,7 +379,7 @@ void test_terms_shown() {
 
 void test_argv() {
     reset_dirs();
-    std::vector<std::string> store = {"spirula", "sam", "--accept-license", "sam3=yes",
+    std::vector<std::string> store = {"spirula", "sam", "--accept-license", "sam2=yes",
                                       "ds", "--accept-license=birefnet=yes", "--preset", "base"};
     std::vector<char*> argv;
     for (auto& s : store) argv.push_back(s.data());
@@ -390,7 +390,7 @@ void test_argv() {
     check(std::string(argv[1]) == "sam" && std::string(argv[2]) == "ds" &&
               std::string(argv[3]) == "--preset" && std::string(argv[4]) == "base",
           "every other argument keeps its order");
-    check(lic::accepted("sam3") && lic::accepted("birefnet"), "and both were recorded");
+    check(lic::accepted("sam2") && lic::accepted("birefnet"), "and both were recorded");
     int c2 = 2;
     char a0[] = "x", a1[] = "--accept-license";
     char* v2[] = {a0, a1, nullptr};
@@ -401,12 +401,12 @@ void test_argv() {
 
 // Every route a download takes resolves its fallback through spirula::mirror_for.
 void test_mirror_paths() {
-    const nn::FetchFile gated = never_file("sam3,gdino");
+    const nn::FetchFile gated = never_file("sam2,gdino");
     check(spirula::mirror_for(gated.file, gated.mirror) == gated.mirror &&
               nn::mirror_url(gated) == gated.mirror,
           "mirror_for and nn::mirror_url agree: a file's own mirror");
     const gui::PendingDownload p = gui::pending_download(gated);
-    check(p.mirror == gated.mirror && p.url == gated.url && p.license_family == "sam3,gdino" &&
+    check(p.mirror == gated.mirror && p.url == gated.url && p.license_family == "sam2,gdino" &&
               p.dest == nn::cached_path(gated),
           "GUI download queue entry: the mirror, both licences carried, the cache path");
     // An own mirror still wins for an ordinary file, and the project's is the default.
@@ -454,11 +454,11 @@ void test_registered_family() {
     lic::register_terms(&kExtra);   // idempotent
     check(lic::terms_for("testfam") == &kExtra, "registered: terms_for finds it");
     const std::string known = lic::known_families();
-    check(known == "sam3, sam2, gdino, birefnet, testfam",
+    check(known == "sam2, gdino, birefnet, testfam",
           "known_families lists the built-ins, then registrations: " + known);
-    const lic::Terms clash{"sam3", "Impostor", "x", "x"};
+    const lic::Terms clash{"sam2", "Impostor", "x", "x"};
     lic::register_terms(&clash);
-    check(std::string(lic::terms_for("sam3")->title) == "SAM License (Meta)",
+    check(std::string(lic::terms_for("sam2")->title) == "Apache License 2.0 (SAM 2.1, Meta)",
           "a registration cannot replace a built-in family");
     Capture cap;
     app::ConsentIO io;
@@ -476,7 +476,7 @@ void test_helpers() {
     check(!app::terminal_allowed(true),
           "SS_NO_AUTO_FETCH is 'no terminal': a GUI's child never waits on stdin");
     SS_UNSETENV("SS_NO_AUTO_FETCH");
-    check(lic::split_families(" sam3 , ,gdino,") == std::vector<std::string>{"sam3", "gdino"},
+    check(lic::split_families(" sam2 , ,gdino,") == std::vector<std::string>{"sam2", "gdino"},
           "split_families trims and drops empty items");
     const std::string a = lic::scratch_path_for("/x/gui.conf"), b = lic::scratch_path_for("/x/gui.conf");
     check(a != b && a.rfind("/x/gui.conf", 0) == 0,

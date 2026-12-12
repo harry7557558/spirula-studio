@@ -3,21 +3,11 @@
 // ModelCache -- the segmentation checkpoints: which ones exist, whether one is
 // already on disk, and fetching it with the user's consent.
 //
-// Why consent is a first-class thing here and not a download progress bar with
-// a licence link under it: the SAM checkpoints are not ours and are not under
-// this repository's licence. SAM 2 / 2.1 are Apache-2.0, which is easy. SAM 3
-// is under Meta's own SAM 3 licence, which is not a standard licence and
-// is not compatible with GPLv3 -- so we cannot ship it, cannot relicense it,
-// and must not fetch it on a user's behalf without them having seen the terms.
-// The weights are downloaded at runtime into a cache directory, never bundled,
-// and the acceptance is recorded once per family in the settings file.
-//
-// The goal is one clear sentence and one checkbox, not a wall of legal text: a
-// beginner should understand *why* they are being asked, and an expert should
-// be able to point --model at their own file and never see this at all.
-//
-// Downloads run on a worker thread through the system `curl` (Windows 10+ and
-// every Linux/macOS ship it), resumable, into "<file>.part" so an interrupted
+// The checkpoints are not ours and are not under this repository's licence, so
+// a download names its licence family and the user accepts it once, recorded
+// in the settings file. SAM 3 is not downloaded at all: its entries are the
+// file the user chose (app/OwnWeights.h). Downloads run on a worker thread
+// through the system `curl`, resumable, into "<file>.part" so an interrupted
 // fetch never looks like a complete model.
 
 #include "app/gui/ProgressClock.h"
@@ -53,22 +43,20 @@ struct ModelEntry {
     // on, so it is exactly the copy that has to be in their language.
     const ::spirula::i18n::Msg* label;   // what the combo box shows
     const ::spirula::i18n::Msg* blurb;   // one line under the combo box
-    const char* family;      // "sam3" | "sam2" -- the licence unit
+    const char* family;      // "sam2" | "birefnet" -- the licence unit; "" for own weights
     uint64_t    bytes;       // expected download size, for the prompt
     bool        text_prompts;// false = clicks/boxes only (SAM 2 has no text tower)
     MaskModelKind kind = MaskModelKind::Sam;
     const char* url = nullptr;       // null: sam3.cpp's repository + `file`
     const char* mirror = nullptr;    // null: the project's mirror, under `file`
     const char* sha256 = nullptr;
+    // Never downloaded: `id` names the file the user chose (app/OwnWeights.h).
+    bool own_weights = false;
 };
 
 // The order the combo lists them in; the default is GuiApp's, not index 0.
 const std::vector<ModelEntry>& model_catalog();
 const ModelEntry* find_model(const std::string& id);
-const ModelEntry& dense_model_entry();
-// Registers dense_model_entry()'s licence family (the RoMa v2 and DINOv3 terms).
-// Once at startup, before anything asks about licences.
-void register_dense_license();
 
 // Words for a checkpoint that has none: the detector finds boxes, the SAM
 // model cuts them out. Picked in a second combo; its licence family is "gdino".
@@ -105,7 +93,8 @@ void register_license_info(const char* family, const ::spirula::i18n::Msg* title
 // could not be written, and the family is then not accepted.
 bool accept_license(const std::string& family);
 
-// Where a model would live, whether or not it is there yet.
+// Where a model would live, whether or not it is there yet; for own weights,
+// the chosen file or empty.
 std::string model_path(const ModelEntry& e);
 std::string detector_path(const TextDetector& d);
 bool model_is_cached(const ModelEntry& e);

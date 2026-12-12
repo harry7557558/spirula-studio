@@ -33,6 +33,17 @@ namespace lmsg = spirula::i18n::msg::log;
 
 namespace gui {
 
+namespace {
+
+// The weights file a mask, geometry or dense model id still needs the user to choose.
+std::string missing_own_weights(const std::string& id) {
+    if (const ModelEntry* e = find_model(id)) return e->own_weights && !model_is_cached(*e) ? id : "";
+    if (id == kDenseModelId) return app::own_weights_path(id).empty() ? id : "";
+    return geometry_own_weights_missing(id);
+}
+
+}  // namespace
+
 // Append a row for `dataset`, seeded with whatever preset the trainer screen
 // is on -- a queue is usually built right after tuning the settings it should
 // run with. Shared by the picker, the recents menu and drag-and-drop.
@@ -114,7 +125,11 @@ BatchCapabilities GuiApp::batch_capabilities() const {
     };
     // A local checkpoint path is the dense step's own to report.
     caps.dense_model_ready = [](const std::string& checkpoint) {
-        return checkpoint != dense_model_entry().id || model_is_cached(dense_model_entry());
+        return checkpoint != kDenseModelId || !app::own_weights_path(kDenseModelId).empty();
+    };
+    caps.own_weights_missing = [](const std::string& id) {
+        const std::string own = missing_own_weights(id);
+        return own.empty() ? own : std::string(app::own_model_name(own));
     };
     return caps;
 }
@@ -160,13 +175,19 @@ void GuiApp::request_start_batch(bool skip_invalid) {
 GuiApp::BatchFetchPlan GuiApp::batch_fetch_plan() const {
     BatchFetchPlan plan;
     std::vector<std::string> lists;
+    auto add_own = [&](const std::string& id) {
+        if (!id.empty() && std::find(plan.own.begin(), plan.own.end(), id) == plan.own.end())
+            plan.own.push_back(id);
+    };
     for (const BatchRow& row : _batch) {
         BatchModelNeeds n;
         if (!batch_model_needs(row, n)) continue;
         if (n.mask) {
             const ModelEntry* e = find_model(n.mask_model_id);
             const auto pick = std::make_pair(n.mask_model_id, n.mask_detector_id);
-            if (e && cached_mask_model(pick.first, pick.second).empty() &&
+            if (e && e->own_weights && !model_is_cached(*e)) {
+                add_own(e->id);
+            } else if (e && cached_mask_model(pick.first, pick.second).empty() &&
                 std::find(plan.masks.begin(), plan.masks.end(), pick) == plan.masks.end()) {
                 plan.masks.push_back(pick);
                 const TextDetector* d = detector_for(*e, pick.second);
@@ -174,7 +195,9 @@ GuiApp::BatchFetchPlan GuiApp::batch_fetch_plan() const {
                 if (d && !detector_is_cached(*d)) lists.push_back(spirula::license::family::kGdino);
             }
         }
-        if (n.geometry && !geometry_model_cached(n.geometry_model) &&
+        if (n.geometry) add_own(geometry_own_weights_missing(n.geometry_model));
+        if (n.dense) add_own(missing_own_weights(n.dense_checkpoint));
+        if (n.geometry && !geometry_model_downloads(n.geometry_model).empty() &&
             std::find(plan.geometries.begin(), plan.geometries.end(), n.geometry_model) ==
                 plan.geometries.end()) {
             plan.geometries.push_back(n.geometry_model);
@@ -194,6 +217,14 @@ GuiApp::BatchFetchPlan GuiApp::batch_fetch_plan() const {
 // The one place a batch can ask a question: here, before anything has run.
 void GuiApp::begin_batch(bool skip_invalid) {
     const BatchFetchPlan plan = batch_fetch_plan();
+    // Files the user brings are chosen first, one dialog each; then this again.
+    if (!plan.own.empty()) {
+        _own_weights.choose(plan.own.front(), {}, [this, skip_invalid] {
+            _batch_checked = false;
+            begin_batch(skip_invalid);
+        });
+        return;
+    }
     if (plan.empty()) {
         start_batch(skip_invalid);
         return;

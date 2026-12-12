@@ -163,9 +163,10 @@ checks that files named in comments exist. See [build lints](docs/build.md#lints
 - Use `SS_` for project macros, CMake options, and environment variables.
   Read these variables through `spirula::env("SUFFIX")`. Use `SS_FILE` for
   source locations in diagnostics. Use namespace `spirula` for namespaced C++.
-- Use the existing GUI and CLI consent paths for gated model downloads.
-  Keep segmentation weights out of commits and bundles. See the
-  [model license registry](src/app/ModelLicenses.h).
+- Use the existing GUI and CLI consent paths for gated model downloads
+  (`core/LicenseConsent.h`). Models whose weights the user brings are listed in
+  [src/app/OwnWeights.h](src/app/OwnWeights.h): never downloaded, and no UI text
+  names their licences. Keep model weights out of commits and bundles.
 
 ## Do not commit
 

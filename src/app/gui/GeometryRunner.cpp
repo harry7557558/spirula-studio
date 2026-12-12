@@ -4,6 +4,7 @@
 
 #include "app/FrameMask.h"
 #include "app/AppPaths.h"
+#include "app/OwnWeights.h"
 #include "app/gui/Subprocess.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Dataset.h"
@@ -13,11 +14,9 @@
 #ifdef SS_TOOL_GEOMETRY
 #include "app/GeometryModel.h"
 #include "marigold/model/Fetch.h"
-#include "metric3d/model/Fetch.h"
-#include "moge/model/Fetch.h"
+#include "metric3d/model/Variants.h"
+#include "moge/model/Variants.h"
 #include "nn/Device.h"
-#include "app/gui/FetchSource.h"
-#include "nn/io/Fetch.h"
 #endif
 
 #include <algorithm>
@@ -40,17 +39,10 @@ namespace {
 
 const char* kTri[] = {"auto", "yes", "no"};
 
-// A whole download in bytes, both files where there are two, so the prompt
-// can say what a checkpoint costs before it is started.
-constexpr uint64_t kSmallBytes = 75778144ull;
-constexpr uint64_t kLargeBytes = 825204259ull;
-constexpr uint64_t kGiantBytes = 1401125724ull + 1355808768ull;
-constexpr uint64_t kMogeSBytes = 140852051ull;
-constexpr uint64_t kMogeBBytes = 419411850ull;
-constexpr uint64_t kMogeLBytes = 1324265014ull;
-constexpr uint64_t kMoge3LBytes = 1481333394ull;
 // Streamed, never stored: the files on disk come to 11 GB.
 constexpr uint64_t kMarigoldBytes = 44844605868ull;
+// Marigold's depth is anchored to MoGe-2's (app/GeometryModel.cpp).
+constexpr const char* kAnchorModel = "moge2-vitb";
 
 std::string trim_right(const std::string& s) {
     size_t n = s.size();
@@ -62,20 +54,13 @@ std::string trim_right(const std::string& s) {
 
 const std::vector<GeometryModel>& geometry_models() {
     static const std::vector<GeometryModel> kModels = {
-        {"moge2-vits", &dmsg::geom_model_moge_s, &dmsg::geom_model_moge_s_blurb,
-         kMogeSBytes},
-        {"moge2-vitb", &dmsg::geom_model_moge_b, &dmsg::geom_model_moge_b_blurb,
-         kMogeBBytes},
-        {"moge2-vitl", &dmsg::geom_model_moge_l, &dmsg::geom_model_moge_l_blurb,
-         kMogeLBytes},
-        {"moge3-vitl", &dmsg::geom_model_moge3_l, &dmsg::geom_model_moge3_l_blurb,
-         kMoge3LBytes},
-        {"metric3d-vit-small", &dmsg::geom_model_small,
-         &dmsg::geom_model_small_blurb, kSmallBytes},
-        {"metric3d-vit-large", &dmsg::geom_model_large,
-         &dmsg::geom_model_large_blurb, kLargeBytes},
-        {"metric3d-vit-giant2", &dmsg::geom_model_giant,
-         &dmsg::geom_model_giant_blurb, kGiantBytes},
+        {"moge2-vits", &dmsg::geom_model_moge_s, &dmsg::geom_model_moge_s_blurb, 0},
+        {"moge2-vitb", &dmsg::geom_model_moge_b, &dmsg::geom_model_moge_b_blurb, 0},
+        {"moge2-vitl", &dmsg::geom_model_moge_l, &dmsg::geom_model_moge_l_blurb, 0},
+        {"moge3-vitl", &dmsg::geom_model_moge3_l, &dmsg::geom_model_moge3_l_blurb, 0},
+        {"metric3d-vit-small", &dmsg::geom_model_small, &dmsg::geom_model_small_blurb, 0},
+        {"metric3d-vit-large", &dmsg::geom_model_large, &dmsg::geom_model_large_blurb, 0},
+        {"metric3d-vit-giant2", &dmsg::geom_model_giant, &dmsg::geom_model_giant_blurb, 0},
         {"marigold-v2", &dmsg::geom_model_marigold, &dmsg::geom_model_marigold_blurb,
          kMarigoldBytes},
     };
@@ -102,14 +87,24 @@ app::GeometryInstall install_needs(const std::string& id) {
 }  // namespace
 #endif
 
+std::string geometry_own_weights(const std::string& id) {
+#ifdef SS_TOOL_GEOMETRY
+    if (id == marigold::kModelId) return kAnchorModel;
+    if (moge::is_model_id(id) || metric3d::is_model_id(id)) return id;
+#else
+    (void)id;
+#endif
+    return {};
+}
+
+std::string geometry_own_weights_missing(const std::string& id) {
+    const std::string own = geometry_own_weights(id);
+    return !own.empty() && app::own_weights_path(own).empty() ? own : std::string();
+}
+
 std::vector<PendingDownload> geometry_model_downloads(const std::string& id) {
     std::vector<PendingDownload> out;
 #ifdef SS_TOOL_GEOMETRY
-    auto want = [&](const nn::FetchFile& f) {
-        if (!f.file) return;
-        const std::string dest = nn::cached_path(f);
-        if (!file_is_cached(dest, f.bytes)) out.push_back(pending_download(f));
-    };
     if (id == marigold::kModelId) {
         // Both maps: a run that later turns depth on should not stop for a second
         // install. The child checks the disk before anything streams.
@@ -121,13 +116,6 @@ std::vector<PendingDownload> geometry_model_downloads(const std::string& id) {
                          "geometry", "--install", id, "--depth"};
             out.push_back(d);
         }
-        // Its depth is anchored to MoGe-2's.
-        want(moge::find_model_source("moge2-vitb")->checkpoint);
-    } else if (const moge::ModelSource* m = moge::find_model_source(id)) {
-        want(m->checkpoint);
-    } else if (const metric3d::ModelSource* src = metric3d::find_model_source(id)) {
-        want(src->onnx);
-        want(src->data);
     }
 #else
     (void)id;
@@ -137,12 +125,11 @@ std::vector<PendingDownload> geometry_model_downloads(const std::string& id) {
 
 bool geometry_model_cached(const std::string& id) {
 #ifdef SS_TOOL_GEOMETRY
-    if (!moge::find_model_source(id) && !metric3d::find_model_source(id) &&
-        id != marigold::kModelId) {
+    if (geometry_own_weights(id).empty()) {
         std::error_code ec;
         return fs::is_regular_file(id, ec);   // a file the user pointed at
     }
-    return geometry_model_downloads(id).empty();
+    return geometry_own_weights_missing(id).empty() && geometry_model_downloads(id).empty();
 #else
     (void)id;
     return false;

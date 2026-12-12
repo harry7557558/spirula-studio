@@ -6,7 +6,8 @@
 A gated download opens the licence dialog instead of failing. Every family's
 Accept stays off until the "I have read and accept" tick, cancelling downloads
 nothing and says so, and accepting starts the download by itself; a batch asks
-up front, for the built-in families and a registered one (RoMa) alike. Private
+up front. A dense row asks for the RoMa v2 weights file instead: weights the
+user brings have no licence dialog (app/OwnWeights.h). Private
 config and cache, so the licences and the models are this run's own. A download
 it lets start is seen running, then cancelled by quitting the window.
 """
@@ -150,7 +151,7 @@ def main():
 
         # ---- every family: the dialog opens, Accept needs the tick, Cancel is clean ----
         # (combo text, the licence family it asks for)
-        cases = [("SAM 3 (most", "sam3"), ("SAM 2.1 Base+", "sam2"), ("BiRefNet (most", "birefnet")]
+        cases = [("SAM 2.1 Base+", "sam2"), ("BiRefNet (most", "birefnet")]
         for text, fam in cases:
             if not pick("mask_model", text):
                 continue
@@ -246,7 +247,7 @@ def main():
               until(lambda: state()["model_download"] == "running", "the fetch", 20),
               "after the last answer the batch fetches what it needs by itself")
 
-        # ---- a registered family: a dense row asks for RoMa up front too ------
+        # ---- a dense row asks for the RoMa v2 file up front, with no licence ----
         # No built-in preset turns dense on, so the row reads one written here.
         quit_gui(pid, exe)
         until(lambda: not alive(pid), "the second window to close", 20)
@@ -260,7 +261,6 @@ def main():
             "sources": [str(imgs)], "dataset": str(work / "ds"),
             "dataset_preset": {"path": str(preset), "name": "dense-on"},
             "stages": [True, False, False, False], "enabled": True}]}))
-        roma = lambda: any(models.glob("romav2.0.1.pt*")) if models.exists() else False
         pid = json.loads(ctl("launch", "--exe", exe, "--offscreen", "--port", str(a.port),
                              "--log", str(work / "gui3.log")))["pid"]
         until(lambda: state()["app_ready"], "the third window")
@@ -269,22 +269,11 @@ def main():
         reveal("batch_start")
         ctl("click", "batch_start")
         s = state()
-        check(s["license_prompt"] == "roma" and not s["batch_fetching"] and not roma(),
-              "RoMa: Start asks for its licence before anything runs (prompt=%r)" %
-              s["license_prompt"])
+        check(s["own_weights"] == "romav2.0.1" and s["license_prompt"] == "" and
+              not s["batch_fetching"] and not downloaded(),
+              "RoMa v2: Start asks for its weights file, no licence, nothing fetched "
+              "(own_weights=%r)" % s["own_weights"])
         shot("roma_batch.png")
-        ctl("click", "cancel")
-        s = state()
-        check(s["license_prompt"] == "" and not s["batch_fetching"] and s["license_notice"] and
-              not accepted("roma") and not roma(),
-              "RoMa: declining stops the batch, records nothing, downloads nothing")
-        reveal("batch_start")
-        ctl("click", "batch_start")
-        ctl("click", "license_accept_tick")
-        ctl("click", "license_accept")
-        until(lambda: state()["batch_fetching"], "the batch to start fetching", 20)
-        check(accepted("roma") and until(roma, "the RoMa download", 30),
-              "RoMa: after accepting, the batch fetches the checkpoint by itself")
     finally:
         quit_gui(pid, exe)
         shutil.rmtree(work, ignore_errors=True)

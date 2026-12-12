@@ -63,6 +63,7 @@ constexpr const char* kToolLidar = "lidar";
 constexpr const char* kToolPartition = "partition";
 constexpr const char* kToolMarker = "marker";
 constexpr const char* kToolExport = "export";
+constexpr const char* kToolWeights = "weights";
 
 }  // namespace app
 

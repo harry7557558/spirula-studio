@@ -90,27 +90,23 @@ int main() {
     const std::string version = r.out;
 
     fresh();
-    r = run("--lang en --accept-license sam3=yes,birefnet=yes --version");
+    r = run("--lang en --accept-license sam2=yes,birefnet=yes --version");
     const std::string conf = slurp(gui_conf());
     check(r.code == 0 && has(r.out, version), "leading flag: the command still runs (--version)");
-    check(has(conf, "accepted_license=sam3\n") && has(conf, "accepted_license=birefnet\n"),
+    check(has(conf, "accepted_license=sam2\n") && has(conf, "accepted_license=birefnet\n"),
           "leading flag: both families recorded in gui.conf");
-    check(has(r.out, "SAM License") && has(r.out, "MIT License"),
+    check(has(r.out, "Apache License") && has(r.out, "MIT License"),
           "leading flag: the full terms were printed first");
     check(std::all_of(r.out.begin(), r.out.end(), [](unsigned char c) { return c < 128; }),
           "English license output uses ASCII punctuation");
 
-    fresh();
-    r = run("--accept-license roma=yes --version");
-    check(r.code == 0 && has(slurp(gui_conf()), "accepted_license=roma\n") &&
-              has(r.out, "DINOv3 License") && has(r.out, "Johan Edstedt"),
-          "a registered family (RoMa): known to the CLI, both texts printed, recorded");
-
-    fresh();
-    r = run("--accept-license flexglue=yes --version");
-    check(r.code == 0 && has(slurp(gui_conf()), "accepted_license=flexglue\n") &&
-              has(r.out, "DINOv3 License") && has(r.out, "Computer Vision and Geometry Lab"),
-          "a registered family (FlexGlue): known to the CLI, both texts printed, recorded");
+    // Weights the user brings have no licence here to accept (app/OwnWeights.h).
+    for (const char* fam : {"sam3", "roma", "flexglue"}) {
+        fresh();
+        r = run(std::string("--accept-license ") + fam + "=yes --version");
+        check(r.code == 2 && has(r.out, "unknown licence") && !fs::exists(gui_conf()),
+              std::string(fam) + ": not a licence family any more");
+    }
 
     fresh();
     r = run("--version --accept-license=birefnet=yes");
@@ -118,14 +114,14 @@ int main() {
           "trailing --accept-license=family=yes spelling is consumed too");
 
     fresh();
-    r = run("sam --accept-license sam3=yes --help");
-    check(r.code == 0 && has(slurp(gui_conf()), "accepted_license=sam3\n") &&
+    r = run("sam --accept-license sam2=yes --help");
+    check(r.code == 0 && has(slurp(gui_conf()), "accepted_license=sam2\n") &&
               !has(r.out, "accept-license"),
           "after a subcommand: consumed, and the subcommand never sees it");
 
     fresh();
-    r = run("--accept-license sam3 --version");
-    check(r.code == 2 && has(r.out, "sam3=yes") && !has(r.out, version) &&
+    r = run("--accept-license sam2 --version");
+    check(r.code == 2 && has(r.out, "sam2=yes") && !has(r.out, version) &&
               !fs::exists(gui_conf()),
           "no terminal and no =yes: exit 2, names the =yes form, runs nothing, records nothing");
 
@@ -135,7 +131,7 @@ int main() {
           "an unknown family: exit 2");
 
     fresh();
-    r = run("--accept-license sam3=yes --version",
+    r = run("--accept-license sam2=yes --version",
             "env -u XDG_CONFIG_HOME -u HOME XDG_CACHE_HOME='" + (g_root / "cache").string() + "'");
     check(r.code == 2 && has(r.out, "XDG_CONFIG_HOME") && fs::is_empty(g_root / "cwd"),
           "no XDG_CONFIG_HOME and no HOME: refused, nothing written to the working directory");
@@ -146,18 +142,19 @@ int main() {
     for (const char* verb : {"segment --image x.png --text cat", "track --frames frames --text cat",
                              "extract clip.mp4"}) {
         fresh();
-        r = run(std::string("sam ") + verb + " --model sam3-f16.ggml");
-        check(r.code == 2 && has(r.out, "--accept-license sam3=yes") && has(r.out, "No terminal available") &&
+        r = run(std::string("sam ") + verb + " --model sam2.1_hiera_tiny_f16.ggml");
+        check(r.code == 2 && has(r.out, "--accept-license sam2=yes") && has(r.out, "No terminal available") &&
                   !fs::exists(gui_conf()),
               std::string("sam ") + verb + ": refused without consent, naming --accept-license");
-        r = run("--accept-license sam3=yes sam " + std::string(verb) + " --model sam3-f16.ggml");
-        check(!has(r.out, "has not been accepted") && has(slurp(gui_conf()), "accepted_license=sam3\n"),
+        r = run("--accept-license sam2=yes sam " + std::string(verb) +
+                " --model sam2.1_hiera_tiny_f16.ggml");
+        check(!has(r.out, "has not been accepted") && has(slurp(gui_conf()), "accepted_license=sam2\n"),
               std::string("sam ") + verb + ": with consent the gate is passed (any later failure is the file's)");
     }
     fresh();
-    r = run("sam segment --image x.png --text cat --model sam2.1_hiera_tiny_f16.ggml");
-    check(r.code == 2 && has(r.out, "--accept-license sam2=yes"),
-          "a SAM 2.1 checkpoint is gated under its own family, sam2");
+    r = run("sam segment --image x.png --text cat --model sam3-f16.ggml");
+    check(!has(r.out, "has not been accepted") && !has(r.out, "accept-license"),
+          "a SAM 3 checkpoint is the user's own file: no licence is asked about");
     fresh();
     r = run("sam segment --image x.png --text cat --model my-own-model.safetensors");
     check(!has(r.out, "has not been accepted"), "control: a file with no SAM family name is not gated");

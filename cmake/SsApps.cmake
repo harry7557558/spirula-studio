@@ -100,7 +100,8 @@ list(APPEND SS_TOOL_SOURCES
      ${SS_SRC}/app/CpuThreads.cpp
      ${SS_SRC}/app/RunLog.cpp
      ${SS_SRC}/app/CrashLog.cpp
-     ${SS_SRC}/app/VulkanLayers.cpp)
+     ${SS_SRC}/app/VulkanLayers.cpp
+     ${SS_SRC}/app/OwnWeights.cpp)
 if(WIN32)
     list(APPEND SS_TOOL_LIBS dbghelp)   # CrashLog.cpp's stack walk
 endif()
@@ -428,7 +429,7 @@ if(SS_SEPARATE_TOOLS)
         add_executable(${name} ${SS_SRC}/app/Main.cpp ${SS_SRC}/app/AppPaths.cpp
                        ${SS_SRC}/app/CpuThreads.cpp
                        ${SS_SRC}/app/CrashLog.cpp ${SS_SRC}/app/VulkanLayers.cpp
-                       ${sources})
+                       ${SS_SRC}/app/OwnWeights.cpp ${sources})
         target_include_directories(${name} PRIVATE ${SS_SRC} ${CMAKE_BINARY_DIR})
         target_link_libraries(${name} PRIVATE ${libs} ss_i18n ss_license ${CMAKE_DL_LIBS})
         target_compile_definitions(${name} PRIVATE
@@ -574,7 +575,8 @@ add_executable(model_download_test
     ${SS_SRC}/app/tests/model_download_test.cpp
     ${SS_SRC}/app/gui/ModelCache.cpp
     ${SS_SRC}/app/gui/ProgressClock.cpp
-    ${SS_SRC}/app/AppPaths.cpp)
+    ${SS_SRC}/app/AppPaths.cpp
+    ${SS_SRC}/app/OwnWeights.cpp)
 ss_configure_app(model_download_test)
 target_link_libraries(model_download_test PRIVATE ss_license)
 

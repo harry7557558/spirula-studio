@@ -392,6 +392,12 @@ MaskModelFiles GuiApp::selected_mask_model() const {
 void GuiApp::request_model_download(const std::string& id, const std::string& detector_id) {
     const ModelEntry* e = find_model(id);
     if (!e || _download.state() == ModelDownload::State::Running) return;
+    if (e->own_weights) {
+        std::string* target = id == _mask_editor_model_id && id != _model_id ? &_mask_editor_model_id
+                                                                             : &_model_id;
+        _own_weights.choose(id, mask_weights_switch(target));
+        return;
+    }
     _license_notice.clear();
     const TextDetector* d = detector_for(*e, detector_id);
     const std::string families[] = {model_is_cached(*e) ? "" : e->family,
@@ -513,7 +519,7 @@ void GuiApp::draw_dataset_model_picker() {
     const ModelEntry* before = find_model(_model_id);
     draw_mask_model_picker(_model_id, &_mask_detector_id, _download, [this] {
         request_model_download(_model_id, _mask_detector_id);
-    });
+    }, _own_weights);
     const ModelEntry* entry = find_model(_model_id);
     const bool was_subject = before && before->kind == MaskModelKind::Subject;
     const bool is_subject = entry && entry->kind == MaskModelKind::Subject;

@@ -6,15 +6,13 @@
 #include "i18n/catalog/Log.h"
 
 #include "app/AppPaths.h"
-#include "app/ModelLicenses.h"
+#include "app/OwnWeights.h"
 #include "app/gui/Subprocess.h"
 #include "core/LicenseConsent.h"
 #include "core/LicenseFamilies.h"
 #include "core/ModelMirror.h"
 #include "core/AtomicFile.h"
 #include "core/Sha256.h"
-#include "roma/model/Fetch.h"
-#include "i18n/catalog/Dense.h"
 
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Geometry.h"
@@ -79,10 +77,10 @@ const std::vector<ModelEntry>& model_catalog() {
     static const std::vector<ModelEntry> kCatalog = {
         {"sam3-q4_0", "sam3-q4_0.ggml",
          &dmsg::model_sam3_label, &dmsg::model_sam3_blurb,
-         lic::kSam3, 707ull << 20, true},
+         "", 0, true, MaskModelKind::Sam, nullptr, nullptr, nullptr, true},
         {"sam3-f16", "sam3-f16.ggml",
          &dmsg::model_sam3_f16_label, &dmsg::model_sam3_f16_blurb,
-         lic::kSam3, 1884ull << 20, true},
+         "", 0, true, MaskModelKind::Sam, nullptr, nullptr, nullptr, true},
         {"sam2.1-large", "sam2.1_hiera_large_f16.ggml",
          &dmsg::model_sam21_large_label, &dmsg::model_sam21_large_blurb,
          lic::kSam2, 430ull << 20, false},
@@ -125,7 +123,6 @@ std::deque<LicenseInfo>& license_infos() {
     static std::deque<LicenseInfo> v = [] {
         std::deque<LicenseInfo> out;
         const struct { const char* fam; const ::spirula::i18n::Msg *title, *summary; } kBuiltin[] = {
-            {lic::kSam3, &dmsg::license_sam3_title, &dmsg::license_sam3_summary},
             {lic::kSam2, &dmsg::license_sam2_title, &dmsg::license_sam2_summary},
             {lic::kGdino, &dmsg::license_gdino_title, &dmsg::license_gdino_summary},
             {lic::kBirefnet, &dmsg::license_birefnet_title, &dmsg::license_birefnet_summary}};
@@ -158,12 +155,15 @@ bool accept_license(const std::string& family) {
 }
 
 std::string model_path(const ModelEntry& e) {
+    if (e.own_weights) return app::own_weights_path(e.id);
     return (fs::path(app::cache_dir()) / "models" / e.file).string();
 }
 
 std::string detector_path(const TextDetector& d) { return cache_file(d.weights->file); }
 
-bool model_is_cached(const ModelEntry& e) { return file_is_cached(model_path(e), e.bytes); }
+bool model_is_cached(const ModelEntry& e) {
+    return e.own_weights ? !model_path(e).empty() : file_is_cached(model_path(e), e.bytes);
+}
 
 bool detector_is_cached(const TextDetector& d) {
     return file_is_cached(detector_path(d), d.weights->bytes) &&
@@ -193,7 +193,7 @@ const TextDetector* detector_for(const ModelEntry& e, const std::string& detecto
 }
 
 uint64_t missing_download_bytes(const ModelEntry& e, const TextDetector* d) {
-    uint64_t n = model_is_cached(e) ? 0 : e.bytes;
+    uint64_t n = model_is_cached(e) || e.own_weights ? 0 : e.bytes;
     if (d && !detector_is_cached(*d)) n += d->weights->bytes + d->vocab->bytes;
     return n;
 }
@@ -243,20 +243,6 @@ bool file_is_cached(const std::string& path, uint64_t bytes) {
 FileDownload::~FileDownload() {
     cancel();
     if (_worker.joinable()) _worker.join();
-}
-
-const ModelEntry& dense_model_entry() {
-    const auto& source = spirula::roma::kOfficialCheckpoint;
-    static const ModelEntry entry{"romav2.0.1", source.file, &spirula::i18n::msg::dense::title,
-        &spirula::i18n::msg::dense::terms, source.license_family, source.bytes, false,
-        MaskModelKind::Subject, source.url, source.url, source.sha256};
-    return entry;
-}
-
-void register_dense_license() {
-    app::register_model_licenses();
-    register_license_info(dense_model_entry().family, &spirula::i18n::msg::dense::license_title,
-                          &spirula::i18n::msg::dense::terms);
 }
 
 const ProgressClock& FileDownload::clock() {
@@ -333,6 +319,7 @@ void FileDownload::run_command(std::vector<std::string> argv) {
 }
 
 bool FileDownload::start(const ModelEntry& e, const TextDetector* d) {
+    if (e.own_weights && !model_is_cached(e)) return false;
     if (!model_is_cached(e)) {
         start(PendingDownload{e.url ? std::string(e.url) : std::string(kBaseUrl) + e.file,
                               model_path(e), e.bytes, spirula::mirror_for(e.file, e.mirror),

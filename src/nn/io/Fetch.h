@@ -3,7 +3,7 @@
 // and the SHA-256 that has to match before a parser sees the bytes.
 //
 // The URL tables stay with the models (aliked/model/Fetch.h,
-// metric3d/model/Fetch.h) because which artifact to fetch is a model decision.
+// gdino/Detector.cpp) because which artifact to fetch is a model decision.
 // Everything below that -- where it lands, how it is verified, what happens to
 // a half-finished download -- is not, and there is one copy of it here.
 //

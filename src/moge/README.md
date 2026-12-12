@@ -44,9 +44,9 @@ the two-parameter guess MoGe's own CLI makes.
   `app/GeometryWarp.h` is the seam that resamples a fisheye or a panorama into
   one. What does reach it is the pinhole's four numbers, because the shift
   solve needs them.
-- **The checkpoint is someone else's file, parsed in process**: an ONNX export
-  for MoGe-2, the torch.save `.pt` for MoGe-3. We host nothing and convert
-  nothing.
+- **The checkpoint is a file the user brings** (`spirula weights`,
+  `app/OwnWeights.h`), parsed in process: an ONNX export, the authors'
+  torch.save `.pt`, or a safetensors copy. We host, download and convert nothing.
 
 ## The checkpoint is an ONNX file
 
@@ -65,7 +65,7 @@ matrices on the way to the device.
 ### Everything is read off the file
 
 The three variants differ in more than width, and every difference is visible
-in the checkpoint, so there is one code path and the id is only a URL:
+in the checkpoint, so there is one code path and the id only names a file:
 
 | | vit-small | vit-base | vit-large |
 |---|---|---|---|
@@ -74,7 +74,7 @@ in the checkpoint, so there is one code path and the id is only a URL:
 | residual blocks, neck | 1 per level | 1 | **2** |
 | residual blocks, heads | 1 per level | 1 | 1 |
 | class embedding | shared with the class token | its own | its own |
-| download | 141 MB | 419 MB | 1.3 GB |
+| file | 141 MB | 419 MB | 1.3 GB |
 | weights on device | 66 MiB | 198 MiB | 629 MiB |
 
 `model/Hparams.h` says where each of those comes from. The tapped blocks are
@@ -88,7 +88,8 @@ are counted off which block output each `/encoder/norm*` node consumes.
 Moge.h                the public surface: Predictor, PredictOptions, Prediction
 Common.h              the names borrowed from nn/, as metric3d/Common.h does
 model/Hparams.h       the shape of a checkpoint, all of it read off the file
-model/Fetch.{h,cpp}   the four ids: URL + SHA-256, on nn/io/Fetch.h
+model/Variants.{h,cpp} the ids, the published files' SHA-256, and which
+                        variant a file holds, read off its tensors
 model/Weights.{h,cpp} ONNX initializers or .pt tensors -> device tensors; the
                         transposes and the f16 decision; the positional
                         embedding stays on the host
@@ -298,7 +299,7 @@ at 640x640 and 1200 tokens.
 
 ```bash
 ./build_vulkan/nn_ops_test                 # the general ops, vs a scalar CPU reference
-./build_vulkan/moge_test                   # cached checkpoints, or SKIP
+./build_vulkan/moge_test --model M         # a .pt / .onnx / .safetensors, or SKIP
 ./build_vulkan/moge_test --model M --image IMG.jpg --num-tokens 1800 --repeat 3
 spirula geometry --check            # the camera round trip, no network in it
 ```

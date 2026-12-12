@@ -23,6 +23,7 @@ enum : int32_t {
     kInt64 = 7,
     kDouble = 11,
     kFloat16 = 10,
+    kBFloat16 = 16,
 };
 
 // TensorProto.DataLocation
@@ -37,6 +38,7 @@ const char* dtype_name(int32_t t) {
         case kInt64:   return "int64";
         case kDouble:  return "double";
         case kFloat16: return "float16";
+        case kBFloat16: return "bfloat16";
         default:       return "?";
     }
 }
@@ -159,6 +161,16 @@ void decode_raw(const Reader& raw, int32_t dt, int64_t count, std::vector<float>
             }
             break;
         }
+        case kBFloat16: {
+            need(2);
+            for (int64_t i = 0; i < count; ++i) {
+                uint16_t h;
+                std::memcpy(&h, raw.p + (size_t)i * 2, 2);
+                const uint32_t u = (uint32_t)h << 16;
+                std::memcpy(&out[(size_t)i], &u, 4);
+            }
+            break;
+        }
         case kDouble: {
             need(8);
             for (int64_t i = 0; i < count; ++i) {
@@ -271,7 +283,6 @@ OnnxTensor read_tensor_proto(Loader& L, Reader r,
     while (next_field(r, f)) {
         switch (f.number) {
             case 1:  // dims: repeated int64, packed or not
-                if (external_files) break;
                 if (f.wire == 0) {
                     t.shape.push_back((int64_t)f.value);
                 } else if (f.wire == 2) {
@@ -451,7 +462,7 @@ OnnxFile walk(const std::string& path, bool want_nodes,
         if (f.number == 5 && f.wire == 2) {
             ++n_init;
             if (sink) (*sink)(read_tensor_proto(L, f.bytes));
-            else read_tensor_proto(L, f.bytes, &out.external_files);
+            else out.initializers.push_back(read_tensor_proto(L, f.bytes, &out.external_files));
         } else if (f.number == 1 && f.wire == 2 && want_nodes) {
             out.nodes.emplace_back();
             scan_node(f.bytes, out.nodes.back(), out.bn_epsilon);

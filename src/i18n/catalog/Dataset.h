@@ -7773,38 +7773,6 @@ SS_MSG(matcher_flexglue_wide_lens,
     TR("FlexGlue sıradan objektifler için tasarlanmıştır. Bu çekimde balıkgözü ya da "
        "panorama görüntüleri var; bunları kötü eşleştirebilir."));
 
-SS_MSG(license_flexglue_title,
-    EN("DINOv3 License (Meta) and FlexGlue License (MIT)"),
-    JA("DINOv3 ライセンス（Meta）と FlexGlue ライセンス（MIT）"),
-    ZH_HANS("DINOv3 许可协议（Meta）与 FlexGlue 许可协议（MIT）"),
-    ZH_HANT("DINOv3 授權條款（Meta）與 FlexGlue 授權條款（MIT）"),
-    KO("DINOv3 라이선스(Meta) 및 FlexGlue 라이선스(MIT)"),
-    DE("DINOv3-Lizenz (Meta) und FlexGlue-Lizenz (MIT)"),
-    FR("Licence DINOv3 (Meta) et licence FlexGlue (MIT)"),
-    ES("Licencia de DINOv3 (Meta) y licencia de FlexGlue (MIT)"),
-    PT("Licença do DINOv3 (Meta) e licença do FlexGlue (MIT)"),
-    IT("Licenza DINOv3 (Meta) e licenza FlexGlue (MIT)"),
-    NL("DINOv3-licentie (Meta) en FlexGlue-licentie (MIT)"),
-    RU("Лицензия DINOv3 (Meta) и лицензия FlexGlue (MIT)"),
-    TR("DINOv3 Lisansı (Meta) ve FlexGlue Lisansı (MIT)"));
-
-// LEGAL -- human review in every language. Mirrors dense::terms (RoMa v2), which
-// carries the same DINOv3 weights.
-SS_MSG(license_flexglue_terms,
-    EN("FlexGlue uses DINOv3 weights under Meta's custom terms. Review those terms and FlexGlue's MIT license before downloading. Weights are downloaded at runtime and are not bundled. A local checkpoint path is also supported."),
-    JA("FlexGlue は Meta の独自条件に従う DINOv3 重みを使用します。ダウンロード前にその条件と FlexGlue の MIT ライセンスをご確認ください。重みは実行時に取得し、同梱しません。ローカルのチェックポイントも使用できます。"),
-    ZH_HANS("FlexGlue 使用遵循 Meta 自定义条款的 DINOv3 权重。下载前请阅读这些条款及 FlexGlue 的 MIT 许可。权重在运行时下载，不随程序打包。也支持本地检查点路径。"),
-    ZH_HANT("FlexGlue 使用遵循 Meta 自訂條款的 DINOv3 權重。下載前請閱讀這些條款及 FlexGlue 的 MIT 授權。權重在執行時下載，不隨程式打包。也支援本機檢查點路徑。"),
-    KO("FlexGlue는 Meta의 사용자 지정 약관에 따른 DINOv3 가중치를 사용합니다. 다운로드 전에 해당 약관과 FlexGlue MIT 라이선스를 확인하세요. 가중치는 실행 시 다운로드되며 포함되지 않습니다. 로컬 체크포인트 경로도 지원합니다."),
-    DE("FlexGlue verwendet DINOv3-Gewichte unter Metas eigenen Bedingungen. Lesen Sie diese und FlexGlues MIT-Lizenz vor dem Download. Gewichte werden zur Laufzeit geladen und nicht mitgeliefert. Ein lokaler Checkpoint ist ebenfalls möglich."),
-    FR("FlexGlue utilise les poids DINOv3 soumis aux conditions de Meta. Consultez ces conditions et la licence MIT de FlexGlue avant le téléchargement. Les poids sont téléchargés à l'exécution et ne sont pas inclus. Un checkpoint local est aussi accepté."),
-    ES("FlexGlue usa pesos DINOv3 bajo las condiciones propias de Meta. Revise esas condiciones y la licencia MIT de FlexGlue antes de descargar. Los pesos se descargan al ejecutar y no se incluyen. También se acepta un checkpoint local."),
-    PT("FlexGlue usa pesos DINOv3 sob os termos próprios da Meta. Leia esses termos e a licença MIT do FlexGlue antes de baixar. Os pesos são baixados em execução e não são incluídos. Um checkpoint local também é aceito."),
-    IT("FlexGlue usa pesi DINOv3 soggetti alle condizioni di Meta. Leggere queste condizioni e la licenza MIT di FlexGlue prima del download. I pesi si scaricano durante l'esecuzione e non sono inclusi. È supportato anche un checkpoint locale."),
-    NL("FlexGlue gebruikt DINOv3-gewichten onder Meta's eigen voorwaarden. Lees die voorwaarden en FlexGlues MIT-licentie voor het downloaden. Gewichten worden tijdens gebruik gedownload en niet meegeleverd. Een lokaal checkpoint wordt ook ondersteund."),
-    RU("FlexGlue использует веса DINOv3 по особым условиям Meta. Изучите эти условия и лицензию MIT FlexGlue до загрузки. Веса загружаются при работе и не входят в программу. Также поддерживается локальный файл весов."),
-    TR("FlexGlue, Meta'nın özel koşulları altındaki DINOv3 ağırlıklarını kullanır. İndirmeden önce bu koşulları ve FlexGlue MIT lisansını inceleyin. Ağırlıklar çalışma sırasında indirilir ve paketlenmez. Yerel kontrol noktası yolu da desteklenir."));
-
 SS_MSG(matcher_help,
     EN("Decide how to link the same point across two images. Learned matchers can help with difficult views but "
        "take longer."),
@@ -10652,29 +10620,29 @@ SS_MSG(model_sam3_f16_label,
 
 SS_MSG(model_sam3_f16_blurb,
     EN("The same model without file quantization. Slightly better masks, much "
-       "bigger download, same speed."),
+       "bigger file, same speed."),
     JA("同じモデルのファイル量子化なし版です。マスクはわずかに良くなり、"
-       "ダウンロードはずっと大きく、速度は同じです。"),
-    ZH_HANS("同一个模型，不做文件量化。蒙版略好，下载大得多，速度相同。"),
-    ZH_HANT("同一個模型，不做檔案量化。遮罩略好，下載大得多，速度相同。"),
+       "ファイルはずっと大きく、速度は同じです。"),
+    ZH_HANS("同一个模型，不做文件量化。蒙版略好，文件大得多，速度相同。"),
+    ZH_HANT("同一個模型，不做檔案量化。遮罩略好，檔案大得多，速度相同。"),
     KO("같은 모델의 파일 양자화를 하지 않은 판입니다. 마스크가 조금 낫고, "
-       "내려받기는 훨씬 크며, 속도는 같습니다."),
+       "파일은 훨씬 크며, 속도는 같습니다."),
     DE("Dasselbe Modell ohne Dateiquantisierung. Etwas bessere Masken, viel "
-       "größerer Download, gleiche Geschwindigkeit."),
+       "größere Datei, gleiche Geschwindigkeit."),
     FR("Le même modèle sans quantification du fichier. Masques légèrement "
-       "meilleurs, téléchargement bien plus lourd, même vitesse."),
+       "meilleurs, fichier bien plus lourd, même vitesse."),
     ES("El mismo modelo sin cuantización del archivo. Máscaras algo mejores, "
-       "descarga mucho mayor, misma velocidad."),
+       "archivo mucho mayor, misma velocidad."),
     PT("O mesmo modelo sem quantização do arquivo. Máscaras um pouco "
-       "melhores, download bem maior, mesma velocidade."),
+       "melhores, arquivo bem maior, mesma velocidade."),
     IT("Lo stesso modello senza quantizzazione del file. Maschere un po' "
-       "migliori, scaricamento molto più grande, stessa velocità."),
+       "migliori, file molto più grande, stessa velocità."),
     NL("Hetzelfde model zonder bestandskwantisatie. Iets betere maskers, veel "
-       "grotere download, dezelfde snelheid."),
-    RU("Та же модель без квантования файла. Маски чуть лучше, загрузка "
+       "groter bestand, dezelfde snelheid."),
+    RU("Та же модель без квантования файла. Маски чуть лучше, файл "
        "гораздо больше, скорость та же."),
     TR("Aynı modelin dosya nicemlemesi olmayan hâli. Maskeler biraz daha iyi, "
-       "indirme çok daha büyük, hız aynı."));
+       "dosya çok daha büyük, hız aynı."));
 
 SS_MSG(model_sam21_large_label,
     EN("SAM 2.1 Large"),  JA("SAM 2.1 Large"), ZH_HANS("SAM 2.1 Large"),
@@ -10822,101 +10790,6 @@ SS_MSG(model_sam21_tiny_blurb,
        "indirme boyutu için alın, hız için değil. Apache-2.0."));
 
 // LEGAL -- human review in every language, see the block below.
-SS_MSG(license_sam3_title,
-    EN("SAM 3 License (Meta)"),
-    JA("SAM 3 ライセンス（Meta）"),
-    ZH_HANS("SAM 3 许可协议（Meta）"),
-    ZH_HANT("SAM 3 授權條款（Meta）"),
-    KO("SAM 3 라이선스(Meta)"),
-    DE("SAM-3-Lizenz (Meta)"),
-    FR("Licence SAM 3 (Meta)"),
-    ES("Licencia de SAM 3 (Meta)"),
-    PT("Licença do SAM 3 (Meta)"),
-    IT("Licenza SAM 3 (Meta)"),
-    NL("SAM 3-licentie (Meta)"),
-    RU("Лицензия SAM 3 (Meta)"),
-    TR("SAM 3 Lisansı (Meta)"));
-
-SS_MSG(license_sam3_summary,
-    EN("SAM 3 is Meta's model, not part of Spirula Studio, and it comes with "
-       "its own licence -- which is not a standard one. It is free to use, "
-       "including commercially, but only on Meta's terms, so we cannot ship "
-       "it with the app or accept them for you.\n\n "
-       "Please read it before continuing -- it is the actual "
-       "agreement, not this summary of it."),
-    JA("SAM 3 は Meta のモデルで、Spirula Studio の一部ではなく、独自の"
-       "ライセンスが付いています。それは標準的なライセンスではありません。"
-       "商用を含めて無償で使えますが、あくまで Meta の条件のもとでです。"
-       "そのため、当アプリに同梱することも、条件への同意を代行することも"
-       "できません。\n\n"
-       "続ける前にお読みください。実際の契約はこの要約ではなくそちらです。"),
-    ZH_HANS("SAM 3 是 Meta 的模型，不属于 Spirula Studio，并且带有它自己的"
-            "许可协议——那不是一份标准协议。它可以免费使用，包括商业用途，"
-            "但只在 Meta 的条件之下。因此我们既不能随应用一起分发它，"
-            "也不能代你接受这些条件。\n\n"
-            "请在继续之前阅读它——真正的协议是它，不是这段摘要。"),
-    ZH_HANT("SAM 3 是 Meta 的模型，不屬於 Spirula Studio，並且帶有它自己的"
-            "授權條款——那不是一份標準條款。它可以免費使用，包括商業用途，"
-            "但只在 Meta 的條件之下。因此我們既不能隨應用一起散布它，"
-            "也不能代你接受這些條件。\n\n"
-            "請在繼續之前閱讀它——真正的協議是它，不是這段摘要。"),
-    KO("SAM 3는 Meta의 모델로 Spirula Studio의 일부가 아니며, 자체 라이선스가 "
-       "딸려 있습니다. 그것은 표준 라이선스가 아닙니다. 상업적 사용을 포함해 "
-       "무료로 쓸 수 있지만 어디까지나 Meta의 조건 아래에서입니다. 그래서 저희는 "
-       "이 모델을 앱과 함께 배포할 수도, 조건을 대신 수락할 수도 없습니다.\n\n"
-       "계속하기 전에 읽어 주세요. 실제 계약은 이 요약이 아니라 그 문서입니다."),
-    DE("SAM 3 ist Metas Modell, nicht Teil von Spirula Studio, und bringt "
-       "eine eigene Lizenz mit -- keine übliche. Es ist kostenlos nutzbar, "
-       "auch kommerziell, aber nur zu Metas Bedingungen; wir dürfen es daher "
-       "weder mit der Anwendung ausliefern noch die Bedingungen für Sie "
-       "annehmen.\n\n "
-       "Bitte lesen Sie sie, bevor Sie fortfahren -- sie ist die eigentliche "
-       "Vereinbarung, nicht diese Zusammenfassung."),
-    FR("SAM 3 est le modèle de Meta, il ne fait pas partie de Spirula Studio "
-       "et il vient avec sa propre licence -- qui n'est pas une licence "
-       "standard. Il est gratuit à utiliser, y compris commercialement, mais "
-       "uniquement aux conditions de Meta ; nous ne pouvons donc ni le livrer "
-       "avec l'application ni les accepter à votre place.\n\n "
-       "Merci de la lire avant de continuer : c'est elle l'accord véritable, "
-       "pas ce résumé."),
-    ES("SAM 3 es el modelo de Meta, no forma parte de Spirula Studio y viene "
-       "con su propia licencia, que no es una licencia estándar. Su uso es "
-       "gratuito, también comercial, pero solo en los términos de Meta, así "
-       "que no podemos distribuirlo con la aplicación ni aceptarlos por "
-       "usted.\n\n "
-       "Léala antes de continuar: es ella el acuerdo real, no este resumen."),
-    PT("O SAM 3 é o modelo da Meta, não faz parte do Spirula Studio e vem com "
-       "a própria licença -- que não é uma licença padrão. É gratuito, "
-       "inclusive para uso comercial, mas só nos termos da Meta, então não "
-       "podemos distribuí-lo com o aplicativo nem aceitá-los por "
-       "você.\n\nLeia-a antes de continuar: é ela o acordo de verdade, não "
-       "este resumo."),
-    IT("SAM 3 è il modello di Meta, non fa parte di Spirula Studio e ha una "
-       "licenza propria, che non è una licenza standard. È gratuito, anche "
-       "per uso commerciale, ma solo alle condizioni di Meta: non possiamo "
-       "quindi distribuirlo con l'applicazione né accettarle al posto suo.\n\n "
-       "La legga prima di proseguire: è lei l'accordo vero, non questo "
-       "riassunto."),
-    NL("SAM 3 is het model van Meta, hoort niet bij Spirula Studio en komt met "
-       "een eigen licentie -- geen standaardlicentie. Het is gratis te "
-       "gebruiken, ook commercieel, maar alleen op Meta's voorwaarden; we "
-       "mogen het dus niet met de toepassing meeleveren en ze ook niet voor u "
-       "aanvaarden.\n\nLees ze voordat u doorgaat: zij vormen de werkelijke "
-       "overeenkomst, niet deze samenvatting."),
-    RU("SAM 3 — модель Meta, она не входит в Spirula Studio и поставляется со "
-       "своей лицензией, а она не стандартная. Пользоваться моделью можно "
-       "бесплатно, в том числе коммерчески, но только на условиях Meta, "
-       "поэтому мы не вправе ни поставлять её вместе с программой, ни "
-       "принимать эти условия за вас.\n\n "
-       "Прочитайте её, прежде чем продолжить: настоящее соглашение — это она, "
-       "а не данная выжимка."),
-    TR("SAM 3 Meta'nın modelidir, Spirula Studio'nun parçası değildir ve kendi "
-       "lisansıyla gelir -- bu standart bir lisans değildir. Ticari kullanım "
-       "dâhil ücretsizdir, ama yalnızca Meta'nın koşullarıyla; bu yüzden onu "
-       "uygulamayla birlikte dağıtamayız ve koşulları sizin adınıza kabul "
-       "edemeyiz.\n\nDevam etmeden önce lütfen okuyun -- gerçek sözleşme bu "
-       "özet değil, o metindir."));
-
 SS_MSG(license_sam2_title,
     EN("SAM 2.1 License (Meta, Apache-2.0)"),
     JA("SAM 2.1 ライセンス（Meta、Apache-2.0）"),
@@ -12172,29 +12045,29 @@ SS_MSG(geom_model_moge_l,
     TR("MoGe-2 büyük"));
 
 SS_MSG(geom_model_moge_l_blurb,
-    EN("1.3 GB of download and 630 MB on the card, about 0.7 s an image, for "
+    EN("A 1.3 GB file and 630 MB on the card, about 0.7 s an image, for "
        "the sharpest MoGe-2 maps."),
-    JA("ダウンロード 1.3 GB、カード上は 630 MB、1 枚あたり約 0.7 秒。MoGe-2 で"
+    JA("ファイル 1.3 GB、カード上は 630 MB、1 枚あたり約 0.7 秒。MoGe-2 で"
        "最も鮮明なマップになります。"),
-    ZH_HANS("下载 1.3 GB，显存占 630 MB，每张约 0.7 秒，贴图是 MoGe-2 中最清晰的。"),
-    ZH_HANT("下載 1.3 GB，顯存佔 630 MB，每張約 0.7 秒，貼圖是 MoGe-2 中最清晰的。"),
-    KO("내려받기 1.3 GB, 카드에서 630 MB, 장당 약 0.7 초로 MoGe-2 중 가장 "
+    ZH_HANS("文件 1.3 GB，显存占 630 MB，每张约 0.7 秒，贴图是 MoGe-2 中最清晰的。"),
+    ZH_HANT("檔案 1.3 GB，顯存佔 630 MB，每張約 0.7 秒，貼圖是 MoGe-2 中最清晰的。"),
+    KO("파일 1.3 GB, 카드에서 630 MB, 장당 약 0.7 초로 MoGe-2 중 가장 "
        "선명한 맵을 냅니다."),
-    DE("1,3 GB Download und 630 MB auf der Karte, etwa 0,7 s je Bild, für die "
+    DE("Eine 1,3-GB-Datei und 630 MB auf der Karte, etwa 0,7 s je Bild, für die "
        "schärfsten Karten von MoGe-2."),
-    FR("1,3 Go à télécharger et 630 Mo sur la carte, environ 0,7 s par image, "
+    FR("Un fichier de 1,3 Go et 630 Mo sur la carte, environ 0,7 s par image, "
        "pour les cartes MoGe-2 les plus nettes."),
-    ES("1,3 GB de descarga y 630 MB en la tarjeta, unos 0,7 s por imagen, para "
+    ES("Un archivo de 1,3 GB y 630 MB en la tarjeta, unos 0,7 s por imagen, para "
        "los mapas más nítidos de MoGe-2."),
-    PT("1,3 GB de transferência e 630 MB na placa, cerca de 0,7 s por imagem, "
+    PT("Um arquivo de 1,3 GB e 630 MB na placa, cerca de 0,7 s por imagem, "
        "para os mapas mais nítidos do MoGe-2."),
-    IT("1,3 GB da scaricare e 630 MB sulla scheda, circa 0,7 s per immagine, "
+    IT("Un file da 1,3 GB e 630 MB sulla scheda, circa 0,7 s per immagine, "
        "per le mappe più nitide di MoGe-2."),
-    NL("1,3 GB download en 630 MB op de kaart, ongeveer 0,7 s per beeld, voor "
+    NL("Een bestand van 1,3 GB en 630 MB op de kaart, ongeveer 0,7 s per beeld, voor "
        "de scherpste kaarten van MoGe-2."),
-    RU("1,3 ГБ загрузки и 630 МБ на карте, около 0,7 с на изображение, ради "
+    RU("Файл 1,3 ГБ и 630 МБ на карте, около 0,7 с на изображение, ради "
        "самых резких карт MoGe-2."),
-    TR("1,3 GB indirme ve kartta 630 MB, görüntü başına yaklaşık 0,7 s; "
+    TR("1,3 GB dosya ve kartta 630 MB, görüntü başına yaklaşık 0,7 s; "
        "MoGe-2'nin en keskin haritaları."));
 
 SS_MSG(geom_model_moge3_l,
@@ -12207,19 +12080,19 @@ SS_MSG(geom_model_moge3_l,
     TR("MoGe-3 büyük"));
 
 SS_MSG(geom_model_moge3_l_blurb,
-    EN("Download: 1.5 GB; VRAM: 760 MB. Normals cost like MoGe-2 large. Depth refinement sharpens 3D edges at ~2× time and 1.2 GB extra VRAM."),
-    JA("取得1.5 GB、VRAM 760 MB。法線はMoGe-2 largeと同程度です。深度の3D補正は輪郭を鮮明にし、時間約2倍、VRAM追加1.2 GBです。"),
-    ZH_HANS("下载 1.5 GB，显存 760 MB。仅法线成本接近 MoGe-2 large。深度的 3D 优化使边缘更清晰，约需 2 倍时间和额外 1.2 GB 显存。"),
-    ZH_HANT("下載 1.5 GB，顯存 760 MB。僅法線成本接近 MoGe-2 large。深度的 3D 最佳化使邊緣更清晰，約需 2 倍時間和額外 1.2 GB 顯存。"),
-    KO("다운로드 1.5 GB, VRAM 760 MB. 법선 비용은 MoGe-2 large 수준입니다. 깊이 3D 보정은 경계를 선명하게 하며 약 2배 시간과 VRAM 1.2 GB가 추가됩니다."),
-    DE("Download: 1.5 GB; VRAM: 760 MB. Normalen kosten wie MoGe-2 large. 3D-Tiefenverfeinerung schärft Kanten bei ~2× Zeit und 1.2 GB mehr VRAM."),
-    FR("Téléchargement : 1.5 Go ; VRAM : 760 Mo. Normales comme MoGe-2 large. Affinage 3D : bords nets, ~2× temps et 1.2 Go VRAM de plus."),
-    ES("Descarga: 1.5 GB; VRAM: 760 MB. Normales como MoGe-2 large. Refinado 3D: bordes nítidos, ~2× tiempo y 1.2 GB VRAM extra."),
-    PT("Transferência: 1.5 GB; VRAM: 760 MB. Normais como MoGe-2 large. Refino 3D: bordas nítidas, ~2× tempo e 1.2 GB VRAM extra."),
-    IT("Download: 1.5 GB; VRAM: 760 MB. Normali come MoGe-2 large. Affinamento 3D: bordi nitidi, ~2× tempo e 1.2 GB VRAM in più."),
-    NL("Download: 1.5 GB; VRAM: 760 MB. Normalen kosten als MoGe-2 large. 3D-diepteverfijning: scherpere randen, ~2× tijd en 1.2 GB extra VRAM."),
-    RU("Загрузка: 1.5 ГБ; VRAM: 760 МБ. Нормали как MoGe-2 large. Уточнение глубины в 3D: резче края, ~2× времени и ещё 1.2 ГБ VRAM."),
-    TR("İndirme: 1.5 GB; VRAM: 760 MB. Normaller MoGe-2 large kadar. 3D derinlik iyileştirme: keskin kenarlar, ~2× süre ve ek 1.2 GB VRAM."));
+    EN("File: 1.5 GB; VRAM: 760 MB. Normals cost like MoGe-2 large. Depth refinement sharpens 3D edges at ~2× time and 1.2 GB extra VRAM."),
+    JA("ファイル1.5 GB、VRAM 760 MB。法線はMoGe-2 largeと同程度です。深度の3D補正は輪郭を鮮明にし、時間約2倍、VRAM追加1.2 GBです。"),
+    ZH_HANS("文件 1.5 GB，显存 760 MB。仅法线成本接近 MoGe-2 large。深度的 3D 优化使边缘更清晰，约需 2 倍时间和额外 1.2 GB 显存。"),
+    ZH_HANT("檔案 1.5 GB，顯存 760 MB。僅法線成本接近 MoGe-2 large。深度的 3D 最佳化使邊緣更清晰，約需 2 倍時間和額外 1.2 GB 顯存。"),
+    KO("파일 1.5 GB, VRAM 760 MB. 법선 비용은 MoGe-2 large 수준입니다. 깊이 3D 보정은 경계를 선명하게 하며 약 2배 시간과 VRAM 1.2 GB가 추가됩니다."),
+    DE("Datei: 1.5 GB; VRAM: 760 MB. Normalen kosten wie MoGe-2 large. 3D-Tiefenverfeinerung schärft Kanten bei ~2× Zeit und 1.2 GB mehr VRAM."),
+    FR("Fichier : 1.5 Go ; VRAM : 760 Mo. Normales comme MoGe-2 large. Affinage 3D : bords nets, ~2× temps et 1.2 Go VRAM de plus."),
+    ES("Archivo: 1.5 GB; VRAM: 760 MB. Normales como MoGe-2 large. Refinado 3D: bordes nítidos, ~2× tiempo y 1.2 GB VRAM extra."),
+    PT("Arquivo: 1.5 GB; VRAM: 760 MB. Normais como MoGe-2 large. Refino 3D: bordas nítidas, ~2× tempo e 1.2 GB VRAM extra."),
+    IT("File: 1.5 GB; VRAM: 760 MB. Normali come MoGe-2 large. Affinamento 3D: bordi nitidi, ~2× tempo e 1.2 GB VRAM in più."),
+    NL("Bestand: 1.5 GB; VRAM: 760 MB. Normalen kosten als MoGe-2 large. 3D-diepteverfijning: scherpere randen, ~2× tijd en 1.2 GB extra VRAM."),
+    RU("Файл: 1.5 ГБ; VRAM: 760 МБ. Нормали как MoGe-2 large. Уточнение глубины в 3D: резче края, ~2× времени и ещё 1.2 ГБ VRAM."),
+    TR("Dosya: 1.5 GB; VRAM: 760 MB. Normaller MoGe-2 large kadar. 3D derinlik iyileştirme: keskin kenarlar, ~2× süre ve ek 1.2 GB VRAM."));
 
 SS_MSG(geom_model_small,
     EN("Metric3D v2 small"),
@@ -12300,29 +12173,29 @@ SS_MSG(geom_model_giant,
     RU("Metric3D v2 гигантская"), TR("Metric3D v2 devasa"));
 
 SS_MSG(geom_model_giant_blurb,
-    EN("2.6 GB of download and 2.6 GB on the card, about 2 s an image, for a "
+    EN("A 2.6 GB file and 2.6 GB on the card, about 2 s an image, for a "
        "modest gain over large."),
-    JA("ダウンロード 2.6 GB、カード上も 2.6 GB、1 枚あたり約 2 秒。ラージからの"
+    JA("ファイル 2.6 GB、カード上も 2.6 GB、1 枚あたり約 2 秒。ラージからの"
        "伸びはわずかです。"),
-    ZH_HANS("下载 2.6 GB，显存也占 2.6 GB，每张约 2 秒，相比“大”只有小幅提升。"),
-    ZH_HANT("下載 2.6 GB，顯存也佔 2.6 GB，每張約 2 秒，相比「大」只有小幅提升。"),
-    KO("내려받기 2.6 GB, 카드에서도 2.6 GB, 장당 약 2 초이며 라지 대비 향상은 "
+    ZH_HANS("文件 2.6 GB，显存也占 2.6 GB，每张约 2 秒，相比“大”只有小幅提升。"),
+    ZH_HANT("檔案 2.6 GB，顯存也佔 2.6 GB，每張約 2 秒，相比「大」只有小幅提升。"),
+    KO("파일 2.6 GB, 카드에서도 2.6 GB, 장당 약 2 초이며 라지 대비 향상은 "
        "크지 않습니다."),
-    DE("2,6 GB Download und 2,6 GB auf der Karte, etwa 2 s je Bild, für einen "
+    DE("Eine 2,6-GB-Datei und 2,6 GB auf der Karte, etwa 2 s je Bild, für einen "
        "bescheidenen Gewinn gegenüber groß."),
-    FR("2,6 Go à télécharger et 2,6 Go sur la carte, environ 2 s par image, pour "
+    FR("Un fichier de 2,6 Go et 2,6 Go sur la carte, environ 2 s par image, pour "
        "un gain modeste sur le grand."),
-    ES("2,6 GB de descarga y 2,6 GB en la tarjeta, unos 2 s por imagen, para una "
+    ES("Un archivo de 2,6 GB y 2,6 GB en la tarjeta, unos 2 s por imagen, para una "
        "ganancia modesta sobre el grande."),
-    PT("2,6 GB de transferência e 2,6 GB na placa, cerca de 2 s por imagem, para "
+    PT("Um arquivo de 2,6 GB e 2,6 GB na placa, cerca de 2 s por imagem, para "
        "um ganho modesto sobre o grande."),
-    IT("2,6 GB da scaricare e 2,6 GB sulla scheda, circa 2 s per immagine, per "
+    IT("Un file da 2,6 GB e 2,6 GB sulla scheda, circa 2 s per immagine, per "
        "un guadagno modesto sul grande."),
-    NL("2,6 GB download en 2,6 GB op de kaart, ongeveer 2 s per beeld, voor een "
+    NL("Een bestand van 2,6 GB en 2,6 GB op de kaart, ongeveer 2 s per beeld, voor een "
        "bescheiden winst boven groot."),
-    RU("2,6 ГБ загрузки и 2,6 ГБ на карте, около 2 с на изображение, ради "
+    RU("Файл 2,6 ГБ и 2,6 ГБ на карте, около 2 с на изображение, ради "
        "скромного выигрыша над большой."),
-    TR("2,6 GB indirme ve kartta 2,6 GB, görüntü başına yaklaşık 2 s; büyüğe "
+    TR("2,6 GB dosya ve kartta 2,6 GB, görüntü başına yaklaşık 2 s; büyüğe "
        "göre kazanç ölçülüdür."));
 
 SS_MSG(geom_model_marigold,
