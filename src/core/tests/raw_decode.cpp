@@ -8,7 +8,9 @@
 
 #include "core/ImageFile.h"
 #include "core/RawImage.h"
+#include "sfm/core/Exif.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -16,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -23,6 +26,8 @@ namespace {
 constexpr int kSide = 32;
 constexpr uint16_t kWhiteLevel = 16383;
 constexpr float kUnitTolerance = 0.03f;
+constexpr uint16_t kFocal35mm = 24;
+constexpr double kFull35mmDiagonal = 43.27;
 
 int failures = 0;
 
@@ -46,12 +51,13 @@ struct Entry {
     uint32_t count, value;
 };
 constexpr uint16_t kByte = 1, kAscii = 2, kShort = 3, kLong = 4, kRational = 5, kSRational = 10;
+constexpr uint16_t kTagExifIfd = 34665, kTagFocal35mm = 0xA405;
 
 // A flat RGGB DNG: every photosite holds `level`, the camera is neutral, the
 // colour matrix is the identity.
 std::vector<uint8_t> flat_dng(uint16_t level) {
     const std::string model = "Spirula Test";
-    const size_t entries = 17;
+    const size_t entries = 18;
     const uint32_t ifd = 8;
     uint32_t extra = ifd + 2 + (uint32_t)entries * 12 + 4;
     const uint32_t model_at = extra;
@@ -61,6 +67,8 @@ std::vector<uint8_t> flat_dng(uint16_t level) {
     extra += 9 * 8;
     const uint32_t neutral_at = extra;
     extra += 3 * 8;
+    const uint32_t exif_at = extra;
+    extra += 2 + 12 + 4;
     const uint32_t pixels_at = extra;
     const uint32_t pixel_bytes = kSide * kSide * 2;
 
@@ -77,6 +85,7 @@ std::vector<uint8_t> flat_dng(uint16_t level) {
         {279, kLong, 1, pixel_bytes},
         {33421, kShort, 2, 2 | (2u << 16)},
         {33422, kByte, 4, 0 | (1u << 8) | (1u << 16) | (2u << 24)},
+        {kTagExifIfd, kLong, 1, exif_at},
         {50706, kByte, 4, 1 | (4u << 8)},
         {50708, kAscii, (uint32_t)model.size() + 1, model_at},
         {50717, kLong, 1, kWhiteLevel},
@@ -104,6 +113,12 @@ std::vector<uint8_t> flat_dng(uint16_t level) {
         put32(b, 1000000u);
         put32(b, 1000000u);
     }
+    put16(b, 1);
+    put16(b, kTagFocal35mm);
+    put16(b, kShort);
+    put32(b, 1);
+    put32(b, kFocal35mm);
+    put32(b, 0);
     for (int i = 0; i < kSide * kSide; i++) put16(b, level);
     return b;
 }
@@ -183,6 +198,19 @@ void synthetic(const std::filesystem::path& dir) {
     }
 }
 
+// The focal length in a RAW file's EXIF reaches SfM as it does for a JPEG:
+// the loader reads the EXIF of any file it decodes (sfm/core/Image.cpp).
+void exif_focal(const std::filesystem::path& dir) {
+    const std::string path = (dir / "flat.dng").string();
+    rawimage::Info size;
+    const std::string error = rawimage::probe(path, size);
+    const sfm::ExifData exif = sfm::readExif(path);
+    const double want = kFocal35mm / kFull35mmDiagonal * std::hypot(kSide, kSide);
+    check(error.empty() && exif.valid && exif.focal_35mm == kFocal35mm, "exif: the RAW file's EXIF is read");
+    check(std::fabs(sfm::exifFocalPx(exif, size.width, size.height) - want) < 1e-6,
+          "exif: its focal length becomes the SfM's focal prior in pixels");
+}
+
 void real_file(const char* path) {
     rawimage::Info info;
     std::vector<uint16_t> px;
@@ -215,6 +243,38 @@ void real_file(const char* path) {
     }
 }
 
+// Peak resident memory of this process so far, in MB; 0 where /proc is absent.
+double peak_rss_mb() {
+    std::ifstream f("/proc/self/status");
+    std::string line;
+    while (std::getline(f, line)) {
+        if (line.rfind("VmHWM:", 0) != 0) continue;
+        return std::atof(line.c_str() + 6) / 1024.0;
+    }
+    return 0;
+}
+
+// Many loader threads on one file, as the SfM and the trainer start them: the
+// peak should stay at a few decodes, not one per thread.
+void concurrent(const char* path) {
+    constexpr int kThreads = 16;
+    std::vector<std::thread> pool;
+    std::vector<std::string> errors(kThreads);
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < kThreads; i++) {
+        pool.emplace_back([&, i] {
+            rawimage::Info info;
+            std::vector<uint8_t> px;
+            errors[i] = rawimage::decode_srgb8(path, rawimage::Options(), info, px);
+        });
+    }
+    for (std::thread& t : pool) t.join();
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    check(std::all_of(errors.begin(), errors.end(), [](const std::string& e) { return e.empty(); }),
+          "real file: 16 decodes at once all succeed");
+    std::printf("     16 threads, %.1f s, peak RSS %.0f MB\n", secs, peak_rss_mb());
+}
+
 }  // namespace
 
 int main() {
@@ -226,7 +286,11 @@ int main() {
     refusal(dir);
     if (rawimage::available()) {
         synthetic(dir);
-        if (const char* real = std::getenv("SPIRULA_TEST_RAW")) real_file(real);
+        exif_focal(dir);
+        if (const char* real = std::getenv("SPIRULA_TEST_RAW")) {
+            real_file(real);
+            concurrent(real);
+        }
     } else {
         std::printf("skip  no LibRaw in this build: decode tests\n");
     }

@@ -3,7 +3,9 @@
 #include "core/RawImage.h"
 
 #include "core/ColorSpace.h"
+#include "core/DecodeGate.h"
 #include "core/HardwareThreads.h"
+#include "core/HostMemory.h"
 #include "core/Parallel.h"
 
 #include <algorithm>
@@ -25,6 +27,11 @@ constexpr const char* kExtensions[] = {".nef", ".nrw", ".cr2", ".cr3", ".arw",
 constexpr const char* kDng = ".dng";
 constexpr float kWhite = 65535.0f;
 constexpr int64_t kRowsPerChunk = 16;
+// LibRaw's working image and the developed copy, measured on a 45.7 MP file
+// (~700 MB); docs/notes/raw.md. Decodes past this budget wait their turn.
+constexpr size_t kPeakBytesPerPixel = 16;
+constexpr size_t kRamShare = 4;        // a quarter of the machine's RAM
+constexpr int kMaxDecodes = 4;         // LibRaw's OpenMP already fills the cores
 
 #if !SS_HAVE_LIBRAW
 const char* const kNotBuilt =
@@ -70,6 +77,11 @@ void configure(LibRaw& raw) {
     p.use_fuji_rotate = 0;
 }
 
+spirula::DecodeGate& gate() {
+    static spirula::DecodeGate g(spirula::totalRamBytes() / kRamShare, kMaxDecodes);
+    return g;
+}
+
 std::string failure(const char* what, int code) {
     return std::string("LibRaw could not ") + what + " (" + libraw_strerror(code) + ")";
 }
@@ -97,6 +109,8 @@ std::string decode(const std::string& path, const Options& opt, Info& info,
     if (opt.channels != 3) return "a RAW file is decoded to 3 channels";
     LibRaw raw;
     if (const std::string e = open(raw, path); !e.empty()) return e;
+    const size_t pixels = (size_t)raw.imgdata.sizes.raw_width * (size_t)raw.imgdata.sizes.raw_height;
+    spirula::DecodeGate::Hold hold(gate(), pixels * kPeakBytesPerPixel);
     if (const int code = raw.unpack(); code != LIBRAW_SUCCESS) return failure("read the sensor data", code);
     if (const int code = raw.dcraw_process(); code != LIBRAW_SUCCESS) return failure("develop the image", code);
 

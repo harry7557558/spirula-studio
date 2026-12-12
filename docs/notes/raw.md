@@ -34,6 +34,15 @@ built with it (6.3 s CPU in 2.5 s here), so several loader workers decoding at
 once share the cores rather than add to them; `threads` only sets the sRGB8
 conversion.
 
+At most 4 decodes run at once, and together they may hold a quarter of the
+machine's RAM (`core/DecodeGate.h`; 16 bytes per pixel counted, a bigger file
+still runs, alone). 16 loader threads on one 45.7 MP file: 9.9 GB peak without
+the limit, 2.7 GB with it, in the same 12 s. The cores were already full.
+
+The EXIF focal length reaches the SfM as it does for a JPEG: NEF and the other
+TIFF-based formats carry their EXIF in the first directory, which `readExif`
+reads (`FocalLengthIn35mmFilm`, else focal length and focal-plane resolution).
+
 Against `dcraw_emu -w -q 3 -4 -o 1 -c 0` at full size the result is
 bit-identical. Against its half-size output (area-shrunk to match) the red and
 green medians differ by under 0.01 stop after one common gain (-0.005); blue
