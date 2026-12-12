@@ -83,7 +83,7 @@ void transform_splat_ply(const std::string& source, const std::string& destinati
 // order that follows the DC.
 std::string splat_ply_header(int64_t vertices, const ColorBasis& basis,
                              const std::string& primitive = "", bool y_up = false,
-                             const std::string& region_camera_hash = "");
+                             const std::string& region_camera_hash = "", bool refinement_score = false);
 int splat_ply_row_floats(const ColorBasis& basis);
 void splat_ply_put_rest(const float* rest, const ColorBasis& basis, float* out);
 

@@ -336,3 +336,7 @@ under Windows the limit is the lower of the device's and ours plus the commit
 still free (`limit`, `commit_limited`), and the out-of-memory error
 says so when commit is what is short.
 
+
+When refinement-score export is enabled, the projection reserves up to eight
+bytes per capacity slot for the sampling-weight copy used during densification.
+The observed pool capacity replaces this estimate after the first refine.

@@ -18,6 +18,8 @@
 #include <limits>
 #include <map>
 #include <random>
+#include <stdexcept>
+#include <utility>
 #include <vector>
 
 using backend::MemcpyKind;
@@ -442,7 +444,8 @@ int main(int argc, char** argv) {
                                  bool dead_by_opacity = true,
                                  int64_t* num_dead = nullptr,
                                  float min_split_opacity = 0.0f,
-                                 float min_weight = 0.0f) {
+                                 float min_weight = 0.0f,
+                                 float* sample = nullptr, float* score = nullptr) {
         relocate_splats_with_long_axis_split_tensor(
             N, min_opacity, /*split_opacity_k=*/0.6f, min_split_opacity,
             dv<float3>(m.means, CAP), dv<float4>(m.quats, CAP),
@@ -465,7 +468,8 @@ int main(int argc, char** argv) {
             dv<float3>(m.sh_optim_bits == 32 ? (void*)m.g2_sh
                                              : (void*)m.sh_state_packed,
                        0),
-            dv<float2>(m.accum, CAP), DeviceVector<float2>{},
+            dv<float2>(m.accum, CAP), dv<float2>(sample, sample ? CAP : 0),
+            dv<float2>(score, score ? CAP : 0),
             dv<int32_t>(m.bias_steps, CAP), dv<uint32_t>(m.visit, CAP), /*dead_after_steps=*/100u,
             dv<float>(max_weight, max_weight ? CAP : 0), min_weight, dead_by_opacity,
             m.sh_optim_bits, (int)m.num_sh,
@@ -482,7 +486,8 @@ int main(int argc, char** argv) {
     auto call_add_las = [&](Model& m, int64_t num_add, uint32_t seed,
                             float* max_weight = nullptr,
                             float min_split_opacity = 0.0f,
-                            float* oversize = nullptr, float oversize_blend = 0.0f) {
+                            float* oversize = nullptr, float oversize_blend = 0.0f,
+                            float* sample = nullptr, float* score = nullptr) {
         const int64_t added = add_splats_with_long_axis_split_tensor(
             N, num_add, /*split_opacity_k=*/0.6f, min_split_opacity,
             dv<float3>(m.means, CAP), dv<float4>(m.quats, CAP),
@@ -505,7 +510,8 @@ int main(int argc, char** argv) {
             dv<float3>(m.sh_optim_bits == 32 ? (void*)m.g2_sh
                                              : (void*)m.sh_state_packed,
                        0),
-            dv<float2>(m.accum, CAP), DeviceVector<float2>{},
+            dv<float2>(m.accum, CAP), dv<float2>(sample, sample ? CAP : 0),
+            dv<float2>(score, score ? CAP : 0),
             dv<float>(oversize, oversize ? CAP : 0), oversize_blend,
             dv<int32_t>(m.bias_steps, CAP), dv<uint32_t>(m.visit, CAP),
             dv<float>(max_weight, max_weight ? CAP : 0),
@@ -589,6 +595,67 @@ int main(int argc, char** argv) {
             inherit_ok = false;
         }
     };
+
+    // Export scores follow copied splats without changing sampling weights.
+    const auto rng_before_export_tests = rng;
+    for (bool relocate : {false, true}) {
+        Model m = build_model(32, 32, false, false, 15, 15, relocate ? 517 : -1, -1, -1);
+        std::vector<float> dc(3 * CAP), weights(2 * CAP, 1.f), scores(2 * CAP, -1.f);
+        backend::memcpy_sync(dc.data(), m.dc, dc.size() * sizeof(float), MemcpyKind::DeviceToHost);
+        std::map<std::array<float, 3>, float> by_color;
+        for (int64_t i = 0; i < N; ++i) {
+            scores[2*i] = float(i + 1);
+            by_color[{dc[3*i], dc[3*i+1], dc[3*i+2]}] = scores[2*i];
+        }
+        float* d_weights = upload(weights);
+        float* d_scores = upload(scores);
+        if (relocate)
+            call_relocate_las(m, 0.005f, 19u, nullptr, true, nullptr, 0.f, 0.f, d_weights, d_scores);
+        else
+            call_add_las(m, 100, 19u, nullptr, 0.f, nullptr, 0.f, d_weights, d_scores);
+        backend::memcpy_sync(dc.data(), m.dc, dc.size() * sizeof(float), MemcpyKind::DeviceToHost);
+        backend::memcpy_sync(scores.data(), d_scores, scores.size() * sizeof(float), MemcpyKind::DeviceToHost);
+        std::vector<float> after(weights.size());
+        backend::memcpy_sync(after.data(), d_weights, after.size() * sizeof(float), MemcpyKind::DeviceToHost);
+        if (after != weights) throw std::runtime_error("score export changed sampling weights");
+        if (relocate && scores[2*517] == 518.f)
+            throw std::runtime_error("score test did not relocate the dead splat");
+        const int64_t first = relocate ? 517 : N;
+        const int64_t end = relocate ? 518 : N + 100;
+        for (int64_t i = first; i < end; ++i) {
+            auto it = by_color.find({dc[3*i], dc[3*i+1], dc[3*i+2]});
+            if (it == by_color.end() || scores[2*i] != it->second)
+                throw std::runtime_error("split child lost its export score");
+        }
+        backend::device_free(d_weights);
+        backend::device_free(d_scores);
+    }
+
+    {
+        const auto seed = rng;
+        Model baseline = build_model(32, 32, false, false, 15, 15, -1, -1, -1);
+        rng = seed;
+        Model with_score = build_model(32, 32, false, false, 15, 15, -1, -1, -1);
+        std::vector<float> weights(2 * CAP, 1.f), scores(2 * CAP, 2.f);
+        float* w0 = upload(weights);
+        float* w1 = upload(weights);
+        float* out = upload(scores);
+        const auto n0 = call_add_las(baseline, 100, 23u, nullptr, 0.f, nullptr, 0.f, w0);
+        const auto n1 = call_add_las(with_score, 100, 23u, nullptr, 0.f, nullptr, 0.f, w1, out);
+        if (n0 != 100 || n1 != n0) throw std::runtime_error("score export changed split count");
+        std::vector<float> a(3 * CAP), b(3 * CAP);
+        for (auto pair : {std::make_pair(baseline.means, with_score.means),
+                          std::make_pair(baseline.scales, with_score.scales),
+                          std::make_pair(baseline.dc, with_score.dc)}) {
+            backend::memcpy_sync(a.data(), pair.first, a.size() * sizeof(float), MemcpyKind::DeviceToHost);
+            backend::memcpy_sync(b.data(), pair.second, b.size() * sizeof(float), MemcpyKind::DeviceToHost);
+            if (a != b) throw std::runtime_error("score export changed split result");
+        }
+        backend::device_free(w0);
+        backend::device_free(w1);
+        backend::device_free(out);
+    }
+    rng = rng_before_export_tests;
 
     // relocate (long-axis split): exactly one relocating splat per config
     {
