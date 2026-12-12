@@ -13,13 +13,13 @@
 #include <vector>
 
 
+const DeviceVector<float2>& engine_refinement_score() {
+    return engine().optim.densify_sample_score.data_ptr()
+        ? engine().optim.densify_sample_score : engine().optim.accum_buffer;
+}
+
 void engine_copy_accum_buffer(TorchTensorView dst) {
-    // The preview shows what densification samples, so it follows the
-    // final-score-power side buffer whenever that power is in play.
-    const DeviceVector<float2>& src =
-        engine().optim.densify_sample_score.data_ptr()
-            ? engine().optim.densify_sample_score
-            : engine().optim.accum_buffer;
+    const auto& src = engine_refinement_score();
     if (src.data_ptr() == nullptr || std::get<0>(dst) == 0)
         return;
     int64_t dst_n = std::get<2>(dst)[0];

@@ -1026,8 +1026,10 @@ void TrainForecast::refresh_vram(const MemorySample& m) {
     // Before the first densify step the live-splat scratch it allocates is an
     // estimate, and its spread says so.
     const bool provisional = first >= next;
-    const double extra_mean =
-        provisional ? kFirstDensifySplatShare * v.category[(int)VramCategory::Splat] : 0.0;
+    const double export_weights = provisional && sch.densify().preserve_export_score
+        ? double(sch.cap()) * sizeof(float) * 2 : 0.0;
+    const double extra_mean = provisional
+        ? kFirstDensifySplatShare * v.category[(int)VramCategory::Splat] + export_weights : 0.0;
     const double extra_sd =
         provisional ? kFirstDensifySplatSigma * v.category[(int)VramCategory::Splat] : 0.0;
 
