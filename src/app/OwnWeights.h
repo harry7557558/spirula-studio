@@ -25,6 +25,7 @@ struct OwnModel {
     // a Metric3D file picked for MoGe-2 ViT-B, never a LoMa descriptor for its matcher.
     const char* family;
     const char* role;
+    bool in_app = true;   // false: only `spirula weights` chooses its file
 };
 // Only the families this build runs.
 const std::vector<OwnModel>& own_models();

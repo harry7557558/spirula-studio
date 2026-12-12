@@ -118,8 +118,11 @@ int main(int argc, char** argv) {
             options.device = devices.front();
             options.video = temporal;
             options.text = "person";
-            options.feature_text = sam::is_subject_model(options.model) ? "" : "sky";
-            if (temporal && !sam::is_subject_model(options.model)) {
+            // BiRefNet reads no words, and a class model takes no clicks and has no sky.
+            const bool sam_model =
+                !sam::is_subject_model(options.model) && !sam::is_class_model(options.model);
+            options.feature_text = sam_model ? "sky" : "";
+            if (temporal && sam_model) {
                 sam::SeedPrompt seed;
                 seed.frame = 0; seed.object = 2; seed.prompt.pos_points.push_back({48, 32});
                 options.seeds.push_back(seed);

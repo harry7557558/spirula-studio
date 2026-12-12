@@ -267,7 +267,8 @@ void avgpool(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
     store_at(p.out, i, sum / float(p.kh * p.kw));
 }
 
-// nn.MaxPool2d(kernel, stride), unpadded: every window lies inside the input.
+// nn.MaxPool2d(kernel, stride, padding): a tap past the edge is skipped, which
+// is what -inf padding comes to.
 [shader("compute")]
 [numthreads(WG, 1, 1)]
 void maxpool(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
@@ -281,10 +282,14 @@ void maxpool(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
 
     float best = -3.402823466e+38f;
     for (uint ky = 0; ky < p.kh; ++ky) {
-        uint row = (yo * p.stride_y + ky) * p.Wi;
-        for (uint kx = 0; kx < p.kw; ++kx)
-            best = max(best, load_at(p.x, (row + xo * p.stride_x + kx) * p.C + c,
+        int y = int(yo * p.stride_y + ky) - int(p.pad_y);
+        if (y < 0 || y >= int(p.Hi)) continue;
+        for (uint kx = 0; kx < p.kw; ++kx) {
+            int x = int(xo * p.stride_x + kx) - int(p.pad_x);
+            if (x < 0 || x >= int(p.Wi)) continue;
+            best = max(best, load_at(p.x, (uint(y) * p.Wi + uint(x)) * p.C + c,
                                      kInputF16 != 0));
+        }
     }
     store_at(p.out, i, best);
 }

@@ -138,6 +138,22 @@ SS_MSG(lookup_none,
     RU("Для {0} не выбран файл весов. Выберите его в приложении или выполните: {1}"),
     TR("{0} için ağırlık dosyası seçilmedi. Uygulamada seçin ya da çalıştırın: {1}"));
 
+// The same, for a model the app does not offer.
+SS_MSG(lookup_none_cli,
+    EN("No weights file is chosen for {0}. Run: {1}"),
+    JA("{0} の重みファイルが選ばれていません。次を実行してください: {1}"),
+    ZH_HANS("尚未为 {0} 选择权重文件。请运行：{1}"),
+    ZH_HANT("尚未為 {0} 選擇權重檔案。請執行：{1}"),
+    KO("{0}의 가중치 파일이 선택되지 않았습니다. 다음을 실행하세요: {1}"),
+    DE("Für {0} ist keine Gewichtsdatei gewählt. Führen Sie aus: {1}"),
+    FR("Aucun fichier de poids n'est choisi pour {0}. Lancez : {1}"),
+    ES("No hay archivo de pesos elegido para {0}. Ejecute: {1}"),
+    PT("Nenhum arquivo de pesos escolhido para {0}. Execute: {1}"),
+    IT("Nessun file dei pesi scelto per {0}. Esegui: {1}"),
+    NL("Er is geen gewichtenbestand gekozen voor {0}. Voer uit: {1}"),
+    RU("Для {0} не выбран файл весов. Выполните: {1}"),
+    TR("{0} için ağırlık dosyası seçilmedi. Çalıştırın: {1}"));
+
 SS_MSG(lookup_gone,
     EN("The weights file chosen for {0} is missing: {1}. Choose it again, or run: {2}"),
     JA("{0} に選んだ重みファイルが見つかりません: {1}。選び直すか、次を実行してください: {2}"),

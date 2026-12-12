@@ -16,6 +16,7 @@
 #endif
 #ifdef SS_TOOL_SAM
 #include "sam/model/Variants.h"
+#include "yolo/model/Variants.h"
 #endif
 #ifdef SS_HAVE_ROMA
 #include "roma/model/Variants.h"
@@ -65,6 +66,7 @@ const std::vector<Source>& sources() {
 #endif
 #ifdef SS_TOOL_SAM
         {"sam3", sam::known_weights, sam::identify},
+        {"yolo", yolo::known_weights, yolo::identify},
 #endif
 #ifdef SS_HAVE_ROMA
         {"roma", spirula::roma::known_weights, spirula::roma::identify},
@@ -94,6 +96,11 @@ const std::vector<OwnModel>& own_models() {
 #ifdef SS_TOOL_SAM
         {"sam3-q4_0", "SAM 3 (quantized)", "sam3", "sam3"},
         {"sam3-f16", "SAM 3 (full precision)", "sam3", "sam3"},
+        {"yolo26n-seg", "YOLO26n-seg", "yolo", "yolo", false},
+        {"yolo26s-seg", "YOLO26s-seg", "yolo", "yolo", false},
+        {"yolo26m-seg", "YOLO26m-seg", "yolo", "yolo", false},
+        {"yolo26l-seg", "YOLO26l-seg", "yolo", "yolo", false},
+        {"yolo26x-seg", "YOLO26x-seg", "yolo", "yolo", false},
 #endif
 #ifdef SS_HAVE_ROMA
         {"romav2.0.1", "RoMa v2", "roma", "roma"},
@@ -232,8 +239,10 @@ void install_weights_lookup() {
         const std::string chosen = spirula::weights::remembered(id);
         const std::string cmd = "spirula weights set " + id + " <file>";
         std::error_code ec;
+        const OwnModel* m = find_own_model(id);
         if (chosen.empty())
-            nn::fail("%s", format(W::lookup_none, {own_model_name(id), cmd}).c_str());
+            nn::fail("%s", format(m && !m->in_app ? W::lookup_none_cli : W::lookup_none,
+                                  {own_model_name(id), cmd}).c_str());
         if (!fs::is_regular_file(chosen, ec))
             nn::fail("%s", format(W::lookup_gone, {own_model_name(id), chosen, cmd}).c_str());
         return chosen;

@@ -84,6 +84,7 @@ void usage() {
 
     line("segment --model <file> --image <file> [options]");
     para(H::model_kinds);
+    para(H::model_kinds_yolo);
     help_row("--text <phrase>", H::seg_text);
     help_row("--detector <id|file>", H::opt_detector);
     help_row("--detector-threshold <f>", H::opt_detector_threshold);
@@ -423,7 +424,7 @@ sam::MaskOptions mask_options(const Options& o) {
 }
 
 // `segment` through the mask policy: the path for a model that is not a SAM
-// session on its own -- BiRefNet, or SAM 2 with Grounding DINO finding boxes.
+// session on its own -- BiRefNet, YOLO, or SAM 2 with Grounding DINO finding boxes.
 int segment_with_masker(const Options& o) {
     nn::Image image =
         nn::load_image(o.image, o.image_gamut, o.image_is_linear, o.image_exposure);
@@ -468,8 +469,7 @@ int cmd_segment(const Options& o) {
         std::fprintf(stderr, "%s\n", cmsg::sam_segment_needs.get());
         return 2;
     }
-    if (!o.detector.empty() || birefnet::find_model_source(o.model) ||
-        birefnet::is_checkpoint(o.model))
+    if (!o.detector.empty() || sam::is_subject_model(o.model) || sam::is_class_model(o.model))
         return segment_with_masker(o);
     sam::Session session;
     if (!load_session(o, session)) return 1;

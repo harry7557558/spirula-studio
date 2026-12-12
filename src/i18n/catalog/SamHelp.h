@@ -1835,6 +1835,21 @@ SS_MSG(model_kinds,
     RU("--model также принимает birefnet, birefnet-lite или BiRefNet .safetensors. Оставляет главный объект каждого снимка без подсказки."),
     TR("--model birefnet, birefnet-lite veya BiRefNet .safetensors da kabul eder. İstem olmadan her görüntünün ana konusunu korur."));
 
+SS_MSG(model_kinds_yolo,
+    EN("Or yolo26n-seg, yolo26s-seg, yolo26m-seg, yolo26l-seg, yolo26x-seg or a YOLO26 .onnx: --text names COCO classes (person; car)."),
+    JA("yolo26n-seg、yolo26s-seg、yolo26m-seg、yolo26l-seg、yolo26x-seg、YOLO26 の .onnx も可。--text は COCO のクラス名（person; car）。"),
+    ZH_HANS("也支持 yolo26n-seg、yolo26s-seg、yolo26m-seg、yolo26l-seg、yolo26x-seg 或 YOLO26 .onnx：--text 填 COCO 类别名（person; car）。"),
+    ZH_HANT("也支援 yolo26n-seg、yolo26s-seg、yolo26m-seg、yolo26l-seg、yolo26x-seg 或 YOLO26 .onnx：--text 填 COCO 類別名（person; car）。"),
+    KO("yolo26n-seg, yolo26s-seg, yolo26m-seg, yolo26l-seg, yolo26x-seg, YOLO26 .onnx도 가능. --text는 COCO 클래스 이름(person; car)."),
+    DE("Oder yolo26n-seg, yolo26s-seg, yolo26m-seg, yolo26l-seg, yolo26x-seg oder YOLO26 .onnx: --text nennt COCO-Klassen (person; car)."),
+    FR("Ou yolo26n-seg, yolo26s-seg, yolo26m-seg, yolo26l-seg, yolo26x-seg ou un .onnx YOLO26 : --text nomme des classes COCO (person; car)."),
+    ES("O yolo26n-seg, yolo26s-seg, yolo26m-seg, yolo26l-seg, yolo26x-seg o un .onnx de YOLO26: --text nombra clases COCO (person; car)."),
+    PT("Ou yolo26n-seg, yolo26s-seg, yolo26m-seg, yolo26l-seg, yolo26x-seg ou um .onnx do YOLO26: --text nomeia classes COCO (person; car)."),
+    IT("Oppure yolo26n-seg, yolo26s-seg, yolo26m-seg, yolo26l-seg, yolo26x-seg o un .onnx di YOLO26: --text indica classi COCO (person; car)."),
+    NL("Of yolo26n-seg, yolo26s-seg, yolo26m-seg, yolo26l-seg, yolo26x-seg of een YOLO26 .onnx: --text noemt COCO-klassen (person; car)."),
+    RU("Или yolo26n-seg, yolo26s-seg, yolo26m-seg, yolo26l-seg, yolo26x-seg либо .onnx YOLO26: --text называет классы COCO (person; car)."),
+    TR("Ya da yolo26n-seg, yolo26s-seg, yolo26m-seg, yolo26l-seg, yolo26x-seg, YOLO26 .onnx: --text COCO sınıf adlarıdır (person; car)."));
+
 SS_MSG(opt_detector,
     EN("Grounding DINO for the text prompts: gdino-tiny, gdino-base or a .safetensors file.\nIt finds the boxes and the SAM model segments them, which lets a SAM 2 checkpoint take words"),
     JA("テキストプロンプトに使う Grounding DINO：gdino-tiny、gdino-base、または .safetensors ファイル。\n矩形を見つけ、それを SAM モデルが分割するので、SAM 2 のチェックポイントでも言葉で指定できます"),
