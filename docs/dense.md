@@ -351,10 +351,8 @@ random initialization skip the automatic pick. The trainer's **Starting
 points** choice switches between the dense cloud, the sparse points and
 another PLY.
 
-The official model download uses the existing consent and download UI,
-with pinned size and SHA-256 validation before publication. That dialog shows
-the DINOv3 backbone terms and RoMa's MIT terms in full (licence family `roma`,
-`LICENSES/`). A local path avoids the download step.
+Nothing is downloaded for this step: with no checkpoint file chosen, the GUI
+asks for one before the step starts.
 
 ## Reconstruction controls
 

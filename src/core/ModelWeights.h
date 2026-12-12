@@ -1,7 +1,7 @@
 #pragma once
 // The weights files users chose for models Spirula does not download, by model
-// id. Kept as `model_weights.<id>=<path>` lines of gui.conf (the file
-// core/LicenseConsent.h reads), so the GUI, the CLI and the children the GUI
+// id. Kept as `model_weights.<id>=<path>` lines of gui.conf
+// (core/SettingsPath.h), so the GUI, the CLI and the children the GUI
 // launches all resolve an id to the same file.
 
 #include <string>

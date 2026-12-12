@@ -2,7 +2,7 @@
 
 #include "app/gui/Layout.h"
 #include "app/gui/Ui.h"
-#include "core/LicenseConsent.h"
+#include "core/SettingsPath.h"
 #include "core/ModelWeights.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/ModelExport.h"
@@ -54,7 +54,7 @@ std::vector<std::string> OwnWeightsPicker::drain_log() { return std::exchange(_l
 
 void OwnWeightsPicker::use(const std::string& id) {
     if (!app::remember_weights(id, _path, _result)) {
-        _log.push_back(format(W::not_saved, {spirula::license::settings_path()}));
+        _log.push_back(format(W::not_saved, {spirula::settings_path()}));
         finish();
         return;
     }

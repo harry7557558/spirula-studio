@@ -12,7 +12,7 @@
 #include "app/gui/Ui.h"
 #include "app/gui/ViewBookmarks.h"
 #include "checkpoint/Resume.h"
-#include "core/LicenseConsent.h"
+#include "core/SettingsPath.h"
 #include "core/ModelWeights.h"
 #include "data/Json.h"
 #include "dense/Clouds.h"
@@ -293,7 +293,7 @@ void GuiApp::load_settings() {
         else if (k == "batch_command") _batch_cmd = unescape_setting(v);
         else if (k == "dataset_finish_command") _dataset_finish_command = unescape_setting(v);
         else if (k == "additional_gpus") _additional_gpus = unescape_setting(v);
-        // accepted_license= and model_weights.* are read from the file on demand.
+        // model_weights.* are read from the file on demand (core/ModelWeights.h).
         else if (k == "lang" && !v.empty()) saved_lang = v;
         else if (k == "ui_scale") _scale.set_user(std::clamp((float)atof(v.c_str()),
                                                              0.0f, 3.0f));
@@ -348,12 +348,11 @@ void GuiApp::load_settings() {
 }
 
 void GuiApp::save_settings() {
-    // Read before the file is truncated: the CLI may have added to it since load.
-    const std::vector<std::string> accepted = spirula::license::accepted_all();
+    // Read before the file is replaced: the CLI may have added to it since load.
     const auto weights = spirula::weights::remembered_all();
     // Written beside and renamed over: a crash or a full disk mid-write must not
-    // leave a truncated gui.conf, which would also forget every accepted licence.
-    const std::string tmp = spirula::license::scratch_path_for(settings_path());
+    // leave a truncated gui.conf, which would also forget every chosen weights file.
+    const std::string tmp = spirula::scratch_path_for(settings_path());
     FILE* f = std::fopen(tmp.c_str(), "w");
     if (!f) return;
     _recent.write_settings(f);
@@ -395,8 +394,6 @@ void GuiApp::save_settings() {
     for (const auto& [key, dir] : _dialog_dirs)
         std::fprintf(f, "%s%s=%s\n", kDirPrefix, key.c_str(), dir.c_str());
     write_screenshot_settings(f, _shot);
-    for (const auto& l : accepted)
-        std::fprintf(f, "accepted_license=%s\n", l.c_str());
     for (const auto& [id, path] : weights)
         std::fprintf(f, "%s%s=%s\n", spirula::weights::kKeyPrefix, id.c_str(), path.c_str());
     const bool ok = std::ferror(f) == 0;
@@ -484,11 +481,7 @@ std::string GuiApp::state_json() {
     out += ",\"model_path\":" + quoted(selected_mask_model().model);
     out += ",\"model_download\":\"";
     out += kDownload[(int)_download.state()];
-    out += "\",\"license_prompt\":" + quoted(_license_prompt);
-    out += ",\"license_tick\":";
-    out += _license_tick ? "true" : "false";
-    out += ",\"license_notice\":" + quoted(_license_notice);
-    out += ",\"own_weights\":" + quoted(_own_weights.pending());
+    out += "\",\"own_weights\":" + quoted(_own_weights.pending());
     out += ",\"batch_fetching\":";
     out += _batch_fetching ? "true" : "false";
     // Index order is the declaration order of mask::CanvasMode.
@@ -742,8 +735,7 @@ void GuiApp::frame() {
                                    me && me->text_prompts && me->kind == MaskModelKind::Sam);
         _mask_editor.draw();
     }
-    // After every screen and the editor, so either can raise the one consent modal.
-    draw_license_modal();
+    // After every screen and the editor, so either can raise the weights-file modal.
     _own_weights.draw_modal();
     for (const std::string& line : _own_weights.drain_log()) log(line);
 

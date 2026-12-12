@@ -1,6 +1,6 @@
 #include "core/ModelWeights.h"
 
-#include "core/LicenseConsent.h"
+#include "core/SettingsPath.h"
 
 #include <filesystem>
 #include <fstream>
@@ -34,7 +34,7 @@ bool parse(const std::string& line, std::string& id, std::string& path) {
 }
 
 bool rewrite(const std::string& id, const std::string* path) {
-    const std::string conf = license::settings_path();
+    const std::string conf = settings_path();
     if (conf.empty() || id.empty() || id.find_first_of("=\n\r") != std::string::npos) return false;
     if (path && (path->empty() || path->find_first_of("\n\r") != std::string::npos)) return false;
     std::error_code ec;
@@ -46,8 +46,8 @@ bool rewrite(const std::string& id, const std::string* path) {
         out.push_back(l);
     }
     if (path) out.push_back(kKey + id + "=" + *path);
-    // Written beside and renamed over, like license::record().
-    const fs::path tmp = license::scratch_path_for(conf);
+    // Written beside and renamed over, so a crash cannot leave half a gui.conf.
+    const fs::path tmp = scratch_path_for(conf);
     bool written = false;
     {
         std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
@@ -67,7 +67,7 @@ bool rewrite(const std::string& id, const std::string* path) {
 
 std::vector<std::pair<std::string, std::string>> remembered_all() {
     std::vector<std::pair<std::string, std::string>> out;
-    const std::string conf = license::settings_path();
+    const std::string conf = settings_path();
     if (conf.empty()) return out;
     for (const std::string& l : read_lines(conf)) {
         std::string id, path;

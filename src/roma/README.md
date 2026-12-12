@@ -10,9 +10,7 @@ The port follows upstream RoMa revision
 The official `v2.0.1/romav2.0.1.pt` checkpoint has 907 tensors and SHA-256
 `1557dec0d21b62366465f7ff4d5fdf228cc695d0582e196ad2b80e05230828b7`.
 Checkpoint weights are not distributed with this repository or downloaded: the
-user brings the file (`spirula weights set romav2.0.1 <file>`). Upstream RoMa's
-code is MIT except for DINOv3, which has its own license:
-<https://github.com/Parskatt/RoMaV2#license>.
+user brings the file (`spirula weights set romav2.0.1 <file>`).
 
 ## Implementation status
 

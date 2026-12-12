@@ -7,8 +7,6 @@
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/Subprocess.h"
 #include "checkpoint/SplatMerge.h"
-#include "core/LicenseConsent.h"
-#include "core/LicenseFamilies.h"
 #include "data/RoiDocument.h"
 #include "data/ScenePartition.h"
 #include "dense/Artifact.h"
@@ -174,7 +172,6 @@ void GuiApp::request_start_batch(bool skip_invalid) {
 // Every checkpoint the enabled rows read, over what is on disk now.
 GuiApp::BatchFetchPlan GuiApp::batch_fetch_plan() const {
     BatchFetchPlan plan;
-    std::vector<std::string> lists;
     auto add_own = [&](const std::string& id) {
         if (!id.empty() && std::find(plan.own.begin(), plan.own.end(), id) == plan.own.end())
             plan.own.push_back(id);
@@ -190,9 +187,6 @@ GuiApp::BatchFetchPlan GuiApp::batch_fetch_plan() const {
             } else if (e && cached_mask_model(pick.first, pick.second).empty() &&
                 std::find(plan.masks.begin(), plan.masks.end(), pick) == plan.masks.end()) {
                 plan.masks.push_back(pick);
-                const TextDetector* d = detector_for(*e, pick.second);
-                if (!model_is_cached(*e)) lists.push_back(e->family);
-                if (d && !detector_is_cached(*d)) lists.push_back(spirula::license::family::kGdino);
             }
         }
         if (n.geometry) add_own(geometry_own_weights_missing(n.geometry_model));
@@ -201,16 +195,12 @@ GuiApp::BatchFetchPlan GuiApp::batch_fetch_plan() const {
             std::find(plan.geometries.begin(), plan.geometries.end(), n.geometry_model) ==
                 plan.geometries.end()) {
             plan.geometries.push_back(n.geometry_model);
-            for (const PendingDownload& d : geometry_model_downloads(n.geometry_model))
-                lists.push_back(d.license_family);
         }
         for (size_t i = 0; i < _batch_fetchers.size(); ++i)
             if (std::find(plan.fetchers.begin(), plan.fetchers.end(), i) == plan.fetchers.end() &&
-                _batch_fetchers[i].due(n, lists))
+                _batch_fetchers[i].due(n))
                 plan.fetchers.push_back(i);
     }
-    for (const std::string& f : spirula::license::unique_families(lists))
-        if (!license_accepted(f)) plan.families.push_back(f);
     return plan;
 }
 
@@ -229,20 +219,9 @@ void GuiApp::begin_batch(bool skip_invalid) {
         start_batch(skip_invalid);
         return;
     }
-    _license_notice.clear();
-    request_licenses(
-        plan.families,
-        [this, plan, skip_invalid] {
-            _batch_fetch = plan;
-            _batch_fetch_skip = skip_invalid;
-            _batch_fetching = true;
-        },
-        [this] {
-            _batch_msg = dmsg::batch_licence_declined.get();
-            _batch_msg_err = true;
-            _license_notice = _batch_msg;
-            log(_batch_msg);
-        });
+    _batch_fetch = plan;
+    _batch_fetch_skip = skip_invalid;
+    _batch_fetching = true;
 }
 
 // Steps the fetches one at a time, then starts the batch. A model that failed to

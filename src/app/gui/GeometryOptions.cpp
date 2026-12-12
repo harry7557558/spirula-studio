@@ -27,7 +27,7 @@ bool GuiApp::geometry_model_missing() const {
 void GuiApp::request_geometry_download() {
     const std::string own = geometry_own_weights_missing(_geometry.model);
     if (!own.empty()) _own_weights.choose(own, geometry_weights_switch(own));
-    else start_downloads_with_consent(_geom_download, geometry_model_downloads(_geometry.model));
+    else _geom_download.start(geometry_model_downloads(_geometry.model));
 }
 
 // A file chosen for the model picked may hold another of the list; Marigold's

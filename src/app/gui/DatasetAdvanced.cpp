@@ -238,8 +238,7 @@ void GuiApp::request_feature_download() {
             _own_weights.choose(id, feature_weights_switch());
             return;
         }
-    start_downloads_with_consent(
-        _feat_download, sfm_feature_downloads(_sfm_job.features, _sfm_job.matcher));
+    _feat_download.start(sfm_feature_downloads(_sfm_job.features, _sfm_job.matcher));
 }
 
 // A LoMa file for another variant moves the frontend to the one the list has:

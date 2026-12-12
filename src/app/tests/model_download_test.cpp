@@ -69,7 +69,7 @@ int main() {
         for (const char* id : {"sam3-q4_0", "sam3-f16"}) {
             const gui::ModelEntry* e = gui::find_model(id);
             gui::FileDownload never;
-            require(e && e->own_weights && !e->family[0] && !never.start(*e) &&
+            require(e && e->own_weights && !never.start(*e) &&
                         never.state() == gui::FileDownload::State::Idle,
                     "a SAM 3 entry is offered for download");
         }

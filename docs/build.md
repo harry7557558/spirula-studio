@@ -16,11 +16,19 @@ compiling its own copy.
 
 Always build through the dev scripts.
 
-`spirula --licenses` prints the embedded AprilTag BSD-2-Clause license and
-the OpenCV Apache-2.0 license for its ArUco tables, including their copyright
-notices. These texts travel with the executable on both backends, including
-headless builds. `tools/gen_license_texts.py` reads the vendored license files
+`spirula --licenses` prints the license of every piece of third-party code
+compiled into the build, with its copyright notice: AprilTag (BSD-2-Clause),
+the OpenCV Apache-2.0 license for its ArUco tables, Zstandard (BSD-3-Clause),
+GoPro Labs' GP-Log2 LUT generator (Apache-2.0), the RoMa v2 and FlexGlue
+ports and `npy.hpp` (MIT) where those are built, and in GUI builds Dear ImGui
+(MIT) and the embedded fonts (SIL OFL 1.1: Source Sans 3, Source Code Pro,
+Noto Sans CJK). With the inference layer it then prints the licenses of the
+model weights Spirula can download: SAM 2.1, Grounding DINO and BiRefNet. These
+texts travel with the executable on both backends, including headless builds.
+Nobody is asked to accept them. `tools/gen_license_texts.py` reads the vendored license files
 directly; regenerate its committed output when those files change.
+`LICENSES/MIT-ImGui.txt` is Dear ImGui's LICENSE.txt at the tag
+`cmake/SsApps.cmake` fetches; copy it again when that tag moves.
 
 ## CMake layout
 

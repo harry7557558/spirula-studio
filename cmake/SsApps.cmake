@@ -193,7 +193,6 @@ if(SS_BUILD_SAM)
     if(SS_BUILD_SFM)
         list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/FrameTrack.cpp)
     endif()
-    list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/LicenseCli.cpp)
     list(APPEND SS_TOOL_LIBS ss_mask_worker ss_sam ss_blur)
     # ss_mask_worker archives DepthPng.cpp, which the e57 tool also needs.
     list(REMOVE_ITEM SS_TOOL_SOURCES ${SS_SRC}/app/DepthPng.cpp)
@@ -379,7 +378,7 @@ endif()
 # ---------------------------------------------------------------------------
 # spirula -- the executable
 # ---------------------------------------------------------------------------
-# The GUI's licence dialog and the CLI's prompt read the same record.
+# The licence texts --licenses prints, and the weights files gui.conf remembers.
 list(APPEND SS_TOOL_LIBS ss_license)
 # The frame extraction and ffmpeg files are claimed by both the segmentation
 # tool and the GUI.
@@ -454,7 +453,7 @@ if(SS_SEPARATE_TOOLS)
                      ${SS_SRC}/app/FrameSharpness.cpp ${SS_SRC}/app/Pano360.cpp
                      ${SS_SRC}/app/cli/sam_extract.cpp ${SS_SRC}/app/FrameExtract.cpp
                      ${SS_SRC}/app/FrameDecodeFfmpeg.cpp ${SS_SRC}/app/FfmpegVideo.cpp
-                     ${SS_SRC}/app/Pano360Probe.cpp ${SS_SRC}/app/cli/LicenseCli.cpp)
+                     ${SS_SRC}/app/Pano360Probe.cpp)
         set(_sam_lib ss_mask_worker ss_sam ss_blur ss_license)
         if(SS_ENABLE_PATENTED)
             list(APPEND _sam_src ${SS_SRC}/app/FrameDecodeVulkan.cpp)
@@ -983,14 +982,15 @@ if(SS_BUILD_GUI)
     ss_configure_app(batch_process_test)
 endif()
 
-# `--accept-license` through the real binary (Main.cpp), not a stand-in for it.
+# `--licenses` through the real binary (Main.cpp), not a stand-in for it.
 if(SS_BUILD_SAM)
-    add_executable(accept_license_cli_test ${SS_SRC}/app/tests/accept_license_cli_test.cpp)
-    add_dependencies(accept_license_cli_test spirula)
-    target_compile_definitions(accept_license_cli_test PRIVATE
-        SS_SPIRULA_EXE="$<TARGET_FILE:spirula>")
-    set_property(TARGET accept_license_cli_test PROPERTY CXX_STANDARD 17)
-    target_compile_options(accept_license_cli_test PRIVATE
+    add_executable(licenses_cli_test ${SS_SRC}/app/tests/licenses_cli_test.cpp)
+    add_dependencies(licenses_cli_test spirula)
+    target_compile_definitions(licenses_cli_test PRIVATE
+        SS_SPIRULA_EXE="$<TARGET_FILE:spirula>" SS_EXPECT_FLEXGLUE=$<BOOL:${SS_BUILD_SFM}>
+        SS_EXPECT_GUI=$<BOOL:${SS_BUILD_GUI}>)
+    set_property(TARGET licenses_cli_test PROPERTY CXX_STANDARD 17)
+    target_compile_options(licenses_cli_test PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 endif()
 

@@ -2,7 +2,7 @@
 
 #include "app/Tools.h"
 #include "core/ModelWeights.h"
-#include "core/LicenseConsent.h"
+#include "core/SettingsPath.h"
 #include "i18n/Message.h"
 #include "i18n/catalog/Weights.h"
 
@@ -329,7 +329,7 @@ int set_or_check(const std::string& id, const std::string& path, bool remember, 
         return 0;
     }
     if (!remember_weights(use, path, c)) {
-        std::fprintf(stderr, "%s\n", format(W::not_saved, {spirula::license::settings_path()}).c_str());
+        std::fprintf(stderr, "%s\n", format(W::not_saved, {spirula::settings_path()}).c_str());
         return 1;
     }
     std::printf("%s\n", format(W::set_ok, {path, own_model_name(use)}).c_str());
@@ -362,7 +362,7 @@ int weights_main(int argc, char** argv) {
     if (args[0] == "forget" && args.size() == 2) {
         if (!known_id(args[1])) return 2;
         if (!spirula::weights::forget(args[1])) {
-            std::fprintf(stderr, "%s\n", format(W::not_saved, {spirula::license::settings_path()}).c_str());
+            std::fprintf(stderr, "%s\n", format(W::not_saved, {spirula::settings_path()}).c_str());
             return 1;
         }
         std::printf("%s\n", format(W::forgot, {own_model_name(args[1])}).c_str());

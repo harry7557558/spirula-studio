@@ -1,14 +1,12 @@
-# ss_license: what gui.conf records about models -- which licences the user has
-# accepted (with their full texts) and which weights files they chose.
+# ss_license: the embedded licence texts `spirula --licenses` prints, and what
+# gui.conf records about models (which weights files the user chose).
 #
-# A leaf like ss_i18n. The GUI, the CLI and any model that gates a download
-# link it; the inference layer does not (nn/io/Fetch.h and nn/io/OwnWeights.h
-# take callbacks). Families beyond the built-in ones register themselves with
-# license::register_terms().
+# A leaf like ss_i18n. The GUI and the CLI link it; the inference layer does
+# not (nn/io/OwnWeights.h takes a callback).
 
 add_library(ss_license STATIC
-    ${SS_SRC}/core/LicenseConsent.cpp
     ${SS_SRC}/core/LicenseTexts.cpp
+    ${SS_SRC}/core/SettingsPath.cpp
     ${SS_SRC}/core/ModelWeights.cpp)
 target_include_directories(ss_license PUBLIC ${SS_SRC})
 target_compile_options(ss_license PRIVATE

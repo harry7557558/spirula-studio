@@ -1,12 +1,11 @@
 #pragma once
 
 // ModelCache -- the segmentation checkpoints: which ones exist, whether one is
-// already on disk, and fetching it with the user's consent.
+// already on disk, and fetching it.
 //
-// The checkpoints are not ours and are not under this repository's licence, so
-// a download names its licence family and the user accepts it once, recorded
-// in the settings file. SAM 3 is not downloaded at all: its entries are the
-// file the user chose (app/OwnWeights.h). Downloads run on a worker thread
+// The checkpoints are not ours; `spirula --licenses` prints their licences.
+// SAM 3 is not downloaded at all: its entries are the file the user chose
+// (app/OwnWeights.h). Downloads run on a worker thread
 // through the system `curl`, resumable, into "<file>.part" so an interrupted
 // fetch never looks like a complete model.
 
@@ -43,7 +42,6 @@ struct ModelEntry {
     // on, so it is exactly the copy that has to be in their language.
     const ::spirula::i18n::Msg* label;   // what the combo box shows
     const ::spirula::i18n::Msg* blurb;   // one line under the combo box
-    const char* family;      // "sam2" | "birefnet" -- the licence unit; "" for own weights
     uint64_t    bytes;       // expected download size, for the prompt
     bool        text_prompts;// false = clicks/boxes only (SAM 2 has no text tower)
     MaskModelKind kind = MaskModelKind::Sam;
@@ -59,7 +57,7 @@ const std::vector<ModelEntry>& model_catalog();
 const ModelEntry* find_model(const std::string& id);
 
 // Words for a checkpoint that has none: the detector finds boxes, the SAM
-// model cuts them out. Picked in a second combo; its licence family is "gdino".
+// model cuts them out. Picked in a second combo.
 struct TextDetector {
     const char* id;          // "gdino-tiny", what gdino::resolve_model takes
     const ::spirula::i18n::Msg* label;
@@ -72,27 +70,6 @@ const TextDetector* find_detector(const std::string& id);
 // Clicks work but words do not: the entries a TextDetector is offered for.
 bool takes_detector(const ModelEntry& e);
 
-// Licence terms for a family, for the consent dialog.
-struct LicenseInfo {
-    const char* family;
-    const ::spirula::i18n::Msg* title;    // "SAM 3 License (Meta)"
-    const ::spirula::i18n::Msg* summary;  // 2-3 short lines, plain language
-    const char* url;
-    // The terms in full, shown in the dialog and ticked for: every family has them.
-    const char* full_text;
-};
-// Null for a family with no registered wording.
-const LicenseInfo* license_for(const std::string& family);
-// Gives a family registered with license::register_terms() its dialog wording.
-// The built-in four need no call.
-void register_license_info(const char* family, const ::spirula::i18n::Msg* title,
-                           const ::spirula::i18n::Msg* summary);
-
-// The one place the GUI records an acceptance: the accepted_license= key of
-// gui.conf, which the CLI reads too (core/LicenseConsent.h). False when it
-// could not be written, and the family is then not accepted.
-bool accept_license(const std::string& family);
-
 // Where a model would live, whether or not it is there yet; for own weights,
 // the chosen file or empty.
 std::string model_path(const ModelEntry& e);
@@ -102,7 +79,7 @@ bool detector_is_cached(const TextDetector& d);
 
 // The detector `detector_id` names when `e` takes one, else null.
 const TextDetector* detector_for(const ModelEntry& e, const std::string& detector_id);
-// What is still to fetch for the pair, for the consent prompt.
+// What is still to fetch for the pair.
 uint64_t missing_download_bytes(const ModelEntry& e, const TextDetector* d);
 
 // What a masking run is handed for a pick: empty paths until every file of it
@@ -132,7 +109,6 @@ struct PendingDownload {
     std::string url, dest;
     uint64_t bytes = 0;          // for the progress readout; 0: unknown
     std::string mirror;          // tried when `url` fails; empty: none
-    std::string license_family;  // empty: none needed
     std::string sha256;          // lowercase hex the file must match; empty: unchecked
     // Not a file at a URL but a child that builds the model (`spirula
     // geometry --install`), its progress read off geometry::log_install_progress.
@@ -151,8 +127,6 @@ public:
 
     ~FileDownload();
 
-    // A `license_family` not yet accepted fails at once: a backstop, the GUI asks
-    // first (GuiApp::request_licenses).
     void start(const PendingDownload& d);
     // The first file of the pair that is not on disk yet, false if none is;
     // the caller starts the next one when this is Done.
