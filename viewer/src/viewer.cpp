@@ -294,7 +294,7 @@ struct SplatRecCtx {
     std::vector<int> irest;                     // f_rest_* in file order (3*Kf)
     std::vector<int> isb;                       // sb_params_* (6*L, field-major)
     int K=0, Kf=0, L=0;
-    bool has_fdc=false, has_rgb=false;
+    bool has_fdc=false, has_rgb=false, linear_opacity=false;
     double rd(const uint8_t* rec, int k) const { return read_scalar_le(rec+off[k], type[k]); }
 };
 
@@ -331,7 +331,8 @@ static bool splat_ctx_init(SplatRecCtx& ctx, const PlyElem& ve) {
     g_splat.scale.resize(N*4); g_splat.fdc.resize(N*3);
     if(ctx.K>0) g_splat.sh.assign((size_t)N*ctx.K*3, 0);
     ctx.ix=gi("x"); ctx.iy=gi("y"); ctx.iz=gi("z");
-    ctx.io=has("opacity")?gi("opacity"):gi("alpha");
+    ctx.linear_opacity=has("opacity_linear");
+    ctx.io=ctx.linear_opacity?gi("opacity_linear"):(has("opacity")?gi("opacity"):gi("alpha"));
     ctx.is0=gi("scale_0"); ctx.is1=gi("scale_1"); ctx.is2=gi("scale_2");
     ctx.ir0=gi("rot_0"); ctx.ir1=gi("rot_1"); ctx.ir2=gi("rot_2"); ctx.ir3=gi("rot_3");
     ctx.id0=gi("f_dc_0"); ctx.id1=gi("f_dc_1"); ctx.id2=gi("f_dc_2");
@@ -387,7 +388,9 @@ static inline void splat_parse_record(const SplatRecCtx& c, const uint8_t* rec, 
     g_splat.posop[i*4+0]=(float)c.rd(rec,c.ix);
     g_splat.posop[i*4+1]=(float)c.rd(rec,c.iy);
     g_splat.posop[i*4+2]=(float)c.rd(rec,c.iz);
-    g_splat.posop[i*4+3]= c.io>=0 ? sigmoidf((float)c.rd(rec,c.io)) : 1.0f;
+    float opacity = c.io>=0 ? (float)c.rd(rec,c.io) : 0.f;
+    g_splat.posop[i*4+3]= c.io<0 ? 1.f :
+        (c.linear_opacity ? std::clamp(opacity,0.f,1.f) : sigmoidf(opacity));
     splat_store_quat(i,
         c.ir0>=0?(float)c.rd(rec,c.ir0):1.f,
         c.ir1>=0?(float)c.rd(rec,c.ir1):0.f,
@@ -484,7 +487,11 @@ static bool parse_splat_ply(const uint8_t* data, size_t len, const PlyHeader& h,
             g_splat.posop[i*4+0]=(float)v("x");
             g_splat.posop[i*4+1]=(float)v("y");
             g_splat.posop[i*4+2]=(float)v("z");
-            g_splat.posop[i*4+3]= (has("opacity")||has("alpha")) ? sigmoidf((float)(has("opacity")?v("opacity"):v("alpha"))) : 1.0f;
+            if (has("opacity_linear"))
+                g_splat.posop[i*4+3]=std::clamp((float)v("opacity_linear"),0.f,1.f);
+            else
+                g_splat.posop[i*4+3]=(has("opacity")||has("alpha")) ?
+                    sigmoidf((float)(has("opacity")?v("opacity"):v("alpha"))) : 1.f;
             float qw=(float)v("rot_0"),qx=(float)v("rot_1"),qy=(float)v("rot_2"),qz=(float)v("rot_3");
             if(!has("rot_0")){qw=1;qx=qy=qz=0;}
             splat_store_quat(i,qw,qx,qy,qz);
@@ -1045,7 +1052,7 @@ KEEP int ssv_parse(uint8_t* data, uint32_t len, int hint) {
         bool is_mesh = (fe!=nullptr);
         // detect splat by scale_0/opacity even without faces
         std::unordered_map<std::string,int> vp; for(size_t k=0;k<ve->props.size();k++) vp[ve->props[k].name]=(int)k;
-        bool looks_splat = vp.count("scale_0") && (vp.count("opacity")||vp.count("alpha")) && vp.count("rot_0");
+        bool looks_splat = vp.count("scale_0") && (vp.count("opacity_linear")||vp.count("opacity")||vp.count("alpha")) && vp.count("rot_0");
         if (is_mesh && !(looks_splat && !fe)) {
             if(parse_mesh_ply(data,len,h,*ve,fe)){g_last_kind=2;return 2;}
             return 0;
@@ -1107,7 +1114,7 @@ KEEP int ssv_stream_begin(uint8_t* hdr, uint32_t hlen) {
     if (!ve) return 0;
     std::unordered_map<std::string,int> vp;
     for(size_t k=0;k<ve->props.size();k++) vp[ve->props[k].name]=(int)k;
-    bool looks_splat = vp.count("scale_0") && (vp.count("opacity")||vp.count("alpha")) && vp.count("rot_0");
+    bool looks_splat = vp.count("scale_0") && (vp.count("opacity_linear")||vp.count("opacity")||vp.count("alpha")) && vp.count("rot_0");
     vcount = ve->count;
     if (looks_splat && !fe) {
         g_splat.clear();

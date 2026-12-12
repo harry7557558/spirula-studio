@@ -5,6 +5,7 @@
 #include "app/ModelExport.h"
 #include "checkpoint/SplatCodecs.h"
 #include "checkpoint/SplatFormats.h"
+#include "checkpoint/SplatPly.h"
 #include "checkpoint/SplatYUp.h"
 #include "data/JsonWrite.h"
 #include "mesh/MeshImport.h"
@@ -415,6 +416,44 @@ int main() {
         c.sb_lobes = 1;
         c.features_sh.assign(10 * size_t(c.coeffs()) * 3, 0.0f);
         refused(c, SplatFormat::Sog, "spherical-beta lobes");
+    }
+    {
+        for (bool binary : {false, true}) {
+            const auto path = dir / (binary ? "linear_binary.ply" : "linear_ascii.ply");
+            std::ofstream f(path, std::ios::binary);
+            f << "ply\nformat " << (binary ? "binary_little_endian" : "ascii")
+              << " 1.0\nelement vertex 4\n";
+            for (const char* p : {"x", "y", "z", "opacity_linear", "scale_0", "scale_1", "scale_2",
+                                  "rot_0", "rot_1", "rot_2", "rot_3", "f_dc_0", "f_dc_1", "f_dc_2"})
+                f << "property float " << p << "\n";
+            if (binary) f << "property float opacity\n";
+            f << "end_header\n";
+            for (float alpha : {0.f, 0.25f, 1.f, 1.4f}) {
+                const float row[] = {0, 0, 0, alpha, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0};
+                if (binary) f.write(reinterpret_cast<const char*>(row), sizeof row);
+                else { for (float v : row) f << v << ' '; f << '\n'; }
+                if (binary) { const float opacity = -4; f.write(reinterpret_cast<const char*>(&opacity), sizeof opacity); }
+            }
+            f.close();
+            check(is_splat_ply(path.string()) && sniff_splat_format(path.string()) == SplatFormat::Ply,
+                  "linear opacity PLY detection");
+            auto verify = [&](const SplatCloud& c) {
+                const float expected[] = {0.f, 0.25f, 1.f, 1.f};
+                bool ok = c.num == 4;
+                for (int i = 0; ok && i < 4; ++i)
+                    ok = std::isfinite(c.opacities[i]) && std::fabs(sigmoid(c.opacities[i]) - expected[i]) < 1e-6f;
+                return ok;
+            };
+            check(verify(read_splat(path.string())), "linear opacity PLY values and precedence");
+            check(verify(read_splat_ply_sample(path.string(), 4)), "linear opacity PLY preview");
+            int rows = 0;
+            read_splat_ply_chunks(path.string(), 2, [&](const SplatCloud& c, int64_t first, int64_t) {
+                const float expected[] = {0.f, 0.25f, 1.f, 1.f};
+                for (int i = 0; i < c.num; ++i)
+                    if (std::fabs(sigmoid(c.opacities[i]) - expected[first + i]) < 1e-6f) ++rows;
+            });
+            check(rows == 4, "linear opacity PLY chunks");
+        }
     }
     {
         std::ofstream(dir / "junk.ply") << "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nend_header\n0\n";
