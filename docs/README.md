@@ -32,6 +32,7 @@ the detail.
 | [notes/vram-splat-x-pixel.md](notes/vram-splat-x-pixel.md) | what the largest scratch category costs per element, the bitmask compaction, and the measured dead ends |
 | [notes/vram-high-res.md](notes/vram-high-res.md) | the per-pixel half of VRAM: the fused appearance chain, float16 images, what a 60 and a 120 MP image cost |
 | [notes/color-transfer.md](notes/color-transfer.md) | linear storage vs the output tone curve, how linear colour is stepped (`--sh-relative-step`), the dynamic range a curve buys, why its clip is straight-through, and what a blown photo pixel is taken to measure (`--loss-saturation-threshold`) |
+| [notes/raw.md](notes/raw.md) | reading camera RAW through LibRaw: the optional dependency, the settings that make a photo scene-linear at a fixed white point, what it costs |
 | [notes/gui-editing-plan.md](notes/gui-editing-plan.md) | editing in the GUI: the selection seam every tool shares, transforms, mask editing, trajectories, and the order to build them in |
 | [notes/gui-automation.md](notes/gui-automation.md) | driving the GUI from a script: the imgui item hooks, the loopback control surface, `tools/guictl.py` and the MCP server |
 | [notes/sfm-in-process-plan.md](notes/sfm-in-process-plan.md) | running SfM inside the GUI: the library seam, the input manifest, and what manual ties need |

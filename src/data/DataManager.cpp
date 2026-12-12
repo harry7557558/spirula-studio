@@ -7,6 +7,7 @@
 #include "core/ExrImage.h"
 #include "core/HardwareThreads.h"
 #include "core/ImageOrient.h"
+#include "core/RawImage.h"
 #include "core/TiffImage.h"
 #include "data/DownscaleCache.h"
 #include "data/ImageProbe.h"
@@ -60,6 +61,8 @@ constexpr int64_t kFittedMinPixelRatio = 2;
 // a global every decode thread writes, so a missing file -- the common case,
 // a dataset moved mid-run -- is diagnosed from the filesystem instead.
 std::string decode_failure(const std::string& path) {
+    if (rawimage::is_raw(path) && !rawimage::available())
+        return format(dmsg::raw_not_built, {path});
     std::error_code ec;
     return format(std::filesystem::exists(path, ec) ? dmsg::file_unreadable
                                                     : dmsg::file_gone,
@@ -453,6 +456,26 @@ void decode_rgb_into(const std::string& path,
                      int decode_threads = 1,
                      const float* over = nullptr)
 {
+    if (rawimage::is_raw(path)) {
+        rawimage::Info info;
+        rawimage::Options opt;
+        opt.threads = decode_threads;
+        std::vector<uint16_t> px;
+        const std::string err = rawimage::decode(path, opt, info, px);
+        if (!err.empty())
+            throw std::runtime_error(decode_failure(path) + " (" + err + ")");
+        if (dtype == PixelDType::UINT16) {
+            place_rgb(path, px.data(), info.width, info.height, turns_cw, expected_h,
+                      expected_w, dst);
+            return;
+        }
+        if (dtype != PixelDType::FLOAT32) throw std::runtime_error(decode_failure(path));
+        std::vector<float> fpx(px.size());
+        for (size_t i = 0; i < px.size(); ++i) fpx[i] = px[i] * (1.0f / 65535.0f);
+        place_rgb(path, fpx.data(), info.width, info.height, turns_cw, expected_h, expected_w,
+                  dst);
+        return;
+    }
     if (tiff::is_tiff(path)) {
         tiff::Info info;
         tiff::Options opt;
@@ -779,11 +802,12 @@ bool probe_image_shape(const std::string& path, int& w, int& h) {
 
 // On-disk RGB dtype. EXR is float32 whatever it stores: half carries values
 // above 1, and 16-bit normalized would clip every one of them. A TIFF is what
-// it stores, any float width as float32 for the same reason.
+// it stores, any float width as float32 for the same reason. RAW is UINT16.
 PixelDType probe_pixel_dtype(const std::string& path,
                              PixelDType fallback = PixelDType::UINT8)
 {
     if (path.empty()) return fallback;
+    if (rawimage::is_raw(path)) return PixelDType::UINT16;
     if (exr::is_exr(path)) return PixelDType::FLOAT32;
     if (tiff::is_tiff(path)) {
         tiff::Info info;

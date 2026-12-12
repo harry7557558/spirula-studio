@@ -1168,6 +1168,31 @@ SS_MSG(file_unreadable,
        "прочитать {0}"),
     TR("{0} okunamadı"));
 
+SS_MSG(raw_not_built,
+    EN("{0} is a camera RAW file, and this build of Spirula cannot read those "
+       "(built without LibRaw)"),
+    JA("{0} はカメラの RAW ファイルですが、この Spirula は LibRaw なしでビルドされており"
+       "読み込めません"),
+    ZH_HANS("{0} 是相机 RAW 文件，而此版 Spirula 未包含 LibRaw，无法读取"),
+    ZH_HANT("{0} 是相機 RAW 檔案，但此版 Spirula 未包含 LibRaw，無法讀取"),
+    KO("{0} 은(는) 카메라 RAW 파일인데, 이 Spirula는 LibRaw 없이 빌드되어 읽을 수 없습니다"),
+    DE("{0} ist eine Kamera-RAW-Datei, und dieses Spirula kann sie nicht lesen "
+       "(ohne LibRaw gebaut)"),
+    FR("{0} est un fichier RAW d'appareil photo, et cette version de Spirula ne peut pas "
+       "le lire (compilée sans LibRaw)"),
+    ES("{0} es un archivo RAW de cámara, y esta compilación de Spirula no puede leerlo "
+       "(compilada sin LibRaw)"),
+    PT("{0} é um arquivo RAW de câmera, e esta compilação do Spirula não consegue lê-lo "
+       "(compilada sem LibRaw)"),
+    IT("{0} è un file RAW di fotocamera, e questa versione di Spirula non può leggerlo "
+       "(compilata senza LibRaw)"),
+    NL("{0} is een camera-RAW-bestand en deze Spirula kan dat niet lezen "
+       "(gebouwd zonder LibRaw)"),
+    RU("{0} — RAW-файл камеры, а эта сборка Spirula не умеет их читать "
+       "(собрана без LibRaw)"),
+    TR("{0} bir kamera RAW dosyası ve bu Spirula derlemesi onu okuyamıyor "
+       "(LibRaw olmadan derlendi)"));
+
 SS_MSG(seed_cloud_empty,
     EN("Seed point cloud is empty: {0}"), JA("初期点群が空です: {0}"),
     ZH_HANS("初始化点云为空：{0}"), ZH_HANT("初始化點雲為空：{0}"),

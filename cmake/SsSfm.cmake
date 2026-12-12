@@ -157,12 +157,13 @@ add_library(ss_sfm STATIC
     ${SS_SRC}/core/IccProfile.cpp
     ${SS_SRC}/core/ImageFile.cpp
     ${SS_SRC}/core/MappedFile.cpp
+    ${SS_SRC}/core/RawImage.cpp
     ${SS_SRC}/core/TiffImage.cpp
     ${SS_SRC}/core/SceneAlign.cpp
     ${SS_SRC}/external/miniz.c
 )
 target_include_directories(ss_sfm PUBLIC ${SS_SRC})
-target_link_libraries(ss_sfm PUBLIC ss_vulkan Threads::Threads ss_i18n)
+target_link_libraries(ss_sfm PUBLIC ss_vulkan Threads::Threads ss_i18n ss_libraw)
 
 # The learned frontend (src/aliked/) is optional: it sits on the inference
 # layer, which is SS_BUILD_SAM. Without it `--features aliked-*` is a

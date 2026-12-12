@@ -109,6 +109,7 @@ from one checkout and neither reconfigures the other.
 | `SS_SLANGC` | *(empty)* | path to a `slangc` to use; empty means find on PATH and fetch the pinned release on miss/mismatch |
 | `SS_BUILD_SFM` | `ON` for `vulkan`, `OFF` for `cuda` | `ss_sfm` + `spirula sfm` + `sfm_*_test`. Vulkan-only; a CUDA build can opt in if the Vulkan SDK is present. |
 | `SS_BUILD_SAM` | `ON` for `vulkan`, `OFF` for `cuda` | `ss_nn` + `ss_sam` + `spirula sam` + `nn_ops_test` / `sam_pipeline_test`, the GUI's in-process masking, and LPIPS in the eval pass (`ss_lpips`). Same rule as SfM. |
+| `SS_LIBRAW` | `AUTO` | `AUTO` \| `ON` \| `OFF`. Read camera RAW files (NEF, CR2, ARW, DNG, ...) through LibRaw (LGPL-2.1 / CDDL-1.0, linked dynamically); `AUTO` uses it when `libraw_r` or `libraw` is found, `ON` fails the configure without it. Without it RAW files are refused with a message. [notes/raw.md](notes/raw.md) |
 | `SS_ENABLE_PATENTED` | `OFF` | `ss_video` — container demux (HEIF stills included) + `VK_KHR_video_decode_*`, and the `VK_KHR_video_encode_*` encoder behind `spirula encode`. **Read the note below before turning it on.** |
 | `SS_SFM_REALS` / `SS_SFM_LOSSES` | all | trim the bundle-adjustment shader variant matrix while iterating (`src/sfm/README.md`) |
 | `SS_WARNINGS` | `ON` | compile project sources with extra warnings ([Warnings](#warnings)) |

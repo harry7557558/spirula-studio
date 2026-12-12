@@ -122,6 +122,7 @@ add_library(ss_nn STATIC
     ${SS_SRC}/core/IccProfile.cpp
     ${SS_SRC}/core/ImageFile.cpp
     ${SS_SRC}/core/MappedFile.cpp
+    ${SS_SRC}/core/RawImage.cpp
     ${SS_SRC}/core/TiffImage.cpp
     ${SS_SRC}/external/miniz.c
 )
@@ -133,7 +134,7 @@ target_include_directories(ss_nn PUBLIC ${SS_SRC})
 if(SS_ENABLE_PATENTED)
     target_compile_definitions(ss_nn PUBLIC SS_HAVE_VIDEO=1)
 endif()
-target_link_libraries(ss_nn PUBLIC ss_vulkan Threads::Threads)
+target_link_libraries(ss_nn PUBLIC ss_vulkan Threads::Threads ss_libraw)
 if(SS_NN_METAL)
     # Compiled as CXX, which clang reads as Objective-C++ from the extension.
     # No enable_language(OBJCXX): it would turn every .m (GLFW's Cocoa layer)

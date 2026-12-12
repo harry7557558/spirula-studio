@@ -4,6 +4,7 @@
 
 #include "app/FrameMask.h"          // app::load_rgb, app::load_stencil
 #include "app/gui/SfmProgress.h"
+#include "core/RawImage.h"
 
 #include <algorithm>
 #include <chrono>
@@ -19,7 +20,8 @@ bool is_image(const fs::path& p) {
     std::string e = p.extension().string();
     for (char& c : e) c = (char)std::tolower((unsigned char)c);
     return e == ".jpg" || e == ".jpeg" || e == ".png" || e == ".webp" ||
-           e == ".tif" || e == ".tiff" || e == ".bmp" || e == ".exr";
+           e == ".tif" || e == ".tiff" || e == ".bmp" || e == ".exr" ||
+           rawimage::is_raw_ext(e);
 }
 
 }  // namespace
