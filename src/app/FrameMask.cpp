@@ -7,6 +7,7 @@
 #include "core/CubicBezier.h"
 #include "core/ImageFile.h"
 #include "core/PolygonFill.h"
+#include "core/RawImage.h"
 
 #include "external/stb_image.h"
 #include "external/stb_image_write.h"
@@ -1079,7 +1080,8 @@ bool is_image_file(const fs::path& p) {
     std::string e = p.extension().string();
     for (char& c : e) c = (char)std::tolower((unsigned char)c);
     return e == ".png" || e == ".jpg" || e == ".jpeg" || e == ".bmp" ||
-           e == ".tif" || e == ".tiff" || e == ".webp" || e == ".exr";
+           e == ".tif" || e == ".tiff" || e == ".webp" || e == ".exr" ||
+           rawimage::is_raw_ext(e);
 }
 
 void intersect_with_file(std::vector<uint8_t>& px, int w, int h,

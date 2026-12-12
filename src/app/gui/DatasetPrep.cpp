@@ -25,6 +25,7 @@
 #include "core/BufferedFile.h"
 #include "core/HardwareThreads.h"
 #include "core/ImageFile.h"
+#include "core/RawImage.h"
 #include "core/ImageOrient.h"
 #include "core/Sha256.h"
 #include <utility>
@@ -111,7 +112,7 @@ bool is_image_file(const fs::path& p) {
     for (auto& c : e) c = (char)std::tolower((unsigned char)c);
     return e == ".jpg" || e == ".jpeg" || e == ".png" || e == ".webp" ||
            e == ".tif" || e == ".tiff" || e == ".bmp" || e == ".exr" ||
-           e == ".insp" || is_heif_path(p.string());
+           e == ".insp" || rawimage::is_raw_ext(e) || is_heif_path(p.string());
 }
 
 spirula::ImageColor probe_photo_color(const std::string& path, const std::atomic<bool>& cancel) {

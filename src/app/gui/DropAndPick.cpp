@@ -5,6 +5,7 @@
 
 #include "app/gui/GuiAppShared.h"
 #include "checkpoint/SplatFormats.h"
+#include "core/RawImage.h"
 #include "data/SparseEdit.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Gui.h"
@@ -50,7 +51,7 @@ static bool is_image_ext(const fs::path& p) {
     std::string e = p.extension().string();
     for (auto& c : e) c = (char)std::tolower((unsigned char)c);
     return e == ".jpg" || e == ".jpeg" || e == ".png" || e == ".webp" ||
-           e == ".tif" || e == ".tiff" || e == ".bmp";
+           e == ".tif" || e == ".tiff" || e == ".bmp" || rawimage::is_raw_ext(e);
 }
 
 // Is this folder a finished model rather than a dataset -- a run directory, or

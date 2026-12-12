@@ -8,6 +8,7 @@
 
 #include "core/Env.h"
 #include "core/ModelMirror.h"
+#include "core/RawImage.h"
 
 #include "i18n/catalog/Log.h"
 #include "app/AppPaths.h"
@@ -180,7 +181,7 @@ void write_unregistered_list(const fs::path& ws, const std::string& images_dir) 
         for (char& c : ext) c = char(std::tolower((unsigned char)c));
         static const char* const exts[] = {".jpg", ".jpeg", ".png",  ".bmp",
                                            ".tif", ".tiff", ".webp"};
-        bool image = false;
+        bool image = rawimage::is_raw_ext(ext);
         for (const char* e : exts) image = image || ext == e;
         if (!image) continue;
         const std::string rel =
