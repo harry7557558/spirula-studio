@@ -20,6 +20,7 @@ project(spirula_studio LANGUAGES C CXX)  # CUDA enabled by the cuda backend modu
 # The logic lives in cmake/; this file is just the running order:
 #
 #   SsOptions.cmake        options, backend selection, tree paths
+#   SsLibRaw.cmake         ss_libraw, the optional camera RAW reader
 #   SsSources.cmake        the engine/kernel source list
 #   SsBackendCuda.cmake    CUDA kernels + the engine library         } one
 #   SsBackendVulkan.cmake  portable engine + Vulkan compute runtime } of
@@ -38,6 +39,7 @@ project(spirula_studio LANGUAGES C CXX)  # CUDA enabled by the cuda backend modu
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 
 include(SsOptions)
+include(SsLibRaw)
 include(SsSources)
 
 # A leaf everything else may link: the backends print device names, and their
