@@ -39,6 +39,11 @@ void schedule_math() {
           "start 8: each stage twice the last");
     check(throws([] { progressive::automatic_setpoints(3, 0.3, 100); }), "a start that is not a power of two");
     check(throws([] { progressive::automatic_setpoints(4, 0.0, 100); }), "full_at outside (0, 1]");
+    check(progressive::automatic_start_divisor(1919, 1920) == 1 && progressive::automatic_start_divisor(1920, 1920) == 2 &&
+          progressive::automatic_start_divisor(3839, 1920) == 2 && progressive::automatic_start_divisor(3840, 1920) == 4,
+          "auto start halves while the short side is at least min_pixels");
+    check(progressive::automatic_start_divisor(4000, 0) == 1 && progressive::automatic_start_divisor(1 << 30, 1) == 64,
+          "auto start: 0 is off, at most 64");
 
     check(progressive::parse_setpoints("0:4, 3000:2 9000:1") == Setpoints{{0, 4}, {3000, 2}, {9000, 1}},
           "commas and spaces both separate");

@@ -4,6 +4,7 @@
 
 #include "app/gui/edit/EditDoc.h"
 #include "app/webviewer/RenderWorker.h"
+#include "core/HardwareThreads.h"
 #include "core/PolygonFill.h"
 
 #include <algorithm>
@@ -195,7 +196,7 @@ SelectResult select_by_stencil(const EditDoc& doc, const ViewProjection& view,
     const uint8_t* alive = doc.alive();
     std::vector<float> depth((size_t)n, 0.0f);
 
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i++) {
         if (!alive[i]) continue;
         float px, py, d;

@@ -289,7 +289,7 @@ Bicycle at 1/4, `--cap-max 13000000`, RTX 3070, the step trained to the cap
 | | before | after |
 |---|---|---|
 | splat, MiB | 4567 | 4220 |
-| image, MiB | 66.9 | 39.8 |
+| pixel, MiB | 66.9 | 39.8 |
 | arena, MiB | 296 | 347 |
 | pool + scratch, MiB | 5420 | 5085 |
 | process peak, MiB | 5548 | 5086 |

@@ -1,4 +1,5 @@
 #include "data/MarkerScan.h"
+#include "core/HardwareThreads.h"
 #include "data/MarkerDetector.h"
 #include "data/SparseEdit.h"
 #include "data/Json.h"
@@ -16,7 +17,7 @@ MarkerScanResult scan_markers(const ParsedDataset& ds, MarkerFamily family,
                               const std::atomic<bool>* cancel,
                               const std::function<void(int, int)>& progress) {
     MarkerScanResult result;
-    MarkerDetector detector(family, threads, decimate);
+    MarkerDetector detector(family, limit_threads(threads), decimate);
     std::vector<MarkerObservation> observations;
     const int total = (int)ds.image_filenames.size();
     if (progress) progress(0, total);

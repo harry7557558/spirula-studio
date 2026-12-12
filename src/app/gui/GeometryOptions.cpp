@@ -6,6 +6,7 @@
 #include "app/gui/Ui.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Geometry.h"
+#include "i18n/catalog/Weights.h"
 
 #include "imgui.h"
 
@@ -24,7 +25,21 @@ bool GuiApp::geometry_model_missing() const {
 }
 
 void GuiApp::request_geometry_download() {
-    start_downloads_with_consent(_geom_download, geometry_model_downloads(_geometry.model));
+    const std::string own = geometry_own_weights_missing(_geometry.model);
+    if (!own.empty()) _own_weights.choose(own, geometry_weights_switch(own));
+    else _geom_download.start(geometry_model_downloads(_geometry.model));
+}
+
+// A file chosen for the model picked may hold another of the list; Marigold's
+// anchor must be MoGe-2 ViT-B itself.
+OwnWeightsSwitch GuiApp::geometry_weights_switch(const std::string& own) {
+    if (own != _geometry.model) return {};
+    return {[](const std::string& id) {
+                for (const GeometryModel& m : geometry_models())
+                    if (id == m.id) return true;
+                return false;
+            },
+            [this](const std::string& id) { _geometry.model = id; }};
 }
 
 void GuiApp::open_geometry_preview() {
@@ -78,10 +93,13 @@ void GuiApp::draw_geometry_options() {
     if (ui::BeginCombo(dmsg::geom_model, catalog[(size_t)model_idx].label->get())) {
         for (size_t i = 0; i < catalog.size(); i++) {
             const bool cached = geometry_model_cached(catalog[i].id);
+            const std::string own = geometry_own_weights_missing(catalog[i].id);
             const std::string label =
-                cached ? std::string(catalog[i].label->get())
-                       : i18n::format(dmsg::mask_model_needs_download,
-                                      {catalog[i].label->get()});
+                cached         ? std::string(catalog[i].label->get())
+                : !own.empty() ? i18n::format(spirula::i18n::msg::weights::needs_file,
+                                              {catalog[i].label->get()})
+                               : i18n::format(dmsg::mask_model_needs_download,
+                                              {catalog[i].label->get()});
             if (ui::SelectableRaw(label, (int)i == model_idx))
                 _geometry.model = catalog[i].id;
             if (ImGui::IsItemHovered()) ui::SetTooltip(*catalog[i].blurb);
@@ -100,6 +118,9 @@ void GuiApp::draw_geometry_options() {
         ImGui::PushID("geomdl");
         if (ui::IconTextButton(dmsg::stop, Icon::Stop)) _geom_download.cancel();
         ImGui::PopID();
+    } else if (const std::string own = geometry_own_weights_missing(_geometry.model);
+               !own.empty()) {
+        _own_weights.draw_row(own, geometry_weights_switch(own));
     } else if (geometry_model_missing()) {
         // Checked before a 45 GB stream starts, not discovered at 80%.
         const GeometryDisk disk = geometry_model_disk(_geometry.model);
@@ -119,6 +140,8 @@ void GuiApp::draw_geometry_options() {
         if (geom_dl.state() == FileDownload::State::Failed)
             ui::TextColoredWrappedRaw(kErr, geom_dl.status());
         ui::EndCallout();
+    } else if (const std::string own = geometry_own_weights(_geometry.model); !own.empty()) {
+        _own_weights.draw_row(own, geometry_weights_switch(own));
     } else {
         ui::TextColored(kOk, dmsg::geom_model_ready);
     }

@@ -763,7 +763,7 @@ set(SS_FONT_CJK "fetch" CACHE STRING
 
 | value | behaviour | binary cost |
 |---|---|---|
-| `fetch` *(default)* | Latin/Cyrillic embedded; the matching Source Han Sans regional face is downloaded on first use of a CJK locale, through the consent-gated path already built for SAM weights in `src/app/gui/ModelCache.cpp` | ~0.4 MB |
+| `fetch` *(default)* | Latin/Cyrillic embedded; the matching Source Han Sans regional face is downloaded on first use of a CJK locale, through the download path already built for SAM weights in `src/app/gui/ModelCache.cpp` | ~0.4 MB |
 | `none` | Latin/Cyrillic only; CJK locales render tofu | ~0.4 MB |
 | `sc` / `tc` / `jp` / `kr` | embed exactly that regional face — **this is the per-region binary path** | ~+16 MB |
 | `all` | embed all four | ~+65 MB |

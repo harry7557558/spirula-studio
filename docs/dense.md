@@ -23,16 +23,14 @@ Training starts from the finished dense cloud whenever the dataset has one
 and `seed_pointcloud` is empty; `--seed-pointcloud sparse` keeps the sparse
 points. `config.json` records the cloud a run used.
 
-Use the official [RoMa v2 checkpoint](https://github.com/Parskatt/RoMaV2/releases/download/v2.0.1/romav2.0.1.pt).
-The expected SHA-256 is
-`1557dec0d21b62366465f7ff4d5fdf228cc695d0582e196ad2b80e05230828b7`.
-Weights are not bundled. A local checkpoint path is accepted; the default
-`romav2.0.1` identifier requires the checkpoint to be present in
-the existing model cache. The GUI can download and verify it after showing
-the model terms. The CLI does not download weights automatically.
-Review the [RoMa terms](https://github.com/Parskatt/RoMaV2/blob/main/LICENSE)
-and [DINOv3 terms](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md)
-before obtaining or using the weights.
+The checkpoint is a file you bring: Spirula neither bundles nor downloads it,
+and checking that its license allows your use is your responsibility. Choose
+it in the GUI's dense options, or run
+`spirula weights set romav2.0.1 /path/to/romav2.0.1.pt`; the default
+`romav2.0.1` identifier then resolves to it, and `--checkpoint` also takes a
+path. A file whose SHA-256 is not that of the official `v2.0.1/romav2.0.1.pt`
+(`1557dec0d21b62366465f7ff4d5fdf228cc695d0582e196ad2b80e05230828b7`) is used
+with a warning.
 
 The parser supports COLMAP, Nerfstudio, and Metashape. Sparse points are
 optional. `--recon-dir`, `--metashape-xml`, `--metashape-psx`, and
@@ -199,12 +197,15 @@ changes leave camera reconstruction reusable. Rebuilding cameras, frames,
 or applicable masks invalidates the cloud. To force matching again, use
 **Dense cloud again** under **Re-do one step**: that one run ignores saved
 pair predictions (`--rebuild true` on the command line).
-The planner checks output presence and input metadata to offer reuse promptly.
-Before reusing a cloud, the background runner verifies input contents. Changes
-to source inputs that preserve sizes and timestamps still invalidate reuse.
-Edits to the output PLY remain usable without updating the manifest. Processing hashes inputs freshly in every run and verifies
-them again before publication. The fingerprint ledger avoids repeated hashing
-within a run; earlier size/timestamp entries do not establish content validity.
+Reuse is decided by the size and modification time of every input, recorded
+in the manifest as `input_stamp`. The runner checks them again when it reaches
+the dense step. Input contents are not reread for this, so a source replaced
+with an exact-size, exact-timestamp copy goes unnoticed. Use **Dense cloud
+again** after such a replacement. Edits to the output PLY remain usable without
+updating the manifest. Cached pair predictions are named by each input's
+SHA-256. The fingerprint ledger (`fingerprints.txt`) keeps these hashes by size
+and timestamp, so a file is hashed again only when one of them changes. Before
+publication, processing checks the inputs' sizes and timestamps again.
 
 While the step runs, the dataset screen's model view shows the complete growing
 cloud. The child starts with `--progress-dir dense/.work/progress` and appends every
@@ -350,10 +351,8 @@ random initialization skip the automatic pick. The trainer's **Starting
 points** choice switches between the dense cloud, the sparse points and
 another PLY.
 
-The official model download uses the existing consent and download UI,
-with pinned size and SHA-256 validation before publication. That dialog shows
-the DINOv3 backbone terms and RoMa's MIT terms in full (licence family `roma`,
-`LICENSES/`). A local path avoids the download step.
+Nothing is downloaded for this step: with no checkpoint file chosen, the GUI
+asks for one before the step starts.
 
 ## Reconstruction controls
 

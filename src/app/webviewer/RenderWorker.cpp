@@ -3,6 +3,7 @@
 #include "app/webviewer/RenderWorker.h"
 
 #include "backend/api/BackendRuntime.h"
+#include "core/HardwareThreads.h"
 #include "engine/Engine.h"    // engine render + viewer entry points
 #include "core/Camera.h"    // camera_model_from_name
 #include "app/DepthColor.h"  // error_scale -- shared with the error pane
@@ -121,10 +122,11 @@ struct RenderWorker::Impl {
 
     bool wait_result(uint64_t id, ViewResult& out, double timeout_s) {
         std::unique_lock<std::mutex> lk(mu);
-        bool ok = cv_result.wait_for(lk, std::chrono::duration<double>(timeout_s),
-                                     [&] { return result.id == id; });
-        if (ok) out = result;
-        return ok;
+        cv_result.wait_for(lk, std::chrono::duration<double>(timeout_s),
+                           [&] { return result.id == id || !running; });
+        if (result.id != id) return false;
+        out = result;
+        return true;
     }
 
     bool try_get_result(uint64_t id, ViewResult& out) {
@@ -138,7 +140,7 @@ struct RenderWorker::Impl {
         std::unique_lock<std::mutex> lk(mu);
         if (timeout_s > 0.0)
             cv_result.wait_for(lk, std::chrono::duration<double>(timeout_s),
-                               [&] { return result.id == id; });
+                               [&] { return result.id == id || !running; });
         if (result.id != id) return false;
         out = std::move(result);
         result = ViewResult{};
@@ -296,7 +298,7 @@ struct RenderWorker::Impl {
         auto to8 = [](float v) {
             return (uint8_t)(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
         };
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < npx; i++) {
             const float a = std::clamp(1.0f - Ts[(size_t)i], 0.0f, 1.0f);
             // Premultiplied: a colour brighter than its coverage is clamped
@@ -730,8 +732,12 @@ void RenderWorker::start(ViewerRenderConfig cfg, ViewerHooks hooks) {
 
 void RenderWorker::stop() {
     Impl& im = *_impl;
-    if (!im.running.exchange(false)) return;
+    {
+        std::lock_guard<std::mutex> lk(im.mu);
+        if (!im.running.exchange(false)) return;
+    }
     im.cv_work.notify_all();
+    im.cv_result.notify_all();
     if (im.worker.joinable()) im.worker.join();
 }
 

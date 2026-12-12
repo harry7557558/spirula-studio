@@ -66,6 +66,10 @@ where `%.9g` rounds to centimetres. For the same reason the trainer moves the
 region into the training frame while compiling it (`compile_region`'s
 similarity, in double), not after the nodes are float.
 
+Saving under a new name writes a new file and leaves the one the editor opened
+as it was last saved; it once renamed it, and an edit meant as a variant took
+the original with it. Delete removes a file.
+
 ## Which region a run uses
 
 `resolve_roi_setting`, called from `TrainerSession::load_region` right after
@@ -81,6 +85,9 @@ anything trains):
 - a bare name: `<dataset>/roi/<name>.json`.
 - a path: relative to the dataset when it is there, else the working directory.
 
+A partitioned run with `--roi-region` unset takes the region its partition
+was split for (docs/notes/scene-partition.md#a-region-of-interest), `off`
+included; only a partition file from before that falls back to the first file.
 A partitioned run trains in the intersection of its part and the region, and
 the pixel masks follow the same intersection. A pixel no seed point covers is
 kept only if its ray passes through the region: sky and far field seen beside

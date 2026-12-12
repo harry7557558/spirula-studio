@@ -274,9 +274,10 @@ reprojection therefore do not prove surface accuracy.
 
 Prediction identities depend on each view's content and preprocessing and on
 each directed pair, separately from reconstruction settings. Moving all poses
-reuses every prediction; a hidden edit of one image (same size and timestamp)
-recomputes only its six directions; a corrupted prediction recomputes only
-itself. Input contents are hashed on every run and again before publication.
+reuses every prediction; an edit of one image recomputes only its six
+directions; a corrupted prediction recomputes only itself. Input hashes come
+from the fingerprint ledger, which rereads a file only when its size or
+timestamp changed, so an edit that keeps both is not seen.
 
 Clouds and manifests publish as generations under `dense/generations/`; the
 current record changes only after both files are complete and verified. Tests
@@ -433,8 +434,8 @@ between the two loaders in both precisions.
   open. No failing comparison was renamed as a pass.
 - A public-scene CUDA smoke training completes; broader hardware, other
   platforms and full-preset validation on more devices remain open.
-- The official download uses the existing consent UI with both model terms,
-  pinned size and SHA-256 validation; the shared downloader test covers
+- The checkpoint is the user's own file (`spirula weights`); a SHA-256 that is
+  not the official file's gives a warning. The shared downloader test covers
   cancellation and checksum rejection, not a live network download.
 - Large mixed-scene quality and performance of final fusion, preview overhead,
   uncontended mixed-versus-FP32 throughput, masked-area leakage and

@@ -73,7 +73,7 @@ struct MaskOptions {
     // Longest side of the mask and prompt grid; 0 = off. BiRefNet, Grounding DINO
     // and YOLO also use capped RGB. Masks come back at the source resolution.
     int   max_size = 1600;
-    int   img_size = 0;
+    int   img_size = 0;   // the model input side; 0 = its own (YOLO26: two, Masking.cpp)
     bool  validate = false;
     // Per-kernel GPU timestamps; see sam::ModelParams::profile.
     bool  profile = false;

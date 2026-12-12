@@ -5,6 +5,7 @@
 #include "app/gui/edit/EditDoc.h"
 #include "app/gui/edit/ElementGrid.h"
 #include "checkpoint/SplatPly.h"
+#include "core/HardwareThreads.h"
 #include "data/CameraMath.h"
 #include "data/DatasetParser.h"
 #include "data/SparseEdit.h"
@@ -343,7 +344,7 @@ bool point_values(const EditDoc& doc, Attr a, std::vector<float>& out,
             k.fx = ds->intrins[(size_t)c*4];     k.fy = ds->intrins[(size_t)c*4+1];
             k.cx = ds->intrins[(size_t)c*4+2];   k.cy = ds->intrins[(size_t)c*4+3];
         }
-#pragma omp parallel for schedule(dynamic, 256)
+#pragma omp parallel for schedule(dynamic, 256) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < n; i++) {
             if (cancel && cancel->load(std::memory_order_relaxed)) continue;
             const double* p = &ds->points.xyz[(size_t)i * 3];
@@ -373,7 +374,7 @@ bool point_values(const EditDoc& doc, Attr a, std::vector<float>& out,
         return true;
     }
     const std::vector<int32_t> cam_of = camera_of_image(*ds, *st);
-#pragma omp parallel for schedule(dynamic, 1024)
+#pragma omp parallel for schedule(dynamic, 1024) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i++) {
         const int64_t t0 = st->track_beg[(size_t)i], t1 = st->track_beg[(size_t)i + 1];
         // Only cameras still in the reconstruction count as having seen it.
@@ -818,7 +819,7 @@ bool attribute_values(const EditDoc& doc, Attr a, std::vector<float>& out,
         const spirula::Sim3 to_saved = doc.view_frame().inverse() * doc.placement();
         const float* p = doc.positions();
         const int axis = (int)a;
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < n; i++) {
             const double q[3] = {p[i*3], p[i*3+1], p[i*3+2]};
             double w[3];
@@ -832,7 +833,7 @@ bool attribute_values(const EditDoc& doc, Attr a, std::vector<float>& out,
         const spirula::SplatCloud* c = doc.splats();
         if (!c || c->num != n) return false;
         const float grow = (float)std::log(doc.file_placement().s);
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < n; i++) {
             const float* s = &c->scales[(size_t)i * 3];
             const float hi = std::max(s[0], std::max(s[1], s[2])) + grow;
@@ -876,7 +877,7 @@ bool attribute_values(const EditDoc& doc, Attr a, std::vector<float>& out,
     if (is_colour(a)) {
         std::vector<float> rgb;
         if (!doc.colours(rgb) || (int64_t)rgb.size() != n * 3) return false;
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < n; i++)
             out[(size_t)i] = colour_scalar(a, &rgb[(size_t)i * 3]);
         return true;
@@ -885,7 +886,7 @@ bool attribute_values(const EditDoc& doc, Attr a, std::vector<float>& out,
     if (a == Attr::OriginDistance) {
         const spirula::Sim3 to_saved = doc.view_frame().inverse() * doc.placement();
         const float* p = doc.positions();
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < n; i++) {
             const double q[3] = {p[i*3], p[i*3+1], p[i*3+2]};
             double w[3];
@@ -921,7 +922,7 @@ bool attribute_values(const EditDoc& doc, Attr a, std::vector<float>& out,
         if (nc == 0) return false;
         const float* p = doc.positions();
         const float unit = (float)(doc.placement().s / doc.view_frame().s);
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < n; i++) {
             float best = std::numeric_limits<float>::max();
             for (int64_t c = 0; c < nc; c++) {
@@ -1060,7 +1061,7 @@ void select_by_range(const std::vector<float>& v, const AttrHistogram& h,
     if (h.periodic) {
         // How far UP the circle from f0, against how far the range goes.
         const double width = f1 - f0, span = h.hi - h.lo;
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < n; i++) {
             if (alive && !alive[i]) continue;
             const float x = v[(size_t)i];
@@ -1076,7 +1077,7 @@ void select_by_range(const std::vector<float>& v, const AttrHistogram& h,
     const double a0 = f0 <= 0.0 ? -inf : h.lo + (h.hi - h.lo) * f0;
     const double a1 = f1 >= 1.0 ? inf : h.lo + (h.hi - h.lo) * f1;
     const bool log = h.log;
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i++) {
         if (alive && !alive[i]) continue;
         const float x = v[(size_t)i];
@@ -1095,7 +1096,7 @@ void select_by_colour(const std::vector<float>& rgb, const float* samples,
     std::vector<float> lab((size_t)k * 3);
     for (int j = 0; j < k; j++) srgb_to_oklab(samples + j * 3, lightness_weight, &lab[(size_t)j * 3]);
     const float t2 = tolerance * tolerance;
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i++) {
         if (alive && !alive[i]) continue;
         float c[3];

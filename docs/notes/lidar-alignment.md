@@ -107,7 +107,7 @@ Files that are not are placed through their images, before the fit:
 `sparse/0/gauge.txt` says `oriented 1`, `metric 1`.
 
 **Files.** The result is built in `sparse.lidar_tmp/` and only swapped in once
-complete, so a run killed half way (the GUI cancels by killing the child)
+complete, so a run killed or cancelled half way
 leaves the dataset as it found it. Then the numbered models it started from
 are moved to `sparse_unaligned/` (never deleted; a rerun reads them there),
 and the result becomes `sparse/0`. A model written flat into `sparse/` (an

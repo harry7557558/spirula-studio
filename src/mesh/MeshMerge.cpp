@@ -1,5 +1,6 @@
 // MeshMerge.cpp -- see MeshStages.h and docs/notes/mesh-merge.md.
 
+#include "core/HardwareThreads.h"
 #include "mesh/MeshStages.h"
 #include "mesh/MeshLog.h"
 
@@ -22,7 +23,7 @@ std::vector<int> morton_rank(const std::vector<std::array<float,3>>& V) {
     for (const auto& p : V)
         for (int a = 0; a < 3; ++a) { lo[a] = std::min(lo[a], p[a]); hi[a] = std::max(hi[a], p[a]); }
     std::vector<std::pair<uint64_t, int>> code(nv);
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int v = 0; v < nv; ++v) {
         uint64_t c = 0;
         uint32_t q[3];
@@ -65,7 +66,7 @@ void merge_vertices(Mesh& mesh, MergeLimits lim, float max_flip_deg,
     std::vector<char> valive(nv, 1);
     std::vector<char> talive(nf, 1);
 
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (long t = 0; t < nf; ++t) {
         const auto& f = F[t];
         if (f[0]==f[1] || f[1]==f[2] || f[0]==f[2]) talive[t] = 0;
@@ -73,7 +74,7 @@ void merge_vertices(Mesh& mesh, MergeLimits lim, float max_flip_deg,
 
     // adjacency + incident triangles, built lock-free: each thread owns a
     // vertex range and only writes the sets it owns (scans all faces).
-    #pragma omp parallel
+    #pragma omp parallel num_threads(spirula::omp_threads())
     {
     #ifdef _OPENMP
         int nt = omp_get_num_threads(), tid = omp_get_thread_num();
@@ -210,7 +211,7 @@ void merge_vertices(Mesh& mesh, MergeLimits lim, float max_flip_deg,
     // Vertices that may touch a boundary edge (a survivor inherits the flag),
     // so the exact test runs only where it can succeed.
     std::vector<char> bflag(nv, 0);
-    #pragma omp parallel for schedule(dynamic, 4096)
+    #pragma omp parallel for schedule(dynamic, 4096) num_threads(spirula::omp_threads())
     for (int v = 0; v < nv; ++v)
         for (int w : adj[v])
             if (is_boundary(v, w)) { bflag[v] = 1; break; }
@@ -229,7 +230,7 @@ void merge_vertices(Mesh& mesh, MergeLimits lim, float max_flip_deg,
         QA[v] += w;
     };
     if (quadrics) {
-        #pragma omp parallel for schedule(dynamic, 4096)
+        #pragma omp parallel for schedule(dynamic, 4096) num_threads(spirula::omp_threads())
         for (int v = 0; v < nv; ++v)
             for (int t : vt[v]) {
                 if (!talive[t]) continue;
@@ -368,7 +369,7 @@ void merge_vertices(Mesh& mesh, MergeLimits lim, float max_flip_deg,
         for (int v = 0; v < nv; ++v) if (valive[v]) members[block_of(v)].push_back(v);
 
         long phase_collapses = 0;
-        #pragma omp parallel for schedule(dynamic, 1) reduction(+:phase_collapses)
+        #pragma omp parallel for schedule(dynamic, 1) reduction(+:phase_collapses) num_threads(spirula::omp_threads())
         for (int bi = 0; bi < nblocks; ++bi) {
             auto inside = [&](int x) { return block_of(x) == bi; };
             auto interior = [&](int u, int v) {

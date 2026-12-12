@@ -3,6 +3,7 @@
 // macro expansion over the table in SfmConfig.h, so a new knob is one row.
 #include "sfm/SfmConfig.h"
 
+#include "core/HardwareThreads.h"
 #include "core/RelativePath.h"
 #include "sfm/core/Log.h"
 #include "sfm/vk/VkContext.h"
@@ -492,6 +493,8 @@ std::string SfmConfig::finalize(uint32_t cmd) {
 
     sift.device = match.device = prefilter.device = mapper.device = device;
     aliked.device = device;
+    threads = spirula::limit_threads(threads);
+    decode_threads = spirula::limit_threads(decode_threads);
     // UUID crosses stage and worker boundaries; the int remains legacy input spelling.
     mapper.threads = threads;
     const bool v = !quiet;

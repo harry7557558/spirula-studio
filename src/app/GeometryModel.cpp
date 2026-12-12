@@ -4,12 +4,13 @@
 #include "marigold/Marigold.h"
 #include "marigold/model/Install.h"
 #include "metric3d/Metric3D.h"
-#include "metric3d/model/Fetch.h"
+#include "metric3d/model/Variants.h"
 #include "moge/Moge.h"
-#include "moge/model/Fetch.h"
+#include "moge/model/Variants.h"
 #include "nn/Device.h"
 #include "nn/core/Error.h"
 #include "nn/io/Onnx.h"
+#include "nn/io/OwnWeights.h"
 
 #include <algorithm>
 #include <cmath>
@@ -66,18 +67,21 @@ std::vector<float> anchor_depth(const std::vector<float>& rel, const std::vector
     return out;
 }
 
-bool graph_is_moge(const nn::OnnxFile& graph, const std::string& path) {
-    for (const nn::OnnxNode& n : graph.nodes) {
-        if (n.name.find("/points_head/") != std::string::npos) return true;
-        if (n.name.find("/depth_model/") != std::string::npos) return false;
-    }
-    nn::fail("'%s' is neither a MoGe nor a Metric3D export (known ids: %s)",
-             path.c_str(), geometry_model_ids().c_str());
-}
-
+// Which family a file is: true for MoGe, false for Metric3D. An ONNX graph is
+// told by its node names, so a custom export needs no known tensor.
 bool file_is_moge(const std::string& path) {
-    if (path.size() > 3 && path.compare(path.size() - 3, 3, ".pt") == 0) return true;
-    return graph_is_moge(nn::read_onnx_structure(path), path);
+    if (nn::weight_format(path) == nn::WeightFormat::Onnx) {
+        for (const nn::OnnxNode& n : nn::read_onnx_structure(path).nodes) {
+            if (n.name.find("/points_head/") != std::string::npos) return true;
+            if (n.name.find("/depth_model/") != std::string::npos) return false;
+        }
+    }
+    const nn::WeightsIdentity m = moge::identify(path);
+    if (m.family) return true;
+    const nn::WeightsIdentity d = metric3d::identify(path);
+    if (d.family) return false;
+    nn::fail("'%s' is neither a MoGe nor a Metric3D checkpoint: %s (known ids: %s)",
+             path.c_str(), m.what.c_str(), geometry_model_ids().c_str());
 }
 
 }  // namespace
@@ -103,20 +107,22 @@ int geometry_model_preflight(const std::string& id_or_path, bool depth, bool nor
         if (normal) reserve_file(marigold::task_path(marigold::Task::Normals));
         return 1;
     }
-    if (moge::find_model_source(id_or_path)) {
-        reserve_file(moge::resolve_model(id_or_path));
-        return 1;
+    std::string path = id_or_path;
+    bool moge_file;
+    if (moge::is_model_id(id_or_path)) {
+        path = moge::resolve_model(id_or_path);
+        moge_file = true;
+    } else if (metric3d::is_model_id(id_or_path)) {
+        path = metric3d::resolve_model(id_or_path);
+        moge_file = false;
+    } else {
+        moge_file = file_is_moge(path);
     }
-    if (const auto* source = metric3d::find_model_source(id_or_path)) {
-        reserve_file(metric3d::resolve_model(id_or_path));
-        if (source->data.file) reserve_file(nn::cached_path(source->data));
-        return metric3d::Predictor::sizeGranularity();
-    }
-    reserve_file(id_or_path);
-    if (std::filesystem::path(id_or_path).extension() == ".pt") return 1;
-    const nn::OnnxFile graph = nn::read_onnx_structure(id_or_path);
-    for (const std::string& payload : graph.external_files) reserve_file(payload);
-    return graph_is_moge(graph, id_or_path) ? 1 : metric3d::Predictor::sizeGranularity();
+    reserve_file(path);
+    if (nn::weight_format(path) == nn::WeightFormat::Onnx)
+        for (const std::string& payload : nn::read_onnx_structure(path).external_files)
+            reserve_file(payload);
+    return moge_file ? 1 : metric3d::Predictor::sizeGranularity();
 }
 
 GeometryInstall geometry_install_needs(const std::string& id, bool want_depth,
@@ -217,8 +223,8 @@ void GeometryModel::load(const std::string& id_or_path, const std::string& selec
         return;
     }
     impl_->is_marigold = false;
-    if (moge::find_model_source(id_or_path)) impl_->is_moge = true;
-    else if (metric3d::find_model_source(id_or_path)) impl_->is_moge = false;
+    if (moge::is_model_id(id_or_path)) impl_->is_moge = true;
+    else if (metric3d::is_model_id(id_or_path)) impl_->is_moge = false;
     else impl_->is_moge = file_is_moge(id_or_path);
 
     if (impl_->is_moge) impl_->moge.load(id_or_path);

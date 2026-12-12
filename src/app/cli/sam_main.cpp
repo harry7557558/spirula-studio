@@ -10,7 +10,6 @@
 //   spirula-sam segment ... 2>/dev/null > detections.tsv
 
 #include "app/Tools.h"
-#include "app/cli/ModelLicense.h"
 #include "i18n/catalog/Cli.h"
 #include "i18n/catalog/SamHelp.h"
 #include "app/FrameLook.h"
@@ -85,6 +84,7 @@ void usage() {
 
     line("segment --model <file> --image <file> [options]");
     para(H::model_kinds);
+    para(H::model_kinds_yolo);
     help_row("--text <phrase>", H::seg_text);
     help_row("--detector <id|file>", H::opt_detector);
     help_row("--detector-threshold <f>", H::opt_detector_threshold);
@@ -469,7 +469,6 @@ int cmd_segment(const Options& o) {
         std::fprintf(stderr, "%s\n", cmsg::sam_segment_needs.get());
         return 2;
     }
-    if (!app::require_model_license(o.model)) return 2;
     if (!o.detector.empty() || sam::is_subject_model(o.model) || sam::is_class_model(o.model))
         return segment_with_masker(o);
     sam::Session session;
@@ -519,7 +518,6 @@ int cmd_track(const Options& o) {
         std::fprintf(stderr, "%s\n", cmsg::sam_track_needs.get());
         return 2;
     }
-    if (!app::require_model_license(o.model)) return 2;
     std::vector<std::string> files;
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(o.frames, ec)) {

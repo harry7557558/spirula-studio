@@ -1,5 +1,6 @@
 #include "mesh/Tsdf.h"
 
+#include "core/HardwareThreads.h"
 #include "data/CameraMath.h"
 #include "mesh/MarchingTets.h"
 
@@ -62,7 +63,7 @@ struct Block {
 
 void moments_to_depth(const float* moments, size_t n, float* depth) {
     const float half = std::sqrt(std::log(2.0f));   // (c0 + c1 z)^2 = ln 2
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (long i = 0; i < (long)n; ++i) {
         const float m0 = moments[3 * i], c0 = moments[3 * i + 1], c1 = moments[3 * i + 2];
         float d = 0.0f;
@@ -98,7 +99,7 @@ struct TsdfVolume::Impl {
         const long n = (long)c.width * c.height;
         rays.assign((size_t)n * 3, 0.0f);
         ray_ok.assign((size_t)n, 0);
-        #pragma omp parallel for schedule(static)
+        #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (long p = 0; p < n; ++p) {
             const double u = ((double)(p % c.width) + 0.5 - c.cx) / c.fx;
             const double v = ((double)(p / c.width) + 0.5 - c.cy) / c.fy;
@@ -158,7 +159,7 @@ void TsdfVolume::integrate(const TsdfCamera& c, const float* depth, float max_de
 
     // ---- the blocks each pixel's band [d - trunc, d + trunc] passes through ----
     std::vector<std::vector<int64_t>> found((size_t)thread_count());
-    #pragma omp parallel
+    #pragma omp parallel num_threads(spirula::omp_threads())
     {
         std::vector<int64_t>& mine = found[(size_t)thread_id()];
         EdgeTable seen(4096);   // this thread's blocks so far: neighbours mostly repeat
@@ -209,7 +210,7 @@ void TsdfVolume::integrate(const TsdfCamera& c, const float* depth, float max_de
 
     // ---- fold this camera's distances into every voxel of those blocks ----
     const float inv_trunc = 1.0f / m.trunc;
-    #pragma omp parallel for schedule(dynamic, 16)
+    #pragma omp parallel for schedule(dynamic, 16) num_threads(spirula::omp_threads())
     for (long i = 0; i < (long)touched.size(); ++i) {
         Block& b = m.blocks[(size_t)touched[(size_t)i]];
         const auto& bc = m.coord[(size_t)touched[(size_t)i]];
@@ -254,7 +255,7 @@ void TsdfVolume::extract(MeshData& mesh) const {
 
     // The block of a voxel up to one past a block's far faces.
     std::vector<std::array<int, 8>> nbr((size_t)nb);
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (long i = 0; i < nb; ++i) {
         const auto& c = m.coord[(size_t)i];
         for (int k = 0; k < 8; ++k)
@@ -286,7 +287,7 @@ void TsdfVolume::extract(MeshData& mesh) const {
     // ---- vertices: every edge from a grid point along the 7 positive directions ----
     struct Vert { int64_t key; float p[3]; };
     std::vector<std::vector<Vert>> vfound((size_t)thread_count());
-    #pragma omp parallel
+    #pragma omp parallel num_threads(spirula::omp_threads())
     {
         std::vector<Vert>& mine = vfound[(size_t)thread_id()];
         #pragma omp for schedule(dynamic, 16)
@@ -325,7 +326,7 @@ void TsdfVolume::extract(MeshData& mesh) const {
 
     // ---- triangles: six tetrahedra per cube whose corners were all observed ----
     std::vector<std::vector<std::array<int, 3>>> ffound((size_t)thread_count());
-    #pragma omp parallel
+    #pragma omp parallel num_threads(spirula::omp_threads())
     {
         std::vector<std::array<int, 3>>& mine = ffound[(size_t)thread_id()];
         #pragma omp for schedule(dynamic, 16)

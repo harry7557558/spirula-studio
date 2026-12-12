@@ -196,7 +196,9 @@ The dataset preview levels a reconstruction by a GUESS at its up axis
 guess is a second, unasked-for rotation on top of theirs, so the parsers report
 `ParsedDataset::edited_in_place` -- a `.orig` beside any file an edit replaces
 -- and the preview then starts with auto-level off, as it already did for a
-model whose `gauge.txt` says its orientation was measured.
+model whose `gauge.txt` says its orientation was measured. The pane that saved
+a turn over its file reads it back the same way: the editor leaves auto-level
+off rather than restoring it (`EditSession::_turned_source`).
 
 ### The session baseline
 

@@ -144,7 +144,8 @@ struct DatasetPlan {
     bool ask() const;
 };
 
-void verify_dense_reuse(DatasetPlan& plan, const std::string& dataset, const std::atomic<bool>& cancel);
+// Inputs' sizes and times checked again when the dense step is reached.
+void verify_dense_reuse(DatasetPlan& plan, const std::string& dataset);
 
 inline bool makes(Act a) { return a == Act::Run || a == Act::Redo; }
 

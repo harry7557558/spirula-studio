@@ -167,12 +167,13 @@ int class_id(const std::string& name) { return find_class(kCocoClasses, kCocoCou
 
 bool is_checkpoint(const std::string& path) {
     // No other model the masker loads is ONNX, and load() names what a wrong one lacks.
+    // A chosen weights file may have any name, and MaskFrames hands workers its path.
     static const char kExt[] = ".onnx";
     const size_t n = sizeof(kExt) - 1;
-    if (path.size() < n) return false;
-    for (size_t i = 0; i < n; ++i)
-        if (std::tolower((unsigned char)path[path.size() - n + i]) != kExt[i]) return false;
-    return true;
+    bool ext = path.size() >= n;
+    for (size_t i = 0; ext && i < n; ++i)
+        ext = std::tolower((unsigned char)path[path.size() - n + i]) == kExt[i];
+    return ext || nn::weight_format(path) == nn::WeightFormat::Onnx;
 }
 
 struct Predictor::Impl {

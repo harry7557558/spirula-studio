@@ -398,7 +398,8 @@ def main(argv):
         try:
             cfg = json.loads(config_path.read_text(encoding="utf-8-sig"))
             keys = ["num_iterations", "cap_max", "batch_size", "cache_images", "train_resolution_divisor",
-                    "progressive_resolution", "progressive_resolution_start", "progressive_resolution_full_at",
+                    "progressive_resolution", "progressive_resolution_start", "progressive_resolution_min_pixels",
+                    "progressive_resolution_full_at",
                     "progressive_resolution_schedule", "progressive_splat_budget", "progressive_splat_budget_schedule"]
             lines += ["Settings: " + ", ".join(f"{k} {cfg[k]}" for k in keys if cfg.get(k) not in (None, "")), ""]
         except (ValueError, OSError):

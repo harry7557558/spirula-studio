@@ -264,7 +264,7 @@ void check_mask_scratch_empty(const gui::PrepJob& job, const char* label) {
 }
 
 void mask_resume(const fs::path& root, const fs::path& model, const char* device) {
-    require(fs::is_regular_file(model), "pass a cached text-capable SAM checkpoint (for example sam3-q4_0.ggml)");
+    require(fs::is_regular_file(model), "pass a text-capable SAM checkpoint file (for example sam3-q4_0.ggml)");
     require(std::string(device).find(',') == std::string::npos && app::workers_per_gpu() == 1,
         "mask-resume requires one device UUID and SS_WORKERS_PER_GPU=1");
     auto job = mask_job(root / "independent", 6, fs::absolute(model), device);

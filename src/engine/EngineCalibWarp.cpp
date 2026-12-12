@@ -152,7 +152,7 @@ static void* warp_aux_buffer(const DeviceTensor3D<T>& map, const char* key) {
     if (map.data_ptr() == nullptr || map.numel() == 0 ||
         map.template size<0>() != engine().camera.num)
         return nullptr;
-    return DevicePool::global().acquire_dynamic(VramCategory::Image, key,
+    return DevicePool::global().acquire_dynamic(VramCategory::Pixel, key,
                                                 (size_t)map.numel() * sizeof(T));
 }
 
@@ -181,7 +181,7 @@ static bool _warped_gt_applies() {
 static void* _warped_gt_buffer() {
     const int64_t pixels = (int64_t)engine().camera.num * engine().camera.height * engine().camera.width;
     return DevicePool::global().acquire_dynamic(
-        VramCategory::Image, "eng.calib_warp.gt", pixel_buffer_bytes(PixelFormat::F16, pixels, 3));
+        VramCategory::Pixel, "eng.calib_warp.gt", pixel_buffer_bytes(PixelFormat::F16, pixels, 3));
 }
 
 // Point gt.rgb, and the depth, normal and mask beside it, at the ground truth
@@ -300,7 +300,7 @@ void _engine_calib_align_device(TorchTensorView est, TorchTensorView gt, TorchTe
                                 TorchTensorView out) {
     DevicePool& pool = DevicePool::global();
     auto buffer = [&](const std::string& key, size_t size) {
-        return (uint64_t)pool.acquire_dynamic(VramCategory::Image, "eng.calib_align." + key, size,
+        return (uint64_t)pool.acquire_dynamic(VramCategory::Pixel, "eng.calib_align." + key, size,
                                               PoolPhase::Loss);
     };
     const auto dims = align_levels(H, W);
@@ -351,7 +351,7 @@ void engine_calib_warp_align(const float* gt, const float* est, const float* src
                      DevicePool::arena_span({img, img, img, (size_t)H * W, sizeof(float4)}) +
                          _engine_calib_align_scratch(H, W));
     auto buffer = [&](const std::string& key, size_t size) {
-        return (uint64_t)pool.acquire_dynamic(VramCategory::Image, "eng.calib_align." + key, size,
+        return (uint64_t)pool.acquire_dynamic(VramCategory::Pixel, "eng.calib_align." + key, size,
                                               PoolPhase::Loss);
     };
     auto upload = [](const TorchTensorView& t, const void* host, size_t size) {

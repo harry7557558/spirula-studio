@@ -1,5 +1,6 @@
 // MeshQuality.cpp -- guarded local edits, the sliver fix and the quality pass (MeshStages.h).
 
+#include "core/HardwareThreads.h"
 #include "mesh/MeshStages.h"
 #include "mesh/MeshLog.h"
 
@@ -422,7 +423,7 @@ void fix_degenerate_faces(Mesh& mesh, float angle_deg, bool verbose, int num_thr
                     bfaces[block_of[f[0]]].push_back((int)t);
             }
             for (int v = 0; v < nv; ++v) if (near_edit[v]) bverts[block_of[v]].push_back(v);
-            #pragma omp parallel for schedule(dynamic, 1)
+            #pragma omp parallel for schedule(dynamic, 1) num_threads(spirula::omp_threads())
             for (int bi = 0; bi < nblocks; ++bi) {
                 Ctx c;
                 c.block_of = &block_of;
@@ -515,7 +516,7 @@ void improve_mesh_quality(Mesh& mesh, int iters, bool verbose,
             }
             return n;
         };
-        #pragma omp parallel for schedule(dynamic, 4096)
+        #pragma omp parallel for schedule(dynamic, 4096) num_threads(spirula::omp_threads())
         for (int v = 0; v < nv; ++v) {
             int nb[64], cnt[64], m = 0;
             bool bnd = false, over = false;
@@ -590,7 +591,7 @@ void improve_mesh_quality(Mesh& mesh, int iters, bool verbose,
         // ---- tangential smoothing (Jacobi step) on nearly flat 1-rings ----
         std::vector<A3> cent(nv, {0, 0, 0}), vnorm(nv, {0, 0, 0});
         std::vector<float> wsum(nv, 0.0f);
-        #pragma omp parallel for schedule(dynamic, 4096)
+        #pragma omp parallel for schedule(dynamic, 4096) num_threads(spirula::omp_threads())
         for (int v = 0; v < nv; ++v)
             for (int t : vt[v]) {
                 const auto& f = F[t];
@@ -603,7 +604,7 @@ void improve_mesh_quality(Mesh& mesh, int iters, bool verbose,
                 wsum[v] += area;
             }
         std::vector<A3> newV = V;
-        #pragma omp parallel for schedule(dynamic, 4096)
+        #pragma omp parallel for schedule(dynamic, 4096) num_threads(spirula::omp_threads())
         for (int v = 0; v < nv; ++v) {
             if (is_bnd[v] || wsum[v] <= 1e-30f) continue;
             const float ln = nrm(vnorm[v]);
@@ -622,7 +623,7 @@ void improve_mesh_quality(Mesh& mesh, int iters, bool verbose,
         }
         // a vertex goes back when its move flips or flattens an incident face
         std::vector<char> back(nv, 0);
-        #pragma omp parallel for schedule(static)
+        #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (long t = 0; t < nf; ++t) {
             const auto& f = F[t];
             const A3 no = fnormal(f);
@@ -646,7 +647,7 @@ void improve_mesh_quality(Mesh& mesh, int iters, bool verbose,
             bvh.build(mesh, all);
             std::vector<char> undo(nv, 0);
             long hits = 0;
-            #pragma omp parallel for schedule(dynamic, 1024) reduction(+:hits)
+            #pragma omp parallel for schedule(dynamic, 1024) reduction(+:hits) num_threads(spirula::omp_threads())
             for (long i = 0; i < nf; ++i) {
                 const int ti = bvh.face[i];
                 const auto& f = F[ti];

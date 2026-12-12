@@ -215,15 +215,20 @@ void lens_region() {
     expect(!app::equirect_lens_region(rot, app::kBothLenses), "both lenses leave nothing to cut");
 }
 
-// One lens read: its five views, its half of every panorama, nothing of the other.
 void lenses() {
     app::Pano360Layout l;
     app::pano360_detect(2, 4096, 1344, kGoPro, l);
+    app::Pano360Layout pair;
+    app::pano360_place(app::Pano360Packing::Sphere, 3840, 1920, {}, pair);
     app::Pano360Options o;
     o.mode = app::Pano360Mode::Faces;
     o.size = 256;
-    expect(app::pano360_views(l, o).size() == 10, "both lenses: ten views");
+    expect(app::pano360_views(l, o).size() == 10, "cubemap, both lenses: ten views");
+    expect(app::pano360_views(pair, o).size() == 6, "panorama pair, both lenses: six views");
     for (int mask = 1; mask <= 2; mask++) {
+        pair.lenses = mask;
+        expect(app::pano360_views(pair, o).size() == 3,
+               std::string(mask == 1 ? "front" : "back") + " lens: three panorama-pair views");
         l.lenses = mask;
         const std::vector<app::Pano360View> v = app::pano360_views(l, o);
         bool facing = v.size() == 5;

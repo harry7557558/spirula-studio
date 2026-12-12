@@ -8,6 +8,7 @@
 #include "checkpoint/SplatYUp.h"
 #include "checkpoint/RegionCameras.h"
 #include "checkpoint/Resume.h"
+#include "core/HardwareThreads.h"
 #include "core/SphericalBeta.h"
 
 #include <algorithm>
@@ -366,7 +367,7 @@ public:
             _raw.swap(_next);
             if (done + m < nr)
                 pending = std::async(std::launch::async, read_next, std::min(kRows, nr-done-m));
-#pragma omp parallel if(m >= 4096) num_threads(8)
+#pragma omp parallel if(m >= 4096) num_threads(spirula::limit_threads(8))
             {
                 std::vector<float> vals(_h.props.size());
 #pragma omp for schedule(static)

@@ -4,6 +4,7 @@
  */
 
 #include "mesh/MeshUV.h"
+#include "core/HardwareThreads.h"
 #include "mesh/MeshLog.h"
 
 #include <algorithm>
@@ -140,7 +141,7 @@ static ChartSeg segment_charts(
     {
         std::vector<V3> tmp(nf);
         for (int round = 0; round < 3; ++round) {
-            #pragma omp parallel for schedule(static)
+            #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
             for (long t = 0; t < (long)nf; ++t) {
                 V3 acc = {faceN[t][0] * faceA[t], faceN[t][1] * faceA[t],
                           faceN[t][2] * faceA[t]};
@@ -913,7 +914,7 @@ std::vector<int> build_uv_atlas(MeshData& mesh, UVAtlasConfig& cfg) {
     // face normals + areas
     std::vector<V3> faceN(nf);
     std::vector<float> faceA(nf);
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (long t = 0; t < (long)nf; ++t) {
         const auto& f = mesh.F[t];
         V3 nn = cross(sub(mesh.V[f[1]], mesh.V[f[0]]), sub(mesh.V[f[2]], mesh.V[f[0]]));
@@ -948,7 +949,7 @@ std::vector<int> build_uv_atlas(MeshData& mesh, UVAtlasConfig& cfg) {
         const int np = (int)pending.size();
         std::vector<ChartParam> batch(np);
         std::vector<char> ok(np, 0);
-        #pragma omp parallel for schedule(dynamic, 1)
+        #pragma omp parallel for schedule(dynamic, 1) num_threads(spirula::omp_threads())
         for (int i = 0; i < np; ++i)
             ok[i] = param_chart_lscm(chart_faces[pending[i]], mesh.V, mesh.F,
                                      chart_weight(chart_faces[pending[i]]),
@@ -1014,7 +1015,7 @@ std::vector<int> build_uv_atlas(MeshData& mesh, UVAtlasConfig& cfg) {
     // rebuild face -> chart over the final chart list
     for (size_t c = 0; c < ncp; ++c)
         for (int t : done_faces[c]) seg.face_chart[t] = (int)c;
-    #pragma omp parallel for schedule(dynamic, 16)
+    #pragma omp parallel for schedule(dynamic, 16) num_threads(spirula::omp_threads())
     for (long c = 0; c < (long)ncp; ++c) orient_chart(params[c]);
     if (cfg.verbose)
         mlog::out(mlog::Stage::Uv, mmsg::uv_param,
@@ -1166,7 +1167,7 @@ void bake_texture(MeshData& mesh, const std::vector<int>& face_chart,
         std::vector<std::vector<int64_t>> loc_tex(nthreads);
         std::vector<std::vector<float>>   loc_pos(nthreads);
 
-        #pragma omp parallel for schedule(dynamic, 4)
+        #pragma omp parallel for schedule(dynamic, 4) num_threads(spirula::omp_threads())
         for (long c = 0; c < (long)nc; ++c) {
 #ifdef _OPENMP
             int tid = omp_get_thread_num();
@@ -1298,7 +1299,7 @@ void bake_texture(MeshData& mesh, const std::vector<int>& face_chart,
     std::vector<char> next(filled.size());
     for (int r = 0; r < rounds; ++r) {
         std::copy(filled.begin(), filled.end(), next.begin());
-        #pragma omp parallel for schedule(dynamic, 64)
+        #pragma omp parallel for schedule(dynamic, 64) num_threads(spirula::omp_threads())
         for (long i = 0; i < (long)H; ++i) {
             for (int j = 0; j < W; ++j) {
                 size_t tx = (size_t)i * W + j;
@@ -1326,7 +1327,7 @@ void bake_texture(MeshData& mesh, const std::vector<int>& face_chart,
         filled.swap(next);
     }
     // background: flat average color (keeps distant mips neutral)
-    #pragma omp parallel for schedule(static)
+    #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (long tx = 0; tx < (long)((size_t)W * H); ++tx)
         if (!filled[tx])
             for (int a = 0; a < 3; ++a) mesh.texture[3*tx + a] = avg8[a];

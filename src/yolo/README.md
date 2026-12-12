@@ -23,12 +23,20 @@ spirula sam track --model yolo26n-seg --text "person; car" --frames frames/ --ou
   model's `person` ends. Clicks and `--detector` are refused in
   `Masker::init`; `--feature-text` is ignored, as COCO has no sky.
 - **Each frame alone.** Nothing is tracked or remembered across frames.
+- **Two canvases unless `--img-size` names one.** `Masker::run` runs 640, the
+  size the weights were trained at, and the mask grid's longest side (to 1600),
+  and ORs a second find of the same object into the first. On 40 frames of
+  8K side-by-side 360 video, 640 alone found someone in 4, the grid in all 40;
+  on a close-up the grid alone split the bus and cut off feet, which 640 kept.
 - **The score is the model's own.** `--threshold` is shared with the other
   models and stays 0.5; Ultralytics' predict default is 0.25, and each size
-  scores the same object differently. Lower it for recall.
-- **Tested on one machine**, an NVIDIA GPU under Windows.
-- **The translations of the help line are machine-made** (`model_kinds` in
-  `i18n/catalog/SamHelp.h`).
+  scores the same object differently. Lower it for recall: on those 40 frames
+  `yolo26x-seg` masked 0.51% of the pixels at 0.5 and 0.83% at 0.25, against
+  0.90% for SAM 2.1 small with Grounding DINO tiny.
+- **Tested on** an RTX 4060 Ti under Windows, and an RTX 5070 and a Radeon
+  iGPU (RADV) under Linux.
+- **The translations of the help line are machine-made** (`model_kinds_yolo`
+  in `i18n/catalog/SamHelp.h`).
 - **Command line only.** The GUI's model list does not offer these ids.
 
 ## Rules
@@ -37,32 +45,32 @@ spirula sam track --model yolo26n-seg --text "person; car" --frames frames/ --ou
   `SS_BUILD_SAM`.
 - **Model-specific things live here, never in `nn/`.** The one general op it
   needed, padding on `nn::maxpool`, went into `nn/` and is tested there.
-- **The checkpoint is Ultralytics' own ONNX export, parsed in process.**
-  Nothing is converted: `nn/io/Onnx.cpp` reads the initializers and the graph
-  is hard-coded in `model/Model.cpp`.
-- **The weights are Ultralytics', which publishes them under AGPL-3.0.** Every
-  id names the `yolo` licence family, so its download asks for consent like the
-  other gated models (`app/ModelLicenses.h`). An id is fetched from
-  Ultralytics' GitHub release only, never from the project's mirror; a file
-  given by path is loaded as it is.
+- **The checkpoint is a file the user brings** (`spirula weights set
+  yolo26n-seg <file>`, `app/OwnWeights.h`, or a path to `--model`): Ultralytics'
+  ONNX export, parsed in process. We host, download and convert nothing:
+  `nn/io/Onnx.cpp` reads the initializers and the graph is hard-coded in
+  `model/Model.cpp`.
 - **Where the graph came from.** `model/Model.cpp` was written by reading
   Ultralytics' `block.py` and `head.py` and corrected against the exported
   ONNX graph (below). `Classes.h` lists COCO's class names as dataset labels.
 
 ## Checkpoints
 
-| id | file (release `v8.4.0` of `ultralytics/assets`) | bytes |
-|---|---|---|
-| `yolo26n-seg` | `yolo26n-seg.onnx` | 11,218,582 |
-| `yolo26s-seg` | `yolo26s-seg.onnx` | 41,912,273 |
-| `yolo26m-seg` | `yolo26m-seg.onnx` | 94,615,730 |
-| `yolo26x-seg` | `yolo26x-seg.onnx` | 251,680,732 |
+| id | file (release `v8.4.0` of `ultralytics/assets`) | bytes | stem |
+|---|---|---|---|
+| `yolo26n-seg` | `yolo26n-seg.onnx` | 11,218,582 | 16 |
+| `yolo26s-seg` | `yolo26s-seg.onnx` | 41,912,273 | 32 |
+| `yolo26m-seg` | `yolo26m-seg.onnx` | 94,615,730 | 64 |
+| `yolo26l-seg` | `yolo26l-seg.onnx` | 112,265,910 | 64, blocks twice |
+| `yolo26x-seg` | `yolo26x-seg.onnx` | 251,680,732 | 96, blocks twice |
 
 Exported by ultralytics 8.4.38 (n) and 8.4.41 (the rest) with `end2end=True`:
 the one-to-one head only, BatchNorm fused into every conv, no DFL, no NMS.
 Every width, block kind and repeat count is read off the file: from m up every
-C3k2 holds C3k blocks, and x repeats each block twice. A YOLO11 export is
-refused at load (its box branch is 64 wide, the DFL bins).
+C3k2 holds C3k blocks, and l and x repeat each block twice. `model/Variants.cpp`
+holds each file's SHA-256 and tells the sizes apart by the last column; another
+file is used with a warning. A YOLO11 export is refused (its box branch is 64
+wide, the DFL bins), and so is one not trained on COCO's 80 classes.
 
 ## Layout
 
@@ -70,17 +78,17 @@ refused at load (its box branch is 64 wide, the DFL bins).
 Yolo.h                 the public surface: Predictor, DetectOptions, Detection
 Classes.h              COCO's class names and the rule a name is matched by
 Yolo.cpp               letterbox, host decode, device masks
-model/Fetch.{h,cpp}    the id table: URL, SHA-256, size, the licence family
+model/Variants.{h,cpp} the ids, the published files' SHA-256, which size a file is
 model/Weights.{h,cpp}  initializers -> device tensors, folded (below)
 model/Model.{h,cpp}    the forward pass
-tests/yolo_test.cpp    checkpoint gate, timing, the raw dump the parity script reads
+tests/yolo_test.cpp    each file through a synthetic canvas, timing, the raw dump
 ```
 
 ## The graph on the op layer
 
 Feature maps are channel-last, so a 1x1 conv is `nn::linear` and a 3x3 is
 `nn::conv2d`. Nothing in the network depends on the grid size, so the canvas
-is the image scaled to the longest side (`img_size`, 640 by default) and padded
+is the image scaled to the longest side (`DetectOptions::img_size`) and padded
 right and bottom to multiples of 32 -- a 2:1 panorama runs at 640x320, not
 640x640.
 
@@ -136,15 +144,15 @@ a boundary-pixel difference the masking margin swallows.
 ## Testing
 
 ```bash
-./build_vulkan/yolo_test                                   # cached checkpoints, synthetic canvas, or SKIP
-./build_vulkan/yolo_test --model yolo26n-seg --image IMG --text person --out mask.png --repeat 3
+./build_vulkan/yolo_test --model F.onnx [--model G.onnx]   # synthetic canvas, or SKIP
+./build_vulkan/yolo_test --model F.onnx --image IMG --text person --out mask.png --repeat 3
 python3 tools/yolo/compare_ort.py --onnx yolo26n-seg.onnx --image IMG --dir DIR \
     --test build_vulkan/yolo_test [--stages] [--fast]
 ```
 
-With no arguments `yolo_test` runs every cached checkpoint through a synthetic
-canvas with only `Model::planArena` reserved, so a size the plan undercounts
-fails there; with none cached it skips, since the weights cannot be embedded.
+Without `--image`, `yolo_test` runs each file through a synthetic canvas with
+only `Model::planArena` reserved, so a size the plan undercounts fails there;
+with no `--model` it skips, since the weights cannot be embedded.
 
 The parity script exposes the graph's own pre-selection tensor as an output, so
 the comparison is over every anchor rather than the 300 the export keeps, and

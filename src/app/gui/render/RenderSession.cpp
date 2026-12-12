@@ -41,6 +41,9 @@ constexpr ImU32 kHotCol = IM_COL32(255, 235, 90, 255);
 constexpr ImU32 kHeadCol = IM_COL32(90, 220, 255, 255);
 constexpr ImU32 kAxis[3] = {IM_COL32(250, 51, 79, 255), IM_COL32(140, 219, 0, 255),
                             IM_COL32(41, 140, 250, 255)};
+// Unscaled: the widest the hint over the view wraps at, and the least room
+// beside the corner picture it will take before moving above it.
+constexpr float kHintMaxW = 560.0f, kHintMinW = 240.0f;
 
 double now_s() {
     return std::chrono::duration<double>(
@@ -305,8 +308,10 @@ void RenderSession::commit_history() {
     if (!_have_project || _hist.empty()) return;
     const std::string cur = project_to_json(_project);
     if (cur == _hist[(size_t)_head].json) return;
-    // Mid-gesture: a drag is one step, taken when it lets go.
-    if (ImGui::IsAnyItemActive() || _xform.active() || _drag_key >= 0 || _scrubbing)
+    // Mid-gesture: a drag is one step, taken when it lets go; so is a key or
+    // stick held to steer the camera's picture.
+    if (ImGui::IsAnyItemActive() || _xform.active() || _drag_key >= 0 || _scrubbing ||
+        _pv_frame >= ImGui::GetFrameCount() - 1)
         return;
     const Msg* label = change_label(_hist[(size_t)_head].json, cur);
     _hist.resize((size_t)_head + 1);
@@ -414,15 +419,15 @@ Sim3 RenderSession::primary_placement() const {
     return _sources[0].view.norm_to_world * _sources[0].view.file_to_norm;
 }
 
-// A dataset's guess at up holds for the frame its model was read in. A model
-// turned in the editor was levelled by hand against the pane, so up is then
-// the pane's, not the guess turned along with the model.
+// A dataset's guess at up holds for the frame it was made in. A model turned
+// in the editor, saved or not, was levelled by hand against the pane, so up
+// is then the pane's, not the guess turned along with the model.
 bool RenderSession::scene_up(double out[3]) const {
     const double z[3] = {0, 0, 1};
     _w2s.inverse().rotate(z, out);
     bool turned = false;
     for (const SourceInfo& s : _sources) {
-        const Sim3 placement = s.view.norm_to_world * s.view.file_to_norm;
+        const Sim3 placement = s.view.norm_to_world * s.view.file_to_norm * s.dataset_to_file;
         Sim3 rot;
         std::copy(placement.R, placement.R + 9, rot.R);
         if (!rot.is_identity(1e-9)) {
@@ -1136,10 +1141,10 @@ void RenderSession::follow_capture() {
         else if (_sources[i].dataset) { ds = _sources[i].dataset; source = (int)i; }
     }
     if (!ds || ds->num_cameras < 2) return;
-    // Cameras live in the model's file frame: the points' own, or the
-    // training frame a model from the dataset was saved in.
-    const Sim3 to_world = _sources[(size_t)source].view.norm_to_world *
-                          _sources[(size_t)source].view.file_to_norm;
+    // Cameras live in the points' own file frame, or in the training frame
+    // a model from the dataset was saved in, until a save moved the model.
+    const SourceInfo& from = _sources[(size_t)source];
+    const Sim3 to_world = from.view.norm_to_world * from.view.file_to_norm * from.dataset_to_file;
     std::vector<int> order((size_t)ds->num_cameras);
     for (int i = 0; i < (int)order.size(); i++) order[(size_t)i] = i;
     std::sort(order.begin(), order.end(), [&](int a, int b) {
@@ -1480,10 +1485,15 @@ bool RenderSession::blocks_fly_keys() const {
     return false;
 }
 
+bool RenderSession::owns_gamepad() const {
+    return _pv_pad && _pv_drawn >= ImGui::GetFrameCount() - 1;
+}
+
 bool RenderSession::on_viewport_input(const ViewportInput& in) {
     _mouse[0] = in.x;
     _mouse[1] = in.y;
     _mouse_in = in.hovered;
+    if (in.hovered) _pv_pad = false;
     // Flying: the view is the navigation's alone.
     if (_flying) { _hot = _handle_hot = -1; return false; }
 
@@ -1739,7 +1749,7 @@ double RenderSession::camera_size() const {
             _cam_base_key = key;
             _cam_base = camhost::frustum_display_size(ds->c2w.data(), ds->num_cameras);
         }
-        base = _cam_base * (s.view.norm_to_world * s.view.file_to_norm).s;
+        base = _cam_base * (s.view.norm_to_world * s.view.file_to_norm * s.dataset_to_file).s;
         break;
     }
     // Held while an operator runs, so the cameras do not swell as they move.
@@ -1776,6 +1786,7 @@ void RenderSession::draw_viewport_overlay(const ViewportOverlay& v) {
         const std::string t = format(msg::fly_recording, {seconds_text(_fly_elapsed)});
         dl->AddText(ImVec2(c.x + px(14.0f), c.y - ImGui::GetFontSize() * 0.5f),
                     IM_COL32(255, 255, 255, 235), t.c_str());
+        draw_hint(v, false);
         return;
     }
     ViewProjection vp;
@@ -1906,6 +1917,42 @@ void RenderSession::draw_viewport_overlay(const ViewportOverlay& v) {
         _pip_right = right;
         _pip_pane_w = v.w;
     }
+    draw_hint(v, _pip_rect[2] > 0.0f);
+}
+
+void RenderSession::draw_hint(const ViewportOverlay& v, bool pip) {
+    const Msg* m = &msg::hint_idle;
+    if (_flying) {
+        m = &msg::fly_hint;
+    } else if (_xform.active()) {
+        m = _xform.kind() == XformKind::Scale && single_selected() >= 0 ? &msg::hint_op_fov
+                                                                        : &msg::hint_op;
+    } else if (_pick_target || _pick_waiting) {
+        m = &msg::hint_pick;
+    } else {
+        for (uint8_t s : _sel)
+            if (s) m = &msg::hint_selected;
+    }
+    const float margin = px(kSpaceS), pad = px(kSpaceXs);
+    float left = v.x + margin, right = v.x + v.w - margin, bottom = v.y + v.h - margin;
+    // Beside the corner picture when there is room, else above it.
+    if (pip) {
+        const float pip_l = v.x + _pip_rect[0], pip_r = pip_l + _pip_rect[2];
+        if (_pip_right && pip_l - margin - left >= px(kHintMinW)) right = pip_l - margin;
+        else if (!_pip_right && right - pip_r - margin >= px(kHintMinW)) left = pip_r + margin;
+        else bottom = v.y + _pip_rect[1] - margin;
+    }
+    const float wrap = std::min(right - left - 2.0f * pad, px(kHintMaxW));
+    if (wrap < px(kHintMinW) * 0.5f) return;
+    const char* text = m->get();
+    const ImVec2 ts = ImGui::CalcTextSize(text, nullptr, false, wrap);
+    const ImVec2 a(left, bottom - ts.y - 2.0f * pad), b(left + ts.x + 2.0f * pad, bottom);
+    // Faded under the pointer, so what it covers can still be seen and clicked.
+    const ImVec2 mp = ImGui::GetIO().MousePos;
+    const float alpha = mp.x >= a.x && mp.x < b.x && mp.y >= a.y && mp.y < b.y ? 0.25f : 1.0f;
+    v.dl->AddRectFilled(a, b, ImGui::GetColorU32(fade(kFrameBg, 0.7f * alpha)), corner_px(6.0f));
+    v.dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(a.x + pad, a.y + pad),
+                  ImGui::GetColorU32(ImGuiCol_Text, 0.85f * alpha), text, nullptr, wrap);
 }
 
 

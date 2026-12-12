@@ -6,6 +6,7 @@
 
 #include "app/gui/Layout.h"
 #include "app/gui/Ui.h"
+#include "core/HardwareThreads.h"
 #include "i18n/catalog/Edit.h"
 #include "i18n/catalog/EditAttributes.h"
 
@@ -653,7 +654,7 @@ void EditSession::apply_plot_stroke(const ShapeStroke& s, float w, float h) {
     const uint8_t* alive = _doc->alive();
     const double wx = _plot_wrap[0], wy = _plot_wrap[1];
     std::vector<uint8_t> hit((size_t)n, 0);
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i++) {
         if (!alive[i]) continue;
         const float vx = ax.values[(size_t)i], vy = ay.values[(size_t)i];

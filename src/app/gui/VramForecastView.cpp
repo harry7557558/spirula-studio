@@ -41,10 +41,11 @@ void breakdown(const VramForecast& v) {
     const auto cat = [&](VramCategory c) { return v.category[(int)c]; };
     const double sxp = cat(VramCategory::SplatXPix);
     const double sxp_peak = std::max(sxp, v.grow_peak_mean - v.scratch);
+    const double pixel = cat(VramCategory::Pixel);
     const Row rows[] = {
         {&msg::vram_cat_splat, cat(VramCategory::Splat), 0.0, bar},
         {&msg::vram_cat_splat_x_pix, sxp, v.projected ? sxp_peak : 0.0, bar},
-        {&msg::vram_cat_image, cat(VramCategory::Image), 0.0, bar},
+        {&msg::vram_cat_pixel, pixel, std::max(pixel, v.pixel_peak), bar},
         {&msg::vram_cat_appearance, cat(VramCategory::Appearance), 0.0, bar},
         {&msg::vram_cat_viewer, cat(VramCategory::Viewer), 0.0, bar},
         {&msg::vram_cat_other, cat(VramCategory::Other), 0.0, bar},
@@ -93,7 +94,7 @@ void breakdown(const VramForecast& v) {
     if (faded) ui::TextDisabled(msg::vram_breakdown_growth);
 }
 
-// What a basic setting takes off the peak: Splat is sized for cap_max, Image
+// What a basic setting takes off the peak: Splat is sized for cap_max, Pixel
 // and the arena's per-pixel slices follow the pixels, the rest of splat x pixel
 // both, and the 360-camera preset's five views are five appearance grids.
 void savings(const VramForecast& v, const SavingsContext& ctx) {
@@ -109,7 +110,7 @@ void savings(const VramForecast& v, const SavingsContext& ctx) {
                          const std::string& c, const std::string& d = {}) {
         tips.push_back({saved, ui::format(m, {gib(saved), a, c, d})});
     };
-    add((cat(VramCategory::Image) + sxp_px) * 0.75 +
+    add((std::max(cat(VramCategory::Pixel), v.pixel_peak) + sxp_px) * 0.75 +
             sxp * (1.0 - std::pow(0.25, spirula::kSplatXPixVramExp)),
         msg::vram_tip_halve, msg::opt_resolution.get(), basic);
     add(cat(VramCategory::Splat) * 0.5 + sxp * (1.0 - std::pow(0.5, v.growth_power)),

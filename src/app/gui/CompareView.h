@@ -159,6 +159,8 @@ private:
         int slot = -1;              // engine scene slot
         uint64_t load_id = 0;       // a new one each time the file is read
         uint64_t uid = 0;           // the pane's own, for as long as it is open
+        // Its run's training frame into the file it read (_saved_moves).
+        spirula::Sim3 moved;
         bool attached = false;
         int after_compute_load = 0;
         int nav_edits_seen = 0;      // ViewportPanel::nav_edits() at the last link
@@ -243,6 +245,9 @@ private:
         ~RunDataset() { if (worker.joinable()) worker.join(); }
     };
     std::map<std::string, std::unique_ptr<RunDataset>> _run_datasets;
+    // Files the editor saved moved this session, by path: how far each now is
+    // from the frame its run trained in. The file itself records nothing.
+    std::map<std::string, spirula::Sim3> _saved_moves;
 
     EditSession _edit;
     int _edit_index = -1;

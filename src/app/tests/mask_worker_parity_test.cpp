@@ -2,6 +2,7 @@
 #include "app/InferenceWorker.h"
 #include "app/InferenceWorkerDevices.h"
 #include "app/MaskWorker.h"
+#include "core/FileStamp.h"
 #include "core/Sha256.h"
 #include "core/HardwareThreads.h"
 #include "data/JsonWrite.h"
@@ -34,7 +35,7 @@ int main(int argc, char** argv) {
             const std::string source = "folder\\quoted\"name\nwith\rcarriage\treturn.png";
             JsonWriter input(false), output(false);
             const std::vector<std::string> items{
-                input.object().field("source", source).field("source_sha256", "hash")
+                input.object().field("source", source).field("source_stamp", "1:2")
                     .field("stage", "scratch").field("frame", "7")
                     .field("train", true).field("feature", false).end().str(),
                 output.object().field("turn", 1).field("mirror", true)
@@ -117,8 +118,11 @@ int main(int argc, char** argv) {
             options.device = devices.front();
             options.video = temporal;
             options.text = "person";
-            options.feature_text = sam::is_subject_model(options.model) ? "" : "sky";
-            if (temporal && !sam::is_subject_model(options.model)) {
+            // BiRefNet reads no words, and a class model takes no clicks and has no sky.
+            const bool sam_model =
+                !sam::is_subject_model(options.model) && !sam::is_class_model(options.model);
+            options.feature_text = sam_model ? "sky" : "";
+            if (temporal && sam_model) {
                 sam::SeedPrompt seed;
                 seed.frame = 0; seed.object = 2; seed.prompt.pos_points.push_back({48, 32});
                 options.seeds.push_back(seed);
@@ -156,7 +160,7 @@ int main(int argc, char** argv) {
                 for (size_t k : groups[group]) {
                     JsonWriter item(false);
                     app::write_mask_manifest_record(records, item.object().field("source", sources[k])
-                        .field("source_sha256", spirula::sha256_file(sources[k]))
+                        .field("source_stamp", spirula::size_time_stamp(sources[k]))
                         .field("stage", (root / (temporal ? "sequence" : "independent") / std::to_string(k)).string())
                         .field("frame", std::to_string(k)).field("train", true)
                         .field("feature", !options.feature_text.empty()).end().str());

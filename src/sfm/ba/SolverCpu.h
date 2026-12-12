@@ -57,7 +57,7 @@ public:
         nPts_ = P_.num_points;
         nObs_ = P_.num_obs;
         pool_ = &Pool::get();
-        nthreads_ = opt_.threads > 0 ? std::min(opt_.threads, pool_->size()) : pool_->size();
+        nthreads_ = opt_.threads > 0 ? std::min(opt_.threads, pool_->width()) : pool_->width();
         lossParam_ = opt_.loss_param;
 
         buildImageTables();

@@ -248,11 +248,11 @@ inline std::vector<Reconstruction> reconstructAtoms(
 
     const std::vector<std::vector<uint32_t>> adj = detail::pairAdjacency(db);
 
-    // An explicit count is taken literally; the default is capped, because the
-    // ceiling exists for the contexts (two 64 MB staging buffers each) and for
-    // a device that a handful of concurrent small solves already saturates.
+    // An explicit count is taken up to the CPU thread limit; the default is capped,
+    // because the ceiling exists for the contexts (two 64 MB staging buffers each)
+    // and for a device that a handful of concurrent small solves already saturates.
     unsigned hc = spirula::hardware_threads();
-    int nt = opt.threads > 0 ? opt.threads
+    int nt = opt.threads > 0 ? spirula::limit_threads(opt.threads)
                              : std::min(hc > 0 ? (int)hc : 1, std::max(1, opt.max_threads));
     nt = std::max(1, std::min<int>(nt, (int)std::max<size_t>(atoms.size(), 1)));
     st.threads = nt;

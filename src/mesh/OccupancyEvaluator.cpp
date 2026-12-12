@@ -22,6 +22,7 @@
 
 #include "core/CameraModel.h"     // kCameraDistortionParams (portable spelling)
 #include "core/Env.h"
+#include "core/HardwareThreads.h"
 #include "core/HostMemory.h"
 #include "core/SubmitBudget.h"
 
@@ -361,7 +362,7 @@ OccupancyEvaluator::OccupancyEvaluator(
 
         if (cams.valid() && num_cameras > 0) {
             std::vector<float> solid((size_t)N);
-            #pragma omp parallel for schedule(static)
+            #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
             for (int i = 0; i < N; ++i) {
                 const float* ls = log_scales + 3 * (size_t)i;
                 const float thick = std::exp(std::min({ls[0], ls[1], ls[2]}) -
@@ -644,7 +645,7 @@ void OccupancyEvaluator::bisect_edges(
                 const size_t per = (size_t)1 << k, first = (per - 1) * n;
                 for (size_t e0 = 0; e0 < n; e0 += kStagePoints / per) {
                     const size_t m = std::min(kStagePoints / per, n - e0);
-                    #pragma omp parallel for schedule(static)
+                    #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
                     for (int64_t e = 0; e < (int64_t)m; ++e)
                         bisection_points(&lo[3*(e0+e)], &hi[3*(e0+e)], k, &stage[3*per*e]);
                     upload(d_pts + 3 * (first + per * e0), stage.data(), 3 * per * m);

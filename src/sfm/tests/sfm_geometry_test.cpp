@@ -479,6 +479,47 @@ int cmdGeomSelftest(int, char**) {
         }
     }
 
+    // ---- lens deviation: the mapper's runaway metric against project() ----
+    {
+        // Mean of |project_a - project_b|^2 / (f r)^2 over the disc, by brute force.
+        auto brute = [](const Camera& a, const Camera& b, double rmax) {
+            const int n = 400;
+            double s = 0;
+            for (int i = 0; i < n; i++) {
+                const double r = rmax * std::sqrt((i + 0.5) / n);  // area-uniform rings
+                for (int j = 0; j < n; j++) {
+                    const double az = 2 * M_PI * (j + 0.5) / n, ca = std::cos(az), sa = std::sin(az);
+                    const Vec3 p = a.isFisheye() ? Vec3{std::sin(r) * ca, std::sin(r) * sa, std::cos(r)}
+                                                 : Vec3{r * ca, r * sa, 1.0};
+                    const Vec2 pa = a.project(p), pb = b.project(p);
+                    const double dx = pa.x - pb.x, dy = pa.y - pb.y;
+                    s += (dx * dx + dy * dy) / (a.fx * a.fx * r * r);
+                }
+            }
+            return std::sqrt(s / (n * n));
+        };
+        Camera ocv = Camera::defaultFor(1, 1600, 1200, 1000, CamModel::OpenCV), ocv0 = ocv;
+        ocv.k1 = -0.21; ocv.k2 = 0.06; ocv.p1 = 0.004; ocv.p2 = -0.003;
+        Camera tp = Camera::defaultFor(2, 1920, 1920, 600, CamModel::ThinPrismFisheye), tp0 = tp;
+        tp.k1 = 0.04; tp.k2 = -0.01; tp.k3 = 0.003; tp.p1 = 0.002; tp.p2 = -0.004;
+        tp.sx1 = 0.006; tp.sy1 = -0.003;
+        tp0.k1 = 0.02; tp0.p2 = 0.001;
+        struct { const Camera *a, *b; double rmax; const char* name; } cases[] = {
+            {&ocv, &ocv0, 0.9, "opencv"}, {&tp, &tp0, 1.5, "thin-prism fisheye"}};
+        for (const auto& t : cases) {
+            const double got = lensDeviation(*t.a, *t.b, t.rmax), want = brute(*t.a, *t.b, t.rmax);
+            printf("geom: lens deviation (%s) %.6f, brute force %.6f\n", t.name, got, want);
+            if (!(std::fabs(got - want) < 1e-3 * want)) { printf("  FAIL: lens deviation\n"); fails++; }
+        }
+        // Rational coefficients far past 1 that cancel leave the picture alone.
+        Camera rat = Camera::defaultFor(3, 1600, 1200, 1000, CamModel::FullOpenCV), rat0 = rat;
+        rat.k1 = rat.k4 = 5.0; rat.k2 = rat.k5 = -3.0; rat.k3 = rat.k6 = 0.5;
+        if (!(lensDeviation(rat, rat0, 0.9) < 1e-12)) {
+            printf("  FAIL: cancelling rational lens deviates\n");
+            fails++;
+        }
+    }
+
     // ---- triangulation round-trip ----
     {
         Mat34 P1 = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};

@@ -2,17 +2,33 @@
 
 Training can start on smaller images and step up to full resolution as the
 run goes on. Early steps then settle the coarse shape and colours more cheaply,
-and later steps spend full-resolution time on detail. It is off by default;
-existing presets and saved settings train exactly as before.
+and later steps spend full-resolution time on detail.
 
-## Turning it on
+## On, off and automatic
 
-In the desktop app, tick **Progressive resolution** under the training options,
-next to the training resolution. On the command line:
+`progressive_resolution` has three states. Left unset (the default), it turns
+on only for large images, as below. On the command line:
 
 ```text
 spirula train --data DATASET --progressive-resolution true
+spirula train --data DATASET --progressive-resolution false
 ```
+
+Unset, `progressive_resolution_min_pixels` (default 1920) takes the place of
+`progressive_resolution_start`. Images are halved while their short side is at
+least that many pixels, the same rule `loss_scale_min_pixels` uses for loss
+scales, and the result is the first divisor:
+
+| Short side | First stage |
+|---|---|
+| below 1,920 | none: full size throughout |
+| 1,920 to 3,839 | 1/2 |
+| 3,840 to 7,679 | 1/4 |
+
+The short side is the median over the training views as they render, so
+split wide-lens faces count rather than the source image. `0` keeps an unset
+setting off. A manual `progressive_resolution_schedule` is used whenever the
+setting is not `false`.
 
 "Full resolution" means the size the dataset is loaded at. Progressive
 resolution applies on top of **Training resolution divisor**, so a run at 1/2
@@ -20,7 +36,8 @@ with progressive resolution starting at 1/4 begins at 1/8 of the files' size.
 
 ## The schedule
 
-**Automatic.** `progressive_resolution_start` (default 4) is the first divisor;
+**Automatic.** `progressive_resolution_start` (default 4) is the first divisor
+when the setting is `true`;
 it halves stage by stage down to full size. `progressive_resolution_full_at`
 (default 0.3) is the fraction of the run by which full size is reached. Each
 earlier stage is half as long as the one after it, because a step at twice the
@@ -149,7 +166,7 @@ is largest before those resolutions and counts have been measured.
 
 **Forecasting.** ETA integrates the planned resolution stages and splat
 ceilings, including its provisional estimate before the first fitted window.
-Memory projects per-image buffers and per-pixel arena slices at the later
+Memory projects per-pixel buffers and arena slices at the later
 sizes, and the graph includes each resolution boundary. Measurements use the
 batch's actual divisor because disk prefetch can deliver batches out of order
 near a switch. Retained allocations are associated with the finest size seen,
@@ -164,8 +181,9 @@ measured errors. A projected low risk is not a guarantee that a run fits.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `progressive_resolution` | `false` | Turn the schedule on. |
-| `progressive_resolution_start` | `4` | First divisor; a power of two of at least 2. |
+| `progressive_resolution` | unset | `true` or `false`; unset turns it on for large images. |
+| `progressive_resolution_start` | `4` | First divisor when `true`; a power of two of at least 2. |
+| `progressive_resolution_min_pixels` | `1920` | When unset: halve while the short side is at least this; `0` is off. |
 | `progressive_resolution_full_at` | `0.3` | Fraction of the run by which full size is reached. |
 | `progressive_resolution_schedule` | empty | Manual `step:divisor` stages; replaces the automatic ones. |
 | `progressive_splat_budget` | `true` | Hold splat growth below a limit per stage. |

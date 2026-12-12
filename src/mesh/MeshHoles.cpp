@@ -1,5 +1,6 @@
 // MeshHoles.cpp -- hole filling (MeshStages.h).
 
+#include "core/HardwareThreads.h"
 #include "mesh/MeshStages.h"
 #include "mesh/MeshLog.h"
 
@@ -66,7 +67,7 @@ void fill_holes(Mesh& mesh, float ratio, int max_edges, bool verbose,
     std::vector<std::array<char,2>> bfwd(nv, {0, 0});
     std::vector<char> bbad(nv, 0);
     long n_bnd = 0;
-    #pragma omp parallel for schedule(dynamic, 4096) reduction(+:n_bnd)
+    #pragma omp parallel for schedule(dynamic, 4096) reduction(+:n_bnd) num_threads(spirula::omp_threads())
     for (int v = 0; v < nv; ++v) {
         int cnt = 0;
         for (int j = vf.off[v]; j < vf.off[v + 1]; ++j) {

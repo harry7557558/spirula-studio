@@ -272,6 +272,9 @@ inline bool sequential_pairing(const SfmReconSettings& j) {
 // What a learned frontend still has to fetch, in order; empty for SIFT with
 // brute force, and empty once both artifacts are cached.
 std::vector<PendingDownload> sfm_feature_downloads(int features, int matcher);
+// The weights files it reads that the user brings (LoMa, FlexGlue), chosen or not.
+std::vector<std::string> sfm_own_weights(int features, int matcher);
+// Everything downloaded and every own file chosen.
 bool sfm_features_cached(int features, int matcher);
 
 class SfmRunner {

@@ -496,7 +496,7 @@ static void vram_resolution_boundaries() {
     m.resolution_divisor = 4;
     m.splats_ran = m.splats_next = 1000000;
     m.pool_cap[(int)VramCategory::Splat] = 200 * MiB;
-    m.pool_cap[(int)VramCategory::Image] = 4 * MiB;
+    m.pool_cap[(int)VramCategory::Pixel] = 4 * MiB;
     m.pool_cap[(int)VramCategory::SplatXPix] = 32 * MiB;
     m.arena_cap = 16 * MiB;
     m.phase_pixels[(int)PoolPhase::Loss] = 16 * MiB;
@@ -509,10 +509,12 @@ static void vram_resolution_boundaries() {
                                     [&](const auto& b) { return b.x == step; });
         CHECK(it != v.projection.end(), "missing resolution boundary at %d", step);
     }
-    CHECK(v.peak_mean > 500 * MiB, "future image buffers missing: %.1f MiB", v.peak_mean / MiB);
+    CHECK(v.peak_mean > 500 * MiB, "future pixel buffers missing: %.1f MiB", v.peak_mean / MiB);
+    CHECK(std::abs(v.pixel_peak / (64.0 * MiB) - 1.0) < 1e-9, "pixel peak %.1f MiB, not 64",
+          v.pixel_peak / MiB);
     m.step = 299;
     m.resolution_divisor = 2;
-    m.pool_cap[(int)VramCategory::Image] *= 4;
+    m.pool_cap[(int)VramCategory::Pixel] *= 4;
     m.pool_cap[(int)VramCategory::SplatXPix] += 48 * MiB;
     m.arena_cap *= 4;
     m.phase_pixels[(int)PoolPhase::Loss] *= 4;
@@ -522,7 +524,16 @@ static void vram_resolution_boundaries() {
     m.resolution_divisor = 4;
     fc.add_memory(m);
     CHECK(std::abs(fc.vram(false).peak_mean / early - 1.0) < 0.02,
-          "late coarse batch rescales retained image allocations");
+          "late coarse batch rescales retained pixel allocations");
+    CHECK(std::abs(fc.vram(false).pixel_peak / (64.0 * MiB) - 1.0) < 1e-9,
+          "late coarse batch rescales the pixel peak");
+    m.step = 700;
+    m.resolution_divisor = 1;
+    m.pool_cap[(int)VramCategory::Pixel] *= 4;
+    fc.add_memory(m);
+    const auto full = fc.vram(false);
+    CHECK(full.pixel_peak == full.category[(int)VramCategory::Pixel],
+          "pixel growth shown after the finest stage ran");
 }
 
 static void timing_fallback_stays_in_its_resolution() {

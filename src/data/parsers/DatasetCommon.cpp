@@ -3,6 +3,7 @@
 // nothing here may reach the engine or the host camera math.
 
 #include "core/ColorSpace.h"
+#include "core/HardwareThreads.h"
 #include "data/DatasetParser.h"
 #include "data/SourceCamera.h"
 #include "i18n/catalog/Data.h"
@@ -57,7 +58,7 @@ std::vector<uint8_t> read_exif_orientations(const std::string& mode,
     if (mode.empty() || mode == "none") return out;
     out.assign(paths.size(), 1);
     const int64_t n = (int64_t)paths.size();
-#pragma omp parallel for schedule(dynamic, 16)
+#pragma omp parallel for schedule(dynamic, 16) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i++) {
         std::string ext = fs::path(paths[i]).extension().string();
         for (char& c : ext) c = (char)std::tolower((unsigned char)c);
@@ -679,7 +680,7 @@ std::vector<std::string> find_aux_files(const std::string& aux_dir,
     std::error_code ec;
     if (!fs::is_directory(aux_dir, ec)) return out;
     const int64_t n = (int64_t)rel_names.size();
-#pragma omp parallel for schedule(dynamic, 16)
+#pragma omp parallel for schedule(dynamic, 16) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i++)
         if (!rel_names[i].empty()) out[i] = find_aux_file(aux_dir, rel_names[i], suffix_tag);
     return out;
@@ -784,7 +785,7 @@ template <typename T>
 std::array<double, 3> mean_of(const T* pos, int64_t n, int stride, int64_t step) {
     double sx = 0.0, sy = 0.0, sz = 0.0;
     int64_t cnt = 0;
-#pragma omp parallel for reduction(+:sx,sy,sz,cnt)
+#pragma omp parallel for reduction(+:sx,sy,sz,cnt) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i += step) {
         sx += pos[i*stride]; sy += pos[i*stride+1]; sz += pos[i*stride+2];
         cnt++;
@@ -827,7 +828,7 @@ std::array<double, 3> geometric_median_t(const T* pos, int64_t n, int stride,
     for (int it = 0; it < 8; it++) {
         double Tx = 0.0, Ty = 0.0, Tz = 0.0, Dinvs = 0.0;
         int64_t num_zeros = 0, cnt = 0;
-#pragma omp parallel for reduction(+:Tx,Ty,Tz,Dinvs,num_zeros,cnt)
+#pragma omp parallel for reduction(+:Tx,Ty,Tz,Dinvs,num_zeros,cnt) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < n; i += step) {
             const T* p = pos + i*stride;
             double dx = p[0] - y[0], dy = p[1] - y[1], dz = p[2] - y[2];
@@ -1108,7 +1109,7 @@ std::vector<ImageSize> probe_image_sizes(const DatasetParserConfig& cfg,
     std::vector<ImageSize> out(paths.size());
     if (!cfg.probe_image_size) return out;
     const int64_t n = (int64_t)paths.size();
-#pragma omp parallel for schedule(dynamic, 16)
+#pragma omp parallel for schedule(dynamic, 16) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n; i++) {
         int w = 0, h = 0;
         if (!paths[i].empty() && cfg.probe_image_size(paths[i].c_str(), &w, &h) && w > 0 &&

@@ -81,6 +81,62 @@ the same cell. Check reconstruction quality before relying on this proxy.
 `--source proximity` avoids projected overlap entirely, using camera poses.
 
 
+## A region of interest
+
+A split keeps to the dataset's region of interest (docs/notes/roi-editor.md),
+chosen as `--roi-region` chooses it for training: by default the first file in
+`<dataset>/roi/`, `off` for the whole scene, else a name or a path; the panel
+has the same dropdown once the dataset has a region. Splitting the whole scene
+and leaving the region to the trainer put parts outside it: on a 13,213-frame
+six-camera indoor capture with a box over the middle quarter of the floor
+plan, one of eleven parts had 1% of its frames seeing the box and 0.2% of its
+seeds inside, and two more had under 4% of their seeds inside.
+
+`crop_to_region` keeps the seed points inside the region and the frames that
+observe at least `--ring-min-points` of them -- with no observations (proximity,
+or no points), the frames with a ray of a 16x16 pixel grid through its hull --
+and the split runs unchanged on that subset. `uncrop_partition` maps it back:
+a frame left out is in no part (`frame_parts` -1), seeds and rings lie inside,
+and the field labels every point. The covisibility is the subset's own, so
+projection spends its whole sample budget inside the region, and the cameras
+are cut by what they see of it. The same box: 6429 frames see it, five parts
+(viewgraph) in 10.8 s against eleven in 19.4 s for the whole scene, peak RSS
+unchanged (2.8 GB, from reading the model).
+
+Inside a crop a frame outside the region stands, wherever space is handed out
+by where frames stand, at the mean of where a 16x16 grid of its rays enters the
+region (`Covisibility::anchors`; the centroid of the points it sees there when
+no ray hits). By their own places, the frames circling an object from farthest
+away were nearest to none of it: on a 178-frame orbit of a tabletop object
+with a cylinder around it, three parts left one owning 0-1% of the 26,362
+inside points (none in four) with viewgraph and Voronoi from every source, the
+farthest group (median 1.06 m against 0.95 m). With anchors the smallest part
+owns 10% (viewgraph from projection) to 25%; graph from tracks keeps its 16%.
+`own_points` starts from the nearest anchor, and Voronoi clusters frames by
+their places as before but puts each cell's site at its frames' mean anchor, so
+the site lies in the region; k-means over the anchors themselves made two-frame
+parts of the stray ones. Visibility
+weights and the field's view directions keep the real centres. The 13,213-frame
+box moved little (viewgraph mean own share of view 44% to 43%, graph unchanged)
+but its weakest Voronoi part went from 16% to 34%. `scene_partition_test`'s
+orbit case fails in three of its four combinations without anchors.
+Graph with projection makes one part of that orbit, whole scene or region --
+a limit of that pairing, not of the crop.
+
+The panel draws the chosen region before anything is computed, its own colour
+and the points outside dimmed as the training preview does, and keeps it there
+until a split of that region shows it in parts.
+
+The file records the region it read (`options.roi_region`, relative to the
+dataset when inside it, `off` for none). A partitioned run whose own
+`--roi-region` is unset trains in that one, and "Queue parts in Batch" sets it
+on the runs, so every part trains where its part and the region overlap.
+Editing the region file afterwards does not move the split; compute it again.
+
+Cropping can leave a few margin cameras in pieces of a part apart from its
+body (7-16 cameras of 1600 on the capture above with viewgraph); the graph
+method leaves such pieces on the whole scene too.
+
 ## Merge policies and bounded memory
 
 The CLI and GUI merge by reading 65,536 rows at a time. A counting pass fixes
@@ -295,8 +351,9 @@ matches the full model.
    present and are concatenated. Hard ownership, no feathering.
 9. **Region of interest while training**: a partitioned run hands its part's
    label region to the engine (`engine_set_region`), and `--roi-region` hands
-   any region JSON -- by default the first one the ROI editor saved in the
-   dataset's `roi/` (docs/notes/roi-editor.md), intersected with the part's. At every refine step `region_weight_tensor` evaluates the
+   any region JSON -- by default the one the partition was split for, else the
+   first one the ROI editor saved in the dataset's `roi/`
+   (docs/notes/roi-editor.md), intersected with the part's. At every refine step `region_weight_tensor` evaluates the
    compiled program at every splat centre and, when that is outside, at
    points spread over the splat's Gaussian (`--roi-splat-samples`) -- normal
    oriented by the nearest training camera -- and a splat with none inside
@@ -338,9 +395,10 @@ matches the full model.
 
 `partition.json` beside `partition.bin`, both written by `write_partition`:
 
-- JSON: `format`, `version`, `dataset` (absolute), `source`, `options`,
-  `num_parts`, `frame_names` (image leaves) and `frame_parts` (core label per
-  frame), `parts[k].ring` (frame indices), `cut_fraction`, `binary`.
+- JSON: `format`, `version`, `dataset` (absolute), `source`, `options`
+  (with `roi_region`, the region split), `num_parts`, `frame_names` (image
+  leaves) and `frame_parts` (core label per frame, -1 for a frame outside the
+  region), `parts[k].ring` (frame indices), `cut_fraction`, `binary`.
 - BIN: `SSPT` v2, then the `LabelField` (`SSLF` v1 for directional fields, v2 for Euclidean fields: seeds [n,4] and BVH
   nodes [m,8] as floats), the camera centres [N,3], then u8 owner per seed
   point in file order, then per part a u32 count and u32 point indices.

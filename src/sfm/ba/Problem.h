@@ -12,12 +12,15 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <limits>
 #include <numeric>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "core/Env.h"
+#include "sfm/ba/BalText.h"
 #include "sfm/core/Log.h"
 
 // Camera model registry; must match the entry points in sfm/shaders/ba/ba.slang.
@@ -439,21 +442,35 @@ inline void buildPairTables(BAProblem& P) {
 inline BAProblem loadBAL(const std::string& path, int model_id, bool shared_intrinsics) {
     if (model_id != 0 && model_id != 1)
         throw std::runtime_error("BAL loader supports snavely / snavely_f models");
-    FILE* fp = fopen(path.c_str(), "rb");
-    if (!fp) throw std::runtime_error("cannot open " + path);
-    fseek(fp, 0, SEEK_END);
-    long len = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-    std::string text(len, 0);
-    if (fread(text.data(), 1, len, fp) != (size_t)len) throw std::runtime_error("read failed");
-    fclose(fp);
+    std::string text;
+    {
+        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        if (!file) throw std::runtime_error("cannot open " + path);
+        const std::streamoff size = file.tellg();
+        if (size < 0 || uintmax_t(size) > text.max_size() ||
+            size > std::numeric_limits<std::streamsize>::max())
+            throw std::runtime_error("cannot size BAL file " + path);
+        text.resize(static_cast<size_t>(size));
+        if (!file.seekg(0) || !file.read(text.data(), static_cast<std::streamsize>(size)))
+            throw std::runtime_error("cannot read BAL file " + path);
+    }
 
-    char* s = text.data();
-    auto nextInt = [&]() { return (uint32_t)strtoul(s, &s, 10); };
-    auto nextDouble = [&]() { return strtod(s, &s); };
+    const char* s = text.c_str();
+    uint32_t nc, np, no;
+    if (!sfm::bal::readUint(s, nc) || !sfm::bal::readUint(s, np) || !sfm::bal::readUint(s, no))
+        throw std::runtime_error("Invalid BAL counts: expected camera, point and observation counts");
 
     BAProblem P;
-    uint32_t nc = nextInt(), np = nextInt(), no = nextInt();
+    const uint32_t ni = kModels[model_id].n_intr;
+    const uint64_t camera_values = 9ull * nc, point_values = 3ull * np, xy_values = 2ull * no;
+    // Each remaining value needs at least one separator and one digit.
+    if (2 * (camera_values + point_values + 4ull * no) > text.size() - (s - text.c_str()))
+        throw std::runtime_error("BAL counts exceed available data");
+    if (6ull * nc + uint64_t(ni) * (shared_intrinsics ? 1u : nc) > UINT32_MAX ||
+        np == UINT32_MAX || uint64_t(np) + 1 > P.obs_ranges.max_size() ||
+        std::max({camera_values, point_values, xy_values}) > P.points.max_size())
+        throw std::runtime_error("BAL counts exceed table limits");
+
     P.num_images = nc;
     P.num_points = np;
     P.num_obs = no;
@@ -461,17 +478,26 @@ inline BAProblem loadBAL(const std::string& path, int model_id, bool shared_intr
                     no);
 
     std::vector<uint32_t> cam_idx(no), pnt_idx(no);
-    std::vector<double> xy(2 * (size_t)no);
+    std::vector<double> xy(static_cast<size_t>(xy_values));
     for (uint32_t i = 0; i < no; i++) {
-        cam_idx[i] = nextInt();
-        pnt_idx[i] = nextInt();
-        xy[2 * (size_t)i] = nextDouble();
-        xy[2 * (size_t)i + 1] = nextDouble();
+        sfm::bal::Observation obs;
+        if (!sfm::bal::readObservation(s, nc, np, obs))
+            throw std::runtime_error("Invalid BAL observation " + std::to_string(i + 1) +
+                                     ": bad coordinate or out-of-range camera/point index");
+        cam_idx[i] = obs.camera;
+        pnt_idx[i] = obs.point;
+        xy[2 * (size_t)i] = obs.x;
+        xy[2 * (size_t)i + 1] = obs.y;
     }
-    std::vector<double> cam9(9 * (size_t)nc);
-    for (auto& v : cam9) v = nextDouble();
-    P.points.resize(3 * (size_t)np);
-    for (auto& v : P.points) v = nextDouble();
+    std::vector<double> cam9(static_cast<size_t>(camera_values));
+    for (auto& v : cam9)
+        if (!sfm::bal::readDouble(s, v)) throw std::runtime_error("Invalid BAL camera parameters");
+    if (model_id == 0)
+        for (size_t i = 6; i < cam9.size(); i += 9)
+            if (cam9[i] <= 0) throw std::runtime_error("Invalid BAL focal length for snavely");
+    P.points.resize(static_cast<size_t>(point_values));
+    for (auto& v : P.points)
+        if (!sfm::bal::readDouble(s, v)) throw std::runtime_error("Invalid BAL point coordinates");
 
     // sort observations by (point, image)
     std::vector<uint32_t> order(no);
@@ -498,7 +524,6 @@ inline BAProblem loadBAL(const std::string& path, int model_id, bool shared_intr
     for (uint32_t c = 0; c < nc; c++)
         for (int j = 0; j < 6; j++) P.poses[6 * (size_t)c + j] = cam9[9 * (size_t)c + j];
 
-    const uint32_t ni = kModels[model_id].n_intr;  // 3
     auto camIntr = [&](uint32_t c, int j) {
         double v = cam9[9 * (size_t)c + 6 + j];
         if (model_id == 0 && j == 0) v = std::log(v);  // log-focal parameterization

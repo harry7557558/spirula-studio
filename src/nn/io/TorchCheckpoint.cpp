@@ -1,6 +1,7 @@
 #include "nn/io/TorchCheckpoint.h"
 
 #include "external/miniz.h"
+#include "nn/io/Safetensors.h"
 #include "nn/core/Error.h"
 #include "nn/core/Half.h"
 
@@ -33,6 +34,7 @@ struct Value {
 };
 
 uint32_t storage_width(const std::string& dtype) {
+    if (dtype == "ComplexFloatStorage") return 8;
     if (dtype == "FloatStorage" || dtype == "IntStorage") return 4;
     if (dtype == "HalfStorage" || dtype == "BFloat16Storage" || dtype == "ShortStorage") return 2;
     if (dtype == "DoubleStorage" || dtype == "LongStorage") return 8;
@@ -48,7 +50,8 @@ bool allowed_global(const std::string& s) {
     const std::string t = s.substr(6);
     return t == "FloatStorage" || t == "HalfStorage" || t == "BFloat16Storage" ||
            t == "DoubleStorage" || t == "LongStorage" || t == "IntStorage" ||
-           t == "ShortStorage" || t == "ByteStorage" || t == "CharStorage" || t == "BoolStorage";
+           t == "ShortStorage" || t == "ByteStorage" || t == "CharStorage" || t == "BoolStorage" ||
+           t == "ComplexFloatStorage";
 }
 
 uint64_t elements(const std::vector<int64_t>& shape) {
@@ -351,8 +354,8 @@ void flatten_config(const V& v, const std::string& key,
     }
 }
 
-// {"state_dict": ...} and MoGe's {"model": ..., "model_config": ...} wrap the
-// weights; whatever sits beside them is a config, kept for config().
+// {"state_dict": ...}, Metric3D's {"model_state_dict": ...} and MoGe's {"model":
+// ..., "model_config": ...} wrap the weights; what sits beside them is config().
 V state_dict(V root, const std::string& path, std::map<std::string, std::vector<double>>& config) {
     // torch.save(tensor) pickles the tensor itself; it is read back as "".
     if (root->kind == Kind::Tensor) {
@@ -366,7 +369,8 @@ V state_dict(V root, const std::string& path, std::map<std::string, std::vector<
     NN_CHECK(root->kind == Kind::Dict, "%s: checkpoint root is not a state dictionary", path.c_str());
     V state = root;
     for (const auto& p : root->pairs)
-        if ((p.first->text == "state_dict" || p.first->text == "model") &&
+        if ((p.first->text == "state_dict" || p.first->text == "model" ||
+             p.first->text == "model_state_dict") &&
             p.second->kind == Kind::Dict) { state = p.second; break; }
     if (state != root)
         for (const auto& p : root->pairs)
@@ -383,13 +387,46 @@ constexpr uint8_t kLegacyMagic[] = {0x80, 0x02, 0x8a, 0x0a, 0x6c, 0xfc, 0x9c, 0x
 struct TorchCheckpoint::Impl {
     std::string path;
     std::map<std::string, Entry> entries;
+    std::unique_ptr<SafetensorsFile> safetensors;   // set when the file is one
     std::map<std::string, mz_uint> storages;    // ZIP: the member holding each storage
     bool legacy = false;
     std::map<std::string, uint64_t> offsets;    // legacy: the file offset of each storage
     std::map<std::string, std::vector<double>> config;
 
     void open_legacy();
+    void open_safetensors();
 };
+
+// Eight bytes of little-endian header length, then the JSON header itself.
+static bool looks_like_safetensors(const std::string& path) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    if (!f) return false;
+    const uint64_t size = (uint64_t)f.tellg();
+    uint8_t head[9] = {};
+    f.seekg(0);
+    f.read((char*)head, sizeof head);
+    if (f.gcount() != (std::streamsize)sizeof head) return false;
+    uint64_t n = 0;
+    std::memcpy(&n, head, 8);
+    return head[8] == '{' && n >= 2 && n <= size - 8;
+}
+
+void TorchCheckpoint::Impl::open_safetensors() {
+    safetensors = std::make_unique<SafetensorsFile>(path);
+    for (const std::string& name : safetensors->names()) {
+        const SafetensorsFile::Entry& se = safetensors->entry(name);
+        Entry e;
+        e.storage = name;
+        e.dtype = se.dtype == "F32" ? "FloatStorage" : se.dtype == "F16" ? "HalfStorage"
+                : se.dtype == "BF16" ? "BFloat16Storage" : se.dtype;
+        e.shape = se.shape;
+        e.stride.assign(se.shape.size(), 1);
+        for (size_t i = se.shape.size(); i-- > 1;) e.stride[i - 1] = e.stride[i] * se.shape[i];
+        e.storage_elements = elements(se.shape);
+        entries.emplace(name, std::move(e));
+    }
+    NN_CHECK(!entries.empty(), "%s: empty safetensors file", path.c_str());
+}
 
 // Pickles of the magic number, the format version, the writer's type sizes, the
 // object and its storage keys; then each storage in key order as an int64
@@ -474,6 +511,10 @@ TorchCheckpoint::TorchCheckpoint(const std::string& path) : impl_(new Impl) {
             return;
         }
     }
+    if (looks_like_safetensors(path)) {
+        impl_->open_safetensors();
+        return;
+    }
     Zip archive(path);
     std::string prefix;
     mz_uint pickle_index = 0;
@@ -545,6 +586,7 @@ struct TorchCheckpoint::Reader::Archive {
 
 TorchCheckpoint::Reader::Reader(const TorchCheckpoint& checkpoint)
     : checkpoint_(checkpoint), archive_(std::make_unique<Archive>()) {
+    if (checkpoint.impl_->safetensors) return;
     if (checkpoint.impl_->legacy) {
         archive_->file.open(checkpoint.path(), std::ios::binary);
         NN_CHECK(archive_->file, "%s: cannot open checkpoint", checkpoint.path().c_str());
@@ -555,6 +597,7 @@ TorchCheckpoint::Reader::Reader(const TorchCheckpoint& checkpoint)
 TorchCheckpoint::Reader::~Reader() = default;
 
 OnnxTensor TorchCheckpoint::Reader::read(const std::string& name) {
+    if (checkpoint_.impl_->safetensors) return checkpoint_.impl_->safetensors->read(name);
     const Entry& e = checkpoint_.entry(name);
     const std::string& path = checkpoint_.path();
     const uint64_t n = elements(e.shape);
@@ -573,7 +616,11 @@ OnnxTensor TorchCheckpoint::Reader::read(const std::string& name) {
     }
     OnnxTensor out;
     out.name = name; out.shape = e.shape; out.was_f16 = e.dtype == "HalfStorage";
-    out.data.resize((size_t)n);
+    // A complex tensor reads as torch.view_as_real does: a trailing [re, im] axis.
+    const bool complex = e.dtype == "ComplexFloatStorage";
+    const uint64_t lanes = complex ? 2 : 1;
+    if (complex) out.shape.push_back(2);
+    out.data.resize((size_t)(n * lanes));
     if (!n) return out;
     // The innermost axis decodes as one strided run; the outer axes step like an odometer.
     const Storage kind = storage_kind(e.dtype);
@@ -582,7 +629,16 @@ OnnxTensor TorchCheckpoint::Reader::read(const std::string& name) {
     std::vector<uint64_t> index(rank ? rank - 1 : 0, 0);
     uint64_t base = e.offset;
     for (uint64_t done = 0; done < n; done += inner) {
-        decode(kind, bytes.data() + (size_t)(base * width), step, out.data.data() + done, inner);
+        const uint8_t* src = bytes.data() + (size_t)(base * width);
+        float* dst = out.data.data() + done * lanes;
+        if (complex) {
+            for (uint64_t i = 0; i < inner; ++i) {
+                dst[2 * i] = raw_value<float>(src + i * step);
+                dst[2 * i + 1] = raw_value<float>(src + i * step + 4);
+            }
+        } else {
+            decode(kind, src, step, dst, inner);
+        }
         for (size_t axis = index.size(); axis-- > 0;) {
             base += (uint64_t)e.stride[axis];
             if (++index[axis] < (uint64_t)e.shape[axis]) break;

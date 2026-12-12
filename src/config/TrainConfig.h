@@ -158,8 +158,9 @@ inline bool train_choice_valid(const std::string& value, const char* choices) {
     X(float, train_resolution_divisor, 0.0f, "dataset", "basic", "")         \
     X(std::string, downscale_rounding_mode, "floor", "dataset", "advanced", "floor|ceil|round") \
     X(bool, cache_downscaled_images, true, "dataset", "advanced", "")        \
-    X(bool, progressive_resolution, false, "dataset", "basic", "")           \
+    X(std::optional<bool>, progressive_resolution, std::nullopt, "dataset", "basic", "") \
     X(int, progressive_resolution_start, 4, "dataset", "advanced", "")       \
+    X(int, progressive_resolution_min_pixels, 1920, "dataset", "advanced", "") \
     X(float, progressive_resolution_full_at, 0.3f, "dataset", "advanced", "") \
     X(std::string, progressive_resolution_schedule, "", "dataset", "advanced", "none") \
     X(bool, progressive_splat_budget, true, "dataset", "advanced", "")       \

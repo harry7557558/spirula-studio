@@ -8,13 +8,16 @@
 #include "app/gui/Ui.h"
 #include "checkpoint/SplatMerge.h"
 #include "checkpoint/SplatPly.h"
+#include "data/RoiDocument.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/Partition.h"
+#include "i18n/catalog/Roi.h"
 
 #include "imgui.h"
 #include "imgui_stdlib.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -29,6 +32,8 @@ namespace gui {
 
 namespace {
 
+constexpr float kComboW = -80.0f;   // a combo, leaving room for its label
+
 const spirula::CovisibilitySource kSources[] = {
     spirula::CovisibilitySource::Auto, spirula::CovisibilitySource::Tracks,
     spirula::CovisibilitySource::Projection, spirula::CovisibilitySource::Proximity};
@@ -39,6 +44,11 @@ const spirula::i18n::Msg* source_name(spirula::CovisibilitySource s) {
     for (int i = 0; i < 4; i++)
         if (kSources[i] == s) return kSourceNames[i];
     return &pmsg::src_auto;
+}
+
+bool same_file(const std::string& a, const std::string& b) {
+    std::error_code ec;
+    return !a.empty() && !b.empty() && (a == b || fs::equivalent(a, b, ec));
 }
 
 ImVec4 part_vec(int part, float alpha = 1.0f) {
@@ -54,11 +64,15 @@ PartitionPanel::PartitionPanel() = default;
 PartitionPanel::~PartitionPanel() {
     _cancel = true;
     if (_worker.joinable()) _worker.join();
+    if (_roi_job.valid()) _roi_job.wait();
 }
 
 void PartitionPanel::open(const std::string& dataset_dir, Hooks hooks) {
     if (_busy.load()) return;
     if (_worker.joinable()) _worker.join();
+    if (_roi_job.valid()) _roi_job.wait();   // it reads _ds
+    _roi_job = {};
+    _roi_view = RoiView{};
     _open = true;
     _dataset = dataset_dir;
     _hooks = std::move(hooks);
@@ -68,6 +82,11 @@ void PartitionPanel::open(const std::string& dataset_dir, Hooks hooks) {
     _tracks = spirula::SparseStats{};
     _part = spirula::ScenePartition{};
     _part_meshes.clear();
+    _part_roi.clear();
+    _crop = spirula::RegionCrop{};
+    _crop_key.clear();
+    _roi_files = spirula::list_roi_files(dataset_dir);
+    choose_roi("", true);
     _error.clear();
     _status.clear();
     _saved_path.clear();
@@ -155,19 +174,38 @@ void PartitionPanel::run_compute() {
         std::lock_guard<std::mutex> lk(_mu);
         opt = _compute_opt;
     }
-    const bool reuse = _cov_valid && _cov_opt.source == opt.source &&
-                       (opt.method == spirula::PartitionMethod::Voronoi || _cov.camera_graph_built) &&
-                       _cov_opt.max_projected_points == opt.max_projected_points &&
-                       _cov_opt.projection_depth_slack == opt.projection_depth_slack &&
-                       _cov_opt.proximity_neighbours == opt.proximity_neighbours;
-    if (!reuse) {
-        spirula::Covisibility cov = spirula::build_covisibility(_ds, &_tracks, opt, log, &_cancel);
-        std::lock_guard<std::mutex> lk(_mu);
-        _cov = std::move(cov);
-        _cov_opt = opt;
-        _cov_valid = true;
+    const spirula::RoiChoice choice = spirula::resolve_roi_setting(opt.roi_region, _dataset);
+    const std::shared_ptr<const spirula::Region> roi = spirula::read_roi_choice(choice);
+    opt.roi_region = spirula::roi_setting_of(choice, _dataset);
+    spirula::ScenePartition part;
+    if (roi) {
+        char key[160];
+        std::snprintf(key, sizeof key, "|%d %d %d %g %d %d", (int)opt.source,
+                      opt.method != spirula::PartitionMethod::Voronoi, opt.max_projected_points,
+                      (double)opt.projection_depth_slack, opt.proximity_neighbours, opt.ring_min_points);
+        const std::string crop_key = spirula::region_to_json(*roi) + key;
+        if (crop_key != _crop_key) {
+            _crop_key.clear();
+            _crop = spirula::crop_to_region(_ds, &_tracks, *roi, opt, log, &_cancel);
+            _crop_key = crop_key;
+        }
+        part = spirula::uncrop_partition(spirula::partition_scene(_crop.ds, _crop.cov, opt, log, &_cancel),
+                                         _ds, _crop);
+    } else {
+        const bool reuse = _cov_valid && _cov_opt.source == opt.source &&
+                           (opt.method == spirula::PartitionMethod::Voronoi || _cov.camera_graph_built) &&
+                           _cov_opt.max_projected_points == opt.max_projected_points &&
+                           _cov_opt.projection_depth_slack == opt.projection_depth_slack &&
+                           _cov_opt.proximity_neighbours == opt.proximity_neighbours;
+        if (!reuse) {
+            spirula::Covisibility cov = spirula::build_covisibility(_ds, &_tracks, opt, log, &_cancel);
+            std::lock_guard<std::mutex> lk(_mu);
+            _cov = std::move(cov);
+            _cov_opt = opt;
+            _cov_valid = true;
+        }
+        part = spirula::partition_scene(_ds, _cov, opt, log, &_cancel);
     }
-    spirula::ScenePartition part = spirula::partition_scene(_ds, _cov, opt, log, &_cancel);
     if (_cancel.load()) throw spirula::PartitionCancelled();
     std::vector<spirula::RegionMesh> meshes;
     if (part.field && !part.field->empty()) {
@@ -175,14 +213,18 @@ void PartitionPanel::run_compute() {
         const int64_t n = _ds.points.num(), stride = std::max<int64_t>(1, n / 200000);
         for (int64_t i = 0; i < n; i += stride)
             for (int r = 0; r < 3; r++) xyz.push_back((float)(_ds.points.xyz[(size_t)i * 3 + r] + _ds.center[r]));
-        const spirula::Aabb box = xyz.empty() ? part.field->bounds()
-                                              : spirula::robust_bounds(xyz.data(), (int64_t)xyz.size() / 3);
-        meshes = spirula::label_boundary_meshes(*part.field, box, 96, &_cancel);
+        spirula::Aabb box = xyz.empty() ? part.field->bounds()
+                                        : spirula::robust_bounds(xyz.data(), (int64_t)xyz.size() / 3);
+        if (roi) box = spirula::region_mesh_box(*roi, box);
+        meshes = spirula::label_boundary_meshes(*part.field, box, 96, &_cancel, roi.get());
         if (_cancel.load()) throw spirula::PartitionCancelled();
     }
     std::lock_guard<std::mutex> lk(_mu);
     _new_part = std::move(part);
     _new_meshes = std::move(meshes);
+    _new_roi = roi ? choice.path : std::string();
+    _new_roi_frames = roi ? (int64_t)_crop.frames.size() : 0;
+    _new_roi_points = roi ? (int64_t)_crop.points.size() : 0;
 }
 
 void PartitionPanel::run_merge() {
@@ -236,6 +278,9 @@ void PartitionPanel::poll() {
         case Job::Compute:
             _part = std::move(_new_part);
             _part_meshes = std::move(_new_meshes);
+            _part_roi = _new_roi;
+            _roi_frames = _new_roi_frames;
+            _roi_points = _new_roi_points;
             _part_opt = _compute_opt;
             _part_valid = true;
             _status.clear();
@@ -263,7 +308,7 @@ bool PartitionPanel::options_changed() const {
            a.max_projected_points != b.max_projected_points ||
            a.projection_depth_slack != b.projection_depth_slack ||
            a.proximity_neighbours != b.proximity_neighbours ||
-           a.source != b.source;
+           a.source != b.source || a.roi_region != b.roi_region;
 }
 
 // ---------------------------------------------------------------------------
@@ -277,7 +322,13 @@ void PartitionPanel::refresh_view() {
     const int64_t n_pts = _ds.points.num();
     const int64_t n_cam = _ds.num_cameras;
     std::vector<float> cam_rgb;
-    std::shared_ptr<const spirula::RegionOverlay> overlay;
+    // The points are drawn less the dataset's centre; the regions are in its own frame.
+    const float to_points[12] = {1, 0, 0, (float)-_ds.center[0], 0, 1, 0, (float)-_ds.center[1],
+                                 0, 0, 1, (float)-_ds.center[2]};
+    auto overlay = std::make_shared<spirula::RegionOverlay>();
+    // Per point drawn, inside the chosen region: the view dims the rest.
+    std::shared_ptr<const std::vector<uint8_t>> inside;
+    if (_roi_view.inside && (int64_t)_roi_view.inside->size() == n_pts) inside = _roi_view.inside;
     if (_part_valid && _part.num_parts > 0 && (int64_t)_part.frame_label.size() == n_cam) {
         const int solo = _show_part;
         // Which cameras and points the shown part trains on.
@@ -289,11 +340,14 @@ void PartitionPanel::refresh_view() {
         }
         cam_rgb.resize((size_t)n_cam * 3);
         for (int64_t i = 0; i < n_cam; i++) {
-            float c[3];
+            float c[3] = {0, 0, 0};
             const int label = _part.frame_label[(size_t)i];
-            spirula::part_color(label, c);
+            if (label >= 0) spirula::part_color(label, c);
             float mul = 1.0f, add = 0.0f;
-            if (solo >= 0) {
+            if (label < 0) {
+                mul = 0.0f;
+                add = 0.22f;
+            } else if (solo >= 0) {
                 if (cam_role[(size_t)i] == 0) { mul = 0.0f; add = 0.22f; }
                 else if (cam_role[(size_t)i] == 1) { spirula::part_color(solo, c); mul = 0.45f; add = 0.18f; }
             }
@@ -311,12 +365,18 @@ void PartitionPanel::refresh_view() {
             show.points.rgb.clear();
             show.points.xyz.reserve((size_t)n_pts * 3);
             show.points.rgb.reserve((size_t)n_pts * 3);
+            std::shared_ptr<std::vector<uint8_t>> shown_inside;
+            if (inside && solo >= 0) shown_inside = std::make_shared<std::vector<uint8_t>>();
+            // Outside the region it split, a point's owner trains none of it: its own colour, dimmed.
+            const std::vector<uint8_t>* split_inside =
+                inside && same_file(_part_roi, _roi_view.path) ? inside.get() : nullptr;
             for (int64_t i = 0; i < n_pts; i++) {
                 const int label = _part.point_label[(size_t)i];
                 if (solo >= 0 && !in_part[(size_t)i]) continue;
                 for (int k = 0; k < 3; k++) show.points.xyz.push_back(_ds.points.xyz[(size_t)i * 3 + k]);
+                if (shown_inside) shown_inside->push_back((*inside)[(size_t)i]);
                 float c[3];
-                if (_owner_colors) {
+                if (_owner_colors && !(split_inside && !(*split_inside)[(size_t)i])) {
                     spirula::part_color(label, c);
                     // Borrowed points (seen by the ring, owned elsewhere) fade.
                     if (solo >= 0 && label != solo)
@@ -328,25 +388,87 @@ void PartitionPanel::refresh_view() {
                 for (int k = 0; k < 3; k++)
                     show.points.rgb.push_back((uint8_t)std::lround(std::clamp(c[k], 0.0f, 1.0f) * 255.0f));
             }
+            if (shown_inside) inside = shown_inside;
         }
-        if (_show_grid && !_part_meshes.empty()) {
-            // Each part's boundary: the field is in the dataset's frame, the
-            // points it is drawn with less their centre.
-            const float to_points[12] = {1, 0, 0, (float)-_ds.center[0], 0, 1, 0, (float)-_ds.center[1],
-                                         0, 0, 1, (float)-_ds.center[2]};
-            auto ov = std::make_shared<spirula::RegionOverlay>();
+        if (_show_grid)
             for (int k = 0; k < (int)_part_meshes.size(); k++) {
                 if (solo >= 0 && k != solo) continue;
                 float c[3];
                 spirula::part_color(k, c);
-                ov->add(_part_meshes[(size_t)k], c, to_points);
+                overlay->add(_part_meshes[(size_t)k], c, to_points);
             }
-            overlay = ov;
-        }
+    }
+    // The chosen region, in its own colour, until a split of it shows it in parts.
+    if (!_roi_view.mesh.empty() && !(_part_valid && same_file(_part_roi, _roi_view.path))) {
+        const spirula::RegionOverlay::Layer plain;
+        overlay->add(_roi_view.mesh, plain.rgb, to_points);
     }
     _view.attach_preview_data(show, _post, "partition:" + _dataset, 1.0f, n_cam > 0, nullptr,
                               cam_rgb.empty() ? nullptr : cam_rgb.data());
-    _view.set_region_overlay(nullptr, overlay);
+    _view.set_region_overlay(nullptr, overlay->empty() ? nullptr : overlay, inside);
+}
+
+void PartitionPanel::choose_roi(const std::string& setting, bool reread) {
+    _opt.roi_region = setting;
+    const std::string path = spirula::resolve_roi_setting(setting, _dataset).path;
+    _roi_stale |= reread || path != _roi_path;
+    _roi_path = path;
+}
+
+void PartitionPanel::regions_changed(const std::string& dataset) {
+    std::error_code ec;
+    if (!_open || !fs::equivalent(dataset, _dataset, ec)) return;
+    _roi_files = spirula::list_roi_files(_dataset);
+    choose_roi(_opt.roi_region, true);
+}
+
+void PartitionPanel::update_roi_view() {
+    if (_roi_job.valid()) {
+        if (_roi_job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        _roi_view = _roi_job.get();
+        _view_dirty = true;
+    }
+    if (!_roi_stale || !_loaded || _job.load() == Job::Load) return;
+    _roi_stale = false;
+    if (_roi_path.empty()) {
+        if (!_roi_view.path.empty()) _view_dirty = true;
+        _roi_view = RoiView{};
+        return;
+    }
+    // _ds stays put until open() has waited for this.
+    _roi_job = std::async(std::launch::async, [path = _roi_path, ds = &_ds]() {
+        RoiView v;
+        v.path = path;
+        std::shared_ptr<const spirula::Region> roi;
+        try {
+            spirula::RoiChoice choice;
+            choice.path = path;
+            roi = spirula::read_roi_choice(choice);
+        } catch (const std::exception&) {
+            return v;   // Compute reports it
+        }
+        // Up to the scene's edge when unbounded, as the split draws its parts.
+        std::vector<float> sample;
+        const int64_t n = ds->points.num(), stride = std::max<int64_t>(1, n / 200000);
+        for (int64_t i = 0; i < n; i += stride)
+            for (int r = 0; r < 3; r++) sample.push_back((float)(ds->points.xyz[(size_t)i * 3 + r] + ds->center[r]));
+        for (int64_t i = 0; i < ds->num_cameras; i++)
+            for (int r = 0; r < 3; r++) sample.push_back((float)(ds->c2w[(size_t)i * 12 + r * 4 + 3] + ds->center[r]));
+        if (sample.empty()) return v;
+        const spirula::Aabb box =
+            spirula::region_mesh_box(*roi, spirula::robust_bounds(sample.data(), (int64_t)sample.size() / 3));
+        v.mesh = spirula::region_boundary_mesh(*roi, box, 128);
+        auto inside = std::make_shared<std::vector<uint8_t>>((size_t)n);
+        std::vector<double> at;
+        for (int64_t i0 = 0; i0 < n; i0 += 65536) {
+            const int64_t m = std::min<int64_t>(65536, n - i0);
+            at.assign(ds->points.xyz.begin() + i0 * 3, ds->points.xyz.begin() + (i0 + m) * 3);
+            for (int64_t j = 0; j < m * 3; j++) at[(size_t)j] += ds->center[(size_t)(j % 3)];
+            roi->contains_many(at.data(), m, inside->data() + i0);
+        }
+        v.inside = std::move(inside);
+        return v;
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -356,6 +478,7 @@ void PartitionPanel::refresh_view() {
 void PartitionPanel::draw() {
     if (!_open) return;
     poll();
+    update_roi_view();
     if (_view_dirty && !_busy.load()) refresh_view();
 
     const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -408,6 +531,10 @@ void PartitionPanel::draw_controls() {
         ui::TextWrapped(pmsg::status_summary,
                         {_part.num_parts, (long long)_ds.num_cameras, (long long)_ds.points.num(),
                          cut, source_name(_part.source)->get()});
+        if (!_part_roi.empty())
+            ui::TextDisabledWrapped(pmsg::log_roi, {fs::path(_part_roi).stem().string(), (long long)_roi_frames,
+                                                    (long long)_ds.num_cameras, (long long)_roi_points,
+                                                    (long long)_ds.points.num()});
     }
     ImGui::Spacing();
 
@@ -415,16 +542,17 @@ void PartitionPanel::draw_controls() {
     // ---- options ----
     {
         int m = (int)_opt.method;
-        ImGui::SetNextItemWidth(px(-80.0f));
+        ImGui::SetNextItemWidth(px(kComboW));
         if (ui::Combo(pmsg::lbl_method, &m, {&pmsg::meth_graph, &pmsg::meth_viewgraph, &pmsg::meth_voronoi}))
             _opt.method = (spirula::PartitionMethod)m;
         ui::help_on_hover(pmsg::opt_method);
     }
-    ImGui::SetNextItemWidth(px(-80.0f));
+    ImGui::SetNextItemWidth(px(kComboW));
     if (ui::Combo(pmsg::lbl_source, &_source_idx,
                   {&pmsg::src_auto, &pmsg::src_tracks, &pmsg::src_projection, &pmsg::src_proximity}))
         _opt.source = kSources[std::clamp(_source_idx, 0, 3)];
     ui::help_on_hover(pmsg::lbl_source_help);
+    draw_roi_combo();
     if (_loaded) {
         const bool tracked = spirula::tracks_usable(_ds, _tracks);
         ui::TextDisabled(pmsg::log_dataset,
@@ -511,7 +639,7 @@ void PartitionPanel::draw_controls() {
                                          fs::absolute(_dataset, ec).lexically_normal().string());
                 _saved_path = _save_path;
             }
-            _hooks.queue_batch(_saved_path, _part.num_parts);
+            _hooks.queue_batch(_saved_path, _part.num_parts, _part.options.roi_region);
             _status.clear();
         } catch (const std::exception& e) {
             _status = e.what();
@@ -524,6 +652,30 @@ void PartitionPanel::draw_controls() {
 
     ImGui::Separator();
     draw_merge();
+}
+
+// Which saved region the split keeps to, as the training screen picks one; hidden while the
+// dataset has none.
+void PartitionPanel::draw_roi_combo() {
+    namespace roimsg = spirula::i18n::msg::roi;
+    if (_roi_files.empty() && _roi_path.empty()) return;
+    auto stem = [](const std::string& p) { return fs::path(p).stem().string(); };
+    const std::string shown = _roi_path.empty() ? std::string(roimsg::train_none.get()) : stem(_roi_path);
+    ImGui::SetNextItemWidth(px(kComboW));
+    if (ui::BeginCombo(roimsg::train_label, shown.c_str())) {
+        if (ImGui::IsWindowAppearing()) _roi_files = spirula::list_roi_files(_dataset);
+        for (size_t i = 0; i < _roi_files.size(); i++) {
+            ImGui::PushID((int)i);
+            std::error_code ec;
+            const bool on = !_roi_path.empty() && fs::equivalent(_roi_path, _roi_files[i], ec);
+            if (ui::SelectableRaw(stem(_roi_files[i]), on))
+                choose_roi("roi/" + fs::path(_roi_files[i]).filename().generic_string());
+            ImGui::PopID();
+        }
+        if (ui::Selectable(roimsg::train_none, _roi_path.empty())) choose_roi("off");
+        ImGui::EndCombo();
+    }
+    ui::help_on_hover(pmsg::lbl_roi_help);
 }
 
 void PartitionPanel::draw_parts_table() {
@@ -547,11 +699,12 @@ void PartitionPanel::draw_parts_table() {
         _view_dirty = true;
     }
     ui::help_on_hover(pmsg::show_help);
+    const bool cropped = !_part_roi.empty();
     ImGui::TableNextColumn();
-    ui::TextRaw(std::to_string(_part.frame_names.size()));
+    ui::TextRaw(std::to_string(cropped ? (size_t)_roi_frames : _part.frame_names.size()));
     ImGui::TableNextColumn();
     ImGui::TableNextColumn();
-    ui::TextRaw(std::to_string(_part.point_label.size()));
+    ui::TextRaw(std::to_string(cropped ? (size_t)_roi_points : _part.point_label.size()));
 
     for (int k = 0; k < _part.num_parts; k++) {
         ImGui::TableNextRow();

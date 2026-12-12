@@ -76,6 +76,8 @@ std::vector<std::string> decode_args(const FrameExtractJob& o, const VideoFacts&
         std::snprintf(at, sizeof at, "%.6f", ((double)span.first - 0.5) / span_fps(f));
         a.insert(a.end(), {"-ss", at});
     }
+    const std::vector<std::string> threads = ffmpeg_thread_args();
+    a.insert(a.end(), threads.begin(), threads.end());
     a.insert(a.end(), {"-i", o.input, "-map",
                        stream >= 0 ? "0:" + std::to_string(stream)
                                    : "0:v:" + std::to_string(track)});

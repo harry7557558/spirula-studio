@@ -79,15 +79,31 @@ static std::string lfmt(const spirula::i18n::Msg& m,
     return spirula::i18n::format(m, a);
 }
 
-// The step setpoints a progressive-resolution run follows; throws on a bad schedule.
-static progressive::Setpoints resolution_setpoints(const TrainConfig& c) {
-    return c.progressive_resolution_schedule.empty()
-        ? progressive::automatic_setpoints(c.progressive_resolution_start,
-                                           c.progressive_resolution_full_at, c.num_iterations)
-        : progressive::parse_setpoints(c.progressive_resolution_schedule);
+namespace spirula {
+
+int progressive_short_side(const PostSplitCameras& post, const std::vector<int32_t>& train_indices) {
+    std::vector<int> sides;
+    for (const int32_t i : train_indices)
+        for (int k = 0; k < post.K_per_camera[(size_t)i]; ++k) {
+            const size_t j = (size_t)post.post_offsets[(size_t)i] + (size_t)k;
+            sides.push_back(std::min(post.post_widths[j], post.post_heights[j]));
+        }
+    if (sides.empty()) return 0;
+    std::nth_element(sides.begin(), sides.begin() + sides.size() / 2, sides.end());
+    return sides[sides.size() / 2];
 }
 
-namespace spirula {
+progressive::Setpoints resolution_setpoints(const TrainConfig& c, int short_side) {
+    const bool unset = !c.progressive_resolution.has_value();
+    if (!unset && !*c.progressive_resolution) return {};
+    if (!c.progressive_resolution_schedule.empty())
+        return progressive::parse_setpoints(c.progressive_resolution_schedule);
+    const int start = unset
+        ? progressive::automatic_start_divisor(short_side, c.progressive_resolution_min_pixels)
+        : c.progressive_resolution_start;
+    if (unset && start < 2) return {};
+    return progressive::automatic_setpoints(start, c.progressive_resolution_full_at, c.num_iterations);
+}
 
 // Recursive delete. Was nftw rather than std::filesystem::remove_all because
 // libtorch interposed its own std::filesystem symbols; torch is gone, so this
@@ -250,7 +266,7 @@ static void suppress_initial_scales(SeedSplats& s, int64_t n_distinct,
     std::vector<float> log_scales((size_t)n_distinct, -1e30f);
     std::vector<bool> has_camera((size_t)n_distinct, false);
 
-    #pragma omp parallel for schedule(dynamic, 256)
+    #pragma omp parallel for schedule(dynamic, 256) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < n_distinct; i++) {
         const float x = s.means[(size_t)i * 3 + 0];
         const float y = s.means[(size_t)i * 3 + 1];
@@ -961,13 +977,12 @@ void save_scene_transform_json(const ParsedDataset& ds, const TrainConfig& c,
 // Macro flags are written beside what they resolved to; config/TrainConfigJson.h.
 void save_config_json(const TrainConfig& c, const fs::path& out_dir,
                       const std::string& preset) {
-    FILE* f = std::fopen((out_dir / "config.json").string().c_str(), "w");
-    if (!f) throw std::runtime_error("cannot write config.json");
-    std::fprintf(f, "{\n    \"preset\": \"%s\"", preset.c_str());
+    std::string text = "{\n    \"preset\": " + json_quote(preset);
     for (const auto& [key, value] : train_config_json_pairs(c))
-        std::fprintf(f, ",\n    \"%s\": %s", key, value.c_str());
-    std::fprintf(f, "\n}\n");
-    std::fclose(f);
+        text += ",\n    " + json_quote(key) + ": " + value;
+    text += "\n}\n";
+    if (!write_file_atomic(out_dir / "config.json", text.data(), text.size()))
+        throw std::runtime_error("cannot write config.json");
 }
 
 
@@ -1124,27 +1139,20 @@ void TrainerSession::apply_partition_config(ParsedDataset& d) {
               (long long)a.ring, (long long)a.points_after}));
     if (a.missing > 0) log(lfmt(lmsg::partition_missing_frames, {(long long)a.missing}));
     if (&d == &ds && p.field) roi = std::make_shared<LabelRegion>(p.field, cfg.partition_part);
+    // The parts cover the region the partition split; unset, the run trains in that one.
+    if (&d == &ds && cfg.roi_region.empty()) cfg.roi_region = p.options.roi_region;
 }
 
 void TrainerSession::load_region() {
     const RoiChoice choice = resolve_roi_setting(cfg.roi_region, cfg.data);
-    if (choice.path.empty()) {
+    const std::shared_ptr<const Region> user = read_roi_choice(choice);
+    if (!user) {
         // Spelled out, so a resume after a region is drawn does not pick it up.
         if (cfg.roi_region.empty()) cfg.roi_region = "off";
         return;
     }
-    std::error_code ec;
-    if (!fs::is_regular_file(choice.path, ec))
-        throw std::runtime_error(lfmt(lmsg::roi_file_missing, {choice.path}));
-    std::string err;
-    std::shared_ptr<const Region> user = region_from_json(
-        json_parse_file(choice.path), fs::path(choice.path).parent_path().string(), err);
-    if (!user) throw std::runtime_error(choice.path + ": " + err);
     log(lfmt(choice.automatic ? lmsg::roi_file_auto : lmsg::roi_file, {choice.path}));
-    if (choice.automatic) {
-        const fs::path rel = fs::path(choice.path).lexically_relative(cfg.data);
-        cfg.roi_region = rel.empty() ? choice.path : rel.generic_string();
-    }
+    if (choice.automatic) cfg.roi_region = roi_setting_of(choice, cfg.data);
     // A partitioned run keeps to its part of the region.
     if (roi) {
         auto both = std::make_shared<CsgRegion>();
@@ -1215,9 +1223,10 @@ void TrainerSession::check_config() {
         log(lmsg::warn_init_ply_ignored.get());
     else if (!cfg.init_ply.empty())
         find_splat_ply(cfg.init_ply);  // before the dataset is parsed, not after
-    if (cfg.progressive_resolution) resolution_setpoints(cfg);
-    if (cfg.progressive_resolution && cfg.progressive_splat_budget)
-        progressive::resolve_budget(resolution_setpoints(cfg), cfg.progressive_splat_budget_schedule, 1, cfg.cap_max);
+    // Before the dataset: the largest size checks the most stages an unset setting can take.
+    if (const progressive::Setpoints steps = resolution_setpoints(cfg, INT_MAX);
+        !steps.empty() && cfg.progressive_splat_budget)
+        progressive::resolve_budget(steps, cfg.progressive_splat_budget_schedule, 1, cfg.cap_max);
     const bool orient_ok = (cfg.orientation_method == "up" ||
                             cfg.orientation_method == "pca" ||
                             cfg.orientation_method == "vertical" ||
@@ -1355,7 +1364,7 @@ void TrainerSession::setup_val_views() {
 }
 
 void TrainerSession::set_downscale_cache(DataManagerConfig& dm) const {
-    dm.cache_progressive_images = cfg.cache_downscaled_images && cfg.progressive_resolution;
+    dm.cache_progressive_images = cfg.cache_downscaled_images && !_resolution_stages.empty();
     dm.cache_fitted_images = cfg.cache_downscaled_images;
     dm.image_dir = (fs::path(cfg.data) / cfg.image_dir).lexically_normal().string();
     const float d = cfg.train_resolution_divisor;
@@ -1869,14 +1878,15 @@ void TrainerSession::setup_engine_steps() {
     set_alpha_config(dm, alpha_images);
     dm.mask_boundary_offset = cfg.mask_boundary_offset;
     dm.exif_quarter_turns = ds.exif_quarter_turns;
-    set_downscale_cache(dm);
     dm.deficit_sampling  = cfg.view_sampling == "deficit";
     dm.deficit_power     = cfg.view_deficit_power;
     dm.deficit_max_ratio = cfg.view_deficit_max_ratio;
-    if (cfg.progressive_resolution) {
-        for (const auto& [epoch, divisor] : progressive::to_epochs(resolution_setpoints(cfg), _batches_per_epoch))
+    const progressive::Setpoints resolution_steps =
+        resolution_setpoints(cfg, progressive_short_side(post, ds.train_indices));
+    _resolution_stages.clear();
+    if (!resolution_steps.empty()) {
+        for (const auto& [epoch, divisor] : progressive::to_epochs(resolution_steps, _batches_per_epoch))
             dm.resolution_stages.emplace_back(epoch * _batches_per_epoch, divisor);
-        _resolution_stages.clear();
         for (const auto& [from, divisor] : dm.resolution_stages)
             _resolution_stages.emplace_back((int)std::min<int64_t>(from, INT_MAX), divisor);
         if (!cfg.resume.empty()) {
@@ -1889,6 +1899,7 @@ void TrainerSession::setup_engine_steps() {
             log(divisor > 1 ? lfmt(lmsg::progressive_stage, {(long long)divisor, (long long)from})
                             : lfmt(lmsg::progressive_stage_full, {(long long)from}));
     }
+    set_downscale_cache(dm);   // after the stages, which it reads
     engine_setup_data_manager(
         dm, ds.camera_models, ds.camera_distortions,
         ds.image_filenames,
@@ -1914,11 +1925,11 @@ void TrainerSession::setup_engine_steps() {
     st = RunState{};
     st.train_frame_scale = ds.train_frame_scale;
     st.steps_per_epoch   = _batches_per_epoch;
-    if (cfg.progressive_resolution && cfg.progressive_splat_budget) {
+    if (!resolution_steps.empty() && cfg.progressive_splat_budget) {
         // Per stage on the requested switches, then moved to the epoch boundaries the
         // stages really start at; stages that land together keep the later value.
         const int64_t seeded = engine_get_cur_num_splats();
-        progressive::Budget budget = progressive::resolve_budget(resolution_setpoints(cfg),
+        progressive::Budget budget = progressive::resolve_budget(resolution_steps,
             cfg.progressive_splat_budget_schedule, seeded, cfg.cap_max);
         if (cfg.progressive_splat_budget_schedule.find(':') == std::string::npos) {
             const int64_t per = std::max(1, _batches_per_epoch);
@@ -2158,7 +2169,7 @@ std::map<std::string, float> TrainerSession::train_step(int step) {
     auto losses = engine_train_step_managed(
         step, cfg.num_iterations, cfg.primitive, sh_degree_to_use,
         cfg.packed, sc);
-    if (cfg.progressive_resolution) {
+    if (!_resolution_stages.empty()) {
         // Streamed steps can cross an epoch boundary out of order; the schedule
         // only gets finer, so a switch is the first divisor below every one before.
         const int divisor = engine_train_resolution_divisor();
@@ -2608,8 +2619,8 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
             if (!stop_requested.load() && val_m.views > 0) {
                 has_val_step = true;
                 last_val_step = completed;
-                const int div = cfg.progressive_resolution
-                    ? std::max(1, engine_train_resolution_divisor()) : 1;
+                const int div = _resolution_stages.empty()
+                    ? 1 : std::max(1, engine_train_resolution_divisor());
                 const ValidationUpdate vu =
                     val_tracker.observe(completed, val_m.psnr, val_m.ssim, div);
                 has_val_metrics = true;

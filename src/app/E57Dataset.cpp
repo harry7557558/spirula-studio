@@ -3,6 +3,7 @@
 #include "app/DepthPng.h"
 #include "app/ScanDepth.h"
 #include "core/CameraModel.h"
+#include "core/HardwareThreads.h"
 #include "data/JsonWrite.h"
 #include "data/PointCloudFile.h"
 #include "data/SparseEdit.h"
@@ -546,7 +547,7 @@ E57DatasetResult write_e57_dataset(const E57DatasetOptions& opt,
             }
             if (probes.empty()) continue;
             std::vector<double> score(turns.size(), -1.0);
-#pragma omp parallel for schedule(dynamic, 1)
+#pragma omp parallel for schedule(dynamic, 1) num_threads(spirula::omp_threads())
             for (int t = 0; t < (int)turns.size(); t++) {
                 double sum = 0;
                 int n = 0;
@@ -586,7 +587,7 @@ E57DatasetResult write_e57_dataset(const E57DatasetOptions& opt,
         std::mutex mu;
         std::exception_ptr failure;
         int64_t done = 0;
-#pragma omp parallel for schedule(dynamic, 1)
+#pragma omp parallel for schedule(dynamic, 1) num_threads(spirula::omp_threads())
         for (int k = 0; k < n; k++) {
             if (cancelled()) continue;
             {

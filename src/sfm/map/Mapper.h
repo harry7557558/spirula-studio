@@ -300,7 +300,9 @@ struct MapperOptions {
     double audit_min_shift_frac = 0.01;
     int audit_ransac_trials = 1000;
     int min_image_points = 5;          // de-register images that fall below this
-    double max_extra_param = 1.0;      // |distortion param| beyond this = bogus
+    // Distortion that moves the picture by more than this RMS fraction of each
+    // point's radius from where it started is reset (sanitizeCameras, lensDeviation).
+    double max_lens_deviation = 0.20;
     CamModel camera_model = CamModel::Radial;  // distortion model for new cameras (D29)
     // Starting intrinsics per camera id, built by sfm/core/CameraSetup.h from
     // --camera-model / --focal / EXIF (D46). A camera with no entry here falls
@@ -2187,14 +2189,35 @@ public:
             return x;
         };
         const double scale = modelScaleOf(m);
+        auto score = [&](const TwoViewMatches& p) {
+            return (int)p.matches.size() < min_matches ? -1.0
+                : pairAgreement(m, p, max_error_px, scale);
+        };
+        const size_t pairs = db_.pairs.size();
+        std::vector<double> scores;
+        constexpr int64_t grain = 256;
+        if (pairs > grain && opt_.threads != 1 && spirula::cpu_thread_limit() != 1) {
+            auto& pool = bacpu::Pool::get();
+            const int width = pool.width();
+            const int workers = opt_.threads > 0 ? std::min(opt_.threads, width) : width;
+            if (workers > 1) {
+                scores.resize(pairs);
+                const int tasks = bacpu::taskCount(pairs, grain, 8 * workers);
+                pool.run(tasks, workers, [&](int task, int) {
+                    int64_t lo, hi;
+                    bacpu::taskRange(pairs, tasks, task, lo, hi);
+                    for (int64_t i = lo; i < hi; i++) scores[i] = score(db_.pairs[i]);
+                });
+            }
+        }
         std::vector<std::pair<size_t, size_t>> against;   // pairs tested that the model does not reproduce
-        for (const TwoViewMatches& p : db_.pairs) {
-            if ((int)p.matches.size() < min_matches) continue;
+        // Consume in database order so path disputes and union roots stay unchanged.
+        for (size_t i = 0; i < pairs; i++) {
+            const TwoViewMatches& p = db_.pairs[i];
+            const double frac = scores.empty() ? score(p) : scores[i];
+            if (frac < 0) continue;
             auto a = pos.find(p.image1);
             auto b = pos.find(p.image2);
-            if (a == pos.end() || b == pos.end()) continue;
-            double frac = pairAgreement(m, p, max_error_px, scale);
-            if (frac < 0) continue;
             st.pairs_tested++;
             st.fractions.push_back(frac);
             if (frac < min_pair_frac) {
@@ -4505,7 +4528,7 @@ private:
         std::atomic<bool> failed{false};
         std::vector<std::exception_ptr> errors(todo.size());
         auto& pool = bacpu::Pool::get();
-        const int workers = opt_.threads > 0 ? std::min(opt_.threads, pool.size()) : pool.size();
+        const int workers = opt_.threads > 0 ? std::min(opt_.threads, pool.width()) : pool.width();
         pool.run((int)todo.size(), workers, [&](int i, int) {
             if (failed || cancel::requested()) return;
             try {
@@ -6616,6 +6639,21 @@ private:
         im.registered = false;
     }
 
+    // Farthest keypoint from the image centre, in that image's pixels.
+    double imageReach(uint32_t img) {
+        if (img_reach_.empty()) {
+            img_reach_.assign(db_.images.size(), 0.0);
+            for (uint32_t i = 0; i < db_.images.size(); i++) {
+                const double cx = 0.5 * feats_[i].width, cy = 0.5 * feats_[i].height;
+                double m = 0;
+                for (const Keypoint& k : feats_[i].keypoints)
+                    m = std::max(m, (k.x - cx) * (k.x - cx) + (k.y - cy) * (k.y - cy));
+                img_reach_[i] = std::sqrt(m);
+            }
+        }
+        return img < img_reach_.size() ? img_reach_[img] : 0.0;
+    }
+
     // A camera that left the physically plausible regime is pulled back in
     // rather than getting its images de-registered (where COLMAP kills the
     // images, fatal when a camera group covers many of them). If the wild
@@ -6625,6 +6663,11 @@ private:
     // reprojection filter exposes exactly the observations that depended on
     // them, and de-registration proceeds from evidence (D36).
     void sanitizeCameras() {
+        std::map<uint32_t, double> reach;  // picture radius per camera, pixels
+        for (const auto& kv : rec_.images) {
+            double& r = reach[kv.second.camera_id];
+            r = std::max(r, imageReach(kv.first));
+        }
         for (auto& kv : rec_.cameras) {
             // A held lens never moved, and a given one may start far out: a
             // maker's rational model runs k1 -6, k2 13.6 (a DJI M4E's).
@@ -6637,12 +6680,14 @@ private:
                 c.setFocal(d.focal());
                 fixed++;
             }
-            // FullOpenCV's k4..k6 are the rational denominator, but in the same
-            // normalized-radius units as k1..k3, so one threshold covers both.
-            // Measured from the start, which is zero unless a lens was given.
-            for (double Camera::*k : {&Camera::k1, &Camera::k2, &Camera::k3, &Camera::k4, &Camera::k5,
-                                      &Camera::k6, &Camera::p1, &Camera::p2, &Camera::sx1, &Camera::sy1})
-                if (std::fabs(c.*k - d.*k) > opt_.max_extra_param) { c.*k = d.*k; fixed++; }
+            // Over the disc the shorter focal sees: a focal that runs long drags
+            // the coefficients with it, and only the starting one still sees that.
+            const double rmax = reach[kv.first] / std::max(std::min(c.focal(), d.focal()), 1e-6);
+            if (lensDeviation(c, d, rmax) > opt_.max_lens_deviation)
+                for (double Camera::*k : {&Camera::k1, &Camera::k2, &Camera::k3, &Camera::k4,
+                                          &Camera::k5, &Camera::k6, &Camera::p1, &Camera::p2,
+                                          &Camera::sx1, &Camera::sy1})
+                    if (c.*k != d.*k) { c.*k = d.*k; fixed++; }
             // The mapper never has evidence to move the principal point far
             // from the center (COLMAP does not refine it at all during
             // mapping); a large excursion is BA absorbing something else.
@@ -6791,6 +6836,7 @@ private:
     FinalRelease final_;
     bool lens_prior_cpu_reported_ = false;
     std::map<uint32_t, Camera> default_cams_;  // pristine per-group defaults
+    std::vector<double> img_reach_;            // per image, see imageReach
     // Best intrinsics any admitted model has produced for each camera group,
     // with the number of images that constrained them (D45; recordCameras).
     std::map<uint32_t, std::pair<Camera, double>> cam_consensus_;

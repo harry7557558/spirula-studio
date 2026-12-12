@@ -5,6 +5,7 @@
 #include "nn/core/Log.h"
 #include "nn/io/Onnx.h"
 #include "nn/vk/Stream.h"
+#include "yolo/Classes.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -297,6 +298,8 @@ void Weights::load(const std::string& path) {
         L.linear(m + ".2", fmt("head.msk%d.2", i), {L.cols(m + ".2.weight")});
     }
     hp.nc = L.rows("model.23.one2one_cv3.0.2.weight");
+    NN_CHECK(hp.nc == kCocoCount, "'%s' scores %d classes; --text names COCO's %d, so only a "
+             "COCO-trained export is read", path.c_str(), hp.nc, kCocoCount);
     hp.nm = L.rows("model.23.one2one_cv4.0.2.weight");
     L.linear("model.23.proto.feat_refine.0.conv", "proto.refine0", {hp.ch[1]});
     L.linear("model.23.proto.feat_refine.1.conv", "proto.refine1", {hp.ch[2]});

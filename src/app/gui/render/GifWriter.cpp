@@ -2,6 +2,8 @@
 
 #include "app/gui/render/GifWriter.h"
 
+#include "core/HardwareThreads.h"
+
 #include <cstddef>
 #include <algorithm>
 #include <cmath>
@@ -194,7 +196,7 @@ std::vector<uint8_t> gif_encode_frame(const uint8_t* rgb, int w, int h, int colo
 
     // Nearest palette entry for every bin.
     std::vector<uint8_t> lut(kBins);
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int i = 0; i < kBins; i++) {
         const int c[3] = {((i >> (2 * kBits)) << (8 - kBits)) + 4,
                           (((i >> kBits) & (kSide - 1)) << (8 - kBits)) + 4,
@@ -216,7 +218,7 @@ std::vector<uint8_t> gif_encode_frame(const uint8_t* rgb, int w, int h, int colo
         2, 50, 14, 62, 1, 49, 13, 61, 34, 18, 46, 30, 33, 17, 45, 29,
         10, 58, 6, 54, 9, 57, 5, 53, 42, 26, 38, 22, 41, 25, 37, 21};
     std::vector<uint8_t> idx((size_t)w * h);
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
             const uint8_t* p = rgb + ((size_t)y * w + x) * 3;

@@ -5,6 +5,7 @@
 
 #include "checkpoint/SplatCodecs.h"
 #include "checkpoint/SplatTransform.h"
+#include "core/HardwareThreads.h"
 #include "core/Similarity.h"
 #include "external/miniz.h"
 #include "external/zstd/zstd.h"
@@ -13,7 +14,6 @@
 #include <array>
 #include <cstring>
 #include <optional>
-#include <thread>
 
 namespace spirula::codec {
 namespace {
@@ -336,7 +336,7 @@ void write_spz(const SplatCloud& c, const std::string& path, const SplatWriteOpt
     const float fixed = float(1 << kFractionalBits), limit = float(1 << 23);
     bool out_of_range = false;
 
-#pragma omp parallel for schedule(static) reduction(|| : out_of_range)
+#pragma omp parallel for schedule(static) reduction(|| : out_of_range) num_threads(spirula::omp_threads())
     for (int64_t s = 0; s < c.num; ++s) {
         const size_t i = size_t(s);
         for (int a = 0; a < 3; ++a) {
@@ -391,7 +391,7 @@ void write_spz(const SplatCloud& c, const std::string& path, const SplatWriteOpt
         std::vector<std::vector<uint8_t>> packed;
         ZSTD_CCtx* z = ZSTD_createCCtx();
         ZSTD_CCtx_setParameter(z, ZSTD_c_compressionLevel, 12);
-        ZSTD_CCtx_setParameter(z, ZSTD_c_nbWorkers, int(std::clamp(std::thread::hardware_concurrency(), 1u, 16u)));
+        ZSTD_CCtx_setParameter(z, ZSTD_c_nbWorkers, int(std::clamp(spirula::hardware_threads(), 1u, 16u)));
         for (const auto* b : blocks) {
             if (b->empty()) continue;
             std::vector<uint8_t> dst(ZSTD_compressBound(b->size()));

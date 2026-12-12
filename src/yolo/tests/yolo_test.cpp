@@ -2,10 +2,11 @@
 // network's numbers are tools/yolo/compare_ort.py's job -- we do not own
 // these weights and cannot embed a golden copy.
 //
-//   ./build_vulkan/yolo_test                                    # every cached checkpoint, synthetic canvas, or SKIP
-//   ./build_vulkan/yolo_test --model ID|PATH --image IMG [--text "person; car"] [--conf F]
+//   ./build_vulkan/yolo_test                                    # SKIP: no weights are downloaded
+//   ./build_vulkan/yolo_test --model FILE [--model FILE ...]    # each through a synthetic canvas
+//   ./build_vulkan/yolo_test --model FILE --image IMG [--text "person; car"] [--conf F]
 //                            [--img-size N] [--out mask.png] [--repeat N]
-//   ./build_vulkan/yolo_test --model ID|PATH --npy input.npy --dump DIR      # raw head, for the parity script
+//   ./build_vulkan/yolo_test --model FILE --npy input.npy --dump DIR         # raw head, for the parity script
 
 #include "yolo/Yolo.h"
 
@@ -73,13 +74,14 @@ std::vector<int> parse_classes(const std::string& text) {
 
 // The Predictor is a local here so it is gone before main() shuts the device down.
 int run(int argc, char** argv) {
-    std::string model, image, text, out, npy_in, dump;
+    std::vector<std::string> models;
+    std::string image, text, out, npy_in, dump;
     float conf = 0.25f;
     int   img_size = 640, repeat = 1;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&] { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
-        if (a == "--model") model = next();
+        if (a == "--model") models.push_back(next());
         else if (a == "--image") image = next();
         else if (a == "--text") text = next();
         else if (a == "--out") out = next();
@@ -91,55 +93,42 @@ int run(int argc, char** argv) {
     }
     nn::set_log_level(2);
     try {
-        if (model.empty()) {
-            // Every cached checkpoint, since the arena is planned from each one's
-            // widths and forwardRaw reserves that plan and nothing more.
-            int ran = 0;
-            const std::string ids = yolo::model_id_list();
-            for (size_t a = 0; a < ids.size();) {
-                const size_t b = std::min(ids.find(", ", a), ids.size());
-                const yolo::ModelSource* src = yolo::find_model_source(ids.substr(a, b - a));
-                a = b + 2;
-                const std::string path = nn::cached_path(src->onnx);
-                if (!fs::exists(path)) continue;
-                yolo::Predictor p;
-                p.load(src->id);
-                if (!yolo::is_checkpoint(path) ||
-                    !head_finite(p.forwardRaw(synthetic_canvas(640, 640), 640, 640))) {
-                    std::printf("FAIL: %s\n", src->id);
-                    return 1;
-                }
-                std::printf("%s ok\n", src->id);
-                ++ran;
-            }
-            std::printf(ran ? "ok\n" : "SKIP: no YOLO checkpoint cached\n");
+        if (models.empty()) {
+            std::printf("SKIP: no weights (--model <yolo26?-seg.onnx>)\n");
             return 0;
         }
+        // Each file through a synthetic canvas, since the arena is planned from
+        // each one's widths and forwardRaw reserves that plan and nothing more.
+        if (models.size() > 1 || (image.empty() && npy_in.empty())) {
+            for (const std::string& m : models) {
+                const nn::WeightsIdentity who = yolo::identify(m);
+                std::printf("identify %s: %s\n", m.c_str(),
+                            who.ids.empty() ? who.what.c_str() : who.ids[0].c_str());
+                yolo::Predictor p;
+                p.load(m);
+                // The masker is handed the chosen file, which it has to recognise.
+                if (who.ids.empty() || !yolo::is_checkpoint(m) ||
+                    !head_finite(p.forwardRaw(synthetic_canvas(640, 640), 640, 640))) {
+                    std::printf("FAIL: %s\n", m.c_str());
+                    return 1;
+                }
+                std::printf("%s ok\n", who.ids[0].c_str());
+            }
+            std::printf("ok\n");
+            return 0;
+        }
+        const std::string model = models.front();
         yolo::Predictor p;
         p.load(model);
-        // The masker is handed the cached file, which it has to recognise.
-        if (const yolo::ModelSource* src = yolo::find_model_source(model)) {
-            if (!yolo::is_checkpoint(nn::cached_path(src->onnx))) {
-                std::printf("FAIL: %s is not recognised as a YOLO26 checkpoint\n",
-                            nn::cached_path(src->onnx).c_str());
-                return 1;
-            }
-        }
 
         // ---- raw head over a prepared canvas: the parity path --------------
-        if (!npy_in.empty() || image.empty()) {
+        if (!npy_in.empty()) {
             std::vector<float> chw;
-            int H = 640, W = 640;
-            if (!npy_in.empty()) {
-                std::vector<int64_t> shape;
-                NN_CHECK(nn::read_npy_f32(npy_in, chw, shape) && shape.size() == 4 &&
-                             shape[0] == 1 && shape[1] == 3,
-                         "%s is not a [1, 3, H, W] float32 array", npy_in.c_str());
-                H = (int)shape[2];
-                W = (int)shape[3];
-            } else {
-                chw = synthetic_canvas(H, W);
-            }
+            std::vector<int64_t> shape;
+            NN_CHECK(nn::read_npy_f32(npy_in, chw, shape) && shape.size() == 4 &&
+                         shape[0] == 1 && shape[1] == 3,
+                     "%s is not a [1, 3, H, W] float32 array", npy_in.c_str());
+            const int H = (int)shape[2], W = (int)shape[3];
             yolo::RawOutputs r;
             for (int k = 0; k < repeat; ++k) {
                 const double t0 = nn::now_ms();

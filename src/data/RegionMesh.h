@@ -25,11 +25,12 @@ RegionMesh region_boundary_mesh(const Region& r, const Aabb& box, int cells_long
 // The box to mesh `r` in: all of a bounded region however far past the
 // scene, padded 5%; an unbounded one up to `scene`'s edge.
 Aabb region_mesh_box(const Region& r, const Aabb& scene);
-// One mesh per label of the field, from one pass of queries over the grid;
-// {} once `cancel` is set.
+// One mesh per label of the field, from one pass of queries over the grid,
+// each clipped to `within` when given; {} once `cancel` is set.
 std::vector<RegionMesh> label_boundary_meshes(const LabelField& f, const Aabb& box,
                                               int cells_long_axis = 96,
-                                              const std::atomic<bool>* cancel = nullptr);
+                                              const std::atomic<bool>* cancel = nullptr,
+                                              const Region* within = nullptr);
 
 // 1st..99th percentile of the points per axis, padded by a tenth: a box one
 // stray point far away cannot blow up.

@@ -1,5 +1,6 @@
 // Engine Adam + per-splat regularization optimizer step.
 
+#include "core/HardwareThreads.h"
 #include "engine/Engine.h"
 #include "backend/api/Optimizer.h"
 #include "shaders/screen_layout.h"
@@ -46,7 +47,7 @@ static void encode_sh_rows_impl(QuantizedTensor<BITS, 256>& q,
         const int64_t nb = std::min(chunk, b_end - b0);
         packed.assign((size_t)(nb * span_bytes), 0);
         mm.assign((size_t)nb, float2{0.0f, 0.0f});
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t j = 0; j < nb; j++) {
             const int64_t b = b0 + j;
             auto each = [&](auto&& fn) {

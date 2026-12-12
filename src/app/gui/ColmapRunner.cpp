@@ -513,8 +513,7 @@ void ColmapRunner::run(ColmapJob job) {
                 " (completed stages are reused)");
         PrepJob pj = prep_job(job);
         std::string identity_error;
-        if (!snapshot_frame_sources(pj, identity_error, &_prog, &_cancel))
-            return fail(identity_error);
+        if (!snapshot_frame_sources(pj, identity_error)) return fail(identity_error);
         const DatasetRecord rec = read_plan_record(ws.string(), pj);
         const PlanRequest req = job.request;
         DatasetPlan plan = plan_dataset(plan_job(job, pj), prior, rec, req);
@@ -994,7 +993,7 @@ void ColmapRunner::run(ColmapJob job) {
         take_dense(job);
         job.dense.config.image_colors = source_colors(pj);
         plan = plan_dataset(plan_job(job, pj), prior, rec, req, &plan, Step::Dense);
-        verify_dense_reuse(plan,ws.string(),_cancel);
+        verify_dense_reuse(plan, ws.string());
         say(Step::Dense);
         if (makes(plan[Step::Dense].act)) {
             record.begin(Step::Dense, dense_fields(job.dense), {"roma.ply"});

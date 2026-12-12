@@ -3,6 +3,7 @@
 #include "checkpoint/SplatTransform.h"
 
 #include "checkpoint/SplatPly.h"
+#include "core/HardwareThreads.h"
 #include "core/SphericalBeta.h"
 
 #include <cmath>
@@ -46,7 +47,7 @@ void transform_splats(SplatCloud& c, const Sim3& T) {
     const SplatTransform xf(T, c.basis());
     if (xf.is_identity()) return;
     const int64_t K = c.coeffs();
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
     for (int64_t i = 0; i < c.num; i++)
         xf.apply(&c.means[(size_t)i * 3], &c.quats[(size_t)i * 4],
                  &c.scales[(size_t)i * 3],

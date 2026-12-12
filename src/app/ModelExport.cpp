@@ -7,6 +7,7 @@
 #include "checkpoint/Resume.h"
 #include "checkpoint/SplatYUp.h"
 #include "core/ColorSpace.h"
+#include "core/HardwareThreads.h"
 #include "i18n/catalog/ModelExport.h"
 
 #include <algorithm>
@@ -211,7 +212,7 @@ ExportResult export_model(const ExportSource& s, const ExportOptions& o, const s
     const bool y_up = export_y_up(s, o);
     if (y_up) {
         const spirula::SplatYUp turn;
-#pragma omp parallel for schedule(static)
+#pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < c.num; ++i)
             turn.apply(&c.means[size_t(i) * 3], &c.quats[size_t(i) * 4], K ? &c.features_sh[size_t(i) * K] : nullptr,
                        basis);

@@ -537,8 +537,7 @@ StepRecord legacy_frames(const std::string& workspace, const PrepJob& now) {
     r.fields = frames_fields(j);
     r.fields.erase(std::remove_if(r.fields.begin(), r.fields.end(),
                                   [](const StepField& f) {
-                                      return f.key == "frame_indices" || f.key == "source_inventory" ||
-                                             f.key == "source_content";
+                                      return f.key == "frame_indices" || f.key == "source_inventory";
                                   }),
                    r.fields.end());
     for (StepField& f : r.fields)
@@ -752,10 +751,10 @@ StepFields frames_fields(const PrepJob& job) {
         if (input_in_dataset(job, in)) continue;
         const std::string scope = scope_of(in.subdir);
         add(f, "input", scope, norm_path(in.path));
-        add(f, "source_inventory", scope, frame_source_identity(job, in, false));
         const size_t index = input_index(job, in);
-        if (index < job.source_content.size())
-            add(f, "source_content", scope, job.source_content[index]);
+        add(f, "source_inventory", scope,
+            index < job.source_identity.size() ? job.source_identity[index]
+                                                 : frame_source_identity(job, in));
         // A 360 file's lens is half its sphere, listed as pano_lenses below.
         if (in.active_lens >= 0 && !in.pano360.valid())
             add(f, "active_lens", scope, lens_dirs(job, in).front());
@@ -1063,11 +1062,10 @@ StepFields geometry_fields(const GeometryJob& g) {
     return f;
 }
 
-void verify_dense_reuse(DatasetPlan& plan, const std::string& dataset, const std::atomic<bool>& cancel) {
+void verify_dense_reuse(DatasetPlan& plan, const std::string& dataset) {
     auto& step = plan[Step::Dense];
     if (step.act != Act::Reuse) return;
-    auto check = [&] { if (cancel.load()) throw std::runtime_error("dense verification cancelled"); };
-    if (!spirula::dense::artifact_inputs_verified(dataset,check)) {
+    if (!spirula::dense::artifact_complete(dataset, true)) {
         step.act = Act::Redo; step.why = Why::Stale; step.ask = false;
     }
 }
@@ -1220,10 +1218,11 @@ DatasetPlan plan_dataset(const PlanJob& job, const WorkspaceState& ws,
         fr.can_keep = false;
         fr.ask = true;
     } else {
+        // Older records also carry a SHA-256 of the source bytes, which is no
+        // longer taken; the inventory beside it identifies the source.
         StepFields recorded = rf.fields;
-        if (job.prep.source_content.empty())
-            recorded.erase(std::remove_if(recorded.begin(), recorded.end(),
-                [](const StepField& f) { return f.key == "source_content"; }), recorded.end());
+        recorded.erase(std::remove_if(recorded.begin(), recorded.end(),
+            [](const StepField& f) { return f.key == "source_content"; }), recorded.end());
         compare(fr, rf, diff(recorded, frames_fields(job.prep)));
         // A rule no looser than the one the frames were made with keeps only
         // frames the dataset already has, each with its camera. It is applied
@@ -1271,8 +1270,7 @@ DatasetPlan plan_dataset(const PlanJob& job, const WorkspaceState& ws,
     if (!fixed(Step::Frames) && ws.frames && !req.redo_frames) {
         bool identity_changed = false;
         for (const FieldChange& c : fr.changes)
-            identity_changed = identity_changed || c.key == "source_inventory" ||
-                               c.key == "source_content";
+            identity_changed = identity_changed || c.key == "source_inventory";
         if (identity_changed) {
             set(fr, Act::Redo, Why::Stale);
             fr.can_keep = false;

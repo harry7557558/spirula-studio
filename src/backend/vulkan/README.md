@@ -397,7 +397,10 @@ every pipeline in it fails to create. So `(int*)(float* addr)` is out
 `(float3*)(float* p)`. `float3*` is worse than the cast: `packed_float3`
 pointer arithmetic hits the same bug with the pointer's own `ulong`, so
 `background_sh.slang` addresses SH coefficients as flat `float*` and calls
-the `float*` overloads.
+the `float*` overloads. The cast is kept on the address when the pointer is a
+function parameter, so macOS builds compile `atomic_add_f32`'s CAS loop
+`[noinline]` (`SS_CAS_FLOAT_ADD_CALL`; SPIRV-Cross still inlines it in MSL).
+The float-add selector loads those CAS blobs on Apple GPUs too.
 
 Beyond those, MoltenVK compiles every shader with Metal fast-math unless
 told not to. `VulkanContext::init()` turns it off through

@@ -16,7 +16,6 @@
 #include "app/SphereLenses.h"
 #include "app/LogLuts.h"
 #include "app/Tools.h"
-#include "app/cli/ModelLicense.h"
 #include "i18n/catalog/Cli.h"
 #include "i18n/catalog/Data.h"
 #include "i18n/catalog/SamHelp.h"
@@ -198,8 +197,9 @@ void usage() {
     help_row("    --360-orient <y,p,r>", H::xh_360_orient);
 
     std::fprintf(stderr, "\n%s\n", H::xh_masking.get());
-    for (const std::string& l : spirula::i18n::wrap(H::model_kinds.get(), 76))
-        std::fprintf(stderr, "  %s\n", l.c_str());
+    for (const auto* m : {&H::model_kinds, &H::model_kinds_yolo})
+        for (const std::string& l : spirula::i18n::wrap(m->get(), 76))
+            std::fprintf(stderr, "  %s\n", l.c_str());
     help_row("    --model <file>", H::xh_model);
     help_row("    --detector <id>", H::opt_detector);
     help_row("    --detector-threshold <f>", H::opt_detector_threshold);
@@ -463,8 +463,6 @@ int sam_cli_extract(int argc, char** argv) {
     // SS_VK_DEVICE would leak the choice into unrelated children.
     if (o.validate) set_env("SS_VK_VALIDATION", "1");
     if (o.profile) set_env("SS_PROFILE", "1");
-
-    if (!o.model.empty() && !app::require_model_license(o.model)) return 2;
 
     const fs::path input(o.input);
     const fs::path base = o.out_dir.empty()

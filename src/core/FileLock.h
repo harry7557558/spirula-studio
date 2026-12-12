@@ -36,9 +36,9 @@ public:
             throw Busy("cannot acquire exclusive run lock: " + file.string());
         if (handle_ == INVALID_HANDLE_VALUE)
             throw std::runtime_error("cannot acquire exclusive run lock: " + file.string());
-        FILE_ATTRIBUTE_TAG_INFO attrs{};
-        if (!GetFileInformationByHandleEx(handle_, FileAttributeTagInfo, &attrs, sizeof(attrs)) ||
-            (attrs.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!GetFileInformationByHandle(handle_, &info) ||
+            (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) {
             CloseHandle(handle_);
             throw std::runtime_error("run lock is inaccessible or redirected: " + file.string());
         }

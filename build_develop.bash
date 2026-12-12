@@ -57,6 +57,9 @@ bash tools/check_i18n.sh || exit 1
 # __FILE__ goes through SS_FILE (src/core/SourcePath.h).
 bash tools/check_file_macro.sh >/dev/null || { bash tools/check_file_macro.sh; exit 1; }
 
+# The CPU thread limit reaches an OpenMP region only through its num_threads().
+bash tools/check_omp_threads.sh >/dev/null || { bash tools/check_omp_threads.sh; exit 1; }
+
 # The embedded fonts are subset to the characters the catalogs use, so editing
 # a translation can outgrow them. Cheap: no network, no fontTools.
 if command -v python3 >/dev/null 2>&1; then
@@ -76,13 +79,12 @@ bash tools/check_sam_guard.sh >/dev/null || { bash tools/check_sam_guard.sh; exi
 bash tools/mask_editor_checks/survivors.sh >/dev/null ||
     { bash tools/mask_editor_checks/survivors.sh | command grep '^FAIL'; exit 1; }
 
-# The licence dialog has no unit seam either; this pins that its Accept records
-# through the store the CLI reads.
-bash tools/license_checks/survivors.sh >/dev/null ||
-    { bash tools/license_checks/survivors.sh | command grep '^FAIL'; exit 1; }
+# Settings writes and downloads have no unit seam either; this pins them as text.
+bash tools/gui_checks/survivors.sh >/dev/null ||
+    { bash tools/gui_checks/survivors.sh | command grep '^FAIL'; exit 1; }
 
-# The embedded licence texts are generated from LICENSES/; a stale copy would show
-# the user terms other than the file says.
+# The embedded licence texts are generated from LICENSES/ and the vendored
+# notices; a stale copy would show the user terms other than the file says.
 if command -v python3 >/dev/null 2>&1; then
     python3 tools/gen_license_texts.py --check ||
         { echo "src/core/LicenseTexts.cpp is stale: python3 tools/gen_license_texts.py"; exit 1; }

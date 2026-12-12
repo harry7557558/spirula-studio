@@ -721,30 +721,19 @@ SS_MSG(exif_orientation_help,
 // ===========================================================================
 
 SS_MSG(features_help,
-    EN("Which detector and descriptor; the aliked and loma ones are learned and "
-       "fetch a checkpoint on first use"),
-    JA("どの検出器と記述子を使うか。aliked と loma のものは学習済みで、初回に"
-       "チェックポイントを取得します"),
-    ZH_HANS("使用哪种检测子与描述子；aliked 与 loma 系列是学习得到的，首次使用时会下载检查点"),
-    ZH_HANT("使用哪種偵測子與描述子；aliked 與 loma 系列是學習得到的，首次使用時會下載檢查點"),
-    KO("어떤 검출기와 기술자를 쓸지. aliked 와 loma 계열은 학습된 것이라 처음 쓸 때 "
-       "체크포인트를 내려받습니다"),
-    DE("Welcher Detektor und Deskriptor; die aliked- und loma-Varianten sind gelernt und "
-       "holen beim ersten Gebrauch einen Prüfpunkt"),
-    FR("Quel détecteur et quel descripteur ; les variantes aliked et loma sont apprises "
-       "et téléchargent un point de contrôle au premier usage"),
-    ES("Qué detector y qué descriptor; las variantes aliked y loma son aprendidas y "
-       "descargan un punto de control la primera vez"),
-    PT("Qual detector e qual descritor; as variantes aliked e loma são aprendidas e "
-       "baixam um ponto de verificação no primeiro uso"),
-    IT("Quale rivelatore e quale descrittore; le varianti aliked e loma sono apprese e "
-       "scaricano un checkpoint al primo uso"),
-    NL("Welke detector en descriptor; de aliked- en loma-varianten zijn geleerd en halen "
-       "bij het eerste gebruik een controlepunt op"),
-    RU("Какой детектор и дескриптор; варианты aliked и loma обучены и при первом "
-       "использовании скачивают контрольную точку"),
-    TR("Hangi bulucu ve betimleyici; aliked ve loma olanlar öğrenilmiştir ve ilk "
-       "kullanımda bir denetim noktası indirir"));
+    EN("Which detector and descriptor; aliked fetches a learned checkpoint on first use, loma reads the files chosen with `spirula weights`"),
+    JA("どの検出器と記述子を使うか。aliked は初回に学習済みチェックポイントを取得し、loma は `spirula weights` で選んだファイルを読みます"),
+    ZH_HANS("使用哪种检测子与描述子；aliked 首次使用时下载学习得到的检查点，loma 读取通过 `spirula weights` 选择的文件"),
+    ZH_HANT("使用哪種偵測子與描述子；aliked 首次使用時下載學習得到的檢查點，loma 讀取透過 `spirula weights` 選擇的檔案"),
+    KO("어떤 검출기와 기술자를 쓸지. aliked 는 처음 쓸 때 학습된 체크포인트를 내려받고, loma 는 `spirula weights` 로 고른 파일을 읽습니다"),
+    DE("Welcher Detektor und Deskriptor; aliked holt beim ersten Gebrauch einen gelernten Prüfpunkt, loma liest die mit `spirula weights` gewählten Dateien"),
+    FR("Quel détecteur et quel descripteur ; aliked télécharge un point de contrôle appris au premier usage, loma lit les fichiers choisis avec `spirula weights`"),
+    ES("Qué detector y qué descriptor; aliked descarga un punto de control aprendido la primera vez, loma lee los archivos elegidos con `spirula weights`"),
+    PT("Qual detector e qual descritor; aliked baixa um ponto de verificação aprendido no primeiro uso, loma lê os arquivos escolhidos com `spirula weights`"),
+    IT("Quale rivelatore e quale descrittore; aliked scarica un checkpoint appreso al primo uso, loma legge i file scelti con `spirula weights`"),
+    NL("Welke detector en descriptor; aliked haalt bij het eerste gebruik een geleerd controlepunt op, loma leest de bestanden gekozen met `spirula weights`"),
+    RU("Какой детектор и дескриптор; aliked при первом использовании скачивает обученную контрольную точку, loma читает файлы, выбранные через `spirula weights`"),
+    TR("Hangi bulucu ve betimleyici; aliked ilk kullanımda öğrenilmiş bir denetim noktası indirir, loma `spirula weights` ile seçilen dosyaları okur"));
 
 SS_MSG(max_features_help,
     EN("Keypoints kept per image with --features sift, the largest scales first"),
@@ -1115,19 +1104,19 @@ SS_MSG(flexglue_cache_help,
     TR("FlexGlue özellikleri GPU'da kalan görüntüler, her biri 4 MB"));
 
 SS_MSG(flexglue_model_help,
-    EN("Path to flexglue.pth, overriding the fetched one"),
-    JA("flexglue.pth へのパス。取得済みのものを上書きします"),
-    ZH_HANS("flexglue.pth 的路径，覆盖已下载的那个"),
-    ZH_HANT("flexglue.pth 的路徑，覆蓋已下載的那個"),
-    KO("flexglue.pth 경로. 내려받은 것을 대신합니다"),
-    DE("Pfad zu flexglue.pth, der die geholte Datei ersetzt"),
-    FR("Chemin de flexglue.pth, qui remplace celui téléchargé"),
-    ES("Ruta de flexglue.pth, que sustituye al descargado"),
-    PT("Caminho de flexglue.pth, que substitui o baixado"),
-    IT("Percorso di flexglue.pth, che sostituisce quello scaricato"),
-    NL("Pad naar flexglue.pth, dat het opgehaalde vervangt"),
-    RU("Путь к flexglue.pth, заменяющему скачанный"),
-    TR("flexglue.pth yolu; indirilenin yerine geçer"));
+    EN("Path to flexglue.pth, used instead of the file chosen with `spirula weights`"),
+    JA("flexglue.pth へのパス。`spirula weights` で選んだファイルの代わりに使います"),
+    ZH_HANS("flexglue.pth 的路径，代替通过 `spirula weights` 选择的文件"),
+    ZH_HANT("flexglue.pth 的路徑，代替透過 `spirula weights` 選擇的檔案"),
+    KO("flexglue.pth 경로. `spirula weights` 로 고른 파일 대신 씁니다"),
+    DE("Pfad zu flexglue.pth, statt der mit `spirula weights` gewählten Datei"),
+    FR("Chemin de flexglue.pth, utilisé à la place du fichier choisi avec `spirula weights`"),
+    ES("Ruta de flexglue.pth, en lugar del archivo elegido con `spirula weights`"),
+    PT("Caminho de flexglue.pth, em vez do arquivo escolhido com `spirula weights`"),
+    IT("Percorso di flexglue.pth, al posto del file scelto con `spirula weights`"),
+    NL("Pad naar flexglue.pth, in plaats van het bestand gekozen met `spirula weights`"),
+    RU("Путь к flexglue.pth вместо файла, выбранного через `spirula weights`"),
+    TR("flexglue.pth yolu; `spirula weights` ile seçilen dosyanın yerine kullanılır"));
 
 SS_MSG(flexglue_images_help,
     EN("The image folder the features were extracted from: FlexGlue reads the "
@@ -3247,38 +3236,38 @@ SS_MSG(check_help,
 // ===========================================================================
 
 SS_MSG(threads_help,
-    EN("Host worker threads: two-view verification, and the mapper's per-point and per-image passes; 0 is every core, 1 is serial, and results do not depend on the count"),
-    JA("ホスト側のワーカースレッド数。2 視点の検証と、マッパーの点ごと・画像ごとのパスに使います。0 で全コア、1 で逐次。結果はこの数に依存しません"),
-    ZH_HANS("主机端工作线程数：用于双视图验证以及建图器逐点、逐图像的处理；0 表示全部核心，1 表示串行，结果与线程数无关"),
-    ZH_HANT("主機端工作執行緒數：用於雙視圖驗證以及建圖器逐點、逐影像的處理；0 表示全部核心，1 表示串行，結果與執行緒數無關"),
-    KO("호스트 작업 스레드 수: 두 시점 검증과 매퍼의 점별·이미지별 처리에 씁니다. 0 이면 모든 코어, 1 이면 직렬이며, 결과는 이 수에 좌우되지 않습니다"),
-    DE("Arbeitsthreads auf dem Host: Zweiansichtsprüfung sowie die punkt- und bildweisen Durchgänge des Kartierers;\n0 heißt jeder Kern, 1 seriell, und die Ergebnisse hängen nicht von der Zahl ab"),
-    FR("Fils de travail côté hôte : vérification à deux vues, et passes du cartographe par point et par image ;\n0 vaut tous les cœurs, 1 est séquentiel, et les résultats ne dépendent pas du nombre"),
-    ES("Hilos de trabajo en el anfitrión: verificación de dos vistas y pasadas del cartógrafo por punto y por imagen;\n0 son todos los núcleos, 1 es en serie, y los resultados no dependen del número"),
-    PT("Threads de trabalho no hospedeiro: verificação de duas vistas e passagens do cartógrafo por ponto e por imagem;\n0 são todos os núcleos, 1 é em série, e os resultados não dependem do número"),
-    IT("Thread di lavoro sull'host: verifica a due viste e passaggi del cartografo per punto e per immagine; 0 significa ogni core, 1 seriale, e i risultati non dipendono dal numero"),
-    NL("Werkthreads op de host: tweebeeldverificatie en de per-punt- en per-beeldgangen van de kaartmaker; 0 is elke kern, 1 is serieel, en de uitkomsten hangen niet van het aantal af"),
-    RU("Рабочие потоки на хосте: двухвидовая проверка и проходы построителя по точкам и по изображениям; 0 -- все ядра, 1 -- последовательно, а результаты от их числа не зависят"),
-    TR("Ana makinedeki işçi iş parçacıkları: iki görüşlü doğrulama ile haritalayıcının nokta ve görüntü başına geçişleri;\n0 tüm çekirdekler, 1 sıralı demektir ve sonuçlar sayıya bağlı değildir"));
+    EN("Host worker threads: two-view verification, and the mapper's per-point and per-image passes; 0 is the CPU thread limit, 1 is serial, and results do not depend on the count"),
+    JA("ホスト側のワーカースレッド数。2 視点の検証と、マッパーの点ごと・画像ごとのパスに使います。0 で CPU スレッド上限、1 で逐次。結果はこの数に依存しません"),
+    ZH_HANS("主机端工作线程数：用于双视图验证以及建图器逐点、逐图像的处理；0 表示 CPU 线程上限，1 表示串行，结果与线程数无关"),
+    ZH_HANT("主機端工作執行緒數：用於雙視圖驗證以及建圖器逐點、逐影像的處理；0 表示 CPU 執行緒上限，1 表示串行，結果與執行緒數無關"),
+    KO("호스트 작업 스레드 수: 두 시점 검증과 매퍼의 점별·이미지별 처리에 씁니다. 0 이면 CPU 스레드 한도, 1 이면 직렬이며, 결과는 이 수에 좌우되지 않습니다"),
+    DE("Arbeitsthreads auf dem Host: Zweiansichtsprüfung sowie die punkt- und bildweisen Durchgänge des Kartierers;\n0 heißt CPU-Thread-Limit, 1 seriell, und die Ergebnisse hängen nicht von der Zahl ab"),
+    FR("Fils de travail côté hôte : vérification à deux vues, et passes du cartographe par point et par image ;\n0 vaut la limite de threads CPU, 1 est séquentiel, et les résultats ne dépendent pas du nombre"),
+    ES("Hilos de trabajo en el anfitrión: verificación de dos vistas y pasadas del cartógrafo por punto y por imagen;\n0 es el límite de hilos de CPU, 1 es en serie, y los resultados no dependen del número"),
+    PT("Threads de trabalho no hospedeiro: verificação de duas vistas e passagens do cartógrafo por ponto e por imagem;\n0 é o limite de threads de CPU, 1 é em série, e os resultados não dependem do número"),
+    IT("Thread di lavoro sull'host: verifica a due viste e passaggi del cartografo per punto e per immagine; 0 è il limite CPU, 1 seriale; il numero non cambia i risultati"),
+    NL("Werkthreads op de host: tweebeeldverificatie en de per-punt- en per-beeldgangen van de kaartmaker; 0 is de CPU-limiet, 1 serieel; het aantal verandert de uitkomst niet"),
+    RU("Рабочие потоки на хосте: двухвидовая проверка и проходы построителя по точкам и по изображениям; 0 -- лимит потоков CPU, 1 -- последовательно; от числа результаты не зависят"),
+    TR("Ana makinedeki işçi iş parçacıkları: iki görüşlü doğrulama ile haritalayıcının nokta ve görüntü başına geçişleri;\n0 CPU iş parçacığı sınırı, 1 sıralı demektir ve sonuçlar sayıya bağlı değildir"));
 
 SS_MSG(decode_threads_help,
-    EN("Image decode threads; 0 is every core, 1 decodes inline"),
-    JA("画像デコードのスレッド数。0 で全コア、1 ならその場でデコードします"),
-    ZH_HANS("图像解码线程数；0 表示全部核心，1 表示就地解码"),
-    ZH_HANT("影像解碼執行緒數；0 表示全部核心，1 表示就地解碼"),
-    KO("이미지 디코딩 스레드 수. 0 이면 모든 코어, 1 이면 제자리에서 디코딩합니다"),
-    DE("Threads für die Bilddekodierung; 0 heißt jeder Kern, 1 dekodiert inline"),
-    FR("Fils de décodage d'images ; 0 vaut tous les cœurs, 1 décode sur place"),
-    ES("Hilos de descodificación de imágenes; 0 son todos los núcleos, 1 "
+    EN("Image decode threads; 0 is the CPU thread limit, 1 decodes inline"),
+    JA("画像デコードのスレッド数。0 で CPU スレッド上限、1 ならその場でデコードします"),
+    ZH_HANS("图像解码线程数；0 表示 CPU 线程上限，1 表示就地解码"),
+    ZH_HANT("影像解碼執行緒數；0 表示 CPU 執行緒上限，1 表示就地解碼"),
+    KO("이미지 디코딩 스레드 수. 0 이면 CPU 스레드 한도, 1 이면 제자리에서 디코딩합니다"),
+    DE("Threads für die Bilddekodierung; 0 heißt CPU-Thread-Limit, 1 dekodiert inline"),
+    FR("Fils de décodage d'images ; 0 vaut la limite de threads CPU, 1 décode sur place"),
+    ES("Hilos de descodificación de imágenes; 0 es el límite de hilos de CPU, 1 "
        "descodifica en el sitio"),
-    PT("Threads de decodificação de imagens; 0 são todos os núcleos, 1 "
+    PT("Threads de decodificação de imagens; 0 é o limite de threads de CPU, 1 "
        "decodifica no lugar"),
-    IT("Thread di decodifica delle immagini; 0 significa ogni core, 1 decodifica "
+    IT("Thread di decodifica delle immagini; 0 è il limite di thread CPU, 1 decodifica "
        "sul posto"),
-    NL("Threads voor beelddecodering; 0 is elke kern, 1 decodeert ter plekke"),
-    RU("Потоки декодирования изображений; 0 -- все ядра, 1 -- декодировать на "
+    NL("Threads voor beelddecodering; 0 is de CPU-threadlimiet, 1 decodeert ter plekke"),
+    RU("Потоки декодирования изображений; 0 -- лимит потоков CPU, 1 -- декодировать на "
        "месте"),
-    TR("Görüntü çözme iş parçacıkları; 0 tüm çekirdekler, 1 yerinde çözer"));
+    TR("Görüntü çözme iş parçacıkları; 0 CPU iş parçacığı sınırı, 1 yerinde çözer"));
 
 SS_MSG(decode_budget_help,
     EN("Memory the decode pool may hold in flight, in MB"),

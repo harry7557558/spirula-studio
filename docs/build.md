@@ -16,11 +16,19 @@ compiling its own copy.
 
 Always build through the dev scripts.
 
-`spirula --licenses` prints the embedded AprilTag BSD-2-Clause license and
-the OpenCV Apache-2.0 license for its ArUco tables, including their copyright
-notices. These texts travel with the executable on both backends, including
-headless builds. `tools/gen_license_texts.py` reads the vendored license files
+`spirula --licenses` prints the license of every piece of third-party code
+compiled into the build, with its copyright notice: AprilTag (BSD-2-Clause),
+the OpenCV Apache-2.0 license for its ArUco tables, Zstandard (BSD-3-Clause),
+GoPro Labs' GP-Log2 LUT generator (Apache-2.0), the RoMa v2 and FlexGlue
+ports and `npy.hpp` (MIT) where those are built, and in GUI builds Dear ImGui
+(MIT) and the embedded fonts (SIL OFL 1.1: Source Sans 3, Source Code Pro,
+Noto Sans CJK). With the inference layer it then prints the licenses of the
+model weights Spirula can download: SAM 2.1, Grounding DINO and BiRefNet. These
+texts travel with the executable on both backends, including headless builds.
+Nobody is asked to accept them. `tools/gen_license_texts.py` reads the vendored license files
 directly; regenerate its committed output when those files change.
+`LICENSES/MIT-ImGui.txt` is Dear ImGui's LICENSE.txt at the tag
+`cmake/SsApps.cmake` fetches; copy it again when that tag moves.
 
 ## CMake layout
 
@@ -93,7 +101,7 @@ from one checkout and neither reconfigures the other.
 | option | default | effect |
 |---|---|---|
 | `SS_BACKEND` | `cuda` | `cuda` \| `vulkan`. `vulkan` builds the portable engine layer + `backend/vulkan/` **without the CUDA toolkit**. |
-| `SS_BUILD_GUI` | `ON` | the graphical application (`spirula` with no arguments); FetchContent's GLFW 3.4 + Dear ImGui v1.92.8 (needs network once). `OFF` builds only the command-line tools, which need neither a display nor GL and fetch nothing. |
+| `SS_BUILD_GUI` | `ON` | the graphical application (`spirula` with no arguments); FetchContent's GLFW 3.5.1 + Dear ImGui v1.92.8 (needs network once). `OFF` builds only the command-line tools, which need neither a display nor GL and fetch nothing. |
 | `SS_SEPARATE_TOOLS` | `OFF` | *also* build `spirula-sfm` and `spirula-sam` standalone — same code, but neither links the engine (24 MB vs the combined 61 MB) |
 | `SS_BUILD_BACKEND_TESTS` | `OFF` | build `backend/tests/*` (CUDA branch; Vulkan always builds them) |
 | `SS_DEBUG_SYMBOLS` | `OFF` | host `-g`, CUDA cubin lineinfo, `slangc -g2`. Bloats binaries substantially — profiling/debugging only. |
@@ -153,7 +161,7 @@ of issue.
 
 ## Lints
 
-Seven checks guard the source. Each fails the build, and each skips itself when
+Eight checks guard the source. Each fails the build, and each skips itself when
 its interpreter is missing — none of them is a dependency of a fresh checkout.
 
 | check | what it refuses |
@@ -163,10 +171,11 @@ its interpreter is missing — none of them is a dependency of a fresh checkout.
 | `tools/check_font_coverage.py` | a translation that outgrew the embedded font subsets |
 | `tools/check_comments.sh` | a comment citing a file that is not in the tree |
 | `tools/check_file_macro.sh` | a bare `__FILE__` where [`SS_FILE`](../src/core/SourcePath.h) belongs |
+| `tools/check_omp_threads.sh` | an OpenMP parallel region without `num_threads()`, which the [CPU thread limit](architecture.md#cpu-threads) needs |
 | `tools/check_comment_length.py` | a comment block over the [budget](../AGENTS.md#budget) |
 | `tools/check_winmacro.py` | an identifier `<windows.h>` defines as a macro ([`tools/windows_macros.txt`](../tools/windows_macros.txt)) |
 
-The first five run from `build_develop.bash` only. The last two also run from
+The first six run from `build_develop.bash` only. The last two also run from
 CMake (`cmake/SsChecks.cmake`) as the `ss_check_comment_length` and
 `ss_check_winmacro` targets, which every other target is made to depend on — so
 a bare `ninja`, a `make`, or `cmake --build build --target spirula` fails on

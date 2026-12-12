@@ -3,14 +3,13 @@
 // numbers -- we do not own these weights and cannot embed a golden copy. That
 // is tools/moge/compare_ort.py's job (and check_refiner.py's for MoGe-3).
 //
-//   ./build_vulkan/moge_test                        # cached checkpoints, or SKIP
-//   ./build_vulkan/moge_test --fetch                # download them first
-//   ./build_vulkan/moge_test --model M --image IMG.jpg [--num-tokens N] [--repeat N]
+//   ./build_vulkan/moge_test                        # SKIP: no weights are downloaded
+//   ./build_vulkan/moge_test --model FILE [--image IMG.jpg] [--num-tokens N] [--repeat N]
 //       [--refine-steps N]
 //   SS_MOGE_DUMP=/tmp/ours ./build_vulkan/moge_test --model M --image IMG.jpg
 
 #include "moge/Moge.h"
-#include "moge/model/Fetch.h"
+#include "moge/model/Variants.h"
 #include "moge/model/Recover.h"
 
 #include "nn/core/Error.h"
@@ -170,7 +169,6 @@ void run_one(const std::string& model, const std::string& image, int max_size,
 int main(int argc, char** argv) {
     std::string model, image;
     int max_size = 0, num_tokens = 1800, repeat = 1, refine_steps = 3;
-    bool fetch = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--model" && i + 1 < argc) model = argv[++i];
@@ -179,7 +177,6 @@ int main(int argc, char** argv) {
         else if (a == "--num-tokens" && i + 1 < argc) num_tokens = std::atoi(argv[++i]);
         else if (a == "--repeat" && i + 1 < argc) repeat = std::atoi(argv[++i]);
         else if (a == "--refine-steps" && i + 1 < argc) refine_steps = std::atoi(argv[++i]);
-        else if (a == "--fetch") fetch = true;
         else {
             std::fprintf(stderr, "unknown argument '%s'\n", a.c_str());
             return 2;
@@ -191,20 +188,12 @@ int main(int argc, char** argv) {
         test_recover();
 
         if (!model.empty()) {
+            const nn::WeightsIdentity who = moge::identify(model);
+            std::printf("identify: %s\n", who.ids.empty() ? who.what.c_str() : who.ids[0].c_str());
+            check(!who.ids.empty(), "the file is a MoGe variant this port runs");
             run_one(model, image, max_size, num_tokens, repeat, refine_steps);
         } else {
-            int ran = 0;
-            for (const char* id : {"moge2-vits", "moge2-vitb", "moge2-vitl", "moge3-vitl"}) {
-                const moge::ModelSource* src = moge::find_model_source(id);
-                if (!src) continue;
-                std::error_code ec;
-                if (!fetch && !fs::exists(nn::cached_path(src->checkpoint), ec)) continue;
-                run_one(id, image, max_size, num_tokens, repeat, refine_steps);
-                ++ran;
-            }
-            if (ran == 0)
-                std::printf("SKIP: no cached checkpoint (--fetch downloads them, or "
-                            "--model <path.onnx|.pt>)\n");
+            std::printf("SKIP: no weights (--model <file.onnx|.pt|.safetensors>)\n");
         }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "\nerror: %s\n", e.what());

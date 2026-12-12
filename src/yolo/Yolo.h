@@ -4,7 +4,7 @@
 // ultralytics 8.4's block.py / head.py; src/yolo/README.md.
 
 #include "nn/io/Image.h"
-#include "yolo/model/Fetch.h"
+#include "yolo/model/Variants.h"
 
 #include <cstdint>
 #include <memory>
@@ -13,8 +13,8 @@
 
 namespace yolo {
 
-// Whether `path` is for this loader: any `.onnx` file, unopened. Predictor::load
-// refuses one that is not a YOLO26 instance-segmentation export.
+// Whether `path` is for this loader: a `.onnx` name, or an ONNX file by its
+// first bytes. Predictor::load refuses one that is not a YOLO26 -seg export.
 bool is_checkpoint(const std::string& path);
 
 int         class_count();
