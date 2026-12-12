@@ -128,7 +128,34 @@ void set_packed_lenses(PrepInput& s, int width, int height, bool unstitched) {
 }
 
 
-PrepInput make_source(const std::string& path, bool use_found_masks) {
+void probe_photo_subfolders(PrepInput& s) {
+    s.has_root_photos = false;
+    s.available_subfolders.clear();
+    s.subfolders_probed = false;
+    if (s.is_video || s.path.empty()) return;
+    std::error_code ec;
+    if (!fs::is_directory(s.path, ec)) return;
+    for (const std::string& rel : camera_subfolders(s.path)) {
+        if (rel.empty()) s.has_root_photos = true;
+        else s.available_subfolders.push_back(rel);
+    }
+    s.subfolders_probed = true;
+}
+
+void refresh_photo_input_props(PrepInput& s) {
+    if (s.is_video || s.path.empty()) return;
+    const SubfolderFilter filter = subfolder_filter(s);
+    s.packed_lenses = probe_packed_lenses(s.path, filter);
+    if (s.packed_lenses >= 2) s.rig = kRigOwn;
+    if (s.packed_lenses >= 2)
+        s.pano360_fit.fisheye = packed_photo_stitch(first_packed_photo(s.path, filter));
+    else
+        s.pano360_fit.fisheye = {};
+    s.heif = folder_has_heif(s.path, filter);
+}
+
+PrepInput make_source(const std::string& path, bool use_found_masks,
+                      bool include_subfolders) {
     std::error_code ec;
     PrepInput s;
     s.path = path;
@@ -138,11 +165,11 @@ PrepInput make_source(const std::string& path, bool use_found_masks) {
     if (!s.is_video) {
         resolve_photo_folder(path, s.path, s.mask_dir);
         if (!use_found_masks) s.mask_dir.clear();
-        s.packed_lenses = probe_packed_lenses(s.path);
-        if (s.packed_lenses >= 2) s.rig = kRigOwn;
-        // Insta360 photos can be stitched, as their videos are.
-        if (s.packed_lenses >= 2) s.pano360_fit.fisheye = packed_photo_stitch(first_packed_photo(s.path));
-        s.heif = folder_has_heif(s.path);
+        probe_photo_subfolders(s);
+        // Smart default: auto-include subfolders only when the root has no photos.
+        if (!include_subfolders && s.has_root_photos && !s.available_subfolders.empty())
+            s.include_subfolders = false;
+        refresh_photo_input_props(s);
     }
     s.camera_model = default_lens(s);
     return s;
@@ -213,7 +240,10 @@ void refresh_subcameras(std::vector<PrepInput>& sources) {
         std::vector<std::string> found;
         if (!s.is_video && !s.path.empty()) {
             std::error_code ec;
-            if (fs::is_directory(s.path, ec)) found = camera_subfolders(s.path);
+            if (fs::is_directory(s.path, ec)) {
+                if (!s.subfolders_probed) probe_photo_subfolders(s);
+                found = camera_subfolders(s.path, subfolder_filter(s));
+            }
         }
         // One folder is a nested layout, not a choice to make.
         if (found.size() < 2) {
@@ -262,13 +292,18 @@ void guess_source_rigs(std::vector<PrepInput>& sources, bool force) {
         std::error_code ec;
         const auto opts = fs::directory_options::follow_directory_symlink |
                           fs::directory_options::skip_permission_denied;
+        const SubfolderFilter filter = g.sub < 0 ? subfolder_filter(in) : SubfolderFilter{};
         // A subcamera's images sit directly in its folder; an input's may be
         // nested, and matching is by path relative to it, as the rig's is.
         for (fs::recursive_directory_iterator it(dir, opts, ec), end;
              !ec && it != end; it.increment(ec)) {
             if (image_discovery::skip_cache(it)) continue;
-            if (g.sub >= 0) it.disable_recursion_pending();
+            if (it->is_directory(ec)) {
+                if (g.sub >= 0 || !filter.include_subfolders) it.disable_recursion_pending();
+                continue;
+            }
             if (!it->is_regular_file(ec) || !is_image_file(it->path())) continue;
+            if (g.sub < 0 && !filter.allows(rel_folder(it->path(), dir))) continue;
             fs::path rel = it->path().lexically_relative(dir);
             c.images.push_back(rel.replace_extension().generic_string());
         }
@@ -296,14 +331,15 @@ std::string workspace_base(const std::vector<PrepInput>& sources, bool& exact) {
         const fs::path p(sources[0].path);
         if (sources[0].is_video) {
             base = (p.parent_path() / (p.stem().string() + "_dataset")).string();
-        } else if (named_images(p) && !sources[0].heif) {
+        } else if (named_images(p) && !sources[0].heif &&
+                   subfolder_filter(sources[0]).unrestricted()) {
             // A dataset folder: images/ (and masks/) are already where every
             // parser looks for them, so the reconstruction belongs beside them
             // as sparse/ -- in that folder, not in a copy of it with a suffix.
             base = p.parent_path().string();
             exact = true;
         } else if (named_images(p)) {
-            // ... unless they are HEIC, whose JPEGs need an images/ of their own.
+            // ... unless they are HEIC or filtered, which write into a new dataset.
             base = p.parent_path().string() + "_dataset";
         } else {
             base = sources[0].path + "_dataset";
@@ -485,7 +521,7 @@ bool source_pixel_size(const PrepInput& s, const std::string& ffmpeg_exe,
         h = f.height;
     } else {
         if (!fs::is_directory(s.path, ec)) return false;
-        if (!DatasetPrep::first_image_dims(s.path, w, h)) return false;
+        if (!DatasetPrep::first_image_dims(s.path, w, h, subfolder_filter(s))) return false;
     }
     return w > 0 && h > 0;
 }

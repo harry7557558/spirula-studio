@@ -11,6 +11,7 @@
 
 #include "app/FrameLook.h"
 #include "app/Pano360Probe.h"
+#include "app/gui/SubfolderFilter.h"
 
 #include <atomic>
 #include <cstdint>
@@ -68,6 +69,7 @@ struct PreviewSource {
     // For a panel whose frames come with a camera: the camera describes the
     // stored pixels, and turning them would leave the two disagreeing.
     bool photos_as_stored = false;
+    SubfolderFilter subfolders;
 };
 
 // Whether a preview may decode on the inference device now, and the lock a

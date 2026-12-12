@@ -96,7 +96,15 @@ void GuiApp::write_run_settings(std::ofstream& f) {
         line("sequential", cfg_str(s.sequential));
         if (!s.use_imu) line(s.is_video ? "imu" : "attitude", cfg_str(false));
         if (!s.use_gps) line("gps", cfg_str(false));
+        if (!s.is_video && !s.include_subfolders) line("subfolders", "none");
+        else if (!s.is_video && !s.excluded_subfolders.empty()) {
+            std::string ex;
+            for (const std::string& d : s.excluded_subfolders)
+                ex += (ex.empty() ? "" : ", ") + d;
+            line("excluded_subfolders", ex);
+        }
     }
+    line("include_subfolders", cfg_str(_include_subfolders));
     line("use_found_masks", cfg_str(_use_found_masks));
     line("flip_found_masks", cfg_str(_flip_found_masks));
     line("masking_enabled", cfg_str(_mask_enable));

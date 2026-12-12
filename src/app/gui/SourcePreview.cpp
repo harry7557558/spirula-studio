@@ -254,7 +254,8 @@ std::string SourcePreview::reload_key(const PreviewInput& in) const {
                     std::to_string(in.src.image_is_linear.value_or(false)) +
                     std::to_string(in.src.image_is_linear.has_value());
     // A video draws both lenses whichever is kept; a photo shows the one kept.
-    if (in.kind == PreviewInput::Kind::Photos) k += '\n' + std::to_string(in.src.lens);
+    if (in.kind == PreviewInput::Kind::Photos)
+        k += '\n' + std::to_string(in.src.lens) + '\n' + in.src.subfolders.key();
     // The layout and what it is unwrapped into too: a MAX 2's layout can
     // change once its frames have been read, or by the user's choice.
     if (in.pano.valid())
@@ -357,7 +358,8 @@ void SourcePreview::start_listing() {
         try {
             if (in.kind == PreviewInput::Kind::Photos) {
                 std::map<std::string, int> sizes;
-                for (const DatasetPrep::ImageSize& s : DatasetPrep::image_sizes(in.path, in.mask_dir)) {
+                for (const DatasetPrep::ImageSize& s :
+                     DatasetPrep::image_sizes(in.path, in.mask_dir, in.src.subfolders)) {
                     if (_cancel.load()) return;
                     PhotoItem it;
                     it.name = s.name;

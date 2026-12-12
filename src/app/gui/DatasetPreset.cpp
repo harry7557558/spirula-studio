@@ -46,6 +46,7 @@ namespace {
     X("resume",                     sfm.prep.resume)                          \
     X("photo_import",               sfm.prep.photo_import)                    \
     X("use_found_masks",            use_found_masks)                          \
+    X("include_subfolders",         include_subfolders)                       \
     X("flip_found_masks",           sfm.prep.flip_found_masks)                \
     X("video_fps",                  sfm.prep.video_fps)                       \
     X("adaptive_fps",               sfm.prep.adaptive_fps)                    \

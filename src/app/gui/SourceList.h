@@ -28,7 +28,13 @@ void set_packed_lenses(PrepInput& s, int width, int height, bool unstitched);
 // One picked path -> the input it describes, with the defaults its kind wants.
 // A folder resolves to the images/ under it and the masks beside them, which
 // is what makes the row show the folder that will actually be indexed.
-PrepInput make_source(const std::string& path, bool use_found_masks);
+PrepInput make_source(const std::string& path, bool use_found_masks,
+                      bool include_subfolders = true);
+
+// Populate has_root_photos and available_subfolders from disk.
+void probe_photo_subfolders(PrepInput& s);
+// Recompute packed_lenses, pano360_fit.fisheye, and heif using s's SubfolderFilter.
+void refresh_photo_input_props(PrepInput& s);
 
 // What only a probe can answer: the 360 packing a file carries and how many
 // lens tracks it holds. Asked once per input -- an input already probed costs

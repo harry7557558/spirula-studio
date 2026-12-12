@@ -64,6 +64,7 @@ static void test_dataset_preset() {
     gui::DatasetSettings& s = p.s;
     s.colmap_engine = true;
     s.use_found_masks = false;
+    s.include_subfolders = true;
     s.border_enable = true;
     s.mask_model_id = "sam2.1_hiera_large";
     s.mask_detector_id = "gdino-base";
@@ -211,6 +212,7 @@ static void test_dataset_preset() {
     const gui::DatasetSettings& b = back.s;
     CHECK_EQ(b.colmap_engine, s.colmap_engine);
     CHECK_EQ(b.use_found_masks, s.use_found_masks);
+    CHECK_EQ(b.include_subfolders, s.include_subfolders);
     CHECK_EQ(b.border_enable, s.border_enable);
     CHECK_EQ(b.mask_model_id, s.mask_model_id);
     CHECK_EQ(b.mask_detector_id, s.mask_detector_id);

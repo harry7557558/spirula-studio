@@ -29,6 +29,7 @@ struct DatasetSettings {
     std::string mask_model_id = "sam2.1-base-plus";
     std::string mask_detector_id = "gdino-base";   // a TextDetector, ModelCache.h
     bool use_found_masks = true;
+    bool include_subfolders = false;
     bool border_enable = false;
     // The video rows' Sequential switches, which a preset has no rows to hold:
     // on when every video hands its frame order to the reconstruction.

@@ -289,7 +289,12 @@ void collect_preview_frames(PreviewSource& src, int offers,
                             fs::directory_options::follow_directory_symlink, ec), end;
          !cancel.load() && !ec && it != end; it.increment(ec)) {
         if (image_discovery::skip_cache(it)) continue;
-        if (it->is_regular_file(ec) && is_image_file(it->path()))
+        if (it->is_directory(ec)) {
+            if (!src.subfolders.include_subfolders) it.disable_recursion_pending();
+            continue;
+        }
+        if (it->is_regular_file(ec) && is_image_file(it->path()) &&
+            src.subfolders.allows(rel_folder(it->path(), src.input)))
             all_files.push_back(it->path().string());
     }
     if (cancel.load()) return;

@@ -10,16 +10,19 @@ namespace gui {
 
 namespace {
 
-std::string probe_key(const std::string& path, const std::string& ffmpeg_exe) {
-    return path + '\n' + ffmpeg_exe;
+std::string probe_key(const std::string& path, const std::string& ffmpeg_exe,
+                      const SubfolderFilter& filter) {
+    const std::string fk = filter.key();
+    return fk.empty() ? path + '\n' + ffmpeg_exe : path + '\n' + ffmpeg_exe + '\n' + fk;
 }
 
 SourceProbeInfo probe(const std::string& path, const std::string& ffmpeg_exe,
-                      bool video, const std::shared_ptr<DecodeGate>& gate,
+                      bool video, const SubfolderFilter& filter,
+                      const std::shared_ptr<DecodeGate>& gate,
                       const std::atomic<bool>& cancel) {
     SourceProbeInfo out;
     if (!video) {
-        out.color = probe_photo_color(path, cancel);
+        out.color = probe_photo_color(path, cancel, filter);
         out.done = true;
         return out;
     }
@@ -65,9 +68,10 @@ SourceProbeInfo probe(const std::string& path, const std::string& ffmpeg_exe,
 SourceProbe::~SourceProbe() { stop(); }
 
 SourceProbeInfo SourceProbe::get(const std::string& path,
-                                 const std::string& ffmpeg_exe, bool video) {
+                                 const std::string& ffmpeg_exe, bool video,
+                                 const SubfolderFilter& filter) {
     if (path.empty()) return {};
-    const std::string key = probe_key(path, ffmpeg_exe);
+    const std::string key = probe_key(path, ffmpeg_exe, filter);
     std::unique_lock<std::mutex> lk(_mu);
     auto it = _known.find(key);
     SourceProbeInfo answer;
@@ -87,7 +91,7 @@ SourceProbeInfo SourceProbe::get(const std::string& path,
         _known[key] = answer;
     }
     auto cancel = std::make_shared<std::atomic<bool>>(false);
-    _queue.push_back({_generation, key, path, ffmpeg_exe, video, cancel});
+    _queue.push_back({_generation, key, path, ffmpeg_exe, video, filter, cancel});
     if (!_worker.joinable()) _worker = std::thread([this] { run(); });
     lk.unlock();
     _cv.notify_one();
@@ -124,8 +128,8 @@ void SourceProbe::run() {
             _queue.pop_front();
             _active_cancel = request.cancel;
         }
-        SourceProbeInfo info = probe(request.path, request.ffmpeg_exe, request.video, _gate,
-                                     *request.cancel);
+        SourceProbeInfo info = probe(request.path, request.ffmpeg_exe, request.video,
+                                     request.filter, _gate, *request.cancel);
         std::lock_guard<std::mutex> lk(_mu);
         if (_active_cancel == request.cancel) _active_cancel.reset();
         if (request.generation == _generation) _known[request.key] = info;
