@@ -6738,6 +6738,87 @@ SS_MSG(stencil_rows_shared_help,
     TR("Bu satırın ve {0} karelerine oturtulmuş tek bir mercek çemberi. Daraltma "
        "hepsine uygulanır."));
 
+SS_MSG(stencil_border_menu_hint,
+    EN("Click for choices that change every row at once."),
+    JA("クリックすると、全行をまとめて変える選択肢が出ます。"),
+    ZH_HANS("点击可一次更改所有行。"),
+    ZH_HANT("點擊可一次更改所有行。"),
+    KO("클릭하면 모든 행을 한 번에 바꿀 수 있습니다."),
+    DE("Klicken, um alle Zeilen auf einmal zu ändern."),
+    FR("Cliquez pour modifier toutes les lignes à la fois."),
+    ES("Haga clic para cambiar todas las filas a la vez."),
+    PT("Clique para mudar todas as linhas de uma vez."),
+    IT("Fai clic per cambiare tutte le righe insieme."),
+    NL("Klik om alle rijen tegelijk te wijzigen."),
+    RU("Нажмите, чтобы изменить все строки сразу."),
+    TR("Tüm satırları birden değiştirmek için tıklayın."));
+
+SS_MSG(stencil_border_all_off,
+    EN("Turn all off"), JA("すべてオフ"), ZH_HANS("全部不裁"), ZH_HANT("全部不裁"),
+    KO("모두 안 함"), DE("Alle aus"), FR("Tout désactiver"), ES("Desactivar todos"),
+    PT("Desligar todos"), IT("Disattiva tutti"), NL("Alles uit"), RU("Отключить все"),
+    TR("Tümünü kapat"));
+
+SS_MSG(stencil_border_unshare,
+    EN("Stop sharing"), JA("共有をやめる"), ZH_HANS("取消共用"), ZH_HANT("取消共用"),
+    KO("공유 해제"), DE("Nicht mehr teilen"), FR("Ne plus partager"),
+    ES("Dejar de compartir"), PT("Deixar de compartilhar"), IT("Non condividere più"),
+    NL("Niet meer delen"), RU("Отменить общий круг"), TR("Paylaşmayı bırak"));
+
+SS_MSG(stencil_border_unshare_help,
+    EN("Each row that cuts its border fits its own circle, from its own frames only."),
+    JA("黒枠を切り落とす各行が、自分のフレームだけからレンズ円を求めます。"),
+    ZH_HANS("每个裁掉黑边的行只用自己的帧拟合自己的镜头圆。"),
+    ZH_HANT("每個裁掉黑邊的行只用自己的影格擬合自己的鏡頭圓。"),
+    KO("테두리를 잘라내는 각 행이 자기 프레임만으로 렌즈 원을 맞춥니다."),
+    DE("Jede Zeile, die den Rand wegschneidet, passt ihren eigenen Kreis nur an ihre "
+       "eigenen Bilder an."),
+    FR("Chaque ligne qui découpe le bord ajuste son propre cercle, sur ses seules "
+       "images."),
+    ES("Cada fila que recorta el borde ajusta su propio círculo, solo con sus "
+       "fotogramas."),
+    PT("Cada linha que recorta a borda ajusta o próprio círculo, só com os seus "
+       "quadros."),
+    IT("Ogni riga che ritaglia il bordo adatta il proprio cerchio, solo ai suoi "
+       "fotogrammi."),
+    NL("Elke rij die de rand wegsnijdt, past een eigen cirkel aan op alleen haar eigen "
+       "beelden."),
+    RU("Каждая строка, где край срезается, подбирает свой круг только по своим кадрам."),
+    TR("Kenarı kesen her satır, yalnızca kendi karelerine kendi çemberini oturtur."));
+
+SS_MSG(stencil_border_defaults,
+    EN("Reset to defaults"), JA("既定に戻す"), ZH_HANS("恢复默认值"),
+    ZH_HANT("還原預設值"), KO("기본값으로 재설정"), DE("Auf Standard zurücksetzen"),
+    FR("Valeurs par défaut"), ES("Restablecer valores"), PT("Restaurar padrões"),
+    IT("Ripristina predefiniti"), NL("Standaard herstellen"), RU("Сбросить по умолчанию"),
+    TR("Varsayılanlara dön"));
+
+SS_MSG(stencil_border_defaults_help,
+    EN("Fisheye files cut their border, clips of one camera share a circle, and the "
+       "shrink returns to 1%."),
+    JA("魚眼ファイルは黒枠を切り落とし、同じカメラのクリップはレンズ円を共有し、内側"
+       "への寄せ幅は1%に戻ります。"),
+    ZH_HANS("鱼眼文件裁掉黑边，同一相机的片段共用一个镜头圆，往里收的量回到1%。"),
+    ZH_HANT("魚眼檔案裁掉黑邊，同一相機的片段共用一個鏡頭圓，往裡收的量回到1%。"),
+    KO("어안 파일은 테두리를 잘라내고, 같은 카메라의 클립은 렌즈 원 하나를 공유하며, "
+       "안쪽으로 줄인 값은 1%로 돌아갑니다."),
+    DE("Fisheye-Dateien schneiden ihren Rand weg, Clips einer Kamera teilen einen "
+       "Kreis, und „Enger“ kehrt auf 1 % zurück."),
+    FR("Les fichiers fisheye découpent leur bord, les clips d'une même caméra "
+       "partagent un cercle, et « Resserrer » revient à 1 %."),
+    ES("Los archivos de ojo de pez recortan su borde, los clips de una misma cámara "
+       "comparten un círculo y «Estrechar» vuelve al 1 %."),
+    PT("Os arquivos olho-de-peixe recortam a borda, os clipes de uma mesma câmera "
+       "compartilham um círculo e «Estreitar» volta a 1%."),
+    IT("I file fisheye ritagliano il bordo, le clip della stessa camera condividono "
+       "un cerchio e «Stringi» torna all'1%."),
+    NL("Fisheyebestanden snijden hun rand weg, clips van één camera delen een cirkel, "
+       "en ‘Krimpen’ gaat terug naar 1%."),
+    RU("Файлы фишая срезают край, клипы одной камеры делят один круг, а «Сузить» "
+       "возвращается к 1%."),
+    TR("Balıkgözü dosyaları kenarını keser, aynı kameranın klipleri tek çemberi "
+       "paylaşır ve daraltma %1'e döner."));
+
 SS_MSG(stencil_rows_none,
     EN("None"), JA("なし"), ZH_HANS("无"), ZH_HANT("無"), KO("없음"),
     DE("Keine"), FR("Aucune"), ES("Ninguna"), PT("Nenhuma"), IT("Nessuna"),

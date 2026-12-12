@@ -3,6 +3,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fixture } from './fixtures.js';
+import { checkImportColor } from './import_color.mjs';
 
 export async function checkImportControls(page, origin, evidence) {
   const directory = await mkdtemp(resolve(tmpdir(), 'spirula-picker-'));
@@ -87,7 +88,8 @@ export async function checkImportControls(page, origin, evidence) {
     await page.locator('#primitive').selectOption('auto');
     await page.getByRole('button', { name: 'Reset Camera', exact: true }).click();
     await loaded('restored controls and identity');
-    return 'PASS: pointer and keyboard browsing, same-file recovery, imported identity and restored controls';
+    const color = await checkImportColor(page, origin);
+    return `PASS: pointer and keyboard browsing, same-file recovery, imported identity and restored controls; ${color}`;
   } finally {
     await writeFile(resolve(evidence, 'import_controls.json'), JSON.stringify({ states }, null, 2) + '\n');
   }

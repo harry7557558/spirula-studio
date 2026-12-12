@@ -1,7 +1,7 @@
 // stencil_rows_test -- app/gui/StencilRows.h: which row a row follows, an edit
 // carried down the rows that matched, an input's lenses split and joined, the
 // panel's edits passed on, shared lens circles, rows waiting on a probe, new
-// inputs, and saved sets.
+// inputs, saved sets, and the changes made to every row at once.
 
 #include "app/gui/StencilRows.h"
 #include "core/SourcePath.h"
@@ -435,6 +435,50 @@ void test_adopt() {
     check(gui::common_set(sets, in, rows) == 0, "every row drawing it: the common set");
 }
 
+// The border column's header menu: every row at once (issue #432).
+void test_all_rows() {
+    const auto rows = gui::stencil_rows({{"cam0", "cam1"}, {""}, {"cam0", "cam1"}, {"cam0", "cam1"}});
+    std::vector<gui::PrepInput> in = {fisheye(), fisheye(false), fisheye(), fisheye()};
+    in[1].stencil.mask.shapes = {box(0.2f)};
+    const Setups dual = {kInsv, kNone, kInsv, kInsv};
+    gui::settle_follow(in, rows, dual);
+    gui::set_row_shrink(in, rows, 0, 0.04f);
+    std::vector<bool> follows;
+    for (size_t r = 0; r < rows.size(); r++) follows.push_back(gui::row_follows(in, rows, r));
+
+    gui::unshare_borders(in, rows);
+    bool none = true, cut = true;
+    for (size_t r = 0; r < rows.size(); r++) {
+        none = none && gui::border_sharers(in, rows, r).empty();
+        cut = cut && (r == 2 || at(in, rows, r).detect_border);
+    }
+    check(none && cut, "Stop sharing: every lens still cuts, each its own circle");
+    check(at(in, rows, 5).shrink == 0.04f && at(in, rows, 6).shrink == 0.01f,
+          "keeping the shrink it had");
+    gui::settle_follow(in, rows, dual);
+    check(gui::border_sharers(in, rows, 0).empty(), "and stays apart once settled again");
+
+    gui::all_borders_off(in, rows);
+    bool off = true;
+    for (size_t r = 0; r < rows.size(); r++) off = off && !at(in, rows, r).detect_border;
+    check(off && at(in, rows, 0).shrink == 0.04f, "Turn all off: no row cuts, shrinks kept");
+    check(at(in, rows, 2).mask.shapes.size() == 1, "drawn areas stay");
+
+    gui::set_row_border(in, rows, 2, true, 0.02f);
+    gui::reset_borders(in, rows, {true, false, true, true}, dual);
+    bool reset = !at(in, rows, 2).detect_border;
+    for (size_t r = 0; r < rows.size(); r++)
+        reset = reset && at(in, rows, r).shrink == 0.01f &&
+                (r == 2 || at(in, rows, r).detect_border);
+    check(reset, "Reset to defaults: the fisheye files cut at 1%, the phone clip does not");
+    check(gui::border_sharers(in, rows, 0) == Rows{0, 3, 5} &&
+              gui::border_sharers(in, rows, 1) == Rows{1, 4, 6},
+          "and each lens shares one circle again");
+    bool same = at(in, rows, 2).mask.shapes.size() == 1;
+    for (size_t r = 0; r < rows.size(); r++) same = same && gui::row_follows(in, rows, r) == follows[r];
+    check(same, "none of it touches the drawn areas or what follows them");
+}
+
 }  // namespace
 
 int main() {
@@ -450,6 +494,7 @@ int main() {
     test_explicit();
     test_scans();
     test_adopt();
+    test_all_rows();
     std::printf("%s: %d failure(s)\n", SS_FILE, g_failures);
     return g_failures;
 }

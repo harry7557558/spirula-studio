@@ -9,6 +9,7 @@
 #include "core/ExrImage.h"
 
 #include "core/ColorSpace.h"
+#include "core/ExrOffsetTable.h"
 #include "core/HalfFloat.h"
 #include "core/HardwareThreads.h"
 #include "core/MappedFile.h"
@@ -64,11 +65,16 @@ int lines_per_block(int c) {
 int type_size(int t) { return t == kHalf ? 2 : 4; }
 
 inline int divp(int x, int y) {
-    return x >= 0 ? x / y : -((-x + y - 1) / y);
+    return x / y - (x % y < 0);
 }
-inline int modp(int x, int y) { return y == 1 ? 0 : x - y * divp(x, y); }
+inline int modp(int x, int y) {
+    if (y == 1) return 0;
+    const int r = x % y;
+    return r < 0 ? r + y : r;
+}
 inline int num_samples(int s, int a, int b) {
-    return s == 1 ? b - a + 1 : divp(b, s) - divp(a, s) + 1;
+    return s == 1 ? (int)detail::window_extent(a, b)
+                  : (int)detail::window_extent(divp(a, s), divp(b, s));
 }
 
 inline float sample_to_float(int type, const uint8_t* p, const float* halves) {
@@ -111,8 +117,8 @@ struct Part {
     int64_t chunk_count = -1;
     std::string type;
 
-    int data_w() const { return dx1 - dx0 + 1; }
-    int data_h() const { return dy1 - dy0 + 1; }
+    int64_t data_w() const { return detail::window_extent(dx0, dx1); }
+    int64_t data_h() const { return detail::window_extent(dy0, dy1); }
 };
 
 struct Reader {
@@ -121,7 +127,7 @@ struct Reader {
     bool ok = true;
 
     bool take(size_t k) {
-        if (!ok || at + k > n) { ok = false; return false; }
+        if (!ok || k > n - at) { ok = false; return false; }
         at += k;
         return true;
     }
@@ -137,13 +143,6 @@ struct Reader {
         return v;
     }
     int32_t i32() { return (int32_t)u32(); }
-    uint64_t u64() {
-        const size_t o = at;
-        if (!take(8)) return 0;
-        uint64_t v;
-        std::memcpy(&v, p + o, 8);
-        return v;
-    }
     float f32() {
         const uint32_t u = u32();
         float f;
@@ -1399,42 +1398,6 @@ std::string dwa_uncompress(const Part& part, const Rect& r, const uint8_t* in,
 // Decoder
 // ===========================================================================
 
-int level_count(int size, int round_up) {
-    int n = size, i = 0;
-    while (n > 1) { n = round_up ? (n + 1) >> 1 : (n >> 1); i++; }
-    return i + 1;
-}
-
-int level_size(int full, int l, int round_up) {
-    const int b = 1 << l;
-    int s = full / b;
-    if (round_up && s * b < full) s++;
-    return std::max(s, 1);
-}
-
-size_t tile_table_size(const Part& part) {
-    const int w = part.data_w(), h = part.data_h();
-    const int tw = (int)part.tile_w, th = (int)part.tile_h;
-    auto tiles = [&](int lx, int ly) {
-        const int lw = level_size(w, lx, part.round_mode);
-        const int lh = level_size(h, ly, part.round_mode);
-        return (size_t)((lw + tw - 1) / tw) * (size_t)((lh + th - 1) / th);
-    };
-    if (part.level_mode == 0) return tiles(0, 0);
-    if (part.level_mode == 1) {
-        size_t n = 0;
-        const int levels = level_count(std::max(w, h), part.round_mode);
-        for (int l = 0; l < levels; l++) n += tiles(l, l);
-        return n;
-    }
-    size_t n = 0;
-    const int nx = level_count(w, part.round_mode);
-    const int ny = level_count(h, part.round_mode);
-    for (int ly = 0; ly < ny; ly++)
-        for (int lx = 0; lx < nx; lx++) n += tiles(lx, ly);
-    return n;
-}
-
 using RowSink = std::function<void(int y, int x0, int n, const float* px)>;
 
 struct Decoder {
@@ -1442,8 +1405,9 @@ struct Decoder {
     Part part;
     Selection sel;
     Info info;
-    std::vector<uint64_t> offsets;
-    std::vector<int64_t> part_chunks;   // multi-part: each part has its own table
+    const uint8_t* offset_table = nullptr;
+    size_t chunk_count = 0;
+    std::vector<uint64_t> recovered_offsets;
     int part_index = 0;
     bool multipart = false;
     int out_channels = 3;
@@ -1455,8 +1419,15 @@ struct Decoder {
                part.dx1 >= part.px1 && part.dy1 >= part.py1;
     }
 
+    uint64_t chunk_offset(size_t i) const {
+        if (!offset_table) return recovered_offsets[i];
+        uint64_t offset;
+        std::memcpy(&offset, offset_table + i * sizeof(offset), sizeof(offset));
+        return offset;
+    }
+
     std::string open(const std::string& path);
-    std::string read_offsets(Reader& r);
+    std::string read_offsets(Reader& r, const std::vector<int64_t>& part_chunks);
     // Chunks 0, stride, 2*stride, ...
     std::string run(int threads, size_t stride = 1);
     std::string decode_chunk(size_t i, Scratch& s);
@@ -1510,7 +1481,6 @@ std::string Decoder::open(const std::string& path) {
         return why.empty() ? "the file has no flat image part with colour channels" : why;
     part = parts[(size_t)chosen];
     part_index = chosen;
-    for (const Part& p : parts) part_chunks.push_back(p.chunk_count);
     if (multipart) part.tiled = part.type == "tiledimage";
 
     if (part.data_w() <= 0 || part.data_h() <= 0) return "the data window is empty";
@@ -1531,54 +1501,66 @@ std::string Decoder::open(const std::string& path) {
             return "a PIZ channel has a pixel type this reader cannot unpack";
     }
 
-    info.width = part.px1 - part.px0 + 1;
-    info.height = part.py1 - part.py0 + 1;
+    const int64_t width = detail::window_extent(part.px0, part.px1);
+    const int64_t height = detail::window_extent(part.py0, part.py1);
+    if (!detail::window_extents_fit(part.data_w(), part.data_h(), width, height))
+        return "an image window is too large";
+    info.width = (int)width;
+    info.height = (int)height;
     info.channels = sel.count;
     info.compression = compression_name(part.compression);
     info.tiled = part.tiled;
     resolve_gamut(part, info);
     luminance_weights(part, yw);
-    return read_offsets(r);
-}
 
-// Reconstructed by walking the chunks when the table is all zeros, which is
-// what an interrupted write leaves behind.
-std::string Decoder::read_offsets(Reader& r) {
-    size_t count;
-    if (part.tiled) {
-        count = tile_table_size(part);
-    } else {
-        const int lpb = lines_per_block(part.compression);
-        count = (size_t)((part.data_h() + lpb - 1) / lpb);
-    }
+    std::vector<int64_t> part_chunks;
     if (multipart) {
-        for (int i = 0; i < (int)part_chunks.size(); i++) {
-            if (part_chunks[(size_t)i] <= 0)
-                return "a multi-part file is missing its chunk count";
-            if (i < part_index) r.take((size_t)part_chunks[(size_t)i] * 8);
+        part_chunks.reserve(parts.size());
+        for (const Part& p : parts) {
+            if (p.chunk_count <= 0) return "a multi-part file is missing its chunk count";
+            part_chunks.push_back(p.chunk_count);
         }
     }
-    if (part.chunk_count > 0) count = (size_t)part.chunk_count;
+    return read_offsets(r, part_chunks);
+}
 
-    offsets.resize(count);
-    bool empty = true;
-    for (size_t i = 0; i < count; i++) {
-        offsets[i] = r.u64();
-        if (offsets[i] != 0) empty = false;
+std::string Decoder::read_offsets(Reader& r, const std::vector<int64_t>& part_chunks) {
+    const size_t remaining = r.n - r.at;
+    uint64_t count;
+    if (part.tiled) {
+        const auto tiles = detail::tiled_offset_count(remaining, (uint64_t)part.data_w(),
+            (uint64_t)part.data_h(), part.tile_w, part.tile_h, part.level_mode, part.round_mode != 0);
+        if (!tiles) return "the chunk offset table is truncated";
+        count = *tiles;
+    } else {
+        count = detail::div_ceil((uint64_t)part.data_h(), lines_per_block(part.compression));
     }
-    if (!r.ok) return "the chunk offset table is truncated";
-    if (!empty) return "";
+    if (!multipart && part.chunk_count > 0 && (uint64_t)part.chunk_count != count)
+        return "the chunk count does not match the image layout";
+    const auto plan = detail::plan_offset_table(remaining, count, part_chunks.data(),
+                                                part_chunks.size(), (size_t)part_index);
+    if (!plan || !r.take(plan->skip_bytes)) return "the chunk offset table is truncated";
+
+    chunk_count = plan->count;
+    offset_table = r.p + r.at;
+    if (!r.take(chunk_count * sizeof(uint64_t))) return "the chunk offset table is truncated";
+    for (size_t i = 0; i < chunk_count; ++i)
+        if (chunk_offset(i) != 0) return "";
     if (multipart) return "the chunk offset table is empty";
 
-    const size_t head = (multipart ? 4u : 0u) + (part.tiled ? 16u : 4u);
-    size_t at = r.at;
-    for (size_t i = 0; i < count; i++) {
-        if (at + head + 4 > r.n) return "the file ends before its last chunk";
-        uint32_t size;
-        std::memcpy(&size, r.p + at + head, 4);
-        offsets[i] = at;
-        at += head + 4 + size;
+    // An interrupted single-part write can leave the entire offset table zeroed.
+    const size_t head = part.tiled ? 16u : 4u;
+    if (chunk_count > (r.n - r.at) / (head + sizeof(uint32_t)))
+        return "the file ends before its last chunk";
+    recovered_offsets.reserve(chunk_count);
+    for (size_t i = 0; i < chunk_count; i++) {
+        recovered_offsets.push_back(r.at);
+        if (!r.take(head)) return "the file ends before its last chunk";
+        const uint32_t size = r.u32();
+        if (!r.ok || (i + 1 < chunk_count && !r.take(size)))
+            return "the file ends before its last chunk";
     }
+    offset_table = nullptr;
     return "";
 }
 
@@ -1660,12 +1642,13 @@ void Decoder::emit_rows(const Rect& rect, const uint8_t* blk, Scratch& s) {
 std::string Decoder::decode_chunk(size_t i, Scratch& s) {
     // Zero is never a chunk offset -- the header is there. A mipmapped file
     // whose upper levels were never written leaves those entries at zero.
-    if (offsets[i] == 0) return "";
-    const uint8_t* p = map.data() + offsets[i];
-    const uint8_t* const end = map.data() + map.size();
+    const uint64_t offset = chunk_offset(i);
+    if (offset == 0) return "";
     const size_t head = (multipart ? 4u : 0u) + (part.tiled ? 16u : 4u);
-    if (offsets[i] >= map.size() || (size_t)(end - p) < head + 4)
+    if (offset >= map.size() || map.size() - (size_t)offset < head + 4)
         return "a chunk points past the end of the file";
+    const uint8_t* p = map.data() + (size_t)offset;
+    const uint8_t* const end = map.data() + map.size();
     if (multipart) p += 4;
 
     Rect rect;
@@ -1731,11 +1714,11 @@ std::string Decoder::decode_chunk(size_t i, Scratch& s) {
 }
 
 std::string Decoder::run(int threads, size_t stride) {
-    if (offsets.empty()) return "the file has no image chunks";
-    const size_t n = (offsets.size() + stride - 1) / stride;
+    if (chunk_count == 0) return "the file has no image chunks";
+    const size_t n = (size_t)detail::div_ceil(chunk_count, stride);
     unsigned hc = spirula::hardware_threads();
     int want = threads > 0 ? threads : (hc > 0 ? (int)hc : 1);
-    want = std::max(1, std::min<int>(want, (int)n));
+    want = (int)std::min((size_t)want, n);
     // Y/RY/BY reconstructs an odd row from the chroma of the row above it, and
     // that row is in the same chunk only when the chunk is not split up.
     if (sel.luminance_chroma) want = 1;
@@ -1855,7 +1838,7 @@ std::string decode_srgb8(const std::string& path, const Options& opt, Info& info
             std::lock_guard<std::mutex> lk(mu);
             luma.insert(luma.end(), got.begin(), got.end());
         };
-        if (const std::string e = d.run(opt.threads, d.offsets.size() >= 64 ? 8 : 1);
+        if (const std::string e = d.run(opt.threads, d.chunk_count >= 64 ? 8 : 1);
             !e.empty())
             return e;
     }

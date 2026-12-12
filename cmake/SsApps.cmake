@@ -238,7 +238,7 @@ if(SS_BUILD_GUI)
     set(GLFW_INSTALL        OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(glfw
         GIT_REPOSITORY https://github.com/glfw/glfw.git
-        GIT_TAG        3.4
+        GIT_TAG        3.5.1
         GIT_SHALLOW    TRUE)
     FetchContent_Declare(imgui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git
@@ -478,6 +478,9 @@ foreach(test_src ${SS_CORE_TESTS})
     ss_configure_app(${test_name})
 endforeach()
 
+add_test(NAME security_colmap_binary_extent COMMAND security_colmap_binary_extent)
+set_tests_properties(security_colmap_binary_extent PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+
 # Optional independent codec for tests; the application has no WebP dependency.
 find_path(SS_TEST_WEBP_INCLUDE_DIR webp/decode.h)
 find_library(SS_TEST_WEBP_LIBRARY NAMES webp)
@@ -488,6 +491,12 @@ if(SS_TEST_WEBP_INCLUDE_DIR AND SS_TEST_WEBP_LIBRARY)
     target_include_directories(webp_reader_test PRIVATE ${SS_TEST_WEBP_INCLUDE_DIR})
     target_link_libraries(webp_reader_test PRIVATE ${SS_TEST_WEBP_LIBRARY})
     target_compile_definitions(webp_reader_test PRIVATE SS_TEST_WEBP_ENCODER=1)
+endif()
+
+option(SS_SOG_TEST_HOOKS "Count SOG texture decodes in splat_formats_test" OFF)
+if(SS_SOG_TEST_HOOKS)
+    set_property(SOURCE ${SS_SRC}/checkpoint/SplatSog.cpp APPEND PROPERTY COMPILE_DEFINITIONS SS_SOG_TEST_HOOKS=1)
+    target_compile_definitions(splat_formats_test PRIVATE SS_SOG_TEST_HOOKS=1)
 endif()
 
 if(SS_BUILD_SAM)
@@ -535,6 +544,19 @@ add_executable(frame_clock_test ${SS_SRC}/app/tests/frame_clock_test.cpp)
 ss_configure_app(frame_clock_test)
 add_test(NAME frame_clock_test COMMAND frame_clock_test)
 
+add_executable(render_worker_stop_test ${SS_SRC}/app/tests/render_worker_stop_test.cpp)
+ss_configure_app(render_worker_stop_test)
+add_test(NAME render_worker_stop_test COMMAND render_worker_stop_test)
+set_tests_properties(render_worker_stop_test PROPERTIES TIMEOUT 15)
+
+add_executable(frame_sink_cancel_test
+    ${SS_SRC}/app/tests/frame_sink_cancel_test.cpp
+    ${SS_SRC}/app/gui/render/FrameSink.cpp
+    ${SS_SRC}/app/gui/render/GifWriter.cpp)
+ss_configure_app(frame_sink_cancel_test)
+add_test(NAME frame_sink_cancel_test COMMAND frame_sink_cancel_test)
+set_tests_properties(frame_sink_cancel_test PROPERTIES TIMEOUT 40)
+
 # "Run name" wildcards against the folder names they expand to.
 add_executable(run_name_test ${SS_SRC}/app/tests/run_name_test.cpp)
 ss_configure_app(run_name_test)
@@ -565,6 +587,9 @@ set_property(TARGET subprocess_lifecycle_test PROPERTY CXX_STANDARD 17)
 target_compile_options(subprocess_lifecycle_test PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 enable_testing()
+add_test(NAME security_exr_offset_table_budget COMMAND security_exr_offset_table_budget)
+set_tests_properties(security_exr_offset_table_budget PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+
 add_test(NAME data_manager_validation_test COMMAND data_manager_validation_test)
 set_tests_properties(data_manager_validation_test PROPERTIES
     LABELS "cpu;headless" TIMEOUT 15)

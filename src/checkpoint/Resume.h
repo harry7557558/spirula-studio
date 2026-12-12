@@ -34,7 +34,8 @@ TrainConfig config_from_json(const std::filesystem::path& config_json, TrainConf
 
 // Explicit flags override the preset, which overrides the saved configuration.
 TrainConfig build_resume_config(const TrainConfig& cli,
-                                 const std::string& preset,
-                                 const std::set<std::string>& explicit_flags);
+                                const std::string& preset,
+                                const std::set<std::string>& explicit_flags,
+                                std::string* resolved_preset = nullptr);
 
 }  // namespace ckpt

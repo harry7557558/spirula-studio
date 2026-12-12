@@ -185,7 +185,7 @@ public:
 
     // Latest-wins submit; returns the request id.
     uint64_t submit(const ViewRequest& q);
-    // Block up to timeout_s for the result of request `id`.
+    // Block up to timeout_s for the result of request `id`, or until stopped.
     bool wait_result(uint64_t id, ViewResult& out, double timeout_s);
     // Non-blocking: true when the result of request `id` is available.
     bool try_get_result(uint64_t id, ViewResult& out);

@@ -27,6 +27,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace dmsg = spirula::i18n::msg::data;
@@ -56,8 +57,7 @@ void jset(JsonValue& obj, const char* key, JsonValue v) {
 
 // ===========================================================================
 // Camera-label / photo-path -> image-filename matching
-// (metashape_utils.py StringMatcher; exact brute force here -- corpora are
-// only a few thousand short strings)
+// Partial matches for training retain the metashape_utils.py behavior.
 // ===========================================================================
 
 std::string norm_slashes(std::string s) {
@@ -65,33 +65,97 @@ std::string norm_slashes(std::string s) {
     return s;
 }
 
-size_t common_suffix_len(const std::string& a, const std::string& b) {
+std::string_view photo_basename(std::string_view path) {
+    const size_t slash = path.rfind('/');
+    return slash == std::string_view::npos ? path : path.substr(slash + 1);
+}
+
+using PhotoIndex = std::map<std::string_view, std::vector<std::string_view>>;
+
+size_t common_suffix_len(std::string_view a, std::string_view b) {
     size_t n = std::min(a.size(), b.size()), i = 0;
     while (i < n && a[a.size()-1-i] == b[b.size()-1-i]) i++;
     return i;
 }
 
-// Filenames sharing the longest common suffix with `s` (query_suffix).
 std::vector<std::string> match_suffix(const std::vector<std::string>& names,
                                       const std::string& s) {
     std::string q = norm_slashes(s);
     size_t best = 0;
     std::vector<std::string> matches;
     for (const std::string& name : names) {
-        size_t l = common_suffix_len(q, name);
+        const size_t l = common_suffix_len(q, name);
         if (l > best) { best = l; matches.clear(); }
         if (l == best && l > 0) matches.push_back(name);
     }
     return matches;
 }
 
-// Filenames containing the longest prefix of `s` as a substring
-// (query_substring; used for camera labels when no .psx table exists).
-std::vector<std::string> match_substring(const std::vector<std::string>& names,
-                                         const std::string& s) {
-    std::string q = norm_slashes(s);
+bool ends_with_path(std::string_view path, std::string_view suffix) {
+    if (suffix.size() > path.size()) return false;
+    const size_t pos = path.size() - suffix.size();
+    return (pos == 0 || path[pos-1] == '/') && path.substr(pos) == suffix;
+}
+
+std::string_view match_declared_photo(const PhotoIndex& names,
+                                      std::string_view declared,
+                                      const fs::path& absolute_root,
+                                      const std::vector<std::string_view>& claims) {
+    const auto named = names.find(photo_basename(declared));
+    if (named == names.end()) return {};
+    const fs::path declared_path(declared);
+    const bool absolute = declared_path.is_absolute();
+    const std::string relative = absolute
+        ? declared_path.lexically_relative(absolute_root).generic_string() : std::string{};
+    const std::string_view exact = absolute ? std::string_view(relative) : declared;
+    size_t best = 0;
+    std::string_view match;
+    for (const auto name : named->second) {
+        if (name == exact) return name;
+        size_t len = common_suffix_len(name, declared);
+        while (len != 0 &&
+               ((len != declared.size() && declared[declared.size() - len - 1] != '/') ||
+                (len != name.size() && name[name.size() - len - 1] != '/')))
+            --len;
+        if (len > best) {
+            best = len;
+            match = name;
+        } else if (len == best) {
+            match = {};
+        }
+    }
+    if (match.empty()) return {};
+    const auto suffix = declared.substr(declared.size() - best);
+    // A single surviving photo does not settle competing declarations.
+    for (const auto other : claims)
+        if (other != declared && ends_with_path(other, suffix))
+            return {};
+    return match;
+}
+
+std::string_view photo_stem(std::string_view path) {
+    const auto base = photo_basename(path);
+    const size_t dot = base.rfind('.');
+    if (dot == std::string_view::npos || dot == 0) return path;
+    return path.substr(0, path.size() - base.size() + dot);
+}
+
+std::vector<std::string> match_full_label(const PhotoIndex& names, const std::string& s) {
+    const std::string label = norm_slashes(s);
+    const auto named = names.find(photo_basename(label));
+    if (named == names.end()) return {};
+    std::vector<std::string> matches;
+    for (const auto path : named->second)
+        if (ends_with_path(path, label) || ends_with_path(photo_stem(path), label))
+            matches.emplace_back(path);
+    return matches;
+}
+
+std::vector<std::string> match_partial_label(const std::vector<std::string>& names,
+                                             const std::string& s) {
+    const std::string q = norm_slashes(s);
     for (size_t len = q.size(); len > 0; len--) {
-        std::string needle = q.substr(0, len);
+        const std::string_view needle(q.data(), len);
         std::vector<std::string> matches;
         for (const std::string& name : names)
             if (name.find(needle) != std::string::npos) matches.push_back(name);
@@ -128,6 +192,17 @@ bool ends_with_ci(const std::string& s, const char* suffix) {
     for (size_t i = 0; i < n; i++)
         if (std::tolower((unsigned char)s[s.size()-n+i]) != suffix[i]) return false;
     return true;
+}
+
+bool is_photo_candidate(const fs::path& path) {
+    const auto extension = path.extension().string();
+    for (const char* ext : {".jpg", ".jpeg", ".jfif", ".insp", ".png", ".bmp",
+                           ".tif", ".tiff", ".exr", ".hdr", ".tga", ".psd",
+                           ".gif", ".pic", ".ppm", ".pgm", ".pnm", ".webp"}) {
+        if (extension.size() == std::strlen(ext) && ends_with_ci(extension, ext))
+            return true;
+    }
+    return false;
 }
 
 bool find_metashape_cameras_dict(const fs::path& root_dir,
@@ -429,9 +504,18 @@ JsonValue metashape_meta(const std::string& dataset_dir,
                                 {psx_path.string()}).c_str());
     }
 
+    const bool whole_names = !cfg.require_image_files || cfg.require_resolved_metashape_photo;
+    const fs::path absolute_root = whole_names && have_camera_dict
+        ? fs::absolute(root).lexically_normal() : fs::path{};
+    PhotoIndex claims_by_basename;
+    if (whole_names) {
+        for (auto& [_, path] : camera_dict) {
+            path = fs::path(norm_slashes(std::move(path))).lexically_normal().generic_string();
+            claims_by_basename[photo_basename(path)].push_back(path);
+        }
+    }
+
     // ---- Image file list (relative to the dataset dir) ---------------------
-    // In lenient (viewer) mode a missing image directory is tolerated; camera
-    // labels stand in for filenames below.
     fs::path image_dir = root / cfg.image_dir;
     if (!fs::is_directory(image_dir) && cfg.require_image_files)
         throw std::runtime_error("MetashapeParser: image directory " +
@@ -441,8 +525,20 @@ JsonValue metashape_meta(const std::string& dataset_dir,
     if (fs::is_directory(image_dir)) {
         for (fs::recursive_directory_iterator it(image_dir), end; it != end; ++it) {
             if (image_discovery::skip_ignored(it)) continue;
-            if (it->is_regular_file())
+            if (it->is_regular_file() &&
+                (!whole_names || have_camera_dict || is_photo_candidate(it->path())))
                 image_filenames.push_back(fs::relative(it->path(), root).generic_string());
+        }
+    }
+
+    PhotoIndex image_index;
+    if (whole_names) {
+        for (const std::string_view path : image_filenames) {
+            image_index[photo_basename(path)].push_back(path);
+            if (!have_camera_dict) {
+                const auto stem = photo_stem(path);
+                if (stem != path) image_index[photo_basename(stem)].push_back(path);
+            }
         }
     }
 
@@ -610,27 +706,30 @@ JsonValue metashape_meta(const std::string& dataset_dir,
         const std::string* label = camera->attr("label");
         std::string label_s = label ? *label : ("camera " + *cam_id);
 
+        const auto photo = camera_dict.find(*cam_id);
+        std::string_view resolved;
         std::vector<std::string> matches;
-        if (image_filenames.empty() && !cfg.require_image_files) {
-            // Lenient mode with no images on disk: the camera label stands in
-            // for the filename (poses/frustums only).
-            matches = {label_s};
-        } else if (have_camera_dict) {
-            auto it = camera_dict.find(*cam_id);
-            if (it == camera_dict.end()) {
-                std::fprintf(stderr, "%s %s\n", dmsg::word_warning.get(),
-                             format(dmsg::ms_camera_not_in_table,
-                                    {label_s}).c_str());
-                num_skipped++;
-                continue;
+        if (photo != camera_dict.end()) {
+            if (whole_names) {
+                const auto& path = photo->second;
+                if (!path.empty())
+                    resolved = match_declared_photo(
+                        image_index, path, absolute_root,
+                        claims_by_basename.at(photo_basename(path)));
+            } else {
+                matches = match_suffix(image_filenames, photo->second);
             }
-            matches = match_suffix(image_filenames, it->second);
-        } else {
-            matches = match_substring(image_filenames, label_s);
+        } else if (!have_camera_dict) {
+            matches = whole_names ? match_full_label(image_index, label_s)
+                                  : match_partial_label(image_filenames, label_s);
+        } else if (cfg.require_image_files) {
+            std::fprintf(stderr, "%s %s\n", dmsg::word_warning.get(),
+                         format(dmsg::ms_camera_not_in_table, {label_s}).c_str());
+            num_skipped++;
+            continue;
         }
-        if (matches.size() != 1) {
-            // Two whole sentences rather than one with a swappable tail:
-            // the hint lands in a different place in a verb-final language.
+        if (cfg.require_image_files && resolved.empty() && matches.size() != 1) {
+            // The hint lands in a different place in a verb-final language.
             std::fprintf(stderr, "%s %s\n", dmsg::word_warning.get(),
                          format(have_camera_dict ? dmsg::ms_ambiguous
                                                  : dmsg::ms_ambiguous_psx,
@@ -668,7 +767,12 @@ JsonValue metashape_meta(const std::string& dataset_dir,
         if (const std::string* comp = camera->attr("component_id"))
             vc.component_id = *comp;
         vc.frame = jobj();
-        jset(vc.frame, "file_path", jstr(matches[0]));
+        if (resolved.empty()) {
+            if (matches.size() == 1) resolved = matches.front();
+            else if (photo != camera_dict.end() && !photo->second.empty()) resolved = photo->second;
+            else resolved = label_s;
+        }
+        jset(vc.frame, "file_path", jstr(std::string(resolved)));
         for (const auto& [k, v] : sit->second.obj)
             vc.frame.obj.emplace_back(k, v);
 

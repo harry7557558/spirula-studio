@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -231,6 +232,37 @@ void empty_masks(const ImagePaths& paths, const fs::path& dir, CacheMode mode, s
     }
 }
 
+// CPU batch slots are reused without clearing, so a row whose image has no
+// normal map must come back zero after its slot held one that had.
+void reused_rows(const ImagePaths& paths, const fs::path& dir, std::atomic<int>& steps) {
+    const std::string normal = (dir / "normal.png").string();
+    write_image(normal, 0);
+    DataManagerConfig cfg;
+    cfg.load_masks = cfg.load_depths = false;
+    cfg.seed = 42;
+    std::vector<float> viewmats(32, 0.0f);
+    for (int i = 0; i < 4; ++i) viewmats[i * 5] = viewmats[16 + i * 5] = 1.0f;
+    DataManager manager(cfg, {0, 0}, {0, 0}, {paths[0], paths[1]}, {}, {}, {normal, ""},
+        {kWidth, kWidth}, {kHeight, kHeight}, {}, {}, std::move(viewmats),
+        {10, 10, 4, 4, 10, 10, 4, 4}, std::vector<float>(16, 0.0f),
+        {}, {}, {}, {}, {}, {}, {}, {0, 1}, {});
+    std::map<const uint8_t*, int32_t> held;   // slot -> the image it last held
+    bool reused = false;
+    for (int i = 0; i < kSteps; ++i, ++steps) {
+        const DecodedBatch& b = *manager.next_train_step().subs.at(0);
+        const int32_t index = b.indices.at(0);
+        check_batch(b, index);
+        require(b.normal_buffer.size() == kWidth * kHeight * 3, "expected a normal row");
+        for (size_t k = 0; k < b.normal_buffer.size(); ++k)
+            require(b.normal_buffer[k] == (index == 0 ? kColors[0][k % 3] : 0),
+                    index == 0 ? "wrong normal bytes" : "a row without a normal map kept stale bytes");
+        const auto it = held.find(b.normal_buffer.data());
+        reused |= index == 1 && it != held.end() && it->second == 0;
+        held[b.normal_buffer.data()] = index;
+    }
+    require(reused, "no slot went from an image with a normal map to one without");
+}
+
 }  // namespace
 
 int main() {
@@ -251,6 +283,7 @@ int main() {
         run_watched("DISK with holdout", [&](auto& steps) { train(paths, CacheMode::DISK, true, steps); });
         run_watched("CPU fully masked", [&](auto& steps) { empty_masks(paths, dir, CacheMode::CPU, steps); });
         run_watched("DISK fully masked", [&](auto& steps) { empty_masks(paths, dir, CacheMode::DISK, steps); });
+        run_watched("CPU reused rows", [&](auto& steps) { reused_rows(paths, dir, steps); });
         fs::remove_all(dir);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "FAIL %s\n", e.what());

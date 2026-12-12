@@ -356,8 +356,9 @@ also checks grid assembly, crop, rotation, mirroring, dimensions, and EXIF.
 
 `data_manager_validation_test` generates two RGB images and checks that disk
 prefetch delivers 64 training steps without pulling in the held-out view.
-It also covers CPU caching, an empty holdout, indexed fetch, teardown with a
-full ready queue, and retry or abort after a missing-file error. No GPU,
+It also covers CPU caching, including a reused batch slot that must come back
+zeroed for an image without a normal map, an empty holdout, indexed fetch,
+teardown with a full ready queue, and retry or abort after a missing-file error. No GPU,
 models, or input dataset are needed.
 
 ```sh
