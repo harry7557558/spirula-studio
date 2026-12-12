@@ -106,7 +106,7 @@ const char* const kVideoExtensions[kNumVideoExtensions] = {
 };
 
 bool is_image_file(const fs::path& p) {
-    if (image_discovery::generated_cache(p)) return false;
+    if (image_discovery::generated_cache(p) || image_discovery::is_hidden(p)) return false;
     std::string e = p.extension().string();
     for (auto& c : e) c = (char)std::tolower((unsigned char)c);
     return e == ".jpg" || e == ".jpeg" || e == ".png" || e == ".webp" ||
@@ -118,7 +118,7 @@ spirula::ImageColor probe_photo_color(const std::string& path, const std::atomic
     std::error_code walk, ec;
     for (fs::recursive_directory_iterator it(path, fs::directory_options::skip_permission_denied, walk), end;
          !walk && it != end && !cancel.load(); it.increment(walk)) {
-        if (image_discovery::skip_cache(it)) continue;
+        if (image_discovery::skip_ignored(it)) continue;
         if (it->is_directory(ec) && it->path().filename() == "masks") {
             it.disable_recursion_pending();
             continue;
@@ -210,7 +210,7 @@ std::vector<fs::path> walk_images(const fs::path& dir, const std::vector<fs::pat
         if (!s.empty() && fs::is_directory(s, ec)) guard.push_back(s);
     for (fs::recursive_directory_iterator it(dir, kWalk, ec), end; !ec && it != end;
          it.increment(ec)) {
-        if (image_discovery::skip_cache(it)) continue;
+        if (image_discovery::skip_ignored(it)) continue;
         if (!guard.empty() && it->is_directory(ec) &&
             std::any_of(guard.begin(), guard.end(), [&](const fs::path& s) {
                 std::error_code eq;
@@ -748,6 +748,7 @@ int64_t expected_frames(const PrepJob& job, float fps, double src_fps,
 }  // namespace
 
 bool is_video_path(const std::string& path) {
+    if (image_discovery::is_hidden(path)) return false;
     const std::string e = lower_ext(path);
     for (const char* v : kVideoExtensions)
         if (e == v) return true;
@@ -814,7 +815,7 @@ int probe_packed_lenses(const std::string& dir) {
     std::error_code ec;
     for (fs::recursive_directory_iterator it(dir, kWalk, ec), end;
          !ec && it != end; it.increment(ec)) {
-        if (image_discovery::skip_cache(it)) continue;
+        if (image_discovery::skip_ignored(it)) continue;
         if (!it->is_regular_file(ec) || lower_ext(it->path().string()) != ".insp")
             continue;
         int w = 0, h = 0, ch = 0;
@@ -848,10 +849,11 @@ void apply_lens_borders(std::vector<PrepInput>& inputs, const app::Pano360Option
 
 std::string first_packed_photo(const std::string& dir) {
     std::error_code ec;
-    if (fs::is_regular_file(dir, ec)) return lower_ext(dir) == ".insp" ? dir : std::string();
+    if (fs::is_regular_file(dir, ec))
+        return !image_discovery::is_hidden(dir) && lower_ext(dir) == ".insp" ? dir : std::string();
     std::vector<fs::path> found;
     for (fs::recursive_directory_iterator it(dir, kWalk, ec), end; !ec && it != end; it.increment(ec)) {
-        if (image_discovery::skip_cache(it)) continue;
+        if (image_discovery::skip_ignored(it)) continue;
         if (it->is_regular_file(ec) && lower_ext(it->path().string()) == ".insp") found.push_back(it->path());
     }
     return found.empty() ? std::string() : std::min_element(found.begin(), found.end())->string();
@@ -1047,7 +1049,7 @@ bool any_image(const fs::path& p) {
     if (!fs::is_directory(p, ec)) return false;
     for (fs::recursive_directory_iterator it(p, kWalk, ec), end; !ec && it != end;
          it.increment(ec)) {
-        if (image_discovery::skip_cache(it)) continue;
+        if (image_discovery::skip_ignored(it)) continue;
         if (it->is_regular_file(ec) && is_image_file(it->path())) return true;
     }
     return false;
@@ -1061,8 +1063,10 @@ bool folder_has_heif(const std::string& dir) {
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) return false;
     for (fs::recursive_directory_iterator it(dir, kWalk, ec), end; !ec && it != end;
-         it.increment(ec))
+         it.increment(ec)) {
+        if (image_discovery::skip_ignored(it)) continue;
         if (it->is_regular_file(ec) && is_heif_path(it->path().string())) return true;
+    }
     return false;
 }
 
@@ -1079,7 +1083,7 @@ void collect_image_folders(const fs::path& dir, const std::string& rel, int dept
     std::error_code ec;
     for (fs::directory_iterator it(dir, kWalk, ec), end; !ec && it != end;
          it.increment(ec)) {
-        if (image_discovery::generated_cache(it->path())) continue;
+        if (image_discovery::generated_cache(it->path()) || image_discovery::is_hidden(it->path())) continue;
         if (it->is_directory(ec)) {
             if (!is_mask_folder(it->path().string()) &&
                 !is_mask_edits_folder(it->path().string()) &&
@@ -1145,7 +1149,7 @@ static bool metashape_export_here(const fs::path& p) {
     bool has_xml = false, has_ply = false;
     for (fs::directory_iterator it(p, ec), end; !ec && it != end;
          it.increment(ec)) {
-        if (!it->is_regular_file(ec)) continue;
+        if (!it->is_regular_file(ec) || image_discovery::is_hidden(it->path())) continue;
         std::string e = it->path().extension().string();
         for (auto& c : e) c = (char)std::tolower((unsigned char)c);
         if (e == ".psx") return true;
@@ -1170,8 +1174,10 @@ static bool colmap_model_here(const fs::path& p) {
 // its own. A reconstruction to look at, not a dataset to train on.
 static bool nothing_beside_model(const fs::path& p) {
     std::error_code ec;
-    for (fs::directory_iterator it(p, kWalk, ec), end; !ec && it != end; it.increment(ec))
+    for (fs::directory_iterator it(p, kWalk, ec), end; !ec && it != end; it.increment(ec)) {
+        if (image_discovery::is_hidden(it->path())) continue;
         if (it->is_directory(ec) || is_image_file(it->path())) return false;
+    }
     return true;
 }
 
@@ -1416,7 +1422,7 @@ static bool list_frame_sources(const PrepJob& job, const PrepInput& in, SourceFi
         std::vector<fs::path> found;
         for (fs::recursive_directory_iterator it(out.root, fs::directory_options::follow_directory_symlink, ec),
              end; !ec && it != end; it.increment(ec)) {
-            if (image_discovery::skip_cache(it)) continue;
+            if (image_discovery::skip_ignored(it)) continue;
             if (it->is_directory(ec) && it->path().lexically_normal() == workspace) {
                 it.disable_recursion_pending();
                 continue;
@@ -3543,8 +3549,10 @@ bool DatasetPrep::sort_frames(const PrepJob& job, const PrepInput& in,
     if (folders.empty()) {
         std::vector<fs::path> files;
         for (fs::recursive_directory_iterator it(skipped, ec), end; !ec && it != end;
-             it.increment(ec))
+             it.increment(ec)) {
+            if (image_discovery::skip_hidden(it)) continue;
             if (it->is_regular_file(ec)) files.push_back(it->path());
+        }
         for (const fs::path& f : files) {
             const fs::path rel = f.lexically_relative(skipped);
             fs::create_directories((fs::path(images) / rel).parent_path(), ec);
@@ -3555,9 +3563,11 @@ bool DatasetPrep::sort_frames(const PrepJob& job, const PrepInput& in,
         // before it was cut apart: never built, so never brought back.
         for (const std::string& f : folders)
             for (fs::directory_iterator it(skipped / f, ec), end; !ec && it != end;
-                 it.increment(ec))
+                 it.increment(ec)) {
+                if (image_discovery::is_hidden(it->path())) continue;
                 if (it->is_regular_file(ec))
                     bring_back(it->path(), fs::path(f) / it->path().filename());
+            }
     }
     _sorted = true;
     if (!job.skip_blurry) return true;

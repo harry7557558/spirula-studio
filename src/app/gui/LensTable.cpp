@@ -1,6 +1,7 @@
 #include "app/gui/LensTable.h"
 
 #include "app/gui/SfmRunner.h"
+#include "data/ImageDiscovery.h"
 #include "i18n/catalog/Dataset.h"
 
 #ifdef SS_TOOL_SFM
@@ -135,6 +136,7 @@ PhotoScan scan_photo_groups(const std::string& dir, bool turn) {
     std::error_code ec;
     for (fs::recursive_directory_iterator it(dir, fs::directory_options::follow_directory_symlink, ec), end;
          !ec && it != end; it.increment(ec)) {
+        if (image_discovery::skip_ignored(it)) continue;
         if (it->is_directory(ec) && it->path().filename() == "masks") {
             it.disable_recursion_pending();
             continue;

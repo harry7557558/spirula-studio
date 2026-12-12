@@ -6,6 +6,7 @@
 #include "app/LidarDataset.h"
 #include "app/gui/Ui.h"
 #include "checkpoint/SplatFormats.h"
+#include "data/ImageDiscovery.h"
 #include "data/PointCloudFile.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Lidar.h"
@@ -34,7 +35,8 @@ std::vector<std::string> las_files_in(const fs::path& dir) {
     std::vector<std::string> out;
     std::error_code ec;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
-        if (it->is_regular_file(ec) && lower_ext(it->path().string()) == ".las")
+        if (it->is_regular_file(ec) && !image_discovery::is_hidden(it->path()) &&
+            lower_ext(it->path().string()) == ".las")
             out.push_back(it->path().string());
     std::sort(out.begin(), out.end());
     return out;
@@ -50,7 +52,8 @@ bool find_xgrids_export(const fs::path& dir, fs::path& raw, std::vector<std::str
     std::vector<fs::path> roots{at, at / "colmap"};
     std::vector<fs::path> subs;
     for (fs::directory_iterator it(at, ec), end; !ec && it != end; it.increment(ec))
-        if (it->is_directory(ec)) subs.push_back(it->path());
+        if (it->is_directory(ec) && !image_discovery::is_hidden(it->path()))
+            subs.push_back(it->path());
     std::sort(subs.begin(), subs.end());
     for (const fs::path& s : subs) {
         roots.push_back(s);
@@ -72,11 +75,13 @@ bool find_xgrids_export(const fs::path& dir, fs::path& raw, std::vector<std::str
 }  // namespace
 
 bool GuiApp::is_lidar_drop(const std::string& path) {
+    if (image_discovery::is_hidden(path)) return false;
     const std::string ext = lower_ext(path);
     return ext == ".e57" || ext == ".las" || ext == ".laz";
 }
 
 bool GuiApp::ply_is_point_cloud(const std::string& path) {
+    if (image_discovery::is_hidden(path)) return false;
     return lower_ext(path) == ".ply" && !spirula::sniff_splat_format(path) &&
            !meshing::ply_is_mesh(path);
 }

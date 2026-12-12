@@ -4,6 +4,7 @@
 
 #include "app/FrameMask.h"
 #include "app/gui/Subprocess.h"
+#include "data/ImageDiscovery.h"
 #include "i18n/catalog/Log.h"
 #ifdef SS_HAVE_VIDEO
 #include "video/Video.h"
@@ -67,6 +68,7 @@ std::string ffmpeg_version(const std::string& exe, const std::atomic<bool>& canc
 }  // namespace
 
 bool is_heif_path(const std::string& path) {
+    if (image_discovery::is_hidden(path)) return false;
     std::string e = fs::path(path).extension().string();
     for (char& c : e) c = (char)std::tolower((unsigned char)c);
     return e == ".heic" || e == ".heif" || e == ".hif";

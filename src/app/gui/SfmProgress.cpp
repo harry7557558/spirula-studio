@@ -3,6 +3,7 @@
 #include "app/gui/SfmProgress.h"
 
 #include "core/CameraModel.h"
+#include "data/ImageDiscovery.h"
 
 #include "sfm/core/Progress.h"
 #ifdef SS_TOOL_SFM
@@ -556,9 +557,11 @@ std::vector<std::string> read_image_stems(const std::string& features_dir,
     std::error_code ec;
     const fs::path root(features_dir);
     for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end;
-         it.increment(ec))
+         it.increment(ec)) {
+        if (image_discovery::skip_ignored(it)) continue;
         if (it->is_regular_file(ec) && it->path().extension() == ".bin")
             files.push_back(it->path());
+    }
     // Sorted paths are what matching numbers its images by; a directory walk
     // arrives in whatever order the filesystem chose.
     std::sort(files.begin(), files.end());

@@ -5,6 +5,7 @@
 #include "core/ColorSpace.h"
 #include "core/HardwareThreads.h"
 #include "data/DatasetParser.h"
+#include "data/ImageDiscovery.h"
 #include "data/SourceCamera.h"
 #include "i18n/catalog/Data.h"
 #include "sfm/core/Exif.h"
@@ -666,7 +667,8 @@ std::shared_ptr<const std::vector<std::string>> listed_files(const fs::path& dir
     auto names = std::make_shared<std::vector<std::string>>();
     for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator();
          it.increment(ec))
-        if (it->is_regular_file(ec)) names->push_back(it->path().filename().string());
+        if (it->is_regular_file(ec) && !image_discovery::is_hidden(it->path()))
+            names->push_back(it->path().filename().string());
     if (cache.size() >= 16) cache.clear();
     cache[dir.string()] = {stamp, names};
     return names;

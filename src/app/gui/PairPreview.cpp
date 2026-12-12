@@ -6,6 +6,7 @@
 #include "app/gui/Layout.h"
 #include "app/gui/SfmProgress.h"
 #include "app/gui/Ui.h"
+#include "data/ImageDiscovery.h"
 #include "i18n/catalog/Dataset.h"
 
 #ifdef SS_TOOL_SFM
@@ -55,6 +56,7 @@ std::vector<std::string> stems_from_images(const std::string& dir) {
     for (fs::recursive_directory_iterator
              it(root, fs::directory_options::follow_directory_symlink, ec), end;
          !ec && it != end; it.increment(ec)) {
+        if (image_discovery::skip_ignored(it)) continue;
         if (!it->is_regular_file(ec)) continue;
         std::string e = it->path().extension().string();
         for (char& c : e) c = (char)std::tolower((unsigned char)c);

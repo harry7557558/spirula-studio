@@ -10,6 +10,7 @@
 #include "checkpoint/Resume.h"
 #include "core/HardwareThreads.h"
 #include "core/SphericalBeta.h"
+#include "data/ImageDiscovery.h"
 
 #include <algorithm>
 #include <cmath>
@@ -552,7 +553,8 @@ std::pair<std::string, std::string> find_splat_ply(const std::string& path) {
         if (fs::is_regular_file(dir / "splat.ply", ec)) return dir / "splat.ply";
         fs::path candidate;
         for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-            if (it->is_regular_file(ec) && it->path().extension() == ".ply" &&
+            if (it->is_regular_file(ec) && !image_discovery::is_hidden(it->path()) &&
+                it->path().extension() == ".ply" &&
                 is_splat_ply(it->path().string())) {
                 if (!candidate.empty()) return {};
                 candidate = it->path();
@@ -577,7 +579,7 @@ std::pair<std::string, std::string> find_splat_ply(const std::string& path) {
         std::vector<fs::path> ckpts;
         for (fs::directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec)) {
             const std::string b = it->path().filename().string();
-            if (it->is_directory(ec) &&
+            if (!image_discovery::is_hidden(it->path()) && it->is_directory(ec) &&
                 (b.rfind("step-", 0) == 0 || b.find(".ckpt") != std::string::npos))
                 ckpts.push_back(it->path());
         }
