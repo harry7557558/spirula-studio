@@ -1,8 +1,9 @@
 #pragma once
 
 // The image formats decoded here rather than by stb_image -- OpenEXR
-// (core/ExrImage.h) and TIFF (core/TiffImage.h) -- behind one probe and one
-// sRGB decode, so a caller that hands everything else to stb branches once.
+// (core/ExrImage.h), TIFF (core/TiffImage.h) and camera RAW (core/RawImage.h) --
+// behind one probe and one sRGB decode, so a caller that hands everything else
+// to stb branches once.
 
 #include "core/ColorSpace.h"
 
@@ -28,7 +29,8 @@ struct Options {
 };
 
 // What a file says about its own colour space: an EXR's header, a TIFF's ICC
-// profile. `format` names which, for messages.
+// profile, a RAW file's decode (always linear Rec.709). `format` names which,
+// for messages.
 struct DeclaredColor {
     std::string format;
     std::string gamut;     // "" = Rec.709
@@ -36,14 +38,15 @@ struct DeclaredColor {
     bool gamut_known = true;
 };
 
-// True for an EXR or a TIFF, by the first bytes of the file.
+// True for an EXR or a TIFF, by the first bytes of the file; for camera RAW, by
+// the extension.
 bool handles(const std::string& path);
 
 // Header only. Returns "" on success, else one sentence naming the problem.
 std::string probe(const std::string& path, Info& info);
 
 // False when the file declares nothing -- a TIFF without a profile this reads,
-// or any format but these two.
+// or any format but these.
 bool declared_color_space(const std::string& path, DeclaredColor& out);
 
 // Interleaved 8-bit sRGB with `opt.exposure` applied; an unset half of the
