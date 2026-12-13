@@ -496,6 +496,46 @@ void set_string(JsonValue& obj, const char* key, const std::string& value) {
 
 }  // namespace
 
+void sparse_write_images_binary_copy(const std::string& model_dir,
+                                     const std::string& output_path,
+                                     const Sim3& moved) {
+    const fs::path input = fs::path(model_dir) / "images.bin";
+    if (fs::exists(output_path) && fs::equivalent(input, output_path))
+        throw std::runtime_error("Y-up export would overwrite source poses: " + output_path);
+    BufferedInputFile in(input, std::ios::binary);
+    in.exceptions(std::ios::badbit | std::ios::failbit);
+    AtomicOutputFile file(output_path);
+    auto& out = file.stream();
+    auto copy = [&](void* bytes, size_t size) {
+        in.read(static_cast<char*>(bytes), size);
+        out.write(static_cast<const char*>(bytes), size);
+    };
+    uint64_t images;
+    copy(&images, sizeof images);
+    std::array<char, 24 * 1024> observations;
+    for (uint64_t i = 0; i < images; ++i) {
+        int32_t id;
+        copy(&id, sizeof id);
+        double pose[7];
+        in.read(reinterpret_cast<char*>(pose), sizeof pose);
+        move_w2c(moved, pose, pose + 4);
+        out.write(reinterpret_cast<const char*>(pose), sizeof pose);
+        copy(&id, sizeof id);  // camera ID
+        std::string name;
+        std::getline(in, name, '\0');
+        out.write(name.c_str(), name.size() + 1);
+        uint64_t count;
+        copy(&count, sizeof count);
+        while (count) {
+            const auto batch = std::min<uint64_t>(count, observations.size() / 24);
+            copy(observations.data(), batch * 24);
+            count -= batch;
+        }
+    }
+    file.close_checked();
+    file.commit();
+}
+
 
 SparseFormat sparse_format_of(const std::string& dataset_dir) {
     std::error_code ec;

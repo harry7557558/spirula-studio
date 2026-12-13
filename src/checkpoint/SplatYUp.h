@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/ColorBasis.h"
+#include "core/Similarity.h"
 #include "core/ShRotation.h"
 #include "core/SphericalBeta.h"
 
@@ -15,9 +16,13 @@ namespace spirula {
 // This rotation is its own inverse; quaternion signs distinguish the two trips.
 class SplatYUp {
 public:
+    static constexpr Sim3 world_transform() {
+        return {1, {-1,0,0, 0,0,-1, 0,-1,0}, {0,0,0}};
+    }
+
     SplatYUp() {
-        const double rotation[9] = {-1,0,0, 0,0,-1, 0,-1,0};
-        const ShRotation sh(rotation, ShRotation::kMaxDegree);
+        constexpr auto turn = world_transform();
+        const ShRotation sh(turn.R, ShRotation::kMaxDegree);
         for (int l = 1; l <= ShRotation::kMaxDegree; ++l) {
             const int w = 2*l+1, at = l*l-1;
             for (int a = 0; a < w; ++a)
@@ -31,8 +36,11 @@ public:
 
     void apply(float* mean, float* quat, float* rest, ColorBasis basis,
                bool to_native = false) const {
-        const float y = mean[1];
-        mean[0] = -mean[0]; mean[1] = -mean[2]; mean[2] = -y;
+        constexpr auto turn = world_transform();
+        const double position[3] = {mean[0], mean[1], mean[2]};
+        double rotated_position[3];
+        turn.rotate(position, rotated_position);
+        std::copy_n(rotated_position, 3, mean);
         const float h = to_native ? -0.7071067811865475244f : 0.7071067811865475244f;
         const float w = quat[0], x = quat[1], qy = quat[2], z = quat[3];
         quat[0] = h*(z-qy); quat[1] = h*(z+qy);

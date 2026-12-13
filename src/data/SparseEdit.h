@@ -30,6 +30,12 @@ SparseFormat sparse_format_of(const std::string& dataset_dir);
 // `cameras.bin` inside it all have to arrive at the same folder.
 std::string resolve_sparse_dir(const std::string& path);
 
+// Write a copy of a COLMAP binary images.bin with camera poses expressed in
+// the supplied world transform. Image observations and source files are kept.
+void sparse_write_images_binary_copy(const std::string& model_dir,
+                                     const std::string& output_path,
+                                     const Sim3& moved);
+
 // What an edit kept. Points are indexed as ParsedDataset::points holds them,
 // which is the file's own order; images are NAMED rather than indexed,
 // because the parser sorts its camera list by filename and the file does not.
