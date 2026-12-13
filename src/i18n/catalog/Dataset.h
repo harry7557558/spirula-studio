@@ -1,6 +1,6 @@
 #pragma once
 
-// The New Dataset screen, the mask preview, and the model licence prompt --
+// The New Dataset screen, the mask preview, and the model catalogue --
 // everything between "here are my photos" and "here is a dataset to train on".
 //
 // This is where most of the beginner-facing copy lives, so it is also where a
@@ -7773,38 +7773,6 @@ SS_MSG(matcher_flexglue_wide_lens,
     TR("FlexGlue sıradan objektifler için tasarlanmıştır. Bu çekimde balıkgözü ya da "
        "panorama görüntüleri var; bunları kötü eşleştirebilir."));
 
-SS_MSG(license_flexglue_title,
-    EN("DINOv3 License (Meta) and FlexGlue License (MIT)"),
-    JA("DINOv3 ライセンス（Meta）と FlexGlue ライセンス（MIT）"),
-    ZH_HANS("DINOv3 许可协议（Meta）与 FlexGlue 许可协议（MIT）"),
-    ZH_HANT("DINOv3 授權條款（Meta）與 FlexGlue 授權條款（MIT）"),
-    KO("DINOv3 라이선스(Meta) 및 FlexGlue 라이선스(MIT)"),
-    DE("DINOv3-Lizenz (Meta) und FlexGlue-Lizenz (MIT)"),
-    FR("Licence DINOv3 (Meta) et licence FlexGlue (MIT)"),
-    ES("Licencia de DINOv3 (Meta) y licencia de FlexGlue (MIT)"),
-    PT("Licença do DINOv3 (Meta) e licença do FlexGlue (MIT)"),
-    IT("Licenza DINOv3 (Meta) e licenza FlexGlue (MIT)"),
-    NL("DINOv3-licentie (Meta) en FlexGlue-licentie (MIT)"),
-    RU("Лицензия DINOv3 (Meta) и лицензия FlexGlue (MIT)"),
-    TR("DINOv3 Lisansı (Meta) ve FlexGlue Lisansı (MIT)"));
-
-// LEGAL -- human review in every language. Mirrors dense::terms (RoMa v2), which
-// carries the same DINOv3 weights.
-SS_MSG(license_flexglue_terms,
-    EN("FlexGlue uses DINOv3 weights under Meta's custom terms. Review those terms and FlexGlue's MIT license before downloading. Weights are downloaded at runtime and are not bundled. A local checkpoint path is also supported."),
-    JA("FlexGlue は Meta の独自条件に従う DINOv3 重みを使用します。ダウンロード前にその条件と FlexGlue の MIT ライセンスをご確認ください。重みは実行時に取得し、同梱しません。ローカルのチェックポイントも使用できます。"),
-    ZH_HANS("FlexGlue 使用遵循 Meta 自定义条款的 DINOv3 权重。下载前请阅读这些条款及 FlexGlue 的 MIT 许可。权重在运行时下载，不随程序打包。也支持本地检查点路径。"),
-    ZH_HANT("FlexGlue 使用遵循 Meta 自訂條款的 DINOv3 權重。下載前請閱讀這些條款及 FlexGlue 的 MIT 授權。權重在執行時下載，不隨程式打包。也支援本機檢查點路徑。"),
-    KO("FlexGlue는 Meta의 사용자 지정 약관에 따른 DINOv3 가중치를 사용합니다. 다운로드 전에 해당 약관과 FlexGlue MIT 라이선스를 확인하세요. 가중치는 실행 시 다운로드되며 포함되지 않습니다. 로컬 체크포인트 경로도 지원합니다."),
-    DE("FlexGlue verwendet DINOv3-Gewichte unter Metas eigenen Bedingungen. Lesen Sie diese und FlexGlues MIT-Lizenz vor dem Download. Gewichte werden zur Laufzeit geladen und nicht mitgeliefert. Ein lokaler Checkpoint ist ebenfalls möglich."),
-    FR("FlexGlue utilise les poids DINOv3 soumis aux conditions de Meta. Consultez ces conditions et la licence MIT de FlexGlue avant le téléchargement. Les poids sont téléchargés à l'exécution et ne sont pas inclus. Un checkpoint local est aussi accepté."),
-    ES("FlexGlue usa pesos DINOv3 bajo las condiciones propias de Meta. Revise esas condiciones y la licencia MIT de FlexGlue antes de descargar. Los pesos se descargan al ejecutar y no se incluyen. También se acepta un checkpoint local."),
-    PT("FlexGlue usa pesos DINOv3 sob os termos próprios da Meta. Leia esses termos e a licença MIT do FlexGlue antes de baixar. Os pesos são baixados em execução e não são incluídos. Um checkpoint local também é aceito."),
-    IT("FlexGlue usa pesi DINOv3 soggetti alle condizioni di Meta. Leggere queste condizioni e la licenza MIT di FlexGlue prima del download. I pesi si scaricano durante l'esecuzione e non sono inclusi. È supportato anche un checkpoint locale."),
-    NL("FlexGlue gebruikt DINOv3-gewichten onder Meta's eigen voorwaarden. Lees die voorwaarden en FlexGlues MIT-licentie voor het downloaden. Gewichten worden tijdens gebruik gedownload en niet meegeleverd. Een lokaal checkpoint wordt ook ondersteund."),
-    RU("FlexGlue использует веса DINOv3 по особым условиям Meta. Изучите эти условия и лицензию MIT FlexGlue до загрузки. Веса загружаются при работе и не входят в программу. Также поддерживается локальный файл весов."),
-    TR("FlexGlue, Meta'nın özel koşulları altındaki DINOv3 ağırlıklarını kullanır. İndirmeden önce bu koşulları ve FlexGlue MIT lisansını inceleyin. Ağırlıklar çalışma sırasında indirilir ve paketlenmez. Yerel kontrol noktası yolu da desteklenir."));
-
 SS_MSG(matcher_help,
     EN("Decide how to link the same point across two images. Learned matchers can help with difficult views but "
        "take longer."),
@@ -10652,29 +10620,29 @@ SS_MSG(model_sam3_f16_label,
 
 SS_MSG(model_sam3_f16_blurb,
     EN("The same model without file quantization. Slightly better masks, much "
-       "bigger download, same speed."),
+       "bigger file, same speed."),
     JA("同じモデルのファイル量子化なし版です。マスクはわずかに良くなり、"
-       "ダウンロードはずっと大きく、速度は同じです。"),
-    ZH_HANS("同一个模型，不做文件量化。蒙版略好，下载大得多，速度相同。"),
-    ZH_HANT("同一個模型，不做檔案量化。遮罩略好，下載大得多，速度相同。"),
+       "ファイルはずっと大きく、速度は同じです。"),
+    ZH_HANS("同一个模型，不做文件量化。蒙版略好，文件大得多，速度相同。"),
+    ZH_HANT("同一個模型，不做檔案量化。遮罩略好，檔案大得多，速度相同。"),
     KO("같은 모델의 파일 양자화를 하지 않은 판입니다. 마스크가 조금 낫고, "
-       "내려받기는 훨씬 크며, 속도는 같습니다."),
+       "파일은 훨씬 크며, 속도는 같습니다."),
     DE("Dasselbe Modell ohne Dateiquantisierung. Etwas bessere Masken, viel "
-       "größerer Download, gleiche Geschwindigkeit."),
+       "größere Datei, gleiche Geschwindigkeit."),
     FR("Le même modèle sans quantification du fichier. Masques légèrement "
-       "meilleurs, téléchargement bien plus lourd, même vitesse."),
+       "meilleurs, fichier bien plus lourd, même vitesse."),
     ES("El mismo modelo sin cuantización del archivo. Máscaras algo mejores, "
-       "descarga mucho mayor, misma velocidad."),
+       "archivo mucho mayor, misma velocidad."),
     PT("O mesmo modelo sem quantização do arquivo. Máscaras um pouco "
-       "melhores, download bem maior, mesma velocidade."),
+       "melhores, arquivo bem maior, mesma velocidade."),
     IT("Lo stesso modello senza quantizzazione del file. Maschere un po' "
-       "migliori, scaricamento molto più grande, stessa velocità."),
+       "migliori, file molto più grande, stessa velocità."),
     NL("Hetzelfde model zonder bestandskwantisatie. Iets betere maskers, veel "
-       "grotere download, dezelfde snelheid."),
-    RU("Та же модель без квантования файла. Маски чуть лучше, загрузка "
+       "groter bestand, dezelfde snelheid."),
+    RU("Та же модель без квантования файла. Маски чуть лучше, файл "
        "гораздо больше, скорость та же."),
     TR("Aynı modelin dosya nicemlemesi olmayan hâli. Maskeler biraz daha iyi, "
-       "indirme çok daha büyük, hız aynı."));
+       "dosya çok daha büyük, hız aynı."));
 
 SS_MSG(model_sam21_large_label,
     EN("SAM 2.1 Large"),  JA("SAM 2.1 Large"), ZH_HANS("SAM 2.1 Large"),
@@ -10820,270 +10788,6 @@ SS_MSG(model_sam21_tiny_blurb,
        "берите её ради размера загрузки, а не скорости. Apache-2.0."),
     TR("76 MB. Small'dan yalnızca %4 hızlı ve ince yapıyı ilk kaybeden o -- "
        "indirme boyutu için alın, hız için değil. Apache-2.0."));
-
-// LEGAL -- human review in every language, see the block below.
-SS_MSG(license_sam3_title,
-    EN("SAM 3 License (Meta)"),
-    JA("SAM 3 ライセンス（Meta）"),
-    ZH_HANS("SAM 3 许可协议（Meta）"),
-    ZH_HANT("SAM 3 授權條款（Meta）"),
-    KO("SAM 3 라이선스(Meta)"),
-    DE("SAM-3-Lizenz (Meta)"),
-    FR("Licence SAM 3 (Meta)"),
-    ES("Licencia de SAM 3 (Meta)"),
-    PT("Licença do SAM 3 (Meta)"),
-    IT("Licenza SAM 3 (Meta)"),
-    NL("SAM 3-licentie (Meta)"),
-    RU("Лицензия SAM 3 (Meta)"),
-    TR("SAM 3 Lisansı (Meta)"));
-
-SS_MSG(license_sam3_summary,
-    EN("SAM 3 is Meta's model, not part of Spirula Studio, and it comes with "
-       "its own licence -- which is not a standard one. It is free to use, "
-       "including commercially, but only on Meta's terms, so we cannot ship "
-       "it with the app or accept them for you.\n\n "
-       "Please read it before continuing -- it is the actual "
-       "agreement, not this summary of it."),
-    JA("SAM 3 は Meta のモデルで、Spirula Studio の一部ではなく、独自の"
-       "ライセンスが付いています。それは標準的なライセンスではありません。"
-       "商用を含めて無償で使えますが、あくまで Meta の条件のもとでです。"
-       "そのため、当アプリに同梱することも、条件への同意を代行することも"
-       "できません。\n\n"
-       "続ける前にお読みください。実際の契約はこの要約ではなくそちらです。"),
-    ZH_HANS("SAM 3 是 Meta 的模型，不属于 Spirula Studio，并且带有它自己的"
-            "许可协议——那不是一份标准协议。它可以免费使用，包括商业用途，"
-            "但只在 Meta 的条件之下。因此我们既不能随应用一起分发它，"
-            "也不能代你接受这些条件。\n\n"
-            "请在继续之前阅读它——真正的协议是它，不是这段摘要。"),
-    ZH_HANT("SAM 3 是 Meta 的模型，不屬於 Spirula Studio，並且帶有它自己的"
-            "授權條款——那不是一份標準條款。它可以免費使用，包括商業用途，"
-            "但只在 Meta 的條件之下。因此我們既不能隨應用一起散布它，"
-            "也不能代你接受這些條件。\n\n"
-            "請在繼續之前閱讀它——真正的協議是它，不是這段摘要。"),
-    KO("SAM 3는 Meta의 모델로 Spirula Studio의 일부가 아니며, 자체 라이선스가 "
-       "딸려 있습니다. 그것은 표준 라이선스가 아닙니다. 상업적 사용을 포함해 "
-       "무료로 쓸 수 있지만 어디까지나 Meta의 조건 아래에서입니다. 그래서 저희는 "
-       "이 모델을 앱과 함께 배포할 수도, 조건을 대신 수락할 수도 없습니다.\n\n"
-       "계속하기 전에 읽어 주세요. 실제 계약은 이 요약이 아니라 그 문서입니다."),
-    DE("SAM 3 ist Metas Modell, nicht Teil von Spirula Studio, und bringt "
-       "eine eigene Lizenz mit -- keine übliche. Es ist kostenlos nutzbar, "
-       "auch kommerziell, aber nur zu Metas Bedingungen; wir dürfen es daher "
-       "weder mit der Anwendung ausliefern noch die Bedingungen für Sie "
-       "annehmen.\n\n "
-       "Bitte lesen Sie sie, bevor Sie fortfahren -- sie ist die eigentliche "
-       "Vereinbarung, nicht diese Zusammenfassung."),
-    FR("SAM 3 est le modèle de Meta, il ne fait pas partie de Spirula Studio "
-       "et il vient avec sa propre licence -- qui n'est pas une licence "
-       "standard. Il est gratuit à utiliser, y compris commercialement, mais "
-       "uniquement aux conditions de Meta ; nous ne pouvons donc ni le livrer "
-       "avec l'application ni les accepter à votre place.\n\n "
-       "Merci de la lire avant de continuer : c'est elle l'accord véritable, "
-       "pas ce résumé."),
-    ES("SAM 3 es el modelo de Meta, no forma parte de Spirula Studio y viene "
-       "con su propia licencia, que no es una licencia estándar. Su uso es "
-       "gratuito, también comercial, pero solo en los términos de Meta, así "
-       "que no podemos distribuirlo con la aplicación ni aceptarlos por "
-       "usted.\n\n "
-       "Léala antes de continuar: es ella el acuerdo real, no este resumen."),
-    PT("O SAM 3 é o modelo da Meta, não faz parte do Spirula Studio e vem com "
-       "a própria licença -- que não é uma licença padrão. É gratuito, "
-       "inclusive para uso comercial, mas só nos termos da Meta, então não "
-       "podemos distribuí-lo com o aplicativo nem aceitá-los por "
-       "você.\n\nLeia-a antes de continuar: é ela o acordo de verdade, não "
-       "este resumo."),
-    IT("SAM 3 è il modello di Meta, non fa parte di Spirula Studio e ha una "
-       "licenza propria, che non è una licenza standard. È gratuito, anche "
-       "per uso commerciale, ma solo alle condizioni di Meta: non possiamo "
-       "quindi distribuirlo con l'applicazione né accettarle al posto suo.\n\n "
-       "La legga prima di proseguire: è lei l'accordo vero, non questo "
-       "riassunto."),
-    NL("SAM 3 is het model van Meta, hoort niet bij Spirula Studio en komt met "
-       "een eigen licentie -- geen standaardlicentie. Het is gratis te "
-       "gebruiken, ook commercieel, maar alleen op Meta's voorwaarden; we "
-       "mogen het dus niet met de toepassing meeleveren en ze ook niet voor u "
-       "aanvaarden.\n\nLees ze voordat u doorgaat: zij vormen de werkelijke "
-       "overeenkomst, niet deze samenvatting."),
-    RU("SAM 3 — модель Meta, она не входит в Spirula Studio и поставляется со "
-       "своей лицензией, а она не стандартная. Пользоваться моделью можно "
-       "бесплатно, в том числе коммерчески, но только на условиях Meta, "
-       "поэтому мы не вправе ни поставлять её вместе с программой, ни "
-       "принимать эти условия за вас.\n\n "
-       "Прочитайте её, прежде чем продолжить: настоящее соглашение — это она, "
-       "а не данная выжимка."),
-    TR("SAM 3 Meta'nın modelidir, Spirula Studio'nun parçası değildir ve kendi "
-       "lisansıyla gelir -- bu standart bir lisans değildir. Ticari kullanım "
-       "dâhil ücretsizdir, ama yalnızca Meta'nın koşullarıyla; bu yüzden onu "
-       "uygulamayla birlikte dağıtamayız ve koşulları sizin adınıza kabul "
-       "edemeyiz.\n\nDevam etmeden önce lütfen okuyun -- gerçek sözleşme bu "
-       "özet değil, o metindir."));
-
-SS_MSG(license_sam2_title,
-    EN("SAM 2.1 License (Meta, Apache-2.0)"),
-    JA("SAM 2.1 ライセンス（Meta、Apache-2.0）"),
-    ZH_HANS("SAM 2.1 许可协议（Meta，Apache-2.0）"),
-    ZH_HANT("SAM 2.1 授權條款（Meta，Apache-2.0）"),
-    KO("SAM 2.1 라이선스(Meta, Apache-2.0)"),
-    DE("SAM-2.1-Lizenz (Meta, Apache-2.0)"),
-    FR("Licence SAM 2.1 (Meta, Apache-2.0)"),
-    ES("Licencia de SAM 2.1 (Meta, Apache-2.0)"),
-    PT("Licença do SAM 2.1 (Meta, Apache-2.0)"),
-    IT("Licenza SAM 2.1 (Meta, Apache-2.0)"),
-    NL("SAM 2.1-licentie (Meta, Apache-2.0)"),
-    RU("Лицензия SAM 2.1 (Meta, Apache-2.0)"),
-    TR("SAM 2.1 Lisansı (Meta, Apache-2.0)"));
-
-SS_MSG(license_sam2_summary,
-    EN("SAM 2.1 is Meta's model, released under the Apache 2.0 licence. Downloaded separately to keep the app small."),
-    JA("SAM 2.1 は Meta のモデルで、Apache 2.0 ライセンスで公開されています。 アプリを小さく保つため別途取得します。"),
-    ZH_HANS("SAM 2.1 是 Meta 的模型，以 Apache 2.0 许可协议发布。 单独下载以减小应用体积。"),
-    ZH_HANT("SAM 2.1 是 Meta 的模型，以 Apache 2.0 授權條款發布。 單獨下載以減小應用體積。"),
-    KO("SAM 2.1은 Meta의 모델이며 Apache 2.0 라이선스로 공개되어 있습니다. 앱 크기를 줄이기 위해 별도로 받습니다."),
-    DE("SAM 2.1 ist Metas Modell, veröffentlicht unter der Apache-2.0-Lizenz. Separater Download hält die App klein."),
-    FR("SAM 2.1 est le modèle de Meta, publié sous licence Apache 2.0. Téléchargé séparément pour alléger l’application."),
-    ES("SAM 2.1 es el modelo de Meta, publicado bajo la licencia Apache 2.0. Se descarga aparte para reducir la aplicación."),
-    PT("O SAM 2.1 é o modelo da Meta, publicado sob a licença Apache 2.0. Descarregado à parte para reduzir a aplicação."),
-    IT("SAM 2.1 è il modello di Meta, pubblicato con licenza Apache 2.0. Scaricato a parte per ridurre l’app."),
-    NL("SAM 2.1 is het model van Meta, uitgebracht onder de Apache 2.0-licentie. Apart gedownload om de app klein te houden."),
-    RU("SAM 2.1 — модель Meta, выпущенная под лицензией Apache 2.0. Загружается отдельно для уменьшения приложения."),
-    TR("SAM 2.1 Meta'nın modelidir ve Apache 2.0 lisansıyla yayımlanmıştır. Uygulamayı küçük tutmak için ayrı indirilir."));
-
-// ===========================================================================
-// Model licence consent
-//
-// IRREVERSIBLE / LEGAL -- every message in this block gets human review in
-// every language before shipping. A user is being asked to accept somebody
-// else's terms; a translation that softens or overstates them is worse than
-// no translation at all.
-// ===========================================================================
-
-SS_MSG(license_modal_title,
-    EN("Model licence"), JA("モデルのライセンス"), ZH_HANS("模型许可协议"),
-    ZH_HANT("模型授權條款"), KO("모델 라이선스"), DE("Modelllizenz"),
-    FR("Licence du modèle"), ES("Licencia del modelo"),
-    PT("Licença do modelo"), IT("Licenza del modello"), NL("Modellicentie"),
-    RU("Лицензия модели"), TR("Model lisansı"));
-
-SS_MSG(license_read,
-    EN("Read the licence"),
-    JA("ライセンスを読む"), ZH_HANS("阅读许可协议"), ZH_HANT("閱讀授權條款"),
-    KO("라이선스 읽기"),   DE("Lizenz lesen"), FR("Lire la licence"),
-    ES("Leer la licencia"), PT("Ler a licença"), IT("Leggi la licenza"),
-    NL("Licentie lezen"),  RU("Прочитать лицензию"), TR("Lisansı oku"));
-
-SS_MSG(license_copy_link,
-    EN("Copy link"),     JA("リンクをコピー"), ZH_HANS("复制链接"),  ZH_HANT("複製連結"),
-    KO("링크 복사"),      DE("Link kopieren"), FR("Copier le lien"),
-    ES("Copiar el enlace"), PT("Copiar o link"), IT("Copia il link"),
-    NL("Link kopiëren"), RU("Скопировать ссылку"), TR("Bağlantıyı kopyala"));
-
-// {0} is a size like "707 MB".
-SS_MSG(license_download_size,
-    EN("Download: about {0}, kept for next time."),
-    JA("ダウンロード: 約 {0}。次回以降は再利用されます。"),
-    ZH_HANS("下载：约 {0}，之后会保留下来。"),
-    ZH_HANT("下載：約 {0}，之後會保留下來。"),
-    KO("내려받기: 약 {0}. 다음부터는 그대로 씁니다."),
-    DE("Download: etwa {0}, bleibt für das nächste Mal erhalten."),
-    FR("Téléchargement : environ {0}, conservé pour la prochaine fois."),
-    ES("Descarga: unos {0}, se conserva para la próxima vez."),
-    PT("Download: cerca de {0}, guardado para a próxima vez."),
-    IT("Scaricamento: circa {0}, resta per la prossima volta."),
-    NL("Download: ongeveer {0}, blijft bewaard voor de volgende keer."),
-    RU("Загрузка: около {0}, сохраняется на будущее."),
-    TR("İndirme: yaklaşık {0}, bir dahaki sefere saklanır."));
-
-// {0} is the licence's name, e.g. "SAM 3 License (Meta)". The tick every family
-// needs before Accept is enabled.
-SS_MSG(license_accept_tick,
-    EN("I have read and accept the terms of {0}"),
-    JA("{0} の条件を読み、同意します"),
-    ZH_HANS("我已阅读并接受 {0} 的条款"),
-    ZH_HANT("我已閱讀並接受 {0} 的條款"),
-    KO("{0}의 조건을 읽었고 이에 동의합니다"),
-    DE("Ich habe die Bedingungen von {0} gelesen und nehme sie an"),
-    FR("J'ai lu et j'accepte les conditions de {0}"),
-    ES("He leído y acepto los términos de {0}"),
-    PT("Li e aceito os termos de {0}"),
-    IT("Ho letto e accetto i termini di {0}"),
-    NL("Ik heb de voorwaarden van {0} gelezen en aanvaard ze"),
-    RU("Я прочитал условия {0} и принимаю их"),
-    TR("{0} koşullarını okudum ve kabul ediyorum"));
-
-// What the user is told after cancelling a licence dialog that a download was
-// waiting on.
-SS_MSG(license_declined_download,
-    EN("The licence was not accepted, so nothing was downloaded."),
-    JA("ライセンスに同意していないため、何もダウンロードしていません。"),
-    ZH_HANS("未接受许可协议，因此没有下载任何内容。"),
-    ZH_HANT("未接受授權條款，因此沒有下載任何內容。"),
-    KO("라이선스에 동의하지 않았으므로 아무것도 내려받지 않았습니다."),
-    DE("Die Lizenz wurde nicht angenommen, deshalb wurde nichts heruntergeladen."),
-    FR("La licence n'a pas été acceptée ; rien n'a donc été téléchargé."),
-    ES("No se aceptó la licencia, así que no se descargó nada."),
-    PT("A licença não foi aceita, então nada foi baixado."),
-    IT("La licenza non è stata accettata, quindi non è stato scaricato nulla."),
-    NL("De licentie is niet aanvaard, dus er is niets gedownload."),
-    RU("Лицензия не принята, поэтому ничего не было загружено."),
-    TR("Lisans kabul edilmedi, bu yüzden hiçbir şey indirilmedi."));
-
-// The same, for a batch: it asks for every licence it needs before it starts.
-SS_MSG(batch_licence_declined,
-    EN("The batch was not started: a licence it needs was not accepted, so nothing "
-       "was downloaded."),
-    JA("バッチは開始されませんでした。必要なライセンスに同意していないため、"
-       "何もダウンロードしていません。"),
-    ZH_HANS("批处理未启动：未接受其所需的许可协议，因此没有下载任何内容。"),
-    ZH_HANT("批次未啟動：未接受其所需的授權條款，因此沒有下載任何內容。"),
-    KO("일괄 작업을 시작하지 않았습니다. 필요한 라이선스에 동의하지 않았으므로 "
-       "아무것도 내려받지 않았습니다."),
-    DE("Der Stapel wurde nicht gestartet: Eine benötigte Lizenz wurde nicht "
-       "angenommen, deshalb wurde nichts heruntergeladen."),
-    FR("Le lot n'a pas démarré : une licence requise n'a pas été acceptée ; "
-       "rien n'a donc été téléchargé."),
-    ES("No se inició el lote: no se aceptó una licencia que necesita, así que "
-       "no se descargó nada."),
-    PT("O lote não foi iniciado: uma licença necessária não foi aceita, então "
-       "nada foi baixado."),
-    IT("Il batch non è stato avviato: una licenza necessaria non è stata "
-       "accettata, quindi non è stato scaricato nulla."),
-    NL("De batch is niet gestart: een benodigde licentie is niet aanvaard, dus "
-       "er is niets gedownload."),
-    RU("Пакет не запущен: нужная лицензия не принята, поэтому ничего не было "
-       "загружено."),
-    TR("Toplu iş başlatılmadı: gereken bir lisans kabul edilmedi, bu yüzden "
-       "hiçbir şey indirilmedi."));
-
-SS_MSG(license_download,
-    EN("Download"),      JA("ダウンロード"),  ZH_HANS("下载"),     ZH_HANT("下載"),
-    KO("내려받기"),       DE("Herunterladen"), FR("Télécharger"), ES("Descargar"),
-    PT("Baixar"),        IT("Scarica"),      NL("Downloaden"),   RU("Загрузить"),
-    TR("İndir"));
-
-// {0} is the licence URL.
-SS_MSG(license_no_browser,
-    EN("Could not open a browser. The licence is at {0} (copied to the "
-       "clipboard)."),
-    JA("ブラウザを開けませんでした。ライセンスは {0} にあります"
-       "（クリップボードにコピーしました）。"),
-    ZH_HANS("无法打开浏览器。许可协议在 {0}（已复制到剪贴板）。"),
-    ZH_HANT("無法開啟瀏覽器。授權條款在 {0}（已複製到剪貼簿）。"),
-    KO("브라우저를 열지 못했습니다. 라이선스는 {0}에 있습니다(클립보드에 "
-       "복사했습니다)."),
-    DE("Es ließ sich kein Browser öffnen. Die Lizenz steht unter {0} (in die "
-       "Zwischenablage kopiert)."),
-    FR("Impossible d'ouvrir un navigateur. La licence est à l'adresse {0} "
-       "(copiée dans le presse-papiers)."),
-    ES("No se pudo abrir un navegador. La licencia está en {0} (copiada al "
-       "portapapeles)."),
-    PT("Não foi possível abrir um navegador. A licença está em {0} (copiada "
-       "para a área de transferência)."),
-    IT("Non è stato possibile aprire un browser. La licenza si trova in {0} "
-       "(copiata negli appunti)."),
-    NL("Er kon geen browser worden geopend. De licentie staat op {0} "
-       "(gekopieerd naar het klembord)."),
-    RU("Не удалось открыть браузер. Лицензия находится по адресу {0} "
-       "(скопирован в буфер обмена)."),
-    TR("Bir tarayıcı açılamadı. Lisans şu adreste: {0} (panoya kopyalandı)."));
 
 // ===========================================================================
 // Log lines this screen writes
@@ -12172,29 +11876,29 @@ SS_MSG(geom_model_moge_l,
     TR("MoGe-2 büyük"));
 
 SS_MSG(geom_model_moge_l_blurb,
-    EN("1.3 GB of download and 630 MB on the card, about 0.7 s an image, for "
+    EN("A 1.3 GB file and 630 MB on the card, about 0.7 s an image, for "
        "the sharpest MoGe-2 maps."),
-    JA("ダウンロード 1.3 GB、カード上は 630 MB、1 枚あたり約 0.7 秒。MoGe-2 で"
+    JA("ファイル 1.3 GB、カード上は 630 MB、1 枚あたり約 0.7 秒。MoGe-2 で"
        "最も鮮明なマップになります。"),
-    ZH_HANS("下载 1.3 GB，显存占 630 MB，每张约 0.7 秒，贴图是 MoGe-2 中最清晰的。"),
-    ZH_HANT("下載 1.3 GB，顯存佔 630 MB，每張約 0.7 秒，貼圖是 MoGe-2 中最清晰的。"),
-    KO("내려받기 1.3 GB, 카드에서 630 MB, 장당 약 0.7 초로 MoGe-2 중 가장 "
+    ZH_HANS("文件 1.3 GB，显存占 630 MB，每张约 0.7 秒，贴图是 MoGe-2 中最清晰的。"),
+    ZH_HANT("檔案 1.3 GB，顯存佔 630 MB，每張約 0.7 秒，貼圖是 MoGe-2 中最清晰的。"),
+    KO("파일 1.3 GB, 카드에서 630 MB, 장당 약 0.7 초로 MoGe-2 중 가장 "
        "선명한 맵을 냅니다."),
-    DE("1,3 GB Download und 630 MB auf der Karte, etwa 0,7 s je Bild, für die "
+    DE("Eine 1,3-GB-Datei und 630 MB auf der Karte, etwa 0,7 s je Bild, für die "
        "schärfsten Karten von MoGe-2."),
-    FR("1,3 Go à télécharger et 630 Mo sur la carte, environ 0,7 s par image, "
+    FR("Un fichier de 1,3 Go et 630 Mo sur la carte, environ 0,7 s par image, "
        "pour les cartes MoGe-2 les plus nettes."),
-    ES("1,3 GB de descarga y 630 MB en la tarjeta, unos 0,7 s por imagen, para "
+    ES("Un archivo de 1,3 GB y 630 MB en la tarjeta, unos 0,7 s por imagen, para "
        "los mapas más nítidos de MoGe-2."),
-    PT("1,3 GB de transferência e 630 MB na placa, cerca de 0,7 s por imagem, "
+    PT("Um arquivo de 1,3 GB e 630 MB na placa, cerca de 0,7 s por imagem, "
        "para os mapas mais nítidos do MoGe-2."),
-    IT("1,3 GB da scaricare e 630 MB sulla scheda, circa 0,7 s per immagine, "
+    IT("Un file da 1,3 GB e 630 MB sulla scheda, circa 0,7 s per immagine, "
        "per le mappe più nitide di MoGe-2."),
-    NL("1,3 GB download en 630 MB op de kaart, ongeveer 0,7 s per beeld, voor "
+    NL("Een bestand van 1,3 GB en 630 MB op de kaart, ongeveer 0,7 s per beeld, voor "
        "de scherpste kaarten van MoGe-2."),
-    RU("1,3 ГБ загрузки и 630 МБ на карте, около 0,7 с на изображение, ради "
+    RU("Файл 1,3 ГБ и 630 МБ на карте, около 0,7 с на изображение, ради "
        "самых резких карт MoGe-2."),
-    TR("1,3 GB indirme ve kartta 630 MB, görüntü başına yaklaşık 0,7 s; "
+    TR("1,3 GB dosya ve kartta 630 MB, görüntü başına yaklaşık 0,7 s; "
        "MoGe-2'nin en keskin haritaları."));
 
 SS_MSG(geom_model_moge3_l,
@@ -12207,19 +11911,19 @@ SS_MSG(geom_model_moge3_l,
     TR("MoGe-3 büyük"));
 
 SS_MSG(geom_model_moge3_l_blurb,
-    EN("Download: 1.5 GB; VRAM: 760 MB. Normals cost like MoGe-2 large. Depth refinement sharpens 3D edges at ~2× time and 1.2 GB extra VRAM."),
-    JA("取得1.5 GB、VRAM 760 MB。法線はMoGe-2 largeと同程度です。深度の3D補正は輪郭を鮮明にし、時間約2倍、VRAM追加1.2 GBです。"),
-    ZH_HANS("下载 1.5 GB，显存 760 MB。仅法线成本接近 MoGe-2 large。深度的 3D 优化使边缘更清晰，约需 2 倍时间和额外 1.2 GB 显存。"),
-    ZH_HANT("下載 1.5 GB，顯存 760 MB。僅法線成本接近 MoGe-2 large。深度的 3D 最佳化使邊緣更清晰，約需 2 倍時間和額外 1.2 GB 顯存。"),
-    KO("다운로드 1.5 GB, VRAM 760 MB. 법선 비용은 MoGe-2 large 수준입니다. 깊이 3D 보정은 경계를 선명하게 하며 약 2배 시간과 VRAM 1.2 GB가 추가됩니다."),
-    DE("Download: 1.5 GB; VRAM: 760 MB. Normalen kosten wie MoGe-2 large. 3D-Tiefenverfeinerung schärft Kanten bei ~2× Zeit und 1.2 GB mehr VRAM."),
-    FR("Téléchargement : 1.5 Go ; VRAM : 760 Mo. Normales comme MoGe-2 large. Affinage 3D : bords nets, ~2× temps et 1.2 Go VRAM de plus."),
-    ES("Descarga: 1.5 GB; VRAM: 760 MB. Normales como MoGe-2 large. Refinado 3D: bordes nítidos, ~2× tiempo y 1.2 GB VRAM extra."),
-    PT("Transferência: 1.5 GB; VRAM: 760 MB. Normais como MoGe-2 large. Refino 3D: bordas nítidas, ~2× tempo e 1.2 GB VRAM extra."),
-    IT("Download: 1.5 GB; VRAM: 760 MB. Normali come MoGe-2 large. Affinamento 3D: bordi nitidi, ~2× tempo e 1.2 GB VRAM in più."),
-    NL("Download: 1.5 GB; VRAM: 760 MB. Normalen kosten als MoGe-2 large. 3D-diepteverfijning: scherpere randen, ~2× tijd en 1.2 GB extra VRAM."),
-    RU("Загрузка: 1.5 ГБ; VRAM: 760 МБ. Нормали как MoGe-2 large. Уточнение глубины в 3D: резче края, ~2× времени и ещё 1.2 ГБ VRAM."),
-    TR("İndirme: 1.5 GB; VRAM: 760 MB. Normaller MoGe-2 large kadar. 3D derinlik iyileştirme: keskin kenarlar, ~2× süre ve ek 1.2 GB VRAM."));
+    EN("File: 1.5 GB; VRAM: 760 MB. Normals cost like MoGe-2 large. Depth refinement sharpens 3D edges at ~2× time and 1.2 GB extra VRAM."),
+    JA("ファイル1.5 GB、VRAM 760 MB。法線はMoGe-2 largeと同程度です。深度の3D補正は輪郭を鮮明にし、時間約2倍、VRAM追加1.2 GBです。"),
+    ZH_HANS("文件 1.5 GB，显存 760 MB。仅法线成本接近 MoGe-2 large。深度的 3D 优化使边缘更清晰，约需 2 倍时间和额外 1.2 GB 显存。"),
+    ZH_HANT("檔案 1.5 GB，顯存 760 MB。僅法線成本接近 MoGe-2 large。深度的 3D 最佳化使邊緣更清晰，約需 2 倍時間和額外 1.2 GB 顯存。"),
+    KO("파일 1.5 GB, VRAM 760 MB. 법선 비용은 MoGe-2 large 수준입니다. 깊이 3D 보정은 경계를 선명하게 하며 약 2배 시간과 VRAM 1.2 GB가 추가됩니다."),
+    DE("Datei: 1.5 GB; VRAM: 760 MB. Normalen kosten wie MoGe-2 large. 3D-Tiefenverfeinerung schärft Kanten bei ~2× Zeit und 1.2 GB mehr VRAM."),
+    FR("Fichier : 1.5 Go ; VRAM : 760 Mo. Normales comme MoGe-2 large. Affinage 3D : bords nets, ~2× temps et 1.2 Go VRAM de plus."),
+    ES("Archivo: 1.5 GB; VRAM: 760 MB. Normales como MoGe-2 large. Refinado 3D: bordes nítidos, ~2× tiempo y 1.2 GB VRAM extra."),
+    PT("Arquivo: 1.5 GB; VRAM: 760 MB. Normais como MoGe-2 large. Refino 3D: bordas nítidas, ~2× tempo e 1.2 GB VRAM extra."),
+    IT("File: 1.5 GB; VRAM: 760 MB. Normali come MoGe-2 large. Affinamento 3D: bordi nitidi, ~2× tempo e 1.2 GB VRAM in più."),
+    NL("Bestand: 1.5 GB; VRAM: 760 MB. Normalen kosten als MoGe-2 large. 3D-diepteverfijning: scherpere randen, ~2× tijd en 1.2 GB extra VRAM."),
+    RU("Файл: 1.5 ГБ; VRAM: 760 МБ. Нормали как MoGe-2 large. Уточнение глубины в 3D: резче края, ~2× времени и ещё 1.2 ГБ VRAM."),
+    TR("Dosya: 1.5 GB; VRAM: 760 MB. Normaller MoGe-2 large kadar. 3D derinlik iyileştirme: keskin kenarlar, ~2× süre ve ek 1.2 GB VRAM."));
 
 SS_MSG(geom_model_small,
     EN("Metric3D v2 small"),
@@ -12300,29 +12004,29 @@ SS_MSG(geom_model_giant,
     RU("Metric3D v2 гигантская"), TR("Metric3D v2 devasa"));
 
 SS_MSG(geom_model_giant_blurb,
-    EN("2.6 GB of download and 2.6 GB on the card, about 2 s an image, for a "
+    EN("A 2.6 GB file and 2.6 GB on the card, about 2 s an image, for a "
        "modest gain over large."),
-    JA("ダウンロード 2.6 GB、カード上も 2.6 GB、1 枚あたり約 2 秒。ラージからの"
+    JA("ファイル 2.6 GB、カード上も 2.6 GB、1 枚あたり約 2 秒。ラージからの"
        "伸びはわずかです。"),
-    ZH_HANS("下载 2.6 GB，显存也占 2.6 GB，每张约 2 秒，相比“大”只有小幅提升。"),
-    ZH_HANT("下載 2.6 GB，顯存也佔 2.6 GB，每張約 2 秒，相比「大」只有小幅提升。"),
-    KO("내려받기 2.6 GB, 카드에서도 2.6 GB, 장당 약 2 초이며 라지 대비 향상은 "
+    ZH_HANS("文件 2.6 GB，显存也占 2.6 GB，每张约 2 秒，相比“大”只有小幅提升。"),
+    ZH_HANT("檔案 2.6 GB，顯存也佔 2.6 GB，每張約 2 秒，相比「大」只有小幅提升。"),
+    KO("파일 2.6 GB, 카드에서도 2.6 GB, 장당 약 2 초이며 라지 대비 향상은 "
        "크지 않습니다."),
-    DE("2,6 GB Download und 2,6 GB auf der Karte, etwa 2 s je Bild, für einen "
+    DE("Eine 2,6-GB-Datei und 2,6 GB auf der Karte, etwa 2 s je Bild, für einen "
        "bescheidenen Gewinn gegenüber groß."),
-    FR("2,6 Go à télécharger et 2,6 Go sur la carte, environ 2 s par image, pour "
+    FR("Un fichier de 2,6 Go et 2,6 Go sur la carte, environ 2 s par image, pour "
        "un gain modeste sur le grand."),
-    ES("2,6 GB de descarga y 2,6 GB en la tarjeta, unos 2 s por imagen, para una "
+    ES("Un archivo de 2,6 GB y 2,6 GB en la tarjeta, unos 2 s por imagen, para una "
        "ganancia modesta sobre el grande."),
-    PT("2,6 GB de transferência e 2,6 GB na placa, cerca de 2 s por imagem, para "
+    PT("Um arquivo de 2,6 GB e 2,6 GB na placa, cerca de 2 s por imagem, para "
        "um ganho modesto sobre o grande."),
-    IT("2,6 GB da scaricare e 2,6 GB sulla scheda, circa 2 s per immagine, per "
+    IT("Un file da 2,6 GB e 2,6 GB sulla scheda, circa 2 s per immagine, per "
        "un guadagno modesto sul grande."),
-    NL("2,6 GB download en 2,6 GB op de kaart, ongeveer 2 s per beeld, voor een "
+    NL("Een bestand van 2,6 GB en 2,6 GB op de kaart, ongeveer 2 s per beeld, voor een "
        "bescheiden winst boven groot."),
-    RU("2,6 ГБ загрузки и 2,6 ГБ на карте, около 2 с на изображение, ради "
+    RU("Файл 2,6 ГБ и 2,6 ГБ на карте, около 2 с на изображение, ради "
        "скромного выигрыша над большой."),
-    TR("2,6 GB indirme ve kartta 2,6 GB, görüntü başına yaklaşık 2 s; büyüğe "
+    TR("2,6 GB dosya ve kartta 2,6 GB, görüntü başına yaklaşık 2 s; büyüğe "
        "göre kazanç ölçülüdür."));
 
 SS_MSG(geom_model_marigold,
@@ -13010,117 +12714,6 @@ SS_MSG(model_birefnet_lite_blurb,
     RU("Меньший BiRefNet: вдвое быстрее, края чуть менее уверенные. 178 МБ, MIT."),
     TR("Küçük BiRefNet: iki kat hızlı, kenarları biraz daha az kesin. 178 MB, "
        "MIT."));
-
-SS_MSG(license_gdino_title,
-    EN("Grounding DINO licence (Apache-2.0)"),
-    JA("Grounding DINO のライセンス（Apache-2.0）"),
-    ZH_HANS("Grounding DINO 许可协议（Apache-2.0）"),
-    ZH_HANT("Grounding DINO 授權條款（Apache-2.0）"),
-    KO("Grounding DINO 라이선스(Apache-2.0)"),
-    DE("Lizenz von Grounding DINO (Apache-2.0)"),
-    FR("Licence de Grounding DINO (Apache-2.0)"),
-    ES("Licencia de Grounding DINO (Apache-2.0)"),
-    PT("Licença do Grounding DINO (Apache-2.0)"),
-    IT("Licenza di Grounding DINO (Apache-2.0)"),
-    NL("Licentie van Grounding DINO (Apache-2.0)"),
-    RU("Лицензия Grounding DINO (Apache-2.0)"),
-    TR("Grounding DINO lisansı (Apache-2.0)"));
-
-SS_MSG(license_gdino_summary,
-    EN("Grounding DINO (IDEA Research) is released under the Apache 2.0 licence. Downloaded separately to keep the app small."),
-    JA("Grounding DINO（IDEA Research）は Apache 2.0 ライセンスで公開されています。 アプリを小さく保つため別途取得します。"),
-    ZH_HANS("Grounding DINO（IDEA Research）以 Apache 2.0 许可协议发布。 单独下载以减小应用体积。"),
-    ZH_HANT("Grounding DINO（IDEA Research）以 Apache 2.0 授權條款發布。 單獨下載以減小應用體積。"),
-    KO("Grounding DINO(IDEA Research)는 Apache 2.0 라이선스로 공개되어 있습니다. 앱 크기를 줄이기 위해 별도로 받습니다."),
-    DE("Grounding DINO (IDEA Research) steht unter der Apache-2.0-Lizenz. Separater Download hält die App klein."),
-    FR("Grounding DINO (IDEA Research) est publié sous licence Apache 2.0. Téléchargé séparément pour alléger l’application."),
-    ES("Grounding DINO (IDEA Research) se publica con licencia Apache 2.0. Se descarga aparte para reducir la aplicación."),
-    PT("O Grounding DINO (IDEA Research) é publicado sob a licença Apache 2.0. Descarregado à parte para reduzir a aplicação."),
-    IT("Grounding DINO (IDEA Research) è pubblicato con licenza Apache 2.0. Scaricato a parte per ridurre l’app."),
-    NL("Grounding DINO (IDEA Research) is uitgebracht onder de Apache 2.0-licentie. Apart gedownload om de app klein te houden."),
-    RU("Grounding DINO (IDEA Research) выпущен под лицензией Apache 2.0. Загружается отдельно для уменьшения приложения."),
-    TR("Grounding DINO (IDEA Research) Apache 2.0 lisansıyla yayımlanır. Uygulamayı küçük tutmak için ayrı indirilir."));
-
-SS_MSG(license_birefnet_title,
-    EN("BiRefNet License (MIT)"),
-    JA("BiRefNet ライセンス（MIT）"),
-    ZH_HANS("BiRefNet 许可协议（MIT）"),
-    ZH_HANT("BiRefNet 授權條款（MIT）"),
-    KO("BiRefNet 라이선스(MIT)"),
-    DE("BiRefNet-Lizenz (MIT)"),
-    FR("Licence BiRefNet (MIT)"),
-    ES("Licencia de BiRefNet (MIT)"),
-    PT("Licença do BiRefNet (MIT)"),
-    IT("Licenza BiRefNet (MIT)"),
-    NL("BiRefNet-licentie (MIT)"),
-    RU("Лицензия BiRefNet (MIT)"),
-    TR("BiRefNet Lisansı (MIT)"));
-
-SS_MSG(license_birefnet_summary,
-    EN("BiRefNet (Peng Zheng et al.) is released under the MIT licence. Downloaded separately to keep the app small."),
-    JA("BiRefNet（Peng Zheng ほか）は MIT ライセンスで公開されています。 アプリを小さく保つため別途取得します。"),
-    ZH_HANS("BiRefNet（Peng Zheng 等）以 MIT 许可协议发布。 单独下载以减小应用体积。"),
-    ZH_HANT("BiRefNet（Peng Zheng 等）以 MIT 授權條款發布。 單獨下載以減小應用體積。"),
-    KO("BiRefNet(Peng Zheng 외)은 MIT 라이선스로 공개되어 있습니다. 앱 크기를 줄이기 위해 별도로 받습니다."),
-    DE("BiRefNet (Peng Zheng u. a.) steht unter der MIT-Lizenz. Separater Download hält die App klein."),
-    FR("BiRefNet (Peng Zheng et al.) est publié sous licence MIT. Téléchargé séparément pour alléger l’application."),
-    ES("BiRefNet (Peng Zheng et al.) se publica con licencia MIT. Se descarga aparte para reducir la aplicación."),
-    PT("O BiRefNet (Peng Zheng et al.) é publicado sob a licença MIT. Descarregado à parte para reduzir a aplicação."),
-    IT("BiRefNet (Peng Zheng et al.) è pubblicato con licenza MIT. Scaricato a parte per ridurre l’app."),
-    NL("BiRefNet (Peng Zheng e.a.) is uitgebracht onder de MIT-licentie. Apart gedownload om de app klein te houden."),
-    RU("BiRefNet (Peng Zheng и др.) выпущен под лицензией MIT. Загружается отдельно для уменьшения приложения."),
-    TR("BiRefNet (Peng Zheng ve ark.) MIT lisansıyla yayımlanır. Uygulamayı küçük tutmak için ayrı indirilir."));
-
-// {0} is the settings file.
-SS_MSG(license_not_saved,
-    EN("Could not save your acceptance to {0}, so the licence is not accepted."),
-    JA("同意を {0} に保存できなかったため、ライセンスには同意していない扱いです。"),
-    ZH_HANS("无法把你的接受记录保存到 {0}，因此该许可协议尚未被接受。"),
-    ZH_HANT("無法把你的接受記錄儲存到 {0}，因此該授權條款尚未被接受。"),
-    KO("동의를 {0}에 저장하지 못해 라이선스에 동의하지 않은 것으로 처리됩니다."),
-    DE("Die Zustimmung ließ sich nicht in {0} speichern, die Lizenz gilt daher "
-       "nicht als angenommen."),
-    FR("Impossible d'enregistrer votre acceptation dans {0} ; la licence n'est "
-       "donc pas acceptée."),
-    ES("No se pudo guardar tu aceptación en {0}, así que la licencia no está "
-       "aceptada."),
-    PT("Não foi possível salvar sua aceitação em {0}, então a licença não está "
-       "aceita."),
-    IT("Impossibile salvare la tua accettazione in {0}, quindi la licenza non "
-       "risulta accettata."),
-    NL("Je aanvaarding kon niet worden opgeslagen in {0}, dus de licentie is niet "
-       "aanvaard."),
-    RU("Не удалось сохранить ваше согласие в {0}, поэтому лицензия не считается "
-       "принятой."),
-    TR("Kabulünüz {0} dosyasına kaydedilemedi, bu yüzden lisans kabul edilmiş "
-       "sayılmaz."));
-
-// {0} is the licence family, e.g. "sam3".
-SS_MSG(license_not_accepted_download,
-    EN("The {0} licence has not been accepted, so nothing was downloaded."),
-    JA("{0} のライセンスに同意していないため、何もダウンロードしていません。"),
-    ZH_HANS("尚未接受 {0} 许可协议，因此没有下载任何内容。"),
-    ZH_HANT("尚未接受 {0} 授權條款，因此沒有下載任何內容。"),
-    KO("{0} 라이선스에 동의하지 않았으므로 아무것도 내려받지 않았습니다."),
-    DE("Die Lizenz {0} wurde nicht angenommen, deshalb wurde nichts heruntergeladen."),
-    FR("La licence {0} n'a pas été acceptée ; rien n'a donc été téléchargé."),
-    ES("No se ha aceptado la licencia {0}, así que no se descargó nada."),
-    PT("A licença {0} não foi aceita, então nada foi baixado."),
-    IT("La licenza {0} non è stata accettata, quindi non è stato scaricato nulla."),
-    NL("De licentie {0} is niet aanvaard, dus er is niets gedownload."),
-    RU("Лицензия {0} не принята, поэтому ничего не было загружено."),
-    TR("{0} lisansı kabul edilmedi, bu yüzden hiçbir şey indirilmedi."));
-
-SS_MSG(license_accept,
-    EN("Accept"), JA("同意する"), ZH_HANS("接受"), ZH_HANT("接受"), KO("동의"),
-    DE("Annehmen"), FR("Accepter"), ES("Aceptar"), PT("Aceitar"), IT("Accetta"),
-    NL("Aanvaarden"), RU("Принять"), TR("Kabul et"));
-
-SS_MSG(license_full_text,
-    EN("Full text"), JA("全文"), ZH_HANS("全文"), ZH_HANT("全文"), KO("전문"),
-    DE("Vollständiger Text"), FR("Texte intégral"), ES("Texto completo"),
-    PT("Texto completo"), IT("Testo completo"), NL("Volledige tekst"),
-    RU("Полный текст"), TR("Tam metin"));
 
 SS_MSG(mask_subject_note,
     EN("This model finds the main subject of each frame by itself: no prompt and no "

@@ -1,9 +1,8 @@
 # FlexGlue: architecture, shapes and constants
 
-Reference: [cvg/FlexGlue](https://github.com/cvg/FlexGlue) at `c6cbc7a`, code MIT.
+Reference: [cvg/FlexGlue](https://github.com/cvg/FlexGlue) at `c6cbc7a`.
 Weights: release `v0.1`. `flexglue.pth` holds `extractor.backbone.*`, a DINOv3
-ConvNeXt-B under the DINOv3 License, and MIT heads. The weights are never
-committed or bundled.
+ConvNeXt-B, and the heads. The weights are never committed or bundled.
 
 Everything below was read from the source at that commit, and the parts marked
 **[checked]** were confirmed against the release files. Anything marked

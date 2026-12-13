@@ -1,6 +1,7 @@
 #include "core/Camera.h"         // camera_model_to_string
 #include "core/ColorSpace.h"
 #include "data/DataManager.h"
+#include "engine/BackgroundLuma.h"
 #include "engine/Engine.h"
 #include "engine/EngineInternal.h"
 #include "engine/EngineState.h"
@@ -306,8 +307,7 @@ static void _update_background_exponents(const TrainStep& stp,
                 expo.resize(slot + 1, 1.0f);   // the plain draw for slots never seen
             }
             luma[slot] = _gt_row_luma(*sub, j);
-            const float e = (slot + 1) * (size_t)P <= ppisp_host.size()
-                                ? ppisp_host[slot * (size_t)P] : 0.0f;
+            const float e = ppisp_exposure(ppisp_host, slot, P);
             expo[slot] = _bg_luma_exponent(luma[slot], e, ppisp_before_color_space);
             any = true;
         }

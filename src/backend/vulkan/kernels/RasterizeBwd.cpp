@@ -109,6 +109,7 @@ std::tuple<
     DeviceVector<float> max_weight,
     float max_weight_scale,
     float kernel_cut,
+    float wrap_x,
     RenderOutput::TensorTuple v_render_outputs,
     const DeviceTensor3D<float> v_render_Ts,
     const DeviceTensor3D<float> v_median,
@@ -207,12 +208,12 @@ std::tuple<
         p.tile_height = tile_height;
         p.macro_log2 = (uint32_t)macro_log2;
 
-        // Spec IDs: cam(0, unused), dist(1), median(2), accum(3),
-        // viewmat(4, unused), packed(5), max weight(6).
+        // Spec IDs as in the 3dgut entry, with kWrapX at ID 10.
         backend::vk::SpecList spec{0u,           spec_dist,
                                    md ? 1u : 0u, (uint32_t)accum_mode,
                                    0u,           packed ? 1u : 0u,
-                                   mw ? 1u : 0u};
+                                   mw ? 1u : 0u, 0u, 0u, 0u,
+                                   vkk::f32_spec(wrap_x > 0.0f ? wrap_x : 0.0f)};
         const backend::vk::FloatAddSizeScope fadd_size(
             backend::vk::float_add_raster_size(I, image_width, image_height));
         vkk::dispatch_ring_budgeted(

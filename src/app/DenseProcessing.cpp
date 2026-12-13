@@ -28,7 +28,7 @@
 #include "nn/io/Image.h"
 #include "nn/vk/Context.h"
 #include "nn/vk/Memory.h"
-#include "roma/model/Fetch.h"
+#include "roma/model/Variants.h"
 #include "sfm/core/Mask.h"
 #include "core/HostMemory.h"
 
@@ -148,17 +148,9 @@ void parallel_for(size_t n, unsigned workers, const std::function<void(size_t)>&
 }
 
 std::string checkpoint_path(const std::string& name, HashLedger& fingerprints, std::string& hash) {
-    if (name != "romav2.0.1") {
-        if (!fs::is_regular_file(name)) throw std::runtime_error("RoMa checkpoint does not exist: " + name);
-        hash = fingerprints.get(name);
-        return fs::absolute(name).string();
-    }
-    const auto path = fs::path(nn::model_cache_dir()) / roma::kOfficialCheckpoint.file;
-    if (!fs::is_regular_file(path))
-        throw std::runtime_error("RoMa weights are missing; provide --checkpoint PATH or install romav2.0.1.pt in the model cache after reviewing the RoMa and DINOv3 terms");
-    hash = fingerprints.get(path.string());
-    if (hash != roma::kOfficialCheckpoint.sha256) throw std::runtime_error("cached RoMa checkpoint SHA-256 mismatch");
-    return path.string();
+    const std::string path = roma::resolve_checkpoint(name);
+    hash = fingerprints.get(path);
+    return fs::absolute(path).string();
 }
 
 GeometryCamera camera(const ParsedDataset& ds, size_t i) {

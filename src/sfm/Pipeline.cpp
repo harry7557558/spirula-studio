@@ -99,9 +99,7 @@ bool isImageExt(const std::string& e) {
 // the original's extension, so `._00333.jpg` enumerates as an image and
 // `._00168.bin` stops the reconstruction on a magic the reader cannot place.
 bool isSidecar(const fs::path& p) {
-    const std::string n = p.filename().string();
-    return image_discovery::generated_cache(p) ||
-           (n.size() > 2 && n[0] == '.' && n[1] == '_');
+    return image_discovery::generated_cache(p) || image_discovery::is_hidden(p);
 }
 
 // Does `root` hold an image outside `nested`? Reinterpreting `auto DATASET`
@@ -370,7 +368,7 @@ void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tra
         std::vector<fs::path> files;
         for (fs::directory_iterator it(fs::path(image_dir) / tf.prefix, ec), end; !ec && it != end;
              it.increment(ec))
-            if (it->is_regular_file(ec)) files.push_back(it->path());
+            if (it->is_regular_file(ec) && !isSidecar(it->path())) files.push_back(it->path());
         std::sort(files.begin(), files.end());
         for (const fs::path& f : files)
             if (imageSize(f.string(), w, h) && w > 0 && h > 0) break;
@@ -610,7 +608,7 @@ MetricGpsEvidence metricGpsEvidence(const SfmConfig& cfg, const SensorCaptures& 
     for (auto it = fs::recursive_directory_iterator(
              imagedir, fs::directory_options::follow_directory_symlink, walk);
          !walk && it != fs::recursive_directory_iterator(); it.increment(walk)) {
-        if (image_discovery::skip_cache(it)) continue;
+        if (image_discovery::skip_ignored(it)) continue;
         if (!it->is_regular_file(ec) || isSidecar(it->path()) ||
             !isImageExt(it->path().extension().string()))
             continue;
@@ -1126,7 +1124,7 @@ void adoptFileColorSpace(SfmConfig& cfg, const std::string& imagedir,
     for (auto it = fs::recursive_directory_iterator(
              imagedir, fs::directory_options::follow_directory_symlink, walk);
          !walk && it != fs::recursive_directory_iterator(); it.increment(walk)) {
-        if (image_discovery::skip_cache(it)) continue;
+        if (image_discovery::skip_ignored(it)) continue;
         if (!it->is_regular_file(ec)) continue;
         if (!isImageExt(it->path().extension().string()) || isSidecar(it->path()))
             continue;
@@ -1438,7 +1436,7 @@ static std::map<std::string, std::string> imageStemMap(const std::string& imaged
     std::map<std::string, std::string> stem2name;
     if (imagedir.empty()) return stem2name;
     for (fs::recursive_directory_iterator it(imagedir), end; it != end; ++it) {
-        if (image_discovery::skip_cache(it)) continue;
+        if (image_discovery::skip_ignored(it)) continue;
         if (it->is_regular_file() && !isSidecar(it->path())) {
             fs::path rel = relativeTo(it->path(), imagedir);
             fs::path stem = rel;
@@ -1680,7 +1678,8 @@ std::vector<Reconstruction> runMapper(Mapper& mapper, const MatchesDatabase& db,
             events::stage_end(Stage::GlobalInitialize);
             start = seedTrackedModels(mapper, *track, db.images.size(), cfg.manager, !cfg.quiet);
             ao.tag = "map";
-            models = assembleModels(mapper, start.empty() ? mapper.run() : growSeeded(mapper, std::move(start), !cfg.quiet),
+            models = assembleModels(mapper, start.empty() ? mapper.run(/*wall_budget=*/false)
+                                                           : growSeeded(mapper, std::move(start), !cfg.quiet),
                                     cfg.manager, ao, ast);
             if (!models.empty()) sfm::progress::model(models.front(), /*force=*/true);
             return models;
@@ -1714,10 +1713,11 @@ std::vector<Reconstruction> runMapper(Mapper& mapper, const MatchesDatabase& db,
 // the mapper held, then optionally another with every image on its own
 // intrinsics. src/sfm/README.md, "The finishing passes", has the reasoning.
 std::vector<Reconstruction> finishModels(Mapper& mapper,
-                                                std::vector<Reconstruction> models,
-                                                const SfmConfig& cfg, bool verbose,
-                                                double& secs) {
+                                         std::vector<Reconstruction> models,
+                                         const SfmConfig& cfg, bool verbose) {
     const double t0 = now();
+    const bool prof = MapProf::enabled();
+    double polish_s = 0, per_image_s = 0, free_rig_s = 0;
     // Nothing to release is a solve that ends where it started, and a line in
     // the log saying it ran.
     if (cfg.final_principal_point ||
@@ -1728,6 +1728,7 @@ std::vector<Reconstruction> finishModels(Mapper& mapper,
         if (verbose)
             L::err(Tag::Map, M::map_final_intrinsics,
                    {(long long)models.size(), format_duration(now() - t0)});
+        if (prof) polish_s = now() - t0;
     }
     if (cfg.final_per_image_intrinsics) {
         const double t1 = now();
@@ -1736,6 +1737,7 @@ std::vector<Reconstruction> finishModels(Mapper& mapper,
         if (verbose)
             L::err(Tag::Map, M::map_per_image_done,
                    {(long long)models.size(), format_duration(now() - t1)});
+        if (prof) per_image_s = now() - t1;
     }
     if (cfg.final_free_rig && mapper.rigs()) {
         const double t1 = now();
@@ -1743,8 +1745,14 @@ std::vector<Reconstruction> finishModels(Mapper& mapper,
         if (verbose)
             L::err(Tag::Map, M::map_free_rig_done,
                    {(long long)models.size(), format_duration(now() - t1)});
+        if (prof) free_rig_s = now() - t1;
     }
-    secs = now() - t0;
+    if (prof) {
+        const double secs = now() - t0;
+        L::diag(Tag::Map,
+                "[prof] intrinsics passes %.3f s: shared polish %.3f, per-image %.3f, free rig %.3f, other %.3f",
+                secs, polish_s, per_image_s, free_rig_s, secs - polish_s - per_image_s - free_rig_s);
+    }
     return models;
 }
 
@@ -1838,7 +1846,8 @@ std::string featureDirDigest(const fs::path& featdir, bool legacy_full_paths = f
     std::vector<std::string> rows;
     std::error_code walk, ec;
     for (auto it = fs::recursive_directory_iterator(featdir, walk);
-         !walk && it != fs::recursive_directory_iterator(); it.increment(walk))
+         !walk && it != fs::recursive_directory_iterator(); it.increment(walk)) {
+        if (image_discovery::skip_hidden(it)) continue;
         if (it->is_regular_file(ec))
             rows.push_back(
                 (legacy_full_paths ? it->path() : relativeTo(it->path(), featdir)).generic_string() +
@@ -1847,6 +1856,7 @@ std::string featureDirDigest(const fs::path& featdir, bool legacy_full_paths = f
                 std::to_string((int64_t)fs::last_write_time(it->path(), ec)
                                    .time_since_epoch()
                                    .count()));
+    }
     std::sort(rows.begin(), rows.end());
     uint64_t h = 1469598103934665603ull;   // FNV-1a
     for (const std::string& s : rows)
@@ -1901,7 +1911,7 @@ int extractDirectory(const std::string& imagedir, const fs::path& outdir,
     std::vector<fs::path> found;
     for (auto it = fs::recursive_directory_iterator(imagedir, fs::directory_options::follow_directory_symlink);
          it != fs::recursive_directory_iterator(); ++it) {
-        if (image_discovery::skip_cache(it)) continue;
+        if (image_discovery::skip_ignored(it)) continue;
         if (it->is_directory() &&
             std::any_of(skip.begin(), skip.end(), [&](const std::string& d) {
                 return fs::equivalent(it->path(), d, skip_ec);
@@ -2184,10 +2194,12 @@ int loadFeatureDir(const std::string& featdir, const SfmConfig& cfg, bool with_d
     std::vector<fs::path> files;
     std::error_code walk, ec;
     for (auto it = fs::recursive_directory_iterator(featdir, walk);
-         !walk && it != fs::recursive_directory_iterator(); it.increment(walk))
+         !walk && it != fs::recursive_directory_iterator(); it.increment(walk)) {
+        if (image_discovery::skip_hidden(it)) continue;
         if (it->is_regular_file(ec) && it->path().extension() == ".bin" &&
             !isSidecar(it->path()))
             files.push_back(it->path());
+    }
     std::sort(files.begin(), files.end());
     if (files.size() < 2) {
         L::fail(Tag::Match, M::match_need_two, {featdir});
@@ -3134,6 +3146,7 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
     mapopt.measured_focal_cameras = cs.focal_measured;
 
     t0 = now();
+    const auto prof_begin = g_map_prof.capture();
     events::stage_begin(Stage::Map, (int64_t)db.images.size());
     events::map_begin(db.images.size());
     RigTable rigs;
@@ -3148,11 +3161,13 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
     }
     PriorSource* mapped = cfg.sensor_map ? calib.mappingPriors() : nullptr;
     Mapper mapper(db, feats, mapopt, cs.ids, &rigs, &seqs, mapped);
+    const bool prof = MapProf::enabled();
+    const double map_setup = prof ? now() - t0 : 0;
     AssembleStats ast;
     std::vector<Reconstruction> models = runMapper(
         mapper, db, feats, cfg, ast,
         cfg.track_seed && cfg.sensor_map ? calib.track_priors.get() : nullptr);
-    double t_map = now() - t0;
+    const double map_before_intrinsics = now() - t0;
     if (models.empty()) {
         L::fail(Tag::Map, M::map_no_model_to_work_with);
         events::stage_end(Stage::Map);
@@ -3160,23 +3175,16 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
         return r;
     }
 
-    {
-        // A global solve per model, and up to two more passes over them: minutes
-        // on a large capture, with the last image long since placed.
-        events::stage_begin(Stage::Refine);
-        double t_finish = 0;
-        try {
-            std::vector<Reconstruction> finished =
-                finishModels(mapper, models, cfg, verbose, t_finish);
-            models = std::move(finished);
-        } catch (const std::exception& e) {
-            L::err_raw(Tag::Map,
-                       "[map] finishing passes failed: " + std::string(e.what()) +
-                       "; continuing with current model");
-        }
-        t_map += t_finish;
-        events::stage_end(Stage::Refine);
+    events::stage_begin(Stage::Refine);
+    try {
+        models = finishModels(mapper, models, cfg, verbose);
+    } catch (const std::exception& e) {
+        L::err_raw(Tag::Map,
+                   "[map] finishing passes failed: " + std::string(e.what()) +
+                   "; continuing with current model");
     }
+    const double t_map = now() - t0;
+    events::stage_end(Stage::Refine);
     events::stage_end(Stage::Map);
 
     resolveImageNames(models, _imagedir);
@@ -3199,9 +3207,18 @@ AutoResult run_auto(SfmConfig& cfg, const AutoInputs& in,
         writeModels(ast.pre_weld, sparsedir / "pre_weld", verbose, {}, &rigs);
     }
 
-    // The mapper reports its own breakdown when `run()` returns; the passes
-    // that assemble its models accumulate into the same counters.
-    g_map_prof.report(t_map, "map");
+    double prof_assembly = 0;
+    const bool flat = cfg.mapper_mode == "flat";
+    if (prof && flat) {
+        const double assembling = ast.t_levels_wall + ast.t_finish_wall;
+        prof_assembly = assembling - ast.prof_accounted;
+        L::diag(Tag::Map,
+                "[prof] map timeline: prepare %.3f s, build models %.3f s, assembly levels %.3f s, "
+                "assembly finish %.3f s, intrinsics %.3f s",
+                map_setup, map_before_intrinsics - map_setup - assembling,
+                ast.t_levels_wall, ast.t_finish_wall, t_map - map_before_intrinsics);
+    }
+    g_map_prof.report(t_map, prof_begin, flat, "map", map_setup, prof_assembly);
 
     // ---- report ----
     const Reconstruction& rec = models.front();

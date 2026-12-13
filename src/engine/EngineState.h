@@ -185,6 +185,8 @@ struct ForwardCache {
     // LossConfig::raster_kernel_cut of the training step in flight, for its forward and
     // backward; 0 outside one, so every other render is the full gaussian.
     float                             kernel_cut = 0.0f;
+    // ProjEllipseView::wrap_x of the last forward, which its backward wraps by too.
+    float                             wrap_x = 0.0f;
     // Armed like the above by a step that fits the learned densification
     // score; the forward then renders render_score (else leaves it empty).
     bool                              score_pending = false;

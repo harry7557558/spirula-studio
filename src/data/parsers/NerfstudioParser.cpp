@@ -411,6 +411,13 @@ void invert3x3d(const double m[3][3], double out[3][3]) {
 }  // namespace
 
 
+std::string dsparse::nerfstudio_ply_path(const JsonValue& meta, const fs::path& root) {
+    if (const JsonValue* v = meta.find("ply_file_path")) return v->as_string();
+    for (const char* name : {"sparse_pc.ply", "pointcloud.ply"})
+        if (fs::exists(root / name)) return name;
+    return {};
+}
+
 ParsedDataset parse_nerfstudio_dataset(const std::string& dataset_dir,
                                        const DatasetParserConfig& cfg) {
     fs::path transforms_path = fs::path(dataset_dir) / "transforms.json";
@@ -507,12 +514,7 @@ ParsedDataset parse_nerfstudio_meta(const JsonValue& meta,
     } else if (given_points) {
         points = *given_points;
     } else {
-        std::string ply_rel;
-        if (const JsonValue* v = meta.find("ply_file_path")) ply_rel = v->as_string();
-        else {
-            for (const char* cand : {"sparse_pc.ply", "pointcloud.ply"})
-                if (fs::exists(root / cand)) { ply_rel = cand; break; }
-        }
+        const std::string ply_rel = dsparse::nerfstudio_ply_path(meta, root);
         if (!ply_rel.empty()) {
             const fs::path ply = root / ply_rel;
             if ((cfg.require_image_files && !cfg.allow_missing_seed_pointcloud) ||

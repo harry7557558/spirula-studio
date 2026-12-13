@@ -1,6 +1,7 @@
 // ViewportPanel.cpp -- see ViewportPanel.h.
 
 #include "app/gui/ViewportPanel.h"
+#include "app/gui/CursorZoom.h"
 #include "checkpoint/SplatPly.h"
 #include "app/gui/ViewBookmarks.h"
 #include "data/FrustumTemplate.h"
@@ -1192,15 +1193,38 @@ void ViewportPanel::handle_input(float /*item_h*/) {
             _nav_edits++;
         } else {
             _frame_anim = false;
+            const int w = std::max(1, (int)rsz.x), h = std::max(1, (int)rsz.y);
+            float fx, fy;
+            compute_intrinsics(w, h, fx, fy);
+            const float u = ((io.MousePos.x - rmin.x) / rsz.x - 0.5f) * w / fx;
+            const float v = ((io.MousePos.y - rmin.y) / rsz.y - 0.5f) * h / fy;
             if (_ortho) {
                 // Moving forward changes nothing about an orthographic image, so
                 // every mode zooms the way the orbiting ones do.
+                const float old_dist = std::max(nav_dist(), 1e-6f);
                 const float k = std::exp(-io.MouseWheel * 100.0f * 0.004f *
                                          _cam.speed() * 0.2f);
                 for (int i = 0; i < 3; i++)
                     _cam.pos[i] = _cam.target[i] + (_cam.pos[i] - _cam.target[i]) * k;
+                float right[3], up[3];
+                _cam.axis_right(right);
+                _cam.axis_up(up);
+                const float scale = std::max(nav_dist(), 1e-6f) / old_dist;
+                if (std::isfinite(u) && std::isfinite(v) && std::isfinite(scale))
+                    cursor_zoom_ortho(_cam.pos, _cam.target, right, up, u, v, scale);
             } else {
+                float old_pos[3] = {_cam.pos[0], _cam.pos[1], _cam.pos[2]};
                 _cam.dolly(-io.MouseWheel * 100.0f);
+                float dcv[3], m[12], forward[3];
+                if (std::isfinite(u) && std::isfinite(v) &&
+                    viewer_pixel_ray(_cam_model, u, v, dcv)) {
+                    _cam.c2w(m);
+                    _cam.axis_forward(forward);
+                    float ray[3];
+                    for (int i = 0; i < 3; i++)
+                        ray[i] = m[i*4] * dcv[0] - m[i*4+1] * dcv[1] - m[i*4+2] * dcv[2];
+                    cursor_zoom_perspective(_cam.pos, _cam.target, old_pos, forward, ray);
+                }
             }
             _dirty = true;
         }

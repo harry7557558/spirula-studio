@@ -6,12 +6,12 @@
 // the rest of the model assumes. The gate that matters is parity against
 // onnxruntime on the same bytes -- tools/loma/compare_ort.py.
 //
-// With no checkpoint on disk and no --fetch it SKIPS rather than fails: a
-// build machine without network access must still run the suite.
+// With no weights given it SKIPS rather than fails: nothing is downloaded, and
+// a build machine must still run the suite.
 
 #include "loma/Loma.h"
 #include "loma/Common.h"
-#include "loma/model/Fetch.h"
+#include "loma/model/Variants.h"
 #include "loma/model/Weights.h"
 #include "nn/core/Log.h"
 #include "nn/io/Image.h"
@@ -53,15 +53,10 @@ void check(bool ok, const char* fmt, ...) {
     std::printf("  FAIL %s\n", buf);
 }
 
-// Where a cached checkpoint is, or "" when it is absent and --fetch was not
-// given. An explicit path is used as-is.
-std::string locate(const char* id, bool fetch) {
-    const ModelSource* src = find_model_source(id);
-    if (!src) return "";
-    if (fetch) return ensure_model(*src);
-    const std::string p = model_cache_path(*src);
+// A file given on the command line, or "" (no weights are downloaded).
+std::string locate(const std::string& path) {
     std::error_code ec;
-    return fs::exists(p, ec) ? p : std::string();
+    return fs::is_regular_file(path, ec) ? path : std::string();
 }
 
 // Every shape the pyramid's forward pass derives, checked against what the
@@ -350,7 +345,6 @@ void run_matching(Matcher& m, const Dump& A, const Dump& B, float min_score,
 int main(int argc, char** argv) {
     if (!spirula::env("NN_LOG")) nn::set_log_level(2);
 
-    bool fetch = false;
     std::string image_a, image_b, out_path, match_a, match_b;
     std::string matcher_id = "loma-b128", detector_id = "loma-dad", descriptor_id;
     int max_image_size = 1600;
@@ -358,7 +352,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() { return (i + 1 < argc) ? std::string(argv[++i]) : std::string(); };
-        if (a == "--fetch") fetch = true;
+        if (a == "--bundle") matcher_id = detector_id = descriptor_id = next();
         else if (a == "--image") image_a = next();
         else if (a == "--image2") image_b = next();
         else if (a == "--out") out_path = next();
@@ -377,13 +371,12 @@ int main(int argc, char** argv) {
     try {
         vk::Context::get();
 
-        const std::string det = locate(detector_id.c_str(), fetch);
-        const std::string desc = locate(descriptor_id.c_str(), fetch);
-        const std::string mat = locate(matcher_id.c_str(), fetch);
+        const std::string det = locate(detector_id);
+        const std::string desc = locate(descriptor_id);
+        const std::string mat = locate(matcher_id);
         if (det.empty() || desc.empty() || mat.empty()) {
-            std::printf("SKIP: no LoMa checkpoint cached (%s / %s / %s). Run with "
-                        "--fetch to download.\n",
-                        detector_id.c_str(), descriptor_id.c_str(), matcher_id.c_str());
+            std::printf("SKIP: no LoMa weights (--bundle FILE.pth, or --detector, "
+                        "--descriptor and --matcher FILE.onnx)\n");
             vk::Stream::shutdown();
             vk::Pipelines::get().shutdown();
             vk::VramPool::get().releaseAll();

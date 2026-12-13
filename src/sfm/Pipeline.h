@@ -238,11 +238,10 @@ RigTable buildRigs(const MatchesDatabase& db, const SfmConfig& cfg, bool verbose
 // The run's sequences the same way (sfm/core/Sequence.h).
 SequenceTable buildSequences(const MatchesDatabase& db, const SfmConfig& cfg, bool verbose);
 
-// The passes that run after the mapper: merge, audit, grow, prune, reseed.
+// The final shared, per-image and rig refinement passes, as configured.
 std::vector<Reconstruction> finishModels(Mapper& mapper,
                                          std::vector<Reconstruction> models,
-                                         const SfmConfig& cfg, bool verbose,
-                                         double& seconds);
+                                         const SfmConfig& cfg, bool verbose);
 
 // What a model's frame means, written beside it as `gauge.txt`. `up` and
 // `scale` are tokens rather than prose ("sensors", "gps", "cameras", "none"):

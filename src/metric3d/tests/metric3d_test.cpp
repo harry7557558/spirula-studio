@@ -6,13 +6,12 @@
 // numbers: these weights are third-party, so no golden copy can be embedded.
 // tools/metric3d/compare_ort.py is that gate -- run it against the same .onnx.
 //
-//   ./build_vulkan/metric3d_test                       # cached checkpoints, or SKIP
-//   ./build_vulkan/metric3d_test --fetch               # download them first
-//   ./build_vulkan/metric3d_test --model M --image IMG.jpg [--max-size N] [--repeat N]
+//   ./build_vulkan/metric3d_test                       # SKIP: no weights are downloaded
+//   ./build_vulkan/metric3d_test --model FILE [--image IMG.jpg] [--max-size N] [--repeat N]
 //   SS_METRIC3D_DUMP=/tmp/ours ./build_vulkan/metric3d_test --model M --image IMG.jpg
 
 #include "metric3d/Metric3D.h"
-#include "metric3d/model/Fetch.h"
+#include "metric3d/model/Variants.h"
 
 #include "nn/core/Error.h"
 #include "nn/core/Log.h"
@@ -117,14 +116,12 @@ void run_one(const std::string& model, const std::string& image, int max_size,
 int main(int argc, char** argv) {
     std::string model, image;
     int max_size = 616, repeat = 1;
-    bool fetch = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--model" && i + 1 < argc) model = argv[++i];
         else if (a == "--image" && i + 1 < argc) image = argv[++i];
         else if (a == "--max-size" && i + 1 < argc) max_size = std::atoi(argv[++i]);
         else if (a == "--repeat" && i + 1 < argc) repeat = std::atoi(argv[++i]);
-        else if (a == "--fetch") fetch = true;
         else {
             std::fprintf(stderr, "unknown argument '%s'\n", a.c_str());
             return 2;
@@ -133,23 +130,13 @@ int main(int argc, char** argv) {
 
     try {
         if (!model.empty()) {
+            const nn::WeightsIdentity who = metric3d::identify(model);
+            std::printf("identify: %s\n", who.ids.empty() ? who.what.c_str() : who.ids[0].c_str());
+            check(!who.ids.empty(), "the file is a Metric3D variant this port runs");
             run_one(model, image, max_size, repeat);
         } else {
-            int ran = 0;
-            for (const char* id : {"metric3d-vit-small", "metric3d-vit-large",
-                                   "metric3d-vit-giant2"}) {
-                const metric3d::ModelSource* src = metric3d::find_model_source(id);
-                if (!src) continue;
-                std::error_code ec;
-                if (!fetch && !fs::exists(nn::cached_path(src->onnx), ec)) continue;
-                run_one(id, image, max_size, repeat);
-                ++ran;
-            }
-            if (ran == 0) {
-                std::printf("SKIP: no cached checkpoint (--fetch downloads them, or "
-                            "--model <path.onnx>)\n");
-                return 0;
-            }
+            std::printf("SKIP: no weights (--model <file.onnx|.pth|.safetensors>)\n");
+            return 0;
         }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "\nerror: %s\n", e.what());

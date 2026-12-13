@@ -2,6 +2,8 @@
 
 #include "app/gui/TelemetryProbe.h"
 
+#include "data/ImageDiscovery.h"
+
 #ifdef SS_TOOL_SFM
 #include "sfm/core/Attitude.h"
 #include "sfm/core/Exif.h"
@@ -19,6 +21,7 @@ namespace {
 
 #ifdef SS_TOOL_SFM
 bool is_photo(const fs::path& p) {
+    if (image_discovery::is_hidden(p)) return false;
     std::string e = p.extension().string();
     for (char& c : e) c = (char)std::tolower((unsigned char)c);
     return e == ".jpg" || e == ".jpeg" || e == ".tif" || e == ".tiff";

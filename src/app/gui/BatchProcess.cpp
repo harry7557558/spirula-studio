@@ -12,6 +12,7 @@
 #include "checkpoint/SplatPly.h"
 #include "core/AtomicFile.h"
 #include "data/Json.h"
+#include "i18n/catalog/Weights.h"
 #include "data/JsonWrite.h"
 #include "data/RoiDocument.h"
 #include "i18n/catalog/Gui.h"
@@ -442,8 +443,12 @@ void check_dataset_stage(const BatchRow& row, const BatchCapabilities& caps,
         const bool prompted = !caps.mask_model_prompted || caps.mask_model_prompted(s.mask_model_id);
         if (prompted && s.mask.prompt.empty() && s.mask.feature_prompt.empty())
             out.push_back(issue_of(msg::chk_mask_no_prompt, kSt, true));
+        const std::string own =
+            caps.own_weights_missing ? caps.own_weights_missing(s.mask_model_id) : "";
         if (!caps.masking) {
             out.push_back(issue_of(msg::chk_masking_unavailable, kSt, true));
+        } else if (!own.empty()) {
+            out.push_back(issue_of(spirula::i18n::msg::weights::choose_first, kSt, true, own));
         } else if (caps.mask_model_ready &&
                    !caps.mask_model_ready(s.mask_model_id, s.mask_detector_id)) {
             out.push_back(issue_of(msg::chk_mask_model_missing, kSt, true,
@@ -452,15 +457,24 @@ void check_dataset_stage(const BatchRow& row, const BatchCapabilities& caps,
     }
 
     if (s.sfm.geometry.enable) {
+        const std::string own =
+            caps.own_weights_missing ? caps.own_weights_missing(s.sfm.geometry.model) : "";
         if (!caps.geometry)
             out.push_back(issue_of(msg::chk_geometry_unavailable, kSt, true));
+        else if (!own.empty())
+            out.push_back(issue_of(spirula::i18n::msg::weights::choose_first, kSt, true, own));
         else if (caps.geometry_model_ready &&
                  !caps.geometry_model_ready(s.sfm.geometry.model))
             out.push_back(issue_of(msg::chk_geometry_model_missing, kSt, true,
                                    s.sfm.geometry.model));
     }
 
-    if (s.sfm.dense.enable && caps.dense_model_ready &&
+    const std::string dense_own = s.sfm.dense.enable && caps.own_weights_missing
+                                      ? caps.own_weights_missing(s.sfm.dense.config.checkpoint)
+                                      : "";
+    if (!dense_own.empty())
+        out.push_back(issue_of(spirula::i18n::msg::weights::choose_first, kSt, true, dense_own));
+    else if (s.sfm.dense.enable && caps.dense_model_ready &&
         !caps.dense_model_ready(s.sfm.dense.config.checkpoint))
         out.push_back(issue_of(msg::chk_dense_model_missing, kSt, true,
                                s.sfm.dense.config.checkpoint));

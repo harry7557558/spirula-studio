@@ -556,6 +556,9 @@ void rasterize_bwd_2d(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
 
     float cull_bx0 = float(wg.z * TILE_SIZE_DX);
     float cull_by0 = float(wg.y * TILE_SIZE_DY);
+    // The forward's micro-tile centre, which picks a seam splat's copy there.
+    float wrap_cx =
+        float(wg.z * TILE_SIZE_DX / TILE_SIZE_X * TILE_SIZE_X) + 0.5f * float(TILE_SIZE_X);
 
     // Nothing past the tile's deepest surviving fragment can contribute.
     int count = 0;
@@ -575,6 +578,8 @@ void rasterize_bwd_2d(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
                 c_opac = scr2_opac(c_row);
                 c_conic = scr2_conic(c_row);
                 c_xy = scr2_xy(c_row);
+                if (kWrapX > 0.0f)
+                    c_xy.x += kWrapX * round((wrap_cx - c_xy.x) / kWrapX);
                 if (c_opac > ALPHA_THRESHOLD) {
                     float kk = 0.5f / kernel_reach(c_opac, p.kernel_cut);
                     ok = ellipse_box_overlap_test(
@@ -622,6 +627,8 @@ void rasterize_bwd_2d(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
                 splat.opac = scr2_opac(s_row);
                 splat.depth = scr2_depth(s_row);
                 splat.rgb = scr2_rgb(s_row);
+                if (kWrapX > 0.0f)
+                    splat.xy.x += kWrapX * round((wrap_cx - splat.xy.x) / kWrapX);
             }
             Frag2d_ v_splat = {float2(0.0f), 0.0f, float3(0.0f), 0.0f,
                                float3(0.0f)};
@@ -1153,6 +1160,8 @@ void rasterize_bwd_3dgut(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
 
 #undef _rb_ray
 
-// Declared last: spec IDs follow declaration order (see dist_spec.slang).
+// Spec IDs follow declaration order (see dist_spec.slang).
 [SpecializationConstant]
 const int kDistortion = 0;
+[SpecializationConstant]
+const float kWrapX = 0.0f;  // 2D equirectangular wrap period in pixels

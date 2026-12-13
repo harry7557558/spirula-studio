@@ -27,6 +27,12 @@
 
 namespace vkk {
 
+inline uint32_t f32_spec(float value) {
+    uint32_t bits;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
 // A 1D range of `threads` threads folded into a (per_row, rows) workgroup
 // grid: grid dimensions cap at 65535, so long ranges fold into rows and the
 // shader recovers the flat index as

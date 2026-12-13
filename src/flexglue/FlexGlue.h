@@ -1,6 +1,6 @@
 #pragma once
-// FlexGlue (cvg/FlexGlue, MIT code; the checkpoint bundles Meta's DINOv3
-// ConvNeXt-B under the DINOv3 License): dense stride-8 features per image, then
+// FlexGlue (cvg/FlexGlue; the checkpoint bundles a DINOv3 ConvNeXt-B
+// backbone): dense stride-8 features per image, then
 // a sparse matcher over two images' keypoints that also scores whether the pair
 // is covisible at all. This is the configuration COLMAP runs: the 512x512
 // squash, fp32, mutual nearest neighbours, early-stop checks after layers
@@ -57,7 +57,7 @@ public:
     Model(const Model&) = delete;
     Model& operator=(const Model&) = delete;
 
-    // "flexglue" (fetched and cached, licence-gated) or a path to flexglue.pth.
+    // "flexglue" (the file chosen with `spirula weights`) or a path to flexglue.pth.
     void load(const std::string& model = "flexglue");
     bool loaded() const;
 

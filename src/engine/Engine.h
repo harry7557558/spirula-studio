@@ -795,9 +795,9 @@ void engine_scene_set_background_image(int slot, const uint32_t* rgba, int w, in
                                        uint64_t key);
 // The key of the picture the slot holds, 0 for none.
 uint64_t engine_scene_background_image_key(int slot);
-// After engine_scene_activate, for this render only: 1 fills the sky with
-// `rgb` (display sRGB), 2 with the slot's picture, `rot` (row-major) taking
-// world rays into its frame (BackgroundImageFrame). Else the slot's own sky.
+// After engine_scene_activate, for this render only: 1 `rgb` (display sRGB),
+// 2 the slot's picture with `rot` (row-major) into its frame, 3 nothing.
+// Else the slot's own sky.
 void engine_scene_bind_fill(int slot, int mode, const float rgb[3], const float rot[9]);
 
 // Overwrite one attribute array of a loaded slot in place, at the shape

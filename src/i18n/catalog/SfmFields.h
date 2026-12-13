@@ -721,30 +721,19 @@ SS_MSG(exif_orientation_help,
 // ===========================================================================
 
 SS_MSG(features_help,
-    EN("Which detector and descriptor; the aliked and loma ones are learned and "
-       "fetch a checkpoint on first use"),
-    JA("どの検出器と記述子を使うか。aliked と loma のものは学習済みで、初回に"
-       "チェックポイントを取得します"),
-    ZH_HANS("使用哪种检测子与描述子；aliked 与 loma 系列是学习得到的，首次使用时会下载检查点"),
-    ZH_HANT("使用哪種偵測子與描述子；aliked 與 loma 系列是學習得到的，首次使用時會下載檢查點"),
-    KO("어떤 검출기와 기술자를 쓸지. aliked 와 loma 계열은 학습된 것이라 처음 쓸 때 "
-       "체크포인트를 내려받습니다"),
-    DE("Welcher Detektor und Deskriptor; die aliked- und loma-Varianten sind gelernt und "
-       "holen beim ersten Gebrauch einen Prüfpunkt"),
-    FR("Quel détecteur et quel descripteur ; les variantes aliked et loma sont apprises "
-       "et téléchargent un point de contrôle au premier usage"),
-    ES("Qué detector y qué descriptor; las variantes aliked y loma son aprendidas y "
-       "descargan un punto de control la primera vez"),
-    PT("Qual detector e qual descritor; as variantes aliked e loma são aprendidas e "
-       "baixam um ponto de verificação no primeiro uso"),
-    IT("Quale rivelatore e quale descrittore; le varianti aliked e loma sono apprese e "
-       "scaricano un checkpoint al primo uso"),
-    NL("Welke detector en descriptor; de aliked- en loma-varianten zijn geleerd en halen "
-       "bij het eerste gebruik een controlepunt op"),
-    RU("Какой детектор и дескриптор; варианты aliked и loma обучены и при первом "
-       "использовании скачивают контрольную точку"),
-    TR("Hangi bulucu ve betimleyici; aliked ve loma olanlar öğrenilmiştir ve ilk "
-       "kullanımda bir denetim noktası indirir"));
+    EN("Which detector and descriptor; aliked fetches a learned checkpoint on first use, loma reads the files chosen with `spirula weights`"),
+    JA("どの検出器と記述子を使うか。aliked は初回に学習済みチェックポイントを取得し、loma は `spirula weights` で選んだファイルを読みます"),
+    ZH_HANS("使用哪种检测子与描述子；aliked 首次使用时下载学习得到的检查点，loma 读取通过 `spirula weights` 选择的文件"),
+    ZH_HANT("使用哪種偵測子與描述子；aliked 首次使用時下載學習得到的檢查點，loma 讀取透過 `spirula weights` 選擇的檔案"),
+    KO("어떤 검출기와 기술자를 쓸지. aliked 는 처음 쓸 때 학습된 체크포인트를 내려받고, loma 는 `spirula weights` 로 고른 파일을 읽습니다"),
+    DE("Welcher Detektor und Deskriptor; aliked holt beim ersten Gebrauch einen gelernten Prüfpunkt, loma liest die mit `spirula weights` gewählten Dateien"),
+    FR("Quel détecteur et quel descripteur ; aliked télécharge un point de contrôle appris au premier usage, loma lit les fichiers choisis avec `spirula weights`"),
+    ES("Qué detector y qué descriptor; aliked descarga un punto de control aprendido la primera vez, loma lee los archivos elegidos con `spirula weights`"),
+    PT("Qual detector e qual descritor; aliked baixa um ponto de verificação aprendido no primeiro uso, loma lê os arquivos escolhidos com `spirula weights`"),
+    IT("Quale rivelatore e quale descrittore; aliked scarica un checkpoint appreso al primo uso, loma legge i file scelti con `spirula weights`"),
+    NL("Welke detector en descriptor; aliked haalt bij het eerste gebruik een geleerd controlepunt op, loma leest de bestanden gekozen met `spirula weights`"),
+    RU("Какой детектор и дескриптор; aliked при первом использовании скачивает обученную контрольную точку, loma читает файлы, выбранные через `spirula weights`"),
+    TR("Hangi bulucu ve betimleyici; aliked ilk kullanımda öğrenilmiş bir denetim noktası indirir, loma `spirula weights` ile seçilen dosyaları okur"));
 
 SS_MSG(max_features_help,
     EN("Keypoints kept per image with --features sift, the largest scales first"),
@@ -1115,19 +1104,19 @@ SS_MSG(flexglue_cache_help,
     TR("FlexGlue özellikleri GPU'da kalan görüntüler, her biri 4 MB"));
 
 SS_MSG(flexglue_model_help,
-    EN("Path to flexglue.pth, overriding the fetched one"),
-    JA("flexglue.pth へのパス。取得済みのものを上書きします"),
-    ZH_HANS("flexglue.pth 的路径，覆盖已下载的那个"),
-    ZH_HANT("flexglue.pth 的路徑，覆蓋已下載的那個"),
-    KO("flexglue.pth 경로. 내려받은 것을 대신합니다"),
-    DE("Pfad zu flexglue.pth, der die geholte Datei ersetzt"),
-    FR("Chemin de flexglue.pth, qui remplace celui téléchargé"),
-    ES("Ruta de flexglue.pth, que sustituye al descargado"),
-    PT("Caminho de flexglue.pth, que substitui o baixado"),
-    IT("Percorso di flexglue.pth, che sostituisce quello scaricato"),
-    NL("Pad naar flexglue.pth, dat het opgehaalde vervangt"),
-    RU("Путь к flexglue.pth, заменяющему скачанный"),
-    TR("flexglue.pth yolu; indirilenin yerine geçer"));
+    EN("Path to flexglue.pth, used instead of the file chosen with `spirula weights`"),
+    JA("flexglue.pth へのパス。`spirula weights` で選んだファイルの代わりに使います"),
+    ZH_HANS("flexglue.pth 的路径，代替通过 `spirula weights` 选择的文件"),
+    ZH_HANT("flexglue.pth 的路徑，代替透過 `spirula weights` 選擇的檔案"),
+    KO("flexglue.pth 경로. `spirula weights` 로 고른 파일 대신 씁니다"),
+    DE("Pfad zu flexglue.pth, statt der mit `spirula weights` gewählten Datei"),
+    FR("Chemin de flexglue.pth, utilisé à la place du fichier choisi avec `spirula weights`"),
+    ES("Ruta de flexglue.pth, en lugar del archivo elegido con `spirula weights`"),
+    PT("Caminho de flexglue.pth, em vez do arquivo escolhido com `spirula weights`"),
+    IT("Percorso di flexglue.pth, al posto del file scelto con `spirula weights`"),
+    NL("Pad naar flexglue.pth, in plaats van het bestand gekozen met `spirula weights`"),
+    RU("Путь к flexglue.pth вместо файла, выбранного через `spirula weights`"),
+    TR("flexglue.pth yolu; `spirula weights` ile seçilen dosyanın yerine kullanılır"));
 
 SS_MSG(flexglue_images_help,
     EN("The image folder the features were extracted from: FlexGlue reads the "

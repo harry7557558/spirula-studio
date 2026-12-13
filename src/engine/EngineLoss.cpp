@@ -237,6 +237,7 @@ static void _engine_raster_proj_backward(
             engine().max_weight.value,
             engine().max_weight.step_scale,
             engine().fwd.kernel_cut,
+            engine().fwd.wrap_x,
             v_render_outputs,
             v_render_Ts,
             v_median,

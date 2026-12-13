@@ -18,6 +18,7 @@
 #include "gdino/GroundingDino.h"
 #include "i18n/catalog/Log.h"
 #include "nn/core/Log.h"
+#include "sam/model/Variants.h"
 
 #include <algorithm>
 #include <chrono>
@@ -234,6 +235,7 @@ bool run_in_process(const MaskFramesJob& job, const MaskFramesSinks& sinks,
 // Model ids to the files they stand for: the recipe pins the weights' bytes.
 sam::MaskOptions resolved_models(sam::MaskOptions o) {
     if (birefnet::find_model_source(o.model)) o.model = birefnet::resolve_model(o.model);
+    if (sam::is_model_id(o.model)) o.model = sam::resolve_model(o.model);
     if (!o.detector.empty() && gdino::find_model_source(o.detector))
         o.detector = gdino::resolve_model(o.detector).weights;
     return o;

@@ -2478,43 +2478,43 @@ SS_MSG(detector_aliked_n32_help,
     TR("Daha geniş ALIKED. Çekimler dik kalıyorsa zor ayrıntılarda deneyin. N16-rot’tan yavaştır."));
 
 SS_MSG(detector_loma_b128_help,
-    EN("Try for difficult views far apart. This compact LoMa model needs less GPU memory and a smaller download "
+    EN("Try for difficult views far apart. This compact LoMa model needs less GPU memory and a smaller file "
        "than LoMa-B."),
-    JA("離れた難しい視点の照合に試します。LoMa-BよりGPUメモリとダウンロード容量を節約します。"),
-    ZH_HANS("视角差异大、难匹配时可尝试。相比 LoMa-B，下载更小、显存占用更低。"),
-    ZH_HANT("視角差異大、難配對時可嘗試。相比 LoMa-B，下載較小、GPU 記憶體用量較低。"),
-    KO("차이가 큰 시점에 써 보세요. LoMa-B보다 다운로드 용량이 작고 GPU 메모리를 덜 씁니다."),
-    DE("Für schwierige, weit auseinanderliegende Ansichten. Weniger GPU-Speicher und kleinerer Download als "
+    JA("離れた難しい視点の照合に試します。LoMa-BよりGPUメモリとファイル容量を節約します。"),
+    ZH_HANS("视角差异大、难匹配时可尝试。相比 LoMa-B，文件更小、显存占用更低。"),
+    ZH_HANT("視角差異大、難配對時可嘗試。相比 LoMa-B，檔案較小、GPU 記憶體用量較低。"),
+    KO("차이가 큰 시점에 써 보세요. LoMa-B보다 파일이 작고 GPU 메모리를 덜 씁니다."),
+    DE("Für schwierige, weit auseinanderliegende Ansichten. Weniger GPU-Speicher und kleinere Datei als "
        "LoMa-B."),
     FR("À essayer sur des vues difficiles et éloignées. Moins de VRAM et un fichier plus petit que LoMa-B."),
-    ES("Pruébalo con vistas difíciles y alejadas. Usa menos memoria de GPU y descarga menos que LoMa-B."),
-    PT("Experimente com vistas difíceis e distantes. Usa menos memória de GPU e baixa menos dados que LoMa-B."),
-    IT("Provalo per viste difficili e distanti. Usa meno VRAM e scarica meno dati di LoMa-B."),
-    NL("Probeer bij moeilijke, ver uit elkaar liggende beelden. Minder GPU-geheugen en download dan LoMa-B."),
-    RU("Для сложных кадров с далёких ракурсов. Загрузка меньше и видеопамяти нужно меньше, чем для LoMa-B."),
-    TR("Zor ve uzak görünümlerde deneyin. LoMa-B’den daha az GPU belleği ve daha küçük indirme ister."));
+    ES("Pruébalo con vistas difíciles y alejadas. Usa menos memoria de GPU y pesa menos que LoMa-B."),
+    PT("Experimente com vistas difíceis e distantes. Usa menos memória de GPU e ocupa menos que LoMa-B."),
+    IT("Provalo per viste difficili e distanti. Usa meno VRAM e pesa meno di LoMa-B."),
+    NL("Probeer bij moeilijke, ver uit elkaar liggende beelden. Minder GPU-geheugen en een kleiner bestand dan LoMa-B."),
+    RU("Для сложных кадров с далёких ракурсов. Файл меньше и видеопамяти нужно меньше, чем для LoMa-B."),
+    TR("Zor ve uzak görünümlerde deneyin. LoMa-B’den daha az GPU belleği ve daha küçük dosya ister."));
 
 SS_MSG(detector_loma_b_help,
-    EN("Can find more reliable matches on difficult captures. Expect slower extraction and a much larger download "
+    EN("Can find more reliable matches on difficult captures. Expect slower extraction and a much larger file "
        "than LoMa-B128."),
-    JA("難しい撮影で信頼できる対応が増えることがあります。LoMa-B128より処理が遅く、ダウンロードも大きくなります。"),
-    ZH_HANS("困难采集中可能找到更多可靠匹配。比 LoMa-B128 提取更慢，下载大得多。"),
-    ZH_HANT("困難拍攝中可能找到更多可靠配對。比 LoMa-B128 擷取較慢，下載大得多。"),
-    KO("어려운 촬영에서 믿을 만한 일치를 더 찾을 수 있습니다. LoMa-B128보다 느리고 다운로드가 훨씬 큽니다."),
-    DE("Kann bei schwierigen Aufnahmen mehr gute Treffer finden. Erkennung langsamer, Download viel größer als bei "
+    JA("難しい撮影で信頼できる対応が増えることがあります。LoMa-B128より処理が遅く、ファイルも大きくなります。"),
+    ZH_HANS("困难采集中可能找到更多可靠匹配。比 LoMa-B128 提取更慢，文件大得多。"),
+    ZH_HANT("困難拍攝中可能找到更多可靠配對。比 LoMa-B128 擷取較慢，檔案大得多。"),
+    KO("어려운 촬영에서 믿을 만한 일치를 더 찾을 수 있습니다. LoMa-B128보다 느리고 파일이 훨씬 큽니다."),
+    DE("Kann bei schwierigen Aufnahmen mehr gute Treffer finden. Erkennung langsamer, Datei viel größer als bei "
        "LoMa-B128."),
     FR("Peut trouver plus de liens fiables sur des vues difficiles. Extraction plus lente et fichier bien plus "
        "lourd que LoMa-B128."),
-    ES("Puede hallar más coincidencias fiables en capturas difíciles. Extracción más lenta y descarga mucho mayor "
+    ES("Puede hallar más coincidencias fiables en capturas difíciles. Extracción más lenta y archivo mucho mayor "
        "que LoMa-B128."),
-    PT("Pode achar mais ligações confiáveis em capturas difíceis. Extração mais lenta e download bem maior que "
+    PT("Pode achar mais ligações confiáveis em capturas difíceis. Extração mais lenta e arquivo bem maior que "
        "LoMa-B128."),
-    IT("Può trovare più legami affidabili con viste difficili. Estrazione più lenta e download molto maggiore di "
+    IT("Può trovare più legami affidabili con viste difficili. Estrazione più lenta e file molto più grande di "
        "LoMa-B128."),
-    NL("Kan meer betrouwbare matches vinden. Extractie trager en download veel groter dan bij LoMa-B128."),
-    RU("Может найти больше надёжных совпадений на сложной съёмке. Поиск медленнее, загрузка намного больше "
+    NL("Kan meer betrouwbare matches vinden. Extractie trager en bestand veel groter dan bij LoMa-B128."),
+    RU("Может найти больше надёжных совпадений на сложной съёмке. Поиск медленнее, файл намного больше "
        "LoMa-B128."),
-    TR("Zor çekimlerde daha çok güvenilir eşleşme bulabilir. LoMa-B128’den daha yavaş ve indirmesi çok daha büyük."));
+    TR("Zor çekimlerde daha çok güvenilir eşleşme bulabilir. LoMa-B128’den daha yavaş ve dosyası çok daha büyük."));
 
 SS_MSG(matcher_brute_force_help,
     EN("Compare each point to all points in the other image. Fast on the GPU and works with every detector."),
