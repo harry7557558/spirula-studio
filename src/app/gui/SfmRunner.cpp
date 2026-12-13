@@ -26,14 +26,13 @@
 #include "i18n/catalog/Sfm.h"
 #endif
 
+#include "app/OwnWeights.h"
 #if defined(SS_TOOL_SFM) && defined(SS_HAVE_FLEXGLUE) && SS_HAVE_FLEXGLUE
-#include "app/ModelLicenses.h"
-#include "flexglue/model/Fetch.h"
+#include "flexglue/model/Variants.h"
 #endif
 #if defined(SS_TOOL_SFM) && defined(SS_HAVE_ALIKED) && SS_HAVE_ALIKED
 #include "aliked/model/Fetch.h"
 #include "loma/Loma.h"
-#include "loma/model/Fetch.h"
 #include "app/gui/FetchSource.h"
 #include "nn/io/Fetch.h"
 #endif
@@ -151,28 +150,10 @@ std::vector<PendingDownload> sfm_feature_downloads(int features, int matcher) {
     auto want_aliked = [&](const char* id) {
         if (const aliked::ModelSource* src = aliked::find_model_source(id)) take(src->onnx);
     };
-    auto want_loma = [&](const std::string& id) {
-        if (const loma::ModelSource* src = loma::find_model_source(id)) take(src->onnx);
-    };
-#if defined(SS_HAVE_FLEXGLUE) && SS_HAVE_FLEXGLUE
-    if (matcher == 2) {
-        app::register_model_licenses();
-        namespace dm = spirula::i18n::msg::dataset;
-        register_license_info(flexglue::kLicenseFamily, &dm::license_flexglue_title,
-                              &dm::license_flexglue_terms);
-        take(flexglue::kCheckpoint);
-    }
-#endif
     if (features <= 0) return out;
 
     const std::string f = sfm_pick(kSfmFeatures, features);
-    if (f.rfind("loma", 0) == 0) {
-        // Three files, not one: the detector is shared, the descriptor follows
-        // the variant, and the matcher is only wanted if it is selected.
-        want_loma("loma-dad");
-        want_loma(loma::descriptor_for_matcher(f));
-        if (matcher == 1) want_loma(f);
-    } else {
+    if (f.rfind("loma", 0) != 0) {
         want_aliked(f.c_str());
         if (matcher == 1) want_aliked("aliked-lightglue");
     }
@@ -183,7 +164,29 @@ std::vector<PendingDownload> sfm_feature_downloads(int features, int matcher) {
     return out;
 }
 
+std::vector<std::string> sfm_own_weights(int features, int matcher) {
+    std::vector<std::string> out;
+#if defined(SS_TOOL_SFM) && defined(SS_HAVE_LOMA) && SS_HAVE_LOMA
+    const std::string f = features > 0 ? sfm_pick(kSfmFeatures, features) : "";
+    // A bundle chosen for the matcher fills the other two, so it is asked first.
+    if (f.rfind("loma", 0) == 0) {
+        if (matcher == 1) out.push_back(f);
+        out.push_back(loma::descriptor_for_matcher(f));
+        out.push_back("loma-dad");
+    }
+#if defined(SS_HAVE_FLEXGLUE) && SS_HAVE_FLEXGLUE
+    if (matcher == 2) out.push_back(flexglue::kModelId);
+#endif
+#else
+    (void)features;
+    (void)matcher;
+#endif
+    return out;
+}
+
 bool sfm_features_cached(int features, int matcher) {
+    for (const std::string& id : sfm_own_weights(features, matcher))
+        if (app::own_weights_path(id).empty()) return false;
     return sfm_feature_downloads(features, matcher).empty();
 }
 

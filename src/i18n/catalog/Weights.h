@@ -1,0 +1,544 @@
+#pragma once
+
+// Weights the user brings (app/OwnWeights.h): `spirula weights`, the error a
+// loader gives when none is chosen, and the GUI's picker and its dialogs.
+// Model names are proper nouns and stay as they are in every language; the
+// notice names no model's licence on purpose.
+
+#include "i18n/BeginCatalog.h"
+
+namespace spirula {
+namespace i18n {
+namespace msg {
+namespace weights {
+
+// ---- shared ----------------------------------------------------------------
+
+SS_MSG(notice,
+    EN("Spirula does not download these weights. You are responsible for checking that a "
+       "file's license allows your use of it."),
+    JA("Spirula はこれらの重みをダウンロードしません。ファイルのライセンスが利用目的に合うかの確認は、利用者の責任です。"),
+    ZH_HANS("Spirula 不会下载这些权重。请自行确认文件的许可是否允许你的用途。"),
+    ZH_HANT("Spirula 不會下載這些權重。請自行確認檔案的授權是否允許你的用途。"),
+    KO("Spirula는 이 가중치를 내려받지 않습니다. 파일의 라이선스가 사용 목적을 허용하는지는 사용자가 직접 확인해야 합니다."),
+    DE("Spirula lädt diese Gewichte nicht herunter. Ob die Lizenz einer Datei Ihre Nutzung "
+       "erlaubt, müssen Sie selbst prüfen."),
+    FR("Spirula ne télécharge pas ces poids. Il vous revient de vérifier que la licence d'un "
+       "fichier autorise votre usage."),
+    ES("Spirula no descarga estos pesos. Le corresponde comprobar que la licencia de un "
+       "archivo permite su uso."),
+    PT("O Spirula não baixa estes pesos. Cabe a você verificar se a licença de um arquivo "
+       "permite o seu uso."),
+    IT("Spirula non scarica questi pesi. Spetta a te verificare che la licenza di un file "
+       "consenta il tuo uso."),
+    NL("Spirula downloadt deze gewichten niet. U moet zelf nagaan of de licentie van een "
+       "bestand uw gebruik toestaat."),
+    RU("Spirula не скачивает эти веса. Проверить, допускает ли лицензия файла ваше "
+       "использование, вы должны сами."),
+    TR("Spirula bu ağırlıkları indirmez. Bir dosyanın lisansının kullanımınıza izin verip "
+       "vermediğini denetlemek sizin sorumluluğunuzdadır."));
+
+SS_MSG(unknown_hash,
+    EN("{0} matches no published download of {1}; it may be modified or damaged."),
+    JA("{0} は公開されている {1} のどのファイルとも一致しません。改変または破損している可能性があります。"),
+    ZH_HANS("{0} 与 {1} 已发布的任何文件都不一致，可能已被修改或损坏。"),
+    ZH_HANT("{0} 與 {1} 已發布的任何檔案都不一致，可能已被修改或損壞。"),
+    KO("{0}은(는) 공개된 {1} 파일 중 어느 것과도 일치하지 않습니다. 수정되었거나 손상되었을 수 있습니다."),
+    DE("{0} entspricht keinem veröffentlichten Download von {1}; sie ist eventuell verändert "
+       "oder beschädigt."),
+    FR("{0} ne correspond à aucun téléchargement publié de {1} ; il est peut-être modifié ou "
+       "endommagé."),
+    ES("{0} no coincide con ninguna descarga publicada de {1}; puede estar modificado o dañado."),
+    PT("{0} não corresponde a nenhum download publicado de {1}; pode estar modificado ou "
+       "danificado."),
+    IT("{0} non corrisponde a nessun download pubblicato di {1}; potrebbe essere modificato o "
+       "danneggiato."),
+    NL("{0} komt met geen enkele gepubliceerde download van {1} overeen; het is mogelijk "
+       "gewijzigd of beschadigd."),
+    RU("{0} не совпадает ни с одной опубликованной загрузкой {1}; файл может быть изменён или "
+       "повреждён."),
+    TR("{0}, {1} için yayımlanmış hiçbir indirmeyle eşleşmiyor; değiştirilmiş ya da bozulmuş "
+       "olabilir."));
+
+SS_MSG(holds_other,
+    EN("{0} holds {1}, not {2}."),
+    JA("{0} は {2} ではなく {1} です。"),
+    ZH_HANS("{0} 是 {1}，不是 {2}。"),
+    ZH_HANT("{0} 是 {1}，不是 {2}。"),
+    KO("{0}은(는) {2}가 아니라 {1}입니다."),
+    DE("{0} enthält {1}, nicht {2}."),
+    FR("{0} contient {1}, pas {2}."),
+    ES("{0} contiene {1}, no {2}."),
+    PT("{0} contém {1}, não {2}."),
+    IT("{0} contiene {1}, non {2}."),
+    NL("{0} bevat {1}, niet {2}."),
+    RU("{0} содержит {1}, а не {2}."),
+    TR("{0}, {2} değil {1} içeriyor."));
+
+SS_MSG(cannot_use,
+    EN("{0} cannot be used for {1}: {2}"),
+    JA("{0} は {1} に使えません: {2}"),
+    ZH_HANS("{0} 不能用于 {1}：{2}"),
+    ZH_HANT("{0} 不能用於 {1}：{2}"),
+    KO("{0}은(는) {1}에 사용할 수 없습니다: {2}"),
+    DE("{0} ist für {1} nicht verwendbar: {2}"),
+    FR("{0} ne peut pas servir pour {1} : {2}"),
+    ES("{0} no se puede usar para {1}: {2}"),
+    PT("{0} não pode ser usado para {1}: {2}"),
+    IT("{0} non si può usare per {1}: {2}"),
+    NL("{0} is niet bruikbaar voor {1}: {2}"),
+    RU("{0} нельзя использовать для {1}: {2}"),
+    TR("{0}, {1} için kullanılamaz: {2}"));
+
+SS_MSG(not_a_file,
+    EN("{0} is not a file."),
+    JA("{0} はファイルではありません。"),
+    ZH_HANS("{0} 不是文件。"),
+    ZH_HANT("{0} 不是檔案。"),
+    KO("{0}은(는) 파일이 아닙니다."),
+    DE("{0} ist keine Datei."),
+    FR("{0} n'est pas un fichier."),
+    ES("{0} no es un archivo."),
+    PT("{0} não é um arquivo."),
+    IT("{0} non è un file."),
+    NL("{0} is geen bestand."),
+    RU("{0} не является файлом."),
+    TR("{0} bir dosya değil."));
+
+SS_MSG(file_gone,
+    EN("missing: {0}"),
+    JA("見つかりません: {0}"),
+    ZH_HANS("缺失：{0}"),
+    ZH_HANT("缺失：{0}"),
+    KO("없음: {0}"),
+    DE("fehlt: {0}"),
+    FR("introuvable : {0}"),
+    ES("no está: {0}"),
+    PT("ausente: {0}"),
+    IT("mancante: {0}"),
+    NL("ontbreekt: {0}"),
+    RU("нет файла: {0}"),
+    TR("yok: {0}"));
+
+// What a loader throws for an id with no usable file; {1}/{2} is the command.
+SS_MSG(lookup_none,
+    EN("No weights file is chosen for {0}. Choose one in the app, or run: {1}"),
+    JA("{0} の重みファイルが選ばれていません。アプリで選ぶか、次を実行してください: {1}"),
+    ZH_HANS("尚未为 {0} 选择权重文件。请在应用中选择，或运行：{1}"),
+    ZH_HANT("尚未為 {0} 選擇權重檔案。請在應用程式中選擇，或執行：{1}"),
+    KO("{0}의 가중치 파일이 선택되지 않았습니다. 앱에서 고르거나 다음을 실행하세요: {1}"),
+    DE("Für {0} ist keine Gewichtsdatei gewählt. Wählen Sie eine in der App oder führen Sie "
+       "aus: {1}"),
+    FR("Aucun fichier de poids n'est choisi pour {0}. Choisissez-en un dans l'application, ou "
+       "lancez : {1}"),
+    ES("No hay archivo de pesos elegido para {0}. Elija uno en la aplicación o ejecute: {1}"),
+    PT("Nenhum arquivo de pesos escolhido para {0}. Escolha um no aplicativo ou execute: {1}"),
+    IT("Nessun file dei pesi scelto per {0}. Sceglilo nell'app o esegui: {1}"),
+    NL("Er is geen gewichtenbestand gekozen voor {0}. Kies er een in de app of voer uit: {1}"),
+    RU("Для {0} не выбран файл весов. Выберите его в приложении или выполните: {1}"),
+    TR("{0} için ağırlık dosyası seçilmedi. Uygulamada seçin ya da çalıştırın: {1}"));
+
+SS_MSG(lookup_gone,
+    EN("The weights file chosen for {0} is missing: {1}. Choose it again, or run: {2}"),
+    JA("{0} に選んだ重みファイルが見つかりません: {1}。選び直すか、次を実行してください: {2}"),
+    ZH_HANS("为 {0} 选择的权重文件不存在：{1}。请重新选择，或运行：{2}"),
+    ZH_HANT("為 {0} 選擇的權重檔案不存在：{1}。請重新選擇，或執行：{2}"),
+    KO("{0}에 선택한 가중치 파일이 없습니다: {1}. 다시 고르거나 다음을 실행하세요: {2}"),
+    DE("Die für {0} gewählte Gewichtsdatei fehlt: {1}. Wählen Sie sie neu oder führen Sie "
+       "aus: {2}"),
+    FR("Le fichier de poids choisi pour {0} est introuvable : {1}. Choisissez-le à nouveau, ou "
+       "lancez : {2}"),
+    ES("Falta el archivo de pesos elegido para {0}: {1}. Elíjalo de nuevo o ejecute: {2}"),
+    PT("O arquivo de pesos escolhido para {0} sumiu: {1}. Escolha de novo ou execute: {2}"),
+    IT("Il file dei pesi scelto per {0} manca: {1}. Sceglilo di nuovo o esegui: {2}"),
+    NL("Het gewichtenbestand voor {0} ontbreekt: {1}. Kies het opnieuw of voer uit: {2}"),
+    RU("Файл весов, выбранный для {0}, не найден: {1}. Выберите его снова или выполните: {2}"),
+    TR("{0} için seçilen ağırlık dosyası yok: {1}. Yeniden seçin ya da çalıştırın: {2}"));
+
+// ---- spirula weights -------------------------------------------------------
+
+SS_MSG(tagline,
+    EN("weights files for the models Spirula does not download"),
+    JA("Spirula がダウンロードしないモデルの重みファイル"),
+    ZH_HANS("Spirula 不下载的模型所用的权重文件"),
+    ZH_HANT("Spirula 不下載的模型所用的權重檔案"),
+    KO("Spirula가 내려받지 않는 모델의 가중치 파일"),
+    DE("Gewichtsdateien für Modelle, die Spirula nicht herunterlädt"),
+    FR("fichiers de poids des modèles que Spirula ne télécharge pas"),
+    ES("archivos de pesos de los modelos que Spirula no descarga"),
+    PT("arquivos de pesos dos modelos que o Spirula não baixa"),
+    IT("file dei pesi per i modelli che Spirula non scarica"),
+    NL("gewichtenbestanden voor modellen die Spirula niet downloadt"),
+    RU("файлы весов моделей, которые Spirula не скачивает"),
+    TR("Spirula'nın indirmediği modellerin ağırlık dosyaları"));
+
+SS_MSG(usage_list,
+    EN("Every model and the file chosen for it."),
+    JA("各モデルと、そのために選んだファイルを表示します。"),
+    ZH_HANS("列出每个模型及为其选择的文件。"),
+    ZH_HANT("列出每個模型及為其選擇的檔案。"),
+    KO("모델마다 선택한 파일을 보여 줍니다."),
+    DE("Jedes Modell und die dafür gewählte Datei."),
+    FR("Chaque modèle et le fichier choisi pour lui."),
+    ES("Cada modelo y el archivo elegido para él."),
+    PT("Cada modelo e o arquivo escolhido para ele."),
+    IT("Ogni modello e il file scelto per esso."),
+    NL("Elk model en het bestand dat ervoor is gekozen."),
+    RU("Все модели и выбранные для них файлы."),
+    TR("Her model ve onun için seçilen dosya."));
+
+SS_MSG(usage_set,
+    EN("Checks <file> and uses it for <model> from now on. With --yes, a file holding "
+       "another variant is used for that one without asking."),
+    JA("<file> を確認し、以後 <model> に使います。--yes を付けると、別の種類のファイルは確認なしでその種類に使います。"),
+    ZH_HANS("检查 <file>，此后用于 <model>。加 --yes 时，若文件是另一变体，则不询问直接用于该变体。"),
+    ZH_HANT("檢查 <file>，此後用於 <model>。加 --yes 時，若檔案是另一變體，則不詢問直接用於該變體。"),
+    KO("<file>을 확인하고 앞으로 <model>에 사용합니다. --yes를 주면 다른 변형의 파일은 묻지 않고 그 변형에 사용합니다."),
+    DE("Prüft <file> und verwendet sie fortan für <model>. Mit --yes wird eine Datei einer "
+       "anderen Variante ohne Rückfrage für diese verwendet."),
+    FR("Vérifie <file> et l'utilise désormais pour <model>. Avec --yes, un fichier d'une autre "
+       "variante sert à celle-ci sans demander."),
+    ES("Comprueba <file> y lo usa en adelante para <model>. Con --yes, un archivo de otra "
+       "variante se usa para esa sin preguntar."),
+    PT("Verifica <file> e passa a usá-lo para <model>. Com --yes, um arquivo de outra "
+       "variante é usado para ela sem perguntar."),
+    IT("Controlla <file> e da ora lo usa per <model>. Con --yes, un file di un'altra variante "
+       "viene usato per quella senza chiedere."),
+    NL("Controleert <file> en gebruikt het voortaan voor <model>. Met --yes wordt een bestand "
+       "van een andere variant zonder vragen daarvoor gebruikt."),
+    RU("Проверяет <file> и дальше использует его для <model>. С --yes файл другого варианта "
+       "без вопроса используется для него."),
+    TR("<file> dosyasını denetler ve bundan sonra <model> için kullanır. --yes ile başka bir "
+       "türün dosyası sormadan o tür için kullanılır."));
+
+SS_MSG(usage_check,
+    EN("Checks <file> against <model> without remembering it."),
+    JA("<file> を <model> 用として確認しますが、記憶はしません。"),
+    ZH_HANS("按 <model> 检查 <file>，但不记住它。"),
+    ZH_HANT("按 <model> 檢查 <file>，但不記住它。"),
+    KO("<file>을 <model>용으로 확인만 하고 기억하지 않습니다."),
+    DE("Prüft <file> für <model>, ohne sie zu merken."),
+    FR("Vérifie <file> pour <model> sans le mémoriser."),
+    ES("Comprueba <file> para <model> sin recordarlo."),
+    PT("Verifica <file> para <model> sem memorizá-lo."),
+    IT("Controlla <file> per <model> senza memorizzarlo."),
+    NL("Controleert <file> voor <model> zonder het te onthouden."),
+    RU("Проверяет <file> для <model>, не запоминая его."),
+    TR("<file> dosyasını <model> için denetler, hatırlamaz."));
+
+SS_MSG(usage_forget,
+    EN("Forgets the file chosen for <model>."),
+    JA("<model> に選んだファイルを忘れます。"),
+    ZH_HANS("忘记为 <model> 选择的文件。"),
+    ZH_HANT("忘記為 <model> 選擇的檔案。"),
+    KO("<model>에 선택한 파일을 잊습니다."),
+    DE("Vergisst die für <model> gewählte Datei."),
+    FR("Oublie le fichier choisi pour <model>."),
+    ES("Olvida el archivo elegido para <model>."),
+    PT("Esquece o arquivo escolhido para <model>."),
+    IT("Dimentica il file scelto per <model>."),
+    NL("Vergeet het bestand dat voor <model> is gekozen."),
+    RU("Забывает файл, выбранный для <model>."),
+    TR("<model> için seçilen dosyayı unutur."));
+
+SS_MSG(not_chosen,
+    EN("not chosen"), JA("未選択"), ZH_HANS("未选择"), ZH_HANT("未選擇"), KO("선택 안 함"),
+    DE("nicht gewählt"), FR("non choisi"), ES("sin elegir"), PT("não escolhido"),
+    IT("non scelto"), NL("niet gekozen"), RU("не выбран"), TR("seçilmedi"));
+
+SS_MSG(set_ok,
+    EN("Using {0} for {1}."),
+    JA("{1} に {0} を使います。"),
+    ZH_HANS("{1} 将使用 {0}。"),
+    ZH_HANT("{1} 將使用 {0}。"),
+    KO("{1}에 {0}을(를) 사용합니다."),
+    DE("{0} wird für {1} verwendet."),
+    FR("{0} est utilisé pour {1}."),
+    ES("Se usa {0} para {1}."),
+    PT("{0} será usado para {1}."),
+    IT("{0} viene usato per {1}."),
+    NL("{0} wordt gebruikt voor {1}."),
+    RU("{0} используется для {1}."),
+    TR("{1} için {0} kullanılıyor."));
+
+SS_MSG(check_ok,
+    EN("{0} can be used for {1}."),
+    JA("{0} は {1} に使えます。"),
+    ZH_HANS("{0} 可用于 {1}。"),
+    ZH_HANT("{0} 可用於 {1}。"),
+    KO("{0}은(는) {1}에 사용할 수 있습니다."),
+    DE("{0} kann für {1} verwendet werden."),
+    FR("{0} peut servir pour {1}."),
+    ES("{0} se puede usar para {1}."),
+    PT("{0} pode ser usado para {1}."),
+    IT("{0} si può usare per {1}."),
+    NL("{0} kan voor {1} worden gebruikt."),
+    RU("{0} подходит для {1}."),
+    TR("{0}, {1} için kullanılabilir."));
+
+SS_MSG(also_for,
+    EN("Also used for: {0}"),
+    JA("次にも使います: {0}"),
+    ZH_HANS("同时用于：{0}"),
+    ZH_HANT("同時用於：{0}"),
+    KO("다음에도 사용: {0}"),
+    DE("Auch verwendet für: {0}"),
+    FR("Aussi utilisé pour : {0}"),
+    ES("También se usa para: {0}"),
+    PT("Também usado para: {0}"),
+    IT("Usato anche per: {0}"),
+    NL("Ook gebruikt voor: {0}"),
+    RU("Также используется для: {0}"),
+    TR("Şunlar için de kullanılır: {0}"));
+
+SS_MSG(known_as,
+    EN("Matches the published {0}."),
+    JA("公開版 {0} と一致します。"),
+    ZH_HANS("与已发布的 {0} 一致。"),
+    ZH_HANT("與已發布的 {0} 一致。"),
+    KO("공개된 {0}과(와) 일치합니다."),
+    DE("Entspricht dem veröffentlichten {0}."),
+    FR("Correspond au fichier publié {0}."),
+    ES("Coincide con el publicado {0}."),
+    PT("Corresponde ao publicado {0}."),
+    IT("Corrisponde al file pubblicato {0}."),
+    NL("Komt overeen met het gepubliceerde {0}."),
+    RU("Совпадает с опубликованным {0}."),
+    TR("Yayımlanmış {0} ile eşleşiyor."));
+
+SS_MSG(switch_prompt,
+    EN("Use it for {0} instead? [y/N] "),
+    JA("代わりに {0} に使いますか? [y/N] "),
+    ZH_HANS("改为用于 {0} 吗？[y/N] "),
+    ZH_HANT("改為用於 {0} 嗎？[y/N] "),
+    KO("대신 {0}에 사용할까요? [y/N] "),
+    DE("Stattdessen für {0} verwenden? [y/N] "),
+    FR("L'utiliser plutôt pour {0} ? [y/N] "),
+    ES("¿Usarlo para {0} en su lugar? [y/N] "),
+    PT("Usá-lo para {0} em vez disso? [y/N] "),
+    IT("Usarlo invece per {0}? [y/N] "),
+    NL("In plaats daarvan voor {0} gebruiken? [y/N] "),
+    RU("Использовать его для {0}? [y/N] "),
+    TR("Bunun yerine {0} için kullanılsın mı? [y/N] "));
+
+SS_MSG(switch_hint,
+    EN("To use it for {0}, run: {1}"),
+    JA("{0} に使うには次を実行: {1}"),
+    ZH_HANS("要用于 {0}，请运行：{1}"),
+    ZH_HANT("要用於 {0}，請執行：{1}"),
+    KO("{0}에 사용하려면 실행: {1}"),
+    DE("Um sie für {0} zu verwenden: {1}"),
+    FR("Pour l'utiliser pour {0}, lancez : {1}"),
+    ES("Para usarlo con {0}, ejecute: {1}"),
+    PT("Para usá-lo com {0}, execute: {1}"),
+    IT("Per usarlo con {0}, esegui: {1}"),
+    NL("Om het voor {0} te gebruiken: {1}"),
+    RU("Чтобы использовать его для {0}, выполните: {1}"),
+    TR("{0} için kullanmak üzere çalıştırın: {1}"));
+
+SS_MSG(unknown_model,
+    EN("Unknown model '{0}'. Models: {1}"),
+    JA("不明なモデル '{0}'。モデル: {1}"),
+    ZH_HANS("未知模型 '{0}'。模型：{1}"),
+    ZH_HANT("未知模型 '{0}'。模型：{1}"),
+    KO("알 수 없는 모델 '{0}'. 모델: {1}"),
+    DE("Unbekanntes Modell '{0}'. Modelle: {1}"),
+    FR("Modèle inconnu '{0}'. Modèles : {1}"),
+    ES("Modelo desconocido '{0}'. Modelos: {1}"),
+    PT("Modelo desconhecido '{0}'. Modelos: {1}"),
+    IT("Modello sconosciuto '{0}'. Modelli: {1}"),
+    NL("Onbekend model '{0}'. Modellen: {1}"),
+    RU("Неизвестная модель '{0}'. Модели: {1}"),
+    TR("Bilinmeyen model '{0}'. Modeller: {1}"));
+
+SS_MSG(forgot,
+    EN("Forgot the file chosen for {0}."),
+    JA("{0} に選んだファイルを忘れました。"),
+    ZH_HANS("已忘记为 {0} 选择的文件。"),
+    ZH_HANT("已忘記為 {0} 選擇的檔案。"),
+    KO("{0}에 선택한 파일을 잊었습니다."),
+    DE("Die für {0} gewählte Datei wurde vergessen."),
+    FR("Le fichier choisi pour {0} est oublié."),
+    ES("Se olvidó el archivo elegido para {0}."),
+    PT("O arquivo escolhido para {0} foi esquecido."),
+    IT("Il file scelto per {0} è stato dimenticato."),
+    NL("Het bestand voor {0} is vergeten."),
+    RU("Файл, выбранный для {0}, забыт."),
+    TR("{0} için seçilen dosya unutuldu."));
+
+SS_MSG(not_saved,
+    EN("Could not write {0}."),
+    JA("{0} に書き込めませんでした。"),
+    ZH_HANS("无法写入 {0}。"),
+    ZH_HANT("無法寫入 {0}。"),
+    KO("{0}에 쓸 수 없습니다."),
+    DE("{0} konnte nicht geschrieben werden."),
+    FR("Impossible d'écrire {0}."),
+    ES("No se pudo escribir {0}."),
+    PT("Não foi possível gravar {0}."),
+    IT("Impossibile scrivere {0}."),
+    NL("Kan {0} niet schrijven."),
+    RU("Не удалось записать {0}."),
+    TR("{0} yazılamadı."));
+
+// ---- the GUI ---------------------------------------------------------------
+
+// A model's entry in a combo while no file is chosen for it.
+SS_MSG(needs_file,
+    EN("{0}  (choose file)"),
+    JA("{0}（ファイルを選択）"),
+    ZH_HANS("{0}（需选择文件）"),
+    ZH_HANT("{0}（需選擇檔案）"),
+    KO("{0}(파일 선택)"),
+    DE("{0}  (Datei wählen)"),
+    FR("{0}  (choisir un fichier)"),
+    ES("{0}  (elegir archivo)"),
+    PT("{0}  (escolher arquivo)"),
+    IT("{0}  (scegli file)"),
+    NL("{0}  (bestand kiezen)"),
+    RU("{0}  (выбрать файл)"),
+    TR("{0}  (dosya seçin)"));
+
+SS_MSG(choose,
+    EN("Choose {0} weights…"),
+    JA("{0} の重みを選択…"),
+    ZH_HANS("选择 {0} 权重…"),
+    ZH_HANT("選擇 {0} 權重…"),
+    KO("{0} 가중치 선택…"),
+    DE("Gewichte für {0} wählen…"),
+    FR("Choisir les poids de {0}…"),
+    ES("Elegir pesos de {0}…"),
+    PT("Escolher pesos de {0}…"),
+    IT("Scegli i pesi di {0}…"),
+    NL("Gewichten voor {0} kiezen…"),
+    RU("Выбрать веса {0}…"),
+    TR("{0} ağırlıklarını seç…"));
+
+SS_MSG(change,
+    EN("Change…"), JA("変更…"), ZH_HANS("更改…"), ZH_HANT("更改…"), KO("변경…"),
+    DE("Ändern…"), FR("Changer…"), ES("Cambiar…"), PT("Alterar…"), IT("Cambia…"),
+    NL("Wijzigen…"), RU("Изменить…"), TR("Değiştir…"));
+
+SS_MSG(ready,
+    EN("{0} weights: {1}"),
+    JA("{0} の重み: {1}"),
+    ZH_HANS("{0} 权重：{1}"),
+    ZH_HANT("{0} 權重：{1}"),
+    KO("{0} 가중치: {1}"),
+    DE("Gewichte für {0}: {1}"),
+    FR("Poids de {0} : {1}"),
+    ES("Pesos de {0}: {1}"),
+    PT("Pesos de {0}: {1}"),
+    IT("Pesi di {0}: {1}"),
+    NL("Gewichten voor {0}: {1}"),
+    RU("Веса {0}: {1}"),
+    TR("{0} ağırlıkları: {1}"));
+
+SS_MSG(dialog_title,
+    EN("Weights for {0}"),
+    JA("{0} の重み"),
+    ZH_HANS("{0} 的权重"),
+    ZH_HANT("{0} 的權重"),
+    KO("{0} 가중치"),
+    DE("Gewichte für {0}"),
+    FR("Poids pour {0}"),
+    ES("Pesos para {0}"),
+    PT("Pesos para {0}"),
+    IT("Pesi per {0}"),
+    NL("Gewichten voor {0}"),
+    RU("Веса для {0}"),
+    TR("{0} için ağırlıklar"));
+
+SS_MSG(checking,
+    EN("Checking {0}…"),
+    JA("{0} を確認中…"),
+    ZH_HANS("正在检查 {0}…"),
+    ZH_HANT("正在檢查 {0}…"),
+    KO("{0} 확인 중…"),
+    DE("{0} wird geprüft…"),
+    FR("Vérification de {0}…"),
+    ES("Comprobando {0}…"),
+    PT("Verificando {0}…"),
+    IT("Controllo di {0}…"),
+    NL("{0} wordt gecontroleerd…"),
+    RU("Проверка {0}…"),
+    TR("{0} denetleniyor…"));
+
+SS_MSG(unknown_title,
+    EN("Unrecognized weights file"),
+    JA("認識できない重みファイル"),
+    ZH_HANS("无法识别的权重文件"),
+    ZH_HANT("無法辨識的權重檔案"),
+    KO("알 수 없는 가중치 파일"),
+    DE("Unbekannte Gewichtsdatei"),
+    FR("Fichier de poids non reconnu"),
+    ES("Archivo de pesos no reconocido"),
+    PT("Arquivo de pesos não reconhecido"),
+    IT("File dei pesi non riconosciuto"),
+    NL("Onbekend gewichtenbestand"),
+    RU("Неизвестный файл весов"),
+    TR("Tanınmayan ağırlık dosyası"));
+
+SS_MSG(use_anyway,
+    EN("Use it anyway"), JA("それでも使う"), ZH_HANS("仍然使用"), ZH_HANT("仍然使用"),
+    KO("그래도 사용"), DE("Trotzdem verwenden"), FR("L'utiliser quand même"),
+    ES("Usarlo igualmente"), PT("Usar mesmo assim"), IT("Usalo comunque"),
+    NL("Toch gebruiken"), RU("Всё равно использовать"), TR("Yine de kullan"));
+
+SS_MSG(switch_title,
+    EN("A different model"), JA("別のモデル"), ZH_HANS("另一个模型"), ZH_HANT("另一個模型"),
+    KO("다른 모델"), DE("Ein anderes Modell"), FR("Un autre modèle"), ES("Otro modelo"),
+    PT("Outro modelo"), IT("Un altro modello"), NL("Een ander model"), RU("Другая модель"),
+    TR("Farklı bir model"));
+
+SS_MSG(switch_to,
+    EN("Switch to {0}"),
+    JA("{0} に切り替え"),
+    ZH_HANS("切换到 {0}"),
+    ZH_HANT("切換到 {0}"),
+    KO("{0}(으)로 전환"),
+    DE("Zu {0} wechseln"),
+    FR("Passer à {0}"),
+    ES("Cambiar a {0}"),
+    PT("Mudar para {0}"),
+    IT("Passa a {0}"),
+    NL("Overschakelen naar {0}"),
+    RU("Переключиться на {0}"),
+    TR("{0} modeline geç"));
+
+SS_MSG(bad_title,
+    EN("This file cannot be used"),
+    JA("このファイルは使えません"),
+    ZH_HANS("无法使用此文件"),
+    ZH_HANT("無法使用此檔案"),
+    KO("이 파일은 사용할 수 없습니다"),
+    DE("Diese Datei ist nicht verwendbar"),
+    FR("Ce fichier est inutilisable"),
+    ES("No se puede usar este archivo"),
+    PT("Este arquivo não pode ser usado"),
+    IT("Questo file non è utilizzabile"),
+    NL("Dit bestand is niet bruikbaar"),
+    RU("Этот файл нельзя использовать"),
+    TR("Bu dosya kullanılamaz"));
+
+SS_MSG(choose_first,
+    EN("Choose the weights file for {0} first."),
+    JA("先に {0} の重みファイルを選んでください。"),
+    ZH_HANS("请先为 {0} 选择权重文件。"),
+    ZH_HANT("請先為 {0} 選擇權重檔案。"),
+    KO("먼저 {0}의 가중치 파일을 고르세요."),
+    DE("Wählen Sie zuerst die Gewichtsdatei für {0}."),
+    FR("Choisissez d'abord le fichier de poids de {0}."),
+    ES("Elija primero el archivo de pesos de {0}."),
+    PT("Escolha primeiro o arquivo de pesos de {0}."),
+    IT("Scegli prima il file dei pesi di {0}."),
+    NL("Kies eerst het gewichtenbestand voor {0}."),
+    RU("Сначала выберите файл весов для {0}."),
+    TR("Önce {0} için ağırlık dosyasını seçin."));
+
+}  // namespace weights
+}  // namespace msg
+}  // namespace i18n
+}  // namespace spirula
+
+#include "i18n/EndCatalog.h"

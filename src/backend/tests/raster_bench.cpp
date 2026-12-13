@@ -218,7 +218,7 @@ int main(int argc, char** argv) {
         return rasterize_to_pixels_3dgs_fwd(N, splats, splats_s, gauss_ids, W,
                                             H, tile_offsets, flatten_ids,
                                             macro_log2, dt, false, true,
-                                            SplatScoreRender{}, cut);
+                                            SplatScoreRender{}, cut, 0.0f);
     };
     auto rout = fwd();
     backend::device_synchronize();
@@ -264,7 +264,7 @@ int main(int argc, char** argv) {
             N, splats, splats_s, gauss_ids, W, H, tile_offsets, flatten_ids,
             macro_log2, std::get<1>(rout), std::get<2>(rout),
             std::get<0>(rout), dist_fwd, dt, t3f1(d_awmap), aw,
-            max_weight, 1.0f, cut, v_renders,
+            max_weight, 1.0f, cut, 0.0f, v_renders,
             t3f1(d_v_T), DeviceTensor3D<float>{}, v_dist, 0.0f,
             std::nullopt, std::nullopt);
         v_world = std::get<0>(result);

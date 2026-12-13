@@ -2,8 +2,8 @@
 // (kernels/raster/RasterizationFwd.cuh + RasterizationEval3DFwd.cuh). Mirrors the
 // rasterize_to_pixels_*_fwd_tensor host wrappers; the device work runs
 // shaders/rasterize_fwd.slang with distortion type / median output / score
-// map / (eval3d) camera model as specialization constants. One workgroup per
-// micro-tile, grid (I, tile_h * MACRO_Y, tile_w * MACRO_X).
+// map / seam period / (eval3d) camera model as specialization constants.
+// One workgroup per micro-tile, grid (I, tile_h * MACRO_Y, tile_w * MACRO_X).
 
 #include <kernels/raster/RasterizationFwd.cuh>
 #include <kernels/raster/RasterizationEval3DFwd.cuh>
@@ -22,9 +22,8 @@ struct RasterFwd2dParams {
     uint32_t I, n_isects, width, height, tile_width, tile_height, macro_log2;
     uint32_t out_depth_on;
     float kernel_cut;
-    uint32_t _pad0;
 };
-static_assert(sizeof(RasterFwd2dParams) == 11 * 8 + 10 * 4,
+static_assert(sizeof(RasterFwd2dParams) == 128,
               "params layout must match the slang struct");
 
 // Mirrors RasterFwd3dgutParams in shaders/rasterize_fwd.slang.
@@ -159,7 +158,7 @@ launch_raster_2d_fwd(
     const DeviceVector<int32_t>& flatten_ids,
     int macro_log2,
     DistortionType dist_type, bool output_median, bool output_depth,
-    const SplatScoreRender& score, float kernel_cut) {
+    const SplatScoreRender& score, float kernel_cut, float wrap_x) {
     const int64_t batch = tile_offsets.size<0>();
     const uint32_t tile_height = (uint32_t)tile_offsets.size<1>();
     const uint32_t tile_width = (uint32_t)tile_offsets.size<2>();
@@ -192,13 +191,12 @@ launch_raster_2d_fwd(
     p.macro_log2 = (uint32_t)macro_log2;
     p.kernel_cut = kernel_cut;
 
-    // Spec IDs as in the 3dgut entry; only the score map reads gaussian_ids.
+    // Spec IDs as in the 3dgut entry, with kWrapX at ID 8.
     const bool packed = score.enabled() && gaussian_ids.data_ptr();
     backend::vk::SpecList spec{0u, dist_spec(dist_type, false),
                                output_median ? 1u : 0u, packed ? 1u : 0u,
-                               score.enabled() ? 1u : 0u};
-    static_assert(sizeof(RasterFwd2dParams) <= 128,
-                  "must stay under the push-constant floor");
+                               score.enabled() ? 1u : 0u, 0u, 0u, 0u,
+                               vkk::f32_spec(wrap_x > 0.0f ? wrap_x : 0.0f)};
     dispatch_raster_push("rasterize_fwd.rasterize_fwd_2d", spec,
                          (uint32_t)batch, tile_width, tile_height, macro_log2,
                          vkk::raster_work(p.n_isects, macro_log2, batch,
@@ -233,7 +231,8 @@ std::tuple<
     bool output_median,
     bool output_depth,
     SplatScoreRender score,
-    float kernel_cut
+    float kernel_cut,
+    float wrap_x
 ) {
     // The 2D fragment reads only the screen buffer (as in the CUDA path);
     // num_splats / gaussian_ids reach the kernel for the score map alone.
@@ -241,7 +240,7 @@ std::tuple<
     return launch_raster_2d_fwd(num_splats, gaussian_ids, splats_s, image_width,
                                 image_height, tile_offsets, flatten_ids,
                                 macro_log2, dist_type, output_median,
-                                output_depth, score, kernel_cut);
+                                output_depth, score, kernel_cut, wrap_x);
 }
 
 std::tuple<
@@ -264,13 +263,14 @@ std::tuple<
     bool output_median,
     bool output_depth,
     SplatScoreRender score,
-    float kernel_cut
+    float kernel_cut,
+    float wrap_x
 ) {
     (void)splats_w;
     return launch_raster_2d_fwd(num_splats, gaussian_ids, splats_s, image_width,
                                 image_height, tile_offsets, flatten_ids,
                                 macro_log2, dist_type, output_median,
-                                output_depth, score, kernel_cut);
+                                output_depth, score, kernel_cut, wrap_x);
 }
 
 namespace {

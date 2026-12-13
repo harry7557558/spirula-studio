@@ -63,6 +63,22 @@ SS_MSG(about_version,
     PT("Versão: {0}"), IT("Versione: {0}"), NL("Versie: {0}"), RU("Версия: {0}"),
     TR("Sürüm: {0}"));
 
+// Where the third-party and model licences are; the command is not translated.
+SS_MSG(about_licenses,
+    EN("Licenses: run spirula --licenses"),
+    JA("ライセンス: spirula --licenses を実行"),
+    ZH_HANS("许可证：运行 spirula --licenses"),
+    ZH_HANT("授權：執行 spirula --licenses"),
+    KO("라이선스: spirula --licenses 실행"),
+    DE("Lizenzen: spirula --licenses ausführen"),
+    FR("Licences : lancez spirula --licenses"),
+    ES("Licencias: ejecute spirula --licenses"),
+    PT("Licenças: execute spirula --licenses"),
+    IT("Licenze: esegui spirula --licenses"),
+    NL("Licenties: voer spirula --licenses uit"),
+    RU("Лицензии: запустите spirula --licenses"),
+    TR("Lisanslar: spirula --licenses komutunu çalıştırın"));
+
 SS_MSG(menu_quit,
     EN("Quit"),          JA("終了"),          ZH_HANS("退出"),     ZH_HANT("結束"),
     KO("종료"),           DE("Beenden"),      FR("Quitter"),      ES("Salir"),

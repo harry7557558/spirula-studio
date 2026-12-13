@@ -1,28 +1,13 @@
 #pragma once
-// The Metric3D checkpoint: an .onnx file in, named device tensors out.
+// A Metric3D v2 checkpoint in -- an .onnx export, or the authors' .pth or a
+// safetensors copy of it -- and named device tensors out.
 //
-// Four things happen between those, and all four are properties of the *file*
-// rather than of the forward pass:
-//
-//   * Linear weights are anonymous. Torch lowers nn.Linear to MatMul + Add, so
-//     only the bias keeps its qualified name and the matrix arrives as
-//     "onnx::MatMul_2537". The MatMul node's own name carries the module path,
-//     which is the route that also works for Readout.project_learn -- it has
-//     bias=False, so there is no Add to key off.
-//   * ...and they are [in, out], the operand order `x @ W` wants. nn::linear
-//     takes PyTorch's [out, in], so every one is transposed here.
-//   * Big matrices go to the device as f16 and everything else as f32. The
-//     tensor-core GEMM needs an f16 weight, and the published exports are
-//     already f16, so this is a re-encode rather than a loss. Vectors --
-//     LayerNorm affines, LayerScale gammas, biases, the depth anchors -- stay
-//     f32: they are read once per element and rounding them buys nothing.
-//   * The positional embedding stays on the HOST. It is stored for a 37x37
-//     patch grid and has to be bicubically resampled to whichever grid the
-//     input produces, which is a per-resolution operation, not a per-run one.
-//
-// Names are normalized on the way in: the `meta_arch.depth_model.` prefix goes,
-// and the encoder's single BlockChunk is flattened, so the forward pass asks
-// for `encoder.blocks.23.norm1.weight` and reads like the PyTorch source.
+// ONNX lowers Linears to MatMul, so their weights arrive anonymous and [in, out];
+// the MatMul node's name gives the module and they are transposed to [out, in].
+// Matrices go to the device as f16 (the tensor-core GEMM's operand), vectors as
+// f32. The positional embedding stays on the host, resampled per input grid.
+// Names lose the `meta_arch.depth_model.` / `depth_model.` prefix and the one
+// BlockChunk, so the forward pass asks for `encoder.blocks.23.norm1.weight`.
 
 #include "metric3d/model/Hparams.h"
 #include "nn/Tensor.h"
@@ -68,6 +53,15 @@ public:
     const std::vector<float>& depthBins() const { return bins_; }
 
 private:
+    struct Staged {
+        std::string          name;
+        std::vector<int64_t> shape;
+        std::vector<float>   data;
+        bool                 f16 = false;
+    };
+    void stageOnnx(const std::string& path, std::vector<Staged>& staged);
+    void stageTorch(const std::string& path, std::vector<Staged>& staged);
+
     std::unordered_map<std::string, nn::Tensor> tensors_;
     Hparams                    hp_;
     std::string                path_;

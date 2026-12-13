@@ -17,11 +17,11 @@
 #include "app/GeometryModel.h"
 #include "app/GeometryWarp.h"
 #include "app/WriterPool.h"
-#include "app/cli/LicenseCli.h"
 #include "data/CameraMath.h"
 #include "data/ImageColors.h"
 #include "data/ImageProbe.h"
 #include "data/JsonWrite.h"
+#include "core/Env.h"
 #include "core/HashLedger.h"
 #include "core/VulkanDeviceSelection.h"
 #include "i18n/Locale.h"
@@ -44,11 +44,20 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <future>
 #include <map>
 #include <optional>
 #include <string>
 #include <vector>
+
+#ifdef _WIN32
+#include <io.h>
+#define SS_ISATTY(fd) _isatty(fd)
+#else
+#include <unistd.h>
+#define SS_ISATTY(fd) isatty(fd)
+#endif
 
 namespace fs = std::filesystem;
 namespace G = spirula::i18n::msg::geometry;
@@ -986,10 +995,11 @@ int spirula_geometry_main(int argc, char** argv) {
                          format(G::err_not_installed, {o.model, app::program_name(),
                                                        gb(need.download), gb(need.disk)})
                              .c_str());
-            const app::ConsentIO io = app::stdio_consent();
-            if (!io.tty) return 1;
+            // Asked only at a terminal the GUI did not start (it sets SS_NO_AUTO_FETCH).
+            if (!SS_ISATTY(0) || !SS_ISATTY(1) || spirula::env_on("NO_AUTO_FETCH")) return 1;
             std::fprintf(stderr, "%s", G::ask_install.get());
-            const std::string answer = io.read_line();
+            std::string answer;
+            std::getline(std::cin, answer);
             if (answer != "y" && answer != "Y" && answer != "yes") return 1;
             if (const int rc = install_model(o.model, o.want_depth, o.want_normal)) return rc;
         }

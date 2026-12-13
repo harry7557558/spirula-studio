@@ -29,7 +29,7 @@ struct IsectCountParams {
     int32_t row_stride, xy_off, conic_off, opac_off;
     float max_sigma;
     int32_t band_row0, band_row1;
-    uint32_t _pad0;
+    float wrap_x;
 };
 static_assert(sizeof(IsectCountParams) == 6 * 8 + 10 * 8 + 16 * 4,
               "params layout must match the slang struct");
@@ -44,7 +44,7 @@ struct IsectWriteParams {
     float max_sigma;
     int32_t band_row0, band_row1;
     uint32_t key_tile_base;
-    uint32_t _pad0;
+    float wrap_x;
 };
 static_assert(sizeof(IsectWriteParams) == 8 * 8 + 10 * 8 + 18 * 4,
               "params layout must match the slang struct");
@@ -278,6 +278,7 @@ std::tuple<
         cp.conic_off = ellipse.conic;
         cp.opac_off = ellipse.opac;
         cp.max_sigma = ellipse.max_sigma;
+        cp.wrap_x = ellipse.wrap_x;
         cp.band_row0 = row0;
         cp.band_row1 = row1;
         vkk::dispatch_ring("intersect_tile.intersect_tile_count", mode_spec,
@@ -398,6 +399,7 @@ std::tuple<
         wp.conic_off = ellipse.conic;
         wp.opac_off = ellipse.opac;
         wp.max_sigma = ellipse.max_sigma;
+        wp.wrap_x = ellipse.wrap_x;
         wp.band_row0 = row0;
         wp.band_row1 = row1;
         wp.key_tile_base = tile0;

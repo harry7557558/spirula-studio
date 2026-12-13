@@ -12,6 +12,7 @@
 #include "nn/Device.h"
 #include "nn/core/Error.h"
 #include "nn/core/Log.h"
+#include "sam/model/Variants.h"
 #include "sam/pipeline/PostProcess.h"
 #include "nn/vk/EmbeddedSpirv.h"
 #include "nn/vk/Pipelines.h"
@@ -145,7 +146,7 @@ bool Session::loadModel(const ModelParams& params) {
     }
     try {
         impl_->feats = {};
-        impl_->model.load(params.model_path, params.img_size);
+        impl_->model.load(resolve_model(params.model_path), params.img_size);
         impl_->arena.reserve(arena_reserve_for(impl_->model));
         impl_->text_cache_ids.clear();
         impl_->text_cache_next = 0;

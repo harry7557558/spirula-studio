@@ -7,6 +7,9 @@
 
 namespace gui {
 
+// The RoMa v2 checkpoint the dense step reads: a file the user brings.
+inline constexpr const char* kDenseModelId = "romav2.0.1";
+
 struct DenseJob {
     bool enable = false, use_for_training = true;
     bool log_performance = false;   // --perf-dir; not a dense setting, so reuse ignores it

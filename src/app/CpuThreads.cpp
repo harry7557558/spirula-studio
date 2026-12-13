@@ -2,7 +2,7 @@
 
 #include "core/Env.h"
 #include "core/HardwareThreads.h"
-#include "core/LicenseConsent.h"
+#include "core/SettingsPath.h"
 #include "i18n/catalog/Cli.h"
 
 #include <cstdlib>
@@ -30,7 +30,7 @@ std::optional<unsigned> parse_cpu_threads(const char* text) {
 }
 
 unsigned saved_cpu_threads() {
-    const std::string path = spirula::license::settings_path();
+    const std::string path = spirula::settings_path();
     if (path.empty()) return 0;
     std::ifstream in(path, std::ios::binary);
     unsigned n = 0;

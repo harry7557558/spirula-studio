@@ -637,6 +637,9 @@ void FrameRenderer::submit(Pass& p) {
     q.distortion = kTierNames[tier];
     for (int k = 0; k < 8; k++) q.dist[k] = tier ? c.lens.dist[k] : 0.0f;
     q.raw = true;
+    // The composite below puts this frame over its own backdrop, so the
+    // engine draws no background: a sky here would be blended in twice.
+    q.bg_mode = 3;
     q.primitive = resolve_primitive(style.primitive, s.view.cfg.primitive, c.lens, _spec.width,
                                     _spec.height);
     q.sh_degree = style.sh_degree;

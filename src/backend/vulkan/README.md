@@ -227,19 +227,17 @@ only the ten compiled (model, tier) pairs, with the rest falling through
 to the nearest compiled tier. Launchers reject an uncompiled pair up front
 (`vkk::cam_dist_spec`), so the fallthrough is never reached.
 
-**`kDistortion` is declared LAST in every module, and its value appended last
-in every `SpecList`.** Spec-constant IDs are assigned by declaration order
-within a module and the host passes `SpecList` by index, so a constant
-inserted mid-module silently renumbers every axis after it (the class of bug
-the densify copy kernel hit — see "Spec IDs follow declaration order" below).
+Spec-constant IDs are assigned by declaration order within a module and the
+host passes `SpecList` by index. Append new axes to keep the existing IDs.
 The resulting IDs: warp / background_sv 0; background_sh / pixel_wise_{render,train} /
-meshing_raster / visualizer 1; rasterize_moments 3; rasterize_fwd 5;
-projection_fwd 6; rasterize_bwd 7; projection_bwd 7; projection_qgrad 9;
+meshing_raster / visualizer 1; rasterize_moments 3; rasterize_fwd 7;
+projection_fwd 6; rasterize_bwd 9; projection_bwd 7; projection_qgrad 9;
 fpbo 12 (13 axes, still under `SpecList::kMax` = 16).
 
-The one axis declared after `kDistortion` is warp's `kFromSource` (ID 1),
-which selects the source-camera projection in the wide warps: it trails so the
-launches that never re-distort keep passing their one-element `SpecList`.
+Warp appends `kFromSource` (ID 1) for wide warps that use the source-camera
+projection. Forward and backward 2D rasterization append `kWrapX` (IDs 8 and
+10), the horizontal panorama period in pixels. A zero period lets pipeline
+creation fold away the seam adjustment for other cameras.
 
 ### The colour row (`kShDegree`, `kSbLobes`)
 
