@@ -213,7 +213,7 @@ ColmapRunner::~ColmapRunner() {
     if (_worker.joinable()) _worker.join();
 }
 
-void ColmapRunner::start(const ColmapJob& job, RunFilms films) {
+void ColmapRunner::start(const ColmapJob& job, RunFilms films, MaskRecordDraft mask_draft) {
     if (_state.load() == State::Running) return;
     if (_worker.joinable()) _worker.join();
     _cancel = false;
@@ -231,7 +231,9 @@ void ColmapRunner::start(const ColmapJob& job, RunFilms films) {
         _live = job;
     }
     _state = State::Running;
-    _worker = std::thread([this, job] { run(job); });
+    _worker = std::thread([this, job = job, mask_draft = std::move(mask_draft)]() mutable {
+        run(std::move(job), std::move(mask_draft));
+    });
 }
 
 void ColmapRunner::update(const ColmapJob& job) {
@@ -488,7 +490,7 @@ PrepJob ColmapRunner::prep_job(const ColmapJob& job) {
     return pj;
 }
 
-void ColmapRunner::run(ColmapJob job) {
+void ColmapRunner::run(ColmapJob job, MaskRecordDraft mask_draft) {
     auto fail = [&](const std::string& why) {
         _prog.finish(_cancel.load() ? StageStatus::Skipped : StageStatus::Failed);
         std::lock_guard<std::mutex> lk(_mu);
@@ -519,7 +521,7 @@ void ColmapRunner::run(ColmapJob job) {
         DatasetPlan plan = plan_dataset(plan_job(job, pj), prior, rec, req);
         if (!req.redo_frames && plan[Step::Frames].ask && !plan[Step::Frames].can_keep)
             return fail(spirula::i18n::msg::dataset::rerun_section_help.get());
-        StepRecorder record(ws.string(), rec);
+        StepRecorder record(ws.string(), rec, std::move(mask_draft));
         auto say = [&](Step s) {
             for (const std::string& l : plan_log_lines(s, plan[s], ws.string())) log(l);
         };
@@ -540,7 +542,7 @@ void ColmapRunner::run(ColmapJob job) {
                 apply_masks_plan(plan[Step::Masks], p);
                 say(Step::Masks);
                 if (makes(plan[Step::Masks].act))
-                    record.begin(Step::Masks, masks_fields(p));
+                    record.begin_masks(p);
                 pj = p;
             };
             auto done = [&](Stage s, const PrepJob&) {

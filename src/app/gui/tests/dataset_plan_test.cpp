@@ -75,7 +75,8 @@ SfmJob video_job(const fs::path& ws) {
 }
 
 // What a finished run over `job` leaves: the folders, and the record.
-void build(const fs::path& ws, const SfmJob& job) {
+void build(const fs::path& ws, const SfmJob& job, const std::string& settings = "{}",
+           const std::vector<PrepInput>* editable = nullptr) {
     fs::remove_all(ws);
     for (const char* cam : {"cam0", "cam1"})
         for (const char* f : {"00010.jpg", "00020.jpg", "00030.jpg"}) {
@@ -83,7 +84,11 @@ void build(const fs::path& ws, const SfmJob& job) {
             touch(ws / "masks" / cam / (std::string(f) + ".png"));
         }
     touch(ws / "sparse" / "0" / "cameras.bin");
-    StepRecorder rec(ws.string(), DatasetRecord{});
+    const bool all[kNumSteps] = {true, true, true, true};
+    const auto& rows = editable ? *editable : job.prep.inputs;
+    const auto inputs = encode_record_inputs({rows, job.prep.mask_clicks}, ws.string());
+    write_record_settings(ws.string(), settings, inputs, all);
+    StepRecorder rec(ws.string(), DatasetRecord{}, {settings, inputs});
     rec.begin(Step::Frames, frames_fields(job.prep));
     std::vector<PrepCapture> captures;
     for (const PrepInput& in : job.prep.inputs)
@@ -91,13 +96,10 @@ void build(const fs::path& ws, const SfmJob& job) {
             captures.push_back(
                 {in.subdir, fs::absolute(in.path).lexically_normal().generic_string(), 0.0, true});
     rec.finish(Step::Frames, captures);
-    rec.begin(Step::Masks, masks_fields(job.prep));
+    rec.begin_masks(job.prep);
     rec.finish(Step::Masks);
     rec.begin(Step::Model, model_fields(job));
     rec.finish(Step::Model);
-    const bool all[kNumSteps] = {true, true, true, true};
-    write_record_settings(ws.string(), "{}",
-                          encode_record_inputs({job.prep.inputs, job.prep.mask_clicks}), all);
 }
 
 DatasetPlan plan(const SfmJob& job, const PlanRequest& req = {}) {
@@ -1164,6 +1166,294 @@ int main() {
     }
 
     {
+        const fs::path w = ws.string() + "_stencil";
+        SfmJob ran = video_job(w);
+        ran.prep.inputs.push_back(insv());
+        ran.prep.inputs[0].subdir = "first";
+        ran.prep.inputs[1].subdir = "second";
+        ran.prep.inputs[1].path = "/captures/return.insv";
+        auto& first = ran.prep.inputs[0].stencil;
+        first.detect_border = true;
+        first.shrink = 0.017f;
+        app::MaskShape cut;
+        cut.kind = app::MaskShape::Kind::Rect;
+        cut.remove = true;
+        cut.cx = 0.2345678f;
+        first.mask.shapes = {cut};
+        first.cameras["cam0"] = {};
+        auto& other_camera = first.cameras["cam1"];
+        other_camera.mask.shapes = {cut, app::MaskShape{}};
+        other_camera.detect_border = true;
+        ran.prep.inputs[1].stencil.mask.shapes = {app::MaskShape{}};
+        ran.prep.inputs[1].stencil.detect_border = true;
+        ran.prep.inputs[1].stencil.cameras["cam0"] = {};
+        ran.prep.inputs[1].stencil_follow["cam0"].areas = true;
+        for (PrepInput& in : ran.prep.inputs) in.stencil_follow["cam1"].share = 1;
+        const std::string image = w.generic_string() + "/./cut.png";
+        first.mask.image = image;
+        build(w, ran);
+
+        const fs::path record_file = w / kDatasetRecordFile;
+        JsonValue legacy = json_parse_file(record_file.string());
+        legacy.obj.erase(std::remove_if(legacy.obj.begin(), legacy.obj.end(),
+            [](const auto& pair) { return pair.first == "masks_snapshot_complete"; }), legacy.obj.end());
+        for (auto& [name, step_inputs] : legacy.obj)
+            if (name == "step_inputs")
+                step_inputs.obj.erase(std::remove_if(step_inputs.obj.begin(), step_inputs.obj.end(),
+                    [](const auto& pair) { return pair.first == "masks"; }), step_inputs.obj.end());
+        JsonWriter writer;
+        json_write(writer, legacy);
+        std::ofstream(record_file) << writer.str();
+
+        SfmJob back = ran;
+        for (PrepInput& in : back.prep.inputs) {
+            in.stencil = {};
+            in.stencil_follow.clear();
+        }
+        restore_record_inputs(read_dataset_record(w.string()), back.prep, back.camera_model);
+        expect(back.prep.inputs[0].stencil.mask.image == image,
+               "the image stencil keeps its recorded path spelling");
+        for (PrepInput& in : back.prep.inputs) {
+            in.stencil = {};
+            in.stencil_follow.clear();
+        }
+        const bool model_only[kNumSteps] = {false, false, true};
+        write_record_settings(w.string(), "{}",
+                              encode_record_inputs({back.prep.inputs, {}}, w.string()), model_only);
+        restore_record_inputs(read_dataset_record(w.string()), back.prep, back.camera_model);
+        const auto& restored = back.prep.inputs[0].stencil;
+        expect(restored.detect_border && restored.shrink == 0.017f,
+               "the first row's lens border settings come back");
+        expect(restored.mask.shapes.size() == 1 && restored.mask.shapes[0].remove &&
+                   restored.mask.shapes[0].cx == 0.2345678f,
+               "a drawn removal comes back with its original coordinates");
+        const auto& cam = restored.for_camera("cam1").mask.shapes;
+        expect(cam.size() == 2 && cam[0].remove && !cam[1].remove &&
+                   restored.for_camera("cam0").mask.shapes.empty(),
+               "each camera's own areas, including an empty override, come back");
+        const auto& follows = back.prep.inputs[1].stencil_follow;
+        const auto follower = follows.find("cam0");
+        expect(follower != follows.end() && follower->second.areas &&
+                   back.prep.inputs[1].stencil.for_camera("cam0").mask.shapes.empty(),
+               "the camera's choice to follow the same camera in the row above is restored");
+        const auto& second = back.prep.inputs[1].stencil.mask.shapes;
+        expect(second.size() == 1 && second[0].kind == app::MaskShape::Kind::Ellipse &&
+                   !second[0].remove,
+               "the second row gets its own drawing back");
+        expect(plan(back)[Step::Masks].act == Act::Reuse,
+               "a model-only write keeps the legacy Masks snapshot and reuses its masks");
+        DatasetRecord mixed = read_dataset_record(w.string());
+        mixed.step_inputs[(int)Step::Masks] = json_parse(
+            R"({"rows":[{"path":"/captures/walk.insv"},{"path":"/captures/return.insv","stencil":{}}]})");
+        restore_record_inputs(mixed, back.prep, back.camera_model);
+        expect(back.prep.inputs[0].stencil.detect_border &&
+                   back.prep.inputs[0].stencil.mask.shapes.size() == 1 &&
+                   back.prep.inputs[1].stencil.empty(),
+               "an absent stencil leaves the drawing alone; an explicit empty stencil clears it");
+        fs::remove_all(w);
+    }
+
+    {
+        const fs::path w = ws.string() + "_aborted_masks";
+        SfmJob ran = video_job(w);
+        ran.prep.inputs[0].stencil.mask.shapes = {app::MaskShape{}};
+        ran.prep.mask_clicks.emplace_back().x = 0.25f;
+        build(w, ran, R"({"mask_border":true})");
+
+        SfmJob redo = video_job(w);
+        const bool masks_only[kNumSteps] = {false, true};
+        const std::string settings = R"({"mask_border":false})";
+        const auto draft = encode_record_inputs({redo.prep.inputs, {}}, w.string());
+        write_record_settings(w.string(), settings, draft, masks_only);
+        auto still_uses_old_drawing = [&] {
+            SfmJob back = video_job(w);
+            const DatasetRecord saved = read_dataset_record(w.string());
+            restore_record_inputs(saved, back.prep, back.camera_model);
+            const JsonValue* border = saved.settings.find("mask_border");
+            const bool old_drawing = back.prep.inputs[0].stencil.mask.shapes.size() == 1 &&
+                back.prep.mask_clicks.size() == 1 && back.prep.mask_clicks[0].x == 0.25f &&
+                border && border->as_bool();
+            return std::make_pair(old_drawing, plan(back)[Step::Masks].act);
+        };
+        expect(still_uses_old_drawing() == std::make_pair(true, Act::Reuse),
+               "a lock-failed redo keeps the old drawing, clicks and masks");
+
+        StepRecorder record(w.string(), read_dataset_record(w.string()), {settings, draft});
+        redo.prep.mask_clicks.emplace_back().x = 0.75f;
+        record.begin_masks(redo.prep);
+        expect(still_uses_old_drawing() == std::make_pair(true, Act::Redo),
+               "an interrupted redo restores the old drawing and plans a redo");
+        write_record_settings(w.string(), settings, draft, masks_only);
+        expect(still_uses_old_drawing() == std::make_pair(true, Act::Redo),
+               "launching again after interruption preserves the last completed drawing and clicks");
+        record.finish(Step::Masks);
+        SfmJob back = ran;
+        const DatasetRecord finished = read_dataset_record(w.string());
+        restore_record_inputs(finished, back.prep, back.camera_model);
+        const JsonValue* border = finished.settings.find("mask_border");
+        expect(back.prep.inputs[0].stencil.mask.shapes.empty() &&
+                   back.prep.mask_clicks.size() == 1 && back.prep.mask_clicks[0].x == 0.75f &&
+                   border && !border->as_bool(),
+               "finishing masks records the new drawing, live click and preset option");
+        fs::remove_all(w);
+    }
+
+    {
+        const fs::path w = ws.string() + "_disabled_stencil";
+        SfmJob panel = video_job(w);
+        panel.prep.inputs[0].stencil.mask.shapes = {app::MaskShape{}};
+        SfmJob run = panel;
+        run.prep.inputs[0].stencil = {};
+        build(w, run, R"({"mask_border":false})", &panel.prep.inputs);
+        SfmJob back = video_job(w);
+        const DatasetRecord saved = read_dataset_record(w.string());
+        restore_record_inputs(saved, back.prep, back.camera_model);
+        expect(back.prep.inputs[0].stencil.mask.shapes.size() == 1,
+               "segmentation with fixed areas disabled preserves the editable drawing");
+        SfmJob disabled = back;
+        const JsonValue* enable = saved.settings.find("mask_border");
+        disabled.prep.inputs[0].stencil = {};
+        expect(enable && !enable->as_bool() && plan(disabled)[Step::Masks].act == Act::Reuse &&
+                   plan(back)[Step::Masks].act == Act::Redo,
+               "disabled drawing reuses the masks until fixed areas are re-enabled");
+        fs::remove_all(w);
+    }
+
+    {
+        const fs::path w = ws.string() + "_hemisphere";
+        SfmJob panel = video_job(w);
+        panel.prep.pano.mode = app::Pano360Mode::Equirect;
+        auto& row = panel.prep.inputs[0];
+        row.path = "/captures/walk.360";
+        row.active_lens = 0;
+        row.pano360_fit.found.face = 128;
+        row.pano360 = input_layout(panel.prep.pano, row);
+        SfmJob ran = panel;
+        apply_lens_borders(ran.prep.inputs, ran.prep.pano);
+        expect(ran.prep.inputs[0].stencil.mask.border.has_value(),
+               "one-lens equirectangular masks use a generated hemisphere");
+        build(w, ran);
+        SfmJob back = panel;
+        auto& reopened = back.prep.inputs[0];
+        reopened.active_lens = -1;
+        reopened.pano360 = input_layout(back.prep.pano, reopened);
+        restore_record_inputs(read_dataset_record(w.string()), back.prep, back.camera_model);
+        expect(reopened.active_lens == 0 && reopened.pano360.lenses == 1 &&
+                   !reopened.stencil.mask.border,
+               "reopen restores the lens choice but not the generated hemisphere");
+        SfmJob resumed = back;
+        apply_lens_borders(resumed.prep.inputs, resumed.prep.pano);
+        expect(plan(resumed)[Step::Masks].act == Act::Reuse,
+               "re-deriving the hemisphere for the restored lens choice reuses its masks");
+        reopened.active_lens = -1;
+        reopened.pano360 = input_layout(back.prep.pano, reopened);
+        apply_lens_borders(back.prep.inputs, back.prep.pano);
+        expect(reopened.pano360.lenses == 3 && !reopened.stencil.mask.border &&
+                   plan(back)[Step::Masks].act == Act::Redo,
+               "switching back to both lenses rebuilds masks without a residual hemisphere");
+        fs::remove_all(w);
+    }
+
+    {
+        const fs::path w = ws.string() + "_first_clicks";
+        fs::remove_all(w);
+        SfmJob launch = video_job(w);
+        launch.prep.mask_prompt.clear();
+        launch.prep.mask_feature_prompt.clear();
+        launch.prep.mask_clicks.emplace_back().x = 0.375f;
+        launch.prep.inputs[0].stencil.mask.shapes = {app::MaskShape{}};
+        const bool all[kNumSteps] = {true, true, true};
+        const auto draft =
+            encode_record_inputs({launch.prep.inputs, launch.prep.mask_clicks}, w.string());
+        write_record_settings(w.string(), "{}", draft, all);
+        auto restores_draft = [&] {
+            SfmJob back = video_job(w);
+            back.prep.mask_prompt.clear();
+            back.prep.mask_feature_prompt.clear();
+            restore_record_inputs(read_dataset_record(w.string()), back.prep, back.camera_model);
+            return back.prep.inputs[0].stencil.mask.shapes.size() == 1 &&
+                   back.prep.mask_clicks.size() == 1 && back.prep.mask_clicks[0].x == 0.375f &&
+                   plan(back)[Step::Masks].act == Act::Run;
+        };
+        expect(restores_draft(), "cancelling the first run before Masks restores its drawing and clicks");
+        StepRecorder recorder(w.string(), read_dataset_record(w.string()), {"{}", draft});
+        recorder.begin(Step::Frames, frames_fields(launch.prep));
+        recorder.finish(Step::Frames, {{"", launch.prep.inputs[0].path, 0.0, true}});
+        touch(w / "images" / "cam0" / "00010.jpg");
+        recorder.begin_masks(launch.prep);
+        touch(w / "masks" / "cam0" / "00010.jpg.png");
+        expect(restores_draft(), "cancelling the first run during Masks restores its drawing and clicks");
+        fs::remove_all(w);
+    }
+
+    {
+        const fs::path w = ws.string() + "_review_clicks";
+        fs::remove_all(w);
+        SfmJob launch = video_job(w);
+        launch.prep.mask_clicks.emplace_back().x = 0.375f;
+        launch.prep.inputs[0].stencil.mask.shapes = {app::MaskShape{}};
+        const bool all[kNumSteps] = {true, true, true};
+        const auto draft =
+            encode_record_inputs({launch.prep.inputs, launch.prep.mask_clicks}, w.string());
+        const std::string settings = R"({"mask_border":true,"blur_review":false,"geometry_enable":false})";
+        write_record_settings(w.string(), settings, draft, all);
+        StepRecorder recorder(w.string(), read_dataset_record(w.string()), {settings, draft});
+        SfmJob reviewed = video_job(w);
+        reviewed.prep.inputs[0].fps = 3.0f;
+        const bool frames_only[kNumSteps] = {true};
+        write_record_settings(w.string(),
+                              R"({"mask_border":false,"blur_review":true,"geometry_enable":true})",
+                              encode_record_inputs({reviewed.prep.inputs, {}}, w.string()),
+                              frames_only, RecordSettingsSource::FrameReview);
+        recorder.begin(Step::Frames, frames_fields(reviewed.prep));
+        recorder.finish(Step::Frames, {{"", launch.prep.inputs[0].path, 0.0, true}});
+        touch(w / "images" / "cam0" / "00010.jpg");
+        recorder.begin_masks(launch.prep);
+        SfmJob back = video_job(w);
+        const DatasetRecord saved = read_dataset_record(w.string());
+        restore_record_inputs(saved, back.prep, back.camera_model);
+        const JsonValue* border = saved.settings.find("mask_border");
+        const JsonValue* review = saved.settings.find("blur_review");
+        const JsonValue* geometry = saved.settings.find("geometry_enable");
+        expect(geometry && geometry->as_bool(), "enabling Geometry during frame review survives reopening");
+        const DatasetPlan restored = plan(back);
+        expect(back.prep.inputs[0].fps == 3.0f && restored[Step::Frames].act == Act::Reuse &&
+                   review && review->as_bool() &&
+                   back.prep.inputs[0].stencil.mask.shapes.size() == 1 &&
+                   back.prep.mask_clicks.size() == 1 && back.prep.mask_clicks[0].x == 0.375f &&
+                   border && border->as_bool() && restored[Step::Masks].act == Act::Run,
+               "frame review updates its frame settings without replacing the first Masks draft");
+        fs::remove_all(w);
+    }
+
+    for (bool started : {false, true}) {
+        const fs::path w = ws.string() + "_legacy_mask_draft";
+        fs::remove_all(w);
+        fs::create_directories(w);
+        std::ofstream(w / kDatasetRecordFile) << '{'
+            << (started ? R"("steps":{"masks":{"complete":false}},)" : "")
+            << R"("step_settings":{"masks":{"mask_border":false}},"step_inputs":{"masks":{
+                "rows":[{"path":"/captures/walk.insv"}],"clicks":[{"x":0.125}]}}})";
+        SfmJob launch = video_job(w);
+        launch.prep.mask_clicks.emplace_back().x = 0.625f;
+        launch.prep.inputs[0].stencil.mask.shapes = {app::MaskShape{}};
+        const bool all[kNumSteps] = {true, true, true};
+        const auto draft =
+            encode_record_inputs({launch.prep.inputs, launch.prep.mask_clicks}, w.string());
+        write_record_settings(w.string(), R"({"mask_border":true})", draft, all);
+        SfmJob back = video_job(w);
+        const DatasetRecord saved = read_dataset_record(w.string());
+        restore_record_inputs(saved, back.prep, back.camera_model);
+        const JsonValue* border = saved.settings.find("mask_border");
+        expect(back.prep.inputs[0].stencil.mask.shapes.size() == 1 &&
+                   back.prep.mask_clicks.size() == 1 && back.prep.mask_clicks[0].x == 0.625f &&
+                   border && border->as_bool() && plan(back)[Step::Masks].act == Act::Run,
+               started ? "new launch replaces the draft from an interrupted older version"
+                       : "new launch replaces the draft from an unstarted older version");
+        fs::remove_all(w);
+    }
+
+    {
         // A scan's drawn areas: the plan before the run has no input for its
         // photographs yet, the run has; both must record the same.
         PrepJob before = video_job(ws).prep;
@@ -1438,8 +1728,11 @@ int main() {
         legacy_row.path = "/missing/dir/clip.OSV";
         MaskClick legacy_clk = clk;
         legacy_clk.source = "/missing/dir/clip.OSV";
-        write_record_settings(new_ws.string(), "{}",
-                              encode_record_inputs({{legacy_row}, {legacy_clk}}), all);
+        const std::string legacy_inputs = encode_record_inputs({{legacy_row}, {legacy_clk}});
+        write_record_settings(new_ws.string(), "{}", legacy_inputs, all);
+        StepRecord legacy_masks;
+        legacy_masks.complete = true;
+        write_step_record(new_ws.string(), Step::Masks, legacy_masks, json_parse(legacy_inputs));
         SfmJob restore_job = video_job(new_ws);
         restore_job.prep.inputs[0].path = moved_video.string();
         restore_job.prep.inputs[0].focal_factor = 0.0f;

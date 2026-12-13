@@ -62,24 +62,35 @@ struct DatasetRecord {
 // Never throws: an unreadable file is no record.
 DatasetRecord read_dataset_record(const std::string& workspace);
 
-// Each rewrites only its own part of the file. `makes` names the steps the
-// run starting now makes, which the settings are then recorded as making.
+// Frame review preserves the Masks draft. Masks snapshots are published with completion.
+enum class RecordSettingsSource { Launch, FrameReview };
 void write_record_settings(const std::string& workspace,
                            const std::string& settings_json,
                            const std::string& inputs_json,
-                           const bool makes[kNumSteps]);
+                           const bool makes[kNumSteps],
+                           RecordSettingsSource source = RecordSettingsSource::Launch);
 void write_step_record(const std::string& workspace, Step step,
-                       const StepRecord& rec);
+                       const StepRecord& rec, JsonValue mask_inputs = {},
+                       const std::string& mask_settings_json = {});
 std::string new_step_id();
 
-// The input rows' own settings (lens, rate, rig, order) -- not what a probe of
-// the file will say again -- and the clicks drawn on them.
+// The input rows' own settings, including the clicks and areas drawn on them.
 struct RecordInputs {
     std::vector<PrepInput> rows;
     std::vector<MaskClick> clicks;
+    std::vector<bool> has_stencil;
 };
-std::string encode_record_inputs(const RecordInputs& in,
+struct RecordInputView {
+    const std::vector<PrepInput>& rows;
+    const std::vector<MaskClick>& clicks;
+};
+std::string encode_record_inputs(RecordInputView in,
                                  const std::string& workspace = {});
+struct MaskRecordDraft {
+    std::string settings, inputs;
+};
+JsonValue mask_record_inputs(const std::string& draft, const PrepJob& job,
+                             const std::string& workspace);
 RecordInputs decode_record_inputs(const JsonValue& v,
                                   const std::string& workspace = {});
 

@@ -196,10 +196,11 @@ std::string describe_changes(const std::vector<FieldChange>& changes);
 // What a runner writes into the record around a step it runs.
 class StepRecorder {
 public:
-    StepRecorder(std::string workspace, const DatasetRecord& rec);
+    StepRecorder(std::string workspace, const DatasetRecord& rec, MaskRecordDraft mask_draft = {});
     // Marks the step started -- an interruption leaves it incomplete -- under
     // a new id that the steps after it are made from.
     void begin(Step s, StepFields fields, std::vector<std::string> made = {});
+    void begin_masks(const PrepJob& job);
     // Adds to the open step's StepRecord::made: for the model, a stage that
     // finished under its fields (kMade*), which an interrupted run may reuse.
     void note(Step s, const std::string& made);
@@ -209,6 +210,8 @@ public:
 
 private:
     std::string _ws;
+    MaskRecordDraft _mask_draft;
+    JsonValue _mask_inputs;
     std::string _ids[kNumSteps];
     StepRecord _open[kNumSteps];
 };

@@ -1437,7 +1437,7 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
         return decode_record_inputs(v.is_object() ? v : rec.inputs, job.workspace);
     };
     const RecordInputs lenses = made_by(Step::Model), rates = made_by(Step::Frames);
-    const RecordInputs clicks = made_by(Step::Masks);
+    RecordInputs masks = made_by(Step::Masks);
     std::vector<PrepInput>& rows = job.inputs;
     auto same_rows = [&](const RecordInputs& was) {
         bool same = !was.rows.empty() && was.rows.size() == rows.size();
@@ -1445,6 +1445,13 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
             same = norm_path(was.rows[i].path) == norm_path(rows[i].path);
         return same;
     };
+    const bool same_mask_rows = same_rows(masks);
+    if (same_mask_rows)
+        for (size_t i = 0; i < rows.size(); i++) {
+            if (!masks.has_stencil[i]) continue;
+            rows[i].stencil = std::move(masks.rows[i].stencil);
+            rows[i].stencil_follow = std::move(masks.rows[i].stencil_follow);
+        }
     auto split = [](const std::string& list) {
         std::vector<std::string> out;
         size_t at = 0;
@@ -1498,13 +1505,14 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
                 rows[i].pano_follows = rates.rows[i].pano_follows;
                 rows[i].stitch = rates.rows[i].stitch;
                 rows[i].pano_size = rates.rows[i].pano_size;
+                if (rows[i].pano360_fit.any()) rows[i].pano360 = input_layout(job.pano, rows[i]);
             }
-        if (same_rows(clicks)) {
-            job.mask_clicks = clicks.clicks;
+        if (same_mask_rows) {
+            job.mask_clicks = std::move(masks.clicks);
             for (MaskClick& c : job.mask_clicks) {
                 if (c.source.empty()) continue;
-                for (size_t i = 0; i < clicks.rows.size(); i++)
-                    if (norm_path(c.source) == norm_path(clicks.rows[i].path)) {
+                for (size_t i = 0; i < masks.rows.size(); i++)
+                    if (norm_path(c.source) == norm_path(masks.rows[i].path)) {
                         c.source = rows[i].path;
                         break;
                     }
@@ -1661,8 +1669,8 @@ std::vector<std::string> plan_log_lines(Step step, const StepPlan& s,
 // Writing it down
 // ---------------------------------------------------------------------------
 
-StepRecorder::StepRecorder(std::string workspace, const DatasetRecord& rec)
-    : _ws(std::move(workspace)) {
+StepRecorder::StepRecorder(std::string workspace, const DatasetRecord& rec, MaskRecordDraft mask_draft)
+    : _ws(std::move(workspace)), _mask_draft(std::move(mask_draft)) {
     for (int k = 0; k < kNumSteps; k++) _ids[k] = rec.steps[k].id;
 }
 
@@ -1681,6 +1689,11 @@ void StepRecorder::begin(Step s, StepFields fields, std::vector<std::string> mad
     write_step_record(_ws, s, r);
 }
 
+void StepRecorder::begin_masks(const PrepJob& job) {
+    _mask_inputs = mask_record_inputs(_mask_draft.inputs, job, _ws);
+    begin(Step::Masks, masks_fields(job));
+}
+
 void StepRecorder::note(Step s, const std::string& made) {
     StepRecord& r = _open[(int)s];
     if (!r.present || std::find(r.made.begin(), r.made.end(), made) != r.made.end()) return;
@@ -1693,7 +1706,10 @@ void StepRecorder::finish(Step s, std::vector<PrepCapture> captures) {
     if (!r.present) return;
     r.complete = true;
     r.captures = std::move(captures);
-    write_step_record(_ws, s, r);
+    if (s == Step::Masks)
+        write_step_record(_ws, s, r, std::move(_mask_inputs), _mask_draft.settings);
+    else
+        write_step_record(_ws, s, r);
     r = StepRecord{};
 }
 

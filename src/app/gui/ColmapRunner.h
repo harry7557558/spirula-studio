@@ -188,7 +188,7 @@ public:
 
     ~ColmapRunner();
 
-    void start(const ColmapJob& job, RunFilms films = {});
+    void start(const ColmapJob& job, RunFilms films = {}, MaskRecordDraft mask_draft = {});
     // Replace the settings no stage has read yet; see SfmRunner::update.
     void update(const ColmapJob& job);
     void cancel();
@@ -206,7 +206,7 @@ public:
     static PrepJob prep_job(const ColmapJob& job);
 
 private:
-    void run(ColmapJob job);
+    void run(ColmapJob job, MaskRecordDraft mask_draft);
     void take_reconstruction(ColmapJob& job);
     void take_masking(PrepJob& prep);
     void take_geometry(ColmapJob& job);
