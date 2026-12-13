@@ -4,6 +4,7 @@
 // per-camera COLMAP params: one CameraOverride per lens folder, only where no
 // setting a person gave already covers it. docs/notes/imu-gps-for-sfm.md §2.1, §2.3.
 
+#include "data/ImageDiscovery.h"
 #include "sfm/SfmConfig.h"
 #include "sfm/core/Camera.h"
 #include "sfm/core/CameraSetup.h"
@@ -348,7 +349,8 @@ inline std::vector<LensPlan> collectLensPlans(const std::vector<TelemetryInput>&
             std::vector<fs::path> files;
             for (fs::directory_iterator it(fs::path(image_dir) / p.prefix, ec), end; !ec && it != end;
                  it.increment(ec))
-                if (it->is_regular_file(ec)) files.push_back(it->path());
+                if (it->is_regular_file(ec) && !image_discovery::is_hidden(it->path()))
+                    files.push_back(it->path());
             std::sort(files.begin(), files.end());
             for (const fs::path& f : files) {
                 if (imageSize(f.string(), p.width, p.height) && p.width > 0 && p.height > 0) break;

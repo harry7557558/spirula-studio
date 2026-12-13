@@ -6,7 +6,6 @@
 #include "app/gui/MaskPrompt.h"
 #include "app/gui/ProgressView.h"
 #include "app/gui/Ui.h"
-#include "core/LicenseFamilies.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Dataset.h"
 
@@ -386,24 +385,18 @@ MaskModelFiles GuiApp::selected_mask_model() const {
     return cached_mask_model(_model_id, _mask_detector_id);
 }
 
-// Fetch the selected checkpoint, from wherever the screen offers it. Consent
-// first, every time the family has not been agreed to (ModelCache.h says why):
-// the checkpoint's, then the detector's, one modal each, and then the files.
+// Fetch the selected checkpoint, from wherever the screen offers it: the
+// checkpoint, then its detector's files.
 void GuiApp::request_model_download(const std::string& id, const std::string& detector_id) {
     const ModelEntry* e = find_model(id);
     if (!e || _download.state() == ModelDownload::State::Running) return;
-    _license_notice.clear();
+    if (e->own_weights) {
+        std::string* target = id == _mask_editor_model_id && id != _model_id ? &_mask_editor_model_id
+                                                                             : &_model_id;
+        _own_weights.choose(id, mask_weights_switch(target));
+        return;
+    }
     const TextDetector* d = detector_for(*e, detector_id);
-    const std::string families[] = {model_is_cached(*e) ? "" : e->family,
-                                    d && !detector_is_cached(*d) ? spirula::license::family::kGdino : ""};
-    for (const std::string& family : families)
-        if (!family.empty() && !license_accepted(family)) {
-            _license_prompt = family;
-            _license_model_id = id;
-            _license_detector_id = detector_id;
-            _license_tick = false;
-            return;
-        }
     if (_download.start(*e, d)) {
         _download_model_id = id;
         _download_detector_id = detector_id;
@@ -437,10 +430,6 @@ void GuiApp::draw_model_fetch(FileDownload& dl, const Msg& missing, const Msg& g
         download_bar(dl, dl.status());
     else if (ui::DownloadButton(get))
         request();
-    if (!_license_notice.empty()) {
-        ImGui::SameLine();
-        ui::TextDisabledRaw(_license_notice.c_str());
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -513,7 +502,7 @@ void GuiApp::draw_dataset_model_picker() {
     const ModelEntry* before = find_model(_model_id);
     draw_mask_model_picker(_model_id, &_mask_detector_id, _download, [this] {
         request_model_download(_model_id, _mask_detector_id);
-    });
+    }, _own_weights);
     const ModelEntry* entry = find_model(_model_id);
     const bool was_subject = before && before->kind == MaskModelKind::Subject;
     const bool is_subject = entry && entry->kind == MaskModelKind::Subject;

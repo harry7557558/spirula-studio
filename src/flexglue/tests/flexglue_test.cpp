@@ -12,8 +12,7 @@
 // --warm-cache makes the dumped run take the layer-1 self-cache hit path.
 
 #include "flexglue/FlexGlue.h"
-#include "flexglue/model/Fetch.h"
-#include "nn/io/Fetch.h"
+#include "flexglue/model/Variants.h"
 #include "nn/io/Image.h"
 
 #include "core/Env.h"
@@ -451,14 +450,15 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    if (ckpt.empty()) ckpt = nn::cached_path(flexglue::kCheckpoint);
-    if (!fs::exists(ckpt)) {
-        std::printf("SKIP: no checkpoint at %s\n", ckpt.c_str());
+    if (ckpt.empty() || !fs::exists(ckpt)) {
+        std::printf("SKIP: no checkpoint (--checkpoint flexglue.pth)\n");
         if (!require_model) return 0;
         std::printf("FAIL --require-model and no checkpoint\n");
         return 1;
     }
-    check(nn::sha256_file(ckpt) == flexglue::kCheckpoint.sha256,
+    size_t n_known = 0;
+    const nn::KnownWeights* known = flexglue::known_weights(n_known);
+    check(!nn::find_known(known, n_known, nn::weights_sha256(ckpt)).empty(),
           "checkpoint SHA-256 matches the pinned release");
     // Neither is committed: tools/flexglue_ref/README.md, "Tiers" and "Images".
     if (!fs::exists(fs::path(root) / "manifest.json")) {
@@ -488,9 +488,6 @@ int main(int argc, char** argv) {
     std::sort(pairs.begin(), pairs.end());
     check(!pairs.empty(), "fixture pairs under %s", root.c_str());
 
-    // This tests the model, not the consent flow (flexglue_license_test does);
-    // a checkpoint on disk was accepted when it was fetched.
-    nn::set_license_gate([](const char*) {});
     flexglue::Model model;
     model.load(ckpt);
     if (only.empty()) test_self_cache(model, root);

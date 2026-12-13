@@ -7,12 +7,17 @@
 // five container formats; nothing but a round trip keeps them honest.
 
 #include "core/SourcePath.h"
+#include "data/Json.h"
 #include "mesh/MeshExport.h"
 #include "mesh/MeshImport.h"
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -29,10 +34,14 @@ void check(bool ok, const char* what, int line) {
 }
 #define CHECK(cond) check((cond), #cond, __LINE__)
 
-fs::path scratch() {
-    const fs::path dir = fs::temp_directory_path() / "ss_mesh_format_test";
-    std::error_code ec;
-    fs::create_directories(dir, ec);
+const fs::path& scratch() {
+    static const fs::path dir = [] {
+        auto path = fs::temp_directory_path() /
+                    ("ss_mesh_format_test_" + std::to_string(std::random_device{}()));
+        if (!fs::create_directory(path))
+            throw std::runtime_error("mesh test scratch already exists");
+        return path;
+    }();
     return dir;
 }
 
@@ -52,12 +61,13 @@ meshing::MeshData tetra(meshing::MeshColorMode mode) {
     return m;
 }
 
-void test_roundtrip(const char* fmt, meshing::MeshColorMode mode) {
+void test_roundtrip(const char* fmt, meshing::MeshColorMode mode,
+                    const std::string& label = "tetra") {
     const meshing::MeshData src = tetra(mode);
     meshing::MeshFormatSpec spec;
     spec.fmt = fmt;
     const std::string base =
-        (scratch() / (std::string("tetra_") + fmt + "_" +
+        (scratch() / (label + "_" + fmt + "_" +
                       meshing::mesh_color_token(mode))).string();
     meshing::write_mesh(src, mode, spec, base, /*verbose=*/false);
 
@@ -67,6 +77,10 @@ void test_roundtrip(const char* fmt, meshing::MeshColorMode mode) {
     if (!ok) std::printf("  read_mesh(%s): %s\n", fmt, error.c_str());
     CHECK(ok);
     if (!ok) return;
+    if (spec.fmt == "gltf" || spec.fmt == "glb") {
+        CHECK(back.V == src.V);
+        CHECK(back.F == src.F);
+    }
     CHECK(back.F.size() == src.F.size());
     // STL and a fan-triangulated OBJ may not share vertices the way the source
     // did; the surface is what has to survive, so compare its extent.
@@ -84,6 +98,60 @@ void test_roundtrip(const char* fmt, meshing::MeshColorMode mode) {
         CHECK(back.C.size() == back.V.size());
     if (mode == meshing::MeshColorMode::Texture)
         CHECK(back.tex_width == 2 && back.tex_height == 2);
+}
+
+const JsonValue* first_field(const JsonValue& json, const char* array, const char* key) {
+    const JsonValue* entries = json.find(array);
+    return entries && !entries->arr.empty() ? entries->arr[0].find(key) : nullptr;
+}
+
+void test_gltf_json(const char* fmt) {
+    const auto mode = meshing::MeshColorMode::Texture;
+    const auto spec = meshing::parse_one_mesh_format(fmt);
+    const bool glb = spec.fmt == "glb";
+#ifdef _WIN32
+    const std::string label = "tetra sample #%25";
+    const std::string encoded_label = "tetra%20sample%20%23%2525";
+#else
+    const std::string label = R"(tetra "sample" \ #?%25)";
+    const std::string encoded_label = "tetra%20%22sample%22%20%5C%20%23%3F%2525";
+#endif
+    const std::string base = (scratch() / label).string();
+    meshing::write_mesh(tetra(mode), mode, spec, base, /*verbose=*/false);
+    meshing::MeshData back;
+    std::string error;
+    CHECK(meshing::read_mesh(base + "." + fmt, back, error));
+    CHECK(back.tex_width == 2 && back.tex_height == 2);
+    std::ifstream file(base + "." + fmt, std::ios::binary);
+    const std::string raw{std::istreambuf_iterator<char>(file), {}};
+    JsonValue json;
+    try {
+        if (glb) {
+            CHECK(raw.size() >= 20 && raw.compare(16, 4, "JSON") == 0);
+            if (raw.size() < 20 || raw.compare(16, 4, "JSON") != 0) return;
+            uint32_t size;
+            std::memcpy(&size, raw.data() + 12, sizeof size);
+            CHECK(size <= raw.size() - 20);
+            if (size > raw.size() - 20) return;
+            json = json_parse(raw.substr(20, size));
+        } else {
+            json = json_parse(raw);
+        }
+    } catch (const std::exception& e) {
+        std::printf("  %s export JSON: %s\n", fmt, e.what());
+        CHECK(false);
+        return;
+    }
+    const auto* name = first_field(json, "nodes", "name");
+    CHECK(name && name->as_string() == label);
+    const auto* bin = first_field(json, "buffers", "uri");
+    const auto* image = first_field(json, "images", "uri");
+    if (glb) {
+        CHECK(!bin && !image);
+    } else {
+        CHECK(bin && bin->as_string() == encoded_label + ".bin");
+        CHECK(image && image->as_string() == encoded_label + ".png");
+    }
 }
 
 // The plan is what decides where each file lands, so it is what has to be
@@ -142,7 +210,10 @@ int main() {
         test_roundtrip(fmt, meshing::MeshColorMode::None);
     for (const char* fmt : {"obj", "gltf", "glb"})
         test_roundtrip(fmt, meshing::MeshColorMode::Texture);
+    for (const char* fmt : {"gltf", "glb"})
+        test_gltf_json(fmt);
     test_plan();
+    fs::remove_all(scratch());
 
     if (g_fail) {
         std::printf("mesh_format_roundtrip: %d failure(s)\n", g_fail);

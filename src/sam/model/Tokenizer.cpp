@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <climits>
 #include <cctype>
+#include <fstream>
 #include <istream>
 
 namespace sam {
@@ -198,6 +199,51 @@ bool BpeTokenizer::loadFromStream(std::istream& in) {
     byte_encoder_ = build_byte_encoder();
     NN_LOG_INFO("[model] tokenizer: %zu vocab entries, %zu merges\n", encoder_.size(),
                   merge_ranks_.size());
+    return true;
+}
+
+bool BpeTokenizer::loadFromMerges(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    std::vector<std::pair<std::string, std::string>> merges;
+    std::string line;
+    bool first = true;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+        const bool header = first && line.compare(0, 8, "#version") == 0;
+        first = false;
+        if (header || line.empty()) continue;
+        const size_t sp = line.find(' ');
+        if (sp == std::string::npos || sp == 0 || sp + 1 == line.size()) return false;
+        merges.emplace_back(line.substr(0, sp), line.substr(sp + 1));
+    }
+    if (merges.empty()) return false;
+
+    // Bytes in table order, the same with "</w>", each merge joined, then the
+    // two specials (CLIP's SimpleTokenizer).
+    std::vector<int> order;
+    for (int i = 33; i <= 126; ++i) order.push_back(i);
+    for (int i = 161; i <= 172; ++i) order.push_back(i);
+    for (int i = 174; i <= 255; ++i) order.push_back(i);
+    for (int b = 0; b < 256; ++b)
+        if (std::find(order.begin(), order.end(), b) == order.end()) order.push_back(b);
+    byte_encoder_ = build_byte_encoder();
+    encoder_.clear();
+    merge_ranks_.clear();
+    cache_.clear();
+    int id = 0;
+    for (int b : order) encoder_.emplace(byte_encoder_[(uint8_t)b], id++);
+    for (int b : order) encoder_.emplace(byte_encoder_[(uint8_t)b] + "</w>", id++);
+    for (size_t i = 0; i < merges.size(); ++i) {
+        encoder_.emplace(merges[i].first + merges[i].second, id++);
+        merge_ranks_.emplace(merge_key(merges[i].first, merges[i].second), (int)i);
+    }
+    sot_ = id;
+    encoder_.emplace("<|startoftext|>", id++);
+    eot_ = id;
+    encoder_.emplace("<|endoftext|>", id++);
+    NN_LOG_INFO("[model] tokenizer: %zu vocab entries, %zu merges, from %s\n",
+                encoder_.size(), merge_ranks_.size(), path.c_str());
     return true;
 }
 

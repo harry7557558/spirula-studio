@@ -122,10 +122,11 @@ struct RenderWorker::Impl {
 
     bool wait_result(uint64_t id, ViewResult& out, double timeout_s) {
         std::unique_lock<std::mutex> lk(mu);
-        bool ok = cv_result.wait_for(lk, std::chrono::duration<double>(timeout_s),
-                                     [&] { return result.id == id; });
-        if (ok) out = result;
-        return ok;
+        cv_result.wait_for(lk, std::chrono::duration<double>(timeout_s),
+                           [&] { return result.id == id || !running; });
+        if (result.id != id) return false;
+        out = result;
+        return true;
     }
 
     bool try_get_result(uint64_t id, ViewResult& out) {
@@ -139,7 +140,7 @@ struct RenderWorker::Impl {
         std::unique_lock<std::mutex> lk(mu);
         if (timeout_s > 0.0)
             cv_result.wait_for(lk, std::chrono::duration<double>(timeout_s),
-                               [&] { return result.id == id; });
+                               [&] { return result.id == id || !running; });
         if (result.id != id) return false;
         out = std::move(result);
         result = ViewResult{};
@@ -230,6 +231,11 @@ struct RenderWorker::Impl {
     void bind_background(const ViewRequest& q) {
         if (q.bg_mode < 0) return;
         const int slot = cfg.scene_slot;
+        // A frame its caller composites: leave the slot's own picture alone.
+        if (q.bg_mode == 3) {
+            engine_scene_bind_fill(slot, 3, q.bg_color, nullptr);
+            return;
+        }
         const ViewerBackgroundPicture* pic = q.bg_mode == 2 ? q.bg_picture.get() : nullptr;
         const uint64_t held = engine_scene_background_image_key(slot);
         if (!pic || pic->rgba.empty()) {
@@ -276,7 +282,11 @@ struct RenderWorker::Impl {
         Ts.resize((size_t)npx);
         {
             std::lock_guard<std::mutex> lk(*hooks.engine_mutex);
-            if (cfg.scene_slot >= 0) engine_scene_activate(cfg.scene_slot);
+            if (cfg.scene_slot >= 0) {
+                engine_scene_activate(cfg.scene_slot);
+                // A raw frame goes over the caller's own backdrop.
+                bind_background(q);
+            }
             // The restore has to run whatever the render does.
             struct After {
                 const std::function<void()>& f;
@@ -300,10 +310,10 @@ struct RenderWorker::Impl {
 #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < npx; i++) {
             const float a = std::clamp(1.0f - Ts[(size_t)i], 0.0f, 1.0f);
-            // Premultiplied: a colour brighter than its coverage is clamped
-            // to it, or the edge of a faint splat would glow once composited.
+            // Premultiplied over nothing (bg_mode 3): a channel past `a` is an
+            // overbright splat, which the engine's own blend shows as it is.
             for (int c = 0; c < 3; c++)
-                out[(size_t)i * 4 + c] = to8(std::min(rgb[(size_t)i * 3 + c], a));
+                out[(size_t)i * 4 + c] = to8(rgb[(size_t)i * 3 + c]);
             out[(size_t)i * 4 + 3] = to8(a);
         }
         return out;
@@ -731,8 +741,12 @@ void RenderWorker::start(ViewerRenderConfig cfg, ViewerHooks hooks) {
 
 void RenderWorker::stop() {
     Impl& im = *_impl;
-    if (!im.running.exchange(false)) return;
+    {
+        std::lock_guard<std::mutex> lk(im.mu);
+        if (!im.running.exchange(false)) return;
+    }
     im.cv_work.notify_all();
+    im.cv_result.notify_all();
     if (im.worker.joinable()) im.worker.join();
 }
 

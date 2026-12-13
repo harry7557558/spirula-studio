@@ -34,31 +34,12 @@ void follow_preset(spirula::dense::DenseConfig& config) {
 
 }  // namespace
 
-void GuiApp::init_dense() {
-    register_dense_license();
-    add_batch_fetcher({
-        [](const BatchModelNeeds& n, std::vector<std::string>& families) {
-            const ModelEntry& e = dense_model_entry();
-            if (!n.dense || n.dense_checkpoint != e.id || model_is_cached(e)) return false;
-            families.push_back(e.family);
-            return true;
-        },
-        [this]() -> FileDownload* {
-            return _dense_download.state() == FileDownload::State::Running ? &_dense_download : nullptr;
-        },
-        [this] { _dense_download.start(dense_model_entry()); }});
-}
-
 bool GuiApp::dense_model_missing() const {
-    return _dense.enable && _dense.config.checkpoint == "romav2.0.1" && !model_is_cached(dense_model_entry());
+    return _dense.enable && _dense.config.checkpoint == kDenseModelId &&
+           app::own_weights_path(kDenseModelId).empty();
 }
 
-void GuiApp::request_dense_download() {
-    _license_notice.clear();
-    request_licenses({dense_model_entry().family},
-                     [this] { _dense_download.start(dense_model_entry()); },
-                     [this] { note_license_declined(spirula::i18n::msg::dataset::license_declined_download); });
-}
+void GuiApp::request_dense_download() { _own_weights.choose(kDenseModelId); }
 
 // While the dense step runs, and once after it for the fused cloud's final snapshot.
 void GuiApp::poll_dense_progress() {
@@ -143,25 +124,7 @@ void GuiApp::draw_dense_options() {
     ui::help_on_hover_disabled(D::preset_help);
 
     // The model, the way the geometry step shows its own.
-    if (_dense_download.state() == FileDownload::State::Running) {
-        download_bar(_dense_download, _dense_download.status());
-        ImGui::SameLine();
-        ImGui::PushID("densedl");
-        if (ui::IconTextButton(dmsg::stop, Icon::Stop)) _dense_download.cancel();
-        ImGui::PopID();
-        ui::help_on_hover_disabled(D::download_cancel_help);
-    } else if (dense_model_missing()) {
-        ui::BeginCallout("##densedl");
-        if (ui::DownloadButton(D::get_model)) request_dense_download();
-        ui::help_on_hover_disabled(D::download_help);
-        ImGui::SameLine();
-        ui::TextDisabledRaw(human_bytes(dense_model_entry().bytes));
-        if (_dense_download.state() == FileDownload::State::Failed)
-            ui::TextColoredWrappedRaw(kErr, _dense_download.status());
-        ui::EndCallout();
-    } else if (config.checkpoint == dense_model_entry().id) {
-        ui::TextColored(kOk, D::model_ready);
-    }
+    if (config.checkpoint == kDenseModelId) _own_weights.draw_row(kDenseModelId);
     if (!_workspace.empty() && dense_completed(_workspace) && !dataset_busy()) {
         if (ui::Button(D::preview)) request_open_splat(spirula::dense::default_cloud(_workspace).ply.string());
         ui::help_on_hover_disabled(D::preview_help);

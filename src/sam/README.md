@@ -42,10 +42,10 @@ way in; that tree is now read-only and this is upstream.
   `stb_image`. No ggml, no onnxruntime, no PyTorch, no OpenCV.
 - **No exceptions across the public API.** `sam/Sam.h` returns `false` / an
   empty result and leaves a description in `Session::lastError()`.
-- **Weights are never bundled.** They are Meta's, under Meta's licences, and
-  SAM 3's is not compatible with this repository's GPLv3. They are fetched at
-  run time into a cache directory after the user has seen the terms — see
-  `src/app/gui/ModelCache.{h,cpp}`, which is where that policy lives.
+- **Weights are never bundled.** SAM 3's are a file the user brings
+  (`spirula weights`, `app/OwnWeights.h`): sam3.cpp's `.ggml` or Meta's
+  `sam3.pt` (with CLIP's `merges.txt` beside it for the text tower). SAM 2.1's
+  are fetched after the user has seen the terms (`src/app/gui/ModelCache.h`).
 
 ## Layout
 
@@ -76,7 +76,6 @@ tests/                 sam_pipeline_test -- the whole library over a synthetic
 | prompts | text, exemplar boxes, clicks | clicks and boxes only |
 | tracker head | identical | identical |
 | input | 1008×1008 | 1024×1024, ImageNet mean/std |
-| licence | Meta's SAM 3 licence (not open source) | Apache-2.0 |
 
 A SAM 2 checkpoint is visual-only: `segmentConcept` refuses it with a message
 saying so, and tracking is seeded with `addInstance`. That is why the GUI's

@@ -524,7 +524,6 @@ std::vector<const i18n::Msg*> GuiApp::running_work() const {
     if (_export.busy()) out.push_back(&xmsg::work_export);
     const bool downloading = _download.state() == FileDownload::State::Running ||
         _geom_download.running() || _feat_download.running() ||
-        _dense_download.state() == FileDownload::State::Running ||
         _font_download.state() == FileDownload::State::Running;
     if (downloading) out.push_back(&msg::work_download);
     return out;

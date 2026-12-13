@@ -8,7 +8,7 @@
 #include "moge/Moge.h"
 
 #include "moge/Common.h"
-#include "moge/model/Fetch.h"
+#include "moge/model/Variants.h"
 #include "moge/model/Model.h"
 #include "moge/model/Recover.h"
 #include "nn/Ops.h"

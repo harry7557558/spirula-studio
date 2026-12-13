@@ -6,6 +6,7 @@
 // A case named err_* must be refused with a non-empty message.
 
 #include "core/ExrImage.h"
+#include "core/ImageFile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -74,6 +75,15 @@ int main(int argc, char** argv) {
             std::printf("BAD  %s: no reference\n", name.c_str());
             failed++;
             continue;
+        }
+        if (!want_error) {
+            imagefile::Info info;
+            const std::string err = imagefile::probe(path, info);
+            if (!err.empty() || info.width != want_w || info.height != want_h) {
+                std::printf("BAD  %s: probe %dx%d, expected %dx%d (%s)\n",
+                            name.c_str(), info.width, info.height, want_w, want_h, err.c_str());
+                failed++;
+            }
         }
         std::vector<float> serial;
         for (int threads : {1, 8}) {

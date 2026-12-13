@@ -29,8 +29,7 @@ bool ends_with(const std::string& s, const std::string& tail) {
     return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
 }
 
-std::vector<uint8_t> head_of(const std::string& path, size_t bytes) {
-    std::ifstream f(path, std::ios::binary);
+std::vector<uint8_t> head_of(std::istream& f, size_t bytes) {
     std::vector<uint8_t> out(bytes);
     f.read((char*)out.data(), std::streamsize(bytes));
     out.resize(f ? bytes : size_t(std::max<std::streamsize>(0, f.gcount())));
@@ -61,12 +60,16 @@ std::vector<uint8_t> gunzip_head(const std::vector<uint8_t>& gz, size_t want) {
 bool is_sog_meta(const std::string& path) {
     try {
         std::ifstream f(path, std::ios::binary);
-        const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        if (text.size() > (64u << 20)) return false;
+        f.seekg(0, std::ios::end);
+        const std::streamoff size = f.tellg();
+        if (size < 0 || size > (64u << 20)) return false;
+        std::string text(size_t(size), '\0');
+        f.seekg(0);
+        if (!f.read(text.data(), size)) return false;
         const JsonValue meta = json_parse(text);
         const JsonValue* version = meta.find("version");
-        return version && (version->as_int() == 2 || version->as_int() == 3) && meta.find("means") &&
-               meta.find("count");
+        const double v = version ? version->as_double() : 0;
+        return (v == 2 || v == 3) && meta.find("means") && meta.find("count");
     } catch (const std::exception&) {
         return false;
     }
@@ -81,6 +84,13 @@ std::unique_ptr<codec::Decoder> open_decoder(const std::string& path, SplatForma
     case SplatFormat::Ply: break;
     }
     throw std::runtime_error(path + ": not a splat file");
+}
+
+SplatFileInfo decoder_info(const std::string& path, SplatFormat format) {
+    if (format == SplatFormat::Sog) return codec::sog_file_info(path);
+    SplatFileInfo info = open_decoder(path, format)->info;
+    info.format = format;
+    return info;
 }
 
 SplatFormat format_or_throw(const std::string& path) {
@@ -153,7 +163,22 @@ std::optional<SplatFormat> sniff_splat_format(const std::string& path) {
             return std::nullopt;
         }
         if (!fs::is_regular_file(path, ec)) return std::nullopt;
-        const std::vector<uint8_t> head = head_of(path, 1u << 16);
+        std::ifstream file(path, std::ios::binary);
+        char prefix[4];
+        if (!file.read(prefix, sizeof prefix)) return std::nullopt;
+        file.seekg(0);
+        if (std::memcmp(prefix, "glTF", sizeof prefix) == 0) {
+            if (codec::glb_has_gaussian_primitive(file)) return SplatFormat::Glb;
+            return std::nullopt;
+        }
+        if (prefix[0] == 'P' && prefix[1] == 'K') {
+            mz_zip_archive zip{};
+            if (!mz_zip_reader_init_file(&zip, path.c_str(), 0)) return std::nullopt;
+            const bool sog = mz_zip_reader_locate_file(&zip, "meta.json", nullptr, 0) >= 0;
+            mz_zip_reader_end(&zip);
+            return sog ? std::optional<SplatFormat>(SplatFormat::Sog) : std::nullopt;
+        }
+        const std::vector<uint8_t> head = head_of(file, 1u << 16);
         auto starts = [&](const char* magic) {
             const size_t n = std::strlen(magic);
             return head.size() >= n && std::memcmp(head.data(), magic, n) == 0;
@@ -179,18 +204,6 @@ std::optional<SplatFormat> sniff_splat_format(const std::string& path) {
             if (inner.size() >= 4 && std::memcmp(inner.data(), "NGSP", 4) == 0) return SplatFormat::Spz;
             return std::nullopt;
         }
-        if (starts("glTF")) {
-            const std::string text(head.begin(), head.end());
-            if (text.find("KHR_gaussian_splatting") != std::string::npos) return SplatFormat::Glb;
-            return std::nullopt;
-        }
-        if (starts("PK")) {
-            mz_zip_archive zip{};
-            if (!mz_zip_reader_init_file(&zip, path.c_str(), 0)) return std::nullopt;
-            const bool sog = mz_zip_reader_locate_file(&zip, "meta.json", nullptr, 0) >= 0;
-            mz_zip_reader_end(&zip);
-            return sog ? std::optional<SplatFormat>(SplatFormat::Sog) : std::nullopt;
-        }
         if (lower(fs::path(path).extension().string()) == ".json" && is_sog_meta(path)) return SplatFormat::Sog;
     } catch (const std::exception&) {
     }
@@ -201,11 +214,7 @@ bool is_splat_file(const std::string& path) { return sniff_splat_format(path).ha
 
 SplatFileInfo splat_file_info(const std::string& path) {
     const SplatFormat format = format_or_throw(path);
-    if (format != SplatFormat::Ply) {
-        SplatFileInfo info = open_decoder(path, format)->info;
-        info.format = format;
-        return info;
-    }
+    if (format != SplatFormat::Ply) return decoder_info(path, format);
     const SplatCloud shape = splat_ply_shape(path);
     SplatFileInfo info;
     info.num = shape.num;
@@ -219,7 +228,7 @@ SplatFileInfo splat_file_info(const std::string& path) {
 SplatCloud splat_shape(const std::string& path) {
     const SplatFormat format = format_or_throw(path);
     if (format == SplatFormat::Ply) return splat_ply_shape(path);
-    return shape_of(open_decoder(path, format)->info, true);
+    return shape_of(decoder_info(path, format), true);
 }
 
 void read_splat_chunks(const std::string& path, int64_t chunk_rows,

@@ -3,7 +3,8 @@
 // wrote before 1.6 (torchvision's vgg16-397923af.pth). Pickle globals are
 // interpreted from a fixed tensor/container whitelist; no Python object or
 // callable is executed. A checkpoint that is one bare tensor holds it under
-// the name "".
+// the name "". A safetensors file of the same state dict reads the same way,
+// with no config(); a complex tensor reads as [..., 2] (re, im).
 
 #include "nn/io/Onnx.h"
 

@@ -4,6 +4,7 @@
 
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/Ui.h"
+#include "data/ImageDiscovery.h"
 #include "dense/Artifact.h"
 #include "dense/Clouds.h"
 #include "i18n/catalog/Dataset.h"
@@ -162,7 +163,9 @@ const std::vector<GuiApp::SeedFile>& GuiApp::dataset_seed_files() {
     auto entries = [&](const fs::path& dir, bool folders) {
         std::vector<fs::path> out;
         for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
-            if (folders ? it->is_directory(ec) : it->is_regular_file(ec)) out.push_back(it->path());
+            if (!image_discovery::is_hidden(it->path()) &&
+                (folders ? it->is_directory(ec) : it->is_regular_file(ec)))
+                out.push_back(it->path());
         std::sort(out.begin(), out.end());
         return out;
     };

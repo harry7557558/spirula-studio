@@ -299,6 +299,9 @@ void test_json_and_moves() {
     { std::FILE* f = std::fopen((dir / "old" / "model.ply").string().c_str(), "wb"); std::fclose(f); }
     { std::FILE* f = std::fopen((dir / "new" / "model.ply").string().c_str(), "wb"); std::fclose(f); }
     save_project(p, (dir / "old" / "renders" / "shot.json").string());
+    // Named after a model from a dataset folder named `.scan`, beside a sidecar.
+    save_project(p, (dir / "old" / "renders" / ".scan_1.json").string());
+    { std::FILE* f = std::fopen((dir / "old" / "renders" / "._shot.json").string().c_str(), "wb"); std::fputs("AppleDouble", f); std::fclose(f); }
     std::string where;
     const int n = copy_moved_projects((dir / "old" / "model.ply").string(),
                                       (dir / "new" / "model.ply").string(), turn, where);
@@ -306,8 +309,11 @@ void test_json_and_moves() {
     const RenderProject kept = load_project((dir / "old" / "renders" / "shot.json").string());
     double m[3];
     turn.apply(p.keys[2].pos, m);
-    check(n == 1 && dist3(moved.keys[2].pos, m) < 1e-9 && dist3(kept.keys[2].pos, p.keys[2].pos) < 1e-12,
+    check(n == 2 && dist3(moved.keys[2].pos, m) < 1e-9 && dist3(kept.keys[2].pos, p.keys[2].pos) < 1e-12,
           "a moved model's projects are copied moved, the originals untouched");
+    check(fs::exists(dir / "new" / "renders" / ".scan_1.json") &&
+              !fs::exists(dir / "new" / "renders" / "._shot.json"),
+          "a dot-named project is copied, an AppleDouble sidecar is not");
     check(default_project_dir((dir / "new" / "model.ply").string()) == (dir / "new" / "renders").string(),
           "the moved copies are what the moved model finds first");
     fs::remove_all(dir);

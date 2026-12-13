@@ -104,23 +104,49 @@ SS_MSG(word_error,
 // ===========================================================================
 
 SS_MSG(colmap_models_found,
-    EN("COLMAP models under {1}: {0}; using {2} (registered images: {3})"),
-    JA("{1} の下にある COLMAP モデル: {0}。{2} を使います（登録済み画像: {3}）"),
-    ZH_HANS("{1} 下的 COLMAP 模型：{0}；采用 {2}（已注册图像：{3}）"),
-    ZH_HANT("{1} 下的 COLMAP 模型：{0}；採用 {2}（已註冊影像：{3}）"),
-    KO("{1} 아래의 COLMAP 모델: {0}; {2} 을(를) 씁니다(등록된 이미지: {3})"),
-    DE("COLMAP-Modelle unter {1}: {0}; verwendet wird {2} (registrierte "
-       "Bilder: {3})"),
-    FR("modèles COLMAP sous {1} : {0} ; on prend {2} (images enregistrées : {3})"),
-    ES("modelos COLMAP bajo {1}: {0}; se usa {2} (imágenes registradas: {3})"),
-    PT("modelos COLMAP sob {1}: {0}; usando {2} (imagens registradas: {3})"),
-    IT("modelli COLMAP sotto {1}: {0}; si usa {2} (immagini registrate: {3})"),
-    NL("COLMAP-modellen onder {1}: {0}; {2} wordt gebruikt (geregistreerde "
-       "beelden: {3})"),
-    RU("модели COLMAP в {1}: {0}; берётся {2} (зарегистрированные "
-       "изображения: {3})"),
-    TR("{1} altındaki COLMAP modelleri: {0}; {2} kullanılıyor (kayıtlı "
-       "görüntü: {3})"));
+    EN("COLMAP models under {1}: {0}; using {2} (ranking count: {3})"),
+    JA("{1} の下にある COLMAP モデル: {0}。{2} を使います（順位付け用の画像数: {3}）"),
+    ZH_HANS("{1} 下的 COLMAP 模型：{0}；采用 {2}（用于排序的图像数：{3}）"),
+    ZH_HANT("{1} 下的 COLMAP 模型：{0}；採用 {2}（用於排序的影像數：{3}）"),
+    KO("{1} 아래의 COLMAP 모델: {0}; {2} 을(를) 씁니다(순위 산정용 이미지 수: {3})"),
+    DE("COLMAP-Modelle unter {1}: {0}; verwendet wird {2} (Bildzahl für die Rangfolge: {3})"),
+    FR("Modèles COLMAP sous {1} : {0} ; on prend {2} (images pour le classement : {3})"),
+    ES("Modelos COLMAP bajo {1}: {0}; se usa {2} (imágenes para ordenar: {3})"),
+    PT("Modelos COLMAP sob {1}: {0}; usando {2} (imagens para ordenação: {3})"),
+    IT("Modelli COLMAP sotto {1}: {0}; si usa {2} (immagini per l’ordinamento: {3})"),
+    NL("COLMAP-modellen onder {1}: {0}; {2} wordt gebruikt (beelden voor rangschikking: {3})"),
+    RU("Модели COLMAP в {1}: {0}; берётся {2} (число снимков для сортировки: {3})"),
+    TR("{1} altındaki COLMAP modelleri: {0}; {2} kullanılıyor (sıralama için görüntü sayısı: {3})"));
+
+SS_MSG(colmap_search_auto,
+    EN("Children of {0} and {1}: most registered images first (estimated for headerless text), then by relative path.\nFallback: {2}"),
+    JA("{0} と {1} の直下を登録画像の多い順（ヘッダーなしのテキストは推定）、同数なら相対パス順に検索。\n次に検索: {2}"),
+    ZH_HANS("按注册图像数（无表头文本为估计值）从多到少排列 {0} 和 {1} 的子文件夹，同数按相对路径。\n再查找：{2}"),
+    ZH_HANT("按註冊影像數（無表頭文字為估計值）從多到少排列 {0} 和 {1} 的子資料夾，同數按相對路徑。\n再搜尋：{2}"),
+    KO("{0}, {1}의 하위 폴더: 등록 이미지가 많은 순(헤더 없는 텍스트는 추정), 같으면 상대 경로 순.\n다음 검색: {2}"),
+    DE("Unterordner von {0} und {1}: mehr registrierte Bilder zuerst (Text ohne Kopfzeile: Schätzung), dann relativer Pfad.\nDanach: {2}"),
+    FR("Sous-dossiers de {0} et {1} : plus d’images enregistrées (texte sans en-tête : estimation), puis chemin relatif.\nEnsuite : {2}"),
+    ES("Subcarpetas de {0} y {1}: más imágenes registradas (estimación en texto sin cabecera), luego ruta relativa.\nDespués: {2}"),
+    PT("Subpastas de {0} e {1}: mais imagens registadas (estimativa em texto sem cabeçalho), depois caminho relativo.\nDepois: {2}"),
+    IT("Sottocartelle di {0} e {1}: più immagini registrate (stima per testo senza intestazione), poi percorso relativo.\nPoi: {2}"),
+    NL("Submappen van {0} en {1}: meeste geregistreerde beelden (geschat bij tekst zonder kop), dan relatief pad.\nDaarna: {2}"),
+    RU("Подпапки {0} и {1}: больше зарегистрированных снимков (текст без заголовка: оценка), затем относительный путь.\nДалее: {2}"),
+    TR("{0} ve {1} alt klasörleri: en çok kayıtlı görüntü önce (başlıksız metinde tahmini), sonra göreli yol.\nArdından: {2}"));
+
+SS_MSG(colmap_search_override,
+    EN("For detection, only this folder: {0}"),
+    JA("検出時は指定したフォルダのみ: {0}"),
+    ZH_HANS("检测时只查找指定的文件夹：{0}"),
+    ZH_HANT("偵測時只搜尋指定的資料夾：{0}"),
+    KO("감지할 때 지정한 폴더만 검색: {0}"),
+    DE("Für die Erkennung nur dieser Ordner: {0}"),
+    FR("Détection limitée à ce dossier : {0}"),
+    ES("Para la detección, solo esta carpeta: {0}"),
+    PT("Para a deteção, apenas esta pasta: {0}"),
+    IT("Per il rilevamento, solo questa cartella: {0}"),
+    NL("Voor detectie alleen deze map: {0}"),
+    RU("Для обнаружения только эта папка: {0}"),
+    TR("Algılama için yalnızca bu klasör: {0}"));
 
 SS_MSG(equirect_not_2to1,
     EN("the EQUIRECTANGULAR camera {0} is {1}x{2}, which is not 2:1. The "

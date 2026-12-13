@@ -10,6 +10,7 @@
 #include "app/AppPaths.h"
 #include "app/CpuThreads.h"
 #include "app/CrashLog.h"
+#include "app/OwnWeights.h"
 #include "app/Tools.h"
 #include "app/VulkanLayers.h"
 #include "core/LicenseTexts.h"
@@ -18,6 +19,7 @@
 #include "i18n/catalog/Dense.h"
 #include "i18n/catalog/Log.h"
 #include "i18n/catalog/ModelExport.h"
+#include "i18n/catalog/Weights.h"
 #ifdef SS_TOOL_TRAIN
 #include "checkpoint/BackgroundExport.h"
 #include "i18n/catalog/BackgroundExport.h"
@@ -27,8 +29,6 @@
 #endif
 #ifdef SS_TOOL_SAM
 #include "app/InferenceWorkerDevices.h"
-#include "app/ModelLicenses.h"
-#include "app/cli/LicenseCli.h"   // --accept-license: the inference layer is in this build
 #include "nn/Device.h"
 #endif
 
@@ -119,6 +119,9 @@ const std::vector<Tool>& tools() {
 #ifdef SS_TOOL_EXPORT
         {app::kToolExport, &spirula::i18n::msg::model_export::summary, spirula_export_main},
 #endif
+#ifdef SS_OWN_WEIGHTS
+        {app::kToolWeights, &spirula::i18n::msg::weights::tagline, app::weights_main},
+#endif
     };
     return kTools;
 }
@@ -186,6 +189,58 @@ int finish_tool(int rc) {
     return rc;
 }
 
+// A licence as published, in the terminal's ASCII spelling (i18n/AsciiPunctuation.inc).
+void print_licence(const char* name, const char* text) {
+    std::printf("\n%s\n\n%s", name, spirula::i18n::ascii_copy(text));
+}
+
+#ifdef SS_TOOL_SAM
+// The terms of the weights the inference layer downloads. Shown here, never put
+// to the user to accept: GPLv3 allows no further restrictions, and these ask none.
+void print_model_licenses() {
+    namespace lic = spirula::license;
+    std::printf("\n%s\n", cmsg::licenses_models_heading.get());
+    print_licence("SAM 2.1 (Meta)\nhttps://github.com/facebookresearch/sam2/blob/main/LICENSE",
+                  lic::kSam2Apache);
+    print_licence("Grounding DINO (IDEA Research)\n"
+                  "https://github.com/IDEA-Research/GroundingDINO/blob/main/LICENSE",
+                  lic::kGdinoApache);
+    print_licence("BiRefNet\nhttps://github.com/ZhengPeng7/BiRefNet/blob/main/LICENSE",
+                  lic::kBirefnetMit);
+}
+#endif
+
+// The notices of third-party code compiled into this build, then the licences
+// of the weights it can download.
+void print_licenses() {
+    namespace lic = spirula::license;
+    std::printf("AprilTag\n\n%s", spirula::i18n::ascii_copy(lic::kAprilTagBsd));
+    std::printf("\nArUco (OpenCV)\nCopyright 2025 OpenCV\n\n%s",
+                spirula::i18n::ascii_copy(lic::kAprilTagOpenCvApache));
+    print_licence("Zstandard", lic::kZstdBsd);
+    print_licence("GP-Log2 LUT generator (GoPro Labs)", lic::kGoProLabsApache);
+#ifdef SS_HAVE_ROMA
+    print_licence("RoMa v2", lic::kRomaV2Mit);
+#endif
+#if defined(SS_HAVE_FLEXGLUE) && SS_HAVE_FLEXGLUE
+    print_licence("FlexGlue", lic::kFlexGlueMit);
+#endif
+#ifdef SS_TOOL_SAM
+    print_licence("libnpy (npy.hpp)", lic::kNpyMit);
+#endif
+#ifdef SS_TOOL_GUI
+    // The fonts' own files carry these notices too; Noto's licence file lacks its line.
+    print_licence("Dear ImGui", lic::kImGuiMit);
+    print_licence("Source Sans 3 (interface font)", lic::kOflSourceSans);
+    print_licence("Source Code Pro (log font)", lic::kOflSourceCodePro);
+    print_licence("Noto Sans CJK (CJK fonts)\nCopyright 2014-2021 Adobe (http://www.adobe.com/).",
+                  lic::kOflNotoSansCjk);
+#endif
+#ifdef SS_TOOL_SAM
+    print_model_licenses();
+#endif
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -219,21 +274,13 @@ int main(int argc, char** argv) {
     }
 
     if (argc == 2 && std::strcmp(argv[1], "--licenses") == 0) {
-        std::printf("AprilTag\n\n%s\nArUco (OpenCV)\nCopyright 2025 OpenCV\n\n%s",
-                    spirula::license::kAprilTagBsd,
-                    spirula::license::kAprilTagOpenCvApache);
+        print_licenses();
         return std::fflush(stdout) == 0 ? 0 : 1;
     }
 
 #ifdef SS_TOOL_SAM
-    // --accept-license, anywhere in argv and for every command: how a terminal
-    // accepts a model licence. Removed from argv, so no tool's parser sees it;
-    // the gate installed here answers every command that fetches a licensed model.
     try {
         app::workers_per_gpu();   // a malformed SS_WORKERS_PER_GPU fails every command here
-        app::register_model_licenses();
-        app::install_license_gate();
-        app::consume_accept_license_args(argc, argv);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s\n", e.what());
         return 2;
@@ -242,6 +289,7 @@ int main(int argc, char** argv) {
 #ifdef SS_HAVE_LPIPS
     spirula::install_eval_lpips();
 #endif
+    app::install_weights_lookup();
 
     // Before anything opens Vulkan, and before the crash log so that even its
     // SS_CRASH_TEST report names the layers.

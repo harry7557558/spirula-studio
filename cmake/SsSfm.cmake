@@ -207,3 +207,5 @@ foreach(test_src ${SS_SFM_TESTS})
     target_compile_options(${test_name} PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 endforeach()
+add_test(NAME security_bal_observation_domain COMMAND security_bal_observation_domain)
+set_tests_properties(security_bal_observation_domain PROPERTIES LABELS "cpu;headless" TIMEOUT 15)

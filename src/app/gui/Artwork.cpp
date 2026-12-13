@@ -4,7 +4,7 @@
 
 #include "app/gui/GlLoader.h"
 #include "app_generated/app_artwork.h"
-#include "core/LicenseConsent.h"
+#include "core/SettingsPath.h"
 #include "external/stb_image.h"
 #include "i18n/catalog/Gui.h"
 
@@ -133,7 +133,7 @@ const char* artwork_name(int i) {
 }
 
 int saved_artwork(const char* key) {
-    const std::string path = spirula::license::settings_path();
+    const std::string path = spirula::settings_path();
     if (path.empty()) return 0;
     std::ifstream f(path);
     const std::string want = std::string(key) + "=";
