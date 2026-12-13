@@ -963,6 +963,8 @@ static int cmdMap(int argc, char** argv) {
     std::unique_ptr<TrackPriors> track_priors =
         cfg.sensor_map ? makeTrackPriors(tracks, db, mapped, opt.verbose) : nullptr;
     if (track_priors) mapped = track_priors.get();
+    const ProfClock map_wall;
+    const auto prof_begin = g_map_prof.capture();
     Mapper mapper(db, feats, opt, cs.ids, &rigs, &seqs, mapped);
     std::vector<Reconstruction> models;
     AssembleStats ast;
@@ -1005,10 +1007,12 @@ static int cmdMap(int argc, char** argv) {
     // span the weld do not hold, and the images fall into disconnected groups.
     if (cfg.check) {
         for (size_t i = 0; i < models.size(); i++) {
+            const ProfClock split_clock;
             Mapper::SplitStats ss;
             std::vector<Reconstruction> parts = mapper.splitInconsistent(
                 models[i], mgopt.merge.max_reproj_error, mgopt.seam_min_pair_fraction,
                 mgopt.split_min_matches, mgopt.split_min_group, &ss);
+            const double split_s = split_clock.elapsed();
             printf("model %zu: %u images, %zu points | %zu/%zu inner pairs hold (%.0f%%)\n"
                    "    pair agreement p05/p10/p25/p50 %.2f/%.2f/%.2f/%.2f | "
                    "%zu group(s), largest %zu",
@@ -1023,8 +1027,10 @@ static int cmdMap(int argc, char** argv) {
             }
             printf("\n");
             size_t strong = 0;
+            const ProfClock seam_clock;
             std::vector<Mapper::SeamPair> cand;
             const std::vector<Mapper::SeamPair> open = mapper.openSeams(models[i], &strong, &cand);
+            const double seam_s = seam_clock.elapsed();
             printf("    open seams: %zu of %zu strong pairs (%zu explained under %.2f)\n",
                    open.size(), strong, cand.size(), opt.seam_weld_frac);
             // SS_SFM_MAP_PROF lists every candidate, so an offline scorer can check each term.
@@ -1034,8 +1040,12 @@ static int cmdMap(int argc, char** argv) {
                        pairsContain(open, sp) ? "open" : "candidate",
                        db.images[sp.a].name.c_str(), db.images[sp.b].name.c_str(), sp.explained,
                        sp.matches, sp.nbr_common, sp.off_depth, sp.gap, sp.kink_ratio);
+            const ProfClock fold_clock;
             DuplicateReport dr =
                 findDuplicateStructure(models[i], mgopt.duplicate, mapper.matchedPredicate());
+            if (MapProf::enabled())
+                L::diag(Tag::Map, "[prof] saved model checks: split %.3f s, seam scan %.3f s, fold scan %.3f s",
+                        split_s, seam_s, fold_clock.elapsed());
             printf("    duplicate structure: %zu of %zu co-located pairs share no points "
                    "and never matched (%.0f%%; %zu more share none but did match)\n",
                    dr.conflicts, dr.colocated, 100.0 * dr.ratio(), dr.unmatched_but_seen);
@@ -1077,16 +1087,16 @@ static int cmdMap(int argc, char** argv) {
         }
     }
 
-    {
-        double t_finish = 0;
-        models = finishModels(mapper, std::move(models), cfg, opt.verbose, t_finish);
-    }
+    models = finishModels(mapper, std::move(models), cfg, opt.verbose);
+    const double map_s = map_wall.elapsed();
     printAssembly(ast, models.size());
 
     resolveImageNames(models, cfg.image_dir);
-    // The mapper reported its own stage when run() returned; the passes that
-    // assemble its models add to the same counters.
-    g_map_prof.report(0, "map");
+    if (prof_begin) {
+        const bool flat = cfg.mapper_mode == "flat";
+        const double assembly_s = flat ? ast.t_levels_wall + ast.t_finish_wall - ast.prof_accounted : 0;
+        g_map_prof.report(map_s, prof_begin, flat, "map", 0, assembly_s);
+    }
 
     const Reconstruction& rec = models.front();
     double mean = 0, median = 0;

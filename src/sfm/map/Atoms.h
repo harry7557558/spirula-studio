@@ -288,7 +288,7 @@ inline std::vector<Reconstruction> reconstructAtoms(
                     std::vector<Reconstruction> start = seedFollowedPaths(m, *sub.priors, sub.db.images.size(), po);
                     if (!start.empty()) built = growSeeded(m, std::move(start), false);
                 }
-                if (built.empty()) built = m.run();
+                if (built.empty()) built = m.run(/*wall_budget=*/false);
                 for (Reconstruction& r : built) {
                     if (r.numRegistered() < 2) continue;
                     detail::toGlobalIds(r, sub.to_global);
