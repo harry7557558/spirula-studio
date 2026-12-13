@@ -45,6 +45,8 @@ std::tuple<
     float max_weight_scale,
     // Primitive3DGS::kernel_vis: > 0 cut and renormalized, 0 the full gaussian
     float kernel_cut,
+    // > 0: x repeats every wrap_x pixels (an equirect panorama), as in the forward
+    float wrap_x,
     // gradients of outputs
     RenderOutput::TensorTuple v_render_outputs,
     const DeviceTensor3D<float> v_render_Ts,

@@ -45,7 +45,8 @@ template void rasterize_to_pixels_bwd_kernel_wrapper<
     float *__restrict__ o_accum_weight_den,
     float *__restrict__ o_max_weight,
     const float max_weight_scale,
-    const float kernel_cut
+    const float kernel_cut,
+    const float wrap_x
 );
 
 template void rasterize_to_pixels_bwd_kernel_wrapper<
@@ -89,7 +90,8 @@ template void rasterize_to_pixels_bwd_kernel_wrapper<
     float *__restrict__ o_accum_weight_den,
     float *__restrict__ o_max_weight,
     const float max_weight_scale,
-    const float kernel_cut
+    const float kernel_cut,
+    const float wrap_x
 );
 
 template void rasterize_to_pixels_bwd_kernel_wrapper<
@@ -133,7 +135,8 @@ template void rasterize_to_pixels_bwd_kernel_wrapper<
     float *__restrict__ o_accum_weight_den,
     float *__restrict__ o_max_weight,
     const float max_weight_scale,
-    const float kernel_cut
+    const float kernel_cut,
+    const float wrap_x
 );
 
 template void rasterize_to_pixels_bwd_kernel_wrapper<
@@ -177,7 +180,8 @@ template void rasterize_to_pixels_bwd_kernel_wrapper<
     float *__restrict__ o_accum_weight_den,
     float *__restrict__ o_max_weight,
     const float max_weight_scale,
-    const float kernel_cut
+    const float kernel_cut,
+    const float wrap_x
 );
 
 template void rasterize_to_pixels_bwd_kernel_wrapper<
@@ -221,7 +225,8 @@ template void rasterize_to_pixels_bwd_kernel_wrapper<
     float *__restrict__ o_accum_weight_den,
     float *__restrict__ o_max_weight,
     const float max_weight_scale,
-    const float kernel_cut
+    const float kernel_cut,
+    const float wrap_x
 );
 
 template void rasterize_to_pixels_bwd_kernel_wrapper<
@@ -265,7 +270,8 @@ template void rasterize_to_pixels_bwd_kernel_wrapper<
     float *__restrict__ o_accum_weight_den,
     float *__restrict__ o_max_weight,
     const float max_weight_scale,
-    const float kernel_cut
+    const float kernel_cut,
+    const float wrap_x
 );
 
 template void rasterize_to_pixels_bwd_kernel_wrapper<
@@ -309,7 +315,8 @@ template void rasterize_to_pixels_bwd_kernel_wrapper<
     float *__restrict__ o_accum_weight_den,
     float *__restrict__ o_max_weight,
     const float max_weight_scale,
-    const float kernel_cut
+    const float kernel_cut,
+    const float wrap_x
 );
 
 template void rasterize_to_pixels_bwd_kernel_wrapper<
@@ -353,7 +360,8 @@ template void rasterize_to_pixels_bwd_kernel_wrapper<
     float *__restrict__ o_accum_weight_den,
     float *__restrict__ o_max_weight,
     const float max_weight_scale,
-    const float kernel_cut
+    const float kernel_cut,
+    const float wrap_x
 );
 
 template void rasterize_to_pixels_bwd_kernel_wrapper<
@@ -397,5 +405,6 @@ template void rasterize_to_pixels_bwd_kernel_wrapper<
     float *__restrict__ o_accum_weight_den,
     float *__restrict__ o_max_weight,
     const float max_weight_scale,
-    const float kernel_cut
+    const float kernel_cut,
+    const float wrap_x
 );

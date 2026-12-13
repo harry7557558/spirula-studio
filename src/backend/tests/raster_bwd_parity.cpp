@@ -323,7 +323,7 @@ int main(int argc, char** argv) {
                                                 flatten_ids,
                                                 macro_log2, cfg.dt,
                                                 cfg.median, true,
-                                                SplatScoreRender{}, cfg.cut);
+                                                SplatScoreRender{}, cfg.cut, 0.0f);
         }
         backend::device_synchronize();
         if (check_error()) return 1;
@@ -382,7 +382,7 @@ int main(int argc, char** argv) {
                 N, in_splats, splats_s, gauss_ids, W, H, tile_offsets,
                 flatten_ids, macro_log2, render_Ts, last_ids,
                 renders, dist_fwd_opt,
-                cfg.dt, awmap_t, cfg.aw, mw_t, kMwScale, cfg.cut, v_render_cfg,
+                cfg.dt, awmap_t, cfg.aw, mw_t, kMwScale, cfg.cut, 0.0f, v_render_cfg,
                 t3f1(ptr_v_T), v_med_t, v_dist_opt, 0.0f,
                 std::nullopt, std::nullopt);
             backend::device_synchronize();
@@ -401,7 +401,7 @@ int main(int argc, char** argv) {
                         N, in_splats, splats_s, gauss_ids, W, H, tile_offsets,
                         flatten_ids, macro_log2, render_Ts, last_ids,
                         renders, dist_fwd_opt, cfg.dt, awmap_t, cfg.aw,
-                        DeviceVector<float>{}, 1.0f, cfg.cut,
+                        DeviceVector<float>{}, 1.0f, cfg.cut, 0.0f,
                         v_render_cfg, t3f1(ptr_v_T), v_med_t,
                         k == 0 ? v_dists_tied : v_dists_derived,
                         k == 0 ? 0.0f : kDistRatio, std::nullopt, std::nullopt);

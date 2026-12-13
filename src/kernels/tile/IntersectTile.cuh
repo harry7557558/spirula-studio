@@ -37,6 +37,9 @@ struct ProjEllipseView {
     // Sort by tile alone: a tile's splats stay in flatten order, for a rasterizer
     // that needs no depth order (the stochastic one).
     bool by_tile_only = false;
+    // > 0: x repeats every wrap_x pixels (an equirect panorama), so a splat at
+    // the left or right edge is binned on the other side too
+    float wrap_x = 0.0f;
 };
 
 // The two screen layouts as ellipse views. A 3DGUT row is no ellipse: it is

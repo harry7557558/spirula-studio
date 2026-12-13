@@ -337,6 +337,23 @@ struct WidenToI64 {
     }
 };
 
+// An equirect panorama repeats every wrap_x pixels, so a splat whose box meets
+// the left or right edge reaches on past it: row y's tiles that its copy one
+// period over covers, clear of its own (intersect_tile.slang seam_row).
+inline __device__ int2 seam_row(float2 xy, float3 inv_cov, float wrap_x, int y,
+                                uint32_t tile_width, const BinTile& bt) {
+    const float shift = xy.x < 0.5f * wrap_x ? wrap_x : -wrap_x;
+    const float y0 = y * bt.y - xy.y;
+    const float2 bound = ellipse_range(inv_cov, y0, y0 + bt.y, false);
+    const int w = (int)tile_width;
+    const int x0 = clamp((int)floorf((bound.x + xy.x) * bt.inv_x), 0, w);
+    const int x1 = clamp((int)ceilf((bound.y + xy.x) * bt.inv_x), 0, w);
+    int s0 = clamp((int)floorf((bound.x + xy.x + shift) * bt.inv_x), 0, w);
+    int s1 = clamp((int)ceilf((bound.y + xy.x + shift) * bt.inv_x), 0, w);
+    if (shift > 0.0f) s0 = max(s0, x1); else s1 = min(s1, x0);
+    return int2{s0, s1};
+}
+
 // Four blocks an SM: at the 127 registers nvcc picks, the exact count took 5.5
 // ms on a 10M-splat fisheye view against 4.2 here (6.6 at six blocks, spilling).
 template<bool is_counting_pass, bool is_ellipse, bool panorama = false>
@@ -439,14 +456,24 @@ __global__ void __launch_bounds__(256, 4) intersect_tile_kernel(
     }
     const int32_t* live = tile_active
         ? tile_active + iid_c * (int64_t)tile_width * tile_height : nullptr;
+    const bool seam = is_ellipse && ellipse.wrap_x > 0.0f &&
+                      (tile_min.x == 0u || tile_max.x == tile_width);
     if constexpr (is_counting_pass) {
         // counting pass only writes out tiles_per_splat
-        if (is_ellipse || sweep_cov)
-            tiles_per_splat[idx] = count_ellipse_grid_overlaps(
+        if (is_ellipse || sweep_cov) {
+            int n = count_ellipse_grid_overlaps(
                 xy, conic, sweep_cov,
                 tile_min.x, tile_max.x, tile_min.y, tile_max.y,
                 by_rows, live, tile_width, bt
             );
+            if (seam)
+                for (int y = tile_min.y; y < (int)tile_max.y; y++) {
+                    const int2 s = seam_row(xy, conic, ellipse.wrap_x, y, tile_width, bt);
+                    for (int x = s.x; x < s.y; x++)
+                        n += !live || live[(int64_t)y * tile_width + x] ? 1 : 0;
+                }
+            tiles_per_splat[idx] = n;
+        }
         else if (fp.means != nullptr) {
             const FootprintSplat fs = footprint_load(fp, ellipse, idx, N, iid_c);
             const int block_width = ((int)tile_width + kIsectBlock - 1) / kIsectBlock;
@@ -529,12 +556,12 @@ __global__ void __launch_bounds__(256, 4) intersect_tile_kernel(
                 }
             }
         } else {
-            conic = {conic.z, conic.y, conic.x};
+            const float3 conic_t = {conic.z, conic.y, conic.x};
             for (int x = tile_min.x; x < tile_max.x; x++) {
                 float x0 = x * bt.x - xy.x;
                 float x1 = x0 + bt.x;
 
-                float2 bound = ellipse_range(conic, x0, x1, sweep_cov);
+                float2 bound = ellipse_range(conic_t, x0, x1, sweep_cov);
                 int min_y = clamp(
                     (unsigned)floor((bound.x + xy.y) * bt.inv_y),
                     tile_min.y, tile_max.y
@@ -552,6 +579,17 @@ __global__ void __launch_bounds__(256, 4) intersect_tile_kernel(
                 }
             }
         }
+        if (seam)
+            for (int y = tile_min.y; y < (int)tile_max.y; y++) {
+                const int2 s = seam_row(xy, conic, ellipse.wrap_x, y, tile_width, bt);
+                for (int x = s.x; x < s.y && cur_idx < max_idx; x++) {
+                    if (live && !live[(int64_t)y * tile_width + x]) continue;
+                    int64_t tile_id = iid * tile_width * tile_height + int64_t(y) * tile_width + int64_t(x);
+                    isect_ids[cur_idx] = ((tile_id - key_tile_base) << 32) | (int64_t)depth_u32;
+                    flatten_ids[cur_idx] = static_cast<int32_t>(idx);
+                    ++cur_idx;
+                }
+            }
     }
     else if (fp.means != nullptr && footprint_masked(tile_min, tile_max)) {
         // The counting pass already ran the ray tests.

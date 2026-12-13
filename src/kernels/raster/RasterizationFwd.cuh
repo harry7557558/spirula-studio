@@ -39,7 +39,9 @@ std::tuple<
     bool output_depth,            // false: nothing reads the depth, leave it out
     SplatScoreRender score,
     // Primitive3DGS::kernel_vis: > 0 cut and renormalized, 0 the full gaussian
-    float kernel_cut
+    float kernel_cut,
+    // > 0: x repeats every wrap_x pixels (an equirect panorama)
+    float wrap_x
 );
 
 
@@ -67,5 +69,7 @@ std::tuple<
     bool output_depth,            // false: nothing reads the depth, leave it out
     SplatScoreRender score,
     // Primitive3DGS::kernel_vis: > 0 cut and renormalized, 0 the full gaussian
-    float kernel_cut
+    float kernel_cut,
+    // > 0: x repeats every wrap_x pixels (an equirect panorama)
+    float wrap_x
 );
