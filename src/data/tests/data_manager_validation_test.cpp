@@ -178,6 +178,27 @@ void missing_file(const ImagePaths& paths, bool retry, std::atomic<int>& steps) 
     if (!retry) fs::rename(displaced, paths[0]);
 }
 
+// Training over: the decoded steps drain, then the queue is closed; a held-out fetch still decodes.
+void stopped_prefetch(const ImagePaths& paths, std::atomic<int>& steps) {
+    auto manager = make_manager(paths, CacheMode::DISK, {0}, {1});
+    check_step(manager, 0);
+    ++steps;
+    manager.stop_prefetch();
+    manager.stop_prefetch();
+    bool closed = false;
+    for (int i = 0; i < kSteps && !closed; ++i) {
+        try {
+            manager.next_train_step();
+        } catch (const std::runtime_error&) {
+            closed = true;
+        }
+    }
+    require(closed, "training steps still arrived after stop_prefetch");
+    DecodedBatch batch;
+    manager.fetch_one(1, batch);
+    check_batch(batch, 1);
+}
+
 // Masks of 0 or 255 for both images; `cut_out` trains masked pixels as empty.
 DataManager make_masked_manager(const ImagePaths& paths, const ImagePaths& masks, CacheMode mode,
                                 bool cut_out, std::vector<int32_t> train, std::vector<int32_t> val) {
@@ -281,6 +302,7 @@ int main() {
         run_watched("missing-file retry", [&](auto& steps) { missing_file(paths, true, steps); });
         run_watched("missing-file abort", [&](auto& steps) { missing_file(paths, false, steps); });
         run_watched("DISK with holdout", [&](auto& steps) { train(paths, CacheMode::DISK, true, steps); });
+        run_watched("DISK stopped prefetch", [&](auto& steps) { stopped_prefetch(paths, steps); });
         run_watched("CPU fully masked", [&](auto& steps) { empty_masks(paths, dir, CacheMode::CPU, steps); });
         run_watched("DISK fully masked", [&](auto& steps) { empty_masks(paths, dir, CacheMode::DISK, steps); });
         run_watched("CPU reused rows", [&](auto& steps) { reused_rows(paths, dir, steps); });

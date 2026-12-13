@@ -2322,6 +2322,8 @@ void TrainerSession::observe_memory(int step, int64_t splats_ran) {
 }
 
 void TrainerSession::train(const TrainerCallbacks& cb) {
+    // Left running, the prefetch decoders outlive main() and read destroyed statics.
+    struct StopPrefetch { ~StopPrefetch() { engine_stop_train_prefetch(); } } stop_prefetch;
     try {
         train_steps(cb);
     } catch (const std::exception& e) {
