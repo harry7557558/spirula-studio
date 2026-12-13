@@ -856,6 +856,7 @@ struct CheckpointExport {
     bool y_up = false;             // PLY in SuperSplat's Y-up convention
     bool background_y_up = false;  // background.webp upright as SuperSplat shows the Y-up PLY
     std::string region_camera_hash;
+    bool refinement_score = false;
 };
 
 // Writes basename.ply/.tar and, for skybox backgrounds, background.webp.
@@ -881,6 +882,8 @@ int engine_load_checkpoint(std::string input_dir, bool restore_projective_depth 
 struct EngineModelSnapshot {
     int step = -1;               // -1: nothing captured
     int64_t splats = 0;
+    bool refinement_score = false;
+    bool score_was_transformed = false;
     std::vector<size_t> ranges;  // bytes per copied buffer, to check the layout on restore
     std::unique_ptr<char[]> host;
     size_t host_bytes = 0;       // capacity of `host`, reused across captures
@@ -890,6 +893,6 @@ struct EngineModelSnapshot {
 // Under engine_mutex. In host memory when its headroom allows (as the async
 // checkpoint snapshot judges it), else streamed to `spill_path`.
 void engine_capture_model(EngineModelSnapshot& snap, int step, const std::string& spill_path,
-                          double projected_device_peak);
+                          double projected_device_peak, bool refinement_score = false);
 // Under engine_mutex. Throws when the buffers no longer match what was captured.
 void engine_restore_model(const EngineModelSnapshot& snap);

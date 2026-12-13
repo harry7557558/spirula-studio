@@ -199,7 +199,8 @@ int sb_lobes_from_params(int n_params, const std::string& path) {
 
 
 std::string splat_ply_header(int64_t vertices, const ColorBasis& basis,
-                             const std::string& primitive, bool y_up, const std::string& region_camera_hash) {
+                             const std::string& primitive, bool y_up, const std::string& region_camera_hash,
+                             bool refinement_score) {
     std::ostringstream h;
     h << "ply\n";
     h << "format binary_little_endian 1.0\n";
@@ -220,6 +221,7 @@ std::string splat_ply_header(int64_t vertices, const ColorBasis& basis,
     h << "property float opacity\n";
     h << "property float scale_0\nproperty float scale_1\nproperty float scale_2\n";
     h << "property float rot_0\nproperty float rot_1\nproperty float rot_2\nproperty float rot_3\n";
+    if (refinement_score) h << "property float refinement_score\n";
     h << "end_header\n";
     return h.str();
 }

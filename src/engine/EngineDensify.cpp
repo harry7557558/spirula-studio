@@ -533,6 +533,17 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
         region.weight = DeviceVector<float>();
     }
 
+    DeviceVector<float2> export_weights;
+    DeviceVector<float2> export_score;
+    if (do_densify && cfg.preserve_export_score &&
+        engine().optim.densify_sample_score.data_ptr()) {
+        export_score = engine().optim.densify_sample_score;
+        export_weights.resize(PoolSlot::EngDensifyExportWeights, max_num_splats);
+        backend::memcpy_sync(export_weights.data_ptr(), export_score.data_ptr(),
+                             size_t(cur_num_splats) * sizeof(float2), backend::MemcpyKind::DeviceToDevice);
+    }
+    auto sample_score = export_weights.data_ptr() ? export_weights : engine().optim.densify_sample_score;
+
     int num_added = 0;
     const int64_t split_budget = cfg.max_split_fraction < 1.0f
         ? std::max<int64_t>(1, (int64_t)(cfg.max_split_fraction * (float)cur_num_splats))
@@ -581,7 +592,7 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
             dv_means, dv_quats, dv_scales, dv_opacs, dv_features_dc, dv_features_sh,
             dv_g1_means, dv_g1_quats, dv_g1_scales, dv_g1_opacs, dv_g1_features_dc, dv_g1_features_sh,
             dv_g2_means, dv_g2_quats, dv_g2_scales, dv_g2_opacs, dv_g2_features_dc, dv_g2_features_sh,
-            dv_accum_buf, engine().optim.densify_sample_score, dv_bias_steps,
+            dv_accum_buf, sample_score, export_score, dv_bias_steps,
             dv_visit, (uint32_t)std::max(cfg.dead_after_steps, 0),
             dv_max_weight, min_weight, dead_by_opacity,
             sh_optim_bits, num_sh,
@@ -624,7 +635,7 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
                     dv_means, dv_quats, dv_scales, dv_opacs, dv_features_dc, dv_features_sh,
                     dv_g1_means, dv_g1_quats, dv_g1_scales, dv_g1_opacs, dv_g1_features_dc, dv_g1_features_sh,
                     dv_g2_means, dv_g2_quats, dv_g2_scales, dv_g2_opacs, dv_g2_features_dc, dv_g2_features_sh,
-                    dv_accum_buf, weights, oversize, cfg.oversize_score_blend,
+                    dv_accum_buf, weights, export_score, oversize, cfg.oversize_score_blend,
                     dv_bias_steps, dv_visit, dv_max_weight,
                     sh_optim_bits, num_sh,
                     dv_sh_quant_bounds, sh_bounds_per_splat,
@@ -634,15 +645,13 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
                     seed
                 );
             };
-            auto& dv_score = engine().optim.densify_sample_score;
+            auto& dv_score = sample_score;
             if (n_oversize > 0) {
                 const int n_quota = n_oversize;
                 n_oversize = add_split(cur_num_splats, n_oversize, dv_score, dv_oversize,
                                        2 * step + 1 + 0x5bf03635u);
                 num_added -= n_quota - n_oversize;
-                // The split kernel carries accum_buf src -> dst but not the
-                // transformed score, so the second draw would rank the new
-                // splats on whatever those slots held in a past life.
+                // Do not sample first-draw children in the second draw.
                 if (dv_score.data_ptr())
                     backend::memset_sync(dv_score.data_ptr() + cur_num_splats,
                                          0, (size_t)n_oversize * sizeof(float2));

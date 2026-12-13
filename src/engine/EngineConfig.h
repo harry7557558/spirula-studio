@@ -278,6 +278,7 @@ struct DensifyConfig {
     // sampling draw. Fused into the clip pass but written to a side buffer:
     // powering the running accumulator in place would compound every step.
     float final_score_power             = 1.0f;
+    bool  preserve_export_score         = false;
     // Share of each refine step's new splats drawn from the oversize channel
     // (weight = accumulated log2 oversize * score^oversize_score_blend)
     // instead of the plain error score. 0 keeps the single draw.

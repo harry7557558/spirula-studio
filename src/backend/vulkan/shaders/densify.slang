@@ -472,6 +472,7 @@ struct RelocLasParams {
     float4* nq_opacities_bounds;
     float4* nq_dc_bounds;
     float2* accum;       // [cap] densify accum buffer (has_accum)
+    float2* export_score;
     int* bias_steps;     // [cap] (has_bias_steps)
     uint* visit_counters; // [cap] (has_visit)
     float* max_weight;   // [cap] (has_max_weight)
@@ -492,6 +493,7 @@ struct RelocLasParams {
     uint has_visit;
     uint has_max_weight;
     uint has_projective_state;
+    uint has_export_score;
 };
 
 [shader("compute")]
@@ -606,6 +608,7 @@ void densify_relocate_las(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
 
     // will be cleared after densification anyway but doesn't hurt to do so
     if (p.has_accum != 0) p.accum[idx_dst] = p.accum[idx_src];
+    if (p.has_export_score != 0) p.export_score[idx_dst] = p.export_score[idx_src];
 }
 
 // ---------------------------------------------------------------------------

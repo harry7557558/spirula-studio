@@ -293,7 +293,10 @@ process holds (`MemoryUsage::process_peak_bytes`), and the trainer restarts it
 after each sample, so a transient inside the step is carried as a constant on
 top. The first densify step allocates scratch of its own, so the fit starts
 after it; before that the forecast is provisional -- growth all per splat,
-+-70% -- and the band says so by its width.
++-70% -- and the band says so by its width. With `--export-refinement-score`
+the provisional mean also holds 8 bytes a splat of `cap_max` for the
+sampling-weight copy a transformed score makes the first refine allocate
+(docs/ply-exports.md); it is added whether or not one is in use.
 
 `SS_FORECAST_DUMP=<file>` records everything both models are fed
 (`app/ForecastTrace.h`) and `train_forecast_replay <file> [every]` runs them
@@ -335,4 +338,3 @@ in vram-splat-x-pixel.md left 0.2 GiB of commit and an 8 GB device. So on Vulkan
 under Windows the limit is the lower of the device's and ours plus the commit
 still free (`limit`, `commit_limited`), and the out-of-memory error
 says so when commit is what is short.
-

@@ -254,6 +254,28 @@ SS_MSG(export_y_up_help,
     RU("Сохраняет PLY по соглашению Y-up SuperSplat. При загрузке Spirula восстанавливает исходные оси."),
     TR("PLY dosyasını SuperSplat Y-up kuralıyla kaydeder. Spirula yüklerken özgün eksenleri geri yükler."));
 
+SS_MSG(export_refinement_score,
+    EN("Export refinement score"), JA("精細化スコアを出力"),
+    ZH_HANS("导出细化分数"), ZH_HANT("匯出細化分數"), KO("정제 점수 내보내기"),
+    DE("Verfeinerungswert exportieren"), FR("Exporter le score de raffinement"),
+    ES("Exportar puntuación de refinamiento"), PT("Exportar pontuação de refinamento"),
+    IT("Esporta il punteggio di raffinamento"), NL("Verfijningsscore exporteren"),
+    RU("Экспортировать оценку уточнения"), TR("İyileştirme puanını dışa aktar"));
+SS_MSG(export_refinement_score_help,
+    EN("Adds the current per-splat refinement score to training PLY saves. Values depend on the training step and settings."),
+    JA("学習中の PLY に各スプラットの現在の精細化スコアを追加します。値はステップと設定によって変わります。"),
+    ZH_HANS("在训练保存的 PLY 中添加每个泼溅的当前细化分数。数值取决于训练步数和设置。"),
+    ZH_HANT("在訓練儲存的 PLY 中加入每個潑濺目前的細化分數。數值取決於訓練步數和設定。"),
+    KO("학습 PLY에 각 스플랫의 현재 정제 점수를 추가합니다. 값은 학습 단계와 설정에 따라 달라집니다."),
+    DE("Fügt dem Trainings-PLY den aktuellen Verfeinerungswert je Splat hinzu. Werte hängen von Schritt und Einstellungen ab."),
+    FR("Ajoute le score actuel de raffinement par splat aux PLY d'entraînement. Il dépend de l'étape et des réglages."),
+    ES("Añade la puntuación actual de refinamiento por splat al PLY del entrenamiento. Depende del paso y los ajustes."),
+    PT("Adiciona a pontuação atual de refinamento por splat ao PLY do treinamento. Depende do passo e das opções."),
+    IT("Aggiunge al PLY di addestramento il punteggio corrente per splat. Dipende dal passo e dalle impostazioni."),
+    NL("Voegt de huidige verfijningsscore per splat toe aan de trainings-PLY. De waarde hangt af van stap en instellingen."),
+    RU("Добавляет текущую оценку уточнения каждого сплата в PLY обучения. Она зависит от шага и настроек."),
+    TR("Eğitim PLY dosyasına her splat için geçerli iyileştirme puanını ekler. Değer adım ve ayarlara bağlıdır."));
+
 SS_MSG(save_full_checkpoint,
     EN("Save resumable checkpoints"), JA("再開できるチェックポイントを保存"),
     ZH_HANS("保存可继续训练的检查点"), ZH_HANT("儲存可繼續訓練的檢查點"),

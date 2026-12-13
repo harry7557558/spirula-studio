@@ -834,6 +834,7 @@ EngineStepConfig build_step_config(const TrainConfig& c, const RunState& st, int
     cfg.densify.score_power = c.densify_score_power;
     cfg.densify.score_clip_quantile = c.densify_score_clip_quantile;
     cfg.densify.final_score_power = c.densify_final_score_power;
+    cfg.densify.preserve_export_score = c.export_refinement_score;
     cfg.densify.learned_score = c.densify_learned_score;
     cfg.loss.learned_score = c.densify_learned_score && cfg.loss.compute_loss_map;
     cfg.densify.oversize_split_fraction = c.densify_oversize_split_fraction;
@@ -2132,7 +2133,8 @@ std::future<void> TrainerSession::write_checkpoint(int step, bool full, bool per
     }
     const CheckpointExport files{
         cfg.background_export_height, basename, cfg.export_y_up, cfg.background_export_y_up,
-        roi_cameras ? save_region_cameras(out_dir.string(), *roi_cameras) : ""};
+        roi_cameras ? save_region_cameras(out_dir.string(), *roi_cameras) : "",
+        cfg.export_refinement_score};
     const std::string root = out_dir.string();
     if (periodic) {
         const auto vram = _forecast.vram(false);
@@ -2649,7 +2651,8 @@ void TrainerSession::train_steps(const TrainerCallbacks& cb) {
                     try {
                         const double peak = _forecast.vram(false).peak_mean;
                         std::lock_guard<std::mutex> lk(engine_mutex);
-                        engine_capture_model(best_model, completed, spill.path.string(), peak);
+                        engine_capture_model(best_model, completed, spill.path.string(), peak,
+                                             cfg.export_refinement_score);
                     } catch (const std::exception& e) {
                         best_model.step = -1;
                         log(lfmt(lmsg::val_best_save_failed, {e.what()}));
