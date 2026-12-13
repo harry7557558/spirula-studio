@@ -4,7 +4,6 @@
 #include "app/gui/render/Panorama.h"
 
 #include "data/CameraMath.h"
-#include "data/ImageDiscovery.h"
 #include "data/Json.h"
 #include "data/JsonWrite.h"
 
@@ -903,7 +902,7 @@ int copy_moved_projects(const std::string& from_model, const std::string& to_mod
     if (!fs::is_directory(src, ec)) return 0;
     int n = 0;
     for (const auto& e : fs::directory_iterator(src, ec)) {
-        if (image_discovery::is_hidden(e.path()) || e.path().extension() != ".json") continue;
+        if (e.path().extension() != ".json") continue;
         try {
             RenderProject p = load_project(e.path().string());
             // Its poses are in the placement it was laid out against; the new
