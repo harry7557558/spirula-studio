@@ -187,8 +187,8 @@ static void background_options() {
     check(train_mask_preserves_background(cfg),
           "preserve_background: segment defaults on for a skybox under a transparency draw");
     cfg.background_transparency_suppression = "none";
-    check(!train_mask_preserves_background(cfg),
-          "preserve_background: a skybox without a transparency draw stays off");
+    check(train_mask_preserves_background(cfg),
+          "preserve_background: a skybox without a transparency draw defaults on");
     cfg.mask_mode = "segment_and_ignore";
     check(train_mask_preserves_background(cfg),
           "preserve_background: segment_and_ignore defaults on for a skybox");

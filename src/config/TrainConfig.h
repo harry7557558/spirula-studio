@@ -750,8 +750,7 @@ inline bool train_mask_preserves_background(const TrainConfig& c) {
     const bool skybox = c.background_mode == "skybox";
     switch (resolve_train_mask_mode(c)) {
     case ResolvedMaskMode::Segment:
-        return c.preserve_background.value_or(skybox &&
-                                              c.background_transparency_suppression != "none");
+        return c.preserve_background.value_or(skybox);
     case ResolvedMaskMode::SegmentAndIgnore: return c.preserve_background.value_or(skybox);
     default: return false;
     }
