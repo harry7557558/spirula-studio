@@ -167,8 +167,8 @@ void GuiApp::open_partition_panel(const DatasetFolders& f) {
     PartitionPanel::Hooks hooks;
     hooks.log = [this](const std::string& s) { log(s); };
     hooks.open_splat = [this](const std::string& path) { request_open_splat(path); };
-    hooks.queue_batch = [this, f](const std::string& partition, int n) {
-        open_partition_queue(f, partition, n);
+    hooks.queue_batch = [this, f](const std::string& partition, int n, const std::string& roi) {
+        open_partition_queue(f, partition, n, roi);
         return 0;
     };
     hooks.open_batch = [this] {
@@ -186,6 +186,7 @@ void GuiApp::open_roi_editor(const std::string& dataset, const std::string& file
     // save re-reads it -- unless a run owns the session.
     hooks.changed = [this](const std::string& ds) {
         _roi_files_for.clear();
+        _partition_panel.regions_changed(ds);
         std::error_code ec;
         const TrainRunner::Phase ph = _runner.phase();
         if (!_cfg.data.empty() && fs::equivalent(ds, _cfg.data, ec) &&
@@ -269,7 +270,8 @@ void GuiApp::open_mask_editor(const std::string& workspace, const std::string& i
     // The editor's own checkpoint, over the app's one download.
     _mask_editor.set_model_picker([this] {
         draw_mask_model_picker(_mask_editor_model_id, nullptr, _download,
-                               [this] { request_model_download(_mask_editor_model_id, ""); });
+                               [this] { request_model_download(_mask_editor_model_id, ""); },
+                               _own_weights);
     });
     // SAM loads on the device every other inference user freezes, never nn's
     // default; a failed freeze refuses the prompt with the same sentence.

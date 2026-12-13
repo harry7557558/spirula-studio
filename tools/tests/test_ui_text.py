@@ -115,7 +115,8 @@ class CopyMeasurementTest(unittest.TestCase):
                 subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
             git('init')
             git('add', '.')
-            git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'base')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                '-c', 'commit.gpgsign=false', 'commit', '-m', 'base')
             args = argparse.Namespace(all=False, base='HEAD', columns=4)
             with patch.object(ui, 'ROOT', root):
                 self.assertEqual(ui.survey(args)['messages_examined'], 0)

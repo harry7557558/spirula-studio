@@ -11,7 +11,7 @@
 #include "loma/Loma.h"
 
 #include "loma/Common.h"
-#include "loma/model/Fetch.h"
+#include "loma/model/Variants.h"
 #include "loma/model/Weights.h"
 #include "nn/Blocks.h"
 #include "nn/Ops.h"
@@ -77,7 +77,7 @@ int  Matcher::descriptorDim() const { return (int)impl_->w.hparams().input_dim; 
 
 void Matcher::load(const std::string& model) {
     NN_ENSURE_EMBEDDED_MODULES(loma);
-    impl_->w.load(resolve_model(model, "matcher"));
+    impl_->w.load(resolve_model(model, Role::Matcher));
 }
 
 std::vector<Match> Matcher::match(const MatchInput& A, const MatchInput& B,

@@ -393,16 +393,13 @@ foreach(test_src ${SS_NN_TESTS})
         $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 endforeach()
 
-# The licence tests reach outside the inference layer: the app's path logic and
-# terminal prompt, the licence table, and the translation catalogs.
-foreach(t license_paths_test license_text_test fetch_consent_test)
+# These tests reach outside the inference layer: the app's path logic, gui.conf
+# and the GUI's download queue entry.
+foreach(t settings_path_test fetch_cache_test)
     if(TARGET ${t})
         target_link_libraries(${t} PRIVATE ss_license ss_i18n)
     endif()
 endforeach()
-if(TARGET license_paths_test)
-    target_sources(license_paths_test PRIVATE ${SS_SRC}/app/AppPaths.cpp)
-endif()
-if(TARGET fetch_consent_test)
-    target_sources(fetch_consent_test PRIVATE ${SS_SRC}/app/cli/LicenseCli.cpp)
+if(TARGET settings_path_test)
+    target_sources(settings_path_test PRIVATE ${SS_SRC}/app/AppPaths.cpp)
 endif()

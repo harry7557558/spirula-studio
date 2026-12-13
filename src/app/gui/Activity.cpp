@@ -196,8 +196,7 @@ void GuiApp::draw_activity_popup() {
             // a model that a step of the dataset run needs.
             go = [this] {
                 const bool model = _download.state() == FileDownload::State::Running ||
-                                   _geom_download.running() || _feat_download.running() ||
-                                   _dense_download.state() == FileDownload::State::Running;
+                                   _geom_download.running() || _feat_download.running();
                 if (model) {
                     request_screen(Screen::NewDataset);
                 } else {

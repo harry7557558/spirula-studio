@@ -3,7 +3,7 @@
 #include "metric3d/Metric3D.h"
 
 #include "metric3d/Common.h"
-#include "metric3d/model/Fetch.h"
+#include "metric3d/model/Variants.h"
 #include "metric3d/model/Model.h"
 #include "nn/Ops.h"
 #include "nn/vk/EmbeddedSpirv.h"

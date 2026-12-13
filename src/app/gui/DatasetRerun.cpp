@@ -7,6 +7,7 @@
 #include "core/LongPath.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Dense.h"
+#include "i18n/catalog/Weights.h"
 #include "i18n/catalog/Lidar.h"
 #include "i18n/catalog/SourcePreview.h"
 #include "sfm/core/WorkspaceLock.h"
@@ -87,8 +88,13 @@ void GuiApp::draw_dataset_rerun(const WorkspaceState& prior) {
         ImGui::BeginDisabled(!_dense.enable || need_dense_model);
         if (ui::Button(spirula::i18n::msg::dense::rerun)) _redo_dense = go = true;
         ImGui::EndDisabled();
-        ui::help_on_hover_disabled(need_dense_model ? spirula::i18n::msg::dense::model_first
-                                                    : spirula::i18n::msg::dense::rerun_help);
+        if (need_dense_model)
+            ui::help_on_hover_raw(spirula::i18n::format(spirula::i18n::msg::weights::choose_first,
+                                                        {app::own_model_name(kDenseModelId)})
+                                      .c_str(),
+                                  ImGuiHoveredFlags_AllowWhenDisabled);
+        else
+            ui::help_on_hover_disabled(spirula::i18n::msg::dense::rerun_help);
     }
     ImGui::NewLine();
     ImGui::Unindent();

@@ -35,8 +35,9 @@ namespace sam {
 
 class WeightStore {
 public:
-    // Parses the header, uploads every tensor, and reads the embedded BPE
-    // vocabulary. Throws nn::Error with a specific message on any mismatch.
+    // A ggml file, or a torch.save SAM 3 renamed as sam3.cpp's converter does
+    // (its tokenizer is the merges.txt beside it). Uploads every tensor; throws
+    // nn::Error with a specific message on any mismatch.
     void load(const std::string& path);
 
     const Hparams&      hparams() const { return hparams_; }
@@ -68,6 +69,11 @@ private:
         uint32_t           chunk = 0;
         uint64_t           device_offset = 0;   // within its chunk
     };
+
+    void loadTorch(const std::string& path);
+    // Pass-1 placement of a tensor of `n` elements in the chunked device blob.
+    void place(Record& r, int64_t n, uint64_t& chunk_cursor,
+               std::vector<uint64_t>& chunk_sizes);
 
     Hparams      hparams_;
     BpeTokenizer tokenizer_;

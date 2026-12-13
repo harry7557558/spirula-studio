@@ -233,8 +233,28 @@ bool GuiApp::feature_model_missing() const {
 }
 
 void GuiApp::request_feature_download() {
-    start_downloads_with_consent(
-        _feat_download, sfm_feature_downloads(_sfm_job.features, _sfm_job.matcher));
+    for (const std::string& id : sfm_own_weights(_sfm_job.features, _sfm_job.matcher))
+        if (app::own_weights_path(id).empty()) {
+            _own_weights.choose(id, feature_weights_switch());
+            return;
+        }
+    _feat_download.start(sfm_feature_downloads(_sfm_job.features, _sfm_job.matcher));
+}
+
+// A LoMa file for another variant moves the frontend to the one the list has:
+// the matcher itself, or the variant whose descriptor it is.
+OwnWeightsSwitch GuiApp::feature_weights_switch() {
+    auto variant = [](const std::string& id) {
+        for (int i = 0; i < (int)std::size(kSfmFeatures); ++i) {
+            const std::string f = kSfmFeatures[i];
+            const std::vector<std::string> reads = sfm_own_weights(i, 0);
+            if (f.rfind("loma", 0) == 0 && (f == id || (!reads.empty() && reads.front() == id)))
+                return i;
+        }
+        return -1;
+    };
+    return {[variant](const std::string& id) { return variant(id) >= 0; },
+            [this, variant](const std::string& id) { _sfm_job.features = variant(id); }};
 }
 
 // The detector and, with LightGlue, the matcher: what they cost and a button
@@ -249,10 +269,14 @@ void GuiApp::draw_feature_download() {
         ImGui::PopID();
         return;
     }
+    // The user's files, one row each; a LoMa bundle fills all three.
+    const std::vector<std::string> own = sfm_own_weights(_sfm_job.features, _sfm_job.matcher);
+    for (const std::string& id : own) _own_weights.draw_row(id, feature_weights_switch());
     if (!feature_model_missing()) {
-        ui::TextColored(kOk, dmsg::feat_model_ready);
+        if (own.empty()) ui::TextColored(kOk, dmsg::feat_model_ready);
         return;
     }
+    if (sfm_feature_downloads(_sfm_job.features, _sfm_job.matcher).empty()) return;
     uint64_t bytes = 0;
     for (const PendingDownload& d :
          sfm_feature_downloads(_sfm_job.features, _sfm_job.matcher))

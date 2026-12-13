@@ -132,7 +132,7 @@ macOS has only the one backend, so it builds into `build/` rather than into a pe
 
 `-DSS_ENABLE_PATENTED=ON` enables decoding video on the GPU instead of shelling out to ffmpeg (about 15x faster frame extraction, and without need to install ffmpeg). However, AVC/HEVC bitstream parsers carry third-party patent exposure. If you turn this on, you are responsible for ensuring compliance with local patent laws regarding AVC/HEVC playback.
 
-Masking needs a SAM checkpoint, which the GUI downloads on first use and caches. The checkpoints are Meta's models under Meta's licenses &ndash; SAM 2.1 is Apache-2.0, SAM 3 is under Meta's own, non-standard license. They are never bundled, and the GUI shows the terms before fetching anything. On the command line, point `--model` at a file you downloaded yourself.
+Masking with SAM 2.1 needs a checkpoint, which the GUI downloads on first use and caches; `spirula --licenses` prints its license and those of the other models Spirula can download. Some models are never downloaded: SAM 3, MoGe-2 and MoGe-3, Metric3D v2, RoMa v2, LoMa and FlexGlue read a weights file you choose on your disk, in the app or with `spirula weights set <model> <file>`. You are responsible for checking that a file's license allows your use of it. Checkpoints in PyTorch, safetensors or ONNX form are read where the model supports it, and a file that matches no published download is used with a warning.
 
 </details>
 

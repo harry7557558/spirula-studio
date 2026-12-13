@@ -12,7 +12,8 @@
 #include "app/gui/Ui.h"
 #include "app/gui/ViewBookmarks.h"
 #include "checkpoint/Resume.h"
-#include "core/LicenseConsent.h"
+#include "core/SettingsPath.h"
+#include "core/ModelWeights.h"
 #include "data/Json.h"
 #include "dense/Clouds.h"
 #include "i18n/Locale.h"
@@ -50,7 +51,11 @@ namespace gui {
 // ===========================================================================
 
 GuiApp::GuiApp() {
-    init_dense();
+    _own_weights.set_dialog(
+        [this](const std::string& title, const std::string& dir) {
+            open_pick(PickAction::OwnWeights, title, FileDialog::Mode::File, {}, dir);
+        },
+        [this] { return _dialog.is_open(); });
     load_settings();
     for (const std::string& product : app::vulkan_layers_turned_off())
         log(spirula::i18n::format(spirula::i18n::msg::log::vk_layer_turned_off, {product}));
@@ -288,7 +293,7 @@ void GuiApp::load_settings() {
         else if (k == "batch_command") _batch_cmd = unescape_setting(v);
         else if (k == "dataset_finish_command") _dataset_finish_command = unescape_setting(v);
         else if (k == "additional_gpus") _additional_gpus = unescape_setting(v);
-        // accepted_license= is read from the file on demand (license_accepted).
+        // model_weights.* are read from the file on demand (core/ModelWeights.h).
         else if (k == "lang" && !v.empty()) saved_lang = v;
         else if (k == "ui_scale") _scale.set_user(std::clamp((float)atof(v.c_str()),
                                                              0.0f, 3.0f));
@@ -343,11 +348,11 @@ void GuiApp::load_settings() {
 }
 
 void GuiApp::save_settings() {
-    // Read before the file is truncated: the CLI may have added to it since load.
-    const std::vector<std::string> accepted = spirula::license::accepted_all();
+    // Read before the file is replaced: the CLI may have added to it since load.
+    const auto weights = spirula::weights::remembered_all();
     // Written beside and renamed over: a crash or a full disk mid-write must not
-    // leave a truncated gui.conf, which would also forget every accepted licence.
-    const std::string tmp = spirula::license::scratch_path_for(settings_path());
+    // leave a truncated gui.conf, which would also forget every chosen weights file.
+    const std::string tmp = spirula::scratch_path_for(settings_path());
     FILE* f = std::fopen(tmp.c_str(), "w");
     if (!f) return;
     _recent.write_settings(f);
@@ -389,8 +394,8 @@ void GuiApp::save_settings() {
     for (const auto& [key, dir] : _dialog_dirs)
         std::fprintf(f, "%s%s=%s\n", kDirPrefix, key.c_str(), dir.c_str());
     write_screenshot_settings(f, _shot);
-    for (const auto& l : accepted)
-        std::fprintf(f, "accepted_license=%s\n", l.c_str());
+    for (const auto& [id, path] : weights)
+        std::fprintf(f, "%s%s=%s\n", spirula::weights::kKeyPrefix, id.c_str(), path.c_str());
     const bool ok = std::ferror(f) == 0;
     const bool closed = std::fclose(f) == 0;
     std::error_code ec;
@@ -476,10 +481,7 @@ std::string GuiApp::state_json() {
     out += ",\"model_path\":" + quoted(selected_mask_model().model);
     out += ",\"model_download\":\"";
     out += kDownload[(int)_download.state()];
-    out += "\",\"license_prompt\":" + quoted(_license_prompt);
-    out += ",\"license_tick\":";
-    out += _license_tick ? "true" : "false";
-    out += ",\"license_notice\":" + quoted(_license_notice);
+    out += "\",\"own_weights\":" + quoted(_own_weights.pending());
     out += ",\"batch_fetching\":";
     out += _batch_fetching ? "true" : "false";
     // Index order is the declaration order of mask::CanvasMode.
@@ -733,8 +735,9 @@ void GuiApp::frame() {
                                    me && me->text_prompts && me->kind == MaskModelKind::Sam);
         _mask_editor.draw();
     }
-    // After every screen and the editor, so either can raise the one consent modal.
-    draw_license_modal();
+    // After every screen and the editor, so either can raise the weights-file modal.
+    _own_weights.draw_modal();
+    for (const std::string& line : _own_weights.drain_log()) log(line);
 
     if (_dialog.draw()) handle_dialog_result(_dialog.results());
     // The save dialog steps aside while the folder picker is up; bring it
@@ -905,17 +908,14 @@ void GuiApp::draw_render_exit_modal() {
 void GuiApp::open_resume(const std::string& path) {
     if (path.empty() || native_work_busy() || training_busy()) return;
     TrainConfig cfg;
-    std::string preset = _preset;
+    std::string preset;
     try {
         TrainConfig request;
         request.resume = path;
         request.finish_command = _cfg.finish_command;
-        cfg = ckpt::build_resume_config(request, "", {});
+        cfg = ckpt::build_resume_config(request, "", {}, &preset);
         if (!fs::is_directory(fs::u8path(cfg.data)))
             throw std::runtime_error("the run's dataset folder no longer exists: " + cfg.data);
-        const auto run = ckpt::resolve_checkpoint(path).run_dir;
-        if (const auto* name = json_parse_file((run / "config.json").string()).find("preset"))
-            if (!name->as_string().empty()) preset = name->as_string();
     } catch (const std::exception& e) {
         _resume_error = i18n::format(msg::resume_failed, {e.what()});
         _open_resume_error = true;

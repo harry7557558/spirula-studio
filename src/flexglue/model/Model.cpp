@@ -5,7 +5,7 @@
 
 #include "flexglue/FlexGlue.h"
 
-#include "flexglue/model/Fetch.h"
+#include "flexglue/model/Variants.h"
 #include "nn/Blocks.h"
 #include "nn/Ops.h"
 #include "nn/Tensor.h"

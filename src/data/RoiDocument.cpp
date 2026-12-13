@@ -2,7 +2,9 @@
 
 #include "data/RoiDocument.h"
 
+#include "data/ImageDiscovery.h"
 #include "data/JsonWrite.h"
+#include "i18n/catalog/Log.h"
 
 #include <algorithm>
 #include <cctype>
@@ -376,7 +378,7 @@ std::vector<std::string> list_roi_files(const std::string& dataset_dir) {
     std::vector<std::string> out;
     std::error_code ec;
     for (const fs::directory_entry& e : fs::directory_iterator(roi_folder(dataset_dir), ec)) {
-        if (!e.is_regular_file(ec)) continue;
+        if (!e.is_regular_file(ec) || image_discovery::is_hidden(e.path())) continue;
         std::string ext = e.path().extension().string();
         for (char& c : ext) c = (char)std::tolower((unsigned char)c);
         if (ext == ".json") out.push_back(e.path().lexically_normal().string());
@@ -423,6 +425,26 @@ RoiChoice resolve_roi_setting(const std::string& setting, const std::string& dat
     }
     c.path = setting;
     return c;
+}
+
+std::shared_ptr<const Region> read_roi_choice(const RoiChoice& choice) {
+    if (choice.path.empty()) return nullptr;
+    std::error_code ec;
+    if (!fs::is_regular_file(choice.path, ec))
+        throw std::runtime_error(i18n::format(i18n::msg::log::roi_file_missing, {choice.path}));
+    std::string err;
+    std::shared_ptr<const Region> r = region_from_json(
+        json_parse_file(choice.path), fs::path(choice.path).parent_path().string(), err);
+    if (!r) throw std::runtime_error(choice.path + ": " + err);
+    return r;
+}
+
+std::string roi_setting_of(const RoiChoice& choice, const std::string& dataset_dir) {
+    if (choice.path.empty()) return "off";
+    std::error_code ec;
+    const fs::path path = fs::absolute(choice.path, ec).lexically_normal();
+    const fs::path rel = path.lexically_relative(fs::absolute(dataset_dir, ec).lexically_normal());
+    return rel.empty() || *rel.begin() == ".." ? path.string() : rel.generic_string();
 }
 
 }  // namespace spirula

@@ -219,6 +219,8 @@ bool Masker::init(const MaskOptions& o, std::string& error) {
     impl_->subject_mode = is_subject_model(o.model);
     // BiRefNet reads no words, so it has none to find the sky with.
     if (impl_->subject_mode) impl_->feat.clear();
+    // BiRefNet and Grounding DINO load before the SAM session would freeze the device.
+    if (!freeze_device(o.device, error, o.validate, o.profile)) return false;
     try {
         if (impl_->subject_mode) {
             if (impl_->loaded_subject != o.model) {

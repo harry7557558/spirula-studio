@@ -40,6 +40,7 @@
 #include <string>
 #include <vector>
 
+#include "data/ImageDiscovery.h"
 #include "sfm/core/Features.h"
 
 namespace sfm {
@@ -306,6 +307,7 @@ private:
         for (auto it = std::filesystem::recursive_directory_iterator(dir_, ec);
              it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
             if (ec) break;
+            if (image_discovery::skip_ignored(it)) continue;
             if (!it->is_regular_file(ec)) continue;
             const std::string rel = it->path().lexically_relative(dir_).generic_string();
             const std::string low = lowerStr(rel);

@@ -434,8 +434,8 @@ between the two loaders in both precisions.
   open. No failing comparison was renamed as a pass.
 - A public-scene CUDA smoke training completes; broader hardware, other
   platforms and full-preset validation on more devices remain open.
-- The official download uses the existing consent UI with both model terms,
-  pinned size and SHA-256 validation; the shared downloader test covers
+- The checkpoint is the user's own file (`spirula weights`); a SHA-256 that is
+  not the official file's gives a warning. The shared downloader test covers
   cancellation and checksum rejection, not a live network download.
 - Large mixed-scene quality and performance of final fusion, preview overhead,
   uncontended mixed-versus-FP32 throughput, masked-area leakage and
