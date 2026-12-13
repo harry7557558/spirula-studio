@@ -1279,6 +1279,8 @@ void SfmRunner::run(SfmJob job) {
 
         if (reads_photos_in_place(job.prep.inputs, job.prep.photo_import))
             log(fmt(lmsg::photos_referenced_in_place, {prep.image_dir_cfg}));
+        write_record_folders(ws.string(),
+                             {prep.image_dir_cfg, prep.mask_dir_cfg, prep.mask_dir_flipped});
 
         workspace_lock.reset();
         set_stage(Stage::Finishing, lmsg::stage_done.get());

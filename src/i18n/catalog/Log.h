@@ -1712,36 +1712,19 @@ SS_MSG(sfm_partial,
        "ama boşluklar olacak."));
 
 SS_MSG(photos_referenced_in_place,
-    EN("Note: the photos are referenced where they are. If you reopen this "
-       "dataset later, set image_dir to {0} under the dataset options."),
-    JA("メモ: 写真は元の場所を参照しています。あとでこのデータセットを開き直す"
-       "ときは、データセット設定の image_dir に {0} を指定してください。"),
-    ZH_HANS("提示：照片是就地引用的。以后重新打开这个数据集时，请在数据集选项里"
-            "把 image_dir 设为 {0}。"),
-    ZH_HANT("提示：照片是就地引用的。以後重新開啟這個資料集時，請在資料集選項裡"
-            "把 image_dir 設為 {0}。"),
-    KO("참고: 사진은 원래 자리를 참조합니다. 나중에 이 데이터셋을 다시 열 때는 "
-       "데이터셋 옵션의 image_dir을 {0}(으)로 지정하세요."),
-    DE("Hinweis: Die Fotos werden dort referenziert, wo sie liegen. Wenn Sie "
-       "diesen Datensatz später wieder öffnen, setzen Sie image_dir in den "
-       "Datensatzoptionen auf {0}."),
-    FR("Note : les photos sont référencées là où elles sont. Si vous rouvrez ce "
-       "jeu de données plus tard, réglez image_dir sur {0} dans ses options."),
-    ES("Nota: las fotos se referencian donde están. Si vuelve a abrir este "
-       "conjunto de datos más adelante, ponga image_dir en {0} dentro de sus "
-       "opciones."),
-    PT("Nota: as fotos são referenciadas onde estão. Se reabrir este conjunto "
-       "de dados mais tarde, defina image_dir como {0} nas opções dele."),
-    IT("Nota: le foto sono referenziate dove si trovano. Se riapre questo set "
-       "di dati più avanti, imposti image_dir su {0} tra le sue opzioni."),
-    NL("Let op: de foto's worden op hun eigen plek aangehaald. Als u deze "
-       "dataset later opnieuw opent, zet image_dir dan op {0} bij de "
-       "datasetopties."),
-    RU("Примечание: фотографии используются там, где лежат. Если позже откроете "
-       "этот набор данных снова, укажите в его параметрах image_dir = {0}."),
-    TR("Not: fotoğraflar bulundukları yerden kullanılıyor. Bu veri kümesini "
-       "sonra yeniden açarsanız, veri kümesi seçeneklerinde image_dir değerini "
-       "{0} yapın."));
+    EN("Note: the photos are referenced where they are ({0})."),
+    JA("メモ: 写真は元の場所を参照しています（{0}）。"),
+    ZH_HANS("提示：照片是就地引用的（{0}）。"),
+    ZH_HANT("提示：照片是就地引用的（{0}）。"),
+    KO("참고: 사진은 원래 자리를 참조합니다({0})."),
+    DE("Hinweis: Die Fotos werden dort referenziert, wo sie liegen ({0})."),
+    FR("Note : les photos sont référencées là où elles sont ({0})."),
+    ES("Nota: las fotos se referencian donde están ({0})."),
+    PT("Nota: as fotos são referenciadas onde estão ({0})."),
+    IT("Nota: le foto sono referenziate dove si trovano ({0})."),
+    NL("Let op: de foto's worden op hun eigen plek aangehaald ({0})."),
+    RU("Примечание: фотографии используются там, где лежат ({0})."),
+    TR("Not: fotoğraflar bulundukları yerden kullanılıyor ({0})."));
 
 // {0} the port.
 SS_MSG(web_viewer_at,

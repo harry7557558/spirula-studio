@@ -604,32 +604,32 @@ SS_MSG(data_format_help,
        "bırakın."));
 
 SS_MSG(image_dir,
-    EN("Image subfolder"), JA("画像のサブフォルダ"), ZH_HANS("图像子文件夹"),
-    ZH_HANT("影像子資料夾"), KO("이미지 하위 폴더"),
-    DE("Bilder-Unterordner"), FR("Sous-dossier des images"),
-    ES("Subcarpeta de imágenes"), PT("Subpasta de imagens"),
-    IT("Sottocartella delle immagini"), NL("Submap met beelden"),
-    RU("Подпапка изображений"), TR("Görüntü alt klasörü"));
+    EN("Image folder"), JA("画像フォルダ"), ZH_HANS("图像文件夹"),
+    ZH_HANT("影像資料夾"), KO("이미지 폴더"),
+    DE("Bilderordner"), FR("Dossier des images"),
+    ES("Carpeta de imágenes"), PT("Pasta de imagens"),
+    IT("Cartella delle immagini"), NL("Map met beelden"),
+    RU("Папка изображений"), TR("Görüntü klasörü"));
 SS_MSG(image_dir_help,
-    EN("Subfolder holding the training images, for COLMAP and Metashape datasets."),
-    JA("学習画像が入っているサブフォルダです。COLMAP と Metashape のデータセッ"
+    EN("Folder holding the training images, for COLMAP and Metashape datasets."),
+    JA("学習画像が入っているフォルダです。COLMAP と Metashape のデータセッ"
        "トで使います。"),
-    ZH_HANS("存放训练图像的子文件夹，用于 COLMAP 和 Metashape 数据集。"),
-    ZH_HANT("存放訓練影像的子資料夾，用於 COLMAP 和 Metashape 資料集。"),
-    KO("학습 이미지가 들어 있는 하위 폴더입니다. COLMAP과 Metashape 데이터셋에"
+    ZH_HANS("存放训练图像的文件夹，用于 COLMAP 和 Metashape 数据集。"),
+    ZH_HANT("存放訓練影像的資料夾，用於 COLMAP 和 Metashape 資料集。"),
+    KO("학습 이미지가 들어 있는 폴더입니다. COLMAP과 Metashape 데이터셋에"
        "서 씁니다."),
-    DE("Unterordner mit den Trainingsbildern, bei COLMAP- und Metashape-Datensätzen."),
-    FR("Sous-dossier contenant les images d'entraînement, pour les jeux de données "
+    DE("Ordner mit den Trainingsbildern, bei COLMAP- und Metashape-Datensätzen."),
+    FR("Dossier contenant les images d'entraînement, pour les jeux de données "
        "COLMAP et Metashape."),
-    ES("Subcarpeta con las imágenes de entrenamiento, para conjuntos de datos "
+    ES("Carpeta con las imágenes de entrenamiento, para conjuntos de datos "
        "COLMAP y Metashape."),
-    PT("Subpasta com as imagens de treinamento, para conjuntos de dados COLMAP "
+    PT("Pasta com as imagens de treinamento, para conjuntos de dados COLMAP "
        "e Metashape."),
-    IT("Sottocartella con le immagini di addestramento, per i set di dati COLMAP "
+    IT("Cartella con le immagini di addestramento, per i set di dati COLMAP "
        "e Metashape."),
-    NL("Submap met de trainingsbeelden, voor COLMAP- en Metashape-datasets."),
-    RU("Подпапка с обучающими изображениями — для наборов COLMAP и Metashape."),
-    TR("Eğitim görüntülerini içeren alt klasör; COLMAP ve Metashape veri kümeleri "
+    NL("Map met de trainingsbeelden, voor COLMAP- en Metashape-datasets."),
+    RU("Папка с обучающими изображениями — для наборов COLMAP и Metashape."),
+    TR("Eğitim görüntülerini içeren klasör; COLMAP ve Metashape veri kümeleri "
        "için."));
 
 SS_MSG(mask_dir,

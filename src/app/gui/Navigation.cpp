@@ -4,6 +4,7 @@
 #include "app/gui/GuiApp.h"
 
 #include "app/CrashLog.h"
+#include "app/gui/DatasetRecord.h"
 #include "data/RoiDocument.h"
 #include "data/SparseEdit.h"
 #include "dense/Artifact.h"
@@ -22,6 +23,99 @@ namespace rmsg = spirula::i18n::msg::render;
 namespace xmsg = spirula::i18n::msg::model_export;
 
 namespace gui {
+
+namespace {
+
+std::string normalize_dataset_key(const std::string& dir) {
+    if (dir.empty()) return {};
+    std::error_code ec;
+    fs::path p = fs::absolute(fs::u8path(dir), ec);
+    if (ec) p = fs::u8path(dir);
+    p = p.lexically_normal().make_preferred();
+    if (p.has_relative_path() && p.filename().empty()) p = p.parent_path();
+    return p.u8string();
+}
+
+}  // namespace
+
+GuiApp::DatasetFolders GuiApp::saved_dataset_folders(const std::string& dir) {
+    const TrainConfig stock;
+    DatasetFolders f{dir, stock.image_dir, stock.mask_dir, false};
+    const DatasetRecord rec = read_dataset_record(dir);
+    if (!rec.present) return f;
+    const RecordFolders rf = resolve_record_folders(rec, dir);
+    if (!rf.image_dir.empty()) f.image_dir = rf.image_dir;
+    if (!rf.mask_dir.empty()) f.mask_dir = rf.mask_dir;
+    f.mask_flipped = rf.mask_flipped;
+    return f;
+}
+
+GuiApp::DatasetFolders GuiApp::resolve_dataset_folders(const std::string& dir) const {
+    DatasetFolders f = saved_dataset_folders(dir);
+    const std::string key = normalize_dataset_key(dir);
+    if (key.empty()) return f;
+    for (const DatasetFolders& entry : _dataset_folders) {
+        if (normalize_dataset_key(entry.dir) != key) continue;
+        if (!entry.image_dir.empty()) f.image_dir = entry.image_dir;
+        if (!entry.mask_dir.empty()) f.mask_dir = entry.mask_dir;
+        f.mask_flipped = entry.mask_flipped;
+        break;
+    }
+    return f;
+}
+
+void GuiApp::remember_dataset_folders(const DatasetFolders& f, bool save) {
+    const std::string key = normalize_dataset_key(f.dir);
+    if (key.empty()) return;
+    const TrainConfig stock;
+    DatasetFolders cur = f;
+    cur.dir = key;
+    if (cur.image_dir.empty()) cur.image_dir = stock.image_dir;
+    if (cur.mask_dir.empty()) cur.mask_dir = stock.mask_dir;
+    const DatasetFolders saved = saved_dataset_folders(f.dir);
+    const bool is_default = cur.image_dir == saved.image_dir &&
+                            cur.mask_dir == saved.mask_dir &&
+                            cur.mask_flipped == saved.mask_flipped;
+    const auto match = [&](const DatasetFolders& o) {
+        return normalize_dataset_key(o.dir) == key;
+    };
+    const auto it = std::find_if(_dataset_folders.begin(), _dataset_folders.end(), match);
+    if (is_default) {
+        if (it == _dataset_folders.end()) return;
+        _dataset_folders.erase(it);
+        if (save) save_settings();
+        return;
+    }
+    if (it != _dataset_folders.end() &&
+        it->image_dir == cur.image_dir &&
+        it->mask_dir == cur.mask_dir &&
+        it->mask_flipped == cur.mask_flipped) {
+        if (it == _dataset_folders.begin()) return;
+        const DatasetFolders same = std::move(*it);
+        _dataset_folders.erase(it);
+        _dataset_folders.insert(_dataset_folders.begin(), same);
+        if (save) save_settings();
+        return;
+    }
+    if (it != _dataset_folders.end()) _dataset_folders.erase(it);
+    _dataset_folders.insert(_dataset_folders.begin(), std::move(cur));
+    if (_dataset_folders.size() > kMaxDatasetFolders)
+        _dataset_folders.resize(kMaxDatasetFolders);
+    if (save) save_settings();
+}
+
+void GuiApp::forget_dataset_folders(const std::string& dir) {
+    const std::string key = normalize_dataset_key(dir);
+    if (key.empty()) return;
+    const size_t before = _dataset_folders.size();
+    _dataset_folders.erase(
+        std::remove_if(_dataset_folders.begin(), _dataset_folders.end(),
+                       [&](const DatasetFolders& o) {
+                           return normalize_dataset_key(o.dir) == key;
+                       }),
+        _dataset_folders.end());
+    if (_dataset_folders.size() != before) save_settings();
+}
 
 bool GuiApp::training_busy() const {
     TrainRunner::Phase ph = _runner.phase();
@@ -60,12 +154,14 @@ void GuiApp::open_dataset(std::string dir, std::string image_dir,
         _app_seed = spirula::dense::kSparseSeed;
         _cfg.seed_pointcloud = _app_seed;
     }
-    // A run hands its (possibly external) image and mask folders over in
-    // memory, so photos indexed in place keep their masks there too. Otherwise
-    // the dataparser defaults apply, editable under Advanced.
-    _cfg.image_dir = !image_dir.empty() ? image_dir : _defaults.image_dir;
-    _cfg.mask_dir = !mask_dir.empty() ? mask_dir : _defaults.mask_dir;
-    _cfg.flip_mask = mask_flipped;
+    // Restore saved or remembered external image/mask folders when the caller
+    // did not pass them explicitly (e.g. File > Open Dataset, Recent, or drop).
+    const DatasetFolders resolved = resolve_dataset_folders(dir);
+    _cfg.image_dir = !image_dir.empty() ? image_dir : resolved.image_dir;
+    _cfg.mask_dir = !mask_dir.empty() ? mask_dir : resolved.mask_dir;
+    _cfg.flip_mask = !mask_dir.empty() ? mask_flipped
+                    : image_dir.empty() ? resolved.mask_flipped
+                                        : false;
     // Output defaults to beside the dataset, not a CWD-relative "outputs" that
     // a desktop launch hides. Follows the dataset unless the user changed it.
     if (_cfg.output_dir_prefix == "outputs" ||
