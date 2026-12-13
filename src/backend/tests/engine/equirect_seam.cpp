@@ -1,6 +1,8 @@
 // An equirect render turned half a turn about its vertical is the same picture
 // rolled by half its width. Splats in a shell round the camera cross the seam,
-// so the edge columns hold only if each primitive draws across it.
+// so the edge columns hold only if each primitive draws across it. The summed
+// image is then the same function of the splats from either camera, so each
+// splat's gradient must match too (direct panorama training runs the backward).
 //
 //   ./equirect_seam
 
@@ -55,11 +57,17 @@ int main() {
     const float f = W / (2.0f * 3.14159265358979f);
     std::vector<float> intr = {f, f, W / 2.0f, H / 2.0f, f, f, W / 2.0f, H / 2.0f};
     std::vector<float> dist(C * kCameraDistortionParams, 0.0f);
-    set_camera_params(W, H, "EQUIRECTANGULAR", "NONE", ttv(vm.data(), {C, 4, 4}),
-                      ttv(intr.data(), {C, 4}), ttv(dist.data(), {C, kCameraDistortionParams}));
+    auto set_cameras = [&](int first, int count) {
+        set_camera_params(W, H, "EQUIRECTANGULAR", "NONE",
+                          ttv(vm.data() + 16 * first, {count, 4, 4}),
+                          ttv(intr.data() + 4 * first, {count, 4}),
+                          ttv(dist.data() + kCameraDistortionParams * first,
+                              {count, kCameraDistortionParams}));
+    };
 
     int failures = 0;
-    for (const char* prim : {"3dgs", "mip", "3dgut"}) {
+    for (const char* prim : {"3dgs", "mip", "3dgut", "2dgs"}) {
+        set_cameras(0, C);
         forward_3dgs(prim, 3, false);
         backend::device_synchronize();
         if (const char* err = backend::last_error()) {
@@ -95,6 +103,38 @@ int main() {
         std::printf("%-5s: seam columns mean %.2e max %.2e, rest mean %.2e  %s\n", prim, edge,
                     edge_max, rest, ok ? "ok" : "FAILED");
         failures += ok ? 0 : 1;
+
+        // d(sum of the image)/d(splat) from each camera alone.
+        const int64_t M = engine_get_max_num_splats();
+        std::vector<float> grad[2];
+        for (int c = 0; c < C; c++) {
+            set_cameras(c, 1);
+            forward_3dgs(prim, 3, false);
+            std::vector<float> v_rgb(H * W * 3, 1.0f), v_zero(H * W, 0.0f);
+            engine_backward_from_render_grad(ttv(v_rgb.data(), {1, H, W, 3}),
+                                             ttv(v_zero.data(), {1, H, W, 1}),
+                                             ttv(v_zero.data(), {1, H, W, 1}));
+            backend::device_synchronize();
+            std::vector<float> gm(M * 3), gq(M * 4), gs(M * 3), go(M), gd(M * 3),
+                gsh(M * engine_get_num_sh() * 3);
+            engine_copy_grads_to_host(ttv(gm.data(), {M, 3}), ttv(gq.data(), {M, 4}),
+                                      ttv(gs.data(), {M, 3}), ttv(go.data(), {M, 1}),
+                                      ttv(gd.data(), {M, 3}), ttv(gsh.data(), {M, engine_get_num_sh(), 3}));
+            for (const auto* g : {&gm, &gq, &gs, &go, &gd})
+                grad[c].insert(grad[c].end(), g->begin(), g->begin() + N * (g->size() / M));
+        }
+        double num = 0, den = 0, worst = 0, scale = 0;
+        for (size_t i = 0; i < grad[0].size(); i++) {
+            const double d = grad[0][i] - grad[1][i];
+            num += d * d, den += (double)grad[0][i] * grad[0][i];
+            worst = std::max(worst, std::fabs(d));
+            scale = std::max(scale, (double)std::fabs(grad[0][i]));
+        }
+        const double rel = std::sqrt(num / std::max(den, 1e-30)), rel_max = worst / scale;
+        const bool gok = rel < 1e-3 && rel_max < 1e-2;
+        std::printf("%-5s: gradients rel %.2e, max %.2e of the largest  %s\n", prim, rel,
+                    rel_max, gok ? "ok" : "FAILED");
+        failures += gok ? 0 : 1;
     }
     std::printf(failures ? "equirect_seam: FAILED\n" : "equirect_seam: PASSED\n");
     return failures ? 1 : 0;

@@ -46,7 +46,8 @@ void rasterize_to_pixels_bwd_kernel_wrapper(
     float *__restrict__ o_accum_weight_den,
     float *__restrict__ o_max_weight,
     const float max_weight_scale,
-    const float kernel_cut
+    const float kernel_cut,
+    const float wrap_x
 );
 
 template <typename SplatPrimitive, DistortionType dist_type, DensifyAccumMode accum_mode, bool output_median>
@@ -83,7 +84,8 @@ inline void launch_rasterize_to_pixels_bwd_kernel(
     float* o_accum_weight_den,
     float* o_max_weight,
     float max_weight_scale,
-    float kernel_cut
+    float kernel_cut,
+    float wrap_x
 ) {
     // Use the runtime cur_num_splats for the non-packed stride. The forward
     // splat buffers (splat_wbuffer) are pre-allocated to max_num_splats, but
@@ -115,7 +117,7 @@ inline void launch_rasterize_to_pixels_bwd_kernel(
         v_dist_rgb_per_depth,
         v_splat_wbuffer, v_splat_sbuffer,
         o_accum_weight, o_accum_weight_den,
-        o_max_weight, max_weight_scale, kernel_cut
+        o_max_weight, max_weight_scale, kernel_cut, wrap_x
     );
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
@@ -148,6 +150,7 @@ inline std::tuple<
     DeviceVector<float> max_weight,
     float max_weight_scale,
     float kernel_cut,
+    float wrap_x,
     // gradients of outputs
     RenderOutput::TensorTuple v_render_outputs,
     const DeviceTensor3D<float> v_render_Ts,
@@ -200,7 +203,7 @@ inline std::tuple<
         v_distortion_outputs, v_dist_rgb_per_depth,
         v_splats_w.value(), v_splats_s.value(),
         aw, aw_den,
-        max_weight.data_ptr(), max_weight_scale, kernel_cut
+        max_weight.data_ptr(), max_weight_scale, kernel_cut, wrap_x
     );
 
     return std::make_tuple(
@@ -239,6 +242,8 @@ inline std::tuple<
     float max_weight_scale,
     // Primitive3DGS::kernel_vis: > 0 cut and renormalized, 0 the full gaussian
     float kernel_cut,
+    // > 0: x repeats every wrap_x pixels (an equirect panorama), as in the forward
+    float wrap_x,
     // gradients of outputs
     RenderOutput::TensorTuple v_render_outputs,
     const DeviceTensor3D<float> v_render_Ts,
@@ -272,7 +277,7 @@ inline std::tuple<
         macro_log2,
         render_Ts, last_ids, render_outputs_tuple, distortion_fwd_outputs,
         DeviceTensor3D<float>(), accum_weight_map, max_weight, max_weight_scale, kernel_cut,
-        v_render_outputs, v_render_Ts, v_median, v_distortion_outputs,
+        wrap_x, v_render_outputs, v_render_Ts, v_median, v_distortion_outputs,
         v_dist_rgb_per_depth, v_splats_w, v_splats_s
     );
     return std::make_tuple(v_splats_w_1, v_splats_s_1, accum_weight);
@@ -315,6 +320,8 @@ std::tuple<
     float max_weight_scale,
     // Primitive3DGS::kernel_vis: > 0 cut and renormalized, 0 the full gaussian
     float kernel_cut,
+    // > 0: x repeats every wrap_x pixels (an equirect panorama), as in the forward
+    float wrap_x,
     // gradients of outputs
     RenderOutput::TensorTuple v_render_outputs,
     const DeviceTensor3D<float> v_render_Ts,
@@ -330,7 +337,7 @@ std::tuple<
         macro_log2,
         render_Ts, last_ids, render_outputs_tuple, distortion_fwd_outputs,
         dist_type, accum_weight_map, accum_mode, max_weight, max_weight_scale, kernel_cut,
-        v_render_outputs, v_render_Ts,
+        wrap_x, v_render_outputs, v_render_Ts,
         v_median, v_distortion_outputs, v_dist_rgb_per_depth, v_splats_w, v_splats_s
     );
 }

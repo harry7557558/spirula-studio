@@ -503,7 +503,7 @@ void forward_3dgs(
         !engine_primitive_eval3d(primitive) &&
                 engine().camera.model == CameraModelType::EQUIRECTANGULAR
             ? (float)engine().camera.width : 0.0f;
-    ellipse.wrap_x = wrap_x;
+    ellipse.wrap_x = engine().fwd.wrap_x = wrap_x;
     ellipse.by_tile_only = stochastic && !_engine_stochastic_depth_sorted();
 
     auto& bin = bin_choice();
