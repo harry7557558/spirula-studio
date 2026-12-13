@@ -7,6 +7,8 @@
 #include "checkpoint/SplatFormats.h"
 #include "checkpoint/SplatPly.h"
 #include "checkpoint/SplatYUp.h"
+#include "core/WebpReader.h"
+#include "core/WebpWriter.h"
 #include "data/JsonWrite.h"
 #include "mesh/MeshImport.h"
 #include "external/miniz.h"
@@ -453,6 +455,38 @@ int main() {
                     if (std::fabs(sigmoid(c.opacities[i]) - expected[first + i]) < 1e-6f) ++rows;
             });
             check(rows == 4, "linear opacity PLY chunks");
+        }
+    }
+    {
+        // splat-transform's decimated SOG v3: bytes past 204 and meta.opacity.max read as opacity 1.
+        const fs::path meta = dir / "over_one" / "meta.json", sh0 = meta.parent_path() / "sh0.webp";
+        SplatWriteOptions o;
+        o.format = SplatFormat::Sog;
+        o.sog_version = 3;
+        write_splat(make_cloud(4, 0, "", 3), meta.string(), o);
+        const auto webp = codec::read_file(sh0.string());
+        std::vector<uint8_t> rgba, encoded;
+        int w = 0, h = 0;
+        const uint8_t bytes[] = {102, 204, 230, 255};
+        bool ok = decode_webp_lossless(webp.data(), webp.size(), rgba, w, h) && w * h >= 4;
+        for (int i = 0; ok && i < 4; ++i) rgba[size_t(i) * 4 + 3] = bytes[i];
+        ok = ok && encode_webp_lossless(rgba.data(), rgba.size(), w, h, 4, encoded);
+        if (!ok) throw std::runtime_error("cannot rewrite the test SOG's sh0.webp");
+        codec::write_file(sh0.string(), encoded);
+        auto text = codec::read_file(meta.string());
+        const std::string max = "\"opacity\":{\"max\":1.5625},";
+        text.insert(text.begin() + 1, max.begin(), max.end());
+        codec::write_file(meta.string(), text);
+        try {
+            check(splat_file_info(meta.string()).num == 4, "SOG opacity above 1: inspection");
+            const SplatCloud c = read_splat(meta.string());
+            const float expected[] = {0.25f, 1.f, 1.f, 1.f};
+            bool clamped = c.num == 4;
+            for (int i = 0; clamped && i < 4; ++i)
+                clamped = std::isfinite(c.opacities[i]) && std::fabs(sigmoid(c.opacities[i]) - expected[i]) < 1e-6f;
+            check(clamped, "SOG opacity above 1 reads clamped to 1");
+        } catch (const std::exception& e) {
+            check(false, std::string("SOG opacity above 1: ") + e.what());
         }
     }
     {

@@ -22,8 +22,9 @@ it, and a note with a folder button says when it ends. Any of these files also
 opens in the desktop viewer and the web viewer.
 
 PLY imports accept SuperSplat's `opacity_linear`, including when `opacity` is
-also present. Values above 1 are clamped to 1: Spirula cannot represent the
-opaque core of a Gaussian with opacity above 1.
+also present, and SOG v3 imports accept opacity bytes above 204 (decimated
+scenes, up to 1.5625). Values above 1 are clamped to 1, as the SOG spec asks of
+a renderer without its opaque-core profile: Spirula cannot represent it.
 
 ## Frames
 

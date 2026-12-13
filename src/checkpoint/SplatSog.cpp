@@ -107,7 +107,7 @@ int sog_version(const JsonValue& meta, const std::string& where) {
     return int(version);
 }
 
-SplatFileInfo sog_info(const JsonValue& meta, int version, const std::string& where) {
+SplatFileInfo sog_info(const JsonValue& meta, const std::string& where) {
     SplatFileInfo info;
     info.format = SplatFormat::Sog;
     const double count = need(meta, "count", where).as_double(-1);
@@ -121,8 +121,6 @@ SplatFileInfo sog_info(const JsonValue& meta, int version, const std::string& wh
         const std::string& m = model->as_string();
         info.primitive = m == "antialiased" ? "mip" : m == "2dgs" ? "2dgs" : "";
     }
-    if (const JsonValue* opacity = meta.find("opacity"); opacity && version == 3 && opacity->get_double("max", 1) > 1)
-        throw std::runtime_error(where + ": SOG splats with opacity above 1 (an opaque core) are not supported");
     if (const JsonValue* comments = meta.find("comments"))
         for (const JsonValue& c : comments->arr) info.y_up |= c.as_string() == kYUpComment;
     return info;
@@ -188,7 +186,7 @@ private:
     template <class Load>
     void read(const JsonValue& meta, Load& load, const std::string& where) {
         _version = sog_version(meta, where);
-        info = sog_info(meta, _version, where);
+        info = sog_info(meta, where);
 
         auto texture = [&](const JsonValue& section, size_t file, int* w = nullptr, int* h = nullptr) {
             const JsonValue& files = need(section, "files", where);
@@ -263,7 +261,7 @@ std::vector<float> column(const std::vector<float>& rows, int stride, int k) {
 SplatFileInfo sog_file_info(const std::string& path) {
     return with_sog_input(path, [](const JsonValue& meta, auto&, const std::string& where) {
         const int version = sog_version(meta, where);
-        SplatFileInfo info = sog_info(meta, version, where);
+        SplatFileInfo info = sog_info(meta, where);
         info.sh_degree = sog_sh_degree(meta.find("shN"), version, where);
         return info;
     });
