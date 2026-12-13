@@ -9,6 +9,7 @@
 // predate the `kind` key and a run's config.json has never had one, so a file
 // without it reads as a train preset -- which is what it was.
 
+#include "data/ImageDiscovery.h"
 #include "data/Json.h"
 #include "data/JsonWrite.h"
 
@@ -69,7 +70,7 @@ auto list_preset_files(PresetKind kind, Load load)
     std::error_code ec;
     for (fs::directory_iterator it(preset_dir(kind), ec), end; !ec && it != end;
          it.increment(ec)) {
-        if (!it->is_regular_file(ec)) continue;
+        if (!it->is_regular_file(ec) || image_discovery::is_hidden(it->path())) continue;
         if (it->path().extension() != ".json") continue;
         try {
             out.push_back(load(it->path().string()));

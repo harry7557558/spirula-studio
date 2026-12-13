@@ -421,6 +421,17 @@ int main() {
         check(!sniff_splat_format((dir / "junk.ply").string()), "a point cloud PLY is not a splat file");
         check(!sniff_splat_format((dir / "missing.spz").string()), "a missing file is not a splat file");
     }
+    {
+        // A run of a dataset folder named `.scan` writes `.scan_<date>.ply`.
+        const fs::path dotted = dir / "dotted";
+        fs::create_directories(dotted);
+        write_splat(make_cloud(3, 0, "", 5), (dotted / ".scan_1.ply").string(), {});
+        std::ofstream(dotted / "._.scan_1.ply", std::ios::binary) << "AppleDouble";
+        std::string found;
+        try { found = find_splat(dotted.string()).first; } catch (const std::exception&) {}
+        check(fs::path(found).filename() == ".scan_1.ply",
+              "a dot-named model is found beside its AppleDouble sidecar");
+    }
 
     std::error_code ec;
     fs::remove_all(dir, ec);
