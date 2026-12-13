@@ -310,10 +310,10 @@ struct RenderWorker::Impl {
 #pragma omp parallel for schedule(static) num_threads(spirula::omp_threads())
         for (int64_t i = 0; i < npx; i++) {
             const float a = std::clamp(1.0f - Ts[(size_t)i], 0.0f, 1.0f);
-            // Premultiplied: a colour brighter than its coverage is clamped
-            // to it, or the edge of a faint splat would glow once composited.
+            // Premultiplied over nothing (bg_mode 3): a channel past `a` is an
+            // overbright splat, which the engine's own blend shows as it is.
             for (int c = 0; c < 3; c++)
-                out[(size_t)i * 4 + c] = to8(std::min(rgb[(size_t)i * 3 + c], a));
+                out[(size_t)i * 4 + c] = to8(rgb[(size_t)i * 3 + c]);
             out[(size_t)i * 4 + 3] = to8(a);
         }
         return out;
