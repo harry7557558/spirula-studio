@@ -526,6 +526,11 @@ add_executable(mesh_preview_test
     ${SS_SRC}/app/MeshPreviewFile.cpp)
 ss_configure_app(mesh_preview_test)
 
+# The PPISP exposure the luminance-matched background reads: no device.
+add_executable(background_luma_test ${SS_SRC}/engine/tests/background_luma_test.cpp)
+ss_configure_app(background_luma_test)
+add_test(NAME background_luma_test COMMAND background_luma_test)
+
 # The frame plan: no device, no GUI, and a wrong answer is silent.
 add_executable(frame_motion_test
     ${SS_SRC}/app/tests/frame_motion_test.cpp
