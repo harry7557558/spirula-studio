@@ -49,6 +49,7 @@ struct SparseBaseline {
     std::string meta;                // Nerfstudio / Metashape: the JSON text
     std::string ply_rel;
     ColmapPoints3D cloud;
+    bool cloud_double = false;           // its PLY stores double coordinates
     Sim3 saved;                          // the placement last written over the dataset
     bool images_filtered = false;       // deletions in the published image table
     std::map<std::string, Sim3> dense;   // each dense cloud's placement; one not listed is at `saved`

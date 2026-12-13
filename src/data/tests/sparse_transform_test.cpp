@@ -340,10 +340,10 @@ bool surviving_track_matches(const fs::path& model, bool text, size_t image_coun
 
 void check_mixed_colmap_rig_move(const fs::path& dir, const ParsedDataset& before) {
     const fs::path model = dir / "sparse" / "0";
-    const auto frames_at = [](double first_x) {
+    const auto frames_at = [](double first_x, const std::vector<uint32_t>& ids = {1, 2}) {
         std::string frames;
-        put<uint64_t>(frames, 2);
-        for (uint32_t id : {1u, 2u}) {
+        put<uint64_t>(frames, ids.size());
+        for (uint32_t id : ids) {
             put<uint32_t>(frames, id);
             put<uint32_t>(frames, 1);  // rig ID
             for (double v : {1.0, 0.0, 0.0, 0.0, first_x + (id - 1), 0.0, 5.0})
@@ -390,6 +390,15 @@ void check_mixed_colmap_rig_move(const fs::path& dir, const ParsedDataset& befor
     check(bytes_of(model / "frames.bin") == original && bytes_of(model / "frames.bin.orig") == original &&
               bytes_of(model / "rigs.bin") == rigs,
           "mixed rig: same-baseline undo restores exact frame bytes and retains the backup");
+
+    spirula::SparseKeep drop_b;
+    drop_b.drop_images.push_back("b.jpg");
+    spirula::sparse_write_filtered(dir.string(), drop_b, nullptr, &base);
+    check(parse(dir).num_cameras == 1 && bytes_of(model / "frames.bin") == frames_at(1, {1}),
+          "mixed rig: a deleted image leaves the frame table with its frame");
+    spirula::sparse_write_filtered(dir.string(), {}, nullptr, &base);
+    check(bytes_of(model / "frames.bin") == original && parse(dir).num_cameras == 2,
+          "mixed rig: undoing the deletion restores the frame table");
 }
 
 void check_colmap_table_encodings(const fs::path& root, bool images_text, bool points_text,
@@ -549,28 +558,36 @@ int main() {
         for (bool points_text : {false, true})
             check_colmap_table_encodings(root, images_text, points_text, T);
 
-    for (const std::string format : {"colmap", "nerfstudio"}) {
-        const fs::path dir = root / ("duplicate_image_names_" + format);
-        std::vector<Cam> cameras{cams[0], cams[1]};
-        cameras[0].name = "left/shared.jpg";
-        cameras[1].name = "right/shared.jpg";
-        const auto model = dir / "sparse" / "0";
-        if (format == "colmap") write_colmap(model, cameras, pts, true);
-        else {
-            const double identity[12] = {1,0,0,0, 0,1,0,0, 0,0,1,0};
-            write_nerfstudio(dir, cameras, pts, identity);
-        }
-        const auto original = parse(dir);
-        check(original.image_filenames.size() == 2, format + ": both nested paths parsed");
-        if (original.image_filenames.size() != 2) continue;
+    const fs::path cwd = fs::current_path();
+    fs::create_directories(root / "cwd");
+    for (const std::string format : {"colmap", "nerfstudio"})
+        for (bool relative : {false, true}) {
+            const std::string name = "duplicate_image_names_" + format + (relative ? "_relative" : "");
+            const std::string tag = format + (relative ? ", opened through .." : "");
+            // A relative command-line path reaches the parser as given.
+            fs::current_path(relative ? root / "cwd" : cwd);
+            const fs::path dir = relative ? fs::path("..") / name : root / name;
+            std::vector<Cam> cameras{cams[0], cams[1]};
+            cameras[0].name = "left/shared.jpg";
+            cameras[1].name = "right/shared.jpg";
+            const auto model = dir / "sparse" / "0";
+            if (format == "colmap") write_colmap(model, cameras, pts, true);
+            else {
+                const double identity[12] = {1,0,0,0, 0,1,0,0, 0,0,1,0};
+                write_nerfstudio(dir, cameras, pts, identity);
+            }
+            const auto original = parse(dir);
+            check(original.image_filenames.size() == 2, tag + ": both nested paths parsed");
+            if (original.image_filenames.size() != 2) continue;
 
-        spirula::SparseKeep keep;
-        keep.drop_images.push_back(original.image_filenames.front());
-        spirula::sparse_write_filtered(dir.string(), keep);
-        const auto edited = parse(dir);
-        check(edited.image_filenames == std::vector<std::string>{original.image_filenames.back()},
-              format + ": deleting one resolved path keeps the other camera with the same basename");
-    }
+            spirula::SparseKeep keep;
+            keep.drop_images.push_back(original.image_filenames.front());
+            spirula::sparse_write_filtered(dir.string(), keep);
+            const auto edited = parse(dir);
+            check(edited.image_filenames == std::vector<std::string>{original.image_filenames.back()},
+                  tag + ": deleting one resolved path keeps the other camera with the same basename");
+        }
+    fs::current_path(cwd);
 
     for (bool text : {false, true}) {
         const std::string tag = text ? "COLMAP text" : "COLMAP binary";
@@ -989,6 +1006,22 @@ int main() {
                       tag + ": reopened seed point coordinates");
                 check(reopened.points.rgb == colors, tag + ": reopened seed point colors");
             }
+        }
+
+        {
+            // As `spirula e57` writes it: a double PLY millions of metres out.
+            const fs::path edit_dir = root / "camera_only_double_cloud";
+            const double identity[12] = {1,0,0,0, 0,1,0,0, 0,0,1,0};
+            const std::vector<double> geo{4000000.123456789, -3000000.987654321, 2000000.314159265,
+                                          4000001.5, -3000001.25, 2000001.125};
+            write_nerfstudio(edit_dir, two_cams, geo, identity, "sparse_pc.ply");
+            spirula::write_ply_points((edit_dir / "sparse_pc.ply").string(), geo.data(), colors.data(),
+                                      2, nullptr, nullptr, spirula::PlyCoordinates::Float64);
+            spirula::SparseKeep camera_only;
+            camera_only.drop_images.push_back(two_cams.front().name);
+            spirula::sparse_write_filtered(edit_dir.string(), camera_only);
+            check(read_ply_points((edit_dir / "sparse_pc.ply").string()).xyz == geo,
+                  "double seed PLY: a camera deletion keeps its coordinates exact");
         }
     }
 

@@ -18,9 +18,9 @@ two combos ALIKED is in.
   in `shaders/loma.slang` is DaD's suppression rule and the matcher's
   dual-softmax assignment, both reductions over something that should not be
   materialized.
-- **The checkpoints are the author's own ONNX exports**, fetched from the
-  release COLMAP fetches them from and parsed in process. We host nothing and
-  convert nothing.
+- **The checkpoints are files the user brings** (`spirula weights`): the
+  author's ONNX exports, or a torch.save bundle that holds all three networks,
+  parsed in process. We host, download and convert nothing.
 
 ## What LoMa is
 
@@ -111,7 +111,8 @@ encoding, as it was LightGlue's.
 Loma.h                the public surface: Extractor, Matcher, and the
                         matcher -> descriptor mapping
 Common.h              the names borrowed from nn/, as aliked/Common.h does
-model/Fetch.{h,cpp}   URL + SHA-256 table, cache, download through curl
+model/Variants.{h,cpp} the ids, the published files' SHA-256, which variant a
+                        file holds, and a bundle's tensors under the ONNX names
 model/Weights.{h,cpp} initializers -> device tensors; the hparam derivation;
                         the f16 decision for DINOv2's matrices
 model/Pyramid.h       the VGG encoder and the ConvRefiner cascade, shared by
@@ -178,13 +179,14 @@ Without `--dump` the same run reports 99.0% and a descriptor relative L2 of
 and PIL versus our own bicubic reaching 784, not arithmetic.
 
 ```bash
-./build_vulkan/loma_test                       # cached checkpoints, or SKIP
-./build_vulkan/loma_test --fetch               # download from the LoMa release
-./build_vulkan/loma_test --image IMG.jpg --out /tmp/a.bin
-./build_vulkan/loma_test --matcher loma-b --image IMG.jpg     # the DeDoDe-G path
-./build_vulkan/loma_test --match /tmp/a.bin /tmp/b.bin --out /tmp/m.bin
+./build_vulkan/loma_test                       # SKIP: no weights given
+./build_vulkan/loma_test --bundle loma_B128.pth   # all three from one bundle
+./build_vulkan/loma_test --detector D.onnx --descriptor E.onnx --matcher M.onnx
+./build_vulkan/loma_test --bundle B128.pth --image IMG.jpg --out /tmp/a.bin
+./build_vulkan/loma_test --bundle loma_B.pt --image IMG.jpg   # the DeDoDe-G path
+./build_vulkan/loma_test --bundle B128.pth --match /tmp/a.bin /tmp/b.bin --out /tmp/m.bin
 
-SS_LOMA_F32_WEIGHTS=1 SS_LOMA_DUMP=/tmp/d ./build_vulkan/loma_test --image A.jpg --out /tmp/a.bin
+SS_LOMA_F32_WEIGHTS=1 SS_LOMA_DUMP=/tmp/d ./build_vulkan/loma_test --bundle B128.pth --image A.jpg --out /tmp/a.bin
 python3 tools/loma/compare_ort.py --image A.jpg --ours /tmp/a.bin --dump /tmp/d
 ```
 

@@ -168,6 +168,151 @@ int label_changes(const std::vector<int32_t>& labels) {
     return n;
 }
 
+// A region of interest over x in [5, 25] of the corridor: only the cameras that
+// see it are split, the cut falls in its middle, not the corridor's, and
+// every part's seeds and ring lie inside it.
+void check_region_crop(const Corridor& corr) {
+    using namespace spirula;
+    const ParsedDataset& ds = corr.ds;
+    BoxRegion box;
+    box.center[0] = 15;
+    box.half[0] = 10;
+    box.half[1] = box.half[2] = 3;
+    auto in_box = [&](const double* q) { return box.contains(q); };
+    for (CovisibilitySource source : {CovisibilitySource::Tracks, CovisibilitySource::Projection}) {
+        const std::string name = covisibility_source_name(source);
+        for (PartitionMethod method : {PartitionMethod::Graph, PartitionMethod::ViewGraph, PartitionMethod::Voronoi}) {
+            PartitionOptions opt;
+            opt.parts = 2;
+            opt.source = source;
+            opt.method = method;
+            opt.roi_region = "roi/box.json";
+            const std::string what = name + "/" + partition_method_name(method) + ": ";
+            const RegionCrop crop = crop_to_region(ds, &corr.tracks, box, opt);
+            const ScenePartition p = uncrop_partition(partition_scene(crop.ds, crop.cov, opt), ds, crop);
+            bool frames_ok = crop.cov.source == source && p.frame_label.size() == (size_t)ds.num_cameras;
+            for (int i = 0; i < ds.num_cameras; i++) {
+                const bool sees = p.frame_label[(size_t)i] >= 0;
+                // A camera sees x within 2.5 of its own; 20 points take half a unit.
+                if ((i >= 4 && i <= 26) != sees) frames_ok = false;
+            }
+            check(frames_ok, what + "only the cameras that see the region are in a part");
+            int cut = -1;
+            for (int i = 1; i < ds.num_cameras; i++)
+                if (p.frame_label[(size_t)i] >= 0 && p.frame_label[(size_t)i - 1] >= 0 &&
+                    p.frame_label[(size_t)i] != p.frame_label[(size_t)i - 1])
+                    cut = i;
+            check(p.num_parts == 2 && cut >= 10 && cut <= 20,
+                  what + "the cut halves the region (at camera " + std::to_string(cut) + ")");
+            bool seeds_inside = true, rings_inside = true;
+            for (const auto& pts : p.part_points)
+                for (int64_t i : pts) seeds_inside &= in_box(&ds.points.xyz[(size_t)i * 3]);
+            for (const auto& ring : p.ring)
+                for (int32_t f : ring) rings_inside &= p.frame_label[(size_t)f] >= 0;
+            check(seeds_inside && rings_inside && !p.part_points[0].empty() && !p.part_points[1].empty(),
+                  what + "seeds and rings stay inside the region");
+            bool labelled = p.point_label.size() == (size_t)ds.points.num() && p.options.roi_region == "roi/box.json";
+            for (int32_t l : p.point_label) labelled &= l >= 0 && l < p.num_parts;
+            check(labelled, what + "every point has an owner and the region is recorded");
+            if (source != CovisibilitySource::Tracks || method != PartitionMethod::Graph) continue;
+            const fs::path tmp = fs::temp_directory_path() / "spirula_scene_partition_roi.json";
+            write_partition(p, tmp.string(), "synthetic");
+            const ScenePartition back = read_partition(tmp.string());
+            check(back.frame_label == p.frame_label && back.options.roi_region == p.options.roi_region &&
+                      back.part_points == p.part_points,
+                  "left-out frames and the region round-trip");
+            ParsedDataset part = ds;
+            PartitionApplied a;
+            check(apply_partition(part, back, 0, a) && a.missing == 0 && a.frames_after == (int64_t)back.frames_of(0).size(),
+                  "a part of a cropped split keeps only its frames");
+            fs::remove(tmp);
+            fs::remove(fs::path(tmp).replace_extension(".bin"));
+        }
+    }
+    // Poses only: a frame stays when its rays cross the region.
+    ParsedDataset bare = ds;
+    bare.points = {};
+    PartitionOptions opt;
+    opt.parts = 2;
+    const RegionCrop crop = crop_to_region(bare, nullptr, box, opt);
+    bool facing = crop.cov.source == CovisibilitySource::Proximity;
+    for (int32_t f : crop.frames) facing &= f >= 1 && f <= 29;
+    for (int f = 6; f <= 24; f++) facing &= std::count(crop.frames.begin(), crop.frames.end(), f) == 1;
+    check(facing, "without points, the frames facing the region are kept (" + std::to_string(crop.frames.size()) + ")");
+    BoxRegion away;
+    away.center[0] = 1000;
+    bool threw = false;
+    try { crop_to_region(ds, &corr.tracks, away, opt); } catch (const std::runtime_error&) { threw = true; }
+    check(threw, "a region with no point inside is refused");
+}
+
+// A ball the cameras circle, one third of them farther out: inside a region around the ball,
+// the far third must still own its side rather than nothing.
+void check_region_orbit() {
+    using namespace spirula;
+    ParsedDataset ds;
+    SparseStats tracks;
+    constexpr int kCam = 60, kPts = 3000;
+    std::vector<std::array<double, 3>> eye;
+    for (int i = 0; i < kCam; i++) {
+        const double a = 2.0 * M_PI * i / kCam, r = i < 40 ? 4.0 : 6.0;
+        const double c[3] = {r * std::cos(a), r * std::sin(a), 2.0};
+        double z[3] = {c[0], c[1], c[2]}, x[3] = {-z[1], z[0], 0}, y[3];
+        const double zl = std::sqrt(z[0] * z[0] + z[1] * z[1] + z[2] * z[2]), xl = std::hypot(x[0], x[1]);
+        for (int k = 0; k < 3; k++) z[k] /= zl, x[k] /= xl;
+        y[0] = z[1] * x[2] - z[2] * x[1], y[1] = z[2] * x[0] - z[0] * x[2], y[2] = z[0] * x[1] - z[1] * x[0];
+        const float m[12] = {(float)x[0], (float)y[0], (float)z[0], (float)c[0], (float)x[1], (float)y[1],
+                             (float)z[1], (float)c[1], (float)x[2], (float)y[2], (float)z[2], (float)c[2]};
+        ds.c2w.insert(ds.c2w.end(), m, m + 12);
+        eye.push_back({c[0], c[1], c[2]});
+        ds.camera_models.push_back(0);
+        ds.camera_distortions.push_back(0);
+        ds.image_filenames.push_back("/nowhere/orbit_" + std::to_string(1000 + i) + ".jpg");
+        ds.widths.push_back(500);
+        ds.heights.push_back(500);
+        const float k[4] = {500, 500, 250, 250};
+        ds.intrins.insert(ds.intrins.end(), k, k + 4);
+        for (int j = 0; j < 8; j++) ds.dist_coeffs.push_back(0.0f);
+        ds.train_indices.push_back(i);
+        tracks.image_names.push_back("orbit_" + std::to_string(1000 + i) + ".jpg");
+    }
+    ds.num_cameras = kCam;
+    std::mt19937 rng(7);
+    std::normal_distribution<double> g;
+    tracks.track_beg.push_back(0);
+    for (int j = 0; j < kPts; j++) {
+        double q[3] = {g(rng), g(rng), g(rng)};
+        const double l = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+        for (double& v : q) v /= l;
+        ds.points.xyz.insert(ds.points.xyz.end(), q, q + 3);
+        ds.points.rgb.insert(ds.points.rgb.end(), {128, 128, 128});
+        // A unit ball's point faces outward: the cameras in front of it see it.
+        for (int i = 0; i < kCam; i++)
+            if ((eye[i][0] - q[0]) * q[0] + (eye[i][1] - q[1]) * q[1] + (eye[i][2] - q[2]) * q[2] > 0)
+                tracks.track_image.push_back(i);
+        tracks.track_beg.push_back((int64_t)tracks.track_image.size());
+        tracks.error.push_back(0.5f);
+    }
+    BoxRegion box;
+    box.half[0] = box.half[1] = box.half[2] = 1.5;
+    for (CovisibilitySource source : {CovisibilitySource::Tracks, CovisibilitySource::Proximity})
+        for (PartitionMethod method : {PartitionMethod::ViewGraph, PartitionMethod::Voronoi}) {
+            PartitionOptions opt;
+            opt.parts = 3;
+            opt.source = source;
+            opt.method = method;
+            const RegionCrop crop = crop_to_region(ds, &tracks, box, opt);
+            const ScenePartition p = uncrop_partition(partition_scene(crop.ds, crop.cov, opt), ds, crop);
+            std::vector<int64_t> owned((size_t)std::max(1, p.num_parts), 0);
+            for (int32_t l : p.point_label) owned[(size_t)l]++;
+            const int64_t least = *std::min_element(owned.begin(), owned.end());
+            check(p.num_parts == 3 && least >= kPts / 10,
+                  std::string(covisibility_source_name(source)) + "/" + partition_method_name(method) +
+                      ": every part owns a side of the region (least " + std::to_string(least) + " of " +
+                      std::to_string(kPts) + ")");
+        }
+}
+
 spirula::SplatCloud splats_along_x(double x0, double x1, int n, int sh_degree, float tag) {
     spirula::SplatCloud c;
     c.num = n;
@@ -256,6 +401,8 @@ int main(int argc, char** argv) {
     check_voronoi_graph_free();
     const Corridor corr = make_corridor(60, 40, 5);
     const ParsedDataset& ds = corr.ds;
+    check_region_crop(corr);
+    check_region_orbit();
 
     // ---- tracks -> two parts ----
     PartitionOptions opt;

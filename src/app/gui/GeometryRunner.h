@@ -55,14 +55,18 @@ struct GeometryModel {
     const char* id;               // what --model spells
     const spirula::i18n::Msg* label;
     const spirula::i18n::Msg* blurb;
-    uint64_t bytes;               // the whole download, both files
+    uint64_t bytes;               // what is downloaded; 0 for a file the user brings
 };
 const std::vector<GeometryModel>& geometry_models();
 bool geometry_model_cached(const std::string& id);
 
-// What is left to fetch for `id`, in order; empty when it is all there or
-// `id` is a path the user pointed at. vit-giant2 is two files -- the reader
-// resolves the second one by name, so both land in the same directory.
+// The weights file `id` reads that the user brings (app/OwnWeights.h): the id
+// itself, or MoGe-2 ViT-B for Marigold's depth; empty for a path. The second
+// form only while no file is chosen for it.
+std::string geometry_own_weights(const std::string& id);
+std::string geometry_own_weights_missing(const std::string& id);
+
+// What is left to fetch for `id`: Marigold's install, or nothing.
 std::vector<PendingDownload> geometry_model_downloads(const std::string& id);
 
 // The disk an install that is built rather than downloaded (Marigold v2) still

@@ -784,12 +784,16 @@ unsigned HardwareSplatRenderer::render(int W, int H, const float view[16], int c
     glx::BindFramebuffer(GL_FRAMEBUFFER, _fbo[1]);
     glx::ActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, _color[0]);
     if (buffer == Buffer::Rgb) {
+        // TONEMAP_FS leaves the backdrop to the blend, as renderer.js draws it:
+        // colour + T*backdrop, kept opaque since ImGui blends by alpha.
+        const float bg = _light ? 1.0f : 0.0f;
+        glClearColor(bg, bg, bg, 1); glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_BLEND); blend_separate(GL_ONE, GL_SRC_ALPHA, GL_ZERO, GL_ONE);
         glx::UseProgram(_tone);
         auto t = [this](const char* name) { return glx::GetUniformLocation(_tone, name); };
         glx::Uniform1i(t("uHdr"), 0); glx::Uniform1i(t("uTransfer"), transfer);
         glx::Uniform1i(t("uIsLinear"), linear); glx::Uniform1f(t("uExposure"), 1);
-        const float bg = _light ? 1.0f : 0.0f;
-        glx::Uniform3f(t("uBackground"), bg,bg,bg); matrix3(t("uGamut"), 1, GL_TRUE, gamut);
+        matrix3(t("uGamut"), 1, GL_TRUE, gamut);
     } else {
         const unsigned shown = _buffers[camera];
         glx::UseProgram(shown);
@@ -799,7 +803,7 @@ unsigned HardwareSplatRenderer::render(int W, int H, const float view[16], int c
         glx::Uniform2f(t("uFocal"), fx, fy); glx::Uniform2f(t("uCenter"), W*.5f, H*.5f);
         glx::ActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, range);
     }
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDrawArrays(GL_TRIANGLES, 0, 3); glDisable(GL_BLEND);
     glx::BindVertexArray(0); glx::UseProgram(0); glx::BindFramebuffer(GL_FRAMEBUFFER, 0);
     check_gl(); _last_render = std::move(state); return _color[1];
 }

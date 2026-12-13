@@ -125,7 +125,7 @@ void lloyd(const float* points, const float* weights, const std::vector<int64_t>
     auto point = [&](size_t i) { return local.data() + i * D; };
     std::vector<double> dist(n, std::numeric_limits<double>::infinity());
     // Inside the group loop this stays on one thread; a large group gets them all.
-    const bool wide = double(n) * count >= double(1 << 22);
+    [[maybe_unused]] const bool wide = double(n) * count >= double(1 << 22);
     {
         double total = 0;
         for (size_t i = 0; i < n; ++i) total += w(i);

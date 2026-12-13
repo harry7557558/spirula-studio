@@ -10,25 +10,21 @@ nearest neighbours between keypoints and predicted points, early-stop checks
 after layers 2, 4, 6 and 8, `min_covisibility 0.5`, `early_stop_decay 0.5`.
 `tools/flexglue_ref/ARCHITECTURE.md` has every shape and constant.
 
-## Weights and licences
+## Weights
 
-`flexglue.pth` from the authors' release, read by `nn::TorchCheckpoint` by
-name. It bundles Meta's DINOv3 ConvNeXt-B, so it needs the DINOv3 licence as
-well as FlexGlue's MIT one. Both are one family, `flexglue`, registered in
-`app/ModelLicenses.h` the way RoMa v2's are. The licence is asked for before any
-checkpoint is opened, including one named with `--flexglue-model`. Never
-bundled.
+`flexglue.pth` from the authors' release (or a safetensors copy), read by
+`nn::TorchCheckpoint` by name. It is a file the user brings (`spirula weights
+set flexglue <file>`, or `--flexglue-model`); never bundled or downloaded.
 
 ## Layout
 
 ```
 FlexGlue.h            Model: describe() an image, match() two
 model/Model.cpp       the forward pass, next to descriptor.py and flexglue.py
-model/Fetch.{h,cpp}   the checkpoint URL + SHA-256, the licence gate
+model/Variants.{h,cpp} the id, the published file's SHA-256, telling the file apart
 shaders/flexglue.slang  the 1.5-entmax window readout, the offset head's
                         binned expectation, the 4-D mutual nearest neighbour
 tests/flexglue_test.cpp parity against a tools/flexglue_ref/ pair
-tests/flexglue_license_test.cpp  the gate, on any path
 ```
 
 ## In SfM

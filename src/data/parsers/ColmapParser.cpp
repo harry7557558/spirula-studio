@@ -4,6 +4,7 @@
 
 #include "core/BufferedFile.h"
 #include "core/HardwareThreads.h"
+#include "core/ColmapBinaryExtent.h"
 #include "data/DatasetParser.h"
 #include "i18n/catalog/Data.h"
 #include "data/FastFloat.h"
@@ -23,6 +24,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 
@@ -37,33 +39,54 @@ constexpr double kPi = 3.14159265358979323846;   // MSVC has no M_PI by default
 
 namespace {
 
+using namespace spirula::colmap_binary;
+
+#ifdef _WIN32
+using FileOffset = int64_t;
+constexpr auto seek_file = _fseeki64;
+constexpr auto tell_file = _ftelli64;
+#else
+using FileOffset = off_t;
+constexpr auto seek_file = fseeko;
+constexpr auto tell_file = ftello;
+#endif
+
+uint64_t binary_file_size(FILE* f, const std::string& path) {
+    if (!f) throw std::runtime_error("ColmapParser: cannot open " + path);
+    if (seek_file(f, 0, SEEK_END) == 0) {
+        const auto size = tell_file(f);
+        if (size >= 0 && seek_file(f, 0, SEEK_SET) == 0) return static_cast<uint64_t>(size);
+    }
+    throw std::runtime_error("ColmapParser: cannot size " + path);
+}
+
 // Its own buffer: a seek through stdio drops stdio's, and points3D.bin is a
 // few small fields and a skip per point. Keep `buffer` small where the skips
 // are long, or the reader reads what it skips.
 struct BinReader {
-    FILE* f = nullptr;
-    std::string path;
+    struct CloseFile {
+        void operator()(FILE* file) const { std::fclose(file); }
+    };
+
+    std::unique_ptr<FILE, CloseFile> f;
+    ByteBudget budget;
     std::vector<uint8_t> buf;
     size_t pos = 0, end = 0;
 
     explicit BinReader(const std::string& p, size_t buffer = spirula::kFileBufferBytes)
-        : path(p), buf(buffer) {
-        f = std::fopen(p.c_str(), "rb");
-        if (!f) throw std::runtime_error("ColmapParser: cannot open " + p);
-    }
-    ~BinReader() { if (f) std::fclose(f); }
+        : f(std::fopen(p.c_str(), "rb")), budget(p, binary_file_size(f.get(), p)),
+          buf(buffer) {}
 
-    [[noreturn]] void truncated() const {
-        throw std::runtime_error("ColmapParser: truncated file " + path);
-    }
-    // At least `n` (<= buf.size()) bytes buffered from `pos` on.
     void need(size_t n) {
         if (end - pos >= n) return;
+        budget.require(n);
         std::memmove(buf.data(), buf.data() + pos, end - pos);
         end -= pos;
         pos = 0;
-        end += std::fread(buf.data() + end, 1, buf.size() - end, f);
-        if (end < n) truncated();
+        const size_t refill = static_cast<size_t>(
+            std::min<uint64_t>(buf.size() - end, budget.remaining() - end));
+        if (std::fread(buf.data() + end, 1, refill, f.get()) != refill) budget.truncated();
+        end += refill;
     }
 
     template <typename T>
@@ -72,31 +95,31 @@ struct BinReader {
         need(sizeof(T));
         T v;
         std::memcpy(&v, buf.data() + pos, sizeof(T));
-        pos += sizeof(T);
+        pos += static_cast<size_t>(budget.take(sizeof(T)));
         return v;
     }
-    void skip(uint64_t bytes) {
-        if (bytes <= end - pos) { pos += (size_t)bytes; return; }
-        const uint64_t ahead = bytes - (end - pos);
-        pos = end = 0;
-#ifdef _WIN32
-        const bool ok = _fseeki64(f, (long long)ahead, SEEK_CUR) == 0;
-#else
-        const bool ok = fseeko(f, (off_t)ahead, SEEK_CUR) == 0;
-#endif
-        if (!ok) truncated();
-        // A seek past the end succeeds; the next read is what fails.
+    void skip(uint64_t count, uint64_t width = 1, uint64_t tail = 0) {
+        budget.skip(count, width, tail, [&](uint64_t bytes) {
+            const size_t buffered = end - pos;
+            if (bytes <= buffered) { pos += static_cast<size_t>(bytes); return; }
+            if (seek_file(f.get(), static_cast<FileOffset>(bytes - buffered), SEEK_CUR) != 0)
+                budget.truncated();
+            pos = end = 0;
+        });
     }
-    std::string read_cstring() {
+    std::string read_cstring(uint64_t tail) {
         std::string s;
         for (;;) {
+            budget.require(1, 1, tail);
             need(1);
             const uint8_t* b = buf.data() + pos;
-            const void* z = std::memchr(b, 0, end - pos);
-            const size_t n = z ? (size_t)((const uint8_t*)z - b) : end - pos;
-            s.append((const char*)b, n);
-            pos += n;
-            if (z) { pos++; return s; }
+            const size_t available = static_cast<size_t>(
+                std::min<uint64_t>(end - pos, budget.remaining() - tail));
+            const auto* z = static_cast<const uint8_t*>(std::memchr(b, 0, available));
+            const size_t n = z ? static_cast<size_t>(z - b) : available;
+            pos += static_cast<size_t>(budget.take(n + (z != nullptr), 1, tail));
+            s.append(reinterpret_cast<const char*>(b), n);
+            if (z) return s;
         }
     }
 };
@@ -151,6 +174,7 @@ std::map<int32_t, ColmapCamera> read_cameras_binary(const std::string& recon_dir
     BinReader r(recon_dir + "/cameras.bin");
     std::map<int32_t, ColmapCamera> cameras;
     uint64_t n = r.read<uint64_t>();
+    r.budget.require(n, kCameraMinBytes);
     for (uint64_t i = 0; i < n; i++) {
         ColmapCamera cam;
         cam.camera_id = r.read<int32_t>();
@@ -161,8 +185,9 @@ std::map<int32_t, ColmapCamera> read_cameras_binary(const std::string& recon_dir
         if (it == colmap_model_table().end())
             throw std::runtime_error("ColmapParser: unknown camera model id " +
                                      std::to_string(model_id));
+        r.budget.allocate(it->second.num_params, sizeof(double), (n - i - 1) * kCameraMinBytes,
+                          [&](uint64_t count) { cam.params.resize(static_cast<size_t>(count)); });
         cam.model = it->second.name;
-        cam.params.resize(it->second.num_params);
         for (auto& p : cam.params) p = r.read<double>();
         cameras[cam.camera_id] = std::move(cam);
     }
@@ -173,16 +198,17 @@ std::map<int32_t, ColmapImage> read_images_binary(const std::string& recon_dir) 
     BinReader r(recon_dir + "/images.bin", 4096);   // skips 2D points
     std::map<int32_t, ColmapImage> images;
     uint64_t n = r.read<uint64_t>();
+    r.budget.require(n, kImageMinBytes);
     for (uint64_t i = 0; i < n; i++) {
         ColmapImage im;
         im.image_id = r.read<int32_t>();
         for (auto& q : im.qvec) q = r.read<double>();
         for (auto& t : im.tvec) t = r.read<double>();
         im.camera_id = r.read<int32_t>();
-        im.name = r.read_cstring();
-        // Skip the 2D feature track (x, y, point3D_id) -- not needed.
+        const uint64_t tail = (n - i - 1) * kImageMinBytes;
+        im.name = r.read_cstring(tail + sizeof(uint64_t));
         uint64_t num_points2D = r.read<uint64_t>();
-        r.skip(num_points2D * (2 * sizeof(double) + sizeof(uint64_t)));
+        r.skip(num_points2D, kObservationBytes, tail);
         images[im.image_id] = std::move(im);
     }
     return images;
@@ -192,15 +218,20 @@ ColmapPoints3D read_points3D_binary(const std::string& recon_dir) {
     BinReader r(recon_dir + "/points3D.bin");
     ColmapPoints3D pts;
     uint64_t n = r.read<uint64_t>();
-    pts.xyz.reserve(n * 3);
-    pts.rgb.reserve(n * 3);
+    r.budget.allocate(n, kPointMinBytes, 0, [&](uint64_t count) {
+        if (count > std::min(pts.xyz.max_size(), pts.rgb.max_size()) / 3)
+            throw std::length_error("COLMAP point table exceeds vector capacity");
+        const size_t values = static_cast<size_t>(count * 3);
+        pts.xyz.reserve(values);
+        pts.rgb.reserve(values);
+    });
     for (uint64_t i = 0; i < n; i++) {
         r.skip(sizeof(uint64_t));                       // point3D_id
         for (int k = 0; k < 3; k++) pts.xyz.push_back(r.read<double>());
         for (int k = 0; k < 3; k++) pts.rgb.push_back(r.read<uint8_t>());
         r.skip(sizeof(double));                         // reprojection error
         uint64_t track_len = r.read<uint64_t>();
-        r.skip(track_len * 2 * sizeof(int32_t));        // (image_id, point2D_idx)
+        r.skip(track_len, kTrackEntryBytes, (n - i - 1) * kPointMinBytes);
     }
     return pts;
 }
@@ -590,13 +621,21 @@ bool colmap_preview_intrins(int model_id, int width, int height,
 // reconstruction: images.bin starts with a uint64 count; images.txt carries
 // it in a header comment (else count non-comment lines / 2). -1 = no model.
 static int64_t colmap_model_num_images(const fs::path& dir) {
-    if (FILE* f = std::fopen((dir / "images.bin").string().c_str(), "rb")) {
-        uint64_t n = 0;
-        bool ok = std::fread(&n, sizeof n, 1, f) == 1;
-        std::fclose(f);
-        if (ok) return (int64_t)n;
+    std::error_code ec;
+    const auto binary = dir / "images.bin";
+    const auto bytes = fs::file_size(binary, ec);
+    if (!ec && bytes >= sizeof(uint64_t)) {
+        if (FILE* f = std::fopen(binary.string().c_str(), "rb")) {
+            uint64_t n = 0;
+            const bool ok = std::fread(&n, sizeof n, 1, f) == 1;
+            std::fclose(f);
+            if (ok && n <= (bytes - sizeof n) / kImageMinBytes)
+                return static_cast<int64_t>(n);
+        }
     }
-    std::ifstream t(dir / "images.txt");
+    const auto text = dir / "images.txt";
+    if (!fs::is_regular_file(text, ec)) return -1;
+    std::ifstream t(text);
     if (t) {
         std::string line;
         int64_t rows = 0;
@@ -625,9 +664,9 @@ static std::string join_files(const std::vector<std::string>& v) {
 static ColmapTableFile colmap_table_file(const fs::path& dir, const char* bin, const char* txt) {
     std::error_code ec;
     fs::path path = dir / bin;
-    if (fs::exists(path, ec)) return {std::move(path), false};
+    if (fs::is_regular_file(path, ec)) return {std::move(path), false};
     path = dir / txt;
-    if (fs::exists(path, ec)) return {std::move(path), true};
+    if (fs::is_regular_file(path, ec)) return {std::move(path), true};
     return {};
 }
 
@@ -637,6 +676,15 @@ static ColmapModelFiles colmap_model_files(const fs::path& dir) {
             colmap_table_file(dir, "points3D.bin", "points3D.txt")};
 }
 
+static const std::string& colmap_recon_override(const std::string& dataset_dir,
+                                                const DatasetParserConfig& cfg) {
+    std::error_code ec;
+    if (!cfg.seed_pointcloud.empty() &&
+        fs::is_directory(fs::path(dataset_dir) / cfg.seed_pointcloud, ec))
+        return cfg.seed_pointcloud;
+    return cfg.recon_dir;
+}
+
 // Locate the reconstruction; "" when there is none. `verbose` is off for
 // parse_dataset's auto-detect probe; `near_miss` names the closest partial
 // model, so the error says what is missing rather than "not a dataset".
@@ -644,9 +692,14 @@ static std::string find_colmap_recon(const std::string& dataset_dir,
                                      const DatasetParserConfig& cfg,
                                      ColmapModelFiles* files, bool verbose,
                                      std::string* near_miss = nullptr) {
+    const auto has_recon = [](const ColmapModelFiles& f) {
+        return !f.cameras.path.empty() && !f.images.path.empty();
+    };
     std::vector<std::string> probe;
-    if (!cfg.recon_dir.empty()) {
-        probe = {cfg.recon_dir};
+    if (files) *files = {};
+    const auto& recon_override = colmap_recon_override(dataset_dir, cfg);
+    if (!recon_override.empty()) {
+        probe = {recon_override};
     } else {
         // COLMAP writes one model per subdirectory (sparse/0, sparse/1, ...)
         // and the largest is NOT necessarily sparse/0 -- enumerate them and
@@ -660,7 +713,7 @@ static std::string find_colmap_recon(const std::string& dataset_dir,
             for (fs::directory_iterator it(p, ec), end; !ec && it != end;
                  it.increment(ec)) {
                 if (!it->is_directory(ec)) continue;
-                int64_t n = colmap_model_num_images(it->path());
+                const auto n = colmap_model_num_images(it->path());
                 if (n >= 0)
                     models.push_back({n,
                         (fs::path(parent) / it->path().filename()).generic_string()});
@@ -669,25 +722,33 @@ static std::string find_colmap_recon(const std::string& dataset_dir,
         std::sort(models.begin(), models.end(), [](const Model& a, const Model& b) {
             return a.n != b.n ? a.n > b.n : a.rel < b.rel;
         });
-        if (verbose && models.size() > 1)
-            std::printf("%s\n",
-                        spirula::i18n::format(
-                            spirula::i18n::msg::data::colmap_models_found,
-                            {(long long)models.size(), dataset_dir,
-                             models[0].rel, (long long)models[0].n})
-                            .c_str());
-        for (const auto& m : models) probe.push_back(m.rel);
+        for (const auto& model : models) {
+            const fs::path dir = fs::path(dataset_dir) / model.rel;
+            ColmapModelFiles found = colmap_model_files(dir);
+            if (!has_recon(found)) {
+                probe.push_back(model.rel);
+                continue;
+            }
+            if (verbose && models.size() > 1)
+                std::printf("%s\n",
+                            spirula::i18n::format(
+                                spirula::i18n::msg::data::colmap_models_found,
+                                {(long long)models.size(), dataset_dir,
+                                 model.rel, (long long)model.n})
+                                .c_str());
+            if (files) *files = std::move(found);
+            return dir.string();
+        }
         for (const char* rel : {"sparse/0", "colmap/sparse/0", "sparse", "colmap", ""})
             probe.push_back(rel);
     }
 
     // points3D is optional: without it the model is poses alone, which the
     // trainer seeds at random (--random-init) and the viewer draws as frustums.
-    if (files) *files = {};
     for (const auto& rel : probe) {
         fs::path d = fs::path(dataset_dir) / rel;
         ColmapModelFiles found = colmap_model_files(d);
-        if (!found.cameras.path.empty() && !found.images.path.empty()) {
+        if (has_recon(found)) {
             if (files) *files = std::move(found);
             return d.string();
         }
@@ -720,12 +781,8 @@ ParsedDataset parse_colmap_dataset(const std::string& dataset_dir,
                                     const DatasetParserConfig& cfg) {
     ColmapModelFiles files;
     std::string near_miss;
-    DatasetParserConfig model_cfg = cfg;
     std::error_code ec;
-    if (!cfg.seed_pointcloud.empty() &&
-        fs::is_directory(fs::path(dataset_dir) / cfg.seed_pointcloud, ec))
-        model_cfg.recon_dir = cfg.seed_pointcloud;
-    std::string recon_dir = find_colmap_recon(dataset_dir, model_cfg, &files,
+    std::string recon_dir = find_colmap_recon(dataset_dir, cfg, &files,
                                               /*verbose=*/true, &near_miss);
     if (recon_dir.empty())
         throw std::runtime_error(
@@ -787,10 +844,10 @@ ParsedDataset parse_colmap_dataset(const std::string& dataset_dir,
     for (int64_t k = 0; k < n_listed; k++) {
         std::error_code ec;
         paths[k] = (fs::path(image_dir) / listed[k]->name).lexically_normal();
-        found[k] = fs::exists(paths[k], ec);
+        found[k] = fs::is_regular_file(paths[k], ec);
         if (found[k]) continue;
         const fs::path in_dataset = (fs::path(dataset_dir) / listed[k]->name).lexically_normal();
-        if (fs::exists(in_dataset, ec)) {
+        if (fs::is_regular_file(in_dataset, ec)) {
             paths[k] = in_dataset;
             found[k] = 1;
         }
@@ -1098,13 +1155,26 @@ ParsedDataset parse_dataset(const std::string& dataset_dir,
     }
     if (has_metashape) return parse_metashape_dataset(dataset_dir, cfg);
 
+    namespace dmsg = spirula::i18n::msg::data;
+    std::string colmap_search;
+    const auto& recon_override = colmap_recon_override(dataset_dir, cfg);
+    if (recon_override.empty()) {
+        for (const auto& line : spirula::i18n::wrap(
+                 spirula::i18n::format(dmsg::colmap_search_auto,
+                        {"sparse", "colmap/sparse", "sparse/0, colmap/sparse/0, sparse, colmap, ."}),
+                 64))
+            colmap_search += "              " + line + "\n";
+    } else {
+        colmap_search = "              " +
+            spirula::i18n::format(dmsg::colmap_search_override, {recon_override}) + "\n";
+    }
+
     throw std::runtime_error(
         dataset_dir + " does not look like a supported dataset.\n"
         "Looked for:\n"
         "  nerfstudio  transforms.json in the dataset dir\n"
-        "  COLMAP      cameras and images, points3D if any (.bin or .txt) under\n"
-        "              sparse/0, colmap/sparse/0, sparse, colmap or the dataset\n"
-        "              dir itself\n"
+        "  COLMAP      cameras and images, points3D if any (.bin or .txt)\n" +
+        colmap_search +
         "  Metashape   a camera-export .xml or a .psx project in the dataset dir\n" +
         (colmap_near_miss.empty() ? std::string()
                                   : "Closest match: " + colmap_near_miss + ".\n") +

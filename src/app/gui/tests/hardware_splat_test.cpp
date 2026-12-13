@@ -950,6 +950,20 @@ int main(int argc, char** argv) {
             std::printf("opaque %s center error %.7f, compute T %.4f\n",primitives[p],error,Ts[y*W+x]);
             failed |= error > .003 || Ts[y*W+x] < .05;
         }
+        // ImGui blends the texture by its alpha: it must be opaque, the backdrop behind the splats.
+        for (const bool light : {false, true}) {
+            renderer.set_light(light);
+            const auto tex = renderer.render(W,H,view,0,100,100,0,0,identity,0,false);
+            glBindTexture(GL_TEXTURE_2D,tex); glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_FLOAT,pixels.data());
+            const float* corner = pixels.data();
+            const float* middle = pixels.data() + size_t((H/2)*W+W/2)*4;
+            double error = 0;
+            for (int j = 0; j < 3; ++j) error = std::max(error,double(std::abs(corner[j]-(light ? 1.f : 0.f))));
+            std::printf("backdrop light %d corner error %.4f, alpha corner %.4f middle %.4f\n",
+                        int(light),error,corner[3],middle[3]);
+            failed |= error > .003 || corner[3] < .999f || middle[3] < .999f;
+        }
+        renderer.set_light(false);
         renderer.destroy(); engine_reset(); std::filesystem::remove(opaque_path);
         spirula::SplatCloud near_plane;
         near_plane.num = 1;

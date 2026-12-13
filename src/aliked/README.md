@@ -4,8 +4,11 @@ The learned SfM frontend: ALIKED keypoints and 128-D float descriptors, on the
 inference layer (`src/nn/`), with no onnxruntime, no PyTorch and no converter.
 
 Status: **done and wired in.** The extractor and LightGlue both match COLMAP's
-ONNX implementations, and `spirula sfm --features aliked-n16rot --matcher
-lightglue` runs the whole pipeline.
+ONNX implementations. To run the pipeline:
+
+```sh
+spirula sfm auto images -o workspace --features aliked-n16rot --matcher lightglue
+```
 
 ## Rules
 

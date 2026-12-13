@@ -74,12 +74,13 @@ does not start a final save. `steps_per_save = 0` disables all checkpoints.
 ```text
 spirula train --resume outputs/<run>
 spirula train --resume outputs/<run>/<run>_step-000012000.tar
+spirula train synthetic --resume outputs/run
 ```
 
-The first form picks the latest checkpoint in the run. Settings come from the
-run's `config.json`; any flag given explicitly on the command line overrides
-them, and `--preset` re-applies a preset's overrides. `--finish-command` is the
-exception: it is never read back, so a resume runs one only if it is given one
+Passing a run folder picks its latest checkpoint. Settings come from the run's
+`config.json`. A positional preset such as `synthetic` reapplies its overrides
+to those settings. Explicit command-line flags take precedence over both.
+`--finish-command` is never read back, so a resume runs one only if it is given one
 again. The GUI uses the same code path (`ckpt::build_resume_config`,
 `src/checkpoint/Resume.h`).
 

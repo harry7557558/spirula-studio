@@ -40,8 +40,9 @@ plain C++17 with no CUDA dependency (see `csrc/CameraModel.h`).
     or linked with its WebPs). The desktop app's decoders
     (`src/checkpoint/Splat*.cpp`) are compiled in place and fed from MEMFS by
     `src/splat_bridge.cpp`, so these files load whole rather than streamed;
-    they are a tenth of a PLY's size or less, except GLB. A GLB marked linear
-    turns on **Linear Color**. See
+    they are a tenth of a PLY's size or less, except GLB. Gaussian GLB imports
+    use Rec.709 and set **Linear Color** from the file. Other splat formats use
+    the last manually selected gamut and linear setting. See
     [splat formats](../docs/notes/splat-formats.md).
   - Primitive select: **Auto** follows the model's tag: Mip for antialiased,
     2DGS for surfels, 3DGS when untagged. Override it with **3DGS**, **Mip**

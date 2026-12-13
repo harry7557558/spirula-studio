@@ -4,8 +4,8 @@
 // each engine_train_step sees uniform [B,H,W,C] inputs. Formats are stb_image's:
 // 8/16-bit PNG (1 channel for depth/masks, 3-4 for RGB/normals), JPEG, BMP, TGA.
 //
-//   CPU    every image is decoded up front (peak RAM ~ the decoded dataset);
-//          next_train_step() gathers rows.
+//   CPU    every image is decoded up front (peak RAM ~ the decoded dataset plus
+//          two batches); a thread gathers the next step's rows during this one.
 //   DISK   nothing is pre-decoded. One bounded worker pool per modality
 //          (RGB+MASK / DEPTH / NORMAL) keeps `prefetch_batches` in flight;
 //          depth and normal decode cost would starve RGB in a shared pool.

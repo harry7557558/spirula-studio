@@ -58,7 +58,7 @@ struct LomaMatchOptions {
 // images themselves, so it reads pixels at match time and ignores descriptors.
 // COLMAP's FlexGlueMatchingOptions defaults.
 struct FlexGlueMatchOptions {
-    // "flexglue" (fetched and cached, licence-gated) or a path to flexglue.pth.
+    // "flexglue" (the file chosen with `spirula weights`) or a path to flexglue.pth.
     std::string model = "flexglue";
     double min_score = 0.1;          // filter_threshold
     double max_distance = 3.0;       // pixels of the 512x512 input; <= 0 off

@@ -444,21 +444,21 @@ ParsedDataset parse_nerfstudio_meta(const JsonValue& meta,
     if (!jframes || !jframes->is_array() || jframes->arr.empty())
         throw std::runtime_error("NerfstudioParser: no frames in transforms.json");
 
-    // ---- Collect frames; skip .webp / missing files ---------------------
+    // ---- Collect frames -------------------------------------------------
     struct Frame { const JsonValue* j; std::string file_path, abs, sort_key; };
     std::vector<Frame> frames;
     for (const JsonValue& fr : jframes->arr) {
         const JsonValue* fp = fr.find("file_path");
         if (!fp) continue;
         std::string file_path = fp->as_string();
-        if (fs::path(file_path).extension() == ".webp") {
+        if (cfg.require_image_files && fs::path(file_path).extension() == ".webp") {
             std::fprintf(stderr, "%s %s\n", dmsg::word_warning.get(),
                          spirula::i18n::format(dmsg::image_format_unsupported,
                                                {file_path}).c_str());
             continue;
         }
         const fs::path abs = (root / file_path).lexically_normal();
-        if (cfg.require_image_files && !fs::exists(abs)) {
+        if (cfg.require_image_files && !fs::is_regular_file(abs)) {
             std::fprintf(stderr, "%s %s\n", dmsg::word_warning.get(),
                          spirula::i18n::format(dmsg::image_missing,
                                                {file_path}).c_str());
@@ -515,11 +515,10 @@ ParsedDataset parse_nerfstudio_meta(const JsonValue& meta,
         points = *given_points;
     } else {
         const std::string ply_rel = dsparse::nerfstudio_ply_path(meta, root);
-        // No cloud at all is poses alone, which the trainer seeds at random
-        // (--random-init). A named file that is missing is still an error.
         if (!ply_rel.empty()) {
             const fs::path ply = root / ply_rel;
-            if (cfg.require_image_files || fs::exists(ply))
+            if ((cfg.require_image_files && !cfg.allow_missing_seed_pointcloud) ||
+                fs::exists(ply))
                 points = read_ply_points(ply.string());
         }
     }

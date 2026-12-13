@@ -26,8 +26,9 @@ repository checked out beside it.
 - **No camera model reaches this directory.** The network sees a pinhole
   image and knows nothing about the frame it came from; `app/GeometryWarp.h`
   is the seam that resamples a fisheye or a panorama into one.
-- **The checkpoint is someone else's ONNX export, parsed in process.** We host
-  nothing and convert nothing.
+- **The checkpoint is a file the user brings** (`spirula weights`): an ONNX
+  export or the authors' `.pth`, parsed in process. We host, download and
+  convert nothing.
 
 ## The checkpoint is an ONNX file
 
@@ -42,16 +43,16 @@ exports of Metric3D v2, which are the same weights
 same bytes is what makes `tools/metric3d/compare_ort.py` a check of *our*
 arithmetic rather than of two checkpoints.
 
-Only the **fp16** exports are fetched. The inference layer uploads every matrix
+The **fp16** exports lose nothing here. The inference layer uploads every matrix
 weight as f16 anyway -- that is what the tensor-core GEMM takes -- so an fp32
-download would be twice the bytes for numbers we round on the way in. It costs
+file is twice the bytes for numbers we round on the way in. It costs
 3e-3 of relative error against an fp32 reference, which is below the fp32
 accumulation noise of the pass itself.
 
 ### Everything is read off the file
 
 The three variants differ in more than width, and every difference is visible
-in the checkpoint, so there is one code path and the id is only a URL:
+in the checkpoint, so there is one code path and the id only names a file:
 
 | | vit-small | vit-large | vit-giant2 |
 |---|---|---|---|
@@ -73,7 +74,8 @@ and which module each anonymous `onnx::MatMul_*` belongs to.
 Metric3D.h            the public surface: Predictor, PredictOptions, Prediction
 Common.h              the names borrowed from nn/, as aliked/Common.h does
 model/Hparams.h       the shape of a checkpoint, all of it read off the file
-model/Fetch.{h,cpp}   the three ids: URL + SHA-256, on nn/io/Fetch.h
+model/Variants.{h,cpp} the ids, the published files' SHA-256, and which
+                        variant a file holds, read off its tensors
 model/Weights.{h,cpp} initializers -> device tensors; the transposes and the
                         f16 decision; the positional embedding stays on the host
 model/Model.h         the loaded model and the two halves of the forward pass
@@ -222,7 +224,7 @@ not the ViT.
 
 ```bash
 ./build_vulkan/nn_ops_test                 # the general ops, vs a scalar CPU reference
-./build_vulkan/metric3d_test               # cached checkpoints, or SKIP
+./build_vulkan/metric3d_test --model M     # a .pth / .onnx / .safetensors, or SKIP
 ./build_vulkan/metric3d_test --model M --image IMG.jpg --max-size 1064 --repeat 3
 spirula geometry --check            # the camera round trip, no network in it
 ```

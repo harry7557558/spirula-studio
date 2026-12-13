@@ -85,7 +85,8 @@ struct ImageDrops {
         for (const auto& name : drop) {
             const fs::path path = fs::path(name).lexically_normal();
             names.insert(path);
-            if (path.has_parent_path() && path.is_relative()) names.insert(fs::absolute(path));
+            if (path.has_parent_path() && path.is_relative())
+                names.insert(fs::absolute(path).lexically_normal());
         }
     }
 
@@ -100,7 +101,7 @@ struct ImageDrops {
         if (names.count(from_images)) return true;
         if (image_root == root || !names.count((root / path).lexically_normal())) return false;
         std::error_code ec;
-        return !fs::exists(from_images, ec);
+        return !fs::is_regular_file(from_images, ec);
     }
 };
 
@@ -207,30 +208,52 @@ std::string filter_images_bin(const std::string& src,
     return out;
 }
 
-// frames.bin (COLMAP 3.12+): per frame an id, a rig id, rig_from_world, then
-// its data ids. "" when the layout does not account for every byte -- a file
-// this cannot read exactly is one it must not rewrite.
-std::string move_frames_bin(const std::string& src, const Sim3& moved) {
+// frames.bin (COLMAP 3.12+): per frame an id, a rig id, rig_from_world, then its data ids.
+// COLMAP refuses a frame naming an image it lacks, so dropped images leave their frames and
+// an emptied frame goes. "" when the layout does not account for every byte: keep the file.
+std::string filter_frames_bin(const std::string& src, const std::set<int32_t>& dropped_ids,
+                              const Sim3* moved) {
+    constexpr int32_t kCameraSensor = 0;
+    constexpr size_t kDataIdBytes = 4 + 4 + 8;
     const char* p = src.data();
     const char* end = src.data() + src.size();
     if ((size_t)(end - p) < sizeof(uint64_t)) return {};
     const uint64_t n = read_le<uint64_t>(p);
-    std::string out = src;
+    std::string out(sizeof(uint64_t), '\0');
+    out.reserve(src.size());
+    uint64_t kept = 0;
     for (uint64_t i = 0; i < n; i++) {
         if (end - p < 4 + 4 + 8 * 7 + 4) return {};
+        const char* head = p;
         p += 8;
-        const size_t at = (size_t)(p - src.data());
         double pose[7];
         std::memcpy(pose, p, sizeof pose);
-        move_w2c(moved, pose, pose + 4);
-        std::memcpy(&out[at], pose, sizeof pose);
         p += sizeof pose;
         const uint32_t ids = read_le<uint32_t>(p);
-        const size_t bytes = (size_t)ids * (4 + 4 + 8);
-        if ((size_t)(end - p) < bytes) return {};
-        p += bytes;
+        if ((size_t)(end - p) / kDataIdBytes < ids) return {};
+        std::string data;
+        uint32_t live = 0;
+        for (uint32_t k = 0; k < ids; k++, p += kDataIdBytes) {
+            int32_t type;
+            uint64_t id;
+            std::memcpy(&type, p, sizeof type);
+            std::memcpy(&id, p + 8, sizeof id);
+            if (type == kCameraSensor && id <= UINT32_MAX && dropped_ids.count((int32_t)(uint32_t)id))
+                continue;
+            data.append(p, kDataIdBytes);
+            live++;
+        }
+        if (ids && !live) continue;
+        if (moved) move_w2c(*moved, pose, pose + 4);
+        out.append(head, 8);
+        out.append(reinterpret_cast<const char*>(pose), sizeof pose);
+        put_le<uint32_t>(out, live);
+        out += data;
+        kept++;
     }
-    return p == end ? out : std::string();
+    if (p != end) return {};
+    std::memcpy(&out[0], &kept, sizeof kept);
+    return out;
 }
 
 constexpr size_t kPoint3DBinHeadBytes = 8 + 24 + 3 + 8;
@@ -833,6 +856,8 @@ void write_ply_points(const std::string& path, const double* xyz,
 
 namespace {
 
+bool ply_coordinates_double(const fs::path& p);
+
 // Read everything an edit of `dataset_dir` starts from.
 SparseBaseline load_baseline(const std::string& dataset_dir) {
     SparseBaseline b;
@@ -854,7 +879,10 @@ SparseBaseline load_baseline(const std::string& dataset_dir) {
             std::string source = dsparse::nerfstudio_ply_path(meta, root);
             if (!source.empty()) {
                 const fs::path ply = root / source;
-                if (fs::exists(ply, ec)) b.cloud = read_ply_points(ply.string());
+                if (fs::exists(ply, ec)) {
+                    b.cloud = read_ply_points(ply.string());
+                    b.cloud_double = ply_coordinates_double(ply);
+                }
             }
             // Implicit inputs can carry properties the edited PLY writer does not keep.
             if (meta.has("ply_file_path")) b.ply_rel = std::move(source);
@@ -865,9 +893,13 @@ SparseBaseline load_baseline(const std::string& dataset_dir) {
             ColmapPoints3D psx_points;
             const JsonValue meta = metashape_meta(dataset_dir, cfg, &psx_points);
             const JsonValue* ply = meta.find("ply_file_path");
-            b.cloud = ply && !ply->as_string().empty()
-                ? read_ply_points((fs::path(dataset_dir) / ply->as_string()).string())
-                : std::move(psx_points);
+            if (ply && !ply->as_string().empty()) {
+                const fs::path path = fs::path(dataset_dir) / ply->as_string();
+                b.cloud = read_ply_points(path.string());
+                b.cloud_double = ply_coordinates_double(path);
+            } else {
+                b.cloud = std::move(psx_points);
+            }
             JsonWriter w;
             json_write(w, meta);
             b.meta = w.str();
@@ -953,6 +985,15 @@ PlyLayout read_ply_layout(const fs::path& p) {
     if (!vertex_first || !L.count || seen_pos != 7) fail("vertices must come first and carry x, y, z");
     L.has_nrm = seen_nrm == 7;
     return L;
+}
+
+// Kept on rewrite: a geo-referenced cloud (an E57 import) sits millions of metres out.
+bool ply_coordinates_double(const fs::path& p) {
+    try {
+        return read_ply_layout(p).pos_bytes == 8;
+    } catch (const std::exception&) {
+        return false;
+    }
 }
 
 void load3(const char* r, const int o[3], int bytes, bool swap, double v[3]) {
@@ -1159,11 +1200,9 @@ std::vector<std::string> sparse_write_filtered(const std::string& dataset_dir,
                 }
                 // COLMAP itself reads rig_from_world in preference to the image's
                 // own pose, so a model that has the file has to have it moved.
-                if (moved && !b.frames.empty()) {
-                    const std::string body = move_frames_bin(b.frames, *moved);
+                if (!b.frames.empty() && (edit_images || b.images_filtered)) {
+                    const std::string body = filter_frames_bin(b.frames, dropped_ids, moved);
                     if (!body.empty()) stage(images_file.path.parent_path() / "frames.bin", body);
-                } else if (undo && !b.frames.empty()) {
-                    stage(images_file.path.parent_path() / "frames.bin", b.frames);
                 }
                 stage(points_file.path,
                       points_file.text ? filter_points3d_txt(b.points, keep.points, dropped_ids, moved)
@@ -1186,7 +1225,8 @@ std::vector<std::string> sparse_write_filtered(const std::string& dataset_dir,
                 write_ply_points_masked(staged.back().part.string(), b.cloud.xyz.data(),
                                         b.cloud.rgb.empty() ? nullptr : b.cloud.rgb.data(),
                                         (size_t)b.cloud.num(), keep.points.data(), keep.points.size(),
-                                        moved ? &in_json : nullptr, PlyCoordinates::Float32);
+                                        moved ? &in_json : nullptr,
+                                        b.cloud_double ? PlyCoordinates::Float64 : PlyCoordinates::Float32);
                 written.push_back(ply.string());
                 drop_frames(meta, drop);
                 if (moved) move_frames(meta, in_json);

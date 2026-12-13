@@ -386,6 +386,7 @@ const char* GuiApp::dir_key(PickAction a, FileDialog::Mode m) {
         case PickAction::BatchPresetFile:
         case PickAction::BatchDatasetPresetFile:
         case PickAction::BatchMeshPresetFile: return "preset";
+        case PickAction::OwnWeights:        return "weights";
         case PickAction::MaskModelFile:
         case PickAction::ConfigPath:
         case PickAction::None:              return "";
@@ -426,6 +427,9 @@ void GuiApp::handle_dialog_result(const std::vector<std::string>& paths) {
             break;
         case PickAction::ResumeRun:
             open_resume(path);
+            break;
+        case PickAction::OwnWeights:
+            _own_weights.picked(path);
             break;
         case PickAction::SourceImages:
         case PickAction::SourceVideo:

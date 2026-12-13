@@ -198,6 +198,18 @@ int main() {
         check(fs::path(c.path) == fs::path(files[1]), "relative to the dataset");
         c = resolve_roi_setting("", (dir / "nothing").string());
         check(!c.automatic && !c.off && c.path.empty(), "a dataset without roi/: nothing");
+
+        c = resolve_roi_setting("", ds);
+        check(read_roi_choice(c) && roi_setting_of(c, ds) == "roi/a.json", "read, and recorded relative to the dataset");
+        c = resolve_roi_setting("off", ds);
+        check(!read_roi_choice(c) && roi_setting_of(c, ds) == "off", "off reads nothing and records off");
+        bool threw = false;
+        try { read_roi_choice(resolve_roi_setting("missing", ds)); } catch (const std::runtime_error&) { threw = true; }
+        check(threw, "a missing file is an error");
+        c = resolve_roi_setting(files[1], (dir / "roi").string());
+        check(fs::path(roi_setting_of(c, (dir / "roi").string())) == fs::path("B.json") &&
+                  fs::path(roi_setting_of(c, (dir / "nothing").string())) == fs::absolute(files[1]).lexically_normal(),
+              "recorded absolute when outside the dataset");
     }
 
     std::error_code ec;

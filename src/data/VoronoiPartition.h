@@ -110,7 +110,9 @@ inline std::vector<float> voronoi_centers(const std::vector<float>& cameras, int
     return centers;
 }
 
-inline void partition_voronoi(ScenePartition& p, const std::atomic<bool>* cancel) {
+// Cells around clusters of the frames' centres. With `look` [n_frames,3], a cell's site is
+// where its frames look instead, so a region they surround still meets every cell.
+inline void partition_voronoi(ScenePartition& p, const std::vector<float>* look, const std::atomic<bool>* cancel) {
     const int64_t n = (int64_t)p.frame_centers.size() / 3;
     const auto& opt = p.options;
     int parts = opt.parts > 0 ? opt.parts : (int)((n + std::max(1, opt.max_images) - 1) / std::max(1, opt.max_images));
@@ -137,8 +139,20 @@ inline void partition_voronoi(ScenePartition& p, const std::atomic<bool>* cancel
         std::vector<int32_t> order = labels;
         std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return counts[a] > counts[b]; });
         for (int k = 0; k < parts; k++) labels[(size_t)order[(size_t)k]] = k;
-        p.field = std::make_shared<LabelField>(LabelField::build(centers.data(), labels.data(), nullptr, parts, 8, true));
-        p.field->labels_of(p.frame_centers.data(), n, p.frame_label.data());
+        if (!look) {
+            p.field = std::make_shared<LabelField>(
+                LabelField::build(centers.data(), labels.data(), nullptr, parts, 8, true));
+            p.field->labels_of(p.frame_centers.data(), n, p.frame_label.data());
+        } else {
+            std::vector<double> sum((size_t)parts * 3, 0.0);
+            for (int64_t i = 0; i < n; i++)
+                for (int r = 0; r < 3; r++) sum[(size_t)p.frame_label[(size_t)i] * 3 + r] += (*look)[(size_t)i * 3 + r];
+            std::vector<float> sites((size_t)parts * 3);
+            for (size_t k = 0; k < sites.size(); k++) sites[k] = (float)(sum[k] / (double)counts[k / 3]);
+            p.field = std::make_shared<LabelField>(
+                LabelField::build(sites.data(), labels.data(), nullptr, parts, 8, true));
+            for (int32_t& l : p.frame_label) l = labels[(size_t)l];
+        }
         p.num_parts = parts;
         return;
     }

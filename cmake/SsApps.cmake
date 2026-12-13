@@ -100,7 +100,8 @@ list(APPEND SS_TOOL_SOURCES
      ${SS_SRC}/app/CpuThreads.cpp
      ${SS_SRC}/app/RunLog.cpp
      ${SS_SRC}/app/CrashLog.cpp
-     ${SS_SRC}/app/VulkanLayers.cpp)
+     ${SS_SRC}/app/VulkanLayers.cpp
+     ${SS_SRC}/app/OwnWeights.cpp)
 if(WIN32)
     list(APPEND SS_TOOL_LIBS dbghelp)   # CrashLog.cpp's stack walk
 endif()
@@ -192,7 +193,6 @@ if(SS_BUILD_SAM)
     if(SS_BUILD_SFM)
         list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/FrameTrack.cpp)
     endif()
-    list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/LicenseCli.cpp)
     list(APPEND SS_TOOL_LIBS ss_mask_worker ss_sam ss_blur)
     # ss_mask_worker archives DepthPng.cpp, which the e57 tool also needs.
     list(REMOVE_ITEM SS_TOOL_SOURCES ${SS_SRC}/app/DepthPng.cpp)
@@ -238,7 +238,7 @@ if(SS_BUILD_GUI)
     set(GLFW_INSTALL        OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(glfw
         GIT_REPOSITORY https://github.com/glfw/glfw.git
-        GIT_TAG        3.4
+        GIT_TAG        3.5.1
         GIT_SHALLOW    TRUE)
     FetchContent_Declare(imgui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git
@@ -378,7 +378,7 @@ endif()
 # ---------------------------------------------------------------------------
 # spirula -- the executable
 # ---------------------------------------------------------------------------
-# The GUI's licence dialog and the CLI's prompt read the same record.
+# The licence texts --licenses prints, and the weights files gui.conf remembers.
 list(APPEND SS_TOOL_LIBS ss_license)
 # The frame extraction and ffmpeg files are claimed by both the segmentation
 # tool and the GUI.
@@ -428,7 +428,7 @@ if(SS_SEPARATE_TOOLS)
         add_executable(${name} ${SS_SRC}/app/Main.cpp ${SS_SRC}/app/AppPaths.cpp
                        ${SS_SRC}/app/CpuThreads.cpp
                        ${SS_SRC}/app/CrashLog.cpp ${SS_SRC}/app/VulkanLayers.cpp
-                       ${sources})
+                       ${SS_SRC}/app/OwnWeights.cpp ${sources})
         target_include_directories(${name} PRIVATE ${SS_SRC} ${CMAKE_BINARY_DIR})
         target_link_libraries(${name} PRIVATE ${libs} ss_i18n ss_license ${CMAKE_DL_LIBS})
         target_compile_definitions(${name} PRIVATE
@@ -453,7 +453,7 @@ if(SS_SEPARATE_TOOLS)
                      ${SS_SRC}/app/FrameSharpness.cpp ${SS_SRC}/app/Pano360.cpp
                      ${SS_SRC}/app/cli/sam_extract.cpp ${SS_SRC}/app/FrameExtract.cpp
                      ${SS_SRC}/app/FrameDecodeFfmpeg.cpp ${SS_SRC}/app/FfmpegVideo.cpp
-                     ${SS_SRC}/app/Pano360Probe.cpp ${SS_SRC}/app/cli/LicenseCli.cpp)
+                     ${SS_SRC}/app/Pano360Probe.cpp)
         set(_sam_lib ss_mask_worker ss_sam ss_blur ss_license)
         if(SS_ENABLE_PATENTED)
             list(APPEND _sam_src ${SS_SRC}/app/FrameDecodeVulkan.cpp)
@@ -478,6 +478,9 @@ foreach(test_src ${SS_CORE_TESTS})
     ss_configure_app(${test_name})
 endforeach()
 
+add_test(NAME security_colmap_binary_extent COMMAND security_colmap_binary_extent)
+set_tests_properties(security_colmap_binary_extent PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+
 # Optional independent codec for tests; the application has no WebP dependency.
 find_path(SS_TEST_WEBP_INCLUDE_DIR webp/decode.h)
 find_library(SS_TEST_WEBP_LIBRARY NAMES webp)
@@ -488,6 +491,12 @@ if(SS_TEST_WEBP_INCLUDE_DIR AND SS_TEST_WEBP_LIBRARY)
     target_include_directories(webp_reader_test PRIVATE ${SS_TEST_WEBP_INCLUDE_DIR})
     target_link_libraries(webp_reader_test PRIVATE ${SS_TEST_WEBP_LIBRARY})
     target_compile_definitions(webp_reader_test PRIVATE SS_TEST_WEBP_ENCODER=1)
+endif()
+
+option(SS_SOG_TEST_HOOKS "Count SOG texture decodes in splat_formats_test" OFF)
+if(SS_SOG_TEST_HOOKS)
+    set_property(SOURCE ${SS_SRC}/checkpoint/SplatSog.cpp APPEND PROPERTY COMPILE_DEFINITIONS SS_SOG_TEST_HOOKS=1)
+    target_compile_definitions(splat_formats_test PRIVATE SS_SOG_TEST_HOOKS=1)
 endif()
 
 if(SS_BUILD_SAM)
@@ -535,6 +544,19 @@ add_executable(frame_clock_test ${SS_SRC}/app/tests/frame_clock_test.cpp)
 ss_configure_app(frame_clock_test)
 add_test(NAME frame_clock_test COMMAND frame_clock_test)
 
+add_executable(render_worker_stop_test ${SS_SRC}/app/tests/render_worker_stop_test.cpp)
+ss_configure_app(render_worker_stop_test)
+add_test(NAME render_worker_stop_test COMMAND render_worker_stop_test)
+set_tests_properties(render_worker_stop_test PROPERTIES TIMEOUT 15)
+
+add_executable(frame_sink_cancel_test
+    ${SS_SRC}/app/tests/frame_sink_cancel_test.cpp
+    ${SS_SRC}/app/gui/render/FrameSink.cpp
+    ${SS_SRC}/app/gui/render/GifWriter.cpp)
+ss_configure_app(frame_sink_cancel_test)
+add_test(NAME frame_sink_cancel_test COMMAND frame_sink_cancel_test)
+set_tests_properties(frame_sink_cancel_test PROPERTIES TIMEOUT 40)
+
 # "Run name" wildcards against the folder names they expand to.
 add_executable(run_name_test ${SS_SRC}/app/tests/run_name_test.cpp)
 ss_configure_app(run_name_test)
@@ -552,7 +574,8 @@ add_executable(model_download_test
     ${SS_SRC}/app/tests/model_download_test.cpp
     ${SS_SRC}/app/gui/ModelCache.cpp
     ${SS_SRC}/app/gui/ProgressClock.cpp
-    ${SS_SRC}/app/AppPaths.cpp)
+    ${SS_SRC}/app/AppPaths.cpp
+    ${SS_SRC}/app/OwnWeights.cpp)
 ss_configure_app(model_download_test)
 target_link_libraries(model_download_test PRIVATE ss_license)
 
@@ -565,6 +588,9 @@ set_property(TARGET subprocess_lifecycle_test PROPERTY CXX_STANDARD 17)
 target_compile_options(subprocess_lifecycle_test PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 enable_testing()
+add_test(NAME security_exr_offset_table_budget COMMAND security_exr_offset_table_budget)
+set_tests_properties(security_exr_offset_table_budget PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
+
 add_test(NAME data_manager_validation_test COMMAND data_manager_validation_test)
 set_tests_properties(data_manager_validation_test PROPERTIES
     LABELS "cpu;headless" TIMEOUT 15)
@@ -956,14 +982,15 @@ if(SS_BUILD_GUI)
     ss_configure_app(batch_process_test)
 endif()
 
-# `--accept-license` through the real binary (Main.cpp), not a stand-in for it.
+# `--licenses` through the real binary (Main.cpp), not a stand-in for it.
 if(SS_BUILD_SAM)
-    add_executable(accept_license_cli_test ${SS_SRC}/app/tests/accept_license_cli_test.cpp)
-    add_dependencies(accept_license_cli_test spirula)
-    target_compile_definitions(accept_license_cli_test PRIVATE
-        SS_SPIRULA_EXE="$<TARGET_FILE:spirula>")
-    set_property(TARGET accept_license_cli_test PROPERTY CXX_STANDARD 17)
-    target_compile_options(accept_license_cli_test PRIVATE
+    add_executable(licenses_cli_test ${SS_SRC}/app/tests/licenses_cli_test.cpp)
+    add_dependencies(licenses_cli_test spirula)
+    target_compile_definitions(licenses_cli_test PRIVATE
+        SS_SPIRULA_EXE="$<TARGET_FILE:spirula>" SS_EXPECT_FLEXGLUE=$<BOOL:${SS_BUILD_SFM}>
+        SS_EXPECT_GUI=$<BOOL:${SS_BUILD_GUI}>)
+    set_property(TARGET licenses_cli_test PROPERTY CXX_STANDARD 17)
+    target_compile_options(licenses_cli_test PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:${SPLAT_CXX_FLAGS}>)
 endif()
 

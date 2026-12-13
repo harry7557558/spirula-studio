@@ -279,19 +279,45 @@ SS_MSG(usage_per_command_help,
     RU("`spirula <command> --help` описывает любую из них."),
     TR("`spirula <command> --help` bunlardan birini anlatır."));
 SS_MSG(usage_licenses,
-    EN("show bundled library license notices"),
-    JA("同梱ライブラリのライセンスを表示"),
-    ZH_HANS("显示随附库的许可证声明"),
-    ZH_HANT("顯示隨附函式庫的授權聲明"),
-    KO("포함된 라이브러리의 라이선스 고지 표시"),
-    DE("Lizenzhinweise mitgelieferter Bibliotheken anzeigen"),
-    FR("afficher les licences des bibliothèques incluses"),
-    ES("mostrar las licencias de las bibliotecas incluidas"),
-    PT("mostrar as licenças das bibliotecas incluídas"),
-    IT("mostra le licenze delle librerie incluse"),
-    NL("licenties van meegeleverde bibliotheken tonen"),
-    RU("показать лицензии включённых библиотек"),
-    TR("birlikte gelen kitaplıkların lisans bildirimlerini göster"));
+    EN("show the licenses of bundled libraries and downloadable models"),
+    JA("同梱ライブラリとダウンロード可能なモデルのライセンスを表示"),
+    ZH_HANS("显示随附库和可下载模型的许可证"),
+    ZH_HANT("顯示隨附函式庫與可下載模型的授權"),
+    KO("포함된 라이브러리와 내려받을 수 있는 모델의 라이선스 표시"),
+    DE("Lizenzen mitgelieferter Bibliotheken und ladbarer Modelle anzeigen"),
+    FR("afficher les licences des bibliothèques et modèles téléchargeables"),
+    ES("mostrar las licencias de bibliotecas y modelos descargables"),
+    PT("mostrar as licenças de bibliotecas e modelos para download"),
+    IT("mostra le licenze di librerie incluse e modelli scaricabili"),
+    NL("licenties van bibliotheken en downloadbare modellen tonen"),
+    RU("показать лицензии библиотек и загружаемых моделей"),
+    TR("kitaplıkların ve indirilebilir modellerin lisanslarını göster"));
+// Printed by `spirula --licenses` above the downloadable models' licence texts.
+SS_MSG(licenses_models_heading,
+    EN("Model weights Spirula can download. They are not part of Spirula, and each "
+       "has its own license:"),
+    JA("Spirula がダウンロードできるモデルの重みです。Spirula には含まれず、"
+       "それぞれ独自のライセンスがあります:"),
+    ZH_HANS("Spirula 可以下载的模型权重。它们不属于 Spirula，各有自己的许可证："),
+    ZH_HANT("Spirula 可下載的模型權重。它們不屬於 Spirula，各有自己的授權："),
+    KO("Spirula가 내려받을 수 있는 모델 가중치입니다. Spirula에 포함되지 않으며 "
+       "각각 자체 라이선스가 있습니다:"),
+    DE("Modellgewichte, die Spirula herunterladen kann. Sie gehören nicht zu "
+       "Spirula, und jedes hat eine eigene Lizenz:"),
+    FR("Poids de modèles que Spirula peut télécharger. Ils ne font pas partie de "
+       "Spirula, et chacun a sa propre licence :"),
+    ES("Pesos de modelos que Spirula puede descargar. No forman parte de Spirula, "
+       "y cada uno tiene su propia licencia:"),
+    PT("Pesos de modelos que o Spirula pode baixar. Não fazem parte do Spirula, e "
+       "cada um tem sua própria licença:"),
+    IT("Pesi di modelli che Spirula può scaricare. Non fanno parte di Spirula, e "
+       "ognuno ha la propria licenza:"),
+    NL("Modelgewichten die Spirula kan downloaden. Ze horen niet bij Spirula, en "
+       "elk heeft een eigen licentie:"),
+    RU("Веса моделей, которые Spirula может загрузить. Они не входят в Spirula, "
+       "и у каждой своя лицензия:"),
+    TR("Spirula'nın indirebildiği model ağırlıkları. Spirula'ya dahil değildir ve "
+       "her birinin kendi lisansı vardır:"));
 SS_MSG(usage_lang,
     EN("Every command also takes --lang <code>, which sets the interface "
        "language (or SS_LANG in the environment):"),
@@ -1316,101 +1342,6 @@ SS_MSG(sam_subject_no_prompt,
     RU("{0} сам выделяет главный объект; текстовые запросы и щелчки не учитываются"),
     TR("{0} ana özneyi kendiliğinden maskeler; metin istemleri ve tıklamalar yok "
        "sayılır"));
-
-// ===========================================================================
-// Licence consent at the terminal (nn/io/Fetch.cpp)
-// ===========================================================================
-// LEGAL: human review in every language, like the GUI's dialog. The typed word
-// stays 'yes' everywhere; a script sends it, so it is an identifier.
-
-// {0} is the licence's name.
-SS_MSG(license_ask_header,
-    EN("[license] {0} must be accepted before this model is used."),
-    JA("[license] このモデルを使う前に、{0} に同意する必要があります。"),
-    ZH_HANS("[license] 使用此模型之前，必须先接受 {0}。"),
-    ZH_HANT("[license] 使用此模型之前，必須先接受 {0}。"),
-    KO("[license] 이 모델을 사용하기 전에 {0}에 동의해야 합니다."),
-    DE("[license] {0} muss angenommen werden, bevor dieses Modell verwendet wird."),
-    FR("[license] {0} doit être acceptée avant d'utiliser ce modèle."),
-    ES("[license] Hay que aceptar {0} antes de usar este modelo."),
-    PT("[license] {0} precisa ser aceita antes de usar este modelo."),
-    IT("[license] {0} deve essere accettata prima di usare questo modello."),
-    NL("[license] {0} moet worden aanvaard voordat dit model wordt gebruikt."),
-    RU("[license] Перед использованием этой модели нужно принять {0}."),
-    TR("[license] Bu model kullanılmadan önce {0} kabul edilmelidir."));
-
-// {0} is the licence's name. Ends in a space: the answer is typed after it.
-SS_MSG(license_ask_confirm,
-    EN("Type 'yes' to confirm that you have read and accept the terms of {0}: "),
-    JA("{0} の条件を読み、同意することを確認するには 'yes' と入力してください: "),
-    ZH_HANS("请输入 'yes' 以确认您已阅读并接受 {0} 的条款: "),
-    ZH_HANT("請輸入 'yes' 以確認您已閱讀並接受 {0} 的條款: "),
-    KO("{0}의 조건을 읽었고 이에 동의함을 확인하려면 'yes'를 입력하세요: "),
-    DE("Geben Sie 'yes' ein, um zu bestätigen, dass Sie die Bedingungen von {0} gelesen haben und annehmen: "),
-    FR("Tapez 'yes' pour confirmer que vous avez lu et que vous acceptez les conditions de {0} : "),
-    ES("Escriba 'yes' para confirmar que ha leído y acepta los términos de {0}: "),
-    PT("Digite 'yes' para confirmar que leu e aceita os termos de {0}: "),
-    IT("Digiti 'yes' per confermare di aver letto e di accettare i termini di {0}: "),
-    NL("Typ 'yes' om te bevestigen dat u de voorwaarden van {0} hebt gelezen en aanvaardt: "),
-    RU("Введите 'yes', чтобы подтвердить, что вы прочитали условия {0} и принимаете их: "),
-    TR("{0} koşullarını okuduğunuzu ve kabul ettiğinizi onaylamak için 'yes' yazın: "));
-
-// {0} is the licence's name, {1} what was typed.
-SS_MSG(license_ask_declined,
-    EN("{0} was not accepted (answered '{1}'), so the model was not used."),
-    JA("{0} には同意されませんでした（入力: '{1}'）。モデルは使用していません。"),
-    ZH_HANS("未接受 {0}（输入: '{1}'），因此没有使用该模型。"),
-    ZH_HANT("未接受 {0}（輸入: '{1}'），因此沒有使用該模型。"),
-    KO("{0}에 동의하지 않았으므로(입력: '{1}') 모델을 사용하지 않았습니다."),
-    DE("{0} wurde nicht angenommen (Antwort: '{1}'), deshalb wurde das Modell nicht verwendet."),
-    FR("{0} n'a pas été acceptée (réponse : '{1}') ; le modèle n'a donc pas été utilisé."),
-    ES("No se aceptó {0} (respuesta: '{1}'), así que no se usó el modelo."),
-    PT("{0} não foi aceita (resposta: '{1}'), então o modelo não foi usado."),
-    IT("{0} non è stata accettata (risposta: '{1}'), quindi il modello non è stato usato."),
-    NL("{0} is niet aanvaard (antwoord: '{1}'), dus het model is niet gebruikt."),
-    RU("{0} не принята (ответ: '{1}'), поэтому модель не использовалась."),
-    TR("{0} kabul edilmedi (yanıt: '{1}'), bu yüzden model kullanılmadı."));
-
-// {0} is the licence's name, {1} its URL, {2} the family to pass to --accept-license.
-// The flag and `=yes` are identifiers and stay as typed.
-SS_MSG(license_no_terminal,
-    EN("Licence '{0}' not accepted: cannot download/load. No terminal available.\n- Read {1}, then pass --accept-license {2}=yes.\n- Or accept in the app’s download dialog. Without =yes a terminal is required."),
-    JA("ライセンス '{0}' が未同意で、ダウンロード・読み込み不可。確認用端末もありません。\n- {1} を読み、--accept-license {2}=yes を指定してください。\n- アプリのダウンロード画面でも同意できます。=yes なしは端末が必要です。"),
-    ZH_HANS("尚未接受许可 '{0}'，无法下载/加载，也没有可用终端。\n- 阅读 {1}，然后传入 --accept-license {2}=yes。\n- 也可在应用下载对话框中接受。不带 =yes 时需要终端。"),
-    ZH_HANT("尚未接受授權 '{0}'，無法下載/載入，也沒有可用終端機。\n- 閱讀 {1}，然後傳入 --accept-license {2}=yes。\n- 也可在應用程式下載對話框中接受。不帶 =yes 時需要終端機。"),
-    KO("라이선스 '{0}' 미동의: 다운로드/로드 불가. 사용 가능한 터미널도 없습니다.\n- {1}을 읽은 뒤 --accept-license {2}=yes를 지정하세요.\n- 앱 다운로드 창에서도 동의할 수 있습니다. =yes가 없으면 터미널이 필요합니다."),
-    DE("Lizenz '{0}' nicht angenommen: kein Download/Laden. Kein Terminal verfügbar.\n- {1} lesen, dann --accept-license {2}=yes angeben.\n- Oder im Download-Dialog zustimmen. Ohne =yes ist ein Terminal nötig."),
-    FR("Licence '{0}' non acceptée : téléchargement/chargement impossible. Aucun terminal.\n- Lire {1}, puis passer --accept-license {2}=yes.\n- Ou accepter dans le dialogue de téléchargement. Sans =yes, un terminal est requis."),
-    ES("Licencia '{0}' no aceptada: no se puede descargar/cargar. No hay terminal.\n- Lee {1} y pasa --accept-license {2}=yes.\n- O acepta en el diálogo de descarga. Sin =yes se necesita terminal."),
-    PT("Licença '{0}' não aceite: não pode descarregar/carregar. Sem terminal disponível.\n- Leia {1} e passe --accept-license {2}=yes.\n- Ou aceite no diálogo de transferência. Sem =yes é necessário um terminal."),
-    IT("Licenza '{0}' non accettata: download/caricamento impossibile. Nessun terminale.\n- Leggi {1}, poi passa --accept-license {2}=yes.\n- Oppure accetta nel dialogo di download. Senza =yes serve un terminale."),
-    NL("Licentie '{0}' niet aanvaard: downloaden/laden niet mogelijk. Geen terminal beschikbaar.\n- Lees {1} en geef --accept-license {2}=yes mee.\n- Of aanvaard in het downloadvenster. Zonder =yes is een terminal vereist."),
-    RU("Лицензия '{0}' не принята: скачивание/загрузка запрещены. Терминал недоступен.\n- Прочтите {1}, затем укажите --accept-license {2}=yes.\n- Или примите в окне загрузки приложения. Без =yes нужен терминал."),
-    TR("'{0}' lisansı kabul edilmedi: indirme/yükleme yapılamaz. Terminal yok.\n- {1} koşullarını okuyup --accept-license {2}=yes verin.\n- Ya da uygulamanın indirme penceresinde kabul edin. =yes olmadan terminal gerekir."));
-
-SS_MSG(license_no_home,
-    EN("(Neither XDG_CONFIG_HOME nor HOME is set, so no acceptance can be read or "
-       "recorded.)"),
-    JA("（XDG_CONFIG_HOME も HOME も設定されていないため、同意の読み取りも記録もできません。）"),
-    ZH_HANS("（XDG_CONFIG_HOME 和 HOME 均未设置，因此无法读取或记录任何接受状态。）"),
-    ZH_HANT("（XDG_CONFIG_HOME 和 HOME 均未設定，因此無法讀取或記錄任何接受狀態。）"),
-    KO("(XDG_CONFIG_HOME도 HOME도 설정되어 있지 않아 동의 여부를 읽거나 기록할 수 없습니다.)"),
-    DE("(Weder XDG_CONFIG_HOME noch HOME ist gesetzt, daher lässt sich keine Annahme lesen "
-       "oder speichern.)"),
-    FR("(Ni XDG_CONFIG_HOME ni HOME n'est défini : aucune acceptation ne peut être lue ni "
-       "enregistrée.)"),
-    ES("(No están definidos ni XDG_CONFIG_HOME ni HOME, así que no se puede leer ni "
-       "registrar ninguna aceptación.)"),
-    PT("(Nem XDG_CONFIG_HOME nem HOME estão definidos, então nenhuma aceitação pode ser "
-       "lida ou registrada.)"),
-    IT("(Non sono impostati né XDG_CONFIG_HOME né HOME, quindi nessuna accettazione può "
-       "essere letta o registrata.)"),
-    NL("(Noch XDG_CONFIG_HOME noch HOME is ingesteld, dus er kan geen aanvaarding worden "
-       "gelezen of vastgelegd.)"),
-    RU("(Не заданы ни XDG_CONFIG_HOME, ни HOME, поэтому согласие нельзя ни прочитать, ни "
-       "записать.)"),
-    TR("(Ne XDG_CONFIG_HOME ne de HOME ayarlı, bu yüzden hiçbir kabul okunamaz veya "
-       "kaydedilemez.)"));
 
 }  // namespace cli
 }  // namespace msg
