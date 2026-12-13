@@ -17,7 +17,7 @@ namespace sfm {
 
 template <typename T>
 struct ProfCounter : std::atomic<T> {
-    explicit ProfCounter(T value) : std::atomic<T>(value) {}
+    constexpr explicit ProfCounter(T value) : std::atomic<T>(value) {}
     ProfCounter(const ProfCounter& other) : ProfCounter(other.load(std::memory_order_relaxed)) {}
 };
 
