@@ -3,6 +3,7 @@
 #include "loma/Common.h"
 
 #include "core/Env.h"
+#include "loma/model/Variants.h"
 #include "nn/vk/Memory.h"
 #include "nn/vk/Stream.h"
 
@@ -176,7 +177,8 @@ void PyramidWeights::load(const std::string& onnx_path, const char* prefix) {
     NN_CHECK(!loaded_, "PyramidWeights::load called twice");
     const char* path = onnx_path.c_str();
     const char* what = prefix;
-    const OnnxFile file = read_onnx(onnx_path);
+    const OnnxFile file = read_role(
+        onnx_path, std::strcmp(prefix, "det") == 0 ? Role::Detector : Role::Descriptor);
 
     PyramidHparams hp;
     std::vector<Staged> staged;
@@ -258,13 +260,19 @@ void PyramidWeights::load(const std::string& onnx_path, const char* prefix) {
         }
     }
 
-    // The frozen DINOv2, when the checkpoint carries one. Its Linears were
-    // exported as bare MatMuls so only the biases kept a name; linearWeights()
-    // walks Add -> MatMul, and each [in, out] matrix is transposed here.
+    // The frozen DINOv2, when the checkpoint carries one. The export's Linears
+    // are bare MatMuls, only the biases named; linearWeights() walks Add ->
+    // MatMul and each [in, out] is transposed. A bundle names them, [out, in].
     if (!hp.dino_prefix.empty()) {
         const std::string d = hp.dino_prefix;
         const auto linears = file.linearWeights();
         auto take_linear = [&](const std::string& module, bool as_f16) {
+            if (file.find(module + ".weight")) {
+                take(file, path, what, module + ".weight", staged);
+                staged.back().f16 = as_f16 && f16_allowed();
+                take(file, path, what, module + ".bias", staged);
+                return;
+            }
             auto it = linears.find(module);
             NN_CHECK(it != linears.end(), "'%s' has no linear named '%s'", path,
                      module.c_str());
@@ -328,8 +336,9 @@ void PyramidWeights::load(const std::string& onnx_path, const char* prefix) {
 
         // The class token is anonymous too -- the export expanded it to the
         // batch, leaving a [1, 1, D] constant no other tensor has the shape of.
-        const OnnxTensor* cls = nullptr;
-        for (const OnnxTensor& t : file.initializers)
+        const OnnxTensor* cls = file.find(d + "cls_token");   // a bundle names it
+        for (const OnnxTensor& t : file.initializers) {
+            if (cls && cls->name == d + "cls_token") break;
             if (t.shape.size() == 3 && t.shape[0] == 1 && t.shape[1] == 1 &&
                 t.shape[2] == hp.dino_width) {
                 NN_CHECK(cls == nullptr,
@@ -338,6 +347,7 @@ void PyramidWeights::load(const std::string& onnx_path, const char* prefix) {
                          path, (long long)hp.dino_width);
                 cls = &t;
             }
+        }
         NN_CHECK(cls != nullptr, "'%s' has no [1, 1, %lld] class token", path,
                  (long long)hp.dino_width);
         Staged sc;
@@ -446,7 +456,7 @@ void MatcherWeights::load(const std::string& onnx_path) {
     NN_CHECK(!loaded_, "MatcherWeights::load called twice");
     const char* path = onnx_path.c_str();
     const char* what = "matcher";
-    const OnnxFile file = read_onnx(onnx_path);
+    const OnnxFile file = read_role(onnx_path, Role::Matcher);
 
     MatcherHparams hp;
     while (file.find("model.transformers." + std::to_string(hp.n_layers) +
@@ -522,7 +532,10 @@ void MatcherWeights::load(const std::string& onnx_path) {
     // The positional encoding's Wr: [2, F] in the file, because the export
     // lowered nn.Linear(2, F, bias=False) to a MatMul. Transposed here so the
     // forward pass can hand it to nn::linear like every other weight.
-    {
+    if (const OnnxTensor* named = file.find("model.posenc.Wr.weight")) {
+        take(file, path, what, named->name, staged);   // a bundle's, already [F, 2]
+        staged.back().name = "posenc.Wr.weight";
+    } else {
         const OnnxTensor* wr = nullptr;
         for (const OnnxTensor& t : file.initializers)
             if (t.shape.size() == 2 && t.shape[0] == 2 && t.shape[1] == kHeadDim / 2) {

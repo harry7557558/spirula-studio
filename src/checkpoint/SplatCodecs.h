@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <iosfwd>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -38,6 +39,8 @@ std::unique_ptr<Decoder> open_compressed_ply(const std::string& path);
 std::unique_ptr<Decoder> open_spz(const std::string& path);
 std::unique_ptr<Decoder> open_glb(const std::string& path);
 std::unique_ptr<Decoder> open_sog(const std::string& path);
+SplatFileInfo sog_file_info(const std::string& path);
+bool glb_has_gaussian_primitive(std::istream& file);
 
 void write_compressed_ply(const SplatCloud& c, const std::string& path, const SplatWriteOptions& o);
 void write_spz(const SplatCloud& c, const std::string& path, const SplatWriteOptions& o);

@@ -300,26 +300,6 @@ void RenderSession::handle_keys(bool over_view, bool over_list) {
 // The panel
 // ===========================================================================
 
-void RenderSession::draw_status() {
-    if (!_have_project) return;
-    if (_flying) {
-        ui::TextDisabled(msg::fly_hint);
-        return;
-    }
-    if (_xform.active()) {
-        ui::TextDisabled(_xform.kind() == XformKind::Scale && single_selected() >= 0
-                             ? msg::hint_op_fov : msg::hint_op);
-        return;
-    }
-    if (_pick_target || _pick_waiting) {
-        ui::TextDisabled(msg::hint_pick);
-        return;
-    }
-    bool any = false;
-    for (uint8_t s : _sel) any = any || s;
-    ui::TextDisabled(any ? msg::hint_selected : msg::hint_idle);
-}
-
 void RenderSession::draw_overwrite_popup() {
     if (_ask_overwrite) {
         ui::OpenPopup(msg::overwrite_title);

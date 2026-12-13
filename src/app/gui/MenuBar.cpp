@@ -132,6 +132,7 @@ void GuiApp::draw_menu_bar() {
             ui::Text(msg::about_version, {SS_VERSION});
             ui::TextDisabled(spirula::i18n::msg::brand::about_line);
             ui::TextDisabledRaw("github.com/harry7557558/spirulae-splat");
+            ui::TextDisabled(msg::about_licenses);
             ImGui::EndMenu();
         }
         ImGui::EndMenu();

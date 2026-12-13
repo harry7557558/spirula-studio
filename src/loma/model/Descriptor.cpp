@@ -10,7 +10,7 @@
 
 #include "loma/Common.h"
 #include "loma/model/Dump.h"
-#include "loma/model/Fetch.h"
+#include "loma/model/Variants.h"
 #include "nn/Ops.h"
 #include "nn/vk/Memory.h"
 #include "nn/vk/Stream.h"
@@ -26,7 +26,7 @@ using nn::Tensor;
 void Descriptor::load(const std::string& path, vk::Arena* arena) {
     pyr_.arena = arena;
     pyr_.prefix = "desc";
-    const std::string file = resolve_model(path, "descriptor");
+    const std::string file = resolve_model(path, Role::Descriptor);
     pyr_.w.load(file, "desc");
     NN_CHECK(pyr_.hp().input_size > 0,
              "'%s' left its input size dynamic; a DeDoDe descriptor is exported at a "

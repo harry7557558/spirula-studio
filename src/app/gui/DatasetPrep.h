@@ -702,6 +702,10 @@ inline bool has_fisheye_lens(const PrepInput& in) {
     return !in.pano360.valid() &&
            (is_dual_fisheye_path(in.path) || is_packed_lens_path(in.path) || in.packed_lenses > 0);
 }
+// Whether the input arrives cutting its lens border, or a probe turns it on.
+inline bool cuts_border_by_default(const PrepInput& in) {
+    return has_fisheye_lens(in) || (!in.pano360.valid() && in.pano360_fit.fisheye.valid());
+}
 // The lenses of the first .insp under `dir`, or 0 when it holds none.
 int probe_packed_lenses(const std::string& dir);
 // The first .insp under `dir` (or `dir` itself), whose trailer states the lenses; "" for none.

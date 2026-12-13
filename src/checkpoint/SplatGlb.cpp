@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <istream>
 #include <limits>
 #include <map>
 #include <tuple>
@@ -23,6 +24,27 @@ constexpr const char* kExt = "KHR_gaussian_splatting";
 constexpr const char* kYUpKey = "spirula_coordinate_system";
 
 uint32_t le32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return v; }
+
+struct GaussianPrimitives {
+    const JsonValue* primitive = nullptr;
+    const JsonValue* extension = nullptr;
+    int64_t mesh_index = -1;
+    size_t count = 0;
+};
+
+GaussianPrimitives find_gaussian_primitives(const JsonValue& gltf) {
+    GaussianPrimitives found;
+    const JsonValue* meshes = gltf.find("meshes");
+    if (!meshes) return found;
+    static const std::string extension_name(kExt);
+    for (size_t m = 0; m < meshes->arr.size(); ++m)
+        if (const JsonValue* prims = meshes->arr[m].find("primitives"))
+            for (const JsonValue& p : prims->arr)
+                if (const JsonValue* exts = p.find("extensions"))
+                    if (const JsonValue* ext = exts->find(extension_name))
+                        found = {&p, ext, int64_t(m), found.count + 1};
+    return found;
+}
 
 // The SH sign flips of a half turn about Z: every coefficient with odd |m|.
 bool odd_m(int coefficient) {
@@ -106,20 +128,10 @@ public:
         if (json.empty()) throw fail("GLB has no JSON chunk");
         const JsonValue gltf = json_parse(json);
 
-        const JsonValue* primitive = nullptr;
-        int64_t mesh_index = -1, count_found = 0;
-        if (const JsonValue* meshes = gltf.find("meshes"))
-            for (size_t m = 0; m < meshes->arr.size(); ++m)
-                if (const JsonValue* prims = meshes->arr[m].find("primitives"))
-                    for (const JsonValue& p : prims->arr)
-                        if (const JsonValue* ext = p.find("extensions"); ext && ext->find(kExt)) {
-                            primitive = &p;
-                            mesh_index = int64_t(m);
-                            ++count_found;
-                        }
+        const auto [primitive, extension, mesh_index, count_found] = find_gaussian_primitives(gltf);
         if (count_found != 1)
             throw fail("expected one " + std::string(kExt) + " primitive, found " + std::to_string(count_found));
-        const JsonValue& ext = *primitive->find("extensions")->find(kExt);
+        const JsonValue& ext = *extension;
         if (primitive->find("mode") && primitive->find("mode")->as_int(-1) != 0)
             throw fail("Gaussian primitive mode must be POINTS");
         const std::string kernel = ext.find("kernel") ? ext.find("kernel")->as_string() : "";
@@ -276,6 +288,25 @@ private:
 };
 
 }  // namespace
+
+bool glb_has_gaussian_primitive(std::istream& file) {
+    uint8_t header[20];
+    if (!file.read(reinterpret_cast<char*>(header), sizeof header) || le32(header) != kGlbMagic ||
+        le32(header + 4) != 2 || le32(header + 16) != kJsonChunk)
+        return false;
+    const uint32_t size = le32(header + 12);
+    const std::streamoff json_end = std::streamoff(sizeof header) + size;
+    const uint32_t length = le32(header + 8);
+    if (json_end > length) return false;
+    file.seekg(0, std::ios::end);
+    if (file.tellg() < length) return false;
+    file.seekg(sizeof header);
+    std::string json(size, '\0');
+    if (!file.read(json.data(), size)) return false;
+    if (json.find(kExt) == std::string::npos && json.find("\\u") == std::string::npos)
+        return false;
+    return find_gaussian_primitives(json_parse(json)).count != 0;
+}
 
 std::unique_ptr<Decoder> open_glb(const std::string& path) { return std::make_unique<GlbDecoder>(path); }
 

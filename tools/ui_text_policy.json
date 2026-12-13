@@ -52,18 +52,6 @@
       "role": "cli",
       "reason": "Dense command-line overview."
     },
-    "Dense.h:terms": {
-      "role": "legal",
-      "reason": "Model download consent summary."
-    },
-    "Dataset.h:license_sam3_summary": {
-      "role": "legal",
-      "reason": "Model download consent summary; review separately from tooltips."
-    },
-    "Dataset.h:license_flexglue_terms": {
-      "role": "legal",
-      "reason": "Model download consent summary."
-    },
     "Dataset.h:mask_shrink_help": {
       "role": "tooltip",
       "reason": "Mask margin control hover help."

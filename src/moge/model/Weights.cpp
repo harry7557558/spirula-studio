@@ -3,6 +3,7 @@
 #include "moge/Common.h"
 
 #include "core/Env.h"
+#include "nn/io/OwnWeights.h"
 #include "nn/io/TorchCheckpoint.h"
 #include "nn/vk/Memory.h"
 #include "nn/vk/Stream.h"
@@ -188,8 +189,15 @@ void Weights::stageTorch(const std::string& pt_path, std::vector<Staged>& staged
     const nn::TorchCheckpoint f(pt_path);
 
     // The taps are in the config, as the block indices DINOv2's
-    // get_intermediate_layers takes; nothing in the weights says which.
-    const std::vector<double> taps = f.config("model_config.encoder.intermediate_layers");
+    // get_intermediate_layers takes. A safetensors copy has no config; every
+    // released variant taps evenly up to the last block, one per projection.
+    std::vector<double> taps = f.config("model_config.encoder.intermediate_layers");
+    if (taps.empty()) {
+        int depth = 0, n = 0;
+        while (f.has("encoder.backbone.blocks." + std::to_string(depth) + ".norm1.weight")) ++depth;
+        while (f.has("encoder.output_projections." + std::to_string(n) + ".weight")) ++n;
+        for (int i = 0; i < n && depth % n == 0; ++i) taps.push_back((i + 1) * depth / n - 1);
+    }
     NN_CHECK(taps.size() >= 1 && taps.size() <= 4,
              "'%s' has no model_config.encoder.intermediate_layers list", path);
     hp_.n_taps = (int)taps.size();
@@ -253,8 +261,11 @@ void Weights::load(const std::string& path_in) {
     NN_CHECK(!loaded_, "moge::Weights::load called twice");
     const char* path = path_in.c_str();
     std::vector<Staged> staged;
-    if (ends_with(path_in, ".pt")) stageTorch(path_in, staged);
-    else stageOnnx(path_in, staged);
+    const nn::WeightFormat format = nn::weight_format(path_in);
+    if (format == nn::WeightFormat::Torch || format == nn::WeightFormat::Safetensors)
+        stageTorch(path_in, staged);
+    else
+        stageOnnx(path_in, staged);
     NN_CHECK(!staged.empty(), "'%s' holds no MoGe weights", path);
     NN_CHECK(!cls_pos_.empty(), "'%s' has no class positional embedding", path);
 

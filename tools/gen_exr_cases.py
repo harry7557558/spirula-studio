@@ -144,7 +144,7 @@ def raw_header(w, h, chans, compression=0, version_flags=0, part_type=None):
     return struct.pack("<ii", 20000630, 2 | version_flags) + a + b"\0"
 
 
-def add_luminance_chroma(corpus, name, w, h):
+def add_luminance_chroma(corpus, name, w, h, recover_offsets=False):
     """Y plus RY/BY at half resolution. The python binding refuses to write
     channels whose sampling differs, so this file is assembled by hand and its
     reference is the documented reconstruction."""
@@ -160,7 +160,7 @@ def add_luminance_chroma(corpus, name, w, h):
     at = len(hdr) + 8 * h
     blob = hdr
     for r in rows:
-        blob += struct.pack("<Q", at)
+        blob += struct.pack("<Q", 0 if recover_offsets else at)
         at += 8 + len(r)
     for y, r in enumerate(rows):
         blob += struct.pack("<ii", y, len(r)) + r
@@ -280,6 +280,7 @@ def build(out):
 
     add_luminance_chroma(c, "ycbcr_even", 48, 40)
     add_luminance_chroma(c, "ycbcr_odd", 37, 23)
+    add_luminance_chroma(c, "recover_scanline_offsets", 48, 40, recover_offsets=True)
 
     open(os.path.join(out, "err_deep.exr"), "wb").write(
         raw_header(8, 8, [("R", 1, 1, 1)], version_flags=1 << 11,

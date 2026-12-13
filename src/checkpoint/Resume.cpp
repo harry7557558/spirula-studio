@@ -120,20 +120,24 @@ void check_resumable(const fs::path& ckpt_dir) {
 }
 
 
-TrainConfig config_from_json(const fs::path& config_json, TrainConfig c) {
-    const JsonValue root = json_parse_file(config_json.string());
+static void restore_fields(const JsonValue& root, TrainConfig& c) {
     // A run from before --scene-center trained uncentred; `auto` could move it.
     if (!root.find("scene_center")) c.scene_center = "none";
     // And one from before --sh-relative-step stepped SH in coefficient units.
     if (!root.find("sh_relative_step")) c.sh_relative_step = false;
     train_config_from_json(root, c);
+}
+
+TrainConfig config_from_json(const fs::path& config_json, TrainConfig c) {
+    restore_fields(json_parse_file(config_json.string()), c);
     return c;
 }
 
 
 TrainConfig build_resume_config(const TrainConfig& cli,
-                                 const std::string& preset,
-                                 const std::set<std::string>& explicit_flags) {
+                                const std::string& preset,
+                                const std::set<std::string>& explicit_flags,
+                                std::string* resolved_preset) {
     ResolvedCheckpoint r = resolve_checkpoint(cli.resume);
     check_resumable(r.tar_path);
 
@@ -143,7 +147,9 @@ TrainConfig build_resume_config(const TrainConfig& cli,
         throw std::runtime_error("no config.json in " + run_dir.string() +
                                  " (needed to reconstruct the run's config)");
 
-    TrainConfig base = config_from_json(cfg_path);
+    const JsonValue root = json_parse_file(cfg_path.string());
+    TrainConfig base;
+    restore_fields(root, base);
     base.resume = cli.resume;
     // This invocation's alone: a run folder from elsewhere must not run one.
     base.finish_command = cli.finish_command;
@@ -154,10 +160,7 @@ TrainConfig build_resume_config(const TrainConfig& cli,
     base.output_dir_prefix = run_dir.parent_path().string();
     base.output_dir_name   = run_dir.filename().string();
 
-    // A preset named on the resume command line re-imposes its deviations on
-    // top of the checkpoint (e.g. resuming a 3dgs run as `synthetic` turns
-    // bilagrid/PPISP off). Applying nothing for a same-preset resume is
-    // automatic: the preset assigns exactly the fields it overrides.
+    // Only an explicit preset overrides the checkpoint's saved fields.
     if (!preset.empty() && !train_apply_preset(base, preset))
         throw std::runtime_error("unknown preset: " + preset);
 
@@ -167,6 +170,11 @@ TrainConfig build_resume_config(const TrainConfig& cli,
     SS_CONFIG_FIELDS(SS_APPLY_EXPLICIT)
 #undef SS_APPLY_EXPLICIT
 
+    if (resolved_preset) {
+        const auto* saved = root.find("preset");
+        *resolved_preset = !preset.empty() ? preset
+                         : saved && !saved->as_string().empty() ? saved->as_string() : "3dgs";
+    }
     return base;
 }
 

@@ -101,11 +101,9 @@ struct OnnxFile {
 // Throws nn::Error naming `path` on anything malformed.
 OnnxFile read_onnx(const std::string& path);
 
-// The same file in two passes, for a checkpoint too big to hold decoded:
-// Metric3D's giant2 is 2.75 GB of f16 initializers, which is 5.5 GB once
-// converted, and `read_onnx` would hold all of it at once. `structure` skips
-// every payload; `initializers` decodes one tensor at a time and hands each to
-// `sink`, which is expected to upload it and let it go.
+// Two passes for a checkpoint too big to hold decoded (giant2: 5.5 GB as f32).
+// `structure` keeps names and shapes, no payloads; `initializers` hands each
+// decoded tensor to `sink`, which uploads it and lets it go.
 OnnxFile read_onnx_structure(const std::string& path);
 void     read_onnx_initializers(const std::string& path,
                                 const std::function<void(OnnxTensor&&)>& sink);

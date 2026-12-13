@@ -3,6 +3,8 @@
 #include "metric3d/Common.h"
 
 #include "core/Env.h"
+#include "nn/io/OwnWeights.h"
+#include "nn/io/TorchCheckpoint.h"
 #include "nn/vk/Memory.h"
 #include "nn/vk/Stream.h"
 
@@ -79,15 +81,9 @@ bool wants_f16(const std::string& name, size_t rank) {
     return !force_f32 && rank >= 2 && ends_with(name, ".weight");
 }
 
-struct Staged {
-    std::string          name;
-    std::vector<int64_t> shape;
-    std::vector<float>   data;
-    bool                 f16 = false;
-};
-
 // [in, out] -> [out, in]. Every Linear in the graph arrives as the `W` of
 // `x @ W`, which is the transpose of what nn::linear indexes.
+template <class Staged>
 void transpose2d(Staged& s) {
     const int64_t in = s.shape[0], out = s.shape[1];
     std::vector<float> t((size_t)in * out);
@@ -100,6 +96,7 @@ void transpose2d(Staged& s) {
 // ConvTranspose2d's [Cin, Cout, 2, 2] -> the [Cout*4, Cin] matrix
 // nn::conv_transpose2x2 multiplies by, with the four kernel taps as four
 // output-channel groups.
+template <class Staged>
 void repack_conv_transpose(Staged& s) {
     const int64_t cin = s.shape[0], cout = s.shape[1];
     NN_CHECK(s.shape[2] == 2 && s.shape[3] == 2,
@@ -123,8 +120,7 @@ Weights::~Weights() {
     for (nn::DevicePtr p : chunks_) vk::device_free(p);
 }
 
-void Weights::load(const std::string& onnx_path) {
-    NN_CHECK(!loaded_, "metric3d::Weights::load called twice");
+void Weights::stageOnnx(const std::string& onnx_path, std::vector<Staged>& staged) {
     const char* path = onnx_path.c_str();
 
     // ---- pass 1: structure ------------------------------------------------
@@ -183,7 +179,6 @@ void Weights::load(const std::string& onnx_path) {
     // ---- pass 2: initializers, one at a time ------------------------------
     // Streamed rather than collected: giant2's f16 weights are 2.75 GB on disk
     // and would be 5.5 GB held as host floats all at once.
-    std::vector<Staged> staged;
     std::vector<float> rgb_mean, rgb_std;
     int n_skipped = 0;
     nn::read_onnx_initializers(onnx_path, [&](OnnxTensor&& t) {
@@ -232,6 +227,77 @@ void Weights::load(const std::string& onnx_path) {
         s.f16 = wants_f16(s.name, s.shape.size());
         staged.push_back(std::move(s));
     });
+    if (rgb_mean.size() == 3 && rgb_std.size() == 3)
+        for (int i = 0; i < 3; ++i) {
+            hp_.rgb_mean[i] = rgb_mean[(size_t)i];
+            hp_.rgb_std[i] = rgb_std[(size_t)i];
+        }
+    NN_LOG_DEBUG("[metric3d] %s: %d graph constants skipped\n", path, n_skipped);
+}
+
+// The module paths the export's names came from, Linears already [out, in]. The
+// graph's constants are the released configs': anchors log-spaced over [0.1, 200] m,
+// 4 iterations at 12 blocks and 8 above, and a final norm except under SwiGLU.
+void Weights::stageTorch(const std::string& pt_path, std::vector<Staged>& staged) {
+    const char* path = pt_path.c_str();
+    const nn::TorchCheckpoint f(pt_path);
+    const std::string pre = "depth_model.";
+    NN_CHECK(f.has(pre + "encoder.patch_embed.proj.weight"),
+             "'%s' has no depth_model.encoder; is this a Metric3D v2 checkpoint?", path);
+    for (const std::string& raw : f.names())
+        NN_CHECK(raw.compare(0, pre.size() + 17, pre + "encoder.blocks.1.") != 0,
+                 "'%s' splits its encoder into several block chunks; this reader flattens one",
+                 path);
+    for (const std::string& raw : f.names()) {
+        if (raw.compare(0, pre.size(), pre) != 0) continue;
+        const std::string name = normalize(raw.substr(pre.size()));
+        if (name == "encoder.mask_token") continue;   // training only
+        nn::OnnxTensor t = f.read(raw);
+        if (name == "encoder.pos_embed") {
+            // [1, 1 + g*g, C]: the class entry, then the patch grid in token order.
+            NN_CHECK(t.shape.size() == 3 && t.shape[0] == 1 && t.shape[1] > 1,
+                     "'%s': unexpected positional embedding shape", path);
+            const int64_t C = t.shape[2], g2 = t.shape[1] - 1;
+            pos_grid_ = (int)std::lround(std::sqrt((double)g2));
+            NN_CHECK((int64_t)pos_grid_ * pos_grid_ == g2,
+                     "'%s': %lld positional entries are not a square grid", path, (long long)g2);
+            cls_pos_.assign(t.data.begin(), t.data.begin() + C);
+            patch_pos_.assign(t.data.begin() + C, t.data.end());
+            continue;
+        }
+        Staged s;
+        s.name = name;
+        s.shape = std::move(t.shape);
+        s.data = std::move(t.data);
+        if (s.shape.size() == 4 && s.name.find(".sample.weight") != std::string::npos)
+            repack_conv_transpose(s);
+        s.f16 = wants_f16(s.name, s.shape.size());
+        staged.push_back(std::move(s));
+    }
+    int depth = 0;
+    while (f.has(pre + "encoder.blocks.0." + std::to_string(depth) + ".norm1.weight")) ++depth;
+    const bool swiglu = f.has(pre + "encoder.blocks.0.0.mlp.w12.weight");
+    hp_.final_norm = !swiglu;
+    hp_.iters = depth == 12 ? 4 : 8;
+    const std::string regressor = pre + "decoder.depth_regressor.2.weight";
+    NN_CHECK(f.has(regressor), "'%s' has no depth regressor", path);
+    const int64_t n_bins = f.entry(regressor).shape.at(0);
+    NN_CHECK(n_bins >= 2, "'%s': the depth regressor has %lld anchors", path, (long long)n_bins);
+    bins_.resize((size_t)n_bins);
+    const double lo = std::log(0.1), hi = std::log(200.0);
+    for (int64_t i = 0; i < n_bins; ++i)
+        bins_[(size_t)i] = (float)std::exp(lo + (hi - lo) * (double)i / (double)(n_bins - 1));
+}
+
+void Weights::load(const std::string& onnx_path) {
+    NN_CHECK(!loaded_, "metric3d::Weights::load called twice");
+    const char* path = onnx_path.c_str();
+    std::vector<Staged> staged;
+    const nn::WeightFormat format = nn::weight_format(onnx_path);
+    if (format == nn::WeightFormat::Torch || format == nn::WeightFormat::Safetensors)
+        stageTorch(onnx_path, staged);
+    else
+        stageOnnx(onnx_path, staged);
     NN_CHECK(!staged.empty(), "'%s' holds no Metric3D weights", path);
     NN_CHECK(!patch_pos_.empty() && !cls_pos_.empty(),
              "'%s' has no positional embedding constant", path);
@@ -241,11 +307,6 @@ void Weights::load(const std::string& onnx_path) {
     hp_.min_depth = bins_.front();
     hp_.max_depth = bins_.back();
     hp_.n_bins = (int)bins_.size();
-    if (rgb_mean.size() == 3 && rgb_std.size() == 3)
-        for (int i = 0; i < 3; ++i) {
-            hp_.rgb_mean[i] = rgb_mean[(size_t)i];
-            hp_.rgb_std[i] = rgb_std[(size_t)i];
-        }
 
     // ---- upload, chunked --------------------------------------------------
     uint64_t cursor = 0, chunk_used = 0;
@@ -343,11 +404,10 @@ void Weights::load(const std::string& onnx_path) {
     path_ = onnx_path;
     loaded_ = true;
     NN_LOG_INFO("[metric3d] %s: dim=%d depth=%d heads=%d%s, hidden=%d iters=%d up=%d, "
-                "%zu tensors, %.2f MB on device in %zu chunks (%d graph constants "
-                "skipped)\n",
+                "%zu tensors, %.2f MB on device in %zu chunks\n",
                 onnx_path.c_str(), hp_.embed_dim, hp_.depth, hp_.num_heads,
                 hp_.swiglu ? " swiglu" : "", hp_.hidden, hp_.iters, hp_.up_factor,
-                tensors_.size(), (double)device_bytes_ / 1e6, chunks_.size(), n_skipped);
+                tensors_.size(), (double)device_bytes_ / 1e6, chunks_.size());
 }
 
 nn::Tensor Weights::get(const std::string& name) const {

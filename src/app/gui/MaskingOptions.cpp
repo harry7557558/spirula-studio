@@ -6,7 +6,6 @@
 #include "app/gui/MaskPrompt.h"
 #include "app/gui/ProgressView.h"
 #include "app/gui/Ui.h"
-#include "core/LicenseFamilies.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Dataset.h"
 
@@ -128,6 +127,38 @@ int GuiApp::panel_owner(const StencilTable& t) const {
     return -1;
 }
 
+void GuiApp::draw_border_header_menu(const StencilTable& t) {
+    const std::string help = std::string(dmsg::stencil_border_help.get()) + "\n\n" +
+                             dmsg::stencil_border_menu_hint.get();
+    ui::help_on_hover_raw(help.c_str());
+    ImGui::OpenPopupOnItemClick("##border_all", ImGuiPopupFlags_MouseButtonLeft);
+    ImGui::OpenPopupOnItemClick("##border_all", ImGuiPopupFlags_MouseButtonRight);
+    if (!ImGui::BeginPopup("##border_all")) return;
+    const StencilOwners& owners = t.owners;
+    const std::vector<StencilRow>& rows = t.rows;
+    bool any_cut = false, any_shared = false, pending = false;
+    for (size_t r = 0; r < rows.size(); r++) {
+        any_cut = any_cut || row_stencil(owners, rows[r]).detect_border;
+        any_shared = any_shared || !border_sharers(owners, rows, r).empty();
+    }
+    for (const StencilOwner& o : owners) pending = pending || o.pending;
+    if (ui::MenuItem(dmsg::stencil_border_all_off, nullptr, false, any_cut))
+        all_borders_off(owners, rows);
+    ui::help_on_hover_disabled(dmsg::stencil_rows_off_help);
+    if (ui::MenuItem(dmsg::stencil_border_unshare, nullptr, false, any_shared))
+        unshare_borders(owners, rows);
+    ui::help_on_hover_disabled(dmsg::stencil_border_unshare_help);
+    ImGui::Separator();
+    if (ui::MenuItem(dmsg::stencil_border_defaults, nullptr, false, !pending)) {
+        // A scan's photographs arrive with nothing cut.
+        std::vector<bool> cut(owners.size(), false);
+        for (size_t i = 0; i < t.inputs; i++) cut[i] = cuts_border_by_default(_sources[i]);
+        reset_borders(owners, rows, cut);
+    }
+    ui::help_on_hover_disabled(dmsg::stencil_border_defaults_help);
+    ImGui::EndPopup();
+}
+
 void GuiApp::draw_stencil_rows(const MaskingPanel& p) {
     if (_stencil_sets_stale) load_stencil_sets();
     const StencilTable t = stencil_table();
@@ -176,7 +207,7 @@ void GuiApp::draw_stencil_rows(const MaskingPanel& p) {
         if (!ImGui::TableSetColumnIndex(c)) continue;
         ImGui::TableHeader(ImGui::TableGetColumnName(c));
         if (c == 0) ui::help_on_hover(dmsg::stencil_rows_help);
-        if (c == border_col) ui::help_on_hover(dmsg::stencil_border_help);
+        if (c == border_col) draw_border_header_menu(t);
         if (c == border_col + 1) ui::help_on_hover(dmsg::stencil_areas_help);
     }
 
@@ -354,24 +385,18 @@ MaskModelFiles GuiApp::selected_mask_model() const {
     return cached_mask_model(_model_id, _mask_detector_id);
 }
 
-// Fetch the selected checkpoint, from wherever the screen offers it. Consent
-// first, every time the family has not been agreed to (ModelCache.h says why):
-// the checkpoint's, then the detector's, one modal each, and then the files.
+// Fetch the selected checkpoint, from wherever the screen offers it: the
+// checkpoint, then its detector's files.
 void GuiApp::request_model_download(const std::string& id, const std::string& detector_id) {
     const ModelEntry* e = find_model(id);
     if (!e || _download.state() == ModelDownload::State::Running) return;
-    _license_notice.clear();
+    if (e->own_weights) {
+        std::string* target = id == _mask_editor_model_id && id != _model_id ? &_mask_editor_model_id
+                                                                             : &_model_id;
+        _own_weights.choose(id, mask_weights_switch(target));
+        return;
+    }
     const TextDetector* d = detector_for(*e, detector_id);
-    const std::string families[] = {model_is_cached(*e) ? "" : e->family,
-                                    d && !detector_is_cached(*d) ? spirula::license::family::kGdino : ""};
-    for (const std::string& family : families)
-        if (!family.empty() && !license_accepted(family)) {
-            _license_prompt = family;
-            _license_model_id = id;
-            _license_detector_id = detector_id;
-            _license_tick = false;
-            return;
-        }
     if (_download.start(*e, d)) {
         _download_model_id = id;
         _download_detector_id = detector_id;
@@ -405,10 +430,6 @@ void GuiApp::draw_model_fetch(FileDownload& dl, const Msg& missing, const Msg& g
         download_bar(dl, dl.status());
     else if (ui::DownloadButton(get))
         request();
-    if (!_license_notice.empty()) {
-        ImGui::SameLine();
-        ui::TextDisabledRaw(_license_notice.c_str());
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -481,7 +502,7 @@ void GuiApp::draw_dataset_model_picker() {
     const ModelEntry* before = find_model(_model_id);
     draw_mask_model_picker(_model_id, &_mask_detector_id, _download, [this] {
         request_model_download(_model_id, _mask_detector_id);
-    });
+    }, _own_weights);
     const ModelEntry* entry = find_model(_model_id);
     const bool was_subject = before && before->kind == MaskModelKind::Subject;
     const bool is_subject = entry && entry->kind == MaskModelKind::Subject;

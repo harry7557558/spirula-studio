@@ -296,6 +296,17 @@ void engine_scene_set_background_sv(int slot, int cells, int version, TorchTenso
 
 namespace {
 
+void clear_background() {
+    auto& bg = engine().background;
+    bg.enabled = false;
+    bg.mode = EngineBackground::Mode::None;
+    bg.suppress = BackgroundSuppression::None;
+    bg.sh_coeffs = DeviceVector<float3>{};
+    bg.sv_params = DeviceVector<float>{};
+    bg.image = DeviceVector<uint32_t>{};
+    bg.image_lut = DeviceVector<float>{};
+}
+
 // Drops the bound background if it reads `s`'s buffers, which are about to go.
 void unbind_scene_background(const Scene& s) {
     auto& bg = engine().background;
@@ -305,13 +316,7 @@ void unbind_scene_background(const Scene& s) {
     if (!bound(s.bg_sh_coeffs, bg.sh_coeffs) && !bound(s.bg_sv_params, bg.sv_params) &&
         !bound(s.bg_image, bg.image))
         return;
-    bg.enabled = false;
-    bg.mode = EngineBackground::Mode::None;
-    bg.suppress = BackgroundSuppression::None;
-    bg.sh_coeffs = DeviceVector<float3>{};
-    bg.sv_params = DeviceVector<float>{};
-    bg.image = DeviceVector<uint32_t>{};
-    bg.image_lut = DeviceVector<float>{};
+    clear_background();
 }
 
 }  // namespace
@@ -366,13 +371,7 @@ void engine_scene_bind_fill(int slot, int mode, const float rgb[3], const float 
                     colorspace::display_to_working(std::clamp(rgb[2], 0.0f, 1.0f), t, lin)};
     } else if (mode == 3) {
         // A caller that composites the frame itself draws the backdrop.
-        bg.enabled = false;
-        bg.mode = EngineBackground::Mode::None;
-        bg.suppress = BackgroundSuppression::None;
-        bg.sh_coeffs = DeviceVector<float3>{};
-        bg.sv_params = DeviceVector<float>{};
-        bg.image = DeviceVector<uint32_t>{};
-        bg.image_lut = DeviceVector<float>{};
+        clear_background();
         return;
     } else if (mode == 2 && s.bg_image.size() > 0) {
         if (s.bg_lut_gen != s.cs_gen) {
@@ -493,11 +492,7 @@ void engine_scene_activate(int slot) {
         bg.sv_params = s.bg_sv_params;
         bg.sh_coeffs = DeviceVector<float3>{};
     } else {
-        bg.enabled = false;
-        bg.mode = EngineBackground::Mode::None;
-        bg.suppress = BackgroundSuppression::None;
-        bg.sh_coeffs = DeviceVector<float3>{};
-        bg.sv_params = DeviceVector<float>{};
+        clear_background();
     }
 }
 

@@ -1165,10 +1165,11 @@ void CompareView::draw_pane(int index, const ImVec2& size, const std::function<v
             ui::TextDisabledRaw(m.src.error());
             break;
         case SplatViewer::State::Ready:
-            if (_render_index == index) _render.draw_status();
-            else if (_edit_index == index && _edit.active()) _edit.draw_status();
-            else if (_edit_index == index && _edit_loading.load())
-                ui::TextDisabled(emsg::edit_preparing);
+            // Render mode's hints sit over the view, where their length moves nothing.
+            if (_render_index != index && _edit_index == index) {
+                if (_edit.active()) _edit.draw_status();
+                else if (_edit_loading.load()) ui::TextDisabled(emsg::edit_preparing);
+            }
             // Nothing is training, so nothing changes between frames unless
             // the camera does: the viewport renders on demand.
             m.panel.draw(/*training=*/false);

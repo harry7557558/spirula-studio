@@ -226,6 +226,21 @@ SS_MSG(opt_projection_depth,
     RU("Запас глубины проекционного перекрытия; 0 выкл., 0.1 = 10% (экспериментально)."),
     TR("Yansıtılan örtülme derinliği payı; 0 kapalı, 0.1 = %10 (deneysel)."));
 
+SS_MSG(opt_roi_region,
+    EN("Split only this region: a name in <dataset>/roi, a file, or off. Default: the first saved region."),
+    JA("この領域だけを分割します: <dataset>/roi 内の名前、ファイル、または off。既定: 最初に保存された領域。"),
+    ZH_HANS("只分割该区域：<dataset>/roi 中的名称、文件或 off。默认：第一个保存的区域。"),
+    ZH_HANT("只分割該區域：<dataset>/roi 中的名稱、檔案或 off。預設：第一個儲存的區域。"),
+    KO("이 영역만 분할합니다: <dataset>/roi 안의 이름, 파일, 또는 off. 기본값: 처음 저장된 영역."),
+    DE("Nur diesen Bereich aufteilen: ein Name in <dataset>/roi, eine Datei oder off. Standard: der erste gespeicherte Bereich."),
+    FR("Ne découper que cette région : un nom dans <dataset>/roi, un fichier ou off. Défaut : la première région enregistrée."),
+    ES("Dividir solo esta región: un nombre en <dataset>/roi, un archivo u off. Por defecto: la primera región guardada."),
+    PT("Dividir só esta região: um nome em <dataset>/roi, um ficheiro ou off. Padrão: a primeira região guardada."),
+    IT("Suddividere solo questa regione: un nome in <dataset>/roi, un file oppure off. Default: la prima regione salvata."),
+    NL("Alleen dit gebied opsplitsen: een naam in <dataset>/roi, een bestand of off. Standaard: het eerste opgeslagen gebied."),
+    RU("Делить только эту область: имя в <dataset>/roi, файл или off. По умолчанию: первая сохранённая область."),
+    TR("Yalnızca bu bölgeyi böl: <dataset>/roi içindeki bir ad, bir dosya ya da off. Varsayılan: kaydedilen ilk bölge."));
+
 SS_MSG(opt_runs,
     EN("Folder of training runs to find the parts' models in, by their "
        "config.json. Default: <dataset>/outputs"),
@@ -400,6 +415,21 @@ SS_MSG(log_summary,
     NL("Delen: {0}   covisibiliteit doorgesneden tussen delen: {1}%   zaden van het eigendomsveld: {2}"),
     RU("Частей: {0}   совидимость, разрезанная между частями: {1}%   точек поля принадлежности: {2}"),
     TR("Parça: {0}   parçalar arasında kesilen ortak görünürlük: %{1}   aidiyet alanı tohumu: {2}"));
+
+SS_MSG(log_roi,
+    EN("Region of interest: {0}   cameras that see it: {1} / {2}   seed points inside: {3} / {4}"),
+    JA("関心領域: {0}   見えるカメラ: {1} / {2}   内側の初期点: {3} / {4}"),
+    ZH_HANS("感兴趣区域：{0}   看到它的相机：{1} / {2}   区域内种子点：{3} / {4}"),
+    ZH_HANT("感興趣區域：{0}   看到它的相機：{1} / {2}   區域內種子點：{3} / {4}"),
+    KO("관심 영역: {0}   보이는 카메라: {1} / {2}   안쪽 시드 점: {3} / {4}"),
+    DE("Interessenbereich: {0}   Kameras, die ihn sehen: {1} / {2}   Startpunkte darin: {3} / {4}"),
+    FR("Région d'intérêt : {0}   caméras qui la voient : {1} / {2}   points d'amorce dedans : {3} / {4}"),
+    ES("Región de interés: {0}   cámaras que la ven: {1} / {2}   puntos semilla dentro: {3} / {4}"),
+    PT("Região de interesse: {0}   câmaras que a veem: {1} / {2}   pontos semente dentro: {3} / {4}"),
+    IT("Regione di interesse: {0}   fotocamere che la vedono: {1} / {2}   punti seme dentro: {3} / {4}"),
+    NL("Interessegebied: {0}   camera's die het zien: {1} / {2}   zaadpunten erin: {3} / {4}"),
+    RU("Область интереса: {0}   видящих её камер: {1} / {2}   начальных точек внутри: {3} / {4}"),
+    TR("İlgi bölgesi: {0}   onu gören kamera: {1} / {2}   içindeki tohum noktası: {3} / {4}"));
 
 SS_MSG(log_part,
     EN("  part {0}: core {1}   ring {2}   seed points {3}   its cameras see {4}% of it"),
@@ -765,6 +795,21 @@ SS_MSG(lbl_seeds_help,
     NL("Elke plek hoort bij de dichtstbijzijnde punt-/cameraseed. Meer seeds volgen naden beter, maar kosten meer samenvoeging en verfijning."),
     RU("Каждое место принадлежит ближайшему сиду точки/камеры. Больше сидов точнее задаёт границы, но повышает затраты слияния и уточнения."),
     TR("Her konum en yakın nokta/kamera tohumuna aittir. Çok tohum sınırları daha iyi izler, birleştirme ve iyileştirme işini artırır."));
+
+SS_MSG(lbl_roi_help,
+    EN("Only this region is split: cameras that see none of it are left out, and every part trains inside it.\nBy default the first region saved for this dataset is used."),
+    JA("この領域だけを分割します。まったく写していないカメラは除かれ、各パートはこの領域の中で学習します。\n既定ではこのデータセットに最初に保存された領域を使います。"),
+    ZH_HANS("只分割该区域：完全拍不到它的相机被排除，各分区都在区域内训练。默认使用为本数据集保存的第一个区域。"),
+    ZH_HANT("只分割該區域：完全拍不到它的相機被排除，各分區都在區域內訓練。預設使用為本資料集儲存的第一個區域。"),
+    KO("이 영역만 분할합니다. 영역이 전혀 보이지 않는 카메라는 빠지고, 각 파트는 영역 안에서 학습합니다.\n기본값은 이 데이터셋에 저장된 첫 번째 영역입니다."),
+    DE("Nur dieser Bereich wird aufgeteilt; Kameras ohne Sicht darauf entfallen, jeder Teil trainiert darin.\nStandard: erster gespeicherter Bereich dieses Datensatzes."),
+    FR("Seule cette région est découpée ; les caméras qui ne la voient pas sont exclues, chaque partie s'entraîne dedans.\nDéfaut : première région enregistrée du jeu de données."),
+    ES("Solo se divide esta región; las cámaras que no la ven quedan fuera y cada parte se entrena dentro.\nPor defecto: primera región guardada del conjunto."),
+    PT("Só esta região é dividida; as câmaras que não a veem ficam de fora e cada parte treina dentro dela.\nPor padrão: a primeira região guardada do conjunto."),
+    IT("Si suddivide solo questa regione; le fotocamere che non la vedono sono escluse e ogni parte si addestra al suo interno.\nDefault: prima regione salvata del dataset."),
+    NL("Alleen dit gebied wordt opgesplitst; camera's die het niet zien vallen weg en elk deel traint erin.\nStandaard: eerste opgeslagen gebied van deze dataset."),
+    RU("Делится только эта область: камеры, которые её не видят, исключаются, каждая часть обучается внутри неё.\nПо умолчанию: первая сохранённая область набора."),
+    TR("Yalnızca bu bölge bölünür; onu hiç görmeyen kameralar çıkarılır ve her parça içinde eğitilir.\nVarsayılan: bu veri kümesi için kaydedilen ilk bölge."));
 
 SS_MSG(btn_compute,
     EN("Compute"), JA("計算"), ZH_HANS("计算"), ZH_HANT("計算"), KO("계산"),
