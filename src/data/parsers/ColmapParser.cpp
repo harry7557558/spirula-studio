@@ -685,15 +685,6 @@ static const std::string& colmap_recon_override(const std::string& dataset_dir,
     return cfg.recon_dir;
 }
 
-static const std::string& colmap_recon_override(const std::string& dataset_dir,
-                                                const DatasetParserConfig& cfg) {
-    std::error_code ec;
-    if (!cfg.seed_pointcloud.empty() &&
-        fs::is_directory(fs::path(dataset_dir) / cfg.seed_pointcloud, ec))
-        return cfg.seed_pointcloud;
-    return cfg.recon_dir;
-}
-
 // Locate the reconstruction; "" when there is none. `verbose` is off for
 // parse_dataset's auto-detect probe; `near_miss` names the closest partial
 // model, so the error says what is missing rather than "not a dataset".
