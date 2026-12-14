@@ -35,6 +35,7 @@ public:
                ViewerRenderConfig cfg, ViewerHooks hooks,
                const PostSplitCameras& post);
     void stop();
+    bool render_work_active() const;
 
 private:
     struct Impl;

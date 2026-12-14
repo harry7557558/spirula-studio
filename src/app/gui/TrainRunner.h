@@ -90,6 +90,10 @@ public:
     void release_engine();
 
     Phase phase() const { return _phase.load(); }
+    bool web_render_active() const {
+        // The worker publishes _web_viewer before leaving Preparing.
+        return phase() != Phase::Preparing && _web_viewer && _web_viewer->render_work_active();
+    }
     // Bumped after each parse reaches Ready: a reload quicker than a frame
     // never shows phase() leave Ready.
     unsigned loads_ready() const { return _loads_ready.load(); }

@@ -192,6 +192,7 @@ public:
     // The same, handing the result over rather than copying it -- a frame's
     // pixels, for the one consumer that asked; 0 s does not wait.
     bool take_result(uint64_t id, ViewResult& out, double timeout_s);
+    bool busy() const;
 
     const ViewerRenderConfig& config() const;
     // Drawn over frames that ask for it (ViewRequest::show_roi), in the
