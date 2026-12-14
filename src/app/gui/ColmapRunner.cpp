@@ -1025,13 +1025,10 @@ void ColmapRunner::run(ColmapJob job, MaskRecordDraft mask_draft) {
             record.finish(Step::Geometry);
         }
 
-        // No marker file is written: the image dir is handed to the GUI
-        // in-memory for the immediate open; on later re-opens the parser
-        // default applies (video datasets use images/ anyway) and photo-in-
-        // place datasets need data.image_dir set in the dataparser options.
         if (reads_photos_in_place(job.inputs, job.photo_import))
             log(spirula::i18n::format(lmsg::photos_referenced_in_place,
                                       {image_dir_cfg}));
+        write_record_folders(ws.string(), {image_dir_cfg, mask_dir_cfg, _mask_flipped});
 
         set_stage(Stage::Finishing, lmsg::stage_done.get());
         _prog.finish(StageStatus::Done);

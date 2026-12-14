@@ -128,6 +128,12 @@ public:
             if (m->panel.refining()) return true;
         return false;
     }
+    bool render_work_active() const {
+        if (_render.animating()) return true;
+        for (const auto& m : _models)
+            if (m->panel.render_work_active()) return true;
+        return false;
+    }
 
     // Attach panels whose loaders have finished and refresh the placements.
     // Once a frame, before draw().

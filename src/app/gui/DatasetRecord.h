@@ -46,6 +46,12 @@ struct StepRecord {
     std::vector<PrepCapture> captures;
 };
 
+struct RecordFolders {
+    std::string image_dir;
+    std::string mask_dir;
+    bool mask_flipped = false;
+};
+
 struct DatasetRecord {
     bool present = false;
     // DatasetPreset's field table, each setting as the run that made its
@@ -56,6 +62,7 @@ struct DatasetRecord {
     JsonValue inputs;
     JsonValue step_inputs[kNumSteps];
     StepRecord steps[kNumSteps];
+    RecordFolders folders;
     const StepRecord& step(Step s) const { return steps[(int)s]; }
 };
 
@@ -72,6 +79,10 @@ void write_record_settings(const std::string& workspace,
 void write_step_record(const std::string& workspace, Step step,
                        const StepRecord& rec, JsonValue mask_inputs = {},
                        const std::string& mask_settings_json = {});
+void write_record_folders(const std::string& workspace,
+                          const RecordFolders& folders);
+RecordFolders resolve_record_folders(const DatasetRecord& rec,
+                                     const std::string& workspace);
 std::string new_step_id();
 
 // The input rows' own settings, including the clicks and areas drawn on them.

@@ -301,8 +301,7 @@ std::vector<std::string> camera_group_models(const std::vector<PrepInput>& input
                                              const std::string& fallback);
 
 // What a folder of photos does on its way into the dataset. Only `InPlace`
-// leaves it pointing at a folder outside itself, and such a dataset opens
-// again only if `image_dir` is set by hand -- which is why it is not default.
+// leaves it pointing at a folder outside itself, saved in the dataset record.
 enum class PhotoImport {
     ConvertJpeg,   // into images/, re-encoded as JPEG where that loses nothing
     Copy,          // into images/, unchanged

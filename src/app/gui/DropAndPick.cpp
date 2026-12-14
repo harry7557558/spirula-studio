@@ -506,9 +506,12 @@ void GuiApp::handle_dialog_result(const std::vector<std::string>& paths) {
             _parse_dirty = true;
             break;
         case PickAction::ConfigPath: {
+            if (path.empty()) break;
             const TrainConfig before = _cfg;
             apply_path_pick(_cfg, _cfg_ui, _pick_field, path);
-            if (!parse_settings_equal(before, _cfg)) _parse_dirty = true;
+            if (!parse_settings_equal(before, _cfg) ||
+                (_pick_field == "image_dir" && _runner.phase() == TrainRunner::Phase::LoadError))
+                _parse_dirty = true;
             break;
         }
         case PickAction::SourceLut:

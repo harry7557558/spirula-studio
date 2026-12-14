@@ -1875,6 +1875,61 @@ int main() {
                    back.rows[0].lens_priors.at("cam1").distortion == "0",
                "the record keeps the lens table's rows");
     }
+    // ---- saved dataset folders (in-dataset, external, legacy fallback) ------
+    {
+        const fs::path ext = ws.string() + "_ext_photos";
+        const fs::path ext_masks = ws.string() + "_ext_masks";
+        fs::remove_all(ext);
+        fs::remove_all(ext_masks);
+        touch(ext / "0001.jpg");
+        touch(ext_masks / "0001.jpg.png");
+
+        fs::remove_all(ws);
+        fs::create_directories(ws);
+        write_record_folders(ws.string(), {"images", "", false});
+        RecordFolders got = resolve_record_folders(read_dataset_record(ws.string()), ws.string());
+        expect(got.image_dir == "images" && got.mask_dir.empty() && !got.mask_flipped,
+               "workspace-relative image_dir stays relative");
+
+        write_record_folders(ws.string(), {".", "", false});
+        got = resolve_record_folders(read_dataset_record(ws.string()), ws.string());
+        expect(got.image_dir == ".", "root image_dir '.' stays relative");
+
+        write_record_folders(ws.string(), {ext.string(), ext_masks.string(), true});
+        got = resolve_record_folders(read_dataset_record(ws.string()), ws.string());
+        expect(!got.image_dir.empty() && fs::equivalent(fs::u8path(got.image_dir), ext) &&
+                   !got.mask_dir.empty() && fs::equivalent(fs::u8path(got.mask_dir), ext_masks) &&
+                   got.mask_flipped,
+               "external image and mask folders round-trip through .spirula-dataset.json");
+
+        // Legacy records without `folders` still recover InPlace image_dir.
+        fs::remove_all(ws);
+        SfmJob in_place = video_job(ws);
+        in_place.prep.inputs.clear();
+        PrepInput photos;
+        photos.path = ext.string();
+        photos.is_video = false;
+        photos.camera_model = "opencv";
+        in_place.prep.inputs.push_back(photos);
+        in_place.prep.photo_import = PhotoImport::InPlace;
+        StepRecorder sr(ws.string(), DatasetRecord{});
+        sr.begin(Step::Model, model_fields(in_place));
+        sr.finish(Step::Model);
+        got = resolve_record_folders(read_dataset_record(ws.string()), ws.string());
+        expect(!got.image_dir.empty() && fs::equivalent(fs::u8path(got.image_dir), ext),
+               "legacy model record with InPlace image_dir resolves without folders key");
+
+        fs::remove_all(ws);
+        const bool all[kNumSteps] = {true, true, true, true, true};
+        write_record_settings(ws.string(), R"({"photo_import": 3})",
+                              encode_record_inputs({in_place.prep.inputs, {}}, ws.string()), all);
+        got = resolve_record_folders(read_dataset_record(ws.string()), ws.string());
+        expect(!got.image_dir.empty() && fs::equivalent(fs::u8path(got.image_dir), ext),
+               "legacy settings/inputs record with InPlace photo_import resolves image_dir");
+
+        fs::remove_all(ext);
+        fs::remove_all(ext_masks);
+    }
     fs::remove_all(ws);
     std::printf(g_failures ? "\nFAILED: %d\n" : "\nall passed\n", g_failures);
     return g_failures ? 1 : 0;

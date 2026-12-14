@@ -12,6 +12,7 @@
 #include "app/gui/Automation.h"
 #include "app/gui/DesktopEntry.h"
 #include "app/gui/Fonts.h"
+#include "app/gui/FramePacing.h"
 #include "app/gui/GuiApp.h"
 #include "app/gui/Layout.h"
 #include "app/gui/NavCamera.h"
@@ -104,13 +105,14 @@ void release_own_console() {
 }
 #endif  // _WIN32
 
-// Frame pacing. Every presented frame is a GPU context switch away from a
-// running trainer: left on vsync, a 144 Hz display cost about half the card,
-// and iconifying the window -- which stops the presents -- gave it back.
-constexpr double kFpsBusy = 60.0;
-constexpr double kFpsIdle = 15.0;
-constexpr double kFpsIconified = 10.0;
-constexpr double kBusyHoldSeconds = 0.5;
+struct WindowState {
+    gui::FramePacing pacing;
+    gui::GuiApp* app = nullptr;
+};
+
+WindowState& window_state(GLFWwindow* window) {
+    return *static_cast<WindowState*>(glfwGetWindowUserPointer(window));
+}
 
 // Input worth a fast frame rate. The named-key range covers the keyboard and
 // the mouse buttons; analog sticks arrive as no event at all.
@@ -220,6 +222,21 @@ int spirula_gui_main(int argc, char** argv) {
 
     gui::apply_style(layout_dpi(window));
 
+    WindowState state;
+    glfwSetWindowUserPointer(window, &state);
+    // The ImGui backend chains the callbacks installed before it.
+    glfwSetCursorPosCallback(window, [](GLFWwindow* w, double, double) {
+        window_state(w).pacing.note_input();
+    });
+    glfwSetKeyCallback(window, [](GLFWwindow* w, int, int, int, int) {
+        window_state(w).pacing.note_input();
+    });
+    glfwSetMouseButtonCallback(window, [](GLFWwindow* w, int, int, int) {
+        window_state(w).pacing.note_input();
+    });
+    glfwSetScrollCallback(window, [](GLFWwindow* w, double, double) {
+        window_state(w).pacing.note_input();
+    });
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
     gui::automation::arm();
@@ -238,11 +255,11 @@ int spirula_gui_main(int argc, char** argv) {
         // folder / video file (fires on the main thread via glfwPollEvents).
         // The whole drop is handed over at once -- several videos dropped
         // together are the inputs of one dataset, not four separate answers.
-        glfwSetWindowUserPointer(window, &app);
+        state.app = &app;
         glfwSetDropCallback(window, [](GLFWwindow* w, int count,
                                        const char** paths) {
-            auto* a = (gui::GuiApp*)glfwGetWindowUserPointer(w);
-            if (!a || !paths) return;
+            auto* a = window_state(w).app;
+            if (!paths) return;
             std::vector<std::string> dropped;
             for (int i = 0; i < count; i++)
                 if (paths[i] && paths[i][0]) dropped.push_back(paths[i]);
@@ -267,11 +284,15 @@ int spirula_gui_main(int argc, char** argv) {
         };
         sync_title();
 
-        double next_frame = 0.0, busy_until = 0.0;
         ImVec4 title_bar(-1.0f, -1.0f, -1.0f, 1.0f);
+        const auto can_wake = [&] {
+            return !glfwGetWindowAttrib(window, GLFW_ICONIFIED) &&
+                   glfwGetWindowAttrib(window, GLFW_VISIBLE) && !app.gpu_work_active();
+        };
         while (!app.wants_exit()) {
+            state.pacing.begin_wait();
             glfwPollEvents();
-            for (double wait; (wait = next_frame - glfwGetTime()) > 0.0; )
+            for (double wait; (wait = state.pacing.wait_time(glfwGetTime(), can_wake)) > 0.0; )
                 glfwWaitEventsTimeout(wait);
             if (glfwWindowShouldClose(window)) {
                 glfwSetWindowShouldClose(window, GLFW_FALSE);
@@ -309,12 +330,10 @@ int spirula_gui_main(int argc, char** argv) {
             ImGui::Render();
 
             const double now = glfwGetTime();
-            if (busy) busy_until = now + kBusyHoldSeconds;
             const bool iconified =
                 glfwGetWindowAttrib(window, GLFW_ICONIFIED) != 0;
-            next_frame = now + 1.0 / (iconified        ? kFpsIconified
-                                      : now < busy_until ? kFpsBusy
-                                                         : kFpsIdle);
+            state.pacing.schedule(now, busy, iconified,
+                                  glfwGetWindowAttrib(window, GLFW_VISIBLE) != 0);
 
             int w = 0, h = 0;
             glfwGetFramebufferSize(window, &w, &h);
@@ -325,6 +344,7 @@ int spirula_gui_main(int argc, char** argv) {
             gui::automation::end_frame(w, h);   // reads the back buffer
             glfwSwapBuffers(window);
         }
+        glfwSetDropCallback(window, nullptr);
         // Joins worker threads (finishing a final checkpoint save if a stop
         // was just requested) and frees GL resources while the context is
         // still current.

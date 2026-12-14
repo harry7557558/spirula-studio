@@ -4,12 +4,16 @@
 #include "engine/Engine.h"
 #include "app/webviewer/RenderWorker.h"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <future>
 #include <mutex>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -24,7 +28,7 @@ TorchTensorView tvi(std::vector<int32_t>& v, std::vector<int64_t> s) {
     return {(uint64_t)(uintptr_t)v.data(), 4, std::move(s)};
 }
 
-ViewResult render(RenderWorker& w, bool grid) {
+ViewRequest request(bool grid) {
     ViewRequest q;
     const float eye[3] = {0.0f, -2.2f, 1.2f};
     // Looking at the origin, z up (OpenGL camera axes in the columns).
@@ -47,8 +51,12 @@ ViewResult render(RenderWorker& w, bool grid) {
     q.grid_dist = 2.5f;
     q.pick_px = 160;
     q.pick_py = 120;
+    return q;
+}
+
+ViewResult rendered(RenderWorker& w, uint64_t id) {
     ViewResult r;
-    require(w.wait_result(w.submit(q), r, 120.0), "render timed out");
+    require(w.wait_result(id, r, 120.0), "render timed out");
     require(r.error.empty(), "render failed: " + r.error);
     return r;
 }
@@ -81,11 +89,23 @@ int main() {
                            tvf(c2w, {1, 3, 4}), tvi(ws, {1}), tvi(hs, {1}), 1e-3f);
         engine_viewer_set_grid(1.0f, 2.5f);
 
-        std::mutex mu;
+        std::mutex mu, host_gate;
+        std::atomic<bool> trainer_yield{false};
+        std::promise<void> host_entered, device_finished;
         ViewerHooks hooks;
         hooks.engine_mutex = &mu;
         hooks.current_step = [] { return 1 << 20; };
-        hooks.set_render_pending = [](bool) {};
+        ViewerHooks host_hooks = hooks;
+        host_hooks.current_step = [&] {
+            host_entered.set_value();
+            std::lock_guard<std::mutex> lk(host_gate);
+            return 1 << 20;
+        };
+        host_hooks.set_render_pending = [&](bool pending) { trainer_yield = pending; };
+        hooks.set_render_pending = [&, first = true](bool pending) mutable {
+            trainer_yield = pending;
+            if (!pending && std::exchange(first, false)) device_finished.set_value();
+        };
         ViewerRenderConfig cfg;
         cfg.primitive = "3dgs";
         cfg.packed = true;
@@ -95,11 +115,24 @@ int main() {
         host_cfg.relative_scale = 1.0f;
         RenderWorker device_w, host_w;
         device_w.start(cfg, hooks);
-        host_w.start(host_cfg, hooks);
+        host_w.start(host_cfg, host_hooks);
 
-        const ViewResult d = render(device_w, true);
-        const ViewResult h = render(host_w, true);
-        require(render(device_w, false).rgb8 != d.rgb8, "the grid drew nothing");
+        // The web render is still in flight when a native render clears the trainer's flag.
+        std::unique_lock<std::mutex> block_host(host_gate);
+        const uint64_t host_id = host_w.submit(request(true));
+        constexpr auto timeout = std::chrono::seconds(5);
+        require(host_entered.get_future().wait_for(timeout) == std::future_status::ready,
+                "host render did not start");
+        const ViewResult d = rendered(device_w, device_w.submit(request(true)));
+        require(device_finished.get_future().wait_for(timeout) == std::future_status::ready,
+                "device worker did not clear the trainer's flag");
+        require(!trainer_yield.load() && host_w.busy(),
+                "native completion made an in-flight web render appear idle");
+        block_host.unlock();
+        const ViewResult h = rendered(host_w, host_id);
+        require(!host_w.busy(), "completed web render still appears busy");
+        require(rendered(device_w, device_w.submit(request(false))).rgb8 != d.rgb8,
+                "the grid drew nothing");
         size_t diff = 0;
         for (size_t i = 0; i < d.rgb8.size(); i++) diff += d.rgb8[i] != h.rgb8[i];
         require(d.rgb8.size() == h.rgb8.size() && diff == 0,

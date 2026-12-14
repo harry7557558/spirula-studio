@@ -536,6 +536,8 @@ double engine_take_data_wait_seconds();
 void engine_resolve_data_error(bool retry);
 // Training images newly found to keep no pixel of their mask (DataManager::take_empty_masks).
 std::vector<int32_t> engine_take_empty_masks();
+// When training ends (DataManager::stop_prefetch); the fetches still work.
+void engine_stop_train_prefetch();
 
 // Render one eval image by dataset index, using the training decode and warp path.
 // The installed GT remains available to the host-copy functions. Returns face count.

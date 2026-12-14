@@ -377,6 +377,9 @@ public:
     // Starts decoding `index` on a thread of its own, for the fetch_one of it
     // that follows: an eval decodes the next view while this one renders.
     void prefetch_one(int32_t index);
+    // Joins the disk-mode threads decoding training steps ahead, for good. Call
+    // when training ends, or they decode on into process exit.
+    void stop_prefetch();
 
     // ---- Decode faults ----------------------------------------------------
 
