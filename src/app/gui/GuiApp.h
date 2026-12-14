@@ -1495,6 +1495,8 @@ private:
     // Last frame's phase: a run is recorded, and its --finish-command started,
     // as it ends.
     TrainRunner::Phase _seen_phase = TrainRunner::Phase::Idle;
+    // Last frame's TrainRunner::loads_ready(): each finished parse records its folders.
+    unsigned _seen_loads = 0;
     // Where a pick of each kind last landed, so a session opens where the last
     // one left off rather than at the home directory.
     std::map<std::string, std::string> _dialog_dirs;

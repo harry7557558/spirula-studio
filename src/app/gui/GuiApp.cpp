@@ -609,14 +609,18 @@ void GuiApp::frame() {
     // where the next row wants the engine.
     advance_batch();
 
+    // Counted, not a phase change: a reload from Ready can finish between frames.
+    if (const unsigned n = _runner.loads_ready(); n != _seen_loads) {
+        _seen_loads = n;
+        const spirula::TrainerSession* s = _runner.session();
+        if (_runner.phase() == TrainRunner::Phase::Ready && !_batch_active && s)
+            remember_dataset_folders({s->cfg_as_set.data, s->cfg_as_set.image_dir,
+                                      s->cfg_as_set.mask_dir, s->cfg_as_set.flip_mask});
+    }
     // A run that saved its model is one to come back to; a batch's too.
     if (const TrainRunner::Phase ph = _runner.phase(); ph != _seen_phase) {
         _seen_phase = ph;
         const spirula::TrainerSession* s = _runner.session();
-        if (ph == TrainRunner::Phase::Ready && !_batch_active && s) {
-            remember_dataset_folders({s->cfg_as_set.data, s->cfg_as_set.image_dir,
-                                      s->cfg_as_set.mask_dir, s->cfg_as_set.flip_mask});
-        }
         if (ph == TrainRunner::Phase::Done && _runner.saved_on_stop() && s) {
             std::error_code ec;
             remember(RecentKind::Run, fs::absolute(s->out_dir, ec).u8string());
