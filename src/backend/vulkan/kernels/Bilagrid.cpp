@@ -19,6 +19,7 @@
 #include <core/Tensor.h>
 
 #include <algorithm>
+#include <numeric>
 
 #include "backend/vulkan/kernels/KernelCommon.h"
 
@@ -30,11 +31,33 @@ constexpr uint32_t kBwdV1BlockY = 8;
 struct ReaderPtrs {
     uint64_t fp32, q16, vbounds;
     uint32_t vq;
+    uint32_t spec;  // the samplers' kValueQuant: vq, and bit 1 when wide
 };
+
+// Whether a cell may lie 4 GiB past the reader's base: only then do the
+// samplers rebase per grid in 64 bits (bilagrid_common.slang, bg_widen).
+// SS_BILAGRID_WIDE=1 forces it, to test that path on small tables.
+bool wide_reader(const BilagridReader& r) {
+    static const bool force = [] {
+        const char* e = spirula::env("BILAGRID_WIDE");
+        return e != nullptr && e[0] == '1';
+    }();
+    if (force) return true;
+    const void* p = r.fp32 != nullptr ? (const void*)r.fp32
+                                      : (const void*)r.q16;
+    backend::vk::Allocation a;
+    VkDeviceSize off = 0;
+    bool device = false;
+    if (p == nullptr || !backend::vk::resolve_pointer(p, &a, &off, &device) ||
+        !device)
+        return true;
+    return a.size - off > (VkDeviceSize(1) << 32);
+}
 
 ReaderPtrs unpack_reader(const BilagridReader& r) {
     ReaderPtrs o{};
     o.vq = r.fp32 == nullptr ? 1u : 0u;
+    o.spec = o.vq | (wide_reader(r) ? 2u : 0u);
     o.fp32 = vkk::or_fallback(r.fp32);
     o.q16 = vkk::or_fallback(r.q16);
     o.vbounds = vkk::or_fallback(r.bounds);
@@ -221,16 +244,17 @@ struct TvParams {
     uint64_t fp32, q16, vbounds, out_buf;
     int32_t N, C, L, H, W;
     float v_tv_loss;
-    int32_t inplace, nl_per_row;
+    int32_t inplace, nl_per_row, N_total, _pad0;
 };
-static_assert(sizeof(TvParams) == 4 * 8 + 8 * 4, "layout");
+static_assert(sizeof(TvParams) == 4 * 8 + 10 * 4, "layout");
 
 struct TvFwdParams {
     uint64_t fp32, q16, vbounds, partials;
     int32_t N, C, L, H, W;
     uint32_t groups;
+    int32_t N_total, _pad0;
 };
-static_assert(sizeof(TvFwdParams) == 4 * 8 + 6 * 4, "layout");
+static_assert(sizeof(TvFwdParams) == 4 * 8 + 8 * 4, "layout");
 
 struct TvSumParams {
     uint64_t partials, out;
@@ -240,7 +264,7 @@ static_assert(sizeof(TvSumParams) == 2 * 8 + 2 * 4, "layout");
 
 struct ChannelMeanParams {
     uint64_t fp32, q16, vbounds, channel_mean, v_bilagrid;
-    int32_t N, C, L, H, W, inplace, nl_per_row, _pad0;
+    int32_t N, C, L, H, W, inplace, nl_per_row, N_total;
 };
 static_assert(sizeof(ChannelMeanParams) == 5 * 8 + 8 * 4, "layout");
 
@@ -270,7 +294,7 @@ struct BgOptimParams {
     int32_t adam_step, has_cam_indices;
     uint32_t total_cells, wgs_per_row;
     float grad_scale;
-    uint32_t _pad;
+    int32_t cam0;
 };
 static_assert(sizeof(BgOptimParams) == 10 * 8 + 14 * 4, "layout");
 
@@ -295,8 +319,8 @@ void fill_uniform(P& p, const BilagridReader& br, const void* in_buf,
     (void)in_buf; (void)out_buf; (void)offsets;
 }
 
-backend::vk::SpecList spec2(uint32_t vq, bool patched) {
-    return backend::vk::SpecList{vq, patched ? 1u : 0u};
+backend::vk::SpecList spec2(uint32_t spec, bool patched) {
+    return backend::vk::SpecList{spec, patched ? 1u : 0u};
 }
 
 }  // namespace
@@ -324,7 +348,7 @@ void bilagrid_sample_forward(
     int64_t total = (int64_t)N * m * h * w;
     p.total = (uint32_t)total;
     vkk::dispatch_flat_budgeted("bilagrid_affine.bilagrid_sample_fwd",
-                                backend::vk::SpecList{r.vq, 0u, 0u}, total, 256,
+                                backend::vk::SpecList{r.spec, 0u, 0u}, total, 256,
                                 &p, sizeof(p), &p.wgs_per_row);
 }
 
@@ -348,7 +372,7 @@ void bilagrid_sample_backward(
     p.total = (uint32_t)total;
     uint32_t coords_grad = v_coords != nullptr ? 1u : 0u;
     vkk::dispatch_flat("bilagrid_affine.bilagrid_sample_bwd",
-                       backend::vk::SpecList{r.vq, 0u, coords_grad}, total,
+                       backend::vk::SpecList{r.spec, 0u, coords_grad}, total,
                        256, &p, sizeof(p), &p.wgs_per_row);
 }
 
@@ -370,7 +394,7 @@ void launch_affine_fwd(
     ReaderPtrs r = unpack_reader(bilagrid);
     vkk::dispatch_flat_budgeted(
         "bilagrid_affine.bilagrid_affine_fwd",
-        backend::vk::SpecList{r.vq, patched ? 1u : 0u, 0u, (uint32_t)rgb.f,
+        backend::vk::SpecList{r.spec, patched ? 1u : 0u, 0u, (uint32_t)rgb.f,
                               (uint32_t)output.f},
         total, 256, &p, sizeof(p), &p.wgs_per_row);
 }
@@ -412,7 +436,7 @@ void launch_affine_bwd_v1(
         const std::string key = v1_grid_key(
             "bilagrid_affine.bilagrid_affine_bwd_v1_grid", target_tile_size);
         vkk::dispatch_budgeted("bilagrid_affine.bilagrid_affine_bwd_v1_grid",
-                               backend::vk::SpecList{r.vq, patched ? 1u : 0u,
+                               backend::vk::SpecList{r.spec, patched ? 1u : 0u,
                                                      0u, (uint32_t)rgb.f},
                                gx, gy, gz, &p, sizeof(p),
                                v1_grid_work(N, L, m, h, w, patched),
@@ -437,7 +461,7 @@ void launch_affine_bwd_v1(
         p.total = (uint32_t)total;
         vkk::dispatch_flat_budgeted(
             "bilagrid_affine.bilagrid_affine_bwd_v1_rgb",
-            backend::vk::SpecList{r.vq, patched ? 1u : 0u, 0u,
+            backend::vk::SpecList{r.spec, patched ? 1u : 0u, 0u,
                                   (uint32_t)rgb.f},
             total, 256, &p, sizeof(p), &p.wgs_per_row);
     }
@@ -468,7 +492,7 @@ void launch_affine_bwd_v2(
     p.total = (uint32_t)total;
     vkk::dispatch_flat_budgeted(
         "bilagrid_affine.bilagrid_affine_bwd_v2",
-        backend::vk::SpecList{r.vq, patched ? 1u : 0u, 0u, (uint32_t)rgb.f},
+        backend::vk::SpecList{r.spec, patched ? 1u : 0u, 0u, (uint32_t)rgb.f},
         total, 256, &p, sizeof(p), &p.wgs_per_row);
 }
 
@@ -564,7 +588,7 @@ void launch_ppisp_sample_fwd_bwd(
     p.N = N; p.L = L; p.H = H; p.W = W; p.m = m; p.h = h; p.w = w;
     p.total = (uint32_t)total;
     uint32_t coords_grad = (bwd && v_coords != nullptr) ? 1u : 0u;
-    backend::vk::SpecList spec{r.vq, 0u, coords_grad, packed ? 1u : 0u};
+    backend::vk::SpecList spec{r.spec, 0u, coords_grad, packed ? 1u : 0u};
     vkk::dispatch_flat_budgeted(
         bwd ? "bilagrid_ppisp.bilagrid_ppisp_sample_bwd"
             : "bilagrid_ppisp.bilagrid_ppisp_sample_fwd",
@@ -647,10 +671,10 @@ void launch_family_fwd(
     const std::string entry(e.fwd);
     backend::vk::SpecList spec =
         entry.rfind("bilagrid_ppisp.", 0) == 0
-            ? backend::vk::SpecList{r.vq, pt, 0u, 0u, fi, fo}
+            ? backend::vk::SpecList{r.spec, pt, 0u, 0u, fi, fo}
         : entry.rfind("bilagrid_loglinear.", 0) == 0
-            ? backend::vk::SpecList{r.vq, pt, fi, fo}
-            : backend::vk::SpecList{r.vq, pt};
+            ? backend::vk::SpecList{r.spec, pt, fi, fo}
+            : backend::vk::SpecList{r.spec, pt};
     vkk::dispatch_flat_budgeted(e.fwd, spec, total, 256, &p, sizeof(p),
                                 &p.wgs_per_row);
 }
@@ -667,10 +691,10 @@ void launch_family_bwd_v1(
     const std::string entry(e.v1_grid);
     backend::vk::SpecList spec =
         entry.rfind("bilagrid_ppisp.", 0) == 0
-            ? backend::vk::SpecList{r.vq, pt, 0u, 0u, fi}
+            ? backend::vk::SpecList{r.spec, pt, 0u, 0u, fi}
         : entry.rfind("bilagrid_loglinear.", 0) == 0
-            ? backend::vk::SpecList{r.vq, pt, fi}
-            : backend::vk::SpecList{r.vq, pt};
+            ? backend::vk::SpecList{r.spec, pt, fi}
+            : backend::vk::SpecList{r.spec, pt};
     // grid-grad kernel
     {
         int mult_x, mult_y;
@@ -790,7 +814,7 @@ void bilagrid_ppisp_uniform_sample_backward_v1(
         const uint32_t gy = (uint32_t)((h + kTileBwd - 1) / kTileBwd);
         check_grid_dims(gx, gy, (uint32_t)N, "ppisp_bwd_tile");
         vkk::dispatch_budgeted("bilagrid_ppisp.bilagrid_ppisp_bwd_tile",
-                               backend::vk::SpecList{r.vq, 0u, 0u, 0u, (uint32_t)rgb.f},
+                               backend::vk::SpecList{r.spec, 0u, 0u, 0u, (uint32_t)rgb.f},
                                gx, gy, (uint32_t)N, &p, sizeof(p), (double)N * h * w);
         return;
     }
@@ -819,7 +843,7 @@ void bilagrid_ppisp_uniform_sample_backward_v2(
     p.total = (uint32_t)total;
     vkk::dispatch_flat_budgeted(
         "bilagrid_ppisp.bilagrid_ppisp_bwd_v2",
-        backend::vk::SpecList{r.vq, 0u, 0u, 0u, (uint32_t)rgb.f}, total, 256,
+        backend::vk::SpecList{r.spec, 0u, 0u, 0u, (uint32_t)rgb.f}, total, 256,
         &p, sizeof(p), &p.wgs_per_row);
 }
 
@@ -892,7 +916,7 @@ void bilagrid_loglinear_uniform_sample_backward_v2(
     p.total = (uint32_t)total;
     vkk::dispatch_flat_budgeted(
         "bilagrid_loglinear.bilagrid_loglinear_bwd_v2",
-        backend::vk::SpecList{r.vq, 0u, (uint32_t)rgb.f}, total, 256, &p,
+        backend::vk::SpecList{r.spec, 0u, (uint32_t)rgb.f}, total, 256, &p,
         sizeof(p), &p.wgs_per_row);
 }
 
@@ -937,7 +961,7 @@ void launch_depth_fwd(
     p.has_grid_indices = (!patched && grid_indices != nullptr) ? 1 : 0;
     p.total = (uint32_t)total;
     vkk::dispatch_flat_budgeted("bilagrid_depth.bilagrid_depth_fwd",
-                                spec2(r.vq, patched), total, 256, &p, sizeof(p),
+                                spec2(r.spec, patched), total, 256, &p, sizeof(p),
                                 &p.wgs_per_row);
 }
 
@@ -981,7 +1005,7 @@ void launch_depth_bwd_v1(
         const std::string key = v1_grid_key(
             "bilagrid_depth.bilagrid_depth_bwd_v1_grid", target_tile_size);
         vkk::dispatch_budgeted("bilagrid_depth.bilagrid_depth_bwd_v1_grid",
-                               spec2(r.vq, patched), gx, gy, gz, &p,
+                               spec2(r.spec, patched), gx, gy, gz, &p,
                                sizeof(p), v1_grid_work(N, L, m, h, w, patched),
                                key.c_str());
     }
@@ -1010,7 +1034,7 @@ void launch_depth_bwd_v1(
         p.has_grid_indices = (!patched && grid_indices != nullptr) ? 1 : 0;
         p.total = (uint32_t)total;
         vkk::dispatch_flat_budgeted(
-            "bilagrid_depth.bilagrid_depth_bwd_v1_depth", spec2(r.vq, patched),
+            "bilagrid_depth.bilagrid_depth_bwd_v1_depth", spec2(r.spec, patched),
             total, 256, &p, sizeof(p), &p.wgs_per_row);
     }
 }
@@ -1058,7 +1082,7 @@ void bilagrid_depth_uniform_sample_backward_v1(
         const uint32_t gx = (uint32_t)((w + kTileBwd - 1) / kTileBwd);
         const uint32_t gy = (uint32_t)((h + kTileBwd - 1) / kTileBwd);
         check_grid_dims(gx, gy, (uint32_t)N, "depth_bwd_tile");
-        vkk::dispatch_budgeted("bilagrid_depth.bilagrid_depth_bwd_tile", spec2(r.vq, false),
+        vkk::dispatch_budgeted("bilagrid_depth.bilagrid_depth_bwd_tile", spec2(r.spec, false),
                                gx, gy, (uint32_t)N, &p, sizeof(p), (double)N * h * w);
         return;
     }
@@ -1099,7 +1123,7 @@ void bilagrid_depth_uniform_sample_backward_v2(
     p.has_grid_indices = (grid_indices != nullptr) ? 1 : 0;
     p.total = (uint32_t)total;
     vkk::dispatch_flat_budgeted("bilagrid_depth.bilagrid_depth_bwd_v2",
-                                backend::vk::SpecList{r.vq}, total, 256, &p,
+                                backend::vk::SpecList{r.spec}, total, 256, &p,
                                 sizeof(p), &p.wgs_per_row);
 }
 
@@ -1148,7 +1172,7 @@ void bilagrid_normal_uniform_sample_backward_v1(
         const uint32_t gy = (uint32_t)((h + kTileBwd - 1) / kTileBwd);
         check_grid_dims(gx, gy, (uint32_t)N, "normal_bwd_tile");
         vkk::dispatch_budgeted("bilagrid_normal.bilagrid_normal_bwd_tile",
-                               backend::vk::SpecList{r.vq, 0u}, gx, gy, (uint32_t)N, &p,
+                               backend::vk::SpecList{r.spec, 0u}, gx, gy, (uint32_t)N, &p,
                                sizeof(p), (double)N * h * w);
         return;
     }
@@ -1188,7 +1212,7 @@ void bilagrid_normal_uniform_sample_backward_v2(
     p.has_grid_indices = (grid_indices != nullptr) ? 1 : 0;
     p.total = (uint32_t)total;
     vkk::dispatch_flat_budgeted("bilagrid_normal.bilagrid_normal_bwd_v2",
-                                backend::vk::SpecList{r.vq}, total, 256, &p,
+                                backend::vk::SpecList{r.spec}, total, 256, &p,
                                 sizeof(p), &p.wgs_per_row);
 }
 
@@ -1227,6 +1251,46 @@ void tv_grid(int N, int L, int H, int W, uint32_t& gx, uint32_t& gy,
 // 512..2048 on an R9700 and an RTX 5070 Ti for 50 to 4000 grids of 16x16x8.
 constexpr int64_t kTvFwdGroups = 1024;
 
+// Cells one dispatch of a table sweep may span: no fp32 slice may reach 4 GiB
+// past its base (docs/notes/vram-splat-x-pixel.md). SS_BILAGRID_SWEEP_CELLS
+// lowers it to test the split.
+int64_t sweep_cells() {
+    static const int64_t n = [] {
+        const char* e = spirula::env("BILAGRID_SWEEP_CELLS");
+        const int64_t v = e ? std::atoll(e) : 0;
+        return v > 0 ? std::min<int64_t>(v, 1ll << 30) : (1ll << 30);
+    }();
+    return n;
+}
+
+// Whole grids per dispatch; each dispatch starts on a 256-cell codec block.
+int64_t sweep_grids(int64_t grid_cells) {
+    const int64_t align = 256 / std::gcd<int64_t>(grid_cells, 256);
+    if (align * grid_cells > (1ll << 30))
+        throw std::runtime_error("bilagrid: " + std::to_string(grid_cells) +
+                                 " cells a grid is too many to sweep");
+    return std::max(sweep_cells() / grid_cells / align, int64_t(1)) * align;
+}
+
+// The ".noint64" blobs address every buffer in 32 bits (int64_compat.slang).
+void check_table(int64_t cells, const char* who) {
+    if (cells <= (1ll << 30) ||
+        backend::vk::Context::get().caps().shader_int64)
+        return;
+    throw std::runtime_error(std::string("bilagrid: ") + who + ": " +
+                             std::to_string(cells) +
+                             " cells need a GPU with 64-bit shader integers");
+}
+
+template <typename T>
+T* at(T* p, int64_t n) { return p != nullptr ? p + n : nullptr; }
+
+// The reader from cell c0, which starts a 256-cell block.
+BilagridReader reader_at(const BilagridReader& r, int64_t c0) {
+    if (r.fp32 != nullptr) return BilagridReader(r.fp32 + c0);
+    return BilagridReader::from_q16(r.q16 + c0, r.bounds + c0 / 256);
+}
+
 }  // namespace
 
 void tv_loss_forward(
@@ -1235,25 +1299,34 @@ void tv_loss_forward(
 ) {
     (void)stream;
     if (!tv_c_supported(C, true)) return;
-    ReaderPtrs r = unpack_reader(bilagrid);
-    TvFwdParams p{};
-    p.fp32 = r.fp32; p.q16 = r.q16; p.vbounds = r.vbounds;
-    p.N = N; p.C = C; p.L = L; p.H = H; p.W = W;
-    const int64_t total = (int64_t)N * L * H * W * C;
-    if (total <= 0) return;
-    int64_t groups = std::min<int64_t>((total + 255) / 256, kTvFwdGroups);
-    p.groups = (uint32_t)groups;
+    const int64_t grid_cells = (int64_t)L * H * W * C;
+    if (N <= 0 || grid_cells <= 0) return;
+    check_table(N * grid_cells, "tv_loss_forward");
+    const int64_t step = sweep_grids(grid_cells);
+    const int64_t max_groups = std::min<int64_t>(
+        (std::min<int64_t>(step, N) * grid_cells + 255) / 256, kTvFwdGroups);
     float* partials = DevicePool::global().acquire<float>(
-        PoolSlot::EngBgTvPartials, (size_t)groups);
-    p.partials = (uint64_t)partials;
-    vkk::dispatch("bilagrid_tv.bilagrid_tv_loss_fwd",
-                  backend::vk::SpecList{r.vq}, p.groups, 1, 1, &p, sizeof(p));
-    TvSumParams q{};
-    q.partials = (uint64_t)partials;
-    q.out = (uint64_t)tv_loss;
-    q.n = p.groups;
-    vkk::dispatch("bilagrid_tv.bilagrid_tv_sum", backend::vk::SpecList{r.vq},
-                  1, 1, 1, &q, sizeof(q));
+        PoolSlot::EngBgTvPartials, (size_t)max_groups);
+    for (int64_t g0 = 0; g0 < N; g0 += step) {
+        const int n = (int)std::min<int64_t>(step, N - g0);
+        ReaderPtrs r = unpack_reader(reader_at(bilagrid, g0 * grid_cells));
+        TvFwdParams p{};
+        p.fp32 = r.fp32; p.q16 = r.q16; p.vbounds = r.vbounds;
+        p.N = n; p.C = C; p.L = L; p.H = H; p.W = W;
+        p.N_total = N;
+        p.groups = (uint32_t)std::min<int64_t>((n * grid_cells + 255) / 256,
+                                               kTvFwdGroups);
+        p.partials = (uint64_t)partials;
+        vkk::dispatch("bilagrid_tv.bilagrid_tv_loss_fwd",
+                      backend::vk::SpecList{r.vq}, p.groups, 1, 1, &p,
+                      sizeof(p));
+        TvSumParams q{};
+        q.partials = (uint64_t)partials;
+        q.out = (uint64_t)tv_loss;
+        q.n = p.groups;
+        vkk::dispatch("bilagrid_tv.bilagrid_tv_sum",
+                      backend::vk::SpecList{r.vq}, 1, 1, 1, &q, sizeof(q));
+    }
 }
 
 void tv_loss_backward(
@@ -1262,18 +1335,55 @@ void tv_loss_backward(
 ) {
     (void)stream;
     if (!tv_c_supported(C, false)) return;
-    ReaderPtrs r = unpack_reader(bilagrid);
-    TvParams p{};
-    p.fp32 = r.fp32; p.q16 = r.q16; p.vbounds = r.vbounds;
-    p.out_buf = (uint64_t)v_bilagrid;
-    p.N = N; p.C = C; p.L = L; p.H = H; p.W = W;
-    p.v_tv_loss = v_tv_loss;
-    p.inplace = inplace ? 1 : 0;
-    uint32_t gx, gy, gz;
-    tv_grid(N, L, H, W, gx, gy, gz, p.nl_per_row);
-    vkk::dispatch("bilagrid_tv.bilagrid_tv_loss_bwd",
-                  backend::vk::SpecList{r.vq}, gx, gy, gz, &p, sizeof(p));
+    const int64_t grid_cells = (int64_t)L * H * W * C;
+    if (N <= 0 || grid_cells <= 0) return;
+    check_table(N * grid_cells, "tv_loss_backward");
+    const int64_t step = sweep_grids(grid_cells);
+    for (int64_t g0 = 0; g0 < N; g0 += step) {
+        const int n = (int)std::min<int64_t>(step, N - g0);
+        ReaderPtrs r = unpack_reader(reader_at(bilagrid, g0 * grid_cells));
+        TvParams p{};
+        p.fp32 = r.fp32; p.q16 = r.q16; p.vbounds = r.vbounds;
+        p.out_buf = (uint64_t)at(v_bilagrid, g0 * grid_cells);
+        p.N = n; p.C = C; p.L = L; p.H = H; p.W = W;
+        p.N_total = N;
+        p.v_tv_loss = v_tv_loss;
+        p.inplace = inplace ? 1 : 0;
+        uint32_t gx, gy, gz;
+        tv_grid(n, L, H, W, gx, gy, gz, p.nl_per_row);
+        vkk::dispatch("bilagrid_tv.bilagrid_tv_loss_bwd",
+                      backend::vk::SpecList{r.vq}, gx, gy, gz, &p, sizeof(p));
+    }
 }
+
+namespace {
+
+// Channel mean forward (v_bilagrid null) or backward, a sweep at a time.
+void dispatch_channel_mean(const char* entry, BilagridReader bilagrid,
+                           const float* channel_mean, float* v_bilagrid,
+                           int N, int C, int L, int H, int W, bool inplace) {
+    const int64_t grid_cells = (int64_t)L * H * W * C;
+    if (N <= 0 || grid_cells <= 0) return;
+    check_table(N * grid_cells, entry);
+    const int64_t step = sweep_grids(grid_cells);
+    for (int64_t g0 = 0; g0 < N; g0 += step) {
+        const int n = (int)std::min<int64_t>(step, N - g0);
+        ReaderPtrs r = unpack_reader(reader_at(bilagrid, g0 * grid_cells));
+        ChannelMeanParams p{};
+        p.fp32 = r.fp32; p.q16 = r.q16; p.vbounds = r.vbounds;
+        p.channel_mean = (uint64_t)channel_mean;
+        p.v_bilagrid = vkk::or_fallback(at(v_bilagrid, g0 * grid_cells));
+        p.N = n; p.C = C; p.L = L; p.H = H; p.W = W;
+        p.N_total = N;
+        p.inplace = inplace ? 1 : 0;
+        uint32_t gx, gy, gz;
+        tv_grid(n, L, H, W, gx, gy, gz, p.nl_per_row);
+        vkk::dispatch(entry, backend::vk::SpecList{r.vq}, gx, gy, gz, &p,
+                      sizeof(p));
+    }
+}
+
+}  // namespace
 
 void channel_mean_forward(
     BilagridReader bilagrid, float* channel_mean, int N, int C, int L, int H,
@@ -1281,16 +1391,8 @@ void channel_mean_forward(
 ) {
     (void)stream;
     if (!tv_c_supported(C, true)) return;
-    ReaderPtrs r = unpack_reader(bilagrid);
-    ChannelMeanParams p{};
-    p.fp32 = r.fp32; p.q16 = r.q16; p.vbounds = r.vbounds;
-    p.channel_mean = (uint64_t)channel_mean;
-    p.v_bilagrid = vkk::or_fallback(nullptr);
-    p.N = N; p.C = C; p.L = L; p.H = H; p.W = W;
-    uint32_t gx, gy, gz;
-    tv_grid(N, L, H, W, gx, gy, gz, p.nl_per_row);
-    vkk::dispatch("bilagrid_tv.bilagrid_channel_mean_fwd",
-                  backend::vk::SpecList{r.vq}, gx, gy, gz, &p, sizeof(p));
+    dispatch_channel_mean("bilagrid_tv.bilagrid_channel_mean_fwd", bilagrid,
+                          channel_mean, nullptr, N, C, L, H, W, false);
 }
 
 void channel_mean_backward(
@@ -1299,17 +1401,8 @@ void channel_mean_backward(
 ) {
     (void)stream;
     if (!tv_c_supported(C, false)) return;
-    ReaderPtrs r = unpack_reader(bilagrid);
-    ChannelMeanParams p{};
-    p.fp32 = r.fp32; p.q16 = r.q16; p.vbounds = r.vbounds;
-    p.channel_mean = (uint64_t)v_channel_mean;
-    p.v_bilagrid = (uint64_t)v_bilagrid;
-    p.N = N; p.C = C; p.L = L; p.H = H; p.W = W;
-    p.inplace = inplace ? 1 : 0;
-    uint32_t gx, gy, gz;
-    tv_grid(N, L, H, W, gx, gy, gz, p.nl_per_row);
-    vkk::dispatch("bilagrid_tv.bilagrid_channel_mean_bwd",
-                  backend::vk::SpecList{r.vq}, gx, gy, gz, &p, sizeof(p));
+    dispatch_channel_mean("bilagrid_tv.bilagrid_channel_mean_bwd", bilagrid,
+                          v_channel_mean, v_bilagrid, N, C, L, H, W, inplace);
 }
 
 /* ========================================================================
@@ -1323,7 +1416,8 @@ void fill_optim(BgOptimParams& p, float* grids, uint16_t* grids_q16,
                 const void* qb4, const void* qb2, const float* image_grad,
                 const int* cam_indices, int N_grids, int C_batch, int C,
                 int L, int H, int W, float lr, float tv_weight,
-                float grad_scale, int32_t adam_step, int64_t total_cells) {
+                float grad_scale, int32_t adam_step, int64_t total_cells,
+                int cam0) {
     p.grids = vkk::or_fallback(grids);
     p.grids_q16 = vkk::or_fallback(grids_q16);
     p.value_bounds = vkk::or_fallback(value_bounds);
@@ -1344,6 +1438,35 @@ void fill_optim(BgOptimParams& p, float* grids, uint16_t* grids_q16,
     p.adam_step = adam_step;
     p.has_cam_indices = cam_indices != nullptr ? 1 : 0;
     p.total_cells = (uint32_t)total_cells;
+    p.cam0 = cam0;
+}
+
+// One optimizer step over the table, a sweep of whole grids per dispatch.
+// `packed_bits` is the optimizer state's bits per cell (0 when unpacked).
+void dispatch_optim(const char* entry, uint32_t qq, bool value_quantize,
+                    float* grids, uint16_t* grids_q16, float2* value_bounds,
+                    float* g1, float* g2, uint8_t* packed, int packed_bits,
+                    float4* qb4, float2* qb2, const float* image_grad,
+                    const int* cam_indices, int N_grids, int C_batch, int C,
+                    int L, int H, int W, float lr, float tv_weight,
+                    float grad_scale, int32_t adam_step) {
+    const int64_t grid_cells = (int64_t)C * L * H * W;
+    check_table(N_grids * grid_cells, entry);
+    const int64_t step = sweep_grids(grid_cells);
+    for (int64_t g0 = 0; g0 < N_grids; g0 += step) {
+        const int64_t c0 = g0 * grid_cells, b0 = c0 / 256;
+        const int64_t cells =
+            std::min<int64_t>(step, N_grids - g0) * grid_cells;
+        BgOptimParams p{};
+        fill_optim(p, at(grids, c0), at(grids_q16, c0), at(value_bounds, b0),
+                   at(g1, c0), at(g2, c0), at(packed, c0 * packed_bits / 8),
+                   at(qb4, b0), at(qb2, b0), image_grad, cam_indices, N_grids,
+                   C_batch, C, L, H, W, lr, tv_weight, grad_scale, adam_step,
+                   cells, (int)g0);
+        vkk::dispatch_ring_flat(entry,
+                                backend::vk::SpecList{qq, value_quantize ? 1u : 0u},
+                                cells, 256, &p, sizeof(p), &p.wgs_per_row);
+    }
 }
 
 }  // namespace
@@ -1358,17 +1481,14 @@ void fused_bilagrid_tv_adam(
 ) {
     (void)stream;
     if (C != 12 && C != 9 && C != 3 && C != 2) return;
-    const int64_t total_cells = (int64_t)N_grids * C * L * H * W;
-    if (total_cells <= 0) return;
-    BgOptimParams p{};
-    fill_optim(p, value_quantize ? nullptr : grids, grids_q16, value_bounds,
-               g1_f, g2_f, packed, quant_bounds, nullptr, image_grad,
-               cam_indices, N_grids, C_batch, C, L, H, W, lr, tv_weight,
-               grad_scale, adam_step, total_cells);
+    if ((int64_t)N_grids * C * L * H * W <= 0) return;
     const uint32_t qq = quantize ? (quant_bits == 4 ? 4u : 8u) : 0u;
-    vkk::dispatch_ring_flat("bilagrid_optim.bilagrid_tv_adam",
-                            backend::vk::SpecList{qq, value_quantize ? 1u : 0u},
-                            total_cells, 256, &p, sizeof(p), &p.wgs_per_row);
+    // QuantizedAdamState: two qq-bit codes a cell.
+    dispatch_optim("bilagrid_optim.bilagrid_tv_adam", qq, value_quantize,
+                   value_quantize ? nullptr : grids, grids_q16, value_bounds,
+                   g1_f, g2_f, packed, 2 * (int)qq, quant_bounds, nullptr,
+                   image_grad, cam_indices, N_grids, C_batch, C, L, H, W, lr,
+                   tv_weight, grad_scale, adam_step);
 }
 
 void fused_bilagrid_tv_adagrad(
@@ -1380,17 +1500,13 @@ void fused_bilagrid_tv_adagrad(
 ) {
     (void)stream;
     if (C != 12 && C != 9 && C != 3 && C != 2) return;
-    const int64_t total_cells = (int64_t)N_grids * C * L * H * W;
-    if (total_cells <= 0) return;
-    BgOptimParams p{};
-    fill_optim(p, value_quantize ? nullptr : grids, grids_q16, value_bounds,
-               accum_f, nullptr, packed, nullptr, quant_bounds, image_grad,
-               cam_indices, N_grids, C_batch, C, L, H, W, lr, tv_weight,
-               grad_scale, 0, total_cells);
+    if ((int64_t)N_grids * C * L * H * W <= 0) return;
     const uint32_t qq = quantize ? (quant_bits == 4 ? 4u : 8u) : 0u;
-    vkk::dispatch_ring_flat("bilagrid_optim.bilagrid_tv_adagrad",
-                            backend::vk::SpecList{qq, value_quantize ? 1u : 0u},
-                            total_cells, 256, &p, sizeof(p), &p.wgs_per_row);
+    dispatch_optim("bilagrid_optim.bilagrid_tv_adagrad", qq, value_quantize,
+                   value_quantize ? nullptr : grids, grids_q16, value_bounds,
+                   accum_f, nullptr, packed, (int)qq, nullptr, quant_bounds,
+                   image_grad, cam_indices, N_grids, C_batch, C, L, H, W, lr,
+                   tv_weight, grad_scale, 0);
 }
 
 void bilagrid_encode_q16_launch(
@@ -1399,14 +1515,19 @@ void bilagrid_encode_q16_launch(
 ) {
     (void)stream;
     if (total_cells <= 0) return;
-    EncodeQ16Params p{};
-    p.grids = (uint64_t)grids;
-    p.grids_q16 = (uint64_t)grids_q16;
-    p.value_bounds = (uint64_t)value_bounds;
-    p.total_cells = (uint32_t)total_cells;
-    vkk::dispatch_flat("bilagrid_tv.bilagrid_encode_q16",
-                       backend::vk::SpecList{0u}, total_cells, 256, &p,
-                       sizeof(p), &p.wgs_per_row);
+    check_table(total_cells, "bilagrid_encode_q16");
+    const int64_t step = std::max<int64_t>(sweep_cells() / 256 * 256, 256);
+    for (int64_t c0 = 0; c0 < total_cells; c0 += step) {
+        EncodeQ16Params p{};
+        p.grids = (uint64_t)(grids + c0);
+        p.grids_q16 = (uint64_t)(grids_q16 + c0);
+        p.value_bounds = (uint64_t)(value_bounds + c0 / 256);
+        const int64_t cells = std::min(step, total_cells - c0);
+        p.total_cells = (uint32_t)cells;
+        vkk::dispatch_flat("bilagrid_tv.bilagrid_encode_q16",
+                           backend::vk::SpecList{0u}, cells, 256, &p,
+                           sizeof(p), &p.wgs_per_row);
+    }
 }
 
 void bilagrid_affine_identity_init(
@@ -1414,13 +1535,18 @@ void bilagrid_affine_identity_init(
 ) {
     (void)stream;
     if (N <= 0 || L <= 0 || H <= 0 || W <= 0) return;
-    AffineInitParams p{};
-    p.grids = (uint64_t)grids;
-    int64_t total = (int64_t)N * L * H * W;
-    p.total = (uint32_t)total;
-    vkk::dispatch_flat("bilagrid_tv.bilagrid_affine_identity_init",
-                       backend::vk::SpecList{0u}, total, 256, &p, sizeof(p),
-                       &p.wgs_per_row);
+    const int64_t total = (int64_t)N * L * H * W;
+    check_table(total * 12, "bilagrid_affine_identity_init");
+    const int64_t step = std::max<int64_t>(sweep_cells() / 12, 1);
+    for (int64_t c0 = 0; c0 < total; c0 += step) {
+        AffineInitParams p{};
+        p.grids = (uint64_t)(grids + c0 * 12);
+        const int64_t cells = std::min(step, total - c0);
+        p.total = (uint32_t)cells;
+        vkk::dispatch_flat("bilagrid_tv.bilagrid_affine_identity_init",
+                           backend::vk::SpecList{0u}, cells, 256, &p,
+                           sizeof(p), &p.wgs_per_row);
+    }
 }
 
 void bilagrid_scatter_floats(

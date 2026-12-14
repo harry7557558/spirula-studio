@@ -12,6 +12,9 @@
 
 [SpecializationConstant]
 const int kValueQuant = 0;
+// Bit 0: 16-bit values; bit 1: per-grid 64-bit bases (bg_widen).
+#define kVq ((kValueQuant & 1) != 0)
+#define kWide ((kValueQuant & 2) != 0)
 [SpecializationConstant]
 const int kPatched = 0;
 
@@ -162,12 +165,13 @@ void bilagrid_normal_fwd(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     float z = gz * float(p.L - 1);
 
     int base = g_id * p.L * p.H * p.W * 3;
+    bg_widen(kVq, kWide, r, base, g_id, p.L * p.H * p.W * 3);
     BgCells c = bg_cells_uniform(base, p.L, p.H, p.W, 3, x, y, z);
 
     float3 axis_angle;
-    axis_angle.x = bg_trilerp(kValueQuant != 0, r, c, 0);
-    axis_angle.y = bg_trilerp(kValueQuant != 0, r, c, 1);
-    axis_angle.z = bg_trilerp(kValueQuant != 0, r, c, 2);
+    axis_angle.x = bg_trilerp(kVq, r, c, 0);
+    axis_angle.y = bg_trilerp(kVq, r, c, 1);
+    axis_angle.z = bg_trilerp(kVq, r, c, 2);
 
     float3 normal = float3(sr * inv_norm, sg * inv_norm, sb * inv_norm);
     normal = aa_rotate_fwd(axis_angle, normal);
@@ -237,6 +241,7 @@ void bilagrid_normal_bwd_v1_grid(uint3 bid: SV_GroupID, uint ltid: SV_GroupThrea
     int base_yi = (int(bid.y) * kBgV1BlockY) / p.mult_y - 1;
     int base_zi = zi - 1;
     BgReader r = {p.fp32, p.q16, p.vbounds};
+    bg_widen(kVq, kWide, r, corner_base, g_id, p.L * p.H * p.W * kBnChans);
 
     for (int local = int(ltid); local < kBnCells; local += 64) {
         int lx = local % kBnFootX;
@@ -248,7 +253,7 @@ void bilagrid_normal_bwd_v1_grid(uint3 bid: SV_GroupID, uint ltid: SV_GroupThrea
         int g_off = corner_base + ((gzc * p.H + gyc) * p.W + gxc) * kBnChans;
         for (int ci = 0; ci < kBnChans; ci++)
             _bn_shmem[_bn_sh_idx(lz, ly, lx, ci)] =
-                bg_read(kValueQuant != 0, r, g_off + ci);
+                bg_read(kVq, r, g_off + ci);
     }
     GroupMemoryBarrierWithGroupSync();
 
@@ -431,12 +436,13 @@ void bilagrid_normal_bwd_v1_normal(uint3 wg: SV_GroupID,
     float z = gz * float(p.L - 1);
 
     int base = g_id * p.L * p.H * p.W * 3;
+    bg_widen(kVq, kWide, r, base, g_id, p.L * p.H * p.W * 3);
     BgCells c = bg_cells_uniform(base, p.L, p.H, p.W, 3, x, y, z);
 
     float3 axis_angle;
-    axis_angle.x = bg_trilerp(kValueQuant != 0, r, c, 0);
-    axis_angle.y = bg_trilerp(kValueQuant != 0, r, c, 1);
-    axis_angle.z = bg_trilerp(kValueQuant != 0, r, c, 2);
+    axis_angle.x = bg_trilerp(kVq, r, c, 0);
+    axis_angle.y = bg_trilerp(kVq, r, c, 1);
+    axis_angle.z = bg_trilerp(kVq, r, c, 2);
 
     float3 grad_axis_angle, grad_unit_normal;
     aa_rotate_bwd(axis_angle, unit_normal, grad_out, grad_axis_angle,
@@ -450,7 +456,7 @@ void bilagrid_normal_bwd_v1_normal(uint3 wg: SV_GroupID,
         float trilerp = 0.0f;
         [ForceUnroll]
         for (int ci = 0; ci < 3; ci++) {
-            float gv = bg_read(kValueQuant != 0, r, c.o[corner] + ci);
+            float gv = bg_read(kVq, r, c.o[corner] + ci);
             trilerp += gv * (ci == 0 ? grad_axis_angle.x
                                      : ci == 1 ? grad_axis_angle.y
                                                : grad_axis_angle.z);
@@ -514,12 +520,14 @@ void bilagrid_normal_bwd_tile(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
             float y = float(hi) / float(p.h - 1) * float(p.H - 1);
             float z = 0.5f + 0.5f * sb * inv_norm;
             z = min(max(z, 0.0f), 1.0f) * float(p.L - 1);
-            c = bg_cells_uniform(g_id * p.L * p.H * p.W * kBnChans, p.L, p.H,
+            int gbase = g_id * p.L * p.H * p.W * kBnChans;
+            bg_widen(kVq, kWide, r, gbase, g_id, p.L * p.H * p.W * kBnChans);
+            c = bg_cells_uniform(gbase, p.L, p.H,
                                  p.W, kBnChans, x, y, z);
             float3 axis_angle;
-            axis_angle.x = bg_trilerp(kValueQuant != 0, r, c, 0);
-            axis_angle.y = bg_trilerp(kValueQuant != 0, r, c, 1);
-            axis_angle.z = bg_trilerp(kValueQuant != 0, r, c, 2);
+            axis_angle.x = bg_trilerp(kVq, r, c, 0);
+            axis_angle.y = bg_trilerp(kVq, r, c, 1);
+            axis_angle.z = bg_trilerp(kVq, r, c, 2);
             float3 normal = float3(sr * inv_norm, sg * inv_norm, sb * inv_norm);
             float3 grad_axis_angle, grad_normal;
             aa_rotate_bwd(axis_angle, normal, grad_out, grad_axis_angle,
@@ -581,15 +589,16 @@ void bilagrid_normal_bwd_v2(uint3 wg: SV_GroupID, uint tid: SV_GroupThreadID,
     z = min(max(z, 0.0f), 1.0f) * float(p.L - 1);
 
     int base = g_id * p.L * p.H * p.W * kBnChans;
+    bg_widen(kVq, kWide, r, base, g_id, p.L * p.H * p.W * kBnChans);
     int out_base = ni * p.L * p.H * p.W * kBnChans;
     BgCells c = bg_cells_uniform(base, p.L, p.H, p.W, kBnChans, x, y, z);
     float w8[8];
     bg_corner_weights(c, w8);
 
     float3 axis_angle;
-    axis_angle.x = bg_trilerp(kValueQuant != 0, r, c, 0);
-    axis_angle.y = bg_trilerp(kValueQuant != 0, r, c, 1);
-    axis_angle.z = bg_trilerp(kValueQuant != 0, r, c, 2);
+    axis_angle.x = bg_trilerp(kVq, r, c, 0);
+    axis_angle.y = bg_trilerp(kVq, r, c, 1);
+    axis_angle.z = bg_trilerp(kVq, r, c, 2);
 
     float3 grad_out = float3(p.v_output[g_off + 0], p.v_output[g_off + 1],
                              p.v_output[g_off + 2]);

@@ -108,6 +108,9 @@ typedef uint2 u64key_t;
 [ForceInline] float* elem_at(float* b, gindex_t i) {
     return bit_cast<float*>(bit_cast<uint64_t>(b) + uint64_t(i) * 4);
 }
+[ForceInline] float2* elem_at(float2* b, gindex_t i) {
+    return bit_cast<float2*>(bit_cast<uint64_t>(b) + uint64_t(i) * 8);
+}
 [ForceInline] int64_t* elem_at(int64_t* b, gindex_t i) {
     return bit_cast<int64_t*>(bit_cast<uint64_t>(b) + uint64_t(i) * 8);
 }
@@ -120,6 +123,7 @@ typedef uint2 u64key_t;
 [ForceInline] int* elem_at(int* b, gindex_t i) { return b + i; }
 [ForceInline] uint* elem_at(uint* b, gindex_t i) { return b + i; }
 [ForceInline] float* elem_at(float* b, gindex_t i) { return b + i; }
+[ForceInline] float2* elem_at(float2* b, gindex_t i) { return b + i; }
 [ForceInline] uint2* elem_at(uint2* b, gindex_t i) { return b + i; }
 #endif
 

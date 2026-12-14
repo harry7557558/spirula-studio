@@ -31,8 +31,10 @@ do {                                                                \
 } while (0)
 #endif
 
+#include "backend/api/BackendRuntime.h"
 #include "kernels/bilagrid/BilagridReader.cuh"
 
+#include <mutex>
 #include <type_traits>
 
 // Calls fn with the image's format as the kernels' compile-time kF: a format
@@ -42,6 +44,37 @@ inline void bilagrid_with_format(PixelFormat f, Fn&& fn) {
     if (f == PixelFormat::F16) fn(std::integral_constant<int, (int)PixelFormat::F16>{});
     else if (f == PixelFormat::F32) fn(std::integral_constant<int, (int)PixelFormat::F32>{});
     else fn(std::integral_constant<int, -1>{});
+}
+
+// Whether a cell may lie INT32_MAX past the reader's pointer: such tables take
+// the samplers' Wide instantiation (BilagridIndex). A pointer that is not an
+// allocation's start counts as wide; SS_BILAGRID_WIDE=1 forces it for tests.
+inline bool bilagrid_wide(const BilagridReader& r) {
+    static const bool force = [] {
+        const char* e = spirula::env("BILAGRID_WIDE");
+        return e != nullptr && e[0] == '1';
+    }();
+    if (force) return true;
+    const bool q = r.fp32 == nullptr;
+    void* p = q ? (void*)r.q16 : (void*)r.fp32;
+    std::lock_guard<std::mutex> lock(backend::detail::alloc_mutex());
+    const auto& sizes = backend::detail::alloc_sizes();
+    const auto it = sizes.find(p);
+    if (it == sizes.end()) return true;
+    return it->second / (q ? sizeof(uint16_t) : sizeof(float)) > (size_t(1) << 31);
+}
+
+template <typename Fn>
+inline void bilagrid_with_width(const BilagridReader& r, Fn&& fn) {
+    if (bilagrid_wide(r)) fn(std::true_type{});
+    else fn(std::false_type{});
+}
+
+template <typename Fn>
+inline void bilagrid_with_format_width(PixelFormat f, const BilagridReader& r, Fn&& fn) {
+    bilagrid_with_width(r, [&](auto wide) {
+        bilagrid_with_format(f, [&](auto fmt) { fn(fmt, wide); });
+    });
 }
 
 // Block dimensions baked into every bilagrid *_sample_backward_v1 kernel

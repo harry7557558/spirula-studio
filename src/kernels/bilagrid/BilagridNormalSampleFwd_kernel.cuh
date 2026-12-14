@@ -3,6 +3,7 @@
 #include "kernels/bilagrid/BilagridAxisAngle.cuh"
 
 
+template <bool Wide = false>
 #ifdef PATCHED
 __global__ void bilagrid_normal_patched_sample_forward_kernel(
 #else
@@ -108,15 +109,15 @@ __global__ void bilagrid_normal_uniform_sample_forward_kernel(
     float3 axis_angle;
 
     // Channel-last: the 3 channels of one corner are contiguous in memory.
-    int corner_base = g_id * L * H * W * 3;
-    int off000 = corner_base + ((z0*H + y0)*W + x0) * 3;
-    int off001 = corner_base + ((z0*H + y0)*W + x1) * 3;
-    int off010 = corner_base + ((z0*H + y1)*W + x0) * 3;
-    int off011 = corner_base + ((z0*H + y1)*W + x1) * 3;
-    int off100 = corner_base + ((z1*H + y0)*W + x0) * 3;
-    int off101 = corner_base + ((z1*H + y0)*W + x1) * 3;
-    int off110 = corner_base + ((z1*H + y1)*W + x0) * 3;
-    int off111 = corner_base + ((z1*H + y1)*W + x1) * 3;
+    const auto corner_base = BilagridIndex<Wide>(g_id) * L * H * W * 3;
+    auto off000 = corner_base + ((z0*H + y0)*W + x0) * 3;
+    auto off001 = corner_base + ((z0*H + y0)*W + x1) * 3;
+    auto off010 = corner_base + ((z0*H + y1)*W + x0) * 3;
+    auto off011 = corner_base + ((z0*H + y1)*W + x1) * 3;
+    auto off100 = corner_base + ((z1*H + y0)*W + x0) * 3;
+    auto off101 = corner_base + ((z1*H + y0)*W + x1) * 3;
+    auto off110 = corner_base + ((z1*H + y1)*W + x0) * 3;
+    auto off111 = corner_base + ((z1*H + y1)*W + x1) * 3;
 
     // interpolate and and affine in one loop
     #pragma unroll

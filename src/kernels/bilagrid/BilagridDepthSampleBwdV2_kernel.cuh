@@ -6,6 +6,7 @@
 // v_depth write, no gz chain. Reads grid VALUES from the g_id slot; scatters
 // grad into the per-batch buffer indexed by ni. See BilagridBackwardSelection.md
 // and BilagridDepthSampleBwdV1_kernel.cuh (the transform math is mirrored).
+template <bool Wide = false>
 __global__ void bilagrid_depth_uniform_sample_backward_v2_kernel(
     BilagridReader bilagrid,              // [N_grids,L,H,W,2]
     const float* __restrict__ depth,      // [N,h,w]
@@ -51,7 +52,7 @@ __global__ void bilagrid_depth_uniform_sample_backward_v2_kernel(
         ((z1 * H + y0) * W + x0) * 2, ((z1 * H + y0) * W + x1) * 2,
         ((z1 * H + y1) * W + x0) * 2, ((z1 * H + y1) * W + x1) * 2,
     };
-    int grid_base = g_id * L * H * W * 2;
+    const auto grid_base = BilagridIndex<Wide>(g_id) * L * H * W * 2;
     int out_base  = ni  * L * H * W * 2;
 
     // interpolate the 2 params (read grid values from the g_id slot)
