@@ -64,7 +64,8 @@ cmake --build build --target spirula
 
 GLFW 3.5.1 and imgui v1.92.8 are pinned and fetched at configure time via
 FetchContent (network needed once; on WSL drvfs mounts git may need
-`safe.directory` entries for the build tree's `_deps/{glfw,imgui}-src`). Only system dep
+`safe.directory` entries for the build tree's `_deps/{glfw,imgui}-src`). GLFW gets
+the fixes in `cmake/patches/` on fetch (`cmake/ApplyPatch.cmake`). Only system dep
 is OpenGL + X11/Wayland dev packages on Linux; Windows (MSVC) and macOS
 (GL 3.2 forward-compat) code paths are in place — macOS still needs the
 CUDA→Vulkan port to actually run the engine.

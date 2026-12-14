@@ -239,7 +239,11 @@ if(SS_BUILD_GUI)
     FetchContent_Declare(glfw
         GIT_REPOSITORY https://github.com/glfw/glfw.git
         GIT_TAG        3.5.1
-        GIT_SHALLOW    TRUE)
+        GIT_SHALLOW    TRUE
+        # Wayland crashed in the cursor timer when the seat lost its pointer.
+        PATCH_COMMAND  ${CMAKE_COMMAND} -DSS_GIT=${GIT_EXECUTABLE}
+                       -DSS_PATCH=${SS_ROOT}/cmake/patches/glfw-wayland-pointer-removal.patch
+                       -P ${SS_ROOT}/cmake/ApplyPatch.cmake)
     FetchContent_Declare(imgui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git
         GIT_TAG        v1.92.8

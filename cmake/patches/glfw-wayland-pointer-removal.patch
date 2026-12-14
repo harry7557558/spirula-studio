@@ -1,0 +1,29 @@
+diff --git a/src/wl_window.c b/src/wl_window.c
+index fd8553a5..1893d350 100644
+--- a/src/wl_window.c
++++ b/src/wl_window.c
+@@ -1293,7 +1293,7 @@ static void setCursorImage(_GLFWwindow* window,
+ 
+ static void incrementCursorImage(void)
+ {
+-    if (!_glfw.wl.pointerSurface)
++    if (!_glfw.wl.pointer || !_glfw.wl.pointerSurface)
+         return;
+ 
+     _GLFWwindow* window = wl_surface_get_user_data(_glfw.wl.pointerSurface);
+@@ -2080,6 +2080,15 @@ static void seatHandleCapabilities(void* userData,
+     }
+     else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && _glfw.wl.pointer)
+     {
++        // The pointer can go without a leave (a KVM switch unplugs the mouse)
++        struct itimerspec timer = {0};
++        timerfd_settime(_glfw.wl.cursorTimerfd, 0, &timer, NULL);
++
++        if (_glfw.wl.pointerSurface)
++            processPointerLeaveSurface(_glfw.wl.pointerSurface);
++
++        memset(&_glfw.wl.pending, 0, sizeof(_glfw.wl.pending));
++
+         if (wl_pointer_get_version(_glfw.wl.pointer) >= WL_POINTER_RELEASE_SINCE_VERSION)
+             wl_pointer_release(_glfw.wl.pointer);
+         else
