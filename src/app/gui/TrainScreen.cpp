@@ -77,6 +77,8 @@ void GuiApp::launch_training(const TrainConfig& cfg, const std::string& preset,
     if (!freeze_cuda_device()) return;
 #endif
     app::set_crash_note("training " + cfg.data);
+    if (!_batch_active)
+        remember_dataset_folders({cfg.data, cfg.image_dir, cfg.mask_dir, cfg.flip_mask});
     close_mesh_preview();
     detach_session_views();
     const fs::path log_file =
@@ -349,6 +351,37 @@ void GuiApp::draw_train_settings() {
                 ui::TextColored(kDim, msg::no_dataset_loaded);
             }
             break;
+    }
+    if (!_cfg.data.empty() && !_batch_active) {
+        ImGui::Spacing();
+        ImGui::BeginDisabled(busy);
+        form_label(fld::image_dir.get());
+        {
+            const ImGuiStyle& st = ImGui::GetStyle();
+            const float browse = ImGui::CalcTextSize("...").x + 2.0f * st.FramePadding.x;
+            const float room = std::min(ImGui::GetContentRegionAvail().x, px(kFormFieldMaxW));
+            ImGui::SetNextItemWidth(std::max(1.0f, room - browse - st.ItemSpacing.x));
+        }
+        if (ui::InputTextRaw("##ds_imagedir", &_cfg.image_dir)) {
+            _cfg_ui.touched.insert("image_dir");
+            _parse_dirty = true;
+        }
+        ui::help_on_hover_disabled(fld::image_dir_help);
+        ImGui::SameLine();
+        if (ui::ButtonRaw("...##ds_imagedir")) {
+            _pick_field = "image_dir";
+            fs::path start = fs::u8path(_cfg.image_dir);
+            if (!start.empty() && start.is_relative()) start = fs::u8path(_cfg.data) / start;
+            std::error_code ec;
+            while (!start.empty() && !fs::is_directory(start, ec)) {
+                if (start == start.parent_path()) { start.clear(); break; }
+                start = start.parent_path();
+            }
+            open_pick(PickAction::ConfigPath, msg::pick_photo_folder.get(),
+                      FileDialog::Mode::Folder, {}, start.u8string());
+        }
+        ui::help_on_hover_disabled(msg::pick_photo_folder);
+        ImGui::EndDisabled();
     }
     draw_engine_device_picker(busy);
     ui::EndCard();

@@ -8,8 +8,8 @@
 // build defaults to SfmRunner, which needs nothing installed. Both share their
 // first half through DatasetPrep, so only what is COLMAP-specific is here.
 //
-// PhotoImport::InPlace records nothing in the workspace, so re-opening such a
-// dataset means setting data.image_dir in the dataparser options by hand.
+// PhotoImport::InPlace records its folder in .spirula-dataset.json so
+// re-opening the dataset later restores image_dir automatically.
 
 #include "app/gui/DatasetPlan.h"
 #include "app/gui/DatasetPrep.h"   // MaskClick

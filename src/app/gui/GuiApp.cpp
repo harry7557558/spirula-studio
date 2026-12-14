@@ -15,6 +15,7 @@
 #include "core/SettingsPath.h"
 #include "core/ModelWeights.h"
 #include "data/Json.h"
+#include "data/JsonWrite.h"
 #include "dense/Clouds.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Dataset.h"
@@ -328,6 +329,21 @@ void GuiApp::load_settings() {
         else if (k == "cpu_threads") _cpu_threads = app::parse_cpu_threads(v.c_str()).value_or(0);
         else if (k.rfind(kDirPrefix, 0) == 0 && !v.empty())
             _dialog_dirs[k.substr(sizeof kDirPrefix - 1)] = v;
+        else if (k == "dataset_folders" && !v.empty()) {
+            try {
+                const JsonValue row = json_parse(v);
+                if (row.is_array() && row.arr.size() >= 2 &&
+                    !row.arr[0].as_string().empty() &&
+                    _dataset_folders.size() < kMaxDatasetFolders) {
+                    DatasetFolders df;
+                    df.dir = row.arr[0].as_string();
+                    df.image_dir = row.arr[1].as_string();
+                    if (row.arr.size() >= 3) df.mask_dir = row.arr[2].as_string();
+                    if (row.arr.size() >= 4) df.mask_flipped = row.arr[3].as_bool(false);
+                    _dataset_folders.push_back(std::move(df));
+                }
+            } catch (const std::exception&) {}
+        }
         else if (read_screenshot_setting(_shot, k, v)) {}
     }
     // A stored extent from a build whose defaults have moved, or a hand-edited
@@ -393,6 +409,11 @@ void GuiApp::save_settings() {
     std::fprintf(f, "cpu_threads=%u\n", _cpu_threads);
     for (const auto& [key, dir] : _dialog_dirs)
         std::fprintf(f, "%s%s=%s\n", kDirPrefix, key.c_str(), dir.c_str());
+    for (const DatasetFolders& df : _dataset_folders) {
+        JsonWriter w(/*pretty=*/false);
+        w.array().value(df.dir).value(df.image_dir).value(df.mask_dir).value(df.mask_flipped).end();
+        std::fprintf(f, "dataset_folders=%s\n", w.str().c_str());
+    }
     write_screenshot_settings(f, _shot);
     for (const auto& [id, path] : weights)
         std::fprintf(f, "%s%s=%s\n", spirula::weights::kKeyPrefix, id.c_str(), path.c_str());
@@ -590,6 +611,14 @@ void GuiApp::frame() {
     // where the next row wants the engine.
     advance_batch();
 
+    // Counted, not a phase change: a reload from Ready can finish between frames.
+    if (const unsigned n = _runner.loads_ready(); n != _seen_loads) {
+        _seen_loads = n;
+        const spirula::TrainerSession* s = _runner.session();
+        if (_runner.phase() == TrainRunner::Phase::Ready && !_batch_active && s)
+            remember_dataset_folders({s->cfg_as_set.data, s->cfg_as_set.image_dir,
+                                      s->cfg_as_set.mask_dir, s->cfg_as_set.flip_mask});
+    }
     // A run that saved its model is one to come back to; a batch's too.
     if (const TrainRunner::Phase ph = _runner.phase(); ph != _seen_phase) {
         _seen_phase = ph;

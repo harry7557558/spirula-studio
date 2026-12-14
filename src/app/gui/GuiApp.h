@@ -192,6 +192,11 @@ private:
 
     // ---- actions ----
 
+    static DatasetFolders saved_dataset_folders(const std::string& dir);
+    DatasetFolders resolve_dataset_folders(const std::string& dir) const;
+    void remember_dataset_folders(const DatasetFolders& f, bool save = true);
+    void forget_dataset_folders(const std::string& dir);
+
     // By value: callers pass paths out of _recent, which remember() reorders.
     // `keep_log` keeps a reconstruction handoff's build log; `seed` is the
     // cloud the editor just wrote, which the run then starts from.
@@ -1469,9 +1474,13 @@ private:
     // Last frame's phase: a run is recorded, and its --finish-command started,
     // as it ends.
     TrainRunner::Phase _seen_phase = TrainRunner::Phase::Idle;
+    // Last frame's TrainRunner::loads_ready(): each finished parse records its folders.
+    unsigned _seen_loads = 0;
     // Where a pick of each kind last landed, so a session opens where the last
     // one left off rather than at the home directory.
     std::map<std::string, std::string> _dialog_dirs;
+    static constexpr size_t kMaxDatasetFolders = 50;
+    std::vector<DatasetFolders> _dataset_folders;
     std::string _colmap_exe = "colmap";
     std::string _ffmpeg_exe = "ffmpeg";
 
@@ -1534,8 +1543,7 @@ private:
     // in the wild. Declared once here; the run normalizes what it writes.
     bool _flip_found_masks = false;
     // What a folder of photos does on its way into the dataset. The default
-    // gives the dataset an images/ of its own, which is what makes it open
-    // again without image_dir being named by hand.
+    // keeps an images/ copy inside the dataset so it stays self-contained.
     PhotoImport _photo_import = PhotoImport::ConvertJpeg;
 
     // "Clear this project's data": what the modal is about to delete, listed
