@@ -480,6 +480,10 @@ std::vector<int32_t> engine_take_empty_masks() {
     return engine().dm ? engine().dm->take_empty_masks() : std::vector<int32_t>{};
 }
 
+void engine_stop_train_prefetch() {
+    if (engine().dm) engine().dm->stop_prefetch();
+}
+
 
 // ---------------------------------------------------------------------------
 // Forward-only paths: take a batch, install it, render it. See Engine.h.

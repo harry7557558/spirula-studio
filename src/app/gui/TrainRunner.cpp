@@ -181,6 +181,7 @@ void TrainRunner::load_dataset(const TrainConfig& cfg, const std::string& preset
             s->check_config();
             s->load_dataset();
             _phase = Phase::Ready;
+            _loads_ready++;   // after Ready, so a reader that sees the count sees Ready
         } catch (const std::exception& e) {
             std::lock_guard<std::mutex> lk(_mu);
             _error = e.what();

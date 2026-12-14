@@ -15,6 +15,31 @@ PLY copies, hard links or per-step checkpoint directories. The latest-only
 mode replaces the named pair and prunes retained step pairs and legacy
 checkpoint directories after the new save succeeds.
 
+Enable `--export-refinement-score true` (or **Export refinement score** in
+advanced run settings) to add a float `refinement_score` property to each
+vertex in training PLY saves. It uses the same per-splat value as the training
+viewport, before display normalization and color mapping, and follows the same
+filtering and order as the exported splats. Scores depend on the training
+step and densification settings; they are not a permanent quality metric.
+Before the first training step, the property is zero.
+
+Except with `--densify-learned-score`, the score covers only the steps since
+the last refine step (at most `--refine-every`), reduced by
+`--densify-score-mode`. A splat no view drew in those steps scores zero. A
+save made right after a refine step is all zeros, or with a transformed score
+(below) the scores that refine drew from. Densification stops at
+`max(--refine-stop-iter, steps - --refine-stop-num-iter)` and later saves keep
+the window before it: a default 30k run's final PLY scores steps 27,401 to
+27,499.
+
+The extra property uses four bytes per exported splat. A transformed score
+(`--densify-final-score-power` other than 1, `--split-weight-by-renders`, a
+clipped learned score or `--roi-region`) also makes densification hold
+eight bytes a splat of `--cap-max` for a separate sampling-weight buffer. This
+option applies to training saves, not exports from an existing PLY or
+checkpoint. Spirula's PLY reader and `spirula export` drop this property when
+rewriting a model.
+
 With `--export-y-up false` (default), the PLY uses native coordinates.
 Enable `--export-y-up true` or **Export Y-up PLY** to save that same file for
 SuperSplat. Geometry, SH and spherical-beta lobe axes rotate together.

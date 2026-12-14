@@ -192,6 +192,12 @@ DatasetRecord read_dataset_record(const std::string& workspace) {
         for (int k = 0; k < kNumSteps; k++)
             if (const JsonValue* s = steps->find(kStepNames[k]))
                 rec.steps[k] = decode_step(*s);
+    if (const JsonValue* f = root.find("folders"); f && f->is_object()) {
+        rec.folders.image_dir = text(*f, "image_dir");
+        rec.folders.mask_dir = text(*f, "mask_dir");
+        rec.folders.mask_flipped =
+            f->find("mask_flipped") && f->find("mask_flipped")->as_bool();
+    }
     const JsonValue* by_step = root.find("step_settings");
     const JsonValue* inputs_by_step = root.find("step_inputs");
     for (int k = 0; k < kNumSteps; k++)
@@ -259,6 +265,70 @@ void write_step_record(const std::string& workspace, Step step,
     set(steps, kStepNames[(int)step], encode_step(rec));
     set(root, "steps", std::move(steps));
     write_root(workspace, root);
+}
+
+void write_record_folders(const std::string& workspace,
+                          const RecordFolders& folders) {
+    if (workspace.empty()) return;
+    auto encode = [&](const std::string& dir) {
+        if (dir.empty()) return std::string();
+        std::error_code ec;
+        fs::path p = fs::u8path(dir);
+        if (!p.is_absolute() && !p.has_root_name() && !p.has_root_directory())
+            p = fs::absolute(fs::u8path(workspace), ec) / p;
+        return spirula::relative_to_dir(p.u8string(), workspace);
+    };
+    std::lock_guard<std::mutex> lk(record_mutex());
+    JsonValue root = read_root(workspace);
+    if (!root.is_object()) root = object();
+    set(root, "version", num(1));
+    JsonValue f = object();
+    if (!folders.image_dir.empty()) set(f, "image_dir", str(encode(folders.image_dir)));
+    if (!folders.mask_dir.empty()) set(f, "mask_dir", str(encode(folders.mask_dir)));
+    if (folders.mask_flipped) set(f, "mask_flipped", boolean(true));
+    set(root, "folders", std::move(f));
+    write_root(workspace, root);
+}
+
+RecordFolders resolve_record_folders(const DatasetRecord& rec,
+                                     const std::string& workspace) {
+    auto resolve_folder = [&](const std::string& stored) -> std::string {
+        if (stored.empty()) return {};
+        const fs::path norm = fs::u8path(stored).lexically_normal();
+        const bool anchored =
+            norm.is_absolute() || norm.has_root_name() || norm.has_root_directory();
+        // Keep workspace-local folders relative so TrainConfig defaults stay matched.
+        if (!anchored && (norm.empty() || *norm.begin() != "..")) {
+            std::string s = norm.generic_u8string();
+            while (s.size() > 1 && s.back() == '/') s.pop_back();
+            return s;
+        }
+        return spirula::resolve_from_dir(stored, workspace,
+                                         /*fallback_sibling_filename=*/true);
+    };
+    RecordFolders out;
+    if (!rec.folders.image_dir.empty() || !rec.folders.mask_dir.empty() ||
+        rec.folders.mask_flipped) {
+        out.image_dir = resolve_folder(rec.folders.image_dir);
+        out.mask_dir = resolve_folder(rec.folders.mask_dir);
+        out.mask_flipped = rec.folders.mask_flipped;
+        return out;
+    }
+    for (const StepField& f : rec.step(Step::Model).fields) {
+        if (f.key == "image_dir" && !f.value.empty() && f.value != "images") {
+            out.image_dir = resolve_folder(f.value);
+            break;
+        }
+    }
+    if (out.image_dir.empty() && rec.settings.is_object()) {
+        if (const JsonValue* pi = rec.settings.find("photo_import");
+            pi && (int)pi->as_int(-1) == (int)PhotoImport::InPlace) {
+            const RecordInputs in = decode_record_inputs(rec.inputs, workspace);
+            if (in.rows.size() == 1 && !in.rows[0].is_video && !in.rows[0].path.empty())
+                out.image_dir = resolve_folder(in.rows[0].path);
+        }
+    }
+    return out;
 }
 
 namespace {

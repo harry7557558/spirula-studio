@@ -1,13 +1,14 @@
 // SplatPly.cpp -- see SplatPly.h.
 
-#include "core/BufferedFile.h"
 #include "checkpoint/SplatPly.h"
 
+#include "checkpoint/SplatCodecs.h"
 #include "checkpoint/SplatPlyMetadata.h"
 #include "checkpoint/SplatTransform.h"
 #include "checkpoint/SplatYUp.h"
 #include "checkpoint/RegionCameras.h"
 #include "checkpoint/Resume.h"
+#include "core/BufferedFile.h"
 #include "core/HardwareThreads.h"
 #include "core/SphericalBeta.h"
 
@@ -199,7 +200,8 @@ int sb_lobes_from_params(int n_params, const std::string& path) {
 
 
 std::string splat_ply_header(int64_t vertices, const ColorBasis& basis,
-                             const std::string& primitive, bool y_up, const std::string& region_camera_hash) {
+                             const std::string& primitive, bool y_up, const std::string& region_camera_hash,
+                             bool refinement_score) {
     std::ostringstream h;
     h << "ply\n";
     h << "format binary_little_endian 1.0\n";
@@ -220,6 +222,7 @@ std::string splat_ply_header(int64_t vertices, const ColorBasis& basis,
     h << "property float opacity\n";
     h << "property float scale_0\nproperty float scale_1\nproperty float scale_2\n";
     h << "property float rot_0\nproperty float rot_1\nproperty float rot_2\nproperty float rot_3\n";
+    if (refinement_score) h << "property float refinement_score\n";
     h << "end_header\n";
     return h.str();
 }
@@ -245,7 +248,8 @@ bool is_splat_ply(const std::string& path) {
     if (!f) return false;
     PlyHeader h = read_header(f);
     if (!h.ok) return false;
-    return has_props(h, {"x", "y", "z", "opacity", "scale_0", "scale_1", "scale_2",
+    return (find_prop(h, "opacity_linear") >= 0 || find_prop(h, "opacity") >= 0) &&
+           has_props(h, {"x", "y", "z", "scale_0", "scale_1", "scale_2",
                          "rot_0", "rot_1", "rot_2", "rot_3",
                          "f_dc_0", "f_dc_1", "f_dc_2"});
 }
@@ -277,7 +281,9 @@ public:
         _cx = col("x"); _cy = col("y"); _cz = col("z");
         for (int k = 0; k < 4; k++) _cq[k] = col("rot_" + std::to_string(k));
         for (int k = 0; k < 3; k++) _cs[k] = col("scale_" + std::to_string(k));
-        _co = col("opacity");
+        _co = find_prop(_h, "opacity_linear");
+        _linear_opacity = _co >= 0;
+        if (!_linear_opacity) _co = col("opacity");
         for (int k = 0; k < 3; k++) _cd[k] = col("f_dc_" + std::to_string(k));
 
         // f_rest_<i>: red 0..K-1, then green, then blue (channel-major);
@@ -388,7 +394,7 @@ private:
         out.means[i*3+0] = v[_cx]; out.means[i*3+1] = v[_cy]; out.means[i*3+2] = v[_cz];
         for (int k = 0; k < 4; k++) out.quats[i*4+k] = v[_cq[k]];
         for (int k = 0; k < 3; k++) out.scales[i*3+k] = v[_cs[k]];
-        out.opacities[i] = v[_co];
+        out.opacities[i] = _linear_opacity ? codec::logit(v[_co]) : v[_co];
         for (int k = 0; k < 3; k++) out.features_dc[i*3+k] = v[_cd[k]];
         // Channel-major in the file, coefficient-major in the engine.
         for (int ch = 0; ch < 3 && K_sh > 0; ch++)
@@ -409,6 +415,7 @@ private:
     PlyHeader _h;
     SplatCloud _shape;
     int _cx = 0, _cy = 0, _cz = 0, _cq[4] = {}, _cs[3] = {}, _co = 0, _cd[3] = {};
+    bool _linear_opacity = false;
     std::vector<int> _crest, _csb;
     int64_t _K_sh = 0, _K = 0, _K_file = 0;
     std::vector<float> _vals;

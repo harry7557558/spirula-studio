@@ -94,6 +94,9 @@ public:
         // The worker publishes _web_viewer before leaving Preparing.
         return phase() != Phase::Preparing && _web_viewer && _web_viewer->render_work_active();
     }
+    // Bumped after each parse reaches Ready: a reload quicker than a frame
+    // never shows phase() leave Ready.
+    unsigned loads_ready() const { return _loads_ready.load(); }
     // Did the finished run write a final checkpoint? False only after a stop
     // the user asked not to save.
     bool saved_on_stop() const {
@@ -154,6 +157,7 @@ private:
     std::unique_ptr<ViewerServer> _web_viewer;
     std::thread _worker;
     std::atomic<Phase> _phase{Phase::Idle};
+    std::atomic<unsigned> _loads_ready{0};
     std::atomic<bool> _engine_ready{false};
 
     std::mutex              _data_mu;

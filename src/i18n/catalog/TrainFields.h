@@ -254,6 +254,28 @@ SS_MSG(export_y_up_help,
     RU("Сохраняет PLY по соглашению Y-up SuperSplat. При загрузке Spirula восстанавливает исходные оси."),
     TR("PLY dosyasını SuperSplat Y-up kuralıyla kaydeder. Spirula yüklerken özgün eksenleri geri yükler."));
 
+SS_MSG(export_refinement_score,
+    EN("Export refinement score"), JA("精細化スコアを出力"),
+    ZH_HANS("导出细化分数"), ZH_HANT("匯出細化分數"), KO("정제 점수 내보내기"),
+    DE("Verfeinerungswert exportieren"), FR("Exporter le score de raffinement"),
+    ES("Exportar puntuación de refinamiento"), PT("Exportar pontuação de refinamento"),
+    IT("Esporta il punteggio di raffinamento"), NL("Verfijningsscore exporteren"),
+    RU("Экспортировать оценку уточнения"), TR("İyileştirme puanını dışa aktar"));
+SS_MSG(export_refinement_score_help,
+    EN("Adds the current per-splat refinement score to training PLY saves. Values depend on the training step and settings."),
+    JA("学習中の PLY に各スプラットの現在の精細化スコアを追加します。値はステップと設定によって変わります。"),
+    ZH_HANS("在训练保存的 PLY 中添加每个泼溅的当前细化分数。数值取决于训练步数和设置。"),
+    ZH_HANT("在訓練儲存的 PLY 中加入每個潑濺目前的細化分數。數值取決於訓練步數和設定。"),
+    KO("학습 PLY에 각 스플랫의 현재 정제 점수를 추가합니다. 값은 학습 단계와 설정에 따라 달라집니다."),
+    DE("Fügt dem Trainings-PLY den aktuellen Verfeinerungswert je Splat hinzu. Werte hängen von Schritt und Einstellungen ab."),
+    FR("Ajoute le score actuel de raffinement par splat aux PLY d'entraînement. Il dépend de l'étape et des réglages."),
+    ES("Añade la puntuación actual de refinamiento por splat al PLY del entrenamiento. Depende del paso y los ajustes."),
+    PT("Adiciona a pontuação atual de refinamento por splat ao PLY do treinamento. Depende do passo e das opções."),
+    IT("Aggiunge al PLY di addestramento il punteggio corrente per splat. Dipende dal passo e dalle impostazioni."),
+    NL("Voegt de huidige verfijningsscore per splat toe aan de trainings-PLY. De waarde hangt af van stap en instellingen."),
+    RU("Добавляет текущую оценку уточнения каждого сплата в PLY обучения. Она зависит от шага и настроек."),
+    TR("Eğitim PLY dosyasına her splat için geçerli iyileştirme puanını ekler. Değer adım ve ayarlara bağlıdır."));
+
 SS_MSG(save_full_checkpoint,
     EN("Save resumable checkpoints"), JA("再開できるチェックポイントを保存"),
     ZH_HANS("保存可继续训练的检查点"), ZH_HANT("儲存可繼續訓練的檢查點"),
@@ -604,32 +626,32 @@ SS_MSG(data_format_help,
        "bırakın."));
 
 SS_MSG(image_dir,
-    EN("Image subfolder"), JA("画像のサブフォルダ"), ZH_HANS("图像子文件夹"),
-    ZH_HANT("影像子資料夾"), KO("이미지 하위 폴더"),
-    DE("Bilder-Unterordner"), FR("Sous-dossier des images"),
-    ES("Subcarpeta de imágenes"), PT("Subpasta de imagens"),
-    IT("Sottocartella delle immagini"), NL("Submap met beelden"),
-    RU("Подпапка изображений"), TR("Görüntü alt klasörü"));
+    EN("Image folder"), JA("画像フォルダ"), ZH_HANS("图像文件夹"),
+    ZH_HANT("影像資料夾"), KO("이미지 폴더"),
+    DE("Bilderordner"), FR("Dossier des images"),
+    ES("Carpeta de imágenes"), PT("Pasta de imagens"),
+    IT("Cartella delle immagini"), NL("Map met beelden"),
+    RU("Папка изображений"), TR("Görüntü klasörü"));
 SS_MSG(image_dir_help,
-    EN("Subfolder holding the training images, for COLMAP and Metashape datasets."),
-    JA("学習画像が入っているサブフォルダです。COLMAP と Metashape のデータセッ"
+    EN("Folder holding the training images, for COLMAP and Metashape datasets."),
+    JA("学習画像が入っているフォルダです。COLMAP と Metashape のデータセッ"
        "トで使います。"),
-    ZH_HANS("存放训练图像的子文件夹，用于 COLMAP 和 Metashape 数据集。"),
-    ZH_HANT("存放訓練影像的子資料夾，用於 COLMAP 和 Metashape 資料集。"),
-    KO("학습 이미지가 들어 있는 하위 폴더입니다. COLMAP과 Metashape 데이터셋에"
+    ZH_HANS("存放训练图像的文件夹，用于 COLMAP 和 Metashape 数据集。"),
+    ZH_HANT("存放訓練影像的資料夾，用於 COLMAP 和 Metashape 資料集。"),
+    KO("학습 이미지가 들어 있는 폴더입니다. COLMAP과 Metashape 데이터셋에"
        "서 씁니다."),
-    DE("Unterordner mit den Trainingsbildern, bei COLMAP- und Metashape-Datensätzen."),
-    FR("Sous-dossier contenant les images d'entraînement, pour les jeux de données "
+    DE("Ordner mit den Trainingsbildern, bei COLMAP- und Metashape-Datensätzen."),
+    FR("Dossier contenant les images d'entraînement, pour les jeux de données "
        "COLMAP et Metashape."),
-    ES("Subcarpeta con las imágenes de entrenamiento, para conjuntos de datos "
+    ES("Carpeta con las imágenes de entrenamiento, para conjuntos de datos "
        "COLMAP y Metashape."),
-    PT("Subpasta com as imagens de treinamento, para conjuntos de dados COLMAP "
+    PT("Pasta com as imagens de treinamento, para conjuntos de dados COLMAP "
        "e Metashape."),
-    IT("Sottocartella con le immagini di addestramento, per i set di dati COLMAP "
+    IT("Cartella con le immagini di addestramento, per i set di dati COLMAP "
        "e Metashape."),
-    NL("Submap met de trainingsbeelden, voor COLMAP- en Metashape-datasets."),
-    RU("Подпапка с обучающими изображениями — для наборов COLMAP и Metashape."),
-    TR("Eğitim görüntülerini içeren alt klasör; COLMAP ve Metashape veri kümeleri "
+    NL("Map met de trainingsbeelden, voor COLMAP- en Metashape-datasets."),
+    RU("Папка с обучающими изображениями — для наборов COLMAP и Metashape."),
+    TR("Eğitim görüntülerini içeren klasör; COLMAP ve Metashape veri kümeleri "
        "için."));
 
 SS_MSG(mask_dir,

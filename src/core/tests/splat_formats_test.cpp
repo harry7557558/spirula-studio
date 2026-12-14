@@ -5,7 +5,10 @@
 #include "app/ModelExport.h"
 #include "checkpoint/SplatCodecs.h"
 #include "checkpoint/SplatFormats.h"
+#include "checkpoint/SplatPly.h"
 #include "checkpoint/SplatYUp.h"
+#include "core/WebpReader.h"
+#include "core/WebpWriter.h"
 #include "data/JsonWrite.h"
 #include "mesh/MeshImport.h"
 #include "external/miniz.h"
@@ -415,6 +418,76 @@ int main() {
         c.sb_lobes = 1;
         c.features_sh.assign(10 * size_t(c.coeffs()) * 3, 0.0f);
         refused(c, SplatFormat::Sog, "spherical-beta lobes");
+    }
+    {
+        for (bool binary : {false, true}) {
+            const auto path = dir / (binary ? "linear_binary.ply" : "linear_ascii.ply");
+            std::ofstream f(path, std::ios::binary);
+            f << "ply\nformat " << (binary ? "binary_little_endian" : "ascii")
+              << " 1.0\nelement vertex 4\n";
+            for (const char* p : {"x", "y", "z", "opacity_linear", "scale_0", "scale_1", "scale_2",
+                                  "rot_0", "rot_1", "rot_2", "rot_3", "f_dc_0", "f_dc_1", "f_dc_2"})
+                f << "property float " << p << "\n";
+            if (binary) f << "property float opacity\n";
+            f << "end_header\n";
+            for (float alpha : {0.f, 0.25f, 1.f, 1.4f}) {
+                const float row[] = {0, 0, 0, alpha, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0};
+                if (binary) f.write(reinterpret_cast<const char*>(row), sizeof row);
+                else { for (float v : row) f << v << ' '; f << '\n'; }
+                if (binary) { const float opacity = -4; f.write(reinterpret_cast<const char*>(&opacity), sizeof opacity); }
+            }
+            f.close();
+            check(is_splat_ply(path.string()) && sniff_splat_format(path.string()) == SplatFormat::Ply,
+                  "linear opacity PLY detection");
+            auto verify = [&](const SplatCloud& c) {
+                const float expected[] = {0.f, 0.25f, 1.f, 1.f};
+                bool ok = c.num == 4;
+                for (int i = 0; ok && i < 4; ++i)
+                    ok = std::isfinite(c.opacities[i]) && std::fabs(sigmoid(c.opacities[i]) - expected[i]) < 1e-6f;
+                return ok;
+            };
+            check(verify(read_splat(path.string())), "linear opacity PLY values and precedence");
+            check(verify(read_splat_ply_sample(path.string(), 4)), "linear opacity PLY preview");
+            int rows = 0;
+            read_splat_ply_chunks(path.string(), 2, [&](const SplatCloud& c, int64_t first, int64_t) {
+                const float expected[] = {0.f, 0.25f, 1.f, 1.f};
+                for (int i = 0; i < c.num; ++i)
+                    if (std::fabs(sigmoid(c.opacities[i]) - expected[first + i]) < 1e-6f) ++rows;
+            });
+            check(rows == 4, "linear opacity PLY chunks");
+        }
+    }
+    {
+        // splat-transform's decimated SOG v3: bytes past 204 and meta.opacity.max read as opacity 1.
+        const fs::path meta = dir / "over_one" / "meta.json", sh0 = meta.parent_path() / "sh0.webp";
+        SplatWriteOptions o;
+        o.format = SplatFormat::Sog;
+        o.sog_version = 3;
+        write_splat(make_cloud(4, 0, "", 3), meta.string(), o);
+        const auto webp = codec::read_file(sh0.string());
+        std::vector<uint8_t> rgba, encoded;
+        int w = 0, h = 0;
+        const uint8_t bytes[] = {102, 204, 230, 255};
+        bool ok = decode_webp_lossless(webp.data(), webp.size(), rgba, w, h) && w * h >= 4;
+        for (int i = 0; ok && i < 4; ++i) rgba[size_t(i) * 4 + 3] = bytes[i];
+        ok = ok && encode_webp_lossless(rgba.data(), rgba.size(), w, h, 4, encoded);
+        if (!ok) throw std::runtime_error("cannot rewrite the test SOG's sh0.webp");
+        codec::write_file(sh0.string(), encoded);
+        auto text = codec::read_file(meta.string());
+        const std::string max = "\"opacity\":{\"max\":1.5625},";
+        text.insert(text.begin() + 1, max.begin(), max.end());
+        codec::write_file(meta.string(), text);
+        try {
+            check(splat_file_info(meta.string()).num == 4, "SOG opacity above 1: inspection");
+            const SplatCloud c = read_splat(meta.string());
+            const float expected[] = {0.25f, 1.f, 1.f, 1.f};
+            bool clamped = c.num == 4;
+            for (int i = 0; clamped && i < 4; ++i)
+                clamped = std::isfinite(c.opacities[i]) && std::fabs(sigmoid(c.opacities[i]) - expected[i]) < 1e-6f;
+            check(clamped, "SOG opacity above 1 reads clamped to 1");
+        } catch (const std::exception& e) {
+            check(false, std::string("SOG opacity above 1: ") + e.what());
+        }
     }
     {
         std::ofstream(dir / "junk.ply") << "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nend_header\n0\n";

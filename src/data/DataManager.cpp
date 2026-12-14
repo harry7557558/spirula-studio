@@ -899,6 +899,7 @@ public:
     const DecodedBatch& next_train_batch();
     void                fetch_one(int32_t index, DecodedBatch& out);
     void                prefetch_one(int32_t index);
+    void                stop_prefetch();
 
     std::string data_error() const;
     void        resolve_data_error(bool retry);
@@ -1370,7 +1371,13 @@ DataManagerImpl::~DataManagerImpl() {
         _cpu_cv.notify_all();
         _cpu_filler.join();
     }
-    if (_disk_started) stop_disk_pipeline();
+    stop_prefetch();
+}
+
+void DataManagerImpl::stop_prefetch() {
+    if (!_disk_started) return;
+    stop_disk_pipeline();
+    _disk_started = false;
 }
 
 
@@ -2785,6 +2792,7 @@ const TrainStep&    DataManager::next_train_step()         { return _impl->next_
 const DecodedBatch& DataManager::next_train_batch()        { return _impl->next_train_batch(); }
 void      DataManager::fetch_one(int32_t i, DecodedBatch& o) { _impl->fetch_one(i, o); }
 void      DataManager::prefetch_one(int32_t i) { _impl->prefetch_one(i); }
+void      DataManager::stop_prefetch() { _impl->stop_prefetch(); }
 std::string DataManager::data_error() const { return _impl->data_error(); }
 void      DataManager::resolve_data_error(bool r) { _impl->resolve_data_error(r); }
 std::vector<int32_t> DataManager::take_empty_masks() { return _impl->take_empty_masks(); }
