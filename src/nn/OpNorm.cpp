@@ -23,10 +23,22 @@ struct RmsNormHeadsParams {
 };
 
 struct GroupNormStatsParams {
-    uint64_t stats, x;
+    uint64_t stats, x, partial;
     uint32_t n, channels, groups;
     float    eps;
+    uint32_t chunks, finish;
 };
+
+// Rows per partial sum: enough work to hide a workgroup's start, and enough
+// workgroups to fill the device at full resolution.
+constexpr int64_t kGroupNormChunkElems = 16384;
+constexpr int64_t kGroupNormMaxChunks = 256;
+
+int64_t group_norm_chunks(int64_t n, int64_t channels, int groups) {
+    const int64_t per_group = n * (channels / std::max(groups, 1));
+    return std::clamp<int64_t>((per_group + kGroupNormChunkElems - 1) / kGroupNormChunkElems,
+                               1, kGroupNormMaxChunks);
+}
 
 struct GroupNormApplyParams {
     uint64_t out, x, stats, weight, bias;
@@ -101,6 +113,12 @@ void rms_norm_heads(const Tensor& x, const Tensor& w, int64_t n, int n_heads, in
                                (double)p.heads * head_dim * vk::Stream::kElemWork);
 }
 
+uint64_t group_norm_scratch_bytes(int64_t n, int64_t channels, int groups) {
+    const int64_t chunks = group_norm_chunks(n, channels, groups);
+    return vk::Arena::alignedBytes((uint64_t)groups * 2 * 4) +
+           (chunks > 1 ? vk::Arena::alignedBytes((uint64_t)groups * chunks * 2 * 4) : 0);
+}
+
 void group_norm(vk::Arena& arena, const Tensor& out, const Tensor& x, const Tensor& w,
                 const Tensor& b, int groups, float eps, Act act) {
     const int64_t channels = out.cols();
@@ -109,6 +127,8 @@ void group_norm(vk::Arena& arena, const Tensor& out, const Tensor& x, const Tens
                (long long)channels, groups);
 
     Tensor stats = arena_tensor(arena, DType::F32, groups, 2);
+    const int64_t chunks = group_norm_chunks(n, channels, groups);
+    Tensor partial = chunks > 1 ? arena_tensor(arena, DType::F32, groups * chunks, 2) : Tensor();
     // Both passes index the whole map from its base, so it cannot be split.
     const KernelName stats_entry = span_entry("norm.group_norm_stats", {x});
     const KernelName apply_entry = span_entry("norm.group_norm_apply", {out, x});
@@ -117,13 +137,20 @@ void group_norm(vk::Arena& arena, const Tensor& out, const Tensor& x, const Tens
     GroupNormStatsParams sp{};
     sp.stats = stats.ptr;
     sp.x = x.ptr;
+    sp.partial = vk::or_fallback(partial.ptr);
     sp.n = (uint32_t)n;
     sp.channels = (uint32_t)channels;
     sp.groups = (uint32_t)groups;
     sp.eps = eps;
+    sp.chunks = (uint32_t)chunks;
     vk::SpecList spec{0u, (uint32_t)(x.dtype == DType::F16)};
-    vk::Stream::get().dispatch(stats_entry, spec, (uint32_t)groups, 1, 1, &sp,
+    vk::Stream::get().dispatch(stats_entry, spec, (uint32_t)groups, (uint32_t)chunks, 1, &sp,
                                sizeof(sp), (double)n * channels * vk::Stream::kElemWork);
+    if (chunks > 1) {
+        sp.finish = 1;
+        vk::Stream::get().dispatch(stats_entry, spec, (uint32_t)groups, 1, 1, &sp, sizeof(sp),
+                                   (double)groups * chunks * vk::Stream::kElemWork);
+    }
 
     GroupNormApplyParams ap{};
     ap.out = out.ptr;

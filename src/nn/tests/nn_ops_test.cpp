@@ -727,9 +727,9 @@ void test_norm(vk::Arena& arena) {
         }
         check("layer_norm + residual", readback(to), want, 1e-4f);
     }
-    {
+    // The second is split into partial sums, with an uneven last run of rows.
+    for (const auto [N, C, G] : {std::array<int, 3>{512, 64, 8}, {20011, 24, 8}}) {
         vk::ArenaScope scope(arena);
-        const int N = 512, C = 64, G = 8;
         auto x = randn((size_t)N * C, 1.5f);
         auto w = randn((size_t)C, 0.5f);
         auto b = randn((size_t)C, 0.5f);
@@ -759,7 +759,8 @@ void test_norm(vk::Arena& arena) {
                                 Act::Relu);
                 }
         }
-        check("group_norm + relu", readback(to), want, 1e-3f);
+        check(N > 512 ? "group_norm + relu, split" : "group_norm + relu", readback(to), want,
+              1e-3f);
     }
 }
 

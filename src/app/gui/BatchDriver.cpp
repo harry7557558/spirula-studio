@@ -118,6 +118,10 @@ BatchCapabilities GuiApp::batch_capabilities() const {
         const ModelEntry* e = find_model(id);
         return !e || e->kind != MaskModelKind::Subject;
     };
+    caps.mask_model_classes = [](const std::string& id) {
+        const ModelEntry* e = find_model(id);
+        return e && e->kind == MaskModelKind::Classes;
+    };
     caps.geometry_model_ready = [](const std::string& id) {
         return geometry_model_cached(id);
     };

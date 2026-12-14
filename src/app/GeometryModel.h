@@ -2,12 +2,13 @@
 
 // The one seam between `spirula geometry` and a monocular geometry network.
 //
-// Three families sit behind it and they answer different questions: Metric3D v2
+// Four families sit behind it and they answer different questions: Metric3D v2
 // predicts depth directly, MoGe-2 predicts an affine point map that needs the
-// camera's focal length to become one, and Marigold v2 predicts depth only up to
-// an affine map of its logarithm. Everything that difference touches -- which
-// input sizes round-trip, what a depth means in metres, whether a mask comes
-// back -- is resolved here so the caller only sees depth and normals.
+// camera's focal length to become one, Marigold v2 predicts depth only up to
+// an affine map of its logarithm, and Spirula geometry predicts distance and
+// reads distorted frames as they are. Everything that difference touches --
+// which input sizes round-trip, what a depth means in metres, whether a mask
+// comes back -- is resolved here so the caller only sees depth and normals.
 
 #include "sfm/core/Exif.h"   // ExifTransform
 
@@ -26,6 +27,9 @@ struct GeometryRequest {
     // The pinhole face the frame was resampled into, in its own pixels.
     // app::GeometryWarp knows all four; a model that predicts depth ignores them.
     double fx = 0.0, fy = 0.0, cx = -1.0, cy = -1.0;
+    // The face is the camera's own frame, not a pinhole (GeometryWarp::
+    // planNative): depth is wanted as the distance along each pixel's ray.
+    bool distance = false;
     // MoGe's ViT budget, which is what sets its cost. Per call rather than per
     // load, so changing it does not mean re-uploading the weights.
     int num_tokens = 3600;
@@ -101,6 +105,14 @@ private:
     struct Impl;
     Impl* impl_ = nullptr;
 };
+
+// Whether frames reach the model as the lens took them, neither undistorted
+// nor split (GeometryWarp::planNative): one trained on distorted and fisheye
+// cameras; a panorama becomes two fisheye faces. Needs no loaded model.
+bool geometry_reads_distorted_frames(const std::string& id_or_path);
+// The maps' longest side a model is run at unless asked otherwise: 1064 for
+// MoGe's pipeline, 1008 for one trained on sides up to 1008.
+int default_geometry_size(const std::string& id_or_path);
 
 // Every model id `--model` accepts, MoGe's first, for a usage message.
 std::string geometry_model_ids();

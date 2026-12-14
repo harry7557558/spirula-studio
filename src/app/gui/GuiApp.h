@@ -567,6 +567,8 @@ private:
     void open_segment(const PreviewSource& src,
                       std::optional<PreviewFrame> initial = std::nullopt);
     void draw_masking_options(const MaskingPanel& p);
+    // A class model's settings, which are boxes to tick: no polarity, words or clicks.
+    void draw_class_masking();
     // The job's mask_* fields from the shared settings; `mask_enable` excepted.
     void fill_masking(PrepJob& prep) const;
     std::string resolved_worker_devices() const;

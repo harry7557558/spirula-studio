@@ -451,7 +451,7 @@ void SegmentPanel::start_job(const MaskSettings& s,
     for (const MaskClick& c : s.clicks)
         if (mine(c) && c.frame == frame.index && c.camera == camera)
             clicks.push_back(c);
-    const MaskSettings settings = s;
+    const MaskSettings settings = model.kind == MaskModelKind::Classes ? s.as_classes() : s;
     const bool frame_dirty = _frame_dirty;
     _frame_dirty = false;
 
@@ -550,8 +550,9 @@ void SegmentPanel::start_job(const MaskSettings& s,
             const std::string prompt = model.text ? settings.prompt : "";
             const std::string negative = model.text ? settings.negative_prompt : "";
             const std::string feature = model.text ? settings.feature_prompt : "";
+            const bool clicked = !clicks.empty() && model.kind != MaskModelKind::Classes;
             const bool wants_model =
-                subject || !prompt.empty() || !clicks.empty() || !feature.empty();
+                subject || !prompt.empty() || clicked || !feature.empty();
 #ifndef SS_BUILD_SAM
             (void)stencil_keeps;
             stencil_only();
@@ -1537,7 +1538,7 @@ std::vector<int> SegmentPanel::clicks_here(const MaskSettings& settings) const {
 
 bool SegmentPanel::clicks_ok() const {
 #ifdef SS_BUILD_SAM
-    return _model.kind != MaskModelKind::Subject;
+    return _model.kind != MaskModelKind::Subject && _model.kind != MaskModelKind::Classes;
 #else
     return false;
 #endif
@@ -2141,9 +2142,10 @@ void SegmentPanel::draw(MaskSettings& settings, app::FrameStencil& stencil) {
         return;
     }
 
-    ui::TextDisabled(dmsg::preview_legend);
+    const bool class_model = _model.kind == MaskModelKind::Classes;
+    ui::TextDisabled(class_model ? dmsg::preview_legend_classes : dmsg::preview_legend);
     if (_model.text && _model.kind != MaskModelKind::Subject && !_model.empty() &&
-        !settings.feature_prompt.empty())
+        !(class_model ? settings.feature_classes : settings.feature_prompt).empty())
         ui::TextDisabled(dmsg::preview_legend_features);
     ImGui::Separator();
 
@@ -2163,8 +2165,22 @@ void SegmentPanel::draw(MaskSettings& settings, app::FrameStencil& stencil) {
     // box means "take this out" or "this is the subject" depending on the
     // radio, and a label that does not follow the switch reads as a bug.
     // Stacked, not side by side: at this panel width the second label clips.
-    int polarity = settings.keep_subject ? 1 : 0;
     const bool subject = _model.kind == MaskModelKind::Subject;
+    if (_model.kind == MaskModelKind::Classes) {
+        // Boxes to tick, all of them removed: the model reads no words and no click.
+        ui::Text(dmsg::preview_what_removed);
+        edited |= draw_class_picks(settings.classes, mask_class_subjects());
+        ImGui::Spacing();
+        edited |= draw_margin_slider(settings.dilate_ratio, settings.shrink_ratio, false, -1.0f,
+                                     /*inline_label=*/false);
+        ImGui::Spacing();
+        ui::Text(dmsg::mask_features_only);
+        ui::help_on_hover(dmsg::preview_features_only_help);
+        ImGui::PushID("features");
+        edited |= draw_class_picks(settings.feature_classes, mask_feature_class_subjects());
+        ImGui::PopID();
+    } else {
+    int polarity = settings.keep_subject ? 1 : 0;
     if (subject) {
         if (ui::RadioButton(dmsg::mask_subject_keep, polarity == 1)) polarity = 1;
         if (ui::RadioButton(dmsg::mask_subject_remove, polarity == 0)) polarity = 0;
@@ -2249,6 +2265,7 @@ void SegmentPanel::draw(MaskSettings& settings, app::FrameStencil& stencil) {
     ImGui::Spacing();
     ImGui::Separator();
     draw_objects(settings, stencil, edited);
+    }
     }
 #endif
 

@@ -214,7 +214,7 @@ if(SS_BUILD_SAM)
     list(APPEND SS_TOOL_DEFS SS_TOOL_GEOMETRY=1)
     list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/DenseProcessing.cpp)
     list(APPEND SS_TOOL_DEFS SS_HAVE_ROMA=1)
-    list(APPEND SS_TOOL_LIBS ss_metric3d ss_moge ss_marigold ss_roma)
+    list(APPEND SS_TOOL_LIBS ss_metric3d ss_moge ss_marigold ss_ssnet ss_roma)
 
     # ---- LPIPS in the eval pass, installed into TrainerCore by Main.cpp ----
     list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/EvalLpips.cpp)
@@ -510,7 +510,8 @@ if(SS_BUILD_SAM)
         ${SS_SRC}/app/GeometryModel.cpp
         ${SS_SRC}/app/GeometryWarp.cpp)
     ss_configure_app(geometry_model_budget_test)
-    target_link_libraries(geometry_model_budget_test PRIVATE ss_moge ss_metric3d ss_marigold)
+    target_link_libraries(geometry_model_budget_test PRIVATE ss_moge ss_metric3d ss_marigold
+                                                              ss_ssnet)
 endif()
 
 # .cube parsing and the tetrahedral map: a wrong colour is silent too.

@@ -29,6 +29,7 @@ WeightFormat weight_format(const std::string& path) {
     // A legacy torch.save starts with a protocol-2 pickle of a long magic number.
     if (head[0] == 0x80 && head[1] == 0x02 && head[2] == 0x8a) return WeightFormat::Torch;
     if (std::memcmp(head, "GGUF", 4) == 0) return WeightFormat::Gguf;
+    if (std::memcmp(head, "SSWP", 4) == 0) return WeightFormat::Pack;
     uint32_t magic = 0;
     std::memcpy(&magic, head, 4);
     if (magic == 0x73616D33u || magic == 0x73616D32u) return WeightFormat::Ggml;   // "sam3", "sam2"
@@ -48,6 +49,7 @@ const char* weight_format_name(WeightFormat f) {
         case WeightFormat::Onnx:        return "ONNX";
         case WeightFormat::Ggml:        return "ggml";
         case WeightFormat::Gguf:        return "GGUF";
+        case WeightFormat::Pack:        return "Spirula weight pack";
         case WeightFormat::Unknown:     break;
     }
     return "unknown";

@@ -68,7 +68,7 @@ std::string human_bytes(uint64_t b) {
 
 const std::vector<ModelEntry>& model_catalog() {
     // SAM 3 reads words itself, SAM 2.1 through a TextDetector, BiRefNet not at
-    // all. Blurbs give speed ratios, not milliseconds, which are one machine's;
+    // all, the class pack only its class names. Blurbs give speed ratios, not milliseconds, which are one machine's;
     // src/sam/README.md has the table.
     static const std::vector<ModelEntry> kCatalog = {
         {"sam3-q4_0", "sam3-q4_0.ggml",
@@ -100,6 +100,9 @@ const std::vector<ModelEntry>& model_catalog() {
          "https://huggingface.co/ZhengPeng7/BiRefNet_lite/resolve/main/model.safetensors",
          "https://modelscope.cn/models/1038lab/BiRefNet/resolve/master/"
          "BiRefNet_lite.safetensors"},
+        {"spirula-masks-small", "", &dmsg::model_spirula_masks_label,
+         &dmsg::model_spirula_masks_blurb, 0, true, MaskModelKind::Classes, nullptr, nullptr,
+         nullptr, true},
     };
     return kCatalog;
 }
@@ -160,7 +163,8 @@ MaskModelFiles cached_mask_model(const std::string& id, const std::string& detec
     if (!e) return m;
     const TextDetector* d = detector_for(*e, detector_id);
     m.kind = d ? MaskModelKind::Grounded : e->kind;
-    m.text = d || (e->kind == MaskModelKind::Sam && e->text_prompts);
+    m.text = d || (e->text_prompts &&
+                   (e->kind == MaskModelKind::Sam || e->kind == MaskModelKind::Classes));
     if (!model_is_cached(*e) || (d && !detector_is_cached(*d))) return m;
     m.model = model_path(*e);
     if (d) m.detector = detector_path(*d);

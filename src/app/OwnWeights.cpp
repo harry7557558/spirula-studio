@@ -17,6 +17,9 @@
 #ifdef SS_TOOL_SAM
 #include "sam/model/Variants.h"
 #endif
+#if defined(SS_TOOL_GEOMETRY) || defined(SS_TOOL_SAM)
+#include "ssnet/Ssnet.h"
+#endif
 #ifdef SS_HAVE_ROMA
 #include "roma/model/Variants.h"
 #endif
@@ -25,6 +28,7 @@
 #include "loma/model/Variants.h"
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -62,9 +66,11 @@ const std::vector<Source>& sources() {
 #ifdef SS_TOOL_GEOMETRY
         {"geometry", moge::known_weights, moge::identify},
         {"geometry", metric3d::known_weights, metric3d::identify},
+        {"geometry", ssnet::known_weights, ssnet::identify},
 #endif
 #ifdef SS_TOOL_SAM
         {"sam3", sam::known_weights, sam::identify},
+        {"spirula-masks", ssnet::known_weights, ssnet::identify},
 #endif
 #ifdef SS_HAVE_ROMA
         {"roma", spirula::roma::known_weights, spirula::roma::identify},
@@ -90,10 +96,12 @@ const std::vector<OwnModel>& own_models() {
         {"metric3d-vit-small", "Metric3D v2 ViT-S", "geometry", "geometry"},
         {"metric3d-vit-large", "Metric3D v2 ViT-L", "geometry", "geometry"},
         {"metric3d-vit-giant2", "Metric3D v2 ViT-giant2", "geometry", "geometry"},
+        {"spirula-geometry-base", "Spirula geometry (Base)", "geometry", "geometry"},
 #endif
 #ifdef SS_TOOL_SAM
         {"sam3-q4_0", "SAM 3 (quantized)", "sam3", "sam3"},
         {"sam3-f16", "SAM 3 (full precision)", "sam3", "sam3"},
+        {"spirula-masks-small", "Spirula masks (Small)", "spirula-masks", "masks"},
 #endif
 #ifdef SS_HAVE_ROMA
         {"romav2.0.1", "RoMa v2", "roma", "roma"},
@@ -273,13 +281,18 @@ bool known_id(const std::string& id) {
 }
 
 int list() {
+    int id_w = 0, name_w = 0;
+    for (const OwnModel& m : own_models()) {
+        id_w = std::max(id_w, (int)std::strlen(m.id));
+        name_w = std::max(name_w, (int)std::strlen(m.name));
+    }
     for (const OwnModel& m : own_models()) {
         const std::string p = spirula::weights::remembered(m.id);
         std::error_code ec;
         const std::string state = p.empty() ? W::not_chosen.get()
                                   : fs::is_regular_file(p, ec) ? p
                                                                : format(W::file_gone, {p});
-        std::printf("  %-20s %-26s %s\n", m.id, m.name, state.c_str());
+        std::printf("  %-*s %-*s %s\n", id_w, m.id, name_w, m.name, state.c_str());
     }
     std::printf("\n%s\n", W::notice.get());
     return 0;

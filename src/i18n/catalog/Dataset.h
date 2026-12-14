@@ -5595,6 +5595,18 @@ SS_MSG(subj_window_glass,
     PT("Vidro da janela"), IT("Vetro della finestra"), NL("Ruit"), RU("Оконное стекло"),
     TR("Pencere camı"));
 
+SS_MSG(subj_glass,
+    EN("Glass"), JA("ガラス"), ZH_HANS("玻璃"), ZH_HANT("玻璃"),
+    KO("유리"), DE("Glas"), FR("Verre"), ES("Cristal"),
+    PT("Vidro"), IT("Vetro"), NL("Glas"), RU("Стекло"),
+    TR("Cam"));
+
+SS_MSG(subj_lens_border,
+    EN("Outside the lens"), JA("レンズの外"), ZH_HANS("镜头以外"), ZH_HANT("鏡頭以外"),
+    KO("렌즈 바깥"), DE("Außerhalb der Linse"), FR("Hors de l’objectif"),
+    ES("Fuera de la lente"), PT("Fora da lente"), IT("Fuori dall’obiettivo"),
+    NL("Buiten de lens"), RU("За краем объектива"), TR("Lensin dışı"));
+
 SS_MSG(subj_flag,
     EN("Flag"), JA("旗"), ZH_HANS("旗帜"), ZH_HANT("旗幟"),
     KO("깃발"), DE("Fahne"), FR("Drapeau"), ES("Bandera"),
@@ -5744,6 +5756,21 @@ SS_MSG(preview_legend,
        "не останется только лишнее."),
     TR("Kırmızı = yeniden oluşturmadan çıkarılır. Yalnızca gitmesini "
        "istedikleriniz kırmızı olana dek istemi ayarlayın."));
+
+SS_MSG(preview_legend_classes,
+    EN("Red = removed from the reconstruction. Tick what you want gone."),
+    JA("赤は再構成から取り除かれる部分です。消したいものにチェックを入れてください。"),
+    ZH_HANS("红色 = 会从重建中剔除。勾选你想去掉的东西。"),
+    ZH_HANT("紅色 = 會從重建中剔除。勾選你想去掉的東西。"),
+    KO("빨강 = 재구성에서 제외됩니다. 없애고 싶은 것을 선택하세요."),
+    DE("Rot = fällt aus der Rekonstruktion heraus. Anhaken, was verschwinden soll."),
+    FR("Rouge = retiré de la reconstruction. Cochez ce que vous voulez supprimer."),
+    ES("Rojo = se elimina de la reconstrucción. Marque lo que quiere quitar."),
+    PT("Vermelho = removido da reconstrução. Marque o que quer tirar."),
+    IT("Rosso = tolto dalla ricostruzione. Spunti ciò che vuole eliminare."),
+    NL("Rood = valt uit de reconstructie. Vink aan wat weg moet."),
+    RU("Красное — то, что уйдёт из реконструкции. Отметьте, что нужно убрать."),
+    TR("Kırmızı = yeniden oluşturmadan çıkarılır. Gitmesini istediklerinizi işaretleyin."));
 
 SS_MSG(preview_polarity_help,
     EN("\"Remove\" is for distractors -- people, cars, the photographer's shadow. \"Keep only\" is for object captures, where everything but the subject should be ignored."),
@@ -11829,6 +11856,43 @@ SS_MSG(geom_model_moge_s_blurb,
     TR("141 MB, görüntü başına yaklaşık 0,3 s. Üçünün en hızlısı; normalleri "
        "gözle görülür biçimde daha kabadır."));
 
+SS_MSG(geom_model_spirula_b,
+    EN("Spirula base"),
+    JA("Spirula ベース"), ZH_HANS("Spirula 中"), ZH_HANT("Spirula 中"),
+    KO("Spirula 베이스"), DE("Spirula mittel"),
+    FR("Spirula moyen"),  ES("Spirula medio"),
+    PT("Spirula médio"),  IT("Spirula medio"),
+    NL("Spirula middel"), RU("Spirula средняя"),
+    TR("Spirula orta"));
+
+SS_MSG(geom_model_spirula_b_blurb,
+    EN("156 MB, about 0.2 s an image. Reads fisheye and distorted frames as they "
+       "are; metric depth, and the sky as no ground truth."),
+    JA("156 MB、1 枚あたり約 0.2 秒。魚眼や歪んだフレームをそのまま読みます。"
+       "深度は実寸で、空は「正解なし」になります。"),
+    ZH_HANS("156 MB，每张约 0.2 秒。直接读取鱼眼和畸变画面；深度为真实尺度，"
+            "天空写成“无真值”。"),
+    ZH_HANT("156 MB，每張約 0.2 秒。直接讀取魚眼和畸變畫面；深度為真實尺度，"
+            "天空寫成「無真值」。"),
+    KO("156 MB, 장당 약 0.2 초. 어안과 왜곡된 프레임을 그대로 읽습니다. 깊이는 "
+       "실측 단위이고 하늘은 정답 없음입니다."),
+    DE("156 MB, etwa 0,2 s je Bild. Liest Fischaugen- und verzeichnete Bilder "
+       "direkt; metrische Tiefe, der Himmel als fehlende Referenz."),
+    FR("156 Mo, environ 0,2 s par image. Lit les images fisheye et déformées "
+       "telles quelles ; profondeur métrique, ciel sans vérité."),
+    ES("156 MB, unos 0,2 s por imagen. Lee cuadros de ojo de pez y distorsionados "
+       "tal cual; profundidad métrica y el cielo sin verdad."),
+    PT("156 MB, cerca de 0,2 s por imagem. Lê quadros olho-de-peixe e distorcidos "
+       "como estão; profundidade métrica e o céu sem verdade."),
+    IT("156 MB, circa 0,2 s per immagine. Legge fotogrammi fisheye e distorti così "
+       "come sono; profondità metrica, il cielo senza verità."),
+    NL("156 MB, ongeveer 0,2 s per beeld. Leest fisheye- en vervormde beelden "
+       "zoals ze zijn; metrische diepte, de lucht zonder referentie."),
+    RU("156 МБ, около 0,2 с на кадр. Берёт «рыбий глаз» и искажённые кадры как "
+       "есть; метрическая глубина, небо без эталона."),
+    TR("156 MB, görüntü başına yaklaşık 0,2 sn. Balık gözü ve bozuk kareleri olduğu "
+       "gibi okur; metrik derinlik, gökyüzü referanssız."));
+
 SS_MSG(geom_model_moge_b,
     EN("MoGe-2 base"),
     JA("MoGe-2 ベース"), ZH_HANS("MoGe-2 中"), ZH_HANT("MoGe-2 中"),
@@ -12714,6 +12778,49 @@ SS_MSG(model_birefnet_lite_blurb,
     RU("Меньший BiRefNet: вдвое быстрее, края чуть менее уверенные. 178 МБ, MIT."),
     TR("Küçük BiRefNet: iki kat hızlı, kenarları biraz daha az kesin. 178 MB, "
        "MIT."));
+
+SS_MSG(model_spirula_masks_label,
+    EN("Spirula masks (fixed classes)"),
+    JA("Spirula マスク（固定クラス）"),
+    ZH_HANS("Spirula 蒙版（固定类别）"),
+    ZH_HANT("Spirula 遮罩（固定類別）"),
+    KO("Spirula 마스크(고정 클래스)"),
+    DE("Spirula-Masken (feste Klassen)"),
+    FR("Masques Spirula (classes fixes)"),
+    ES("Máscaras Spirula (clases fijas)"),
+    PT("Máscaras Spirula (classes fixas)"),
+    IT("Maschere Spirula (classi fisse)"),
+    NL("Spirula-maskers (vaste klassen)"),
+    RU("Маски Spirula (фиксированные классы)"),
+    TR("Spirula maskeleri (sabit sınıflar)"));
+
+SS_MSG(model_spirula_masks_blurb,
+    EN("46 MB. Masks people, vehicles, animals, sky, water, glass, mirrors, screens "
+       "and what is outside the lens, each frame on its own; no clicks."),
+    JA("46 MB。人、乗り物、動物、空、水、ガラス、鏡、画面、レンズの外を"
+       "フレームごとに単独でマスクします。クリックは使いません。"),
+    ZH_HANS("46 MB。遮出人、车辆、动物、天空、水、玻璃、镜子、屏幕和镜头以外，"
+            "逐帧独立处理；不用点击。"),
+    ZH_HANT("46 MB。遮出人、車輛、動物、天空、水、玻璃、鏡子、螢幕和鏡頭以外，"
+            "逐幀獨立處理；不用點擊。"),
+    KO("46 MB. 사람, 차량, 동물, 하늘, 물, 유리, 거울, 화면, 렌즈 바깥을 "
+       "프레임마다 따로 마스크합니다. 클릭은 쓰지 않습니다."),
+    DE("46 MB. Maskiert Menschen, Fahrzeuge, Tiere, Himmel, Wasser, Glas, Spiegel, "
+       "Bildschirme und das außerhalb der Linse, jedes Bild für sich; ohne Klicks."),
+    FR("46 Mo. Masque personnes, véhicules, animaux, ciel, eau, verre, miroirs, "
+       "écrans et le hors-objectif, image par image ; sans clics."),
+    ES("46 MB. Enmascara personas, vehículos, animales, cielo, agua, cristal, espejos, "
+       "pantallas y lo que queda fuera de la lente, cuadro a cuadro; sin clics."),
+    PT("46 MB. Mascara pessoas, veículos, animais, céu, água, vidro, espelhos, ecrãs "
+       "e o que fica fora da lente, quadro a quadro; sem cliques."),
+    IT("46 MB. Maschera persone, veicoli, animali, cielo, acqua, vetro, specchi, schermi "
+       "e ciò che è fuori dall’obiettivo, fotogramma per fotogramma; senza clic."),
+    NL("46 MB. Maskeert mensen, voertuigen, dieren, lucht, water, glas, spiegels, "
+       "schermen en wat buiten de lens valt, elk beeld apart; zonder klikken."),
+    RU("46 МБ. Маскирует людей, транспорт, животных, небо, воду, стекло, зеркала, "
+       "экраны и то, что за краем объектива, каждый кадр отдельно; без кликов."),
+    TR("46 MB. İnsanları, araçları, hayvanları, gökyüzünü, suyu, camı, aynaları, "
+       "ekranları ve lensin dışını, her kareyi ayrı maskeler; tıklama yok."));
 
 SS_MSG(mask_subject_note,
     EN("This model finds the main subject of each frame by itself: no prompt and no "

@@ -460,7 +460,8 @@ bool run_workers(const MaskFramesJob& job, const MaskFramesSinks& sinks,
 }  // namespace
 
 bool mask_has_target(const sam::MaskOptions& o) {
-    return sam::is_subject_model(o.model) || !o.seeds.empty() ||
+    return sam::is_subject_model(o.model) ||
+           (!o.seeds.empty() && !sam::is_class_model(o.model)) ||
            !sam::split_phrases(o.text).empty();
 }
 

@@ -17,6 +17,7 @@
 #include "metric3d/model/Variants.h"
 #include "moge/model/Variants.h"
 #include "nn/Device.h"
+#include "ssnet/Ssnet.h"
 #endif
 
 #include <algorithm>
@@ -58,6 +59,8 @@ const std::vector<GeometryModel>& geometry_models() {
         {"moge2-vitb", &dmsg::geom_model_moge_b, &dmsg::geom_model_moge_b_blurb, 0},
         {"moge2-vitl", &dmsg::geom_model_moge_l, &dmsg::geom_model_moge_l_blurb, 0},
         {"moge3-vitl", &dmsg::geom_model_moge3_l, &dmsg::geom_model_moge3_l_blurb, 0},
+        {"spirula-geometry-base", &dmsg::geom_model_spirula_b,
+         &dmsg::geom_model_spirula_b_blurb, 0},
         {"metric3d-vit-small", &dmsg::geom_model_small, &dmsg::geom_model_small_blurb, 0},
         {"metric3d-vit-large", &dmsg::geom_model_large, &dmsg::geom_model_large_blurb, 0},
         {"metric3d-vit-giant2", &dmsg::geom_model_giant, &dmsg::geom_model_giant_blurb, 0},
@@ -90,7 +93,9 @@ app::GeometryInstall install_needs(const std::string& id) {
 std::string geometry_own_weights(const std::string& id) {
 #ifdef SS_TOOL_GEOMETRY
     if (id == marigold::kModelId) return kAnchorModel;
-    if (moge::is_model_id(id) || metric3d::is_model_id(id)) return id;
+    if (moge::is_model_id(id) || metric3d::is_model_id(id) ||
+        (ssnet::is_model_id(id) && ssnet::is_task(id, ssnet::Task::Geometry)))
+        return id;
 #else
     (void)id;
 #endif
@@ -133,6 +138,15 @@ bool geometry_model_cached(const std::string& id) {
 #else
     (void)id;
     return false;
+#endif
+}
+
+int geometry_default_size(const std::string& id) {
+#ifdef SS_TOOL_GEOMETRY
+    return app::default_geometry_size(id);
+#else
+    (void)id;
+    return 1064;
 #endif
 }
 

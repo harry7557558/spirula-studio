@@ -18,6 +18,16 @@ namespace gmsg = spirula::i18n::msg::geometry;
 
 namespace gui {
 
+namespace {
+
+// A size the user typed stays; one at the old model's default follows the pick.
+void pick_geometry_model(GeometryJob& g, const std::string& id) {
+    if (g.max_size == geometry_default_size(g.model)) g.max_size = geometry_default_size(id);
+    g.model = id;
+}
+
+}  // namespace
+
 bool GuiApp::geometry_model_missing() const {
     if (!_geometry.enable) return false;
     if (!geometry_availability().empty()) return false;
@@ -39,7 +49,7 @@ OwnWeightsSwitch GuiApp::geometry_weights_switch(const std::string& own) {
                     if (id == m.id) return true;
                 return false;
             },
-            [this](const std::string& id) { _geometry.model = id; }};
+            [this](const std::string& id) { pick_geometry_model(_geometry, id); }};
 }
 
 void GuiApp::open_geometry_preview() {
@@ -90,7 +100,8 @@ void GuiApp::draw_geometry_options() {
     for (size_t i = 0; i < catalog.size(); i++)
         if (_geometry.model == catalog[i].id) model_idx = (int)i;
     ImGui::SetNextItemWidth(px(kFieldW));
-    if (ui::BeginCombo(dmsg::geom_model, catalog[(size_t)model_idx].label->get())) {
+    if (ui::BeginCombo(dmsg::geom_model, catalog[(size_t)model_idx].label->get(),
+                       ImGuiComboFlags_HeightLarge)) {
         for (size_t i = 0; i < catalog.size(); i++) {
             const bool cached = geometry_model_cached(catalog[i].id);
             const std::string own = geometry_own_weights_missing(catalog[i].id);
@@ -101,7 +112,7 @@ void GuiApp::draw_geometry_options() {
                                : i18n::format(dmsg::mask_model_needs_download,
                                               {catalog[i].label->get()});
             if (ui::SelectableRaw(label, (int)i == model_idx))
-                _geometry.model = catalog[i].id;
+                pick_geometry_model(_geometry, catalog[i].id);
             if (ImGui::IsItemHovered()) ui::SetTooltip(*catalog[i].blurb);
         }
         ImGui::EndCombo();

@@ -417,9 +417,14 @@ void GeometryPanel::start_job(const GeometryJob& settings) {
                                                        cam.height, cam.fx, cam.fy)
                     : settings.split == 1;
             app::GeometryWarp warp;
-            warp.plan(cam, ow, oh, split, patch, settings.max_size,
-                      settings.face_res == 1 ? app::FaceRes::Source : app::FaceRes::Output,
-                      app::GeometryModel::minFacePixels());
+            const app::FaceRes res =
+                settings.face_res == 1 ? app::FaceRes::Source : app::FaceRes::Output;
+            if (app::geometry_reads_distorted_frames(settings.model) && settings.split != 1)
+                warp.planNative(cam, ow, oh, patch, settings.max_size, res,
+                                app::GeometryModel::minFacePixels());
+            else
+                warp.plan(cam, ow, oh, split, patch, settings.max_size, res,
+                          app::GeometryModel::minFacePixels());
 
             // ---- run ----
             set_status(dmsg::geom_preview_running);

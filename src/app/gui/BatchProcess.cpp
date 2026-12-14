@@ -441,7 +441,9 @@ void check_dataset_stage(const BatchRow& row, const BatchCapabilities& caps,
         // on and a preset cannot carry them -- so the text prompt is the only
         // prompt there is.
         const bool prompted = !caps.mask_model_prompted || caps.mask_model_prompted(s.mask_model_id);
-        if (prompted && s.mask.prompt.empty() && s.mask.feature_prompt.empty())
+        const bool classes = caps.mask_model_classes && caps.mask_model_classes(s.mask_model_id);
+        const MaskSettings m = classes ? s.mask.as_classes() : s.mask;
+        if (prompted && m.prompt.empty() && m.feature_prompt.empty())
             out.push_back(issue_of(msg::chk_mask_no_prompt, kSt, true));
         const std::string own =
             caps.own_weights_missing ? caps.own_weights_missing(s.mask_model_id) : "";

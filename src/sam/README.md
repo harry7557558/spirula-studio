@@ -129,12 +129,14 @@ user sees in the preview is what gets written.
   DINO pass, on SAM 2 -- with no margin. The dataset screen and `sam track
   --feature-text` write it into the same mask as 128, the trainer's segment
   class, which SfM always drops;
-- **two models that are not SAM**: `MaskOptions::detector` pairs a SAM
+- **three models that are not SAM**: `MaskOptions::detector` pairs a SAM
   checkpoint with Grounding DINO (`src/gdino/`), which finds every phrase's
   boxes in one pass for SAM to cut out -- text on SAM 2, lang-segment-anything
-  style, re-detected on every frame; and a BiRefNet checkpoint as
+  style, re-detected on every frame; a BiRefNet checkpoint as
   `MaskOptions::model` (`src/birefnet/`) masks the main subject with no prompt
-  at all. Both reach the same union, margin and polarity as SAM 3's matches.
+  at all; and a Spirula masks pack (`src/ssnet/`) reads each phrase as one of
+  its classes, frame by frame, with no clicks. All reach the same union,
+  margin and polarity as SAM 3's matches.
 
 SAM 3 submits an image's positive, negative and feature phrases together through
 `Session::segmentConcepts`, sharing the first fusion image self-attention.

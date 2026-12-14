@@ -20,10 +20,10 @@
 
 namespace gui {
 
-// What a masking run segments with. Grounded is a SAM checkpoint with no text
-// tower paired with a TextDetector, which turns the prompt into boxes
-// (lang-segment-anything); Subject is BiRefNet, which reads no prompt.
-enum class MaskModelKind { Sam, Grounded, Subject };
+// What a masking run segments with. Grounded: SAM with no text tower plus a
+// TextDetector for boxes; Subject: BiRefNet, no prompt; Classes: a Spirula
+// masks pack, whose prompt names classes and which takes no click.
+enum class MaskModelKind { Sam, Grounded, Subject, Classes };
 
 // One file of a TextDetector.
 struct ExtraFile {

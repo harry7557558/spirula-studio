@@ -11,10 +11,11 @@
 
 namespace nn {
 
-enum class WeightFormat { Unknown, Torch, Safetensors, Onnx, Ggml, Gguf };
+enum class WeightFormat { Unknown, Torch, Safetensors, Onnx, Ggml, Gguf, Pack };
 
 // By the first bytes, not the extension: a torch ZIP or legacy pickle, a
-// safetensors header, GGUF, a sam3.cpp/sam2 ggml magic, else protobuf ONNX.
+// safetensors header, GGUF, a weight pack, a sam3.cpp/sam2 ggml magic, else
+// protobuf ONNX.
 WeightFormat weight_format(const std::string& path);
 const char* weight_format_name(WeightFormat f);   // "PyTorch", "ONNX", ...
 // Why a file is refused for its container: "a GGUF file; <reads>".

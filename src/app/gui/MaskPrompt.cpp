@@ -79,6 +79,28 @@ const std::vector<MaskSubject>& feature_subjects_impl() {
     return v;
 }
 
+// kRemovableClasses and kFeatureClasses, in their order.
+const std::vector<MaskSubject>& class_subjects_impl() {
+    static const std::vector<MaskSubject> v = {
+        {&dmsg::subj_person,          "person"},
+        {&dmsg::subj_vehicle,         "vehicle"},
+        {&dmsg::subj_animal,          "animal"},
+        {&dmsg::subj_lens_border,     "border"},
+    };
+    return v;
+}
+
+const std::vector<MaskSubject>& class_feature_subjects_impl() {
+    static const std::vector<MaskSubject> v = {
+        {&dmsg::subj_sky,             "sky"},
+        {&dmsg::subj_water,           "water"},
+        {&dmsg::subj_glass,           "glass"},
+        {&dmsg::subj_mirror,          "mirror"},
+        {&dmsg::subj_screen,          "screen"},
+    };
+    return v;
+}
+
 const std::vector<MaskSubject>& exceptions_impl() {
     static const std::vector<MaskSubject> v = {
         {&dmsg::subj_painting,        "painting"},
@@ -227,6 +249,30 @@ bool draw_feature_palette(std::string& feature_prompt) {
     return edited;
 }
 
+const std::vector<MaskSubject>& mask_class_subjects() { return class_subjects_impl(); }
+const std::vector<MaskSubject>& mask_feature_class_subjects() {
+    return class_feature_subjects_impl();
+}
+
+bool draw_class_picks(std::string& picks, const std::vector<MaskSubject>& classes) {
+    const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+    const ImGuiStyle& st = ImGui::GetStyle();
+    bool edited = false;
+    for (size_t i = 0; i < classes.size(); i++) {
+        if (i) {
+            const float w = ImGui::GetFrameHeight() + st.ItemInnerSpacing.x +
+                            ImGui::CalcTextSize(classes[i].label->get()).x;
+            if (ImGui::GetItemRectMax().x + st.ItemSpacing.x + w < right) ImGui::SameLine();
+        }
+        bool on = prompt_has_term(picks, classes[i].term);
+        if (ui::Checkbox(*classes[i].label, &on)) {
+            prompt_toggle_term(picks, classes[i].term);
+            edited = true;
+        }
+    }
+    return edited;
+}
+
 bool draw_margin_slider(float& dilate_ratio, float& shrink_ratio, bool keep, float width,
                         bool inline_label) {
     float& ratio = keep ? shrink_ratio : dilate_ratio;
@@ -350,7 +396,8 @@ void draw_mask_model_picker(std::string& model_id, std::string* detector_id,
     for (size_t i = 0; i < catalog.size(); i++)
         if (model_id == catalog[i].id) model_idx = (int)i;
     ImGui::SetNextItemWidth(px(kFieldW));
-    if (ui::BeginCombo(dmsg::mask_model, catalog[model_idx].label->get())) {
+    if (ui::BeginCombo(dmsg::mask_model, catalog[model_idx].label->get(),
+                       ImGuiComboFlags_HeightLarge)) {
         for (size_t i = 0; i < catalog.size(); i++) {
             if (!detector_id && catalog[i].kind != MaskModelKind::Sam) continue;
             if (item(*catalog[i].label, *catalog[i].blurb, model_is_cached(catalog[i]),

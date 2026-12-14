@@ -61,6 +61,13 @@ bool draw_subject_palette(std::string& prompt, std::string& negative,
 // The same section for the "Hide from the reconstruction only" field alone.
 bool draw_feature_palette(std::string& feature_prompt);
 
+// kRemovableClasses and kFeatureClasses, labelled: a class model's words are
+// fixed, so each is a box to tick rather than a chip that writes into a field.
+const std::vector<MaskSubject>& mask_class_subjects();
+const std::vector<MaskSubject>& mask_feature_class_subjects();
+// One checkbox per class, wrapping at the content edge. True when `picks` changed.
+bool draw_class_picks(std::string& picks, const std::vector<MaskSubject>& classes);
+
 // The margin a match's outline moves by, 0-50% of its size: removing grows it
 // (`dilate_ratio`), keeping trims it (`shrink_ratio`). `inline_label` puts the
 // label beside a `width` slider, else above it. True when it changed.

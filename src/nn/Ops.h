@@ -163,6 +163,9 @@ void rms_norm_heads(const Tensor& x, const Tensor& w, int64_t n, int n_heads,
 // Needs an arena for the [groups, 2] statistics.
 void group_norm(vk::Arena& arena, const Tensor& out, const Tensor& x, const Tensor& w,
                 const Tensor& b, int groups, float eps = 1e-5f, Act act = Act::None);
+// The arena bytes group_norm takes for [n, channels] in `groups`, its statistics
+// and the partial sums of a large map's split reduction.
+uint64_t group_norm_scratch_bytes(int64_t n, int64_t channels, int groups);
 
 // ================
 // Attention

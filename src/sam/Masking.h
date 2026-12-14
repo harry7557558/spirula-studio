@@ -3,9 +3,10 @@
 // positive phrases unioned; negative ones carved back out (a region matching
 // one is KEPT); the mask says what to keep, so prompted objects come out black
 // unless `keep_prompted`; a longest-side cap on the working mask grid. Also the
-// visual path (clicks, SeedPrompt), the two non-SAM models, BiRefNet's
-// subject and Grounding DINO's boxes (MaskOptions), and the second mask that
-// keeps the sky out of feature extraction only. src/sam/README.md.
+// visual path (clicks, SeedPrompt), the non-SAM models -- BiRefNet's subject,
+// Grounding DINO's boxes and Spirula's class masks (MaskOptions) -- and the
+// second mask that keeps the sky out of feature extraction only.
+// src/sam/README.md.
 
 #include "sam/Sam.h"
 
@@ -40,6 +41,7 @@ struct SeedPrompt {
 struct MaskOptions {
     // A SAM checkpoint, or a BiRefNet one (id or path): BiRefNet masks the
     // image's main subject and reads no prompt -- text and clicks are ignored.
+    // A Spirula masks pack reads text as class names (mask_class_names).
     std::string model;
     // Grounding DINO (id or path). Set, it finds the text prompts' boxes and
     // `model` segments them -- lang-segment-anything, which gives a SAM 2
@@ -106,6 +108,14 @@ void compose_hit(const Result& positive, const Result& negative,
 // subject, so a job needs neither prompt nor clicks.
 bool is_subject_model(const std::string& model);
 
+// Whether `model` (id or path) is a Spirula masks pack: each phrase names one
+// of its classes, every frame is masked on its own and clicks are ignored.
+bool is_class_model(const std::string& model);
+// The class names such a pack answers to, "border" being outside the lens.
+const std::vector<std::string>& mask_class_names();
+// Whether a phrase names one of them, by name or synonym (people, car, window).
+bool is_mask_class(const std::string& phrase);
+
 class Masker {
 public:
     Masker();
@@ -125,6 +135,8 @@ public:
     sam::Session& session();
     // Whether init() chose BiRefNet: the mask is the subject, no prompt used.
     bool subjectMode() const;
+    // Whether init() chose a Spirula masks pack.
+    bool classMode() const;
     // Whether `out` answers anything: false when the only prompt is
     // `feature_text`, and run() then writes a mask that keeps every pixel.
     bool hasTarget() const;

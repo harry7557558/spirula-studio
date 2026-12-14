@@ -82,7 +82,8 @@ struct Options {
     std::string model = "moge2-vitb";
     // The written maps' longest side, and Metric3D's inference size on top of
     // that (metric3d/README.md). A ceiling on one face, not on the frame.
-    int  max_size = 1064;
+    // Unset (-1): app::default_geometry_size() of the model.
+    int  max_size = -1;
     // MoGe's ViT budget, which is what sets ITS cost -- the top of the range
     // its own inference offers (moge/README.md). Metric3D ignores it.
     int  num_tokens = 3600;
@@ -644,6 +645,120 @@ int self_check() {
                     (long long)sky_leak, (long long)sky_reach, (long long)sky_lost);
     }
 
+    // A native frame hands back distance and camera-frame normals per pixel;
+    // the gather must give them back unchanged, and z as distance times ray z.
+    std::printf("\n  native frames (a model that reads the lens)\n");
+    for (const Case& c : cases) {
+        app::GeometryCamera cam;
+        cam.model = c.model;
+        cam.distortion = c.tier;
+        cam.width = c.w;
+        cam.height = c.h;
+        cam.fx = c.fx; cam.fy = c.fy; cam.cx = c.cx; cam.cy = c.cy;
+        std::copy(std::begin(c.dist), std::end(c.dist), std::begin(cam.dist));
+        app::GeometryWarp warp;
+        if (c.model == (int)CameraModelType::EQUIRECTANGULAR) {
+            // Two fisheye faces: a sphere round the camera comes back whole, and
+            // a scale error on one face is taken out across the seam.
+            const int ow = c.w / 2, oh = c.h / 2;
+            warp.planNative(cam, ow, oh, 16);
+            const double R = 4.0;
+            std::vector<std::vector<float>> fd(2), fn(2);
+            for (int k = 0; k < warp.faces() && k < 2; ++k) {
+                const int fw = warp.faceWidth(k), fh = warp.faceHeight(k);
+                const double* a = warp.faceAxes() + 9 * k;
+                fd[k].assign((size_t)fw * fh, 0.0f);
+                fn[k].assign((size_t)fw * fh * 3, 0.0f);
+                for (int y = 0; y < fh; ++y)
+                    for (int x = 0; x < fw; ++x) {
+                        const size_t i = (size_t)y * fw + x;
+                        if (warp.faceValidity(k)[i] == 0.0f) continue;
+                        const auto r = warp.faceRay(k, x + 0.5, y + 0.5);
+                        const double l = std::sqrt(r[0]*r[0] + r[1]*r[1] + r[2]*r[2]);
+                        fd[k][i] = (float)R;
+                        for (int m = 0; m < 3; ++m)
+                            fn[k][i * 3 + m] = (float)(-(r[0]*a[3*m] + r[1]*a[3*m+1] + r[2]*a[3*m+2]) / l);
+                    }
+            }
+            std::vector<float> dr, nrm, dr2;
+            warp.gather(fd, fn, {}, true, &dr, &nrm);
+            for (float& d : fd[1]) d *= 1.5f;
+            warp.gather(fd, fn, {}, true, &dr2, nullptr);
+            const size_t n = (size_t)ow * oh;
+            const double fx = cam.fx * 0.5, fy = cam.fy * 0.5, cx = cam.cx * 0.5, cy = cam.cy * 0.5;
+            double worst_r = 0, worst_n = 0, lo = 1e30, hi = 0;
+            int64_t holes = 0;
+            for (size_t i = 0; i < n; ++i) {
+                if (!(dr[i] > 0.0f) || !(dr2[i] > 0.0f)) { ++holes; continue; }
+                worst_r = std::fmax(worst_r, std::fabs(dr[i] - R) / R);
+                lo = std::fmin(lo, dr2[i]);
+                hi = std::fmax(hi, dr2[i]);
+                double r[3];
+                camhost::generate_ray((i % ow + 0.5 - cx) / fx, (i / ow + 0.5 - cy) / fy, cam.model,
+                                      cam.distortion, cam.dist, r);
+                const double l = std::sqrt(r[0]*r[0] + r[1]*r[1] + r[2]*r[2]);
+                for (int m = 0; m < 3; ++m)
+                    worst_n = std::fmax(worst_n, std::fabs(nrm[i * 3 + m] + r[m] / l));
+            }
+            const double seam = hi / lo - 1.0;
+            const bool ok = warp.native() && warp.faces() == 2 && holes == 0 && worst_r < 1e-5 &&
+                            worst_n < 1e-4 && seam < 1e-3 && warp.defaultRayDepth();
+            if (!ok) ++failures;
+            std::printf("  %s %-30s 2 fisheyes at %d  ray %.1e  normal %.1e  holes %lld"
+                        "  1.5x face realigned to %.1e\n",
+                        ok ? "ok  " : "FAIL", c.name, warp.faceWidth(0), worst_r, worst_n,
+                        (long long)holes, seam);
+            continue;
+        }
+        const int ow = c.w / 2, oh = c.h / 2;
+        warp.planNative(cam, ow, oh);
+        const double fx = cam.fx * 0.5, fy = cam.fy * 0.5, cx = cam.cx * 0.5, cy = cam.cy * 0.5;
+        const size_t n = (size_t)ow * oh;
+        std::vector<std::vector<float>> fd(1, std::vector<float>(n, 0.0f)), fn(1);
+        std::vector<double> rz(n, 0.0);
+        fn[0].assign(n * 3, 0.0f);
+        const double* nn3 = planes[1];
+        const double len = std::sqrt(nn3[0]*nn3[0] + nn3[1]*nn3[1] + nn3[2]*nn3[2]);
+        for (size_t i = 0; i < n; ++i) {
+            const int x = (int)(i % ow), y = (int)(i / ow);
+            double r[3];
+            if (!camhost::generate_ray((x + 0.5 - cx) / fx, (y + 0.5 - cy) / fy, cam.model,
+                                       cam.distortion, cam.dist, r))
+                continue;
+            const double l = std::sqrt(r[0]*r[0] + r[1]*r[1] + r[2]*r[2]);
+            const double dot = (nn3[0]*r[0] + nn3[1]*r[1] + nn3[2]*r[2]) / (l * len);
+            if (dot < 0.05) continue;
+            fd[0][i] = (float)(dist_to_plane / dot);
+            rz[i] = r[2] / l;
+            for (int m = 0; m < 3; ++m) fn[0][i * 3 + m] = (float)(nn3[m] / len);
+        }
+        std::vector<float> dz, dr, nrm;
+        warp.gather(fd, fn, {}, false, &dz, &nrm);
+        warp.gather(fd, fn, {}, true, &dr, nullptr);
+        double worst_r = 0, worst_z = 0, worst_n = 0;
+        int64_t behind = 0;
+        for (size_t i = 0; i < n; ++i) {
+            if (fd[0][i] <= 0.0f) continue;
+            worst_r = std::fmax(worst_r, std::fabs(dr[i] - fd[0][i]) / fd[0][i]);
+            if (rz[i] <= 1e-6) {
+                behind += dz[i] != 0.0f;
+                continue;
+            }
+            const double want_z = fd[0][i] * rz[i];
+            worst_z = std::fmax(worst_z, std::fabs(dz[i] - want_z) / want_z);
+            for (int m = 0; m < 3; ++m)
+                worst_n = std::fmax(worst_n, std::fabs(nrm[i * 3 + m] - fn[0][i * 3 + m]));
+        }
+        const bool ray_ok = warp.defaultRayDepth() ==
+            camhost::splits_to_pinhole_faces(cam.model, cam.width, cam.height, cam.fx, cam.fy);
+        const bool ok = warp.native() && warp.faces() == 1 && worst_r < 1e-5 &&
+                        worst_z < 1e-5 && worst_n < 1e-5 && behind == 0 && ray_ok;
+        if (!ok) ++failures;
+        std::printf("  %s %-30s ray %.1e  z %.1e  normal %.1e  ray depth by default: %s\n",
+                    ok ? "ok  " : "FAIL", c.name, worst_r, worst_z, worst_n,
+                    warp.defaultRayDepth() ? "yes" : "no");
+    }
+
     // --face-res on a frame four times the map: output must cost less than
     // source, and no face may fall under the floor the frame could have met.
     std::printf("\n  --face-res output against source, maps at 1064\n");
@@ -923,6 +1038,7 @@ int spirula_geometry_main(int argc, char** argv) {
         } else if (o.dataset.empty()) o.dataset = a;
         else { usage(); return 2; }
     }
+    if (o.max_size < 0) o.max_size = app::default_geometry_size(o.model);
     if (!o.install.empty()) {
         try {
             return install_model(o.install, o.want_depth, o.want_normal);
@@ -1025,6 +1141,7 @@ int spirula_geometry_main(int argc, char** argv) {
         }
 
         // ---- camera plans --------------------------------------------------
+        const bool native_frames = app::geometry_reads_distorted_frames(o.model);
         auto make_warp = [&](size_t g) {
             app::GeometryWarp warp;
             const int64_t i = group_first[g];
@@ -1054,6 +1171,11 @@ int spirula_geometry_main(int argc, char** argv) {
             const int ow = std::max(patch, (int)(cam.width * s) / patch * patch);
             const int oh = std::max(patch, (int)(cam.height * s) / patch * patch);
 
+            if (native_frames && o.split != Tri::Yes) {
+                warp.planNative(cam, ow, oh, patch, o.max_size, o.face_res,
+                                app::GeometryModel::minFacePixels());
+                return warp;
+            }
             const bool split =
                 o.split == Tri::Auto
                     ? camhost::splits_to_pinhole_faces(cam.model, cam.width,
@@ -1099,10 +1221,11 @@ int spirula_geometry_main(int argc, char** argv) {
                             fh = warp.faceHeight(k);
                         }
                     camera_logs[g] = warp.split()
-                        ? format(G::log_camera_split, {(long long)g, model_name,
+                        ? format(warp.native() ? G::log_camera_fisheyes : G::log_camera_split,
+                                 {(long long)g, model_name,
                             (long long)warp.faces(), (long long)fw, (long long)fh})
-                        : format(G::log_camera_single, {(long long)g, model_name,
-                            (long long)fw, (long long)fh});
+                        : format(warp.native() ? G::log_camera_native : G::log_camera_single,
+                                 {(long long)g, model_name, (long long)fw, (long long)fh});
                 }
             });
         uint64_t max_warp_bytes = 0;
