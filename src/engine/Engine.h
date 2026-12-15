@@ -822,11 +822,13 @@ std::vector<std::tuple<std::string, std::string, size_t, size_t>>
 engine_get_pool_breakdown_categorized();
 size_t engine_get_scratch_bytes();
 // The most visible and splat-tile pairs one forward has made since the reset,
-// and the splat-tile pairs of the last one.
-void engine_get_isect_peaks(int64_t& pairs, int64_t& isects, int64_t& last_isects);
-// That peak at the finest binning tile the search may still try from here
-// (one size down, or two), or 0 when it cannot go finer: a forced size, the
-// floor, a size that keeps losing, too little free device memory.
+// and the splat-tile pairs of the last one; of training steps' forwards alone
+// when `training`.
+void engine_get_isect_peaks(int64_t& pairs, int64_t& isects, int64_t& last_isects,
+                            bool training = false);
+// The training peak at the finest binning tile the search may still try from
+// here (one size down, or two), or 0 when it cannot go finer: a forced size,
+// the floor, a size that keeps losing, too little free device memory.
 int64_t engine_bin_finer_isects();
 // A timed pass of the PCA regularizer whose device time is now known: the
 // seconds one pass over `splats` takes -- a probe's per-splat slope times

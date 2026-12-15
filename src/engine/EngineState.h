@@ -752,6 +752,9 @@ struct EngineState {
     // for the VRAM forecast: what the intersector's bands are cut from.
     int64_t isect_peak_pairs = 0, isect_peak_count = 0;
     int64_t isect_last_count = 0;   // the last forward's
+    // The same for training steps' forwards alone (engine_train_step_managed).
+    bool    in_train_step = false;
+    int64_t isect_train_pairs = 0, isect_train_count = 0, isect_train_last = 0;
     // Keyed by (width << 32 | height): a viewport render at another
     // resolution measures another footprint and must not retune training's.
     // Search: docs/notes/binning-tile-size.md.
@@ -787,7 +790,7 @@ struct EngineState {
         // The pool and the pair peak as a finer trial found them: what a
         // rejected one hands back (DevicePool::arena_release).
         DevicePool::ArenaMark mark;
-        int64_t mark_isects = 0;
+        int64_t mark_isects = 0, mark_train_isects = 0;
         // A training step bins at this size, so the search owns it; until
         // then renders use kMacroLog2Render.
         bool searched = false;

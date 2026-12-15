@@ -167,6 +167,7 @@ void engine_bin_tile_observe(double step_seconds) {
         if (c.dir < 0) {
             c.mark = DevicePool::global().arena_mark(PoolPhase::TileIsect, PoolSlot::IsectFlatA);
             c.mark_isects = engine().isect_peak_count;
+            c.mark_train_isects = engine().isect_train_count;
         }
         c.macro_log2 = next;
         c.probing = 1;
@@ -198,6 +199,7 @@ void engine_bin_tile_observe(double step_seconds) {
                 DevicePool::global().arena_release(PoolPhase::TileIsect, c.mark,
                                                    PoolSlot::IsectFlatA);
                 engine().isect_peak_count = c.mark_isects;
+                engine().isect_train_count = c.mark_train_isects;
             }
         }
         c.probing = 0;
@@ -236,7 +238,7 @@ int64_t engine_bin_finer_isects() {
     const double pairs = c.pairs_typical * ratio;
     if (c.macro_log2 - 2 >= floor && !finer_lost(c, c.macro_log2 - 1, pairs))
         ratio *= finer_pairs_ratio(pairs);
-    return (int64_t)((double)engine().isect_peak_count * ratio);
+    return (int64_t)((double)engine().isect_train_count * ratio);
 }
 
 void forward_3dgs(
@@ -547,6 +549,13 @@ void forward_3dgs(
     engine().isect_peak_pairs = std::max(engine().isect_peak_pairs, (int64_t)depths_nd.numel());
     engine().isect_peak_count = std::max(engine().isect_peak_count, (int64_t)flatten_ids.size());
     engine().isect_last_count = (int64_t)flatten_ids.size();
+    if (engine().in_train_step) {
+        engine().isect_train_pairs =
+            std::max(engine().isect_train_pairs, (int64_t)depths_nd.numel());
+        engine().isect_train_count =
+            std::max(engine().isect_train_count, (int64_t)flatten_ids.size());
+        engine().isect_train_last = (int64_t)flatten_ids.size();
+    }
     if (engine().fwd.macro_log2 > macro_before) {
         // The intersect had to coarsen. That size is now a floor, and any
         // search state below it measured a setting this run cannot use.

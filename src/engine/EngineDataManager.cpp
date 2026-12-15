@@ -332,6 +332,10 @@ std::map<std::string, float> engine_train_step_managed(
             "engine_train_step_managed: DataManager not configured -- "
             "call engine_setup_data_manager(...) first.");
     }
+    struct TrainingScope {
+        TrainingScope() { engine().in_train_step = true; DevicePool::global().set_training(true); }
+        ~TrainingScope() { engine().in_train_step = false; DevicePool::global().set_training(false); }
+    } training_scope;
 
     // Resolve split_batch vs FPBO using the DataManager's view of the
     // dataset (max train batch size × max K). Done once per session via

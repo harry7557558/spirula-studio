@@ -241,8 +241,26 @@ Nothing else is added at a later step: what a schedule turns on mid-run (the
 PCA regularizer, the calibration warp) reserves its memory from step 0
 (docs/notes/vram-splat-x-pixel.md), so the forecast has no start steps to know.
 
-`engine_get_isect_peaks` supplies the two pair counts and the last forward's
-splat-tile pairs. Without them (`SS_POOL_ALIAS=0`, which leaves the arena
+**Only what training asked is projected.** The GUI's compare view, a
+validation check and a viewer render run forwards at the loaded size whatever
+the stage, and grow the buffers a training step shares with them. Taken for
+training's, those were scaled up again for the stages to come: on a 4000x3000
+capture at 1/2 size, a compare-view preview made the Pixel row read
+1.12 -> 4.48 GiB and the peak 7.04 GiB; full size then ran at the same
+1.12 GiB. `engine_train_step_managed` marks its requests
+(`DevicePool::set_training`): the pool keeps the most a training step asked
+of each buffer and what training steps carved in each arena phase, and the
+engine keeps their forwards' pair peaks apart. Per category, buffers no step
+asked for stay at their size; those it did take the larger of their size and
+what training asks at the stage. Samples without marks (older traces) count
+the whole pool as training's. Replayed with and without the marks, a
+3950x2968 capture with the compare view open at 1/2 size projected 1.48 GiB
+against 4.38; it peaked at 1.43. The 4000x3000 one with a validation check
+every 1,500 steps projected 2.44 against 5.85, and reached 2.76 by step
+11,000: the check's own buffers grow with the splats, which nothing projects.
+
+`engine_get_isect_peaks` supplies training forwards' two pair counts and the
+last one's splat-tile pairs. Without them (`SS_POOL_ALIAS=0`, which leaves the arena
 out) the fit is of everything that follows the splats at once, as it was.
 
 Three things the forecast got wrong before it was built this way, each seen
@@ -266,7 +284,9 @@ well each predicted the next window, from a prior of 0.2 / 0.3 / 0.5 that
 leans linear: under-reading a peak is the costly mistake. `r^0.35` is the
 category's measured exponent in the pixel ratio (docs/notes/step-timing.md);
 under progressive resolution the Pixel category and the arena's per-pixel
-slices are projected in proportion to `r`; the VRAM card's Pixels row shows
+slices are projected in proportion to `r` -- including the bilateral grid's,
+PPISP's and the sky's per-pixel outputs, which were Appearance buffers the
+projection held constant (17 -> 69 MiB there); the VRAM card's Pixels row shows
 that growth faded until the finest stage has run. The projection splits at
 resolution boundaries even while the splat count is held constant. Pool high-water sizes
 are normalized by the finest batch resolution seen, so a late coarse batch

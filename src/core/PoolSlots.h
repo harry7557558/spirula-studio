@@ -260,11 +260,11 @@ enum class SaveClass : uint8_t {
   X(EngBgDepthGridsQ               , "eng.bg.depth.grids_q",              Appearance, Always)  /* +.q/.qb */ \
   X(EngBgNormalGridsQ              , "eng.bg.normal.grids_q",             Appearance, Always)  /* +.q/.qb */ \
   /* ---- bilagrid rgb ---- */ \
-  X(EngBgRgbPost                   , "eng.bg.rgb.post",                   Appearance, Never) \
+  X(EngBgRgbPost                   , "eng.bg.rgb.post",                   Pixel    , Never) \
   /* ---- bilagrid depth ---- */ \
-  X(EngBgDepthPost                 , "eng.bg.depth.post",                 Appearance, Never) \
+  X(EngBgDepthPost                 , "eng.bg.depth.post",                 Pixel    , Never) \
   /* ---- bilagrid normal ---- */ \
-  X(EngBgNormalPost                , "eng.bg.normal.post",                Appearance, Never) \
+  X(EngBgNormalPost                , "eng.bg.normal.post",                Pixel    , Never) \
   /* ---- bilagrid rgb ---- */ \
   X(EngBgRgbImageGrad              , "eng.bg.rgb.image_grad",             Appearance, Never) \
   /* ---- bilagrid depth ---- */ \
@@ -284,7 +284,7 @@ enum class SaveClass : uint8_t {
   X(EngBgSkyG2                     , "eng.bg_sky.g2",                     Appearance, Resume) \
   X(EngBgSkyImage                  , "eng.bg_sky.image",                  Pixel    , Never) \
   X(EngBgSkyImageBwd               , "eng.bg_sky.image_bwd",              Pixel    , Never) \
-  X(EngBgSkyRgbPost                , "eng.bg_sky.rgb_post",               Appearance, Never) \
+  X(EngBgSkyRgbPost                , "eng.bg_sky.rgb_post",               Pixel    , Never) \
   X(EngBgExponentByCam             , "eng.bg.exponent_by_cam",            Appearance, Never) \
   X(EngBgSkyVSh                    , "eng.bg_sky.v_sh",                   Appearance, Never) \
   /* ---- background spherical Voronoi ---- */ \
@@ -299,7 +299,7 @@ enum class SaveClass : uint8_t {
   X(EngPpispG1                     , "eng.ppisp.g1",                      Appearance, Resume) \
   X(EngPpispG2                     , "eng.ppisp.g2",                      Appearance, Resume) \
   X(EngPpispAccum                  , "eng.ppisp.accum",                   Appearance, Resume) \
-  X(EngPpispRgbPost                , "eng.ppisp.rgb_post",                Appearance, Never) \
+  X(EngPpispRgbPost                , "eng.ppisp.rgb_post",                Pixel    , Never) \
   X(EngPpispRegLosses              , "eng.ppisp.reg_losses",              Appearance, Never) \
   X(EngPpispRegRawLosses           , "eng.ppisp.reg_raw_losses",          Appearance, Never) \
   X(EngPpispVRegLosses             , "eng.ppisp.v_reg_losses",            Appearance, Never) \

@@ -45,7 +45,12 @@ inline void forecast_trace_sample(std::FILE* f, const MemorySample& m) {
     std::fprintf(f, " %" PRId64 " %" PRId64 " %" PRId64, m.isect_pairs, m.isect_count,
                  m.isect_step);
     for (size_t v : m.phase_capped) std::fprintf(f, " %zu", v);
-    std::fprintf(f, " %" PRId64 " %d\n", m.isect_finer, m.resolution_divisor);
+    std::fprintf(f, " %" PRId64 " %d", m.isect_finer, m.resolution_divisor);
+    for (const auto* a : {&m.pool_train, &m.pool_train_cap})
+        for (size_t v : *a) std::fprintf(f, " %zu", v);
+    for (const auto* a : {&m.train_pixels, &m.train_splats, &m.train_capped})
+        for (size_t v : *a) std::fprintf(f, " %zu", v);
+    std::fprintf(f, "\n");
 }
 
 // A step as the time model saw it: add_step's arguments (wall < 0: left out),
@@ -156,6 +161,10 @@ inline bool forecast_trace_read(const std::string& path, ForecastTrace& out) {
             for (size_t& v : m.phase_capped) v = (size_t)l.next();
             m.isect_finer = (int64_t)l.next();
             m.resolution_divisor = (int)l.next();
+            for (auto* a : {&m.pool_train, &m.pool_train_cap})
+                for (size_t& v : *a) v = (size_t)l.next();
+            for (auto* a : {&m.train_pixels, &m.train_splats, &m.train_capped})
+                for (size_t& v : *a) v = (size_t)l.next();
             out.samples.push_back(m);
         } else if (!std::strncmp(buf.data(), "reg ", 4)) {
             char* end = nullptr;

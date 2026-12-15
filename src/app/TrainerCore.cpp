@@ -2264,6 +2264,8 @@ void TrainerSession::observe_memory(int step, int64_t splats_ran) {
     for (int c = 0; c < (int)VramCategory::Count; ++c) {
         m.pool_used[c] = pool.used[c];
         m.pool_cap[c] = pool.cap[c];
+        m.pool_train[c] = pool.train[c];
+        m.pool_train_cap[c] = pool.train_cap[c];
     }
     m.scratch = engine_get_scratch_bytes();
     const DevicePool::ArenaPhases arena = DevicePool::global().arena_phases();
@@ -2272,8 +2274,11 @@ void TrainerSession::observe_memory(int step, int64_t splats_ran) {
         m.phase_pixels[p] = arena.peak[p].pixels;
         m.phase_splats[p] = arena.peak[p].splats;
         m.phase_capped[p] = arena.peak[p].capped;
+        m.train_pixels[p] = arena.train[p].pixels;
+        m.train_splats[p] = arena.train[p].splats;
+        m.train_capped[p] = arena.train[p].capped;
     }
-    engine_get_isect_peaks(m.isect_pairs, m.isect_count, m.isect_step);
+    engine_get_isect_peaks(m.isect_pairs, m.isect_count, m.isect_step, /*training=*/true);
     m.isect_finer = engine_bin_finer_isects();
     const backend::MemoryUsage mu = backend::memory_usage();
     m.has_process = mu.has_process;

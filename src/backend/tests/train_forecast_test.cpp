@@ -536,6 +536,48 @@ static void vram_resolution_boundaries() {
           "pixel growth shown after the finest stage ran");
 }
 
+// A preview or validation check at the loaded size during a coarse stage grows
+// the buffers training shares with it: they must not be projected to grow again.
+static void vram_full_size_preview_in_coarse_stage() {
+    constexpr size_t MiB = 1024 * 1024;
+    const int px = (int)VramCategory::Pixel, sxp = (int)VramCategory::SplatXPix;
+    const int loss = (int)PoolPhase::Loss;
+    ForecastSetup fs;
+    fs.schedule = SplatSchedule(densify(10000, 10000, 100, 1.05f), 1000, 1000000);
+    fs.resolution_stages = {{0, 4}, {300, 2}, {700, 1}};
+    TrainForecast fc;
+    fc.reset(fs);
+    MemorySample m;
+    m.resolution_divisor = 4;
+    m.splats_ran = m.splats_next = 1000000;
+    m.pool_cap[(int)VramCategory::Splat] = 200 * MiB;
+    m.pool_cap[px] = m.pool_train[px] = m.pool_train_cap[px] = 4 * MiB;
+    m.pool_cap[sxp] = 32 * MiB;
+    m.pool_train[sxp] = m.pool_train_cap[sxp] = 16 * MiB;
+    m.arena_cap = 16 * MiB;
+    m.phase_pixels[loss] = m.train_pixels[loss] = 16 * MiB;
+    m.isect_pairs = 100000;
+    m.isect_count = m.isect_step = 100000;
+    fc.add_memory(m);
+    const double coarse = fc.vram(false).peak_mean;
+    // Shared buffers at the loaded size, plus 8 MiB only the check uses.
+    m.step = 100;
+    m.pool_cap[px] = 72 * MiB;
+    m.pool_train_cap[px] = 64 * MiB;
+    m.pool_train_cap[sxp] = 24 * MiB;
+    m.arena_cap = 256 * MiB;
+    m.pool_cap[sxp] = m.arena_cap + 24 * MiB;
+    m.phase_pixels[loss] = 256 * MiB;
+    fc.add_memory(m);
+    const auto v = fc.vram(false);
+    CHECK(std::abs(v.pixel_peak / (72.0 * MiB) - 1.0) < 1e-9, "pixel peak %.1f MiB, not 72",
+          v.pixel_peak / MiB);
+    const double ours = 200.0 * MiB + (double)m.pool_cap[sxp] + 72.0 * MiB;
+    CHECK(v.peak_mean < 1.05 * ours, "peak %.1f MiB projects the preview's growth again (ours %.1f)",
+          v.peak_mean / MiB, ours / MiB);
+    CHECK(v.peak_mean > 0.95 * coarse, "peak fell below the coarse stage's %.1f MiB", coarse / MiB);
+}
+
 static void timing_fallback_stays_in_its_resolution() {
     ForecastSetup fs;
     fs.schedule = SplatSchedule(densify(10000, 10000, 100, 1.05f), 3000, 1000000);
@@ -701,6 +743,7 @@ int main() {
     eta_counts_regularizer();
     eta_counts_validation();
     vram_resolution_boundaries();
+    vram_full_size_preview_in_coarse_stage();
     timing_fallback_stays_in_its_resolution();
     vram_sh_warmup_keeps_view_horizon();
     eta_before_first_window();

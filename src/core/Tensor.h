@@ -159,6 +159,7 @@ class DevicePool {
         uint32_t  epoch      = 0;     // phase instance this slice came from
         size_t    slice_bytes = 0;    // the slice's length, for acquire_reused
         size_t    trim_to    = 0;     // the next acquire shrinks the buffer to this
+        size_t    train_bytes = 0;    // the most a training step asked (set_training)
     };
     struct DynSlot {
         Slot         slot;
@@ -192,12 +193,14 @@ public:
     struct PhaseBytes { size_t pixels = 0, splats = 0, capped = 0; };
 private:
     std::array<PhaseBytes, (size_t)PoolPhase::Count> _phase_peak{};
+    std::array<PhaseBytes, (size_t)PoolPhase::Count> _phase_train{};   // in training steps
     PhaseBytes _phase_now;
     size_t _phase_live = 0;   // of _phase_now.capped, the bytes carved
     PoolPhase _phase = PoolPhase::None;
     uint32_t  _epoch = 0;   // bumped per begin_phase; 0 never matches a Slot
     int64_t   _live_splats = 0;
     int64_t   _cap_splats = 0;
+    bool      _training = false;
     // Guards _slots / _dyn / _arena against concurrent acquire. It does NOT
     // make the phase protocol thread-safe: two threads in different phases
     // would fight over the arena, which the engine mutex is what prevents.
@@ -249,7 +252,7 @@ private:
     // Grow-if-needed on a Slot already selected by the caller (mutex held).
     // `reserve` > n allocates room for that many elements up front.
     template<typename T>
-    static T* _acquire_into(Slot& slot, size_t n, const char* what, size_t reserve = 0) {
+    T* _acquire_into(Slot& slot, size_t n, const char* what, size_t reserve = 0) {
         size_t bytes = n * sizeof(T);
         // An arena slice is not capacity this slot may reuse; drop it first.
         if (!slot.owns) { slot.ptr = nullptr; slot.cap_bytes = 0; slot.owns = true; }
@@ -274,6 +277,7 @@ private:
         slot.owns = true;
         slot.used_bytes = bytes;
         slot.dtype_tag  = (uint8_t)npy_scalar_tag<T>();
+        if (_training) slot.train_bytes = std::max(slot.train_bytes, bytes);
         return static_cast<T*>(slot.ptr);
     }
 
@@ -323,10 +327,12 @@ private:
         } else {
             (cat == VramCategory::SplatXPix ? _phase_now.splats : _phase_now.pixels) += span;
         }
-        PhaseBytes& peak = _phase_peak[(size_t)_phase];
-        peak.pixels = std::max(peak.pixels, _phase_now.pixels);
-        peak.splats = std::max(peak.splats, _phase_now.splats);
-        peak.capped = std::max(peak.capped, _phase_now.capped);
+        for (int k = 0; k < (_training ? 2 : 1); ++k) {
+            PhaseBytes& peak = (k ? _phase_train : _phase_peak)[(size_t)_phase];
+            peak.pixels = std::max(peak.pixels, _phase_now.pixels);
+            peak.splats = std::max(peak.splats, _phase_now.splats);
+            peak.capped = std::max(peak.capped, _phase_now.capped);
+        }
         const size_t off = (_arena.cursor + kArenaAlign - 1) & ~(kArenaAlign - 1);
         _arena.cursor = off + bytes;
         _arena.want = std::max(_arena.want, _arena.cursor + _phase_now.capped - _phase_live);
@@ -426,11 +432,11 @@ public:
 
     // What a trial of something larger may grow, to be handed back if the
     // trial is dropped: the arena's size, one phase's books, one slot's size.
-    struct ArenaMark { size_t want = 0, tail = 0, slot_bytes = 0; PhaseBytes peak; };
+    struct ArenaMark { size_t want = 0, tail = 0, slot_bytes = 0; PhaseBytes peak, train; };
     ArenaMark arena_mark(PoolPhase p, PoolSlot slot) const {
         std::lock_guard<std::mutex> lock(_mu);
         return { _arena.want, _tail[(size_t)p], _slots[pool_key(slot, kSubMain)].cap_bytes,
-                 _phase_peak[(size_t)p] };
+                 _phase_peak[(size_t)p], _phase_train[(size_t)p] };
     }
     // Back to `m`, exactly, so nothing has to grow its way up again: the arena
     // at the next phase switch, `slot` at its next acquire.
@@ -438,7 +444,10 @@ public:
         std::lock_guard<std::mutex> lock(_mu);
         _tail[(size_t)p] = m.tail;
         _phase_peak[(size_t)p] = m.peak;
-        _slots[pool_key(slot, kSubMain)].trim_to = std::max<size_t>(m.slot_bytes, 1);
+        _phase_train[(size_t)p] = m.train;
+        Slot& s = _slots[pool_key(slot, kSubMain)];
+        s.trim_to = std::max<size_t>(m.slot_bytes, 1);
+        s.train_bytes = std::min(s.train_bytes, m.slot_bytes);
         if (m.want >= _arena.want) return;
         _arena.want = m.want;
         _arena.trim = true;
@@ -492,6 +501,14 @@ public:
         std::lock_guard<std::mutex> lock(_mu);
         _live_splats = live;
         _cap_splats = cap;
+    }
+
+    // Whether what is asked now is a training step's. Previews, validation and
+    // viewer renders grow the same buffers; the VRAM forecast projects only
+    // what training asked (docs/notes/train-forecast.md).
+    void set_training(bool on) {
+        std::lock_guard<std::mutex> lock(_mu);
+        _training = on;
     }
 
     // Convenience: acquire a (slot, sub) buffer. sub defaults to the main slot.
@@ -569,6 +586,7 @@ public:
         _arena = Arena{};
         _tail.fill(0);
         _phase_peak.fill(PhaseBytes{});
+        _phase_train.fill(PhaseBytes{});
         _phase_now = PhaseBytes{};
         _phase_live = 0;
         _phase = PoolPhase::None;
@@ -585,37 +603,43 @@ public:
     }
 
     // Per category, without building names: cheap enough to call every step.
+    // Of the buffers that own memory, those a training step asked for: the
+    // most it asked of each, summed, and their sizes.
     struct CategoryBytes {
         size_t used[(int)VramCategory::Count] = {};
         size_t cap[(int)VramCategory::Count] = {};
+        size_t train[(int)VramCategory::Count] = {};
+        size_t train_cap[(int)VramCategory::Count] = {};
     };
     CategoryBytes category_bytes() const {
         std::lock_guard<std::mutex> lock(_mu);
         CategoryBytes out;
+        auto add = [&out](const Slot& s, int c) {
+            out.used[c] += s.used_bytes;
+            out.cap[c] += s.cap_bytes;
+            if (s.train_bytes == 0 || s.cap_bytes == 0) return;
+            out.train[c] += s.train_bytes;
+            out.train_cap[c] += s.cap_bytes;
+        };
         for (uint32_t i = 0; i < _slots.size(); ++i) {
             const Slot& s = _slots[i];
             if (s.cap_bytes == 0 && s.used_bytes == 0) continue;
-            const int c = (int)slot_category(pool_key_slot(i));
-            out.used[c] += s.used_bytes;
-            out.cap[c] += s.cap_bytes;
+            add(s, (int)slot_category(pool_key_slot(i)));
         }
-        for (const auto& kv : _dyn) {
-            const int c = (int)kv.second.cat;
-            out.used[c] += kv.second.slot.used_bytes;
-            out.cap[c] += kv.second.slot.cap_bytes;
-        }
+        for (const auto& kv : _dyn) add(kv.second.slot, (int)kv.second.cat);
         out.cap[(int)VramCategory::SplatXPix] += _arena.cap;
         return out;
     }
 
-    // The arena's one allocation, and what each phase has asked of it.
+    // The arena's one allocation, and what each phase has asked of it: in
+    // all, and in training steps.
     struct ArenaPhases {
         size_t cap = 0;
-        std::array<PhaseBytes, (size_t)PoolPhase::Count> peak{};
+        std::array<PhaseBytes, (size_t)PoolPhase::Count> peak{}, train{};
     };
     ArenaPhases arena_phases() const {
         std::lock_guard<std::mutex> lock(_mu);
-        return { _arena.cap, _phase_peak };
+        return { _arena.cap, _phase_peak, _phase_train };
     }
 
     // Per-slot breakdown: [(name, used_bytes, cap_bytes), ...]. Names are
