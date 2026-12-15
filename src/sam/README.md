@@ -272,10 +272,14 @@ device has it; `SS_NN_COOPMAT=0` gives the first.
 | SAM 2.1 Hiera-T, `--memory-frames 4` | | 203 |
 | SAM 2.1 Hiera-T, `--memory-frames 1` | | 138 |
 
-Reading the JPEG and encoding the mask PNG are overlapped with the GPU
-(`app/WriterPool.h` and a read-ahead thread), so they cost ~1 ms of the
-above rather than the ~105 ms of CPU they actually are — a third of a Hiera-T
-frame, which the loop used to sit through with the device idle.
+Reading the JPEG and encoding the mask PNG are overlapped with the GPU, so
+they cost ~1 ms of the above rather than the ~105 ms of CPU they actually
+are. `app::mask_frames` runs `Masker::run` as its three steps: up to four
+frames decode and `prepare` (the downscale and a Spirula pack's input) on
+threads of their own, `infer` runs the models on the calling thread, and
+`finish` (thresholds, margin, upscale) and the PNG (`app/WriterPool.h`) run
+while the next frame is inferred. On 17 MP garden frames, 8 cores: Spirula
+masks 178 -> 87 ms a frame, SAM 2.1-S tracking 208 -> 123 ms.
 
 Note how little separates Tiny, Small and Base+: below Large, the frame is
 mostly memory attention, and that does not depend on the backbone's size.

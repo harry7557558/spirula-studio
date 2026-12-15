@@ -23,6 +23,7 @@
 #include "data/JsonWrite.h"
 #include "core/Env.h"
 #include "core/HashLedger.h"
+#include "core/HostMemory.h"
 #include "core/VulkanDeviceSelection.h"
 #include "i18n/Locale.h"
 #include "i18n/TimeFormat.h"
@@ -1364,6 +1365,23 @@ int spirula_geometry_main(int argc, char** argv) {
         };
         std::optional<app::GeometryWarp> current_warp;
         size_t current_group = group_first.size();
+        // Frames decoded ahead of the network, one thread each (a 17 MP JPEG
+        // takes ~150 ms, Spirula geometry's pass ~75), and how many frames a
+        // quarter of free memory holds. A worker's parent budgets it two frames.
+        size_t decoders = 1;
+        uint64_t frames_fit = 0;
+        if (!o.worker) {
+            uint64_t frame_bytes = 0;
+            for (size_t g = 0; g < group_first.size(); ++g) {
+                const size_t i = (size_t)group_first[g];
+                const WarpInfo& w = warps[g];
+                frame_bytes = std::max(frame_bytes,
+                    (uint64_t)ds.widths[i] * ds.heights[i] * 4 +
+                    (uint64_t)w.sample_w * w.sample_h * 12 + w.pixels * 48);
+            }
+            frames_fit = spirula::availableRamBytes() / 4 / std::max<uint64_t>(frame_bytes, 1);
+            decoders = std::clamp(spirula::hardware_threads() / 2, 1u, 4u);
+        }
         auto process = [&](const std::vector<Todo>& todo) {
         app::WriterPool writers(o.worker ? (int)o.worker_threads : 0);
 
@@ -1386,44 +1404,64 @@ int spirula_geometry_main(int argc, char** argv) {
 
         // Whole frames, as many as the model takes faces of at once (one where
         // batching buys nothing), of one camera and wanting the same maps. The
-        // next batch is read while this one runs.
+        // next batches are read while this one runs.
         std::map<size_t, std::future<std::vector<float>>> ahead;
         size_t next_read = 0;
         auto read_until = [&](size_t end) {
             for (; next_read < std::min(end, todo.size()); ++next_read)
                 ahead[next_read] = read_at(next_read);
         };
+        // The previous batch's maps are gathered and encoded while this one runs.
+        std::future<void> finishing;
+        auto settle = [&] {
+            if (finishing.valid()) finishing.get();
+        };
 
-        for (size_t j0 = 0; j0 < todo.size();) {
+        struct Frame {
+            size_t j = 0;
+            sfm::ExifTransform back;
+            size_t first = 0;   // its first face in `reqs`
+        };
+        struct Batch {
+            size_t j1 = 0;
+            std::vector<Frame> frames;
+            std::vector<std::vector<float>> face_rgb;
+            std::vector<app::GeometryRequest> reqs;
+            app::GeometryInputs inputs;
+        };
+        // The end of the batch from j0, of `per` frames at most, its reads started.
+        auto batch_end = [&](size_t j0, const app::GeometryWarp& warp, size_t& per) {
             const size_t g = todo[j0].g;
-            if (g != current_group) {
-                // Release the previous maps before allocating the next camera's maps.
-                current_warp.reset();
-                current_warp.emplace(make_warp(g));
-                current_group = g;
-            }
-            const app::GeometryWarp& warp = *current_warp;
-            const size_t per = o.worker ? 1 : std::max<size_t>(
+            per = o.worker ? 1 : std::max<size_t>(
                 1, (size_t)pred.batchCapacity(app::face_request(warp, 0, o.num_tokens)) /
                        (size_t)std::max(1, warp.faces()));
             size_t j1 = j0 + 1;
             while (j1 < todo.size() && j1 - j0 < per && todo[j1].g == g &&
                    todo[j1].normal == todo[j0].normal && todo[j1].depth == todo[j0].depth)
                 ++j1;
-            read_until(j1 + (o.worker ? 1 : per));
-
-            struct Frame {
-                size_t j = 0;
-                sfm::ExifTransform back;
-                size_t first = 0;   // its first face in `reqs`
-            };
-            std::vector<Frame> frames;
-            std::vector<std::vector<float>> face_rgb;
-            std::vector<app::GeometryRequest> reqs;
+            // Past the three batches in flight: this, the next made ready, one finishing.
+            const uint64_t spare = frames_fit > 3 * per ? frames_fit - 3 * per : 1;
+            read_until(j1 + (o.worker ? 1 : std::max<size_t>(
+                per, (size_t)std::min<uint64_t>(decoders, spare))));
+            return j1;
+        };
+        auto take_reads = [&](size_t j0, size_t j1) {
+            std::vector<std::future<std::vector<float>>> reads;
+            for (size_t j = j0; j < j1; ++j) {
+                reads.push_back(std::move(ahead[j]));
+                ahead.erase(j);
+            }
+            return reads;
+        };
+        // The faces cut, turned upright and made ready for the network: off
+        // this thread for the next batch while one runs.
+        auto make_batch = [&](size_t j0, size_t j1, const app::GeometryWarp& warp,
+                              std::vector<std::future<std::vector<float>>> reads) {
+            Batch b;
+            b.j1 = j1;
             for (size_t j = j0; j < j1; ++j) {
                 const int64_t i = todo[j].i;
-                const std::vector<float> src = ahead[j].get();
-                ahead.erase(j);
+                const std::vector<float> src = reads[j - j0].get();
                 NN_CHECK(!src.empty(), "cannot decode geometry source %s",
                          ds.image_filenames[(size_t)i].c_str());
                 // The network was trained upright, and a face cut from a photo
@@ -1431,7 +1469,7 @@ int spirula_geometry_main(int argc, char** argv) {
                 // back before the blend, so the maps stay in the stored frame.
                 const sfm::ExifTransform turn =
                     app::photo_turn(ds.image_filenames[(size_t)i]);
-                frames.push_back({j, app::inverse_turn(turn), reqs.size()});
+                b.frames.push_back({j, app::inverse_turn(turn), b.reqs.size()});
                 for (int k = 0; k < warp.faces(); ++k) {
                     std::vector<float> rgb;
                     warp.sampleFace(k, src.data(), rgb);
@@ -1441,21 +1479,65 @@ int spirula_geometry_main(int argc, char** argv) {
                     rq.want_normal = todo[j].normal;
                     int fw = rq.width, fh = rq.height;
                     app::turn_pixels(turn, 3, rgb, fw, fh);
-                    reqs.push_back(app::turn_request(rq, turn));
-                    face_rgb.push_back(std::move(rgb));
+                    b.reqs.push_back(app::turn_request(rq, turn));
+                    b.face_rgb.push_back(std::move(rgb));
                 }
             }
+            std::vector<const float*> faces;
+            for (const std::vector<float>& f : b.face_rgb) faces.push_back(f.data());
+            b.inputs = pred.prepareInputs(faces, b.reqs);
+            return b;
+        };
+        // Always of the camera the loop is on, so its warp outlives it, and
+        // `per` is still that camera's.
+        std::future<Batch> next;
+        size_t per = 1;
+
+        for (size_t j0 = 0; j0 < todo.size();) {
+            const size_t g = todo[j0].g;
+            if (g != current_group) {
+                // Release the previous maps before allocating the next camera's maps.
+                settle();
+                current_warp.reset();
+                current_warp.emplace(make_warp(g));
+                current_group = g;
+            }
+            const app::GeometryWarp& warp = *current_warp;
+            Batch batch;
+            if (next.valid()) {
+                batch = next.get();
+            } else {
+                const size_t j1 = batch_end(j0, warp, per);
+                batch = make_batch(j0, j1, warp, take_reads(j0, j1));
+            }
+            const size_t j1 = batch.j1;
+            if (j1 < todo.size() && todo[j1].g == g && (o.worker || frames_fit >= 4 * per)) {
+                const size_t k1 = batch_end(j1, warp, per);
+                next = std::async(std::launch::async,
+                                  [&make_batch, &warp, j1, k1, reads = take_reads(j1, k1)]() mutable {
+                                      return make_batch(j1, k1, warp, std::move(reads));
+                                  });
+            }
+            std::vector<Frame>& frames = batch.frames;
+            std::vector<app::GeometryRequest>& reqs = batch.reqs;
             const double t0 = nn::now_ms();
             std::vector<const float*> faces;
-            for (const std::vector<float>& f : face_rgb) faces.push_back(f.data());
+            for (const std::vector<float>& f : batch.face_rgb) faces.push_back(f.data());
             std::vector<app::GeometryPrediction> preds =
                 faces.empty() ? std::vector<app::GeometryPrediction>()
-                              : pred.predictBatch(faces, reqs);
+                              : pred.predictBatch(faces, reqs, &batch.inputs);
+            batch.face_rgb.clear();
             NN_CHECK(preds.size() == reqs.size(), "the network returned %zu of %zu faces",
                      preds.size(), reqs.size());
             model_ms += nn::now_ms() - t0;
             modeled += (int64_t)frames.size();
+            const double each = model_ms / (double)std::max<int64_t>(modeled, 1);
 
+            settle();
+            finishing = std::async(std::launch::async, [&, &warp = warp, each,
+                                                        frames = std::move(frames),
+                                                        preds = std::move(preds),
+                                                        reqs = std::move(reqs)]() mutable {
             for (const Frame& f : frames) {
                 const size_t j = f.j;
                 const fs::path& np = todo[j].np;
@@ -1555,7 +1637,6 @@ int spirula_geometry_main(int argc, char** argv) {
 
                 ++written;
                 if (!o.worker) {
-                    const double each = model_ms / (double)std::max<int64_t>(modeled, 1);
                     std::printf("%s\n",
                                 format(G::log_progress,
                                        {(long long)(written + skipped), (long long)N,
@@ -1566,8 +1647,10 @@ int spirula_geometry_main(int argc, char** argv) {
                     std::fflush(stdout);
                 }
             }
+            });
             j0 = j1;
         }
+        settle();
         writers.finish();
         NN_CHECK(writers.failures() == 0, "geometry writers failed");
         for (const auto& t : todo)

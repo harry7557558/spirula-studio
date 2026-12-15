@@ -61,6 +61,22 @@ struct GeometryOptions : Options {
     double fx = 0.0, fy = 0.0, cx = -1.0, cy = -1.0;
 };
 
+// The host half of a pass: the frame resized and normalized for the network.
+// Needs no model or device, so one frame's can be made on another thread
+// while the previous frame's pass runs.
+struct Input {
+    int width = 0, height = 0;           // the network's input and output
+    int enc_width = 0, enc_height = 0;   // the encoder's, on the patch grid
+    int out_width = 0, out_height = 0;   // what the head is resized to
+    std::vector<float> encoder;          // [enc_height, enc_width, 3], normalized
+    std::vector<float> detail;           // [height, width, 5]: rgb in [-1, 1], x, y
+    std::vector<float> rgb;              // the working-size frame, for SSNET_DUMP only
+};
+
+// `rgb` is width*height*3 floats in 0..1 (sRGB), its head wanted at out_w x out_h.
+Input prepare(const float* rgb, int width, int height, int out_w, int out_h,
+              const Options& opts = {});
+
 struct Geometry {
     int width = 0, height = 0;
     // [H*W] metres and [H*W*3] unit normals in the camera frame (x right, y
@@ -94,13 +110,15 @@ public:
     const Output* output(const std::string& name) const;
     int channels() const;
 
-    // `rgb` is width*height*3 floats in 0..1 (sRGB). The head's raw channels
-    // (logits; rays and normals before their offsets) bilinearly resized to
-    // out_w x out_h, [H, W, channels()].
+    // The head's raw channels (logits; rays and normals before their offsets)
+    // bilinearly resized to out_w x out_h, [H, W, channels()]; prepare() then this.
+    std::vector<float> forward(const Input& in);
     std::vector<float> forward(const float* rgb, int width, int height, int out_w, int out_h,
                                const Options& opts = {});
 
-    // The geometry pack's maps at out_w x out_h.
+    // The geometry pack's maps at out_w x out_h. With an Input, the Options
+    // half of `opts` was prepare()'s to apply.
+    Geometry geometry(const Input& in, const GeometryOptions& opts = {});
     Geometry geometry(const float* rgb, int width, int height, int out_w, int out_h,
                       const GeometryOptions& opts = {});
 

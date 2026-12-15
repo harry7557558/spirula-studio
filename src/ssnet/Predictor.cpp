@@ -52,6 +52,11 @@ Size working_size(int width, int height, const Options& o) {
 
 float sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
 
+const nn::StageDump& stage_dump() {
+    static const nn::StageDump dump("SSNET_DUMP");
+    return dump;
+}
+
 // The reference's masked_median: a strided subset of at most ~65536 pixels,
 // the lower middle value, 0 when nothing is geometry.
 float masked_median(const std::vector<float>& raw, int w, int h, int C, int logd, int sky,
@@ -71,6 +76,53 @@ float masked_median(const std::vector<float>& raw, int w, int h, int C, int logd
 
 }  // namespace
 
+Input prepare(const float* rgb, int width, int height, int out_w, int out_h,
+              const Options& opts) {
+    NN_CHECK(rgb && width > 0 && height > 0 && out_w > 0 && out_h > 0,
+             "ssnet: an empty image or output size");
+    const Size z = working_size(width, height, opts);
+    Input in;
+    in.width = z.w;
+    in.height = z.h;
+    in.enc_width = z.we;
+    in.enc_height = z.he;
+    in.out_width = out_w;
+    in.out_height = out_h;
+    std::vector<float> shrunk;
+    const float* img = rgb;
+    if (z.w != width || z.h != height) {
+        shrunk = nn::resize_rgb_bilinear(rgb, width, height, z.w, z.h);
+        img = shrunk.data();
+    }
+    in.encoder = z.we == z.w && z.he == z.h
+                     ? std::vector<float>(img, img + (size_t)z.w * z.h * 3)
+                     : nn::resize_rgb_bilinear(img, z.w, z.h, z.we, z.he);
+    float* enc = in.encoder.data();
+    nn::parallel_for((int64_t)z.he * z.we, [enc](int64_t lo, int64_t hi) {
+        for (int64_t p = lo; p < hi; ++p)
+            for (int c = 0; c < 3; ++c) enc[p * 3 + c] = (enc[p * 3 + c] - kMean[c]) / kStd[c];
+    }, /*min_chunk=*/16384);
+    // rgb * 2 - 1 and torch.linspace(-1, 1) over each axis.
+    in.detail.resize((size_t)z.w * z.h * 5);
+    nn::parallel_for(z.h, [&](int64_t y0, int64_t y1) {
+        for (int64_t y = y0; y < y1; ++y) {
+            const float gy = z.h > 1 ? -1.0f + 2.0f * (float)y / (float)(z.h - 1) : -1.0f;
+            for (int x = 0; x < z.w; ++x) {
+                const size_t i = (size_t)y * z.w + x;
+                float* d = &in.detail[i * 5];
+                for (int c = 0; c < 3; ++c) d[c] = img[i * 3 + c] * 2.0f - 1.0f;
+                d[3] = z.w > 1 ? -1.0f + 2.0f * (float)x / (float)(z.w - 1) : -1.0f;
+                d[4] = gy;
+            }
+        }
+    });
+    if (stage_dump().on()) {
+        if (shrunk.empty()) in.rgb.assign(rgb, rgb + (size_t)width * height * 3);
+        else in.rgb = std::move(shrunk);
+    }
+    return in;
+}
+
 struct Predictor::Impl {
     Network net;
 
@@ -81,41 +133,18 @@ struct Predictor::Impl {
         std::vector<float> work, out;
         float scale = 0.0f;
     };
-    Pass run(const float* rgb, int width, int height, int out_w, int out_h, const Options& o,
-             bool keep_work);
+    Pass run(const Input& in, bool keep_work);
 };
 
-Predictor::Impl::Pass Predictor::Impl::run(const float* rgb, int width, int height, int out_w,
-                                           int out_h, const Options& o, bool keep_work) {
+Predictor::Impl::Pass Predictor::Impl::run(const Input& in, bool keep_work) {
     NN_CHECK(net.loaded, "ssnet: no model loaded");
-    NN_CHECK(rgb && width > 0 && height > 0 && out_w > 0 && out_h > 0,
-             "ssnet: an empty image or output size");
+    NN_CHECK(in.width > 0 && in.height > 0 && in.out_width > 0 && in.out_height > 0 &&
+                 in.encoder.size() == (size_t)in.enc_width * in.enc_height * 3 &&
+                 in.detail.size() == (size_t)in.width * in.height * 5,
+             "ssnet: an input prepare() did not make");
     Pass pass;
-    const Size z = pass.z = working_size(width, height, o);
-    std::vector<float> shrunk;
-    const float* img = rgb;
-    if (z.w != width || z.h != height) {
-        shrunk = nn::resize_rgb_bilinear(rgb, width, height, z.w, z.h);
-        img = shrunk.data();
-    }
-    std::vector<float> enc = z.we == z.w && z.he == z.h
-                                 ? std::vector<float>(img, img + (size_t)z.w * z.h * 3)
-                                 : nn::resize_rgb_bilinear(img, z.w, z.h, z.we, z.he);
-    for (size_t i = 0; i < enc.size(); ++i) enc[i] = (enc[i] - kMean[i % 3]) / kStd[i % 3];
-    // rgb * 2 - 1 and torch.linspace(-1, 1) over each axis.
-    std::vector<float> detail((size_t)z.w * z.h * 5);
-    nn::parallel_for(z.h, [&](int64_t y0, int64_t y1) {
-        for (int64_t y = y0; y < y1; ++y) {
-            const float gy = z.h > 1 ? -1.0f + 2.0f * (float)y / (float)(z.h - 1) : -1.0f;
-            for (int x = 0; x < z.w; ++x) {
-                const size_t i = (size_t)y * z.w + x;
-                float* d = &detail[i * 5];
-                for (int c = 0; c < 3; ++c) d[c] = img[i * 3 + c] * 2.0f - 1.0f;
-                d[3] = z.w > 1 ? -1.0f + 2.0f * (float)x / (float)(z.w - 1) : -1.0f;
-                d[4] = gy;
-            }
-        }
-    });
+    const Size z = pass.z = {in.width, in.height, in.enc_width, in.enc_height};
+    const int out_w = in.out_width, out_h = in.out_height;
 
     const int C = net.channels;
     const bool resize = out_w != z.w || out_h != z.h;
@@ -128,15 +157,15 @@ Predictor::Impl::Pass Predictor::Impl::run(const float* rgb, int width, int heig
     // that starts taking scratch.
     net.arena.reserve(inputs + after + after / 32 + (8ull << 20));
     const uint64_t cap = net.arena.capacity();
-    static const nn::StageDump dump("SSNET_DUMP");
+    const nn::StageDump& dump = stage_dump();
     {
         vk::ArenaScope scope(net.arena);
         Tensor vit = nn::arena_tensor(net.arena, DType::F32, z.he, z.we, 3, 1, 3);
         Tensor det = nn::arena_tensor(net.arena, DType::F32, z.h, z.w, 5, 1, 3);
         Tensor raw = nn::arena_tensor(net.arena, DType::F32, z.h, z.w, C, 1, 3);
         Tensor scale = nn::arena_tensor(net.arena, DType::F32, 1);
-        nn::tensor_from_host(vit, enc.data(), (int64_t)enc.size());
-        nn::tensor_from_host(det, detail.data(), (int64_t)detail.size());
+        nn::tensor_from_host(vit, in.encoder.data(), (int64_t)in.encoder.size());
+        nn::tensor_from_host(det, in.detail.data(), (int64_t)in.detail.size());
         net.forward(vit, det, raw, net.scale_head ? scale : Tensor());
         if (keep_work || !resize || dump.on()) {
             pass.work.resize((size_t)z.h * z.w * C);
@@ -159,7 +188,7 @@ Predictor::Impl::Pass Predictor::Impl::run(const float* rgb, int width, int heig
                  z.he, (double)net.arena.highWater() / 1e6, (double)cap / 1e6);
 
     if (dump.on()) {
-        dump.host("rgb", img, {1, z.h, z.w, 3});
+        if (!in.rgb.empty()) dump.host("rgb", in.rgb.data(), {1, z.h, z.w, 3});
         const std::vector<float>& work = pass.work.empty() ? pass.out : pass.work;
         if (!work.empty()) dump.host("raw", work.data(), {1, z.h, z.w, C});
         dump.host("scale", &pass.scale, {1});
@@ -194,13 +223,21 @@ const Output* Predictor::output(const std::string& name) const {
     return nullptr;
 }
 
+std::vector<float> Predictor::forward(const Input& in) {
+    return std::move(impl_->run(in, false).out);
+}
+
 std::vector<float> Predictor::forward(const float* rgb, int width, int height, int out_w,
                                       int out_h, const Options& opts) {
-    return std::move(impl_->run(rgb, width, height, out_w, out_h, opts, false).out);
+    return forward(prepare(rgb, width, height, out_w, out_h, opts));
 }
 
 Geometry Predictor::geometry(const float* rgb, int width, int height, int out_w, int out_h,
                              const GeometryOptions& opts) {
+    return geometry(prepare(rgb, width, height, out_w, out_h, opts), opts);
+}
+
+Geometry Predictor::geometry(const Input& in, const GeometryOptions& opts) {
     NN_CHECK(loaded() && task() == Task::Geometry, "ssnet: no geometry model loaded");
     auto need = [&](const char* name, int channels) {
         const Output* o = output(name);
@@ -212,7 +249,8 @@ Geometry Predictor::geometry(const float* rgb, int width, int height, int out_w,
     const int sky = need("sky", 1), valid = need("valid", 1);
     const int C = channels();
 
-    Impl::Pass p = impl_->run(rgb, width, height, out_w, out_h, opts, true);
+    Impl::Pass p = impl_->run(in, true);
+    const int out_w = in.out_width, out_h = in.out_height;
     Geometry g;
     g.width = out_w;
     g.height = out_h;

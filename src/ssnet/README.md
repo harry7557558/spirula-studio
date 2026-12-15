@@ -33,11 +33,14 @@ contents, so the GUI's file check never decodes weights.
 The input goes in at the longest side `Options::max_side` (1008), each side
 rounded half-even to a multiple of 16, resized with the antialiased bilinear
 filter torch and PIL use (`nn::resize_rgb_bilinear`); the logits come back at
-the size asked for. At load, the transposed-conv weights are repacked for
-`nn::conv_transpose_patch`, and the two convs that read a concatenation
-(`up_half.0`, `fine.0`) are split in two and summed, so the concat never
-exists. `Network::planArena` mirrors every allocation of a pass; `Predictor`
-reserves that plus a small margin and checks it after the pass.
+the size asked for. `ssnet::prepare` is that resize and normalization alone,
+with no device, so a caller makes the next frame's input while a pass runs
+(`sam::Masker::prepare`, `app::GeometryModel::prepareInputs`). At load, the
+transposed-conv weights are repacked for `nn::conv_transpose_patch`, and the
+two convs that read a concatenation (`up_half.0`, `fine.0`) are split in two
+and summed, so the concat never exists. `Network::planArena` mirrors every
+allocation of a pass; `Predictor` reserves that plus a small margin and checks
+it after the pass.
 
 ### Precision
 

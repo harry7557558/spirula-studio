@@ -116,6 +116,22 @@ const std::vector<std::string>& mask_class_names();
 // Whether a phrase names one of them, by name or synonym (people, car, window).
 bool is_mask_class(const std::string& phrase);
 
+// One frame between Masker's three steps; opaque.
+class MaskStage {
+public:
+    MaskStage();
+    ~MaskStage();
+    MaskStage(MaskStage&&) noexcept;
+    MaskStage& operator=(MaskStage&&) noexcept;
+    // Why the last step on this frame failed.
+    const std::string& error() const;
+
+private:
+    friend class Masker;
+    struct Data;
+    std::unique_ptr<Data> d_;
+};
+
 class Masker {
 public:
     Masker();
@@ -130,6 +146,15 @@ public:
     // matches, -1 counting 0, 1, 2 (src/sam/README.md, "Clicked objects").
     bool run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_out,
              int64_t frame_id = -1, sam::Mask* features_out = nullptr);
+
+    // run() in three steps, so one frame's host work can overlap another's
+    // model pass. prepare() and finish() touch no model and may run on any
+    // thread beside infer(), which takes frames in order on one thread.
+    bool prepare(const nn::Image& image, MaskStage& stage) const;
+    bool infer(const nn::Image& image, MaskStage& stage, int64_t frame_id = -1,
+               bool features = false);
+    bool finish(MaskStage& stage, sam::Mask& out, sam::Result* overlay_out,
+                sam::Mask* features_out = nullptr) const;
 
     const std::string& lastError() const;
     sam::Session& session();

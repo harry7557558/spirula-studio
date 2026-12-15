@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,21 @@ struct GeometryPrediction {
 };
 
 class GeometryWarp;
+
+// The host work a family does on a face before its device pass, made ahead by
+// GeometryModel::prepareInputs. Empty for a family without any to split off.
+class GeometryInputs {
+public:
+    GeometryInputs();
+    ~GeometryInputs();
+    GeometryInputs(GeometryInputs&&) noexcept;
+    GeometryInputs& operator=(GeometryInputs&&) noexcept;
+
+private:
+    friend class GeometryModel;
+    struct Data;
+    std::unique_ptr<Data> d_;
+};
 
 // Face k of a planned warp: its size and the pinhole it is. Wanting both maps
 // by default -- the caller turns off what it is not writing.
@@ -91,8 +107,14 @@ public:
 
     // The answers predict() gives one at a time, for faces of one frame or of
     // several. Marigold v2 runs those of a size as one batch.
+    // `prepared`, from prepareInputs on the same faces, is used where it holds a face.
     std::vector<GeometryPrediction> predictBatch(const std::vector<const float*>& rgb,
-                                                 const std::vector<GeometryRequest>& reqs);
+                                                 const std::vector<GeometryRequest>& reqs,
+                                                 GeometryInputs* prepared = nullptr);
+    // What predictBatch would make of these faces before the device, on any
+    // thread beside a prediction (Spirula geometry: the resize and normalize).
+    GeometryInputs prepareInputs(const std::vector<const float*>& rgb,
+                                 const std::vector<GeometryRequest>& reqs) const;
     // Faces of this request's size one batch should hold; 1 where batching
     // buys nothing.
     int batchCapacity(const GeometryRequest& req);
