@@ -70,28 +70,6 @@ std::string lens_label(const std::string& lens) {
     return lens;
 }
 
-// The lens a frame was taken through: the deepest folder holding it, then the
-// photo group of its size (either way round), then a Mapping-table row.
-const PreviewLens& frame_lens(const std::vector<PreviewLens>& lenses,
-                              const std::string& folder, int w, int h) {
-    size_t best = 0;
-    long best_score = -1;
-    for (size_t i = 0; i < lenses.size(); i++) {
-        const PreviewLens& l = lenses[i];
-        const size_t n = l.folder.size();
-        const bool holds = n == 0 || folder == l.folder ||
-                           (folder.size() > n && folder.compare(0, n, l.folder) == 0 && folder[n] == '/');
-        if (!holds) continue;
-        const bool sized = (l.width == w && l.height == h) || (l.width == h && l.height == w);
-        const long score = (long)n * 4 + (sized ? 2 : 0) + (l.has_start ? 1 : 0);
-        if (score > best_score) {
-            best = i;
-            best_score = score;
-        }
-    }
-    return lenses[best];
-}
-
 // A frame's lens as the screen describes it, the Mapping table's starting values
 // included. `known` comes back false when the focal length had to be guessed.
 app::GeometryCamera lens_camera(const PreviewLens& l, int w, int h, bool& known) {
@@ -223,6 +201,7 @@ struct GeometryPanel::Job {
 #ifdef SS_TOOL_GEOMETRY
     app::GeometryModel pred;
     std::string loaded_model;
+    std::string loaded_weights;
     // The identity the predictor above was loaded for. A device change forces a
     // reload, and GeometryModel::load then rejects it until a restart anyway.
     std::string loaded_device;
@@ -392,7 +371,7 @@ void GeometryPanel::start_job(const GeometryJob& settings) {
                     std::vector<std::string> all;
                     collect_preview_frames(j.src, src.is_video ? 8 : 12, frames,
                                            all, _cancel);
-                    if (lenses) j.lenses = lenses();
+                    if (lenses) j.lenses = lenses(_cancel);
                     if (j.lenses.empty()) j.lenses.push_back(PreviewLens{});
                 }
                 if (_cancel.load()) return;
@@ -465,7 +444,7 @@ void GeometryPanel::start_job(const GeometryJob& settings) {
                                 settings.split != 1;
             if (!have_cam) {
                 const std::string folder = frame_folder(j.src, frame);
-                const PreviewLens& l = frame_lens(j.lenses, folder, j.frame.w, j.frame.h);
+                const PreviewLens& l = preview_lens_for_frame(j.lenses, folder, frame.path);
                 bool known = true;
                 cam = lens_camera(l, j.frame.w, j.frame.h, known);
                 const std::string note =
@@ -481,7 +460,9 @@ void GeometryPanel::start_job(const GeometryJob& settings) {
             // ---- the model ----
             // Before the warp: which input sizes round-trip is a property of
             // the network, and the run loads it in the same order.
+            const std::string weights = geometry_weights_revision(settings.model);
             const bool just_loaded = j.loaded_model != settings.model ||
+                                     j.loaded_weights != weights ||
                                      j.loaded_device != settings.device_uuid;
             if (just_loaded) {
                 const std::string own = geometry_own_weights_missing(settings.model);
@@ -497,6 +478,7 @@ void GeometryPanel::start_job(const GeometryJob& settings) {
                 // Carry the frozen UUID through the load; do not re-rank here.
                 j.pred.load(settings.model, settings.device_uuid);
                 j.loaded_model = settings.model;
+                j.loaded_weights = weights;
                 j.loaded_device = settings.device_uuid;
             }
             if (_cancel.load()) return;

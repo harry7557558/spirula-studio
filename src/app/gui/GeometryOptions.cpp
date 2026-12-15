@@ -100,17 +100,19 @@ PreviewLenses GuiApp::preview_lenses(size_t input) {
         lenses.push_back(std::move(l));
     }
     // Frame sizes come from a cache only this thread may touch.
-    std::vector<LensRow> rows = lens_table_rows();
     std::map<std::pair<size_t, int>, std::pair<int, int>> sizes;
-    for (const LensRow& r : rows) {
+    for (const LensRow& r : lens_rows(_sources, _sfm_job.prep.pano, _sfm_job.camera_model)) {
         const PrepInput& in = _sources[r.input];
         int w = 0, h = 0;
         if (r.sub < 0) input_pixel_size(in.path, in.is_video, w, h);
         else input_pixel_size((fs::path(in.path) / in.subcameras[(size_t)r.sub].rel).string(), false, w, h);
         sizes[{r.input, r.sub}] = {w, h};
     }
-    return [sources = _sources, rows = std::move(rows), sizes = std::move(sizes),
-            first = first_lens_prior(_sfm_job), input, lenses = std::move(lenses)] {
+    return [sources = _sources, sizes = std::move(sizes), pano = _sfm_job.prep.pano,
+            model = _sfm_job.camera_model, per_image = _sfm_job.camera_mode == 2,
+            turn = _photo_import == PhotoImport::ConvertJpeg, scans = &_photo_groups,
+            first = first_lens_prior(_sfm_job), input, lenses = std::move(lenses)]
+           (const std::atomic<bool>& cancel) {
         const LensFrameSize size = [&](const LensRow& r, int& w, int& h) {
             const auto it = sizes.find({r.input, r.sub});
             w = it == sizes.end() ? 0 : it->second.first;
@@ -119,6 +121,15 @@ PreviewLenses GuiApp::preview_lenses(size_t input) {
         };
         std::vector<PreviewLens> out = lenses;
         if (input >= sources.size()) return out;
+        const PhotoGroupLookup photos = [&](const PrepInput& in, int sub,
+                                            const std::string&) -> const PhotoScan* {
+            const fs::path dir = sub < 0 ? fs::path(in.path) : fs::path(in.path) / in.subcameras[(size_t)sub].rel;
+            std::error_code ec;
+            if (cancel.load() || !in.scan.empty() || !fs::is_directory(dir, ec)) return nullptr;
+            return scans->get(dir.string(), turn, &cancel);
+        };
+        const std::vector<LensRow> rows = lens_rows(sources, pano, model, photos, per_image);
+        if (cancel.load()) return out;
         const std::vector<LensResolved> res =
             resolve_lens_rows(rows, sources, first, factory_lookup_now(), size);
         const PrepInput& in = sources[input];
@@ -127,13 +138,11 @@ PreviewLenses GuiApp::preview_lenses(size_t input) {
             if (r.input != input) continue;
             PreviewLens l;
             const std::string sub = r.sub >= 0 ? in.subcameras[(size_t)r.sub].rel : std::string();
-            if (!r.lens.empty() && r.lens[0] == '@')   // a photo group, under its folder
+            if (!r.lens.empty() && r.lens[0] == '@') {
                 l.folder = sub.empty() || r.group.dir.empty() ? sub + r.group.dir : sub + "/" + r.group.dir;
-            else
+                l.photos = r.group.members;
+            } else {
                 l.folder = r.lens.empty() ? sub : r.lens;
-            if (r.split) {
-                l.width = r.group.width;
-                l.height = r.group.height;
             }
             l.model = r.model;
             l.has_start = true;

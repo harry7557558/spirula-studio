@@ -29,6 +29,7 @@ struct GeometryJob {
     std::string worker_devices;
     // A model id (geometry_models()) or a path to an .onnx, .pt or .sswp file.
     std::string model = "spirula-geometry-base";
+    std::string weights_revision;
     int  max_size = 1008;         // longest side of the maps, and of one face; follows the model
     int  num_tokens = 3600;       // MoGe's ViT budget; Metric3D ignores it
     bool want_normal = true;
@@ -61,6 +62,7 @@ const std::vector<GeometryModel>& geometry_models();
 bool geometry_model_cached(const std::string& id);
 // The size the model runs at unless the user typed one (app::default_geometry_size).
 int geometry_default_size(const std::string& id);
+std::string geometry_weights_revision(const std::string& id);
 
 // The weights file `id` reads that the user brings (app/OwnWeights.h): the id
 // itself, or MoGe-2 ViT-B for Marigold's depth; empty for a path or a download.

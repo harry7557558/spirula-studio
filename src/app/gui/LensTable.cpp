@@ -194,8 +194,10 @@ PhotoScan scan_photo_groups(const std::string& dir, bool turn) {
     out.collection = cs.mode_switched;
     std::map<uint32_t, PhotoGroup> by_id;
     std::map<uint32_t, std::vector<double>> focals;
+    std::map<uint32_t, std::vector<std::string>> paths;
     for (size_t i = 0; i < images.size(); i++) {
         PhotoGroup& g = by_id[cs.ids[i]];
+        paths[cs.ids[i]].push_back(files[file_of[i]].lexically_normal().generic_string());
         if (g.images++ == 0) {
             g.dir = sfm::detail::parentPath(images[i].name);
             g.width = feats[i].width;
@@ -212,6 +214,9 @@ PhotoScan scan_photo_groups(const std::string& dir, bool turn) {
         }
     }
     for (auto& [id, g] : by_id) {
+        auto& members = paths[id];
+        std::sort(members.begin(), members.end());
+        g.members = std::make_shared<const std::vector<std::string>>(std::move(members));
         std::vector<double>& f = focals[id];
         if (!f.empty()) {
             std::sort(f.begin(), f.end());
@@ -238,6 +243,30 @@ PhotoScan scan_photo_groups(const std::string& dir, bool turn) {
     (void)turn;
 #endif
     return out;
+}
+
+const PreviewLens& preview_lens_for_frame(const std::vector<PreviewLens>& lenses,
+                                          const std::string& folder, const std::string& path) {
+    const std::string photo = fs::path(path).lexically_normal().generic_string();
+    const PreviewLens* best = &lenses.front();
+    long best_score = -1;
+    for (const PreviewLens& lens : lenses) {
+        if (lens.photos) {
+            if (std::binary_search(lens.photos->begin(), lens.photos->end(), photo))
+                return lens;
+            continue;
+        }
+        const size_t n = lens.folder.size();
+        const bool holds = n == 0 || folder == lens.folder ||
+                           (folder.size() > n && folder.compare(0, n, lens.folder) == 0 &&
+                            folder[n] == '/');
+        const long score = (long)n * 2 + (lens.has_start ? 1 : 0);
+        if (holds && score > best_score) {
+            best = &lens;
+            best_score = score;
+        }
+    }
+    return *best;
 }
 
 std::vector<LensRow> lens_rows(const std::vector<PrepInput>& inputs,
@@ -614,11 +643,12 @@ const FactoryFit* FactoryLensProbe::get(const std::string& path, int track,
                       [=](FactoryFit& out) { return fit_factory_lens(path, track, model, out); });
 }
 
-const PhotoScan* PhotoGroupProbe::get(const std::string& dir, bool turn) {
+const PhotoScan* PhotoGroupProbe::get(const std::string& dir, bool turn,
+                                     const std::atomic<bool>* cancel) {
     return _cache.get(dir + (turn ? "\nturn" : ""), [=](PhotoScan& out) {
         out = scan_photo_groups(dir, turn);
         return true;
-    });
+    }, cancel);
 }
 
 }  // namespace gui

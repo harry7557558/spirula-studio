@@ -27,19 +27,8 @@
 
 namespace gui {
 
-// One lens of the input, as the screen describes it before anything is
-// reconstructed: its model and, where the Mapping table has a row, the
-// intrinsics the run starts from.
-struct PreviewLens {
-    std::string folder;          // under the input, or a lens folder ("cam0"); "" for all
-    int width = 0, height = 0;   // a photo group's frame size; 0 for any
-    std::string model;           // kSfmCameraModels
-    float focal_factor = 0.0f;   // of the frame width; 0 for none
-    bool has_start = false;
-    LensResolved start;
-};
 // Called on the panel's worker: a factory calibration is a file read and a fit.
-using PreviewLenses = std::function<std::vector<PreviewLens>()>;
+using PreviewLenses = std::function<std::vector<PreviewLens>(const std::atomic<bool>&)>;
 
 class GeometryPanel {
 public:

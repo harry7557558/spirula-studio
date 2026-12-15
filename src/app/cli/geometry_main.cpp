@@ -33,6 +33,8 @@
 #include "nn/core/Log.h"
 #include "nn/core/Parallel.h"
 #include "nn/io/Image.h"
+#include "nn/io/OwnWeights.h"
+#include "ssnet/Ssnet.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1121,11 +1123,19 @@ int spirula_geometry_main(int argc, char** argv) {
             if (const int rc = install_model(o.model, o.want_depth, o.want_normal)) return rc;
         }
 
+        const bool native_frames = app::geometry_reads_distorted_frames(o.model);
+        const std::string model_path = native_frames ? ssnet::resolve_model(o.model) : o.model;
+        std::string model_key = o.model;
+        if (native_frames) {
+            const std::string sha = nn::weights_sha256(model_path);
+            NN_CHECK(!sha.empty(), "cannot hash geometry weights %s", model_path.c_str());
+            model_key += "|" + sha;
+        }
         uint64_t model_host_bytes = 0;
         int patch = 0;
         if (!worker_devices.empty()) {
             patch = app::geometry_model_preflight(
-                o.model, o.want_depth, o.want_normal, model_host_bytes);
+                model_path, o.want_depth, o.want_normal, model_host_bytes);
             const size_t children = std::min(worker_devices.size(), (size_t)N);
             if (geometry_serial_fallback(worker_memory_set, model_host_bytes,
                                          o.worker_memory, children)) {
@@ -1137,12 +1147,11 @@ int spirula_geometry_main(int argc, char** argv) {
         }
         app::GeometryModel pred;
         if (o.worker_devices.empty()) {
-            pred.load(o.model, selector, o.want_depth, o.want_normal);
+            pred.load(model_path, selector, o.want_depth, o.want_normal);
             patch = pred.sizeGranularity();
         }
 
         // ---- camera plans --------------------------------------------------
-        const bool native_frames = app::geometry_reads_distorted_frames(o.model);
         auto make_warp = [&](size_t g) {
             app::GeometryWarp warp;
             const int64_t i = group_first[g];
@@ -1302,7 +1311,7 @@ int spirula_geometry_main(int argc, char** argv) {
                              const spirula::ImageColor* color) {
             const auto linear = color ? color->linear : o.image_is_linear;
             return source + "|" + camera + "|" +
-                o.model + "|" + std::to_string(warp.out_w) + "," +
+                model_key + "|" + std::to_string(warp.out_w) + "," +
                 std::to_string(warp.out_h) + "," + std::to_string(warp.faces) + "|" +
                 std::to_string(o.max_size) + "," + std::to_string(o.num_tokens) + "," +
                 std::to_string(o.refine_steps) + "," + std::to_string((int)o.split) + "," +

@@ -1046,6 +1046,8 @@ StepFields model_fields(const ColmapJob& job, const PrepJob& p) {
 StepFields geometry_fields(const GeometryJob& g) {
     StepFields f;
     add(f, "geometry_model", "", g.model);
+    if (!g.weights_revision.empty())
+        add(f, "geometry_weights", "", "#" + g.weights_revision);
     add(f, "geometry_max_size", "", num(g.max_size));
     if (g.model.rfind("moge", 0) == 0) add(f, "geometry_tokens", "", num(g.num_tokens));
     add(f, "ray_depth", "", num(g.ray_depth));

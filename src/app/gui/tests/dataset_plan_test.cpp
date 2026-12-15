@@ -1079,12 +1079,16 @@ int main() {
         j.geometry.enable = true;
         j.geometry.want_normal = true;
         j.geometry.want_depth = false;
+        j.geometry.weights_revision = "original";
         fs::create_directories(ws / "normals");
         touch(ws / "normals" / "cam0" / "00010.png");
         StepRecorder rec(ws.string(), read_dataset_record(ws.string()));
         rec.begin(Step::Geometry, geometry_fields(j.geometry), {"normal"});
         rec.finish(Step::Geometry);
         expect(plan(j)[Step::Geometry].act == Act::Reuse, "maps that are there are reused");
+        j.geometry.weights_revision = "replacement";
+        expect(plan(j)[Step::Geometry].act == Act::Redo, "replacing weights redoes the maps");
+        j.geometry.weights_revision = "original";
         j.geometry.want_depth = true;
         const DatasetPlan add = plan(j);
         expect(add[Step::Geometry].act == Act::Run && add[Step::Geometry].adds &&
@@ -1860,6 +1864,21 @@ int main() {
         expect(prr[0].focal.exif && prr[0].focal_px == 3637 && !prr[0].exact && prr[1].focal.exif &&
                    prr[1].focal_ref_w == 3744,
                "each group starts at its EXIF focal, not held");
+        scan.groups[1].width = land.width;
+        scan.groups[1].height = land.height;
+        scan.groups[1].rank = 1;
+        scan.groups[0].members = std::make_shared<const std::vector<std::string>>(
+            std::vector<std::string>{"/photos/hall/wide.jpg"});
+        scan.groups[1].members = std::make_shared<const std::vector<std::string>>(
+            std::vector<std::string>{"/photos/hall/tele.jpg"});
+        const auto same_size = lens_rows(ph.prep.inputs, ph.prep.pano, ph.camera_model, look);
+        std::vector<PreviewLens> lenses(3);
+        lenses[1].photos = same_size[0].group.members;
+        lenses[2].photos = same_size[1].group.members;
+        expect(&preview_lens_for_frame(lenses, "", "/photos/hall/tele.jpg") == &lenses[2] &&
+                   &preview_lens_for_frame(lenses, "", "/photos/hall/wide.jpg") == &lenses[1] &&
+                   &preview_lens_for_frame(lenses, "", "/photos/hall/unknown.jpg") == &lenses[0],
+               "the preview matches each same-size photo to its own group");
         SfmJob ph2 = ph;
         ph2.prep.inputs[0].lens_priors["@" + port.key()].focal = "3900";
         expect(!(model_fields(ph) == model_fields(ph2)),

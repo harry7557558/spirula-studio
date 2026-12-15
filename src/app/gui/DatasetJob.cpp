@@ -235,6 +235,9 @@ void GuiApp::sync_dataset_jobs() {
     _sfm_job.mask_features = _colmap_job.mask_features = _mask_features;
     // The same step either way: `spirula geometry` over the finished dataset.
     _sfm_job.geometry = _colmap_job.geometry = _geometry;
+    if (_geometry.enable)
+        _sfm_job.geometry.weights_revision = _colmap_job.geometry.weights_revision =
+            geometry_weights_revision(_geometry.model);
     _sfm_job.geometry.worker_devices = _colmap_job.geometry.worker_devices = resolved_worker_devices();
     _sfm_job.dense = _colmap_job.dense = _dense;
     if (_redo_dense || _dense_rebuild) _sfm_job.dense.config.rebuild = _colmap_job.dense.config.rebuild = true;

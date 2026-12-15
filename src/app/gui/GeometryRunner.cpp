@@ -7,6 +7,7 @@
 #include "app/OwnWeights.h"
 #include "app/gui/FetchSource.h"
 #include "app/gui/Subprocess.h"
+#include "core/FileStamp.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Geometry.h"
@@ -19,6 +20,7 @@
 #include "metric3d/model/Variants.h"
 #include "moge/model/Variants.h"
 #include "nn/Device.h"
+#include "nn/io/OwnWeights.h"
 #include "ssnet/Ssnet.h"
 #endif
 
@@ -177,6 +179,27 @@ int geometry_default_size(const std::string& id) {
 #else
     (void)id;
     return 1064;
+#endif
+}
+
+std::string geometry_weights_revision(const std::string& id) {
+#ifdef SS_TOOL_GEOMETRY
+    const nn::FetchFile* published = pack_download(id);
+    if (!published && !app::geometry_reads_distorted_frames(id)) return {};
+    const std::string path = published ? app::own_weights_path(id) : id;
+    if (path.empty()) return published->sha256;
+    const std::string stamp = spirula::size_time_stamp(path);
+    if (stamp.empty()) return published ? published->sha256 : std::string();
+    thread_local std::string last_path, last_stamp, sha;
+    if (last_path != path || last_stamp != stamp || sha.empty()) {
+        sha = nn::weights_sha256(path);
+        last_path = path;
+        last_stamp = stamp;
+    }
+    return sha;
+#else
+    (void)id;
+    return {};
 #endif
 }
 
