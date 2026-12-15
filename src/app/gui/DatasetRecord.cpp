@@ -137,6 +137,7 @@ StepRecord decode_step(const JsonValue& v) {
                     {e.arr[0].as_string(), e.arr[1].as_string(), e.arr[2].as_string()});
     if (const JsonValue* m = v.find("made"); m && m->is_array())
         for (const JsonValue& e : m->arr) r.made.push_back(e.as_string());
+    r.replaces = v.find("replaces") && v.find("replaces")->as_bool();
     if (const JsonValue* cs = v.find("captures"); cs && cs->is_array())
         for (const JsonValue& c : cs->arr) {
             PrepCapture pc;
@@ -169,6 +170,7 @@ JsonValue encode_step(const StepRecord& r) {
         for (const std::string& m : r.made) made.arr.push_back(str(m));
         set(v, "made", std::move(made));
     }
+    if (r.replaces) set(v, "replaces", boolean(true));
     if (!r.captures.empty()) {
         JsonValue captures = array();
         for (const PrepCapture& pc : r.captures) {
@@ -238,7 +240,7 @@ void write_record_settings(const std::string& workspace,
     const JsonValue* steps = root.find("steps");
     const JsonValue* mask_step = steps ? steps->find(kStepNames[masks]) : nullptr;
     const JsonValue* complete = mask_step ? mask_step->find("complete") : nullptr;
-    const JsonValue* marker = root.find("masks_snapshot_complete");
+    const JsonValue* marker = root.find("masks_snapshot_by_step");
     const bool have_completed_masks = complete && complete->as_bool();
     const bool launch = source == RecordSettingsSource::Launch;
     const bool upgrade_masks = launch && !(marker && marker->as_bool());
@@ -265,7 +267,7 @@ void write_record_settings(const std::string& workspace,
         set(root, slot, std::move(by_step));
     }
     if (upgrade_masks && have_completed_masks)
-        set(root, "masks_snapshot_complete", boolean(true));
+        set(root, "masks_snapshot_by_step", boolean(true));
     set(root, "settings", std::move(settings));
     set(root, "inputs", std::move(inputs));
     write_root(workspace, root);
@@ -294,8 +296,8 @@ void write_step_record(const std::string& workspace, Step step,
     JsonValue steps = object_at(root, "steps");
     set(steps, kStepNames[(int)step], encode_step(rec));
     set(root, "steps", std::move(steps));
-    if (step == Step::Masks && rec.complete && mask_inputs.is_object()) {
-        set(root, "masks_snapshot_complete", boolean(true));
+    if (step == Step::Masks && mask_inputs.is_object()) {
+        set(root, "masks_snapshot_by_step", boolean(true));
         JsonValue inputs = object_at(root, "step_inputs");
         set(inputs, "masks", std::move(mask_inputs));
         set(root, "step_inputs", std::move(inputs));

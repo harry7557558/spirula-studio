@@ -1196,7 +1196,7 @@ int main() {
         const fs::path record_file = w / kDatasetRecordFile;
         JsonValue legacy = json_parse_file(record_file.string());
         legacy.obj.erase(std::remove_if(legacy.obj.begin(), legacy.obj.end(),
-            [](const auto& pair) { return pair.first == "masks_snapshot_complete"; }), legacy.obj.end());
+            [](const auto& pair) { return pair.first == "masks_snapshot_by_step"; }), legacy.obj.end());
         for (auto& [name, step_inputs] : legacy.obj)
             if (name == "step_inputs")
                 step_inputs.obj.erase(std::remove_if(step_inputs.obj.begin(), step_inputs.obj.end(),
@@ -1280,12 +1280,23 @@ int main() {
 
         StepRecorder record(w.string(), read_dataset_record(w.string()), {settings, draft});
         redo.prep.mask_clicks.emplace_back().x = 0.75f;
+        apply_masks_plan(plan(redo)[Step::Masks], redo.prep);
         record.begin_masks(redo.prep);
-        expect(still_uses_old_drawing() == std::make_pair(true, Act::Redo),
-               "an interrupted redo restores the old drawing and plans a redo");
+        auto resumes_new_drawing = [&] {
+            SfmJob back = video_job(w);
+            const DatasetRecord saved = read_dataset_record(w.string());
+            restore_record_inputs(saved, back.prep, back.camera_model);
+            const JsonValue* border = saved.settings.find("mask_border");
+            const StepPlan masks = plan(back)[Step::Masks];
+            return back.prep.inputs[0].stencil.mask.shapes.empty() &&
+                   back.prep.mask_clicks.size() == 1 && back.prep.mask_clicks[0].x == 0.75f &&
+                   border && !border->as_bool() && masks.act == Act::Redo &&
+                   masks.why == Why::Resume;
+        };
+        expect(resumes_new_drawing(),
+               "an interrupted redo restores its drawing, clicks and settings and redoes them all");
         write_record_settings(w.string(), settings, draft, masks_only);
-        expect(still_uses_old_drawing() == std::make_pair(true, Act::Redo),
-               "launching again after interruption preserves the last completed drawing and clicks");
+        expect(resumes_new_drawing(), "launching again after interruption keeps that drawing");
         record.finish(Step::Masks);
         SfmJob back = ran;
         const DatasetRecord finished = read_dataset_record(w.string());

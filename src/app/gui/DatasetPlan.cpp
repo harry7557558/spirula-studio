@@ -1306,6 +1306,8 @@ DatasetPlan plan_dataset(const PlanJob& job, const WorkspaceState& ws,
         } else {
             compare(mk, rm, diff(rm.fields, now, masks_adopted));
             if (mk.act == Act::Reuse && masks_adopted) mk.why = Why::InDataset;
+            // Resuming skips masks on disk, and an interrupted redo left old ones among them.
+            if (mk.act == Act::Run && rm.replaces) set(mk, Act::Redo, Why::Resume);
         }
     }
 
@@ -1674,7 +1676,7 @@ StepRecorder::StepRecorder(std::string workspace, const DatasetRecord& rec, Mask
     for (int k = 0; k < kNumSteps; k++) _ids[k] = rec.steps[k].id;
 }
 
-void StepRecorder::begin(Step s, StepFields fields, std::vector<std::string> made) {
+StepRecord& StepRecorder::open(Step s, StepFields fields, std::vector<std::string> made) {
     StepRecord r;
     r.present = true;
     r.id = new_step_id();
@@ -1685,13 +1687,19 @@ void StepRecorder::begin(Step s, StepFields fields, std::vector<std::string> mad
     if (s == Step::Geometry) r.model_id = _ids[(int)Step::Model];
     if (s == Step::Dense) { r.model_id = _ids[(int)Step::Model]; r.masks_id = _ids[(int)Step::Masks]; }
     _ids[(int)s] = r.id;
-    _open[(int)s] = r;
-    write_step_record(_ws, s, r);
+    _open[(int)s] = std::move(r);
+    return _open[(int)s];
+}
+
+void StepRecorder::begin(Step s, StepFields fields, std::vector<std::string> made) {
+    write_step_record(_ws, s, open(s, std::move(fields), std::move(made)));
 }
 
 void StepRecorder::begin_masks(const PrepJob& job) {
-    _mask_inputs = mask_record_inputs(_mask_draft.inputs, job, _ws);
-    begin(Step::Masks, masks_fields(job));
+    StepRecord& r = open(Step::Masks, masks_fields(job));
+    r.replaces = job.redo_masks;
+    write_step_record(_ws, Step::Masks, r, mask_record_inputs(_mask_draft.inputs, job, _ws),
+                      _mask_draft.settings);
 }
 
 void StepRecorder::note(Step s, const std::string& made) {
@@ -1706,10 +1714,7 @@ void StepRecorder::finish(Step s, std::vector<PrepCapture> captures) {
     if (!r.present) return;
     r.complete = true;
     r.captures = std::move(captures);
-    if (s == Step::Masks)
-        write_step_record(_ws, s, r, std::move(_mask_inputs), _mask_draft.settings);
-    else
-        write_step_record(_ws, s, r);
+    write_step_record(_ws, s, r);
     r = StepRecord{};
 }
 

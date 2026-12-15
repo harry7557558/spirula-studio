@@ -41,6 +41,8 @@ struct StepRecord {
     StepFields fields;
     // Geometry: the kinds of map it finished, "normal" / "depth".
     std::vector<std::string> made;
+    // Masks: started over older masks, which resuming would keep where not yet redone.
+    bool replaces = false;
     // Frames: the videos they were cut from. Not a field: how the stems were
     // numbered follows from the fields, it does not decide a reuse.
     std::vector<PrepCapture> captures;
@@ -58,7 +60,7 @@ struct DatasetRecord {
     // step left it: one that kept the reconstruction does not speak for it.
     JsonValue settings;
     // encode_record_inputs, as the last run started, and as the run that
-    // made each step did.
+    // made each step did; for Masks, as it started making them.
     JsonValue inputs;
     JsonValue step_inputs[kNumSteps];
     StepRecord steps[kNumSteps];
@@ -69,13 +71,17 @@ struct DatasetRecord {
 // Never throws: an unreadable file is no record.
 DatasetRecord read_dataset_record(const std::string& workspace);
 
-// Frame review preserves the Masks draft. Masks snapshots are published with completion.
-enum class RecordSettingsSource { Launch, FrameReview };
+enum class RecordSettingsSource { Launch, FrameReview };   // review keeps the launch's Masks draft
+
+// Each rewrites only its own part of the file. `makes` names the steps the run
+// starting now makes, which the settings are then recorded as making; Masks'
+// copy is written by write_step_record when that step starts.
 void write_record_settings(const std::string& workspace,
                            const std::string& settings_json,
                            const std::string& inputs_json,
                            const bool makes[kNumSteps],
                            RecordSettingsSource source = RecordSettingsSource::Launch);
+// With `mask_inputs`, also records the inputs and settings the masks are made from.
 void write_step_record(const std::string& workspace, Step step,
                        const StepRecord& rec, JsonValue mask_inputs = {},
                        const std::string& mask_settings_json = {});

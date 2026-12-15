@@ -20,8 +20,11 @@ runs.
 `<workspace>/.spirula-dataset.json` (`DatasetRecord.h`) holds two things:
 
 - **The panel's settings** -- the preset field table plus the input rows
-  (lens per row, rate, rig, order, clicks) -- kept once as the last run
-  started and once per step as the run that *made* that step started. Reading
+  (lens per row, rate, rig, order, drawn areas, clicks) -- kept once as the
+  last run started and once per step as the run that *made* that step started.
+  The masks' copy is written when the run starts making masks, not when it is
+  launched: a run stopped before then, or paused to review its frames, leaves
+  the drawing and settings the masks on disk were made with. Reading
   merges them by step: a setting that feeds the reconstruction is taken from
   the run that built the reconstruction, so a run that kept the model with
   other settings on screen does not speak for it. Which step a preset key
@@ -104,7 +107,7 @@ Per step, in order, the first that applies:
 | the reconstruction is made again | -- | -- | -- | redo |
 | no record | **redo, ask**¹ | reuse | reuse | check maps, add what is missing² |
 | made from an older output of the step before | -- | redo | redo | redo |
-| record incomplete, same fields | finish | finish | finish | finish |
+| record incomplete, same fields | finish | finish⁴ | finish | finish |
 | video frames with no timing, record incomplete | redo³ | -- | -- | -- |
 | fields differ | **redo, ask** | redo | **redo, ask** | redo |
 | same fields | reuse | reuse | reuse | reuse, or add kinds |
@@ -115,6 +118,9 @@ Dataset images and photographs read in place are reused by the first row.
 ³ An extraction that was interrupted: a video's frames cannot be told finished
 from half written, so they are made again -- without asking, since nothing
 finished is lost. The list says "the last run was interrupted".
+⁴ Unless the interrupted run was replacing older masks (`StepRecord::replaces`):
+resuming skips masks already on disk, and some of them would be the old ones.
+They are all made again, and the list says "the last run was interrupted".
 
 "Ask" is the confirmation before the run: frames re-extracted or a
 reconstruction rebuilt that nobody asked to redo. It names those steps with
@@ -219,6 +225,14 @@ kept feature points out of the old masks would come out slightly different
 with the new ones, but not by enough to spend the hour, and "Reconstruct
 again" is one tick away. The fields that say whether masks reach the
 reconstruction at all are soft for the same reason.
+
+The record keeps each input's drawn areas exactly as drawn: shapes, image,
+fisheye border and shrink, per-camera lists, and each row's follow and
+shared-circle choices. A lens border generated from a 360 file's lens choice is
+not kept; it comes back from the restored choice. A record from before drawings
+were kept restores none of them, so its masks read as made with other settings
+until the same areas are drawn again, and it takes the drawing only when masks
+are next made.
 
 Mask files are also written only when their bytes change, so a pass that
 produces the same mask -- the border stencil applied again -- leaves its
