@@ -393,8 +393,11 @@ bool GuiApp::launch_dataset_job() {
     app::set_crash_note("building dataset " + _workspace);
     // The runner takes the dense settings when that step starts, after the request is forgotten.
     _dense_rebuild = _redo_dense;
+    MaskRecordDraft mask_draft;
+    mask_draft.inputs = encode_record_inputs({_sources, _mask.clicks}, _workspace);
     sync_dataset_jobs();
     save_run_stencils();
+    mask_draft.settings = dataset_settings_json(capture_dataset_settings());
     {
         const DatasetPlan& plan = dataset_plan();
         bool made[kNumSteps];
@@ -402,8 +405,7 @@ bool GuiApp::launch_dataset_job() {
         // Sorting leaves the frames as they were made but is what they are
         // now: the rule's settings come back with the dataset.
         made[(int)Step::Frames] = made[(int)Step::Frames] || plan[Step::Frames].sort;
-        write_record_settings(_workspace, dataset_settings_json(capture_dataset_settings()),
-                              encode_record_inputs({_sources, _mask.clicks}, _workspace), made);
+        write_record_settings(_workspace, mask_draft.settings, mask_draft.inputs, made);
     }
     if (!_workspace.empty()) {
         std::error_code ec;
@@ -441,8 +443,8 @@ bool GuiApp::launch_dataset_job() {
                                   _sfm_job.prep.skip_blurry && _sfm_job.prep.blur_review;
     _pending_dataset_finish_command = _batch_active ? std::string() : _dataset_finish_command;
     _dataset_training.pending = !_batch_active && _dataset_training.enabled;
-    if (_dataset_run_builtin) _sfm.start(_sfm_job, films);
-    else                      _colmap.start(_colmap_job, films);
+    if (_dataset_run_builtin) _sfm.start(_sfm_job, films, std::move(mask_draft));
+    else                      _colmap.start(_colmap_job, films, std::move(mask_draft));
     // A run is what the column is for while it goes.
     _right_input = false;
     // One run each: a re-do that stayed armed would throw the same step away

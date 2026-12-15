@@ -473,7 +473,8 @@ void GuiApp::continue_frame_review() {
     bool made[kNumSteps] = {};
     made[(int)Step::Frames] = true;
     write_record_settings(_workspace, dataset_settings_json(capture_dataset_settings()),
-                          encode_record_inputs({_sources, _mask.clicks}, _workspace), made);
+                          encode_record_inputs({_sources, _mask.clicks}, _workspace), made,
+                          RecordSettingsSource::FrameReview);
     _sfm.continue_review();
 }
 

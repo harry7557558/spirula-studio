@@ -288,7 +288,7 @@ public:
 
     // `films` are the screen's picture reels, null for a caller with no
     // screen; they outlive the run.
-    void start(const SfmJob& job, RunFilms films = {});
+    void start(const SfmJob& job, RunFilms films = {}, MaskRecordDraft mask_draft = {});
     // Replace the settings no stage has read yet, so the screen's masking and
     // reconstruction options stay live while an earlier stage works. The
     // inputs, the output folder and the frame settings define the run and are
@@ -352,7 +352,7 @@ public:
     bool not_metric() const { return _not_metric.load(); }
 
 private:
-    void run(SfmJob job);
+    void run(SfmJob job, MaskRecordDraft mask_draft);
     // The three parts of update(), applied where the run reaches them.
     void take_reconstruction(SfmJob& job);
     void take_masking(PrepJob& prep);

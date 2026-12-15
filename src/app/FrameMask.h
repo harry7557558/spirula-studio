@@ -55,7 +55,7 @@ struct FrameMask {
 // bezier (six numbers an anchor) as MaskShape stores them. File: FrameMaskSvg.h.
 bool parse_mask_shapes(const std::string& spec, std::vector<MaskShape>& out,
                        std::string& error);
-std::string format_mask_shapes(const std::vector<MaskShape>& shapes);
+std::string format_mask_shapes(const std::vector<MaskShape>& shapes, bool exact = false);
 
 // 255 = keep: inside every keep-shape (or everywhere, when the stencil has
 // none), minus every remove-shape, outside `border` and the dark pixels of `image`.

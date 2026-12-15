@@ -205,7 +205,7 @@ SfmRunner::~SfmRunner() {
     if (_worker.joinable()) _worker.join();
 }
 
-void SfmRunner::start(const SfmJob& job, RunFilms films) {
+void SfmRunner::start(const SfmJob& job, RunFilms films, MaskRecordDraft mask_draft) {
     if (_state.load() == State::Running) return;
     if (_worker.joinable()) _worker.join();
     _cancel = false;
@@ -238,10 +238,11 @@ void SfmRunner::start(const SfmJob& job, RunFilms films) {
         _live = job;
     }
     _state = State::Running;
-    _worker = std::thread([this, job, sweep = std::move(sweep)] {
+    _worker = std::thread([this, job = job, sweep = std::move(sweep),
+                           mask_draft = std::move(mask_draft)]() mutable {
         if (const std::string err = sweep_sfm_intermediates(sweep); !err.empty())
             log(err, false);
-        run(job);
+        run(std::move(job), std::move(mask_draft));
     });
 }
 
@@ -911,7 +912,7 @@ std::vector<std::string> SfmRunner::recon_args(const SfmJob& job,
     return argv;
 }
 
-void SfmRunner::run(SfmJob job) {
+void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
     std::optional<sfm::resume::WorkspaceLock> workspace_lock;
     auto fail = [&](const std::string& why) {
         workspace_lock.reset();
@@ -950,7 +951,7 @@ void SfmRunner::run(SfmJob job) {
         DatasetPlan plan = plan_dataset(plan_job(job), prior, rec, req);
         if (!req.redo_frames && plan[Step::Frames].ask && !plan[Step::Frames].can_keep)
             return fail(spirula::i18n::msg::dataset::rerun_section_help.get());
-        StepRecorder record(ws.string(), rec);
+        StepRecorder record(ws.string(), rec, std::move(mask_draft));
         auto say = [&](Step s) {
             for (const std::string& l : plan_log_lines(s, plan[s], ws.string()))
                 log(l, /*detail=*/false);
@@ -1005,7 +1006,7 @@ void SfmRunner::run(SfmJob job) {
                 apply_masks_plan(plan[Step::Masks], p);
                 say(Step::Masks);
                 if (makes(plan[Step::Masks].act))
-                    record.begin(Step::Masks, masks_fields(p));
+                    record.begin_masks(p);
             };
             const StepFields asked = frames_fields(job.prep);
             auto done = [&](Stage s, const PrepJob& p) {
