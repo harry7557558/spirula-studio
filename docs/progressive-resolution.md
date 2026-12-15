@@ -148,17 +148,17 @@ is largest before those resolutions and counts have been measured.
   prepared while images load, which costs about a third more RAM at a start
   divisor of 4. Each copy is released once its stage has passed.
 - With `cache_images disk` (the default) and `cache_downscaled_images` enabled,
-  progressive levels are cached as lossless PNG files in
-  `.spirula-progressive/<image-folder>/<width>x<height>/` beside the image
-  folder. Source-image discovery ignores this owned subtree, including when
-  SfM receives the dataset root or an external image folder. The first
-  use decodes and shrinks the source; later passes decode the smaller level.
-  An existing fixed-divisor cache is used as the source when available.
-  Cache keys include the selected input's size and modification time, and
-  retain native bit depth and alpha. Damaged progressive levels are rebuilt.
-  Existing fixed-divisor images retain their established dimensions-only
-  reuse policy. Failed writes fall back to ordinary decoding. Disable
-  `cache_downscaled_images` to avoid these writes. EXR and TIFF are not cached.
+  a coarse stage loads each JPEG or PNG from the coarsest downscaled copy that
+  covers it, in `images_2/`, `images_4/` ... beside the image folder (the
+  Mip-NeRF 360 layout; [Resolution](datasets.md#resolution) has the details).
+  Without a cap or a fractional divisor that is the stage's exact size. The
+  first load writes the copy; later passes and later runs decode it instead
+  of the original. 8-bit copies are JPEG at quality 95, 16-bit and alpha
+  images keep a PNG. A file already there is used when its size fits and is
+  never overwritten. Spirula marks the folders it writes, and image discovery
+  skips marked folders. Disable `cache_downscaled_images` to avoid these
+  writes and train on pixels filtered straight from the originals. EXR and
+  TIFF are not cached.
 - Densification measures splat size as a fraction of the frame, so its limits
   mean the same at every resolution. How many splats it may add follows the
   splat budget above.
@@ -208,49 +208,38 @@ The cap also applies to evaluation and mesh cameras. Forecasts use these
 fitted images as their base; their pixel ratios describe progressive stages.
 
 The integer-divisor disk cache stores the divisor-only images, independent
-of the cap. Capped and uncapped runs write identical cache files and reuse
-the same cache. The cap is applied when loading those files into memory;
-progressive stages can then reduce them further. Progressive cache levels use
-the exact requested dimensions, independently of the divisor's rounding mode
-and the cap. A cap alone does not create a fixed-divisor disk cache. Files
-with at least twice their camera's pixels load their full-size stage through
-the fitted copies described under [Resolution](datasets.md#resolution), which
-sit beside the levels in `<width>x<height>-fit/` folders.
+of the cap, so capped and uncapped runs share `<image_dir>_<d>/`. A capped
+load reads the coarsest copy that still covers the cap, such as
+`<image_dir>_<2d>/` once the cap is at most half the divisor's size, and
+filters it the rest of the way; progressive stages can then reduce it further.
+A cap alone uses `images_2/`, `images_4/` ... when it is at most half the
+file's size per side; a milder cap decodes the original on every load.
 
 ## Disk cache measurement
 
-A controlled bicycle comparison used Vulkan on an RTX 5070, 6,000 steps,
-a 3M SH3 cap, `train_resolution_divisor=2`, `max_resolution=0`,
-`sampling_seed=42`, and manual progressive stages `0:4,1000:2,2500:1`
-(aligned to steps 1,014 and 2,535). Every run enabled
-`cache_downscaled_images` and reused the same existing `images_2` inputs.
-The original binary had only the fixed-divisor cache; the updated binary
-also cached the progressive PNG levels.
+Mip-NeRF 360 garden at full resolution: its 185 JPEGs of 5187 x 3361 with
+the dataset's own `images_2/4/8` removed, Vulkan on an RTX 5070, default 3DGS
+settings (30,000 steps, 1M cap, 1/2 size until step 9,016), 24 held-out views
+(`--eval-mode interval`), `--sampling-seed 42` and empty caches. The earlier
+binary cached the 1/2 stage as lossless PNG in a hidden folder; this one
+writes JPEG q95 copies to `images_2/`.
 
-“Warm” and “cold” here describe whether those progressive PNGs existed at
-startup. The operating system's page cache was not flushed. All three runs
-used the same four CPU cores and ran sequentially with no other GPU job.
-Stage times below sum the recorded step wall times at the scheduled
-boundaries; a few prefetched batches can cross those boundaries.
+| | PNG levels | JPEG `images_2/` |
+|---|---:|---:|
+| Copies on disk | 1.2 GB | 356 MB |
+| First pass at 1/2 size, ~150 steps | 23.4 s, 76% waiting for data | 8.2 s, 29% |
+| Rest of the 1/2 stage | 50.9 steps/s | 51.6 steps/s |
+| Training total | 1,968.5 s | 1,935.9 s |
+| alcc LPIPS-A / PSNR / SSIM | 0.2335 / 27.948 / 0.8468 | 0.2334 / 27.975 / 0.8470 |
+| LPIPS-A / PSNR / SSIM | 0.2411 / 25.554 / 0.7855 | 0.2410 / 25.605 / 0.7858 |
 
-| Binary / progressive levels | Quarter-size stage | Half-size stage | Full-size stage | Training total |
-|---|---:|---:|---:|---:|
-| Original / unavailable | 13.34 s | 26.03 s | 102.55 s | 142.22 s |
-| Updated / warm | 4.06 s | 12.39 s | 102.05 s | 118.76 s |
-| Updated / cold | 7.20 s | 20.93 s | 102.10 s | 130.49 s |
+Over the 24 views the paired differences are within about two standard
+errors (alcc PSNR +0.027 +/- 0.027 dB, alcc LPIPS-A -0.0001 +/- 0.0003).
+GPU training is not deterministic, so one pair of runs measures throughput,
+not a quality change this small. Peak RSS was 5.1 GB for both.
 
-The warm-cache run was 16.5% faster overall; creating the levels on first use
-was still 8.3% faster. Cold creation added 11.72 seconds relative to reusing
-the levels, almost entirely in the two smaller stages. Peak process RSS
-including eval was 2.43 GiB for all three. Raw held-out PSNR/SSIM were
-24.194/0.72384 before, 24.173/0.72332 with warm levels, and 24.169/0.72339
-with cold levels. Shared sampling seeds reduce variation but
-do not make GPU training deterministic; these single runs measure throughput,
-not a statistically established quality change.
-
-Cache discovery regressions cover a dataset root with generated levels, nested
-external image folders, direct cache-folder input, and unrelated hidden
-folders. `image_discovery_test`, `downscale_cache_test`,
-`progressive_resolution_test`, `train_forecast_test`, and `dataset_prep_test`
-passed on both CUDA and Vulkan. Vulkan validation also built the GUI and
-actual SfM pipeline with SAM disabled.
+Discovery regressions cover a dataset root with marked copies, nested
+external image folders, direct input of a marked folder, unmarked
+`<name>_<digits>` folders and the app's camera scan. `image_discovery_test`,
+`downscale_cache_test`, `progressive_resolution_test` and `dataset_prep_test`
+pass on CUDA and Vulkan.

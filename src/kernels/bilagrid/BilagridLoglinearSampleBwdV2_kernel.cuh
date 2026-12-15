@@ -7,7 +7,7 @@
 // Reads grid values from the g_id slot; scatters grad into the per-batch buffer
 // indexed by ni. See BilagridBackwardSelection.md and
 // BilagridLoglinearSampleBwdV1_kernel.cuh.
-template <int kF = -1>
+template <int kF = -1, bool Wide = false>
 __global__ void bilagrid_loglinear_uniform_sample_backward_v2_kernel(
     BilagridReader bilagrid,               // [N_grids,L,H,W,9]
     PixelPtr rgb_in,      // [N,h,w,3]
@@ -70,7 +70,7 @@ __global__ void bilagrid_loglinear_uniform_sample_backward_v2_kernel(
         ((z1 * H + y0) * W + x0) * 9, ((z1 * H + y0) * W + x1) * 9,
         ((z1 * H + y1) * W + x0) * 9, ((z1 * H + y1) * W + x1) * 9,
     };
-    int grid_base = g_id * L * H * W * 9;
+    const auto grid_base = BilagridIndex<Wide>(g_id) * L * H * W * 9;
     int out_base  = ni  * L * H * W * 9;
 
     const float coeff[3] = {sr, sg, sb};
@@ -98,7 +98,7 @@ __global__ void bilagrid_loglinear_uniform_sample_backward_v2_kernel(
     float gz_grad = 0.0f;
     #pragma unroll
     for (int corner = 0; corner < 8; corner++) {
-        int rbase = grid_base + cc[corner];
+        auto rbase = grid_base + cc[corner];
         int wbase = out_base + cc[corner];
         float trilerp = 0.0f;
         #pragma unroll

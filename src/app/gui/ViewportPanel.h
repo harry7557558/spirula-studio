@@ -165,6 +165,9 @@ public:
     std::string primitive() const;
     // A stochastic render of a still view is still converging.
     bool refining() const { return _refining; }
+    bool render_work_active() const {
+        return (_shot_done && !_shot_inflight) || (_pending && _worker.busy());
+    }
     float view_fov() const { return _fov_deg[_cam_model]; }
     void set_view_lens(int model, float fov_deg);
     // The point under a fraction of the image (0..1 each way), found on the

@@ -47,6 +47,15 @@ all-zero reference depth must give zero depth loss and gradients, while valid
 depth must retain finite supervision. It covers masks, multiple scales and
 3-million-pixel frames.
 
+`bilagrid_wide_index` is self-checking on both backends and needs ~7 GB of
+VRAM: it fills an fp32 table past 2^30 cells and a q16 table past 2^31, and
+every sampler family, TV, the fused optimizers, the q16 encode and the affine
+init must agree with a small table holding the same grids at the same
+256-cell phase. `SS_BILAGRID_WIDE=1` puts the samplers on their wide path at
+any table size (CUDA's 64-bit instantiation, Vulkan's per-grid rebase), so
+`bilagrid_parity` covers both paths; on Vulkan `SS_BILAGRID_SWEEP_CELLS=<n>`
+also caps a whole-table sweep at n cells a dispatch.
+
 `projective_depth_test` checks anchor projection invariance, depth descent,
 bearing information, and packed observation indexing; it also supports the
 dump/compare workflow below. `fpbo_parity` and `fpbo_split_parity` exercise

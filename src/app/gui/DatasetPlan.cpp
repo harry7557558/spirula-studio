@@ -1306,6 +1306,8 @@ DatasetPlan plan_dataset(const PlanJob& job, const WorkspaceState& ws,
         } else {
             compare(mk, rm, diff(rm.fields, now, masks_adopted));
             if (mk.act == Act::Reuse && masks_adopted) mk.why = Why::InDataset;
+            // Resuming skips masks on disk, and an interrupted redo left old ones among them.
+            if (mk.act == Act::Run && rm.replaces) set(mk, Act::Redo, Why::Resume);
         }
     }
 
@@ -1437,7 +1439,7 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
         return decode_record_inputs(v.is_object() ? v : rec.inputs, job.workspace);
     };
     const RecordInputs lenses = made_by(Step::Model), rates = made_by(Step::Frames);
-    const RecordInputs clicks = made_by(Step::Masks);
+    RecordInputs masks = made_by(Step::Masks);
     std::vector<PrepInput>& rows = job.inputs;
     auto same_rows = [&](const RecordInputs& was) {
         bool same = !was.rows.empty() && was.rows.size() == rows.size();
@@ -1445,6 +1447,13 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
             same = norm_path(was.rows[i].path) == norm_path(rows[i].path);
         return same;
     };
+    const bool same_mask_rows = same_rows(masks);
+    if (same_mask_rows)
+        for (size_t i = 0; i < rows.size(); i++) {
+            if (!masks.has_stencil[i]) continue;
+            rows[i].stencil = std::move(masks.rows[i].stencil);
+            rows[i].stencil_follow = std::move(masks.rows[i].stencil_follow);
+        }
     auto split = [](const std::string& list) {
         std::vector<std::string> out;
         size_t at = 0;
@@ -1498,13 +1507,14 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
                 rows[i].pano_follows = rates.rows[i].pano_follows;
                 rows[i].stitch = rates.rows[i].stitch;
                 rows[i].pano_size = rates.rows[i].pano_size;
+                if (rows[i].pano360_fit.any()) rows[i].pano360 = input_layout(job.pano, rows[i]);
             }
-        if (same_rows(clicks)) {
-            job.mask_clicks = clicks.clicks;
+        if (same_mask_rows) {
+            job.mask_clicks = std::move(masks.clicks);
             for (MaskClick& c : job.mask_clicks) {
                 if (c.source.empty()) continue;
-                for (size_t i = 0; i < clicks.rows.size(); i++)
-                    if (norm_path(c.source) == norm_path(clicks.rows[i].path)) {
+                for (size_t i = 0; i < masks.rows.size(); i++)
+                    if (norm_path(c.source) == norm_path(masks.rows[i].path)) {
                         c.source = rows[i].path;
                         break;
                     }
@@ -1661,12 +1671,12 @@ std::vector<std::string> plan_log_lines(Step step, const StepPlan& s,
 // Writing it down
 // ---------------------------------------------------------------------------
 
-StepRecorder::StepRecorder(std::string workspace, const DatasetRecord& rec)
-    : _ws(std::move(workspace)) {
+StepRecorder::StepRecorder(std::string workspace, const DatasetRecord& rec, MaskRecordDraft mask_draft)
+    : _ws(std::move(workspace)), _mask_draft(std::move(mask_draft)) {
     for (int k = 0; k < kNumSteps; k++) _ids[k] = rec.steps[k].id;
 }
 
-void StepRecorder::begin(Step s, StepFields fields, std::vector<std::string> made) {
+StepRecord& StepRecorder::open(Step s, StepFields fields, std::vector<std::string> made) {
     StepRecord r;
     r.present = true;
     r.id = new_step_id();
@@ -1677,8 +1687,19 @@ void StepRecorder::begin(Step s, StepFields fields, std::vector<std::string> mad
     if (s == Step::Geometry) r.model_id = _ids[(int)Step::Model];
     if (s == Step::Dense) { r.model_id = _ids[(int)Step::Model]; r.masks_id = _ids[(int)Step::Masks]; }
     _ids[(int)s] = r.id;
-    _open[(int)s] = r;
-    write_step_record(_ws, s, r);
+    _open[(int)s] = std::move(r);
+    return _open[(int)s];
+}
+
+void StepRecorder::begin(Step s, StepFields fields, std::vector<std::string> made) {
+    write_step_record(_ws, s, open(s, std::move(fields), std::move(made)));
+}
+
+void StepRecorder::begin_masks(const PrepJob& job) {
+    StepRecord& r = open(Step::Masks, masks_fields(job));
+    r.replaces = job.redo_masks;
+    write_step_record(_ws, Step::Masks, r, mask_record_inputs(_mask_draft.inputs, job, _ws),
+                      _mask_draft.settings);
 }
 
 void StepRecorder::note(Step s, const std::string& made) {

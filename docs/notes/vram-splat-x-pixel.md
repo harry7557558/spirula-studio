@@ -150,6 +150,19 @@ nothing reported. Under `SS_EMULATE_INT64` (`.noint64` blobs) `gindex_t` is
 32-bit and `elem_at` degrades to plain indexing; `span_ok` in
 `backend/vulkan/SortScanVulkan.cpp` rejects those spans on the host instead.
 
+The bilateral-grid table crosses it too: fp32 at the default 16x16x8 affine
+shape passes 2^30 cells at ~44k images. While its buffer ends within 4 GiB of
+the base, the samplers index it as before, 32-bit from the push-constant
+pointer; past that a spec-constant bit rebases each pixel's grid with
+`elem_at` and indexes 32-bit within it. The rebased pointer is per thread,
+which cost q16 forwards up to 20% when it was always on. The whole-table
+sweeps (TV, the fused optimizers, the q16 encode and the identity init) split
+on the host into dispatches of whole grids under 2^30 cells, each from offset
+pointers -- one dispatch while the table fits. Without shaderInt64 a table
+past 2^30 cells is refused. CUDA's samplers hit the same wall at 2^31 cells
+(int offsets); each now has a 64-bit instantiation taken only past that, and
+the 32-bit one compiles to the SASS it had before.
+
 ## Rejected: LichtFeld's two-pass 32-bit sort
 
 Sorting `(tile, depth)` as one 64-bit key can be replaced by ordering the

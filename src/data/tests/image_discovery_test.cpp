@@ -35,6 +35,16 @@ std::set<std::string> discover(const fs::path& root, bool ignored = false) {
     }
     return found;
 }
+
+// A copy where the cache writes it, and the marker its first store leaves.
+fs::path write_level(const fs::path& source, const fs::path& image_dir) {
+    std::string folder;
+    const fs::path level = dscache::path_for(source.string(), image_dir.string(), 2, &folder);
+    const std::vector<uint8_t> pixels(4 * 3 * 3, 127);
+    std::vector<uint8_t> bytes = dscache::encode(dscache::Format::Png, pixels.data(), 4, 3, 3, 8);
+    if (!dscache::store(level.string(), bytes, folder)) throw std::runtime_error("could not store level");
+    return level;
+}
 }  // namespace
 
 int main() {
@@ -43,30 +53,37 @@ int main() {
     const fs::path images = root / "images";
     const fs::path source = images / "cam0" / "frame.png";
     write_image(source);
-    const fs::path level = dscache::path_for_size(source.string(), 4, 3, images.string());
-    write_image(level);
+    const fs::path level = write_level(source, images);
+    check(level == root / "images_2" / "cam0" / "frame.png" &&
+              fs::exists(root / "images_2" / image_discovery::kDownscaleMarker),
+          "a level lands in images_2/ and marks it");
     check(!image_discovery::holds_images_outside(root, images, image),
           "generated levels do not stop SfM auto from choosing dataset/images");
     check(discover(root) == std::set<std::string>{"images/cam0/frame.png"},
           "dataset-root discovery returns the photograph without its generated level");
-    check(discover(root / image_discovery::kProgressiveCache).empty(),
-          "direct discovery of the owned cache remains empty");
+    check(discover(root / "images_2").empty() && image_discovery::generated_cache(level),
+          "direct discovery of a marked folder remains empty");
 
     const fs::path external = root / "photos" / "rig0" / "frame.png";
     write_image(external);
-    const fs::path external_level = dscache::path_for_size(external.string(), 4, 3, images.string());
-    write_image(external_level);
+    const fs::path external_level = write_level(external, images);
+    check(external_level == root / "photos" / "rig0_2" / "frame.png",
+          "an image outside the image folder caches beside its own folder");
     check(discover(root / "photos") == std::set<std::string>{"rig0/frame.png"},
           "nested external-source fallback levels never become source photographs");
     check(image_discovery::holds_images_outside(root, images, image),
           "a real external photograph still prevents narrowing the dataset root");
 
     write_image(root / ".photos" / "hidden.png");
-    write_image(root / ".spirula-progressive-user" / "ordinary.png");
-    write_image(root / ".spirula-progressive.png");
+    write_image(root / "images_4" / "own.png");
+    write_image(root / "day" / "a.png");
+    write_image(root / "day_2" / "b.png");
+    write_image(root / "marked" / "c.png");
+    std::FILE* f = std::fopen((root / "marked" / image_discovery::kDownscaleMarker).string().c_str(), "wb");
+    if (f) std::fclose(f);
     check(discover(root) == std::set<std::string>{"images/cam0/frame.png", "photos/rig0/frame.png",
-              ".photos/hidden.png", ".spirula-progressive-user/ordinary.png", ".spirula-progressive.png"},
-          "unrelated hidden folders and similar filenames remain discoverable by skip_cache");
+              ".photos/hidden.png", "images_4/own.png", "day/a.png", "day_2/b.png", "marked/c.png"},
+          "unmarked <name>_<digits> folders and a marker outside one stay discoverable");
 
     check(image_discovery::is_hidden("._IMG_0001.HEIC") &&
               image_discovery::is_hidden(".DS_Store") &&

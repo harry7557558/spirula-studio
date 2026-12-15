@@ -1,6 +1,7 @@
 #include "kernels/bilagrid/BilagridConfig.cuh"
 
 
+template <bool Wide = false>
 #ifdef PATCHED
 __global__ void bilagrid_loglinear_patched_sample_forward_kernel(
 #else
@@ -92,15 +93,15 @@ __global__ void bilagrid_loglinear_uniform_sample_forward_kernel(
     float fz = z - (float)z0;
 
     // Channel-last: the 9 channels of one corner are contiguous in memory.
-    int corner_base = g_id * L * H * W * 9;
-    int off000 = corner_base + ((z0*H + y0)*W + x0) * 9;
-    int off001 = corner_base + ((z0*H + y0)*W + x1) * 9;
-    int off010 = corner_base + ((z0*H + y1)*W + x0) * 9;
-    int off011 = corner_base + ((z0*H + y1)*W + x1) * 9;
-    int off100 = corner_base + ((z1*H + y0)*W + x0) * 9;
-    int off101 = corner_base + ((z1*H + y0)*W + x1) * 9;
-    int off110 = corner_base + ((z1*H + y1)*W + x0) * 9;
-    int off111 = corner_base + ((z1*H + y1)*W + x1) * 9;
+    const auto corner_base = BilagridIndex<Wide>(g_id) * L * H * W * 9;
+    auto off000 = corner_base + ((z0*H + y0)*W + x0) * 9;
+    auto off001 = corner_base + ((z0*H + y0)*W + x1) * 9;
+    auto off010 = corner_base + ((z0*H + y1)*W + x0) * 9;
+    auto off011 = corner_base + ((z0*H + y1)*W + x1) * 9;
+    auto off100 = corner_base + ((z1*H + y0)*W + x0) * 9;
+    auto off101 = corner_base + ((z1*H + y0)*W + x1) * 9;
+    auto off110 = corner_base + ((z1*H + y1)*W + x0) * 9;
+    auto off111 = corner_base + ((z1*H + y1)*W + x1) * 9;
 
     // interpolate and and affine in one loop
     #pragma unroll

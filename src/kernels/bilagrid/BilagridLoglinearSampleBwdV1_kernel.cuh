@@ -13,7 +13,7 @@ constexpr int kLoglinearBlockSize   = (int)kBilagridBwdV1BlockX
                                     * (int)kBilagridBwdV1BlockZ;
 #endif
 
-template <int kF = -1>
+template <int kF = -1, bool Wide = false>
 #ifdef PATCHED
 __global__ void bilagrid_loglinear_patched_sample_backward_v1_kernel_bilagrid(
 #else
@@ -66,7 +66,7 @@ __global__ void bilagrid_loglinear_uniform_sample_backward_v1_kernel_bilagrid(
 #else
     const int g_id = ni;
 #endif
-    const int corner_base = g_id * L * H * W * kLoglinearFullChans;
+    const auto corner_base = BilagridIndex<Wide>(g_id) * L * H * W * kLoglinearFullChans;
 
     // 2. Cooperative preload of the 3 diagonal channels.
     const int base_xi = (int)((blockIdx.x * kBilagridBwdV1BlockX)) / mult_x - 1;
@@ -88,7 +88,7 @@ __global__ void bilagrid_loglinear_uniform_sample_backward_v1_kernel_bilagrid(
         const int gx = min(max(base_xi + lx, 0), W - 1);
         const int gy = min(max(base_yi + ly, 0), H - 1);
         const int gz = min(max(base_zi + lz, 0), L - 1);
-        const int g_off = corner_base + ((gz * H + gy) * W + gx) * kLoglinearFullChans;
+        const auto g_off = corner_base + ((gz * H + gy) * W + gx) * kLoglinearFullChans;
         // Diagonal full-channel indices: ci_full = 4 * diag_idx (= 3*d + d).
         #pragma unroll
         for (int diag = 0; diag < kLoglinearShmemDiags; diag++) {
@@ -295,7 +295,7 @@ __global__ void bilagrid_loglinear_uniform_sample_backward_v1_kernel_bilagrid(
 }
 
 
-template <int kF = -1>
+template <int kF = -1, bool Wide = false>
 #ifdef PATCHED
 __global__ void bilagrid_loglinear_patched_sample_backward_v1_kernel_rgb(
 #else
@@ -403,15 +403,15 @@ __global__ void bilagrid_loglinear_uniform_sample_backward_v1_kernel_rgb(
     float w111 = fx*fy*fz;
 
     // Channel-last corner offsets: 9 channels of each corner are contiguous.
-    int grid_base = g_id * L * H * W * 9;
-    int off000 = grid_base + ((z0*H + y0)*W + x0) * 9;
-    int off001 = grid_base + ((z0*H + y0)*W + x1) * 9;
-    int off010 = grid_base + ((z0*H + y1)*W + x0) * 9;
-    int off011 = grid_base + ((z0*H + y1)*W + x1) * 9;
-    int off100 = grid_base + ((z1*H + y0)*W + x0) * 9;
-    int off101 = grid_base + ((z1*H + y0)*W + x1) * 9;
-    int off110 = grid_base + ((z1*H + y1)*W + x0) * 9;
-    int off111 = grid_base + ((z1*H + y1)*W + x1) * 9;
+    const auto grid_base = BilagridIndex<Wide>(g_id) * L * H * W * 9;
+    auto off000 = grid_base + ((z0*H + y0)*W + x0) * 9;
+    auto off001 = grid_base + ((z0*H + y0)*W + x1) * 9;
+    auto off010 = grid_base + ((z0*H + y1)*W + x0) * 9;
+    auto off011 = grid_base + ((z0*H + y1)*W + x1) * 9;
+    auto off100 = grid_base + ((z1*H + y0)*W + x0) * 9;
+    auto off101 = grid_base + ((z1*H + y0)*W + x1) * 9;
+    auto off110 = grid_base + ((z1*H + y1)*W + x0) * 9;
+    auto off111 = grid_base + ((z1*H + y1)*W + x1) * 9;
 
     // accumulate bilagrid gradient over 9 channels
     float post_exp[3];
@@ -445,7 +445,7 @@ __global__ void bilagrid_loglinear_uniform_sample_backward_v1_kernel_rgb(
          (1-fx)*fy,      fx*fy
     };
 
-    const int corner_offs[8] = {
+    const BilagridIndex<Wide> corner_offs[8] = {
         off000, off001, off010, off011,
         off100, off101, off110, off111
     };
@@ -454,7 +454,7 @@ __global__ void bilagrid_loglinear_uniform_sample_backward_v1_kernel_rgb(
     float gz_grad = 0.f;
     #pragma unroll
     for (int corner = 0; corner < 8; ++corner) {
-        int base = corner_offs[corner];
+        auto base = corner_offs[corner];
         float trilerp = 0.f;
         // gather the corresponding bilagrid value for each of the 9 channels
         #pragma unroll

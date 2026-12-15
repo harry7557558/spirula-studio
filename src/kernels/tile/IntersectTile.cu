@@ -894,7 +894,8 @@ std::tuple<
     const bool exact = footprint.means != nullptr;
     const CameraModelType camera_model = exact ? cmt(footprint.camera_model) : CameraModelType::PINHOLE;
     const bool panorama = camera_model == CameraModelType::EQUIRECTANGULAR;
-    if (exact && ellipse.data == nullptr)
+    // A view that sees no splat has zero-size rows, which may have no buffer.
+    if (exact && ellipse.data == nullptr && total_count > 0)
         throw std::runtime_error("tile intersect: exact footprints read the opacity from the screen rows");
     FootprintDevice fp;
     DeviceVector<float> tile_quads;

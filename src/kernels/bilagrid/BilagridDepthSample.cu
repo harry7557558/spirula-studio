@@ -21,11 +21,13 @@ void bilagrid_depth_uniform_sample_forward(
     int total = N * h * w;
     int threads = 256;
     int blocks = (total + threads - 1) / threads;
-    bilagrid_depth_uniform_sample_forward_kernel<<<blocks, threads, 0, stream>>>(
-        bilagrid, depth, scalars, output,
-        N, L, H, W, h, w,
-        grid_indices
-    );
+    bilagrid_with_width(bilagrid, [&](auto wide) {
+        bilagrid_depth_uniform_sample_forward_kernel<decltype(wide)::value><<<blocks, threads, 0, stream>>>(
+            bilagrid, depth, scalars, output,
+            N, L, H, W, h, w,
+            grid_indices
+        );
+    });
     CHECK_DEVICE_ERROR(cudaGetLastError());
     // cudaDeviceSynchronize();
 }
@@ -54,6 +56,7 @@ void bilagrid_depth_patched_sample_forward(
 
 
 // Grid gradient of v1's grid kernel, its per-pixel work done once per pixel.
+template <bool Wide = false>
 __global__ void bilagrid_depth_uniform_sample_backward_tile_kernel(
     BilagridReader bilagrid,              // [N,L,H,W,2]
     const float* __restrict__ depth,      // [N,h,w,1]
@@ -84,7 +87,7 @@ __global__ void bilagrid_depth_uniform_sample_backward_tile_kernel(
             x0 = floorf(x); y0 = floorf(y); z0 = floorf(z);
             x1 = min(x0 + 1, W - 1); y1 = min(y0 + 1, H - 1); z1 = min(z0 + 1, L - 1);
             fx = x - x0; fy = y - y0; fz = z - z0;
-            const int base = g_id * L * H * W * C;
+            const auto base = BilagridIndex<Wide>(g_id) * L * H * W * C;
             float a[C];
             #pragma unroll
             for (int ci = 0; ci < C; ci++) {
@@ -128,8 +131,10 @@ void bilagrid_depth_uniform_sample_backward_v1(
     if (v_depth == nullptr && bilagrid_tile_bwd_fits(L, H, W, h, w)) {
         dim3 grid = {(unsigned)((w + kBilagridTileBwd - 1) / kBilagridTileBwd),
                      (unsigned)((h + kBilagridTileBwd - 1) / kBilagridTileBwd), (unsigned)N};
-        bilagrid_depth_uniform_sample_backward_tile_kernel<<<grid, kBilagridTileBwdThreads, 0, stream>>>(
-            bilagrid, depth, scalars, v_output, v_bilagrid, L, H, W, h, w, grid_indices);
+        bilagrid_with_width(bilagrid, [&](auto wide) {
+            bilagrid_depth_uniform_sample_backward_tile_kernel<decltype(wide)::value><<<grid, kBilagridTileBwdThreads, 0, stream>>>(
+                bilagrid, depth, scalars, v_output, v_bilagrid, L, H, W, h, w, grid_indices);
+        });
         CHECK_DEVICE_ERROR(cudaGetLastError());
         return;
     }
@@ -152,11 +157,13 @@ void bilagrid_depth_uniform_sample_backward_v1(
             (H*mult_y +block.y-1)/block.y,
             (N*L +block.z-1)/block.z
         };
-        bilagrid_depth_uniform_sample_backward_v1_kernel_bilagrid<<<bounds, block, 0, stream>>>(
-            bilagrid, depth, scalars, v_output, v_bilagrid,
-            N, L, H, W, h, w, mult_x, mult_y,
-            grid_indices
-        );
+        bilagrid_with_width(bilagrid, [&](auto wide) {
+            bilagrid_depth_uniform_sample_backward_v1_kernel_bilagrid<decltype(wide)::value><<<bounds, block, 0, stream>>>(
+                bilagrid, depth, scalars, v_output, v_bilagrid,
+                N, L, H, W, h, w, mult_x, mult_y,
+                grid_indices
+            );
+        });
         CHECK_DEVICE_ERROR(cudaGetLastError());
     }
 
@@ -165,12 +172,14 @@ void bilagrid_depth_uniform_sample_backward_v1(
     if (v_depth != nullptr) {
         int total = N * h * w;
         int blocks = (total + kBilagridBwdV1RgbThreads - 1) / kBilagridBwdV1RgbThreads;
-        bilagrid_depth_uniform_sample_backward_v1_kernel_depth<<<blocks, kBilagridBwdV1RgbThreads, 0, stream>>>(
-            bilagrid, depth, scalars, v_output,
-            v_depth,
-            N, L, H, W, h, w,
-            grid_indices
-        );
+        bilagrid_with_width(bilagrid, [&](auto wide) {
+            bilagrid_depth_uniform_sample_backward_v1_kernel_depth<decltype(wide)::value><<<blocks, kBilagridBwdV1RgbThreads, 0, stream>>>(
+                bilagrid, depth, scalars, v_output,
+                v_depth,
+                N, L, H, W, h, w,
+                grid_indices
+            );
+        });
         CHECK_DEVICE_ERROR(cudaGetLastError());
     }
 }
@@ -250,8 +259,10 @@ void bilagrid_depth_uniform_sample_backward_v2(
     int total = N * h * w;
     int threads = kBilagridBwdV1RgbThreads;
     int blocks = (total + threads - 1) / threads;
-    bilagrid_depth_uniform_sample_backward_v2_kernel<<<blocks, threads, 0, stream>>>(
-        bilagrid, depth, scalars, v_output, v_bilagrid,
-        N, L, H, W, h, w, grid_indices);
+    bilagrid_with_width(bilagrid, [&](auto wide) {
+        bilagrid_depth_uniform_sample_backward_v2_kernel<decltype(wide)::value><<<blocks, threads, 0, stream>>>(
+            bilagrid, depth, scalars, v_output, v_bilagrid,
+            N, L, H, W, h, w, grid_indices);
+    });
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }

@@ -1,5 +1,6 @@
 // Fused bilagrid TV optimizers, one 256-cell codec block per workgroup.
 // Cross-block TV reads can see partially updated neighbours, as on CUDA.
+// A dispatch covers whole grids from cam0, with every pointer offset there.
 // BgOptimParams exceeds the 128-byte push limit and goes through the params ring.
 // Spec constants: 0 = kQuantBits (0/4/8), 1 = kValueQuant (fp32/q16).
 
@@ -22,7 +23,7 @@ struct BgOptimParams {
     float2* quant_bounds2; // adagrad quant [n_blocks]
     float* image_grad;     // [C_batch, L, H, W, C]
     int* cam_indices;      // [C_batch] (has_cam_indices)
-    int N_grids, C_batch, C, L, H, W;
+    int N_grids, C_batch, C, L, H, W;  // N_grids: the whole table
     float lr;
     float tv_weight;
     int adam_step;
@@ -30,7 +31,7 @@ struct BgOptimParams {
     uint total_cells;
     uint wgs_per_row;
     float grad_scale;      // on the image gradient only
-    uint _pad;
+    int cam0;              // first grid of this dispatch
 };
 
 // Common front half: flat-index decode, sparse image gradient, inline TV
@@ -52,12 +53,13 @@ void _bo_grad_and_value(BgOptimParams p, uint idx, bool inside, out float v,
     if (inside) {
         int per_slot = p.L * p.H * p.W * p.C;
         int cell_off = (((l * p.H + h) * p.W + w) * p.C) + ci;
+        int table_cam = p.cam0 + cam;
         if (p.has_cam_indices == 0) {
-            if (cam < p.C_batch)
-                image_g = p.image_grad[cam * per_slot + cell_off];
+            if (table_cam < p.C_batch)
+                image_g = p.image_grad[table_cam * per_slot + cell_off];
         } else {
             for (int b = 0; b < p.C_batch; b++) {
-                if (p.cam_indices[b] == cam)
+                if (p.cam_indices[b] == table_cam)
                     image_g += p.image_grad[b * per_slot + cell_off];
             }
         }

@@ -821,62 +821,53 @@ When the divisor is a whole number above 1, `cache_downscaled_images` (on by
 default) keeps the shrunk colour images beside the originals, at
 `<image_dir>_<d>/<same relative path>` (`data/DownscaleCache.h`), and later
 loads decode those, so a run over large images stops being bound by decoding
-them. JPEG and PNG only (8/16-bit, grey, RGB, RGBA; RGBA is filtered with
-premultiplied alpha), each in its own format, JPEG at quality 95. Sidecar
-masks and training mask settings have no effect on the cached colour. A file
-already there is used when its size is the original's divided by `d` under any
-rounding mode and it ends like a whole file; otherwise the original loads, and
-that file is never overwritten. Masks, depths and normals are not affected:
-they load at their own size whatever the divisor. On 60 MP JPEGs at divisor 8,
-500 steps took 49 s uncached, 10 s on the run that writes the cache, 5 s after.
+them. The same folders serve every load at half its file's size or less:
+progressive stages and `max_resolution` read the coarsest of `<image_dir>_<d>`,
+`_<2d>`, `_<4d>` ... (`_2`, `_4`, `_8` ... without a whole divisor) that
+still covers the load, write it on first use, and filter it the rest of the
+way. Each is the previous one halved, rounded down.
 
-`max_resolution` on its own, or a divisor that is not a whole number, has no
-such folder, and a file larger than its camera is decoded at full size and
-filtered down on every load. The same setting covers that with a fitted copy:
-the first load of a JPEG or PNG writes the pixels it produced, and every later
-load, in this run or the next, decodes that file instead.
+- **Formats.** JPEG and PNG sources only. 8-bit grey and RGB copies are JPEG
+  at quality 95 without chroma subsampling, whatever the source's format;
+  16-bit images and images with alpha keep a PNG at their own bit depth,
+  alpha filtered premultiplied, so a composite colour still applies when they
+  load. A copy keeps the original's name, so `images_2/x.png` can hold JPEG
+  data; every decoder here reads the format from the bytes. EXR and TIFF are
+  not copied.
+- **Pixels.** A copy holds the file's own pixels, area filtered; the EXIF turn
+  and any composite apply when it loads, so all of them share one copy. The
+  run that writes a copy trains on the bytes it wrote, so cold and warm runs
+  agree. Against cache off, a JPEG copy differs by its compression error,
+  40-43 dB PSNR on photographs.
+- **Reuse.** A file already there is used when its size is the original's
+  divided by the factor under any rounding mode and it ends like a whole file;
+  otherwise a finer copy or the original loads, and that file is never
+  overwritten. An edited original keeps its old copy until the folder is
+  deleted, which is always safe.
+- **Discovery.** Each folder Spirula writes gets a `.spirula-downscaled`
+  file. SfM and the app's image scans skip marked `<name>_<digits>` folders;
+  one without the marker, such as a dataset's own `images_2/`, stays an
+  ordinary folder.
+- **Disk.** Writing stops with a warning once it would leave the volume with
+  under 4 GiB free; loads then decode the originals.
 
-- **When.** The file has at least twice its camera's pixels, and no
-  whole-divisor cache applies. Below that the copy saves little for its size.
-- **Where.** `.spirula-progressive/<image-folder>/<width>x<height>-fit/`
-  beside the image folder, a lossless 8- or 16-bit RGB PNG per image.
-  `-r<quarter turns>` is added for an image loaded turned and `-bg<colour>`
-  for one composited onto a background. Image discovery skips the folder.
-- **Pixels.** The copy holds the image as it loads: turned, alpha composited
-  or dropped, at the camera's size. A run trains on the same bytes without
-  the copy, while writing it and when reading it back.
-- **Disk.** About 2 bytes a pixel for photographs, two thirds of the
-  uncompressed image: 20 MB for a 10 MP camera, 38 GB for 1,900 of them.
-  Writing stops with a warning once the volume would be left with less than
-  the larger of 4 GiB and 5% of its size; loads then decode the originals.
-- **Reuse.** A copy is named after the original's file name, size and
-  modification time, so an edited original gets a new one and the old one
-  stays until the folder is deleted, which is always safe. On a machine
-  whose disk does not persist, keep the folder with the dataset, or the
-  first pass over the images pays for the full decode and the write again.
-- **Not covered.** EXR and TIFF, and a whole divisor used together with a
-  cap: there the `<image_dir>_<d>/` file is filtered to the cap on each load.
+Sidecar masks and training mask settings have no effect on the cached colour.
+Masks, depths and normals are not affected: they load at their own size
+whatever the divisor. On 60 MP JPEGs at divisor 8, 500 steps took 49 s
+uncached, 10 s on the run that writes the cache, 5 s after. A cap or a
+fractional divisor that leaves the camera above half its file's size per side
+has no copy, and each load decodes the full file and filters it down.
 
-Writing a copy costs about one more load, so the first pass over the images is
-slower than without it and each later one faster. On an M3 Pro while other
-jobs used the CPU, one thread, per image:
+A copy costs a full decode and an encode once, and then saves most of the
+decode. One thread on a Ryzen 7 7800X3D, decoding from memory, Mip-NeRF 360
+garden (17.4 MP JPEGs at 0.64 bytes a pixel) and a 1920 x 1920 video
+extraction at 0.20 bytes a pixel:
 
-| File, camera | Pixel ratio | Direct load | Load that writes | Load from the copy |
-|---|---:|---:|---:|---:|
-| 43 MP JPEG, 1600 × 1036 | 26 | 565 ms | 685 ms | 44 ms |
-| 43 MP JPEG, 4096 × 2654 | 4 | 917 ms | 1769 ms | 175 ms |
-| 43 MP JPEG, 5187 × 3361 | 2.5 | 1009 ms | 2295 ms | 376 ms |
-| 1.1 MP JPEG, 648 × 419 | 4 | 19 ms | 36 ms | 9 ms |
-| 1.1 MP JPEG, 899 × 582 | 2.1 | 23 ms | 49 ms | 13 ms |
-
-Whether that changes the step rate depends on whether the run was waiting for
-images (`--log-performance true` reports the share). The same machine, 185
-JPEGs of 43 MP at 0.43 bytes a pixel: at `max_resolution 1600` steps waited
-for data 24-49% of the time and ran at 7-10 a second without copies, 20% and
-10 a second on the run that wrote them, and 0% and 12-20 a second after; at
-`max_resolution 800`, 56-63% and 7 a second before, 0% and 29 a second after.
-With files that decode faster (17 MP at 0.2 bytes a pixel) it waited 0-16%
-and was bound by the GPU, where the copies only save CPU.
+| Load | garden | 1920 x 1920 |
+|---|---:|---:|
+| Original, full decode | 140 ms, 11.1 MB | 24 ms, 0.75 MB |
+| `_2` copy: encode, then decode | 116 ms, then 38 ms, 2.4 MB | 22 ms, then 6.9 ms, 0.52 MB |
+| `_4` copy: decode | 8.9 ms, 0.77 MB | |
 
 A caller with no image decoders leaves `probe_image_size` null and gets the
 reconstruction's resolution unchanged; the WebAssembly viewer does exactly that.

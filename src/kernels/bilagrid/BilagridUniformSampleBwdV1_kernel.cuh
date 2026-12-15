@@ -232,7 +232,7 @@ __global__ void bilagrid_uniform_sample_backward_v1_kernel_bilagrid(
 }
 
 
-template <int kF = -1>
+template <int kF = -1, bool Wide = false>
 #ifdef PATCHED
 __global__ void bilagrid_patched_sample_backward_v1_kernel_rgb(
 #else
@@ -338,15 +338,15 @@ __global__ void bilagrid_uniform_sample_backward_v1_kernel_rgb(
     float w111 = fx*fy*fz;
 
     // Channel-last corner offsets: 12 channels of each corner are contiguous.
-    int grid_base = g_id * L * H * W * 12;
-    int off000 = grid_base + ((z0*H + y0)*W + x0) * 12;
-    int off001 = grid_base + ((z0*H + y0)*W + x1) * 12;
-    int off010 = grid_base + ((z0*H + y1)*W + x0) * 12;
-    int off011 = grid_base + ((z0*H + y1)*W + x1) * 12;
-    int off100 = grid_base + ((z1*H + y0)*W + x0) * 12;
-    int off101 = grid_base + ((z1*H + y0)*W + x1) * 12;
-    int off110 = grid_base + ((z1*H + y1)*W + x0) * 12;
-    int off111 = grid_base + ((z1*H + y1)*W + x1) * 12;
+    const auto grid_base = BilagridIndex<Wide>(g_id) * L * H * W * 12;
+    auto off000 = grid_base + ((z0*H + y0)*W + x0) * 12;
+    auto off001 = grid_base + ((z0*H + y0)*W + x1) * 12;
+    auto off010 = grid_base + ((z0*H + y1)*W + x0) * 12;
+    auto off011 = grid_base + ((z0*H + y1)*W + x1) * 12;
+    auto off100 = grid_base + ((z1*H + y0)*W + x0) * 12;
+    auto off101 = grid_base + ((z1*H + y0)*W + x1) * 12;
+    auto off110 = grid_base + ((z1*H + y1)*W + x0) * 12;
+    auto off111 = grid_base + ((z1*H + y1)*W + x1) * 12;
 
     // accumulate bilagrid gradient over 12 channels
     #pragma unroll
@@ -376,7 +376,7 @@ __global__ void bilagrid_uniform_sample_backward_v1_kernel_rgb(
          (1-fx)*(1-fy),  fx*(1-fy),
          (1-fx)*fy,      fx*fy
     };
-    const int corner_offs[8] = {
+    const BilagridIndex<Wide> corner_offs[8] = {
         off000, off001, off010, off011,
         off100, off101, off110, off111
     };
@@ -385,7 +385,7 @@ __global__ void bilagrid_uniform_sample_backward_v1_kernel_rgb(
     float gz_grad = 0.f;
     #pragma unroll
     for (int corner = 0; corner < 8; ++corner) {
-        int base = corner_offs[corner];
+        auto base = corner_offs[corner];
         float trilerp = 0.f;
         // gather the corresponding bilagrid value for each of the 12 channels
         #pragma unroll

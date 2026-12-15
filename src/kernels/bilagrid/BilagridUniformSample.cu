@@ -20,11 +20,13 @@ void bilagrid_uniform_sample_forward(
     int total = N * h * w;
     int threads = 256;
     int blocks = (total + threads - 1) / threads;
-    bilagrid_uniform_sample_forward_kernel<<<blocks, threads, 0, stream>>>(
-        bilagrid, rgb, output,
-        N, L, H, W, h, w,
-        grid_indices
-    );
+    bilagrid_with_width(bilagrid, [&](auto wide) {
+        bilagrid_uniform_sample_forward_kernel<decltype(wide)::value><<<blocks, threads, 0, stream>>>(
+            bilagrid, rgb, output,
+            N, L, H, W, h, w,
+            grid_indices
+        );
+    });
     CHECK_DEVICE_ERROR(cudaGetLastError());
     // cudaDeviceSynchronize();
 }
@@ -95,8 +97,8 @@ void bilagrid_uniform_sample_backward_v1(
     {
         int total = N * h * w;
         int blocks = (total + kBilagridBwdV1RgbThreads - 1) / kBilagridBwdV1RgbThreads;
-        bilagrid_with_format(rgb.f, [&](auto fmt) {
-            bilagrid_uniform_sample_backward_v1_kernel_rgb<decltype(fmt)::value><<<blocks, kBilagridBwdV1RgbThreads, 0, stream>>>(
+        bilagrid_with_format_width(rgb.f, bilagrid, [&](auto fmt, auto wide) {
+            bilagrid_uniform_sample_backward_v1_kernel_rgb<decltype(fmt)::value, decltype(wide)::value><<<blocks, kBilagridBwdV1RgbThreads, 0, stream>>>(
                 bilagrid, rgb, v_output,
                 v_rgb,
                 N, L, H, W, h, w,
@@ -182,8 +184,8 @@ void bilagrid_uniform_sample_backward_v2(
         (h +block.y-1)/block.y,
         (N +block.z-1)/block.z
     };
-    bilagrid_with_format(rgb.f, [&](auto fmt) {
-        bilagrid_uniform_sample_backward_v2_kernel<decltype(fmt)::value><<<bounds, block, 0, stream>>>(
+    bilagrid_with_format_width(rgb.f, bilagrid, [&](auto fmt, auto wide) {
+        bilagrid_uniform_sample_backward_v2_kernel<decltype(fmt)::value, decltype(wide)::value><<<bounds, block, 0, stream>>>(
             bilagrid, rgb, v_output,
             v_bilagrid, v_rgb,
             N, L, H, W, h, w, grid_indices

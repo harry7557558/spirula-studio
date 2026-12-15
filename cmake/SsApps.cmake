@@ -239,7 +239,11 @@ if(SS_BUILD_GUI)
     FetchContent_Declare(glfw
         GIT_REPOSITORY https://github.com/glfw/glfw.git
         GIT_TAG        3.5.1
-        GIT_SHALLOW    TRUE)
+        GIT_SHALLOW    TRUE
+        # Wayland crashed in the cursor timer when the seat lost its pointer.
+        PATCH_COMMAND  ${CMAKE_COMMAND} -DSS_GIT=${GIT_EXECUTABLE}
+                       -DSS_PATCH=${SS_ROOT}/cmake/patches/glfw-wayland-pointer-removal.patch
+                       -P ${SS_ROOT}/cmake/ApplyPatch.cmake)
     FetchContent_Declare(imgui
         GIT_REPOSITORY https://github.com/ocornut/imgui.git
         GIT_TAG        v1.92.8
@@ -719,6 +723,13 @@ ss_configure_app(ffmpeg_probe_test)
 # dataset run are kept or redone, and the preset serializers. Named rather
 # than globbed -- each such test names its own sources.
 if(SS_BUILD_GUI)
+    add_executable(gui_frame_pacing_test ${SS_SRC}/app/gui/tests/gui_frame_pacing_test.cpp)
+    target_include_directories(gui_frame_pacing_test PRIVATE ${SS_SRC})
+    target_compile_features(gui_frame_pacing_test PRIVATE cxx_std_17)
+    target_compile_options(gui_frame_pacing_test PRIVATE ${SPLAT_CXX_FLAGS})
+    add_test(NAME gui_frame_pacing_test COMMAND gui_frame_pacing_test)
+    set_tests_properties(gui_frame_pacing_test PROPERTIES LABELS "cpu;headless" TIMEOUT 10)
+
     add_executable(command_argv_test
         ${SS_SRC}/app/gui/tests/command_argv_test.cpp)
     ss_configure_app(command_argv_test)

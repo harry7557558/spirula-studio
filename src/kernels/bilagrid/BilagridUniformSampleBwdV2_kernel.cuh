@@ -31,7 +31,7 @@ __device__ inline void warp_reduce_and_atomicAdd(int addr, float val, float *bas
 #endif
 
 
-template <int kF = -1>
+template <int kF = -1, bool Wide = false>
 #ifdef PATCHED
 __global__ void bilagrid_patched_sample_backward_v2_kernel(
 #else
@@ -173,7 +173,7 @@ __global__ void bilagrid_uniform_sample_backward_v2_kernel(
         // innermost. READ grid values from the g_id slot, SCATTER grad into the
         // per-batch buffer indexed by ni (see the ni/g_id split note above).
         int cellidx = ((zi*H + yi)*W + xi);
-        int rbase = (g_id*(L*H*W) + cellidx) * 12;
+        const auto rbase = (BilagridIndex<Wide>(g_id)*(L*H*W) + cellidx) * 12;
         int wbase = (ni *(L*H*W) + cellidx) * 12;
 
         float trilerp = 0.f;
@@ -212,7 +212,7 @@ __global__ void bilagrid_uniform_sample_backward_v2_kernel(
 
         #pragma unroll
         for (int ci = 0; ci < 12; ++ci) {
-            int bidx = corner_base + ci;
+            auto bidx = corner_base + ci;
             int si = ci % 4, di = ci / 4;
 
             float r_coeff = (si==0 ? sr : si==1 ? sg : si==2 ? sb : 1.f);

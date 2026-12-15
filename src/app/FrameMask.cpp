@@ -707,26 +707,26 @@ bool parse_mask_shapes(const std::string& spec, std::vector<MaskShape>& out,
     return true;
 }
 
-std::string format_mask_shapes(const std::vector<MaskShape>& shapes) {
+std::string format_mask_shapes(const std::vector<MaskShape>& shapes, bool exact) {
     std::string out;
     char buf[96];
     for (const MaskShape& s : shapes) {
         std::string piece = s.remove ? "-" : "";
         if (s.kind == MaskShape::Kind::Bezier) {
-            // A handle is dragged by a fraction of a pixel; four places lose that at 8K.
             piece += "bezier ";
             for (size_t i = 0; i < s.pts.size(); i++)
-                append_printf(piece, "%s%.5f", i ? "," : "", s.pts[i]);
+                append_printf(piece, exact ? "%s%.9g" : "%s%.5f", i ? "," : "", s.pts[i]);
         } else if (s.kind == MaskShape::Kind::Path || s.kind == MaskShape::Kind::Stroke) {
             const bool stroke = s.kind == MaskShape::Kind::Stroke;
             piece += stroke ? "stroke " : "path ";
-            if (stroke) append_printf(piece, "%.5f,%.5f", s.rx, s.ry);
+            if (stroke) append_printf(piece, exact ? "%.9g,%.9g" : "%.5f,%.5f", s.rx, s.ry);
             for (size_t i = 0; i < s.pts.size(); i++) {
-                std::snprintf(buf, sizeof buf, "%s%.4f", i || stroke ? "," : "", s.pts[i]);
+                std::snprintf(buf, sizeof buf, exact ? "%s%.9g" : "%s%.4f",
+                              i || stroke ? "," : "", s.pts[i]);
                 piece += buf;
             }
         } else {
-            append_printf(piece, "%s %.4f,%.4f,%.4f,%.4f",
+            append_printf(piece, exact ? "%s %.9g,%.9g,%.9g,%.9g" : "%s %.4f,%.4f,%.4f,%.4f",
                           s.kind == MaskShape::Kind::Rect ? "rect" : "ellipse",
                           s.cx, s.cy, s.rx, s.ry);
         }

@@ -119,24 +119,21 @@ static void _validate_value_bits(const char* fn, int bits) {
     }
 }
 
-// The bilagrid sampler kernels address the [N, L, H, W, C] table with 32-bit
-// cell indices on both backends (BilagridReader in the CUDA kernels, BgReader
-// in bilagrid_tv.slang / bilagrid_common.slang), so a table with more than
-// INT_MAX float cells would silently wrap. Refuse it up front with a message
-// that names the knob to turn -- for the default 16x16x8 affine grid the
-// ceiling is ~87k images, and shrinking `bilagrid_shape` buys headroom.
-static void _validate_cell_count(const char* fn, int n_grids,
-                                 int L, int H, int W, int C) {
-    int64_t cells = (int64_t)n_grids * L * H * W * C;
-    if (cells > (int64_t)INT32_MAX) {
+// The kernels address the table from a per-grid base built in 64 bits, then
+// in 32 bits within a grid and within one step's gradient rows; a sweep of
+// the whole table splits into dispatches of whole grids under 2^30 cells.
+static constexpr int64_t kBilagridMaxGridCells = int64_t(1) << 22;
+static constexpr int64_t kBilagridMaxGradCells = int64_t(1) << 30;
+
+static void _validate_cell_count(const char* fn, int L, int H, int W, int C) {
+    const int64_t cells = (int64_t)L * H * W * C;
+    if (cells > kBilagridMaxGridCells) {
         throw std::runtime_error(
-            std::string(fn) + ": bilagrid table too large -- " +
-            std::to_string(n_grids) + " grids x " + std::to_string(L) + "x" +
-            std::to_string(H) + "x" + std::to_string(W) + "x" +
+            std::string(fn) + ": one bilagrid grid of " + std::to_string(L) +
+            "x" + std::to_string(H) + "x" + std::to_string(W) + "x" +
             std::to_string(C) + " = " + std::to_string(cells) +
-            " cells exceeds the 32-bit cell indexing limit (" +
-            std::to_string((int64_t)INT32_MAX) +
-            "). Reduce bilagrid_shape or the number of images.");
+            " cells exceeds " + std::to_string(kBilagridMaxGridCells) +
+            ". Reduce bilagrid_shape.");
     }
 }
 
@@ -192,7 +189,7 @@ void engine_init_bilagrid_rgb(int n_grids, std::string type, int L, int H, int W
     else throw std::runtime_error("engine_init_bilagrid_rgb: unknown type " + type);
     if (n_grids <= 0)
         throw std::runtime_error("engine_init_bilagrid_rgb: n_grids must be > 0");
-    _validate_cell_count("engine_init_bilagrid_rgb", n_grids, L, H, W, C);
+    _validate_cell_count("engine_init_bilagrid_rgb", L, H, W, C);
 
     engine().bilagrid_rgb.type = type;
     engine().bilagrid_rgb.C = C;
@@ -228,7 +225,7 @@ void engine_init_bilagrid_depth(int n_grids, int L, int H, int W,
     _validate_value_bits("engine_init_bilagrid_depth", value_bits);
     if (n_grids <= 0)
         throw std::runtime_error("engine_init_bilagrid_depth: n_grids must be > 0");
-    _validate_cell_count("engine_init_bilagrid_depth", n_grids, L, H, W, 2);
+    _validate_cell_count("engine_init_bilagrid_depth", L, H, W, 2);
     engine().bilagrid_depth.optim_bits = optim_bits;
     engine().bilagrid_depth.value_bits = value_bits;
     engine().bilagrid_depth.use_adagrad = use_adagrad;
@@ -253,7 +250,7 @@ void engine_init_bilagrid_normal(int n_grids, int L, int H, int W,
     _validate_value_bits("engine_init_bilagrid_normal", value_bits);
     if (n_grids <= 0)
         throw std::runtime_error("engine_init_bilagrid_normal: n_grids must be > 0");
-    _validate_cell_count("engine_init_bilagrid_normal", n_grids, L, H, W, 3);
+    _validate_cell_count("engine_init_bilagrid_normal", L, H, W, 3);
     engine().bilagrid_normal.optim_bits = optim_bits;
     engine().bilagrid_normal.value_bits = value_bits;
     engine().bilagrid_normal.use_adagrad = use_adagrad;
@@ -485,6 +482,12 @@ static void _ensure_bilagrid_batch_grad(
     int H = (int)grids.size<2>();
     int W = (int)grids.size<3>();
     int C = (int)grids.size<4>();
+    if ((int64_t)C_batch * L * H * W * C > kBilagridMaxGradCells)
+        throw std::runtime_error(
+            "bilagrid: one step's " + std::to_string(C_batch) +
+            " images need a gradient past " +
+            std::to_string(kBilagridMaxGradCells) +
+            " cells. Reduce the batch size or bilagrid_shape.");
     grad.resize(key, C_batch, L, H, W, C);
     grad.zero();
 }

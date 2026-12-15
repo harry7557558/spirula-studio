@@ -253,3 +253,5 @@ void ViewerServer::stop() {
     im.worker.stop();
     im.http.stop();
 }
+
+bool ViewerServer::render_work_active() const { return _impl->worker.busy(); }

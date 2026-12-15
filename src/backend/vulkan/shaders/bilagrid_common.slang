@@ -11,6 +11,7 @@
 // path folds away entirely.
 
 #include "atomic_float.slang"
+#include "int64_compat.slang"
 
 // RGB -> gray constants (BilagridConfig.cuh).
 static const float kC2G_r = 0.299f;
@@ -37,6 +38,19 @@ float bg_read(bool vq, BgReader r, int idx) {
     uint w = r.q16[uint(idx) >> 1];
     float q = float((w >> (16u * (uint(idx) & 1u))) & 0xffffu);
     return mm.x + (mm.y - mm.x) * (q * (1.0f / 65535.0f));
+}
+
+// Past 4 GiB from the table's pointers (spec bit `wide`): rebases `r` onto
+// grid g in 64 bits, q16 ones to a 256-cell block, and sets `base` to the
+// grid's first cell from there. Narrow keeps the caller's 32-bit base and r.
+[ForceInline]
+void bg_widen(bool vq, bool wide, inout BgReader r, inout int base, int g, int cells) {
+    if (!wide) return;
+    gindex_t b = gindex_t(g) * gindex_t(cells);
+    if (!vq) { r.fp32 = elem_at(r.fp32, b); base = 0; return; }
+    base = int(b & 255);
+    r.q16 = elem_at(r.q16, (b - gindex_t(base)) >> 1);
+    r.vbounds = elem_at(r.vbounds, b >> 8);
 }
 
 // Trilinear cell footprint. o[corner] with corner bit0 -> x1, bit1 -> y1,

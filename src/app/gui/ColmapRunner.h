@@ -8,8 +8,8 @@
 // build defaults to SfmRunner, which needs nothing installed. Both share their
 // first half through DatasetPrep, so only what is COLMAP-specific is here.
 //
-// PhotoImport::InPlace records nothing in the workspace, so re-opening such a
-// dataset means setting data.image_dir in the dataparser options by hand.
+// PhotoImport::InPlace records its folder in .spirula-dataset.json so
+// re-opening the dataset later restores image_dir automatically.
 
 #include "app/gui/DatasetPlan.h"
 #include "app/gui/DatasetPrep.h"   // MaskClick
@@ -188,7 +188,7 @@ public:
 
     ~ColmapRunner();
 
-    void start(const ColmapJob& job, RunFilms films = {});
+    void start(const ColmapJob& job, RunFilms films = {}, MaskRecordDraft mask_draft = {});
     // Replace the settings no stage has read yet; see SfmRunner::update.
     void update(const ColmapJob& job);
     void cancel();
@@ -206,7 +206,7 @@ public:
     static PrepJob prep_job(const ColmapJob& job);
 
 private:
-    void run(ColmapJob job);
+    void run(ColmapJob job, MaskRecordDraft mask_draft);
     void take_reconstruction(ColmapJob& job);
     void take_masking(PrepJob& prep);
     void take_geometry(ColmapJob& job);
