@@ -10,6 +10,8 @@
 
 #include "app/gui/DatasetPrep.h"
 
+#include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -32,6 +34,7 @@ struct PhotoGroup {
     double mm_lo = 0, mm_hi = 0;                    // ... and as EXIF states it, mm
     size_t images = 0;
     std::string first;            // its first photo
+    std::shared_ptr<const std::vector<std::string>> members;
     int rank = 0;                 // by focal, among its dir's groups of one size and camera
     // What its boxes are kept under in PrepInput::lens_priors.
     std::string key() const;
@@ -80,6 +83,9 @@ const LensPrior& lens_prior(const std::vector<PrepInput>& inputs, const LensRow&
 // "" for none. -1 for a model the panel does not offer.
 int lens_coefficient_count(const std::string& model);
 const char* lens_coefficient_names(const std::string& model);
+// A model and a row's values as a COLMAP camera; false for a panorama.
+bool lens_colmap_camera(const std::string& model, double focal, double cx, double cy,
+                        const std::vector<double>& coeffs, int& id, std::vector<double>& params);
 
 // A factory calibration fitted to one camera model, in pixels of its frame.
 struct FactoryFit {
@@ -124,7 +130,21 @@ struct LensResolved {
     double factory_misfit_px = 0;
 };
 
+struct PreviewLens {
+    std::string folder;
+    std::shared_ptr<const std::vector<std::string>> photos;
+    std::string model;
+    float focal_factor = 0.0f;
+    bool has_start = false;
+    LensResolved start;
+};
+
+const PreviewLens& preview_lens_for_frame(const std::vector<PreviewLens>& lenses,
+                                          const std::string& folder, const std::string& path);
+
 using FactoryLookup = std::function<const FactoryFit*(const PrepInput&, const LensRow&)>;
+// fit_factory_lens on the calling thread, each file, track and model once.
+FactoryLookup factory_lookup_now();
 // The size of a row's frames, for a focal given as a fraction of their width.
 using LensFrameSize = std::function<bool(const LensRow&, int& w, int& h)>;
 
@@ -151,17 +171,20 @@ public:
         _cv.notify_all();
         if (_worker.joinable()) _worker.join();
     }
-    const T* get(const std::string& key, std::function<bool(T&)> job) {
+    const T* get(const std::string& key, std::function<bool(T&)> job,
+                 const std::atomic<bool>* cancel = nullptr) {
         std::unique_lock<std::mutex> lk(_mu);
-        auto it = _known.find(key);
-        if (it != _known.end()) return it->second->done && it->second->ok ? &it->second->value : nullptr;
-        auto e = std::make_shared<Entry>();
-        _known.emplace(key, e);
-        _queue.push_back({e, std::move(job)});
-        if (!_worker.joinable()) _worker = std::thread([this] { run(); });
-        lk.unlock();
-        _cv.notify_one();
-        return nullptr;
+        auto [it, inserted] = _known.try_emplace(key);
+        if (inserted) {
+            it->second = std::make_shared<Entry>();
+            _queue.push_back({it->second, std::move(job)});
+            if (!_worker.joinable()) _worker = std::thread([this] { run(); });
+            _cv.notify_all();
+        }
+        const auto e = it->second;
+        while (cancel && !e->done && !cancel->load())
+            _cv.wait_for(lk, std::chrono::milliseconds(50));
+        return e->done && e->ok ? &e->value : nullptr;
     }
 
 private:
@@ -187,6 +210,7 @@ private:
             e->value = std::move(value);
             e->ok = ok;
             e->done = true;
+            _cv.notify_all();
         }
     }
     std::mutex _mu;
@@ -207,7 +231,7 @@ private:
 };
 class PhotoGroupProbe {
 public:
-    const PhotoScan* get(const std::string& dir, bool turn);
+    const PhotoScan* get(const std::string& dir, bool turn, const std::atomic<bool>* cancel = nullptr);
 
 private:
     BackgroundCache<PhotoScan> _cache;

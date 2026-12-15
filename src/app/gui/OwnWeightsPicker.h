@@ -1,8 +1,9 @@
 #pragma once
-// Choosing the weights file for a model Spirula does not download
-// (app/OwnWeights.h): the row under a model choice, the check that runs on
-// the picked file, and the dialog that warns about it or offers to switch to
-// the model it holds. One per window; GuiApp opens the file dialog for it.
+// Choosing the weights file for a model (app/OwnWeights.h), one Spirula does
+// not download or one in place of a download: the rows under a model choice,
+// the check that runs on the picked file, and the dialog that warns about it
+// or offers to switch to the model it holds. One per window; GuiApp opens the
+// file dialog for it.
 
 #include "app/OwnWeights.h"
 
@@ -20,12 +21,18 @@ struct OwnWeightsSwitch {
     std::function<void(const std::string& id)> to;
 };
 
+// A downloadable model a screen offers a file for.
+struct WeightsChoice {
+    std::string id;
+    OwnWeightsSwitch sw;
+};
+
 class OwnWeightsPicker {
 public:
-    // How the file dialog is opened, starting in `dir`, and whether it still
-    // is; a confirmed answer comes back through picked().
-    void set_dialog(std::function<void(const std::string& title, const std::string& dir)> open,
-                    std::function<bool()> is_open) {
+    // How the file (or folder) dialog is opened, starting in `dir`, and whether
+    // it still is; a confirmed answer comes back through picked().
+    using Open = std::function<void(const std::string& title, const std::string& dir, bool folder)>;
+    void set_dialog(Open open, std::function<bool()> is_open) {
         _open = std::move(open);
         _is_open = std::move(is_open);
     }
@@ -36,6 +43,15 @@ public:
 
     // "Choose weights file…" while none is chosen, else the file and "Change…".
     void draw_row(const std::string& id, const OwnWeightsSwitch& sw = {});
+    // A downloadable model: with a file chosen, it, "Change…" and "Use the
+    // download", and true; else nothing and false.
+    bool draw_chosen(const std::string& id, const OwnWeightsSwitch& sw = {});
+    // Beside a download button: choose a file (or folder) for `id` instead.
+    // `compact`: "Use a file…", where the model's name does not fit.
+    void draw_choose(const std::string& id, const OwnWeightsSwitch& sw = {},
+                     bool compact = false);
+    // Beside "ready": a small "Use a file…", a menu of names when several.
+    void draw_use_file(const std::vector<WeightsChoice>& choices);
     // Every frame, before the file dialog is drawn.
     void draw_modal();
     bool busy() const { return !_id.empty(); }
@@ -48,7 +64,7 @@ private:
     void use(const std::string& id);
     void finish();
 
-    std::function<void(const std::string&, const std::string&)> _open;
+    Open _open;
     std::function<bool()> _is_open;
     std::string _id, _path;
     OwnWeightsSwitch _switch;

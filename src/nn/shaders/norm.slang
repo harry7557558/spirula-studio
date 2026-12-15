@@ -128,22 +128,21 @@ void rms_norm_heads(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
 }
 
 // ---------------------------------------------------------------------------
-// GroupNorm over a channel-last [N, C] map (N = H*W), C split into `groups`.
-//
-// Two passes: one workgroup per group reduces the whole N*C/groups slice, then
-// an elementwise pass applies it. The seg head's PixelDecoder is the only user
-// (GroupNorm(8, 256) at 144x144 and 288x288), so a grid-stride reduce is
-// plenty -- fusing it into the conv would save one 85 MB read at the cost of a
-// much less reusable kernel.
+// GroupNorm over a channel-last [N, C] map (N = H*W), C split into `groups`:
+// statistics, then an elementwise apply. A large map is reduced in `chunks` runs
+// of rows (one workgroup a group starved the device), folded by a `finish` pass.
 // ---------------------------------------------------------------------------
 
 struct GroupNormStatsParams {
-    float* stats;   // [groups][2] -> (mean, inv_std)
-    uint*  x;       // [N, C]
+    float* stats;     // [groups][2] -> (mean, inv_std)
+    uint*  x;         // [N, C]
+    float* partial;   // [groups][chunks][2] sums, when chunks > 1
     uint   n;
     uint   channels;
     uint   groups;
     float  eps;
+    uint   chunks;    // workgroups per group along y, a run of rows each
+    uint   finish;    // 1: fold `partial` into `stats`, one workgroup per group
 };
 
 [shader("compute")]
@@ -156,13 +155,22 @@ void group_norm_stats(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
     const uint c0 = g * per_group;
 
     float s = 0.0f, q = 0.0f;
-    const uint total = p.n * per_group;
-    for (uint i = t; i < total; i += uint(WG)) {
-        uint row = i / per_group;
-        uint c = c0 + (i % per_group);
-        float v = load_at(p.x, row * p.channels + c, kInputF16 != 0);
-        s += v;
-        q += v * v;
+    if (p.finish != 0) {
+        for (uint i = t; i < p.chunks; i += uint(WG)) {
+            s += p.partial[(g * p.chunks + i) * 2 + 0];
+            q += p.partial[(g * p.chunks + i) * 2 + 1];
+        }
+    } else {
+        const uint span = (p.n + p.chunks - 1) / p.chunks;
+        const uint r0 = min(p.n, gid.y * span), r1 = min(p.n, r0 + span);
+        const uint total = (r1 - r0) * per_group;
+        for (uint i = t; i < total; i += uint(WG)) {
+            uint row = r0 + i / per_group;
+            uint c = c0 + (i % per_group);
+            float v = load_at(p.x, row * p.channels + c, kInputF16 != 0);
+            s += v;
+            q += v * v;
+        }
     }
     sSum[t] = s;
     sSqs[t] = q;
@@ -174,13 +182,17 @@ void group_norm_stats(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID,
         }
         GroupMemoryBarrierWithGroupSync();
     }
-    if (t == 0) {
-        float inv_n = 1.0f / float(total);
-        float mean = sSum[0] * inv_n;
-        float var = sSqs[0] * inv_n - mean * mean;
-        p.stats[g * 2 + 0] = mean;
-        p.stats[g * 2 + 1] = 1.0f / sqrt(max(var, 0.0f) + p.eps);
+    if (t != 0) return;
+    if (p.finish == 0 && p.chunks > 1) {
+        p.partial[(g * p.chunks + gid.y) * 2 + 0] = sSum[0];
+        p.partial[(g * p.chunks + gid.y) * 2 + 1] = sSqs[0];
+        return;
     }
+    float inv_n = 1.0f / float(p.n * per_group);
+    float mean = sSum[0] * inv_n;
+    float var = sSqs[0] * inv_n - mean * mean;
+    p.stats[g * 2 + 0] = mean;
+    p.stats[g * 2 + 1] = 1.0f / sqrt(max(var, 0.0f) + p.eps);
 }
 
 struct GroupNormApplyParams {

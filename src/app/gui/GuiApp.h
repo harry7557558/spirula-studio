@@ -577,6 +577,8 @@ private:
     void open_segment(const PreviewSource& src,
                       std::optional<PreviewFrame> initial = std::nullopt);
     void draw_masking_options(const MaskingPanel& p);
+    // A class model's settings, which are boxes to tick: no polarity, words or clicks.
+    void draw_class_masking();
     // The job's mask_* fields from the shared settings; `mask_enable` excepted.
     void fill_masking(PrepJob& prep) const;
     std::string resolved_worker_devices() const;
@@ -655,8 +657,8 @@ private:
     // Every option back to what a freshly picked input would have given it.
     // The inputs, the output folder and the mask prompt are not options.
     void reset_recon_options();
-    // What one input's images are fitted with, resolved down the row list.
-    void source_lens(size_t input, std::string& model, float& focal) const;
+    // What one input's lenses are fitted with and start from, for the geometry preview.
+    PreviewLenses preview_lenses(size_t input);
     // What the output folder holds, at 1 Hz rather than per frame: the answer
     // now costs a directory scan (a Metashape export is found by extension).
     const WorkspaceState& workspace_state();
@@ -1345,6 +1347,7 @@ private:
     void request_dense_download();
     std::pair<std::string, OwnWeightsSwitch> first_missing_own_weights(bool mask, bool feat,
                                                                        bool geom, bool dense);
+    WeightsChoice first_missing_fetched(bool mask, bool feat, bool geom);
     bool dense_model_missing() const;
     GeometryPanel _geometry_panel;
     PartitionPanel _partition_panel;

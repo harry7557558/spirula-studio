@@ -29,6 +29,7 @@ WeightFormat weight_format(const std::string& path) {
     // A legacy torch.save starts with a protocol-2 pickle of a long magic number.
     if (head[0] == 0x80 && head[1] == 0x02 && head[2] == 0x8a) return WeightFormat::Torch;
     if (std::memcmp(head, "GGUF", 4) == 0) return WeightFormat::Gguf;
+    if (std::memcmp(head, "SSWP", 4) == 0) return WeightFormat::Pack;
     uint32_t magic = 0;
     std::memcpy(&magic, head, 4);
     if (magic == 0x73616D33u || magic == 0x73616D32u) return WeightFormat::Ggml;   // "sam3", "sam2"
@@ -48,6 +49,7 @@ const char* weight_format_name(WeightFormat f) {
         case WeightFormat::Onnx:        return "ONNX";
         case WeightFormat::Ggml:        return "ggml";
         case WeightFormat::Gguf:        return "GGUF";
+        case WeightFormat::Pack:        return "Spirula weight pack";
         case WeightFormat::Unknown:     break;
     }
     return "unknown";
@@ -91,7 +93,7 @@ void set_weights_lookup(WeightsLookup lookup) { g_lookup = std::move(lookup); }
 std::string own_weights(const std::string& id) {
     NN_CHECK(g_lookup, "'%s' needs a weights file of your own, and this program has no "
              "way to look one up.", id.c_str());
-    return g_lookup(id);
+    return g_lookup(id, true);
 }
 
 void check_own_weights(const std::string& id, const std::string& path,
@@ -113,6 +115,18 @@ void check_own_weights(const std::string& id, const std::string& path,
     }
     NN_LOG_WARN("[%s] %s matches no published download of %s (SHA-256 %s); using it as "
                 "it is\n", tag, path.c_str(), id.c_str(), sha.empty() ? "?" : sha.c_str());
+}
+
+std::string chosen_weights(const std::string& id) {
+    return g_lookup ? g_lookup(id, false) : std::string();
+}
+
+std::string chosen_weights(const std::string& id,
+                           const std::function<WeightsIdentity(const std::string&)>& identify,
+                           const KnownWeights* table, size_t n, const char* tag) {
+    const std::string path = chosen_weights(id);
+    if (!path.empty()) check_own_weights(id, path, identify(path), table, n, tag);
+    return path;
 }
 
 }  // namespace nn

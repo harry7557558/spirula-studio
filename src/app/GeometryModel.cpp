@@ -11,6 +11,7 @@
 #include "nn/core/Error.h"
 #include "nn/io/Onnx.h"
 #include "nn/io/OwnWeights.h"
+#include "ssnet/Ssnet.h"
 
 #include <algorithm>
 #include <cmath>
@@ -25,6 +26,9 @@ namespace {
 constexpr const char* kAnchorModel = "moge2-vitb";
 
 bool is_marigold(const std::string& id) { return id == marigold::kModelId; }
+bool is_ssnet(const std::string& id_or_path) {
+    return ssnet::is_task(id_or_path, ssnet::Task::Geometry);
+}
 
 // Marigold's depth is log-affine, log z = a + b * rel; MoGe-2's metric depth
 // fixes a and b by least squares in log space, refitted on the 90% it fits best
@@ -86,9 +90,17 @@ bool file_is_moge(const std::string& path) {
 
 }  // namespace
 
+bool geometry_reads_distorted_frames(const std::string& id_or_path) {
+    return is_ssnet(id_or_path);
+}
+
+int default_geometry_size(const std::string& id_or_path) {
+    return is_ssnet(id_or_path) ? 1008 : 1064;
+}
+
 std::string geometry_model_ids() {
     return moge::model_id_list() + ", " + metric3d::model_id_list() + ", " +
-           marigold::kModelId;
+           marigold::kModelId + ", spirula-geometry-base";
 }
 
 int geometry_model_preflight(const std::string& id_or_path, bool depth, bool normal,
@@ -105,6 +117,10 @@ int geometry_model_preflight(const std::string& id_or_path, bool depth, bool nor
         reserve_file(marigold::base_path());
         if (depth) reserve_file(marigold::task_path(marigold::Task::Depth));
         if (normal) reserve_file(marigold::task_path(marigold::Task::Normals));
+        return 1;
+    }
+    if (is_ssnet(id_or_path)) {
+        reserve_file(ssnet::resolve_model(id_or_path));
         return 1;
     }
     std::string path = id_or_path;
@@ -131,6 +147,7 @@ GeometryInstall geometry_install_needs(const std::string& id, bool want_depth,
     if (!is_marigold(id)) return g;
     const marigold::InstallNeeds n = marigold::install_needs(want_depth, want_normal);
     g.download = n.download;
+    g.local = n.local;
     g.disk = n.disk;
     g.free = n.free;
     g.spare = marigold::kDiskSpare;
@@ -153,6 +170,7 @@ GeometryRequest face_request(const GeometryWarp& warp, int k, int num_tokens) {
     r.fy = warp.faceFocalY(k);
     r.cx = warp.faceCx(k);
     r.cy = warp.faceCy(k);
+    r.distance = warp.native();
     return r;
 }
 
@@ -186,8 +204,10 @@ struct GeometryModel::Impl {
     moge::Predictor      moge;
     metric3d::Predictor  metric3d;
     marigold::Predictor  marigold;
+    ssnet::Predictor     ssnet;
     bool is_moge = false;
     bool is_marigold = false;
+    bool is_ssnet = false;
     bool want_depth = true, want_normal = true;
     int anchor_tokens = 0;
 
@@ -206,6 +226,15 @@ struct GeometryModel::Impl {
     }
 };
 
+struct GeometryInputs::Data {
+    std::vector<ssnet::Input> ssnet;   // one per face
+};
+
+GeometryInputs::GeometryInputs() = default;
+GeometryInputs::~GeometryInputs() = default;
+GeometryInputs::GeometryInputs(GeometryInputs&&) noexcept = default;
+GeometryInputs& GeometryInputs::operator=(GeometryInputs&&) noexcept = default;
+
 GeometryModel::GeometryModel() : impl_(new Impl) {}
 GeometryModel::~GeometryModel() { delete impl_; }
 
@@ -214,6 +243,8 @@ void GeometryModel::load(const std::string& id_or_path, const std::string& selec
     // Freeze before model allocation; empty uses SS_VK_DEVICE then Auto.
     if (!selector.empty()) nn::configure_device(selector);
 
+    impl_->is_ssnet = is_ssnet(id_or_path);
+    if (!impl_->is_ssnet) impl_->ssnet.unload();
     if (is_marigold(id_or_path)) {
         impl_->is_marigold = true;
         impl_->want_depth = want_depth;
@@ -223,6 +254,11 @@ void GeometryModel::load(const std::string& id_or_path, const std::string& selec
         return;
     }
     impl_->is_marigold = false;
+    if (impl_->is_ssnet) {
+        impl_->is_moge = false;
+        impl_->ssnet.load(id_or_path);
+        return;
+    }
     if (moge::is_model_id(id_or_path)) impl_->is_moge = true;
     else if (metric3d::is_model_id(id_or_path)) impl_->is_moge = false;
     else impl_->is_moge = file_is_moge(id_or_path);
@@ -232,8 +268,11 @@ void GeometryModel::load(const std::string& id_or_path, const std::string& selec
 }
 
 int GeometryModel::sizeGranularity() const {
-    return impl_->is_moge || impl_->is_marigold ? 1 : metric3d::Predictor::sizeGranularity();
+    return impl_->is_moge || impl_->is_marigold || impl_->is_ssnet
+               ? 1
+               : metric3d::Predictor::sizeGranularity();
 }
+
 
 // Metric3D publishes no token range and shares MoGe's floor.
 int64_t GeometryModel::minFacePixels() {
@@ -242,7 +281,7 @@ int64_t GeometryModel::minFacePixels() {
 }
 
 double GeometryModel::depthToMillimetres(double face_focal_px) const {
-    return impl_->is_moge || impl_->is_marigold ? 1000.0 : face_focal_px;
+    return impl_->is_moge || impl_->is_marigold || impl_->is_ssnet ? 1000.0 : face_focal_px;
 }
 
 bool GeometryModel::cheapWarmup() const { return !impl_->is_marigold; }
@@ -259,9 +298,53 @@ int GeometryModel::batchCapacity(const GeometryRequest& req) {
     return impl_->marigold.batchCapacity(req.width, req.height, req.num_tokens);
 }
 
+namespace {
+
+GeometryPrediction ssnet_prediction(ssnet::Predictor& net, const ssnet::Input& in,
+                                    const GeometryRequest& req) {
+    // The token budget is MoGe's; this network sets its own size.
+    ssnet::GeometryOptions go;
+    go.want_depth = req.want_depth;
+    go.want_normal = req.want_normal;
+    go.distance = req.distance;
+    go.fx = req.fx;
+    go.fy = req.fy;
+    go.cx = req.cx;
+    go.cy = req.cy;
+    ssnet::Geometry g = net.geometry(in, go);
+    GeometryPrediction out;
+    out.width = g.width;
+    out.height = g.height;
+    out.depth = std::move(g.depth);
+    out.normal = std::move(g.normal);
+    out.mask = std::move(g.mask);
+    return out;
+}
+
+}  // namespace
+
+GeometryInputs GeometryModel::prepareInputs(const std::vector<const float*>& rgb,
+                                            const std::vector<GeometryRequest>& reqs) const {
+    GeometryInputs in;
+    if (!impl_->is_ssnet) return in;
+    in.d_.reset(new GeometryInputs::Data());
+    for (size_t i = 0; i < rgb.size() && i < reqs.size(); ++i)
+        in.d_->ssnet.push_back(ssnet::prepare(rgb[i], reqs[i].width, reqs[i].height,
+                                              reqs[i].width, reqs[i].height));
+    return in;
+}
+
 std::vector<GeometryPrediction> GeometryModel::predictBatch(
-    const std::vector<const float*>& rgb, const std::vector<GeometryRequest>& reqs) {
+    const std::vector<const float*>& rgb, const std::vector<GeometryRequest>& reqs,
+    GeometryInputs* prepared) {
     std::vector<GeometryPrediction> out(rgb.size());
+    if (impl_->is_ssnet && prepared && prepared->d_ && prepared->d_->ssnet.size() == rgb.size()) {
+        for (size_t i = 0; i < rgb.size(); ++i) {
+            out[i] = ssnet_prediction(impl_->ssnet, prepared->d_->ssnet[i], reqs[i]);
+            prepared->d_->ssnet[i] = ssnet::Input();
+        }
+        return out;
+    }
     if (!impl_->is_marigold) {
         for (size_t i = 0; i < rgb.size(); ++i) out[i] = predict(rgb[i], reqs[i]);
         return out;
@@ -306,6 +389,10 @@ std::vector<GeometryPrediction> GeometryModel::predictBatch(
 GeometryPrediction GeometryModel::predict(const float* rgb, const GeometryRequest& req) {
     if (impl_->is_marigold) return std::move(predictBatch({rgb}, {req})[0]);
     GeometryPrediction out;
+    if (impl_->is_ssnet)
+        return ssnet_prediction(impl_->ssnet,
+                                ssnet::prepare(rgb, req.width, req.height, req.width, req.height),
+                                req);
     if (impl_->is_moge) {
         moge::PredictOptions po;
         po.want_depth = req.want_depth;

@@ -85,6 +85,7 @@ void usage() {
 
     line("segment --model <file> --image <file> [options]");
     para(H::model_kinds);
+    para(H::model_classes);
     help_row("--text <phrase>", H::seg_text);
     help_row("--detector <id|file>", H::opt_detector);
     help_row("--detector-threshold <f>", H::opt_detector_threshold);
@@ -424,14 +425,15 @@ sam::MaskOptions mask_options(const Options& o) {
 }
 
 // `segment` through the mask policy: the path for a model that is not a SAM
-// session on its own -- BiRefNet, or SAM 2 with Grounding DINO finding boxes.
+// session on its own -- BiRefNet, a class pack, or SAM 2 with Grounding DINO.
 int segment_with_masker(const Options& o) {
     nn::Image image =
         nn::load_image(o.image, o.image_gamut, o.image_is_linear, o.image_exposure);
     if (image.empty()) return 1;
     sam::MaskOptions mo = mask_options(o);
     mo.video = false;
-    mo.max_size = 0;
+    // A class pack's logits come back at the working size, 9 floats a pixel.
+    if (!sam::is_class_model(o.model)) mo.max_size = 0;
     sam::Masker masker;
     std::string error;
     sam::Mask mask;
@@ -470,7 +472,7 @@ int cmd_segment(const Options& o) {
         return 2;
     }
     if (!o.detector.empty() || birefnet::find_model_source(o.model) ||
-        birefnet::is_checkpoint(o.model))
+        birefnet::is_checkpoint(o.model) || sam::is_class_model(o.model))
         return segment_with_masker(o);
     sam::Session session;
     if (!load_session(o, session)) return 1;

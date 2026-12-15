@@ -17,6 +17,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
+#include <memory>
+#include <optional>
 #include <tuple>
 
 namespace dmsg = spirula::i18n::msg::dataset;
@@ -38,20 +41,23 @@ int cam_track(const std::string& dir) {
     return end && *end == '\0' && t >= 0 ? (int)t : -1;
 }
 
+// The coefficients are in COLMAP's order, after its focal(s) and centre.
 struct ModelCoeffs {
     const char* model;
     int count;
     const char* names;
+    int colmap_id;
+    int focals;
 };
 constexpr ModelCoeffs kCoeffs[] = {
-    {"opencv", 4, "k1, k2, p1, p2"},
-    {"pinhole", 0, ""},
-    {"simple-pinhole", 0, ""},
-    {"radial", 2, "k1, k2"},
-    {"full-opencv", 8, "k1, k2, p1, p2, k3, k4, k5, k6"},
-    {"opencv-fisheye", 4, "k1, k2, k3, k4"},
-    {"thin-prism-fisheye", 8, "k1, k2, p1, p2, k3, k4, sx1, sy1"},
-    {"equirectangular", 0, ""},
+    {"opencv", 4, "k1, k2, p1, p2", 4, 2},
+    {"pinhole", 0, "", 1, 2},
+    {"simple-pinhole", 0, "", 0, 1},
+    {"radial", 2, "k1, k2", 3, 1},
+    {"full-opencv", 8, "k1, k2, p1, p2, k3, k4, k5, k6", 6, 2},
+    {"opencv-fisheye", 4, "k1, k2, k3, k4", 5, 2},
+    {"thin-prism-fisheye", 8, "k1, k2, p1, p2, k3, k4, sx1, sy1", 10, 2},
+    {"equirectangular", 0, "", -1, 0},
 };
 
 const ModelCoeffs* coeffs_of(const std::string& model) {
@@ -124,6 +130,19 @@ const char* lens_coefficient_names(const std::string& model) {
     return c ? c->names : "";
 }
 
+bool lens_colmap_camera(const std::string& model, double focal, double cx, double cy,
+                        const std::vector<double>& coeffs, int& id, std::vector<double>& params) {
+    const ModelCoeffs* c = coeffs_of(model);
+    if (!c || c->colmap_id < 0) return false;
+    id = c->colmap_id;
+    params.assign((size_t)c->focals, focal);
+    params.push_back(cx);
+    params.push_back(cy);
+    for (int i = 0; i < c->count; i++)
+        params.push_back(i < (int)coeffs.size() ? coeffs[(size_t)i] : 0.0);
+    return true;
+}
+
 std::string PhotoGroup::key() const {
     return dir + "|" + std::to_string(width) + "x" + std::to_string(height) + "|" + exif_camera + "|" +
            std::to_string(rank);
@@ -175,8 +194,10 @@ PhotoScan scan_photo_groups(const std::string& dir, bool turn) {
     out.collection = cs.mode_switched;
     std::map<uint32_t, PhotoGroup> by_id;
     std::map<uint32_t, std::vector<double>> focals;
+    std::map<uint32_t, std::vector<std::string>> paths;
     for (size_t i = 0; i < images.size(); i++) {
         PhotoGroup& g = by_id[cs.ids[i]];
+        paths[cs.ids[i]].push_back(files[file_of[i]].lexically_normal().generic_string());
         if (g.images++ == 0) {
             g.dir = sfm::detail::parentPath(images[i].name);
             g.width = feats[i].width;
@@ -193,6 +214,9 @@ PhotoScan scan_photo_groups(const std::string& dir, bool turn) {
         }
     }
     for (auto& [id, g] : by_id) {
+        auto& members = paths[id];
+        std::sort(members.begin(), members.end());
+        g.members = std::make_shared<const std::vector<std::string>>(std::move(members));
         std::vector<double>& f = focals[id];
         if (!f.empty()) {
             std::sort(f.begin(), f.end());
@@ -219,6 +243,30 @@ PhotoScan scan_photo_groups(const std::string& dir, bool turn) {
     (void)turn;
 #endif
     return out;
+}
+
+const PreviewLens& preview_lens_for_frame(const std::vector<PreviewLens>& lenses,
+                                          const std::string& folder, const std::string& path) {
+    const std::string photo = fs::path(path).lexically_normal().generic_string();
+    const PreviewLens* best = &lenses.front();
+    long best_score = -1;
+    for (const PreviewLens& lens : lenses) {
+        if (lens.photos) {
+            if (std::binary_search(lens.photos->begin(), lens.photos->end(), photo))
+                return lens;
+            continue;
+        }
+        const size_t n = lens.folder.size();
+        const bool holds = n == 0 || folder == lens.folder ||
+                           (folder.size() > n && folder.compare(0, n, lens.folder) == 0 &&
+                            folder[n] == '/');
+        const long score = (long)n * 2 + (lens.has_start ? 1 : 0);
+        if (holds && score > best_score) {
+            best = &lens;
+            best_score = score;
+        }
+    }
+    return *best;
 }
 
 std::vector<LensRow> lens_rows(const std::vector<PrepInput>& inputs,
@@ -568,17 +616,39 @@ bool fit_factory_lens(const std::string& path, int track, const std::string& mod
     return false;
 }
 
+FactoryLookup factory_lookup_now() {
+    auto fits = std::make_shared<std::map<std::string, std::optional<FactoryFit>>>();
+    return [fits](const PrepInput& in, const LensRow& r) -> const FactoryFit* {
+        const bool packed = !in.is_video && in.packed_lenses >= 2 && r.track >= 0;
+        const bool photo = !packed && !in.is_video && !r.group.first.empty();
+        if (!photo && !packed && (r.track < 0 || !in.is_video)) return nullptr;
+        const std::string path = photo ? r.group.first : packed ? first_packed_photo(in.path) : in.path;
+        if (path.empty()) return nullptr;
+        const int track = photo ? kPhotoTrack : r.track;
+        const std::string key = path + '\n' + std::to_string(track) + '\n' + r.model;
+        auto it = fits->find(key);
+        if (it == fits->end()) {
+            FactoryFit f;
+            it = fits->emplace(key, fit_factory_lens(path, track, r.model, f)
+                                        ? std::optional<FactoryFit>(f)
+                                        : std::nullopt).first;
+        }
+        return it->second ? &*it->second : nullptr;
+    };
+}
+
 const FactoryFit* FactoryLensProbe::get(const std::string& path, int track,
                                         const std::string& model) {
     return _cache.get(path + '\n' + std::to_string(track) + '\n' + model,
                       [=](FactoryFit& out) { return fit_factory_lens(path, track, model, out); });
 }
 
-const PhotoScan* PhotoGroupProbe::get(const std::string& dir, bool turn) {
+const PhotoScan* PhotoGroupProbe::get(const std::string& dir, bool turn,
+                                     const std::atomic<bool>* cancel) {
     return _cache.get(dir + (turn ? "\nturn" : ""), [=](PhotoScan& out) {
         out = scan_photo_groups(dir, turn);
         return true;
-    });
+    }, cancel);
 }
 
 }  // namespace gui

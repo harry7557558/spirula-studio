@@ -1,0 +1,125 @@
+# Spirula's own networks (`src/ssnet/`)
+
+Two networks trained for this project, on the inference layer: a geometry
+model (depth, normals, sky) and a masks model (a fixed set of classes). Both
+ship as `.sswp` weight packs (`nn/io/WeightPack.h`), the only format read here.
+An id downloads its pack from a release of
+[spirula-vision-models](https://github.com/harry7557558/spirula-vision-models)
+(`Release.h`), checked against its SHA-256. A file chosen with `spirula weights`
+(`app/OwnWeights.h`) takes the download's place; one matching no published
+hash draws a warning once and is used as it is. The weights are Apache-2.0, part
+of them started from LingBot-Vision's backbone (`spirula --licenses`).
+
+| id | task | pack | on device | outputs | GPU ms, 1008x653 / 960² (RTX 5070) |
+|---|---|---|---|---|---|
+| `spirula-geometry-base` | geometry | 156 MB | 183 MB | rays, normal, logd, sky, see_through, valid | 72 / 104 |
+| `spirula-masks-small` | masks | 46 MB | 54 MB | person, vehicle, animal, sky, water, glass, mirror, screen, valid | 58 / 84 |
+
+A pack's metadata names its task, size, the format version this reader accepts
+(3) and its output channels; `ssnet::identify` reads only the table of
+contents, so the GUI's file check never decodes weights.
+
+## The network
+
+`model/Network.cpp`. One shape for both, sized from the tensors:
+
+- a ViT, patch 16, with a class token and four storage tokens, LayerScale, and
+  split-half RoPE on the patch tokens only (the prefix is not rotated);
+- a DPT neck tapping every quarter of the depth (projection, then x4 and x2
+  transposed convs, identity and a stride-2 conv; per-level 3x3 convs; fusion
+  from coarse to fine with residual conv units), ending at half resolution;
+- an image branch at full and half resolution, fed RGB in [-1, 1] plus the
+  pixel coordinates, merged with the neck through GroupNorm + GELU convs, and a
+  1x1 head of logits at full resolution. Geometry adds a scale head on the
+  normalized class token.
+
+The input goes in at the longest side `Options::max_side` (1008), each side
+rounded half-even to a multiple of 16, resized with the antialiased bilinear
+filter torch and PIL use (`nn::resize_rgb_bilinear`); the logits come back at
+the size asked for. `ssnet::prepare` is that resize and normalization alone,
+with no device, so a caller makes the next frame's input while a pass runs
+(`sam::Masker::prepare`, `app::GeometryModel::prepareInputs`). At load, the
+transposed-conv weights are repacked for `nn::conv_transpose_patch`, and the
+two convs that read a concatenation (`up_half.0`, `fine.0`) are split in two
+and summed, so the concat never exists. `Network::planArena` mirrors every
+allocation of a pass; `Predictor` reserves that plus a small margin and checks
+it after the pass.
+
+### Precision
+
+Every block's attention runs P @ V in FP16 on tensor cores
+(`AttnOpts::allow_fp16_pv`); softmax and QK^T stay FP32. Measured per block,
+on five frames (garden, kitchen, office, two 960² fisheyes) with both packs:
+block 0 accounts for nearly all of the change, the last six for about a third
+of it, and with all twelve in FP16 the outputs sit within the FP16 GEMM
+operands' own noise. Against FP32 P @ V: normals 0.008-0.022° mean (p99 under
+0.09°), logd 1e-4 to 5e-4, sky/valid flips at most 0.003%, mask logits at most
+0.0019 and flips at most 0.009%. Against the PyTorch reference, FP32 and FP16
+P @ V land on the same numbers (normals 0.008-0.030° mean, mask logits
+0.0025-0.0029). Attention fell from 1.83 to 0.75 ms a call.
+
+GroupNorm statistics are reduced in chunks of rows (`nn::group_norm`): one
+workgroup a group left the device idle, 1.5 ms a call at 960², now 46 µs.
+What remains at 960², per pass: im2col 28 ms, FP32 GEMMs 28 ms (image-branch
+convs whose K or N misses the tensor-core multiple of 16), attention 23 ms,
+FP16 GEMMs 17 ms. FP16 im2col columns would be the next step.
+
+`ssnet_test --profile` with `SS_PROFILE=1` prints the per-kernel table.
+
+## Geometry
+
+`Predictor::geometry`: rays are `normalize(raw[0:3] + (0,0,1))`, normals
+`normalize(raw[3:6] - (0,0,1))`, both in the OpenCV camera frame. Distance
+along the ray is `exp(logd - median + log_scale)`, the median over pixels that
+are neither sky nor invalid (sampled on a grid, about 65 536 pixels), and the
+exponent clamped to [-10, 11]. The mask is `min(P(valid), 1 - P(sky))`; below 0.5 both maps
+get the no-data sentinel. `see_through` is read by nothing yet.
+
+The network predicts each pixel's ray, so it reads fisheye and distorted frames
+as they are: `spirula geometry`, the GUI run and its preview plan those through
+`GeometryWarp::planNative` (one face, the frame at output size). An
+equirectangular frame becomes two opposite equidistant fisheyes of 200°, each
+upright, sized to the panorama's angular density, and cross-faded over the 20°
+band both see (`--check` realigns a 1.5x scale error on one face to 2e-4).
+That is half the time of six cube faces (72 Tata panoramas at 1008x504: 7.3
+against 15.1 s). In the band a face reads its own rim as outside the lens, so
+there only the face nearer its centre may mark sky. `--split yes` still cuts
+any frame into pinhole faces. `--ray-depth auto` writes ray depth for a native
+frame exactly when the trainer reads one (`camhost::splits_to_pinhole_faces`);
+z depth is the distance times the pixel's unit-ray z, from the calibrated camera.
+
+`--max-size` defaults to 1008 for this model (1064 for the others): it was not
+trained on larger sides. The GUI's Inference size follows the model picked
+unless the user typed another.
+
+## Masks
+
+`sam::Masker` drives it (`MaskOptions::model` = the pack): each phrase names a
+class -- `person`, `vehicle`, `animal`, `sky`, `water`, `glass`, `mirror`,
+`screen`, or `border` for outside the lens (1 - valid) -- with a few synonyms
+(people, car, window, monitor...). An unknown phrase is an error that lists the
+classes. Each class is one detection, its pixels those whose logit clears
+`logit(threshold)`; it then goes through the same margin, negative phrases and
+polarity as SAM's matches, and `feature_text` classes become the 128 band.
+Every frame is masked on its own: no clicks, no tracker, no memory bank.
+
+The GUI offers no text for it: "What to remove" ticks person, vehicle, animal
+and border (person and border by default), and Advanced ticks the five
+reconstruction-only classes (`MaskSettings::classes`, `feature_classes`;
+`as_classes()` is what a run and the preview get). A preset's SAM prompt is
+left alone, so switching back to SAM restores it.
+
+## Testing
+
+```bash
+./build_vulkan/ssnet_test                                   # resize and ids; SKIP without a pack
+./build_vulkan/ssnet_test --model geometry-base.sswp --model masks-small.sswp
+SS_SSNET_DUMP=/tmp/ours ./build_vulkan/ssnet_test --model F --image IMG   # rgb, raw, scale
+./build_vulkan/spirula geometry --check                     # includes native frames
+```
+
+Against the reference PyTorch forward in FP32 (TF32 off), from the dumped
+input: per-channel mean relative error 1.6e-4 to 3.2e-3 at 389x260 and at most
+9e-4 at 1008x653; sky and valid logits agree in sign on every pixel, the other
+channels on at least 99.97%; `log_scale` within 6e-4 and the masked median
+within 1e-4.

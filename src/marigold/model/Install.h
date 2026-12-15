@@ -22,7 +22,8 @@ constexpr uint64_t kDiskSpare = 1ull << 30;
 
 // What an install of these tasks still has to do, against what the disk has.
 struct InstallNeeds {
-    uint64_t download = 0;
+    uint64_t download = 0;   // bytes to read, of which `local` from chosen folders
+    uint64_t local = 0;
     uint64_t disk = 0;
     uint64_t free = 0;
     bool fits() const;

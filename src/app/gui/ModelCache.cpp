@@ -11,6 +11,7 @@
 #include "core/ModelMirror.h"
 #include "core/AtomicFile.h"
 #include "core/Sha256.h"
+#include "ssnet/Release.h"
 
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Geometry.h"
@@ -68,9 +69,13 @@ std::string human_bytes(uint64_t b) {
 
 const std::vector<ModelEntry>& model_catalog() {
     // SAM 3 reads words itself, SAM 2.1 through a TextDetector, BiRefNet not at
-    // all. Blurbs give speed ratios, not milliseconds, which are one machine's;
+    // all, the class pack only its class names. Blurbs give speed ratios, not milliseconds, which are one machine's;
     // src/sam/README.md has the table.
     static const std::vector<ModelEntry> kCatalog = {
+        {"spirula-masks-small", ssnet::kMasksSmallFile.file, &dmsg::model_spirula_masks_label,
+         &dmsg::model_spirula_masks_blurb, ssnet::kMasksSmallFile.bytes, true,
+         MaskModelKind::Classes, ssnet::kMasksSmallFile.url, nullptr,
+         ssnet::kMasksSmallFile.sha256},
         {"sam3-q4_0", "sam3-q4_0.ggml",
          &dmsg::model_sam3_label, &dmsg::model_sam3_blurb,
          0, true, MaskModelKind::Sam, nullptr, nullptr, nullptr, true},
@@ -111,19 +116,40 @@ const ModelEntry* find_model(const std::string& id) {
 }
 
 std::string model_path(const ModelEntry& e) {
-    if (e.own_weights) return app::own_weights_path(e.id);
-    return (fs::path(app::cache_dir()) / "models" / e.file).string();
+    const std::string chosen = app::own_weights_path(e.id);
+    return e.own_weights || !chosen.empty() ? chosen : cache_file(e.file);
 }
 
-std::string detector_path(const TextDetector& d) { return cache_file(d.weights->file); }
+std::string detector_path(const TextDetector& d) {
+    const std::string chosen = app::own_weights_path(d.id);
+    return chosen.empty() ? cache_file(d.weights->file) : chosen;
+}
 
 bool model_is_cached(const ModelEntry& e) {
-    return e.own_weights ? !model_path(e).empty() : file_is_cached(model_path(e), e.bytes);
+    if (e.own_weights) return !model_path(e).empty();
+    return !app::own_weights_path(e.id).empty() || file_is_cached(cache_file(e.file), e.bytes);
 }
 
+bool detector_weights_ready(const TextDetector& d) {
+    return !app::own_weights_path(d.id).empty() ||
+           file_is_cached(cache_file(d.weights->file), d.weights->bytes);
+}
+
+namespace {
+
+// A chosen checkpoint reads the vocab.txt beside it (gdino::resolve_model).
+bool vocab_ready(const TextDetector& d) {
+    std::error_code ec;
+    const std::string chosen = app::own_weights_path(d.id);
+    if (!chosen.empty() && fs::is_regular_file(fs::path(chosen).parent_path() / "vocab.txt", ec))
+        return true;
+    return file_is_cached(cache_file(d.vocab->file), d.vocab->bytes);
+}
+
+}  // namespace
+
 bool detector_is_cached(const TextDetector& d) {
-    return file_is_cached(detector_path(d), d.weights->bytes) &&
-           file_is_cached(cache_file(d.vocab->file), d.vocab->bytes);
+    return detector_weights_ready(d) && vocab_ready(d);
 }
 
 const std::vector<TextDetector>& text_detectors() {
@@ -150,7 +176,8 @@ const TextDetector* detector_for(const ModelEntry& e, const std::string& detecto
 
 uint64_t missing_download_bytes(const ModelEntry& e, const TextDetector* d) {
     uint64_t n = model_is_cached(e) || e.own_weights ? 0 : e.bytes;
-    if (d && !detector_is_cached(*d)) n += d->weights->bytes + d->vocab->bytes;
+    if (d && !detector_weights_ready(*d)) n += d->weights->bytes;
+    if (d && !vocab_ready(*d)) n += d->vocab->bytes;
     return n;
 }
 
@@ -160,7 +187,8 @@ MaskModelFiles cached_mask_model(const std::string& id, const std::string& detec
     if (!e) return m;
     const TextDetector* d = detector_for(*e, detector_id);
     m.kind = d ? MaskModelKind::Grounded : e->kind;
-    m.text = d || (e->kind == MaskModelKind::Sam && e->text_prompts);
+    m.text = d || (e->text_prompts &&
+                   (e->kind == MaskModelKind::Sam || e->kind == MaskModelKind::Classes));
     if (!model_is_cached(*e) || (d && !detector_is_cached(*d))) return m;
     m.model = model_path(*e);
     if (d) m.detector = detector_path(*d);
@@ -270,18 +298,18 @@ bool FileDownload::start(const ModelEntry& e, const TextDetector* d) {
     if (e.own_weights && !model_is_cached(e)) return false;
     if (!model_is_cached(e)) {
         start(PendingDownload{e.url ? std::string(e.url) : std::string(kBaseUrl) + e.file,
-                              model_path(e), e.bytes, spirula::mirror_for(e.file, e.mirror),
+                              cache_file(e.file), e.bytes, spirula::mirror_for(e.file, e.mirror),
                               e.sha256 ? e.sha256 : ""});
         return true;
     }
-    if (d)
-        for (const ExtraFile* x : {d->weights, d->vocab})
-            if (!file_is_cached(cache_file(x->file), x->bytes)) {
-                start(PendingDownload{x->url, cache_file(x->file), x->bytes,
-                                      spirula::mirror_for(x->file, x->mirror)});
-                return true;
-            }
-    return false;
+    if (!d) return false;
+    const ExtraFile* x = !detector_weights_ready(*d) ? d->weights
+                         : !vocab_ready(*d)          ? d->vocab
+                                                     : nullptr;
+    if (!x) return false;
+    start(PendingDownload{x->url, cache_file(x->file), x->bytes,
+                          spirula::mirror_for(x->file, x->mirror)});
+    return true;
 }
 
 void FileDownload::cancel() { _cancel = true; }

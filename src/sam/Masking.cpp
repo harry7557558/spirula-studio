@@ -3,13 +3,66 @@
 #include "birefnet/BiRefNet.h"
 #include "gdino/GroundingDino.h"
 #include "nn/core/Parallel.h"
+#include "ssnet/Ssnet.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <utility>
 
 namespace sam {
+namespace {
+
+// What a phrase names in a class pack, and the head output that answers it.
+struct ClassWord {
+    const char* word;
+    const char* output;
+};
+const ClassWord kClassWords[] = {
+    {"person", "person"},   {"people", "person"},     {"persons", "person"},
+    {"human", "person"},    {"humans", "person"},     {"pedestrian", "person"},
+    {"pedestrians", "person"},
+    {"vehicle", "vehicle"}, {"vehicles", "vehicle"},  {"car", "vehicle"},
+    {"cars", "vehicle"},    {"truck", "vehicle"},     {"trucks", "vehicle"},
+    {"bus", "vehicle"},     {"buses", "vehicle"},     {"bicycle", "vehicle"},
+    {"bicycles", "vehicle"}, {"bike", "vehicle"},     {"bikes", "vehicle"},
+    {"motorcycle", "vehicle"}, {"motorcycles", "vehicle"},
+    {"animal", "animal"},   {"animals", "animal"},    {"dog", "animal"},
+    {"dogs", "animal"},     {"cat", "animal"},        {"cats", "animal"},
+    {"bird", "animal"},     {"birds", "animal"},
+    {"sky", "sky"},         {"cloud", "sky"},         {"clouds", "sky"},
+    {"water", "water"},
+    {"glass", "glass"},     {"window", "glass"},      {"windows", "glass"},
+    {"mirror", "mirror"},   {"mirrors", "mirror"},
+    {"screen", "screen"},   {"screens", "screen"},    {"monitor", "screen"},
+    {"monitors", "screen"}, {"display", "screen"},    {"displays", "screen"},
+    {"tv", "screen"},
+    {"border", "valid"},
+};
+
+const ClassWord* class_word(const std::string& phrase) {
+    std::string w = phrase;
+    for (char& c : w) c = (char)std::tolower((unsigned char)c);
+    for (const ClassWord& cw : kClassWords)
+        if (w == cw.word) return &cw;
+    return nullptr;
+}
+
+}  // namespace
+
+bool is_mask_class(const std::string& phrase) { return class_word(phrase) != nullptr; }
+
+bool is_class_model(const std::string& model) {
+    return ssnet::is_task(model, ssnet::Task::Masks);
+}
+
+const std::vector<std::string>& mask_class_names() {
+    static const std::vector<std::string> k = {"person", "vehicle", "animal", "sky", "water",
+                                               "glass",  "mirror",  "screen", "border"};
+    return k;
+}
 
 std::vector<std::string> split_phrases(const std::string& s) {
     std::vector<std::string> out;
@@ -115,8 +168,16 @@ struct Masker::Impl {
     sam::Session session;
     birefnet::Predictor subject;
     gdino::Detector detector;
-    bool subject_mode = false;
-    std::string loaded_subject, loaded_detector;
+    ssnet::Predictor classes;
+    bool subject_mode = false, class_mode = false;
+    std::string loaded_subject, loaded_detector, loaded_classes;
+    // A class pack's channel per phrase; `invert` is "border", 1 - valid.
+    struct Channel {
+        int index = 0;
+        bool invert = false;
+        bool operator==(const Channel& o) const { return index == o.index && invert == o.invert; }
+    };
+    std::vector<Channel> pos_ch, neg_ch, feat_ch;
     std::string error;
     // One tracker per positive phrase, plus -- when there are clicks -- one
     // more that only ever propagates what was seeded into it by hand.
@@ -148,6 +209,26 @@ struct Masker::Impl {
         return vp;
     }
 
+    // Phrases to the loaded pack's channels, once each.
+    bool class_channels(const std::vector<std::string>& phrases, std::vector<Channel>& out,
+                        std::string& err) const {
+        out.clear();
+        for (const std::string& p : phrases) {
+            const ClassWord* hit = class_word(p);
+            const ssnet::Output* o = hit ? classes.output(hit->output) : nullptr;
+            if (!o) {
+                std::string names;
+                for (const std::string& n : mask_class_names())
+                    names += (names.empty() ? "" : ", ") + n;
+                err = "'" + p + "' is not a class this model masks; use " + names;
+                return false;
+            }
+            const Channel c{o->first, std::strcmp(hit->output, "valid") == 0};
+            if (std::find(out.begin(), out.end(), c) == out.end()) out.push_back(c);
+        }
+        return true;
+    }
+
     // For the overlay and the subject mask's margin; the pipeline's own
     // mask_bounding_box lives behind sam/pipeline/, which this file is not part of.
     static sam::Box bounding_box(const sam::Mask& m) {
@@ -173,6 +254,7 @@ const std::string& Masker::lastError() const {
 }
 sam::Session& Masker::session() { return impl_->session; }
 bool Masker::subjectMode() const { return impl_->subject_mode; }
+bool Masker::classMode() const { return impl_->class_mode; }
 bool Masker::hasTarget() const {
     return impl_->subject_mode || !impl_->pos.empty() || !impl_->opts.seeds.empty();
 }
@@ -184,8 +266,10 @@ void Masker::unload() {
     impl_->session.unload();
     impl_->subject.unload();
     impl_->detector.unload();
+    impl_->classes.unload();
     impl_->loaded_subject.clear();
     impl_->loaded_detector.clear();
+    impl_->loaded_classes.clear();
 }
 
 bool is_subject_model(const std::string& model) {
@@ -217,11 +301,42 @@ bool Masker::init(const MaskOptions& o, std::string& error) {
                      });
     impl_->error.clear();
     impl_->subject_mode = is_subject_model(o.model);
+    impl_->class_mode = !impl_->subject_mode && is_class_model(o.model);
     // BiRefNet reads no words, so it has none to find the sky with.
     if (impl_->subject_mode) impl_->feat.clear();
+    // A class pack has nothing to track a click with.
+    if (impl_->class_mode) {
+        impl_->opts.seeds.clear();
+        impl_->pending.clear();
+        if (impl_->pos.empty()) impl_->neg.clear();
+    }
     // BiRefNet and Grounding DINO load before the SAM session would freeze the device.
     if (!freeze_device(o.device, error, o.validate, o.profile)) return false;
     try {
+        if (!impl_->class_mode && !impl_->loaded_classes.empty()) {
+            impl_->classes.unload();
+            impl_->loaded_classes.clear();
+        }
+        if (impl_->class_mode) {
+            if (impl_->loaded_classes != o.model) {
+                impl_->session.unload();
+                impl_->detector.unload();
+                impl_->loaded_detector.clear();
+                impl_->subject.unload();
+                impl_->loaded_subject.clear();
+                impl_->classes.load(o.model);
+                impl_->loaded_classes = o.model;
+            }
+            if (!impl_->class_channels(impl_->pos, impl_->pos_ch, error) ||
+                !impl_->class_channels(impl_->neg, impl_->neg_ch, error) ||
+                !impl_->class_channels(impl_->feat, impl_->feat_ch, error))
+                return false;
+            if (impl_->pos.empty() && impl_->feat.empty()) {
+                error = "nothing to mask: name classes with --text (person; vehicle; sky ...)";
+                return false;
+            }
+            return true;
+        }
         if (impl_->subject_mode) {
             if (impl_->loaded_subject != o.model) {
                 impl_->session.unload();
@@ -294,30 +409,86 @@ bool Masker::init(const MaskOptions& o, std::string& error) {
     return true;
 }
 
+struct MaskStage::Data {
+    int width = 0, height = 0;         // the caller's image
+    int scaled_w = 0, scaled_h = 0;    // the mask grid
+    nn::Image scaled;                  // the RGB on the grid, where a model reads it capped
+    ssnet::Input input;                // the class pack's, until infer() runs it
+    std::vector<float> logits;         // and what it answered, on the grid
+    bool features = false;
+    sam::Result all, neg, feat_found;
+    std::string error;
+};
+
+MaskStage::MaskStage() : d_(new Data()) {}
+MaskStage::~MaskStage() = default;
+MaskStage::MaskStage(MaskStage&&) noexcept = default;
+MaskStage& MaskStage::operator=(MaskStage&&) noexcept = default;
+const std::string& MaskStage::error() const { return d_->error; }
+
 bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_out,
                  int64_t frame_id, sam::Mask* features_out) {
+    MaskStage stage;
+    if (prepare(image, stage) && infer(image, stage, frame_id, features_out != nullptr) &&
+        finish(stage, out, overlay_out, features_out))
+        return true;
+    impl_->error = stage.error();
+    return false;
+}
+
+bool Masker::prepare(const nn::Image& image, MaskStage& stage) const {
+    const Impl& s = *impl_;
+    if (!stage.d_) stage.d_.reset(new MaskStage::Data());
+    MaskStage::Data& st = *stage.d_;
+    st = MaskStage::Data();
+    st.width = image.width;
+    st.height = image.height;
+    const auto scaled_size = mask_grid_size(image.width, image.height, s.opts.max_size);
+    st.scaled_w = scaled_size.first;
+    st.scaled_h = scaled_size.second;
+    const bool capped = st.scaled_w != image.width || st.scaled_h != image.height;
+    try {
+        if (capped && (s.subject_mode || s.class_mode || !s.opts.detector.empty()))
+            st.scaled = downscale_to_fit(image, s.opts.max_size);
+        if (s.class_mode) {
+            const nn::Image& rgb = st.scaled.empty() ? image : st.scaled;
+            std::vector<float> f(rgb.data.size());
+            const uint8_t* src = rgb.data.data();
+            float* dst = f.data();
+            nn::parallel_for((int64_t)f.size(), [src, dst](int64_t lo, int64_t hi) {
+                for (int64_t i = lo; i < hi; ++i) dst[i] = src[i] * (1.0f / 255.0f);
+            }, /*min_chunk=*/65536);
+            st.input = ssnet::prepare(f.data(), rgb.width, rgb.height, st.scaled_w, st.scaled_h);
+            st.scaled = nn::Image();
+        }
+    } catch (const std::exception& e) {
+        st.error = e.what();
+        return false;
+    }
+    return true;
+}
+
+bool Masker::infer(const nn::Image& image, MaskStage& stage, int64_t frame_id,
+                   bool features) {
     Impl& s = *impl_;
+    MaskStage::Data& st = *stage.d_;
     if (frame_id < 0) frame_id = s.frame;
-    if (features_out) *features_out = sam::Mask{};
+    st.features = features;
     // No decoder passes for a second mask nobody reads.
     const std::vector<std::string> no_phrases;
-    const std::vector<std::string>& feat = features_out ? s.feat : no_phrases;
-    const auto scaled_size = mask_grid_size(image.width, image.height, s.opts.max_size);
-    const int scaled_w = scaled_size.first;
-    const int scaled_h = scaled_size.second;
-    const bool capped = scaled_w != image.width || scaled_h != image.height;
-    const bool resize_rgb = capped && (s.subject_mode || !s.opts.detector.empty());
-    nn::Image scaled_rgb;
-    if (resize_rgb) scaled_rgb = downscale_to_fit(image, s.opts.max_size);
-    const nn::Image& rgb = resize_rgb ? scaled_rgb : image;
-    const size_t n = (size_t)scaled_w * scaled_h;
+    const std::vector<std::string>& feat = features ? s.feat : no_phrases;
+    const int scaled_w = st.scaled_w, scaled_h = st.scaled_h;
+    const nn::Image& rgb = st.scaled.empty() ? image : st.scaled;
     const double fx = (double)scaled_w / std::max(1, image.width);
     const double fy = (double)scaled_h / std::max(1, image.height);
-    std::vector<uint8_t> hit(n, 0);
-    sam::Result all;
-    sam::Result neg;
-    sam::Result feat_found;
+    sam::Result& all = st.all;
+    sam::Result& neg = st.neg;
+    sam::Result& feat_found = st.feat_found;
     s.error.clear();
+    auto failed = [&] {
+        st.error = lastError();
+        return false;
+    };
 
     if (s.subject_mode) {
         // BiRefNet: the whole mask is one detection, so the margin and the
@@ -334,15 +505,23 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
             if (any) all.detections.push_back(std::move(d));
         } catch (const std::exception& e) {
             s.error = e.what();
-            return false;
+            return failed();
+        }
+    } else if (s.class_mode) {
+        try {
+            st.logits = s.classes.forward(st.input);
+            st.input = ssnet::Input();
+        } catch (const std::exception& e) {
+            s.error = e.what();
+            return failed();
         }
     } else if (!s.session.encodeImage(rgb, scaled_w, scaled_h)) {
-        return false;
+        return failed();
     }
 
     std::vector<sam::Result> phrase_results;
     size_t positive_count = 0, negative_count = 0;
-    if (!s.subject_mode && s.opts.detector.empty()) {
+    if (!s.subject_mode && !s.class_mode && s.opts.detector.empty()) {
         std::vector<sam::ConceptPrompt> prompts;
         auto add = [&](const std::vector<std::string>& phrases) {
             for (const auto& phrase : phrases) {
@@ -360,12 +539,12 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
         add(feat);
         if (!prompts.empty()) {
             phrase_results = s.session.segmentConcepts(prompts);
-            if (!s.session.lastError().empty()) return false;
+            if (!s.session.lastError().empty()) return failed();
         }
     }
 
-    if (s.subject_mode) {
-        // The subject needs no prompt, no tracker and no second pass.
+    if (s.subject_mode || s.class_mode) {
+        // Neither needs a tracker or a second pass.
     } else if (s.opts.video) {
         for (auto& t : s.trackers) {
             sam::Result r = t->trackEncoded();
@@ -396,11 +575,11 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
                 auto it = s.instance_of.find(seed.object);
                 if (it == s.instance_of.end()) {
                     const int id = s.visual->addInstance(vp, &m);
-                    if (id < 0) return false;
+                    if (id < 0) return failed();
                     s.instance_of[seed.object] = id;
                 } else if (!s.visual->refineInstance(it->second, vp.pos_points,
                                                      vp.neg_points, &m)) {
-                    return false;
+                    return failed();
                 }
                 seeded.detections.back().instance_id = m.instance_id;
                 seeded.detections.back().score = m.iou_score;
@@ -434,7 +613,7 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
     // Grounding DINO: one detection pass for every phrase, positive, negative
     // and feature-only alike, then one box-prompted SAM decode per box -- the
     // features are already on the device.
-    if (!s.subject_mode && !s.opts.detector.empty() &&
+    if (!s.subject_mode && !s.class_mode && !s.opts.detector.empty() &&
         (!s.pos.empty() || !s.neg.empty() || !feat.empty())) {
         std::vector<std::string> phrases = s.pos;
         phrases.insert(phrases.end(), s.neg.begin(), s.neg.end());
@@ -446,7 +625,7 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
             boxes = s.detector.detect(rgb, phrases, go);
         } catch (const std::exception& e) {
             s.error = e.what();
-            return false;
+            return failed();
         }
         for (const gdino::Detection& b : boxes) {
             sam::VisualPrompt vp;
@@ -454,7 +633,7 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
             vp.use_box = true;
             sam::Result r = s.session.segmentVisual(vp);
             if (r.detections.empty()) {
-                if (!s.session.lastError().empty()) return false;
+                if (!s.session.lastError().empty()) return failed();
                 continue;
             }
             r.detections.resize(1);
@@ -472,9 +651,60 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
         Impl::append(neg, phrase_results[i]);
     for (size_t i = positive_count + negative_count; i < phrase_results.size(); ++i)
         Impl::append(feat_found, phrase_results[i]);
+    st.scaled = nn::Image();
+    s.frame = frame_id + 1;
+    return true;
+}
+
+bool Masker::finish(MaskStage& stage, sam::Mask& out, sam::Result* overlay_out,
+                    sam::Mask* features_out) const {
+    const Impl& s = *impl_;
+    MaskStage::Data& st = *stage.d_;
+    if (features_out) *features_out = sam::Mask{};
+    const int width = st.width, height = st.height;
+    const int scaled_w = st.scaled_w, scaled_h = st.scaled_h;
+    const bool capped = scaled_w != width || scaled_h != height;
+    const size_t n = (size_t)scaled_w * scaled_h;
+    const bool want_features = features_out && st.features && !s.feat.empty();
+    sam::Result& all = st.all;
+
+    if (s.class_mode) {
+        // One detection per class: the margin dilates each of its components
+        // on its own, as it does SAM's instances.
+        const size_t C = (size_t)s.classes.channels();
+        if (st.logits.size() != n * C) {
+            st.error = "ssnet: the class logits do not cover the mask grid";
+            return false;
+        }
+        const float p = std::min(0.999f, std::max(0.001f, s.opts.threshold));
+        const float t = std::log(p / (1.0f - p));
+        auto detect = [&](const Impl::Channel& c, sam::Result& into) {
+            sam::Detection d;
+            d.mask.width = scaled_w;
+            d.mask.height = scaled_h;
+            d.mask.data.resize(n);
+            bool any = false;
+            for (size_t i = 0; i < n; ++i) {
+                const float v = st.logits[i * C + (size_t)c.index];
+                const bool on = c.invert ? v < -t : v > t;
+                d.mask.data[i] = on ? 255 : 0;
+                any |= on;
+            }
+            if (!any) return;
+            d.box = Impl::bounding_box(d.mask);
+            d.score = d.mask.iou_score = 1.0f;
+            into.detections.push_back(std::move(d));
+        };
+        for (const Impl::Channel& c : s.pos_ch) detect(c, all);
+        for (const Impl::Channel& c : s.neg_ch) detect(c, st.neg);
+        if (want_features)
+            for (const Impl::Channel& c : s.feat_ch) detect(c, st.feat_found);
+        st.logits = std::vector<float>();
+    }
 
     // Component bounds and margins are measured in scaled-image pixels.
-    compose_hit(all, neg, s.opts.dilate_ratio, hit);
+    std::vector<uint8_t> hit(n, 0);
+    compose_hit(all, st.neg, s.opts.dilate_ratio, hit);
 
     // Covered -> 0 (255 under `keep`), at the caller's resolution.
     auto emit = [&](const std::vector<uint8_t>& covered, bool keep, sam::Mask& m) {
@@ -485,32 +715,32 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
             for (int64_t i = lo; i < hi; ++i)
                 dst[i] = (uint8_t)(((src[i] != 0) == keep) ? 255 : 0);
         }, /*min_chunk=*/65536);
-        m.width = image.width;
-        m.height = image.height;
+        m.width = width;
+        m.height = height;
         if (!capped)
             m.data = std::move(mask);
         else
-            upscale_nearest(mask, scaled_w, scaled_h, m.data, image.width,
-                            image.height);
+            upscale_nearest(mask, scaled_w, scaled_h, m.data, width, height);
     };
     // With nothing to keep by name, "keep the named" would keep nothing.
     emit(hit, s.opts.keep_prompted && hasTarget(), out);
-    if (features_out && !feat.empty()) {
+    if (want_features) {
         // Grounding DINO answers a phrase it cannot place with a box round the
         // whole frame (0.32 for "sky" indoors, 0.59 on real sky), which SAM
         // fills with everything: as a feature mask that hides the frame.
         const float fw = 0.95f * scaled_w, fh = 0.95f * scaled_h;
-        auto& fd = feat_found.detections;
-        fd.erase(std::remove_if(fd.begin(), fd.end(),
-                                [&](const sam::Detection& d) {
-                                    return d.box.x1 - d.box.x0 >= fw &&
-                                           d.box.y1 - d.box.y0 >= fh;
-                                }),
-                 fd.end());
+        auto& fd = st.feat_found.detections;
+        if (!s.class_mode)
+            fd.erase(std::remove_if(fd.begin(), fd.end(),
+                                    [&](const sam::Detection& d) {
+                                        return d.box.x1 - d.box.x0 >= fw &&
+                                               d.box.y1 - d.box.y0 >= fh;
+                                    }),
+                     fd.end());
         // No margin: it covers the halo round a moving object, and grown into
         // the skyline it would take the rooftops a distant scene registers by.
         std::vector<uint8_t> covered(n, 0);
-        compose_hit(feat_found, sam::Result{}, 0.0f, covered);
+        compose_hit(st.feat_found, sam::Result{}, 0.0f, covered);
         emit(covered, false, *features_out);
     }
 
@@ -521,13 +751,12 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
             for (auto& d : all.detections) {
                 if (d.mask.data.size() != n) continue;
                 std::vector<uint8_t> up;
-                upscale_nearest(d.mask.data, scaled_w, scaled_h, up, image.width,
-                                image.height);
+                upscale_nearest(d.mask.data, scaled_w, scaled_h, up, width, height);
                 d.mask.data = std::move(up);
-                d.mask.width = image.width;
-                d.mask.height = image.height;
-                const double fx = (double)image.width / scaled_w;
-                const double fy = (double)image.height / scaled_h;
+                d.mask.width = width;
+                d.mask.height = height;
+                const double fx = (double)width / scaled_w;
+                const double fy = (double)height / scaled_h;
                 d.box.x0 = (float)(d.box.x0 * fx);
                 d.box.x1 = (float)(d.box.x1 * fx);
                 d.box.y0 = (float)(d.box.y0 * fy);
@@ -536,7 +765,6 @@ bool Masker::run(const nn::Image& image, sam::Mask& out, sam::Result* overlay_ou
         }
         *overlay_out = std::move(all);
     }
-    s.frame = frame_id + 1;
     return true;
 }
 

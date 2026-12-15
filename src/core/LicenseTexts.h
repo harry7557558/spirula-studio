@@ -7,6 +7,7 @@ namespace spirula::license {
 extern const char* const kSam2Apache;        // Meta, Apache-2.0 (SAM 2.1)
 extern const char* const kGdinoApache;       // IDEA Research, Apache-2.0 (Grounding DINO)
 extern const char* const kBirefnetMit;       // ZhengPeng, MIT (BiRefNet)
+extern const char* const kLingbotVisionApache;  // Robbyant, Apache-2.0 (Spirula's backbone start)
 extern const char* const kAprilTagBsd;
 extern const char* const kAprilTagOpenCvApache;
 extern const char* const kZstdBsd;           // Meta, BSD-3-Clause (Zstandard)

@@ -2,6 +2,7 @@
 
 #include "marigold/model/Layout.h"
 #include "nn/io/Fetch.h"
+#include "nn/io/OwnWeights.h"
 
 #include <filesystem>
 
@@ -17,8 +18,9 @@ namespace {
 #define SHARD(i, sha, n)                                                                  \
     {"transformer/diffusion_pytorch_model-0000" #i "-of-00005.safetensors",               \
      QWEN_HF "transformer/diffusion_pytorch_model-0000" #i "-of-00005.safetensors",       \
-     QWEN_MS "transformer/diffusion_pytorch_model-0000" #i "-of-00005.safetensors", sha, n}
-#define MV2(path, sha, n) {path, MV2_HF path, MV2_MS path, sha, n}
+     QWEN_MS "transformer/diffusion_pytorch_model-0000" #i "-of-00005.safetensors", sha, n, \
+     kBaseRepo}
+#define MV2(path, sha, n) {path, MV2_HF path, MV2_MS path, sha, n, kTaskRepo}
 
 const std::vector<RemoteFile> kShards = {
     SHARD(1, "784a8efc4dcea09ba20b534bbe9e5fae3367d929525031a4bd26c5ddb7eb18e5", 9973578592ull),
@@ -31,7 +33,8 @@ const std::vector<RemoteFile> kShards = {
 const RemoteFile kVae = {
     "vae/diffusion_pytorch_model.safetensors", QWEN_HF "vae/diffusion_pytorch_model.safetensors",
     QWEN_MS "vae/diffusion_pytorch_model.safetensors",
-    "0c8bc8b758c649abef9ea407b95408389a3b2f610d0d10fcb054fe171d0a8344", 253806966ull};
+    "0c8bc8b758c649abef9ea407b95408389a3b2f610d0d10fcb054fe171d0a8344", 253806966ull,
+    kBaseRepo};
 
 // The default depth model is the paper's (Log-stage2): affine-invariant LOG
 // depth. Its prompt context was embedded from real 512 px images.
@@ -63,6 +66,44 @@ const RemoteFile& vae_file() { return kVae; }
 const RemoteFile& trainables(Task t) { return kTrainables[(int)t]; }
 const RemoteFile& prompt_embeds(Task t) { return kEmbeds[(int)t]; }
 const RemoteFile& prompt_mask(Task t) { return kMasks[(int)t]; }
+
+std::string local_file(const RemoteFile& f) {
+    const std::string dir = nn::chosen_weights(f.repo);
+    if (dir.empty()) return dir;
+    std::error_code ec;
+    const fs::path p = fs::path(dir) / f.name;
+    return fs::is_regular_file(p, ec) ? p.string() : std::string();
+}
+
+std::string folder_problem(const std::string& repo, const std::string& dir) {
+    std::vector<std::vector<const RemoteFile*>> sets;   // any one complete set will do
+    if (repo == kBaseRepo) {
+        sets.emplace_back();
+        for (const RemoteFile& f : kShards) sets.back().push_back(&f);
+        sets.back().push_back(&kVae);
+    } else {
+        for (int t = 0; t < 2; ++t) sets.push_back({&kTrainables[t], &kEmbeds[t], &kMasks[t]});
+    }
+    std::error_code ec;
+    std::string missing;
+    for (const auto& set : sets) {
+        std::string first;
+        for (const RemoteFile* f : set) {
+            const fs::path p = fs::path(dir) / f->name;
+            if (!fs::is_regular_file(p, ec)) {
+                if (first.empty()) first = f->name;
+                continue;
+            }
+            const uint64_t got = fs::file_size(p, ec);
+            if (got != f->bytes)
+                return std::string(f->name) + " is " + std::to_string(got) +
+                       " bytes, not the published " + std::to_string(f->bytes);
+        }
+        if (first.empty()) return {};
+        if (missing.empty()) missing = first;
+    }
+    return "it has no " + missing;
+}
 
 std::string install_dir() { return (fs::path(nn::model_cache_dir()) / "marigold-v2").string(); }
 std::string base_path() { return (fs::path(install_dir()) / "base.safetensors").string(); }

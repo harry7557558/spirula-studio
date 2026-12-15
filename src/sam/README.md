@@ -45,7 +45,8 @@ way in; that tree is now read-only and this is upstream.
 - **Weights are never bundled.** SAM 3's are a file the user brings
   (`spirula weights`, `app/OwnWeights.h`): sam3.cpp's `.ggml` or Meta's
   `sam3.pt` (with CLIP's `merges.txt` beside it for the text tower). SAM 2.1's
-  are fetched after the user has seen the terms (`src/app/gui/ModelCache.h`).
+  are fetched after the user has seen the terms (`src/app/gui/ModelCache.h`),
+  or are a file the user chose in place of the download.
 
 ## Layout
 
@@ -129,12 +130,14 @@ user sees in the preview is what gets written.
   DINO pass, on SAM 2 -- with no margin. The dataset screen and `sam track
   --feature-text` write it into the same mask as 128, the trainer's segment
   class, which SfM always drops;
-- **two models that are not SAM**: `MaskOptions::detector` pairs a SAM
+- **three models that are not SAM**: `MaskOptions::detector` pairs a SAM
   checkpoint with Grounding DINO (`src/gdino/`), which finds every phrase's
   boxes in one pass for SAM to cut out -- text on SAM 2, lang-segment-anything
-  style, re-detected on every frame; and a BiRefNet checkpoint as
+  style, re-detected on every frame; a BiRefNet checkpoint as
   `MaskOptions::model` (`src/birefnet/`) masks the main subject with no prompt
-  at all. Both reach the same union, margin and polarity as SAM 3's matches.
+  at all; and a Spirula masks pack (`src/ssnet/`) reads each phrase as one of
+  its classes, frame by frame, with no clicks. All reach the same union,
+  margin and polarity as SAM 3's matches.
 
 SAM 3 submits an image's positive, negative and feature phrases together through
 `Session::segmentConcepts`, sharing the first fusion image self-attention.
@@ -270,10 +273,14 @@ device has it; `SS_NN_COOPMAT=0` gives the first.
 | SAM 2.1 Hiera-T, `--memory-frames 4` | | 203 |
 | SAM 2.1 Hiera-T, `--memory-frames 1` | | 138 |
 
-Reading the JPEG and encoding the mask PNG are overlapped with the GPU
-(`app/WriterPool.h` and a read-ahead thread), so they cost ~1 ms of the
-above rather than the ~105 ms of CPU they actually are — a third of a Hiera-T
-frame, which the loop used to sit through with the device idle.
+Reading the JPEG and encoding the mask PNG are overlapped with the GPU, so
+they cost ~1 ms of the above rather than the ~105 ms of CPU they actually
+are. `app::mask_frames` runs `Masker::run` as its three steps: up to four
+frames decode and `prepare` (the downscale and a Spirula pack's input) on
+threads of their own, `infer` runs the models on the calling thread, and
+`finish` (thresholds, margin, upscale) and the PNG (`app/WriterPool.h`) run
+while the next frame is inferred. On 17 MP garden frames, 8 cores: Spirula
+masks 178 -> 87 ms a frame, SAM 2.1-S tracking 208 -> 123 ms.
 
 Note how little separates Tiny, Small and Base+: below Large, the frame is
 mostly memory attention, and that does not depend on the backbone's size.

@@ -165,10 +165,7 @@ checks that files named in comments exist. See [build lints](docs/build.md#lints
   source locations in diagnostics. Use namespace `spirula` for namespaced C++.
 - Never ask a user to accept a licence: GPLv3 (sections 7 and 10) allows no
   further restrictions. `spirula --licenses` prints the bundled libraries' and
-  downloadable models' licences (`tools/gen_license_texts.py`). Models whose
-  weights the user brings are listed in [src/app/OwnWeights.h](src/app/OwnWeights.h):
-  never downloaded, and no UI text names their licences. Keep model weights out
-  of commits and bundles.
+  downloadable models' licences (`tools/gen_license_texts.py`).
 
 ## Do not commit
 

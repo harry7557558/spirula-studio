@@ -1,0 +1,113 @@
+#include "ssnet/Ssnet.h"
+
+#include "nn/core/Error.h"
+#include "nn/io/WeightPack.h"
+#include "ssnet/Release.h"
+
+#include <exception>
+#include <filesystem>
+#include <vector>
+
+namespace ssnet {
+namespace {
+
+struct Variant {
+    const char* id;
+    const char* name;
+    const char* task;   // the pack's @task and @size
+    const char* size;
+    const nn::FetchFile* file;
+};
+const Variant kVariants[] = {
+    {"spirula-geometry-base", "Spirula geometry (Base)", "geometry", "base", &kGeometryBaseFile},
+    {"spirula-masks-small", "Spirula masks (Small)", "masks", "small", &kMasksSmallFile},
+};
+
+const Variant* find(const std::string& id) {
+    for (const Variant& v : kVariants)
+        if (id == v.id) return &v;
+    return nullptr;
+}
+
+const char* task_name(Task t) { return t == Task::Geometry ? "geometry" : "masks"; }
+
+}  // namespace
+
+bool is_model_id(const std::string& id) { return find(id) != nullptr; }
+
+std::string model_id_list() {
+    std::string s;
+    for (const Variant& v : kVariants) s += (s.empty() ? "" : ", ") + std::string(v.id);
+    return s;
+}
+
+const char* model_name(const std::string& id) {
+    const Variant* v = find(id);
+    return v ? v->name : "Spirula model";
+}
+
+const nn::FetchFile* download(const std::string& id) {
+    const Variant* v = find(id);
+    return v ? v->file : nullptr;
+}
+
+const nn::KnownWeights* known_weights(size_t& n) {
+    static const std::vector<nn::KnownWeights> k = [] {
+        std::vector<nn::KnownWeights> v;
+        for (const Variant& s : kVariants) v.push_back({s.id, s.file->sha256, s.file->url});
+        return v;
+    }();
+    n = k.size();
+    return k.data();
+}
+
+nn::WeightsIdentity identify(const std::string& path) {
+    nn::WeightsIdentity out;
+    try {
+        const nn::WeightFormat format = nn::weight_format(path);
+        if (format != nn::WeightFormat::Pack) {
+            out.what = nn::wrong_format(format, "Spirula models are read from .sswp packs");
+            return out;
+        }
+        const nn::WeightPack pack(path);
+        const std::string task = pack.meta("task"), size = pack.meta("size");
+        out.family = true;
+        for (const Variant& v : kVariants)
+            if (task == v.task && size == v.size) out.ids = {v.id};
+        if (out.ids.empty())
+            out.what = "a Spirula " + task + " model of size '" + size +
+                       "', which no model id names";
+    } catch (const std::exception& e) {
+        out.what = e.what();
+    }
+    return out;
+}
+
+std::string resolve_model(const std::string& id_or_path) {
+    if (const Variant* v = find(id_or_path)) {
+        size_t n = 0;
+        const nn::KnownWeights* known = known_weights(n);
+        const std::string own = nn::chosen_weights(v->id, identify, known, n, "ssnet");
+        return own.empty() ? nn::ensure_file(*v->file, "ssnet") : own;
+    }
+    std::error_code ec;
+    NN_CHECK(std::filesystem::exists(id_or_path, ec),
+             "'%s' is neither a known model id (%s) nor a file that exists",
+             id_or_path.c_str(), model_id_list().c_str());
+    return id_or_path;
+}
+
+bool is_task(const std::string& id_or_path, Task task) {
+    if (const Variant* v = find(id_or_path)) return std::string(v->task) == task_name(task);
+    try {
+        std::error_code ec;
+        if (id_or_path.empty() || !std::filesystem::is_regular_file(id_or_path, ec) ||
+            nn::weight_format(id_or_path) != nn::WeightFormat::Pack)
+            return false;
+        return nn::WeightPack(id_or_path).meta("task") == task_name(task);
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+}  // namespace ssnet

@@ -7,6 +7,7 @@
 #include "dense/ConfigFields.h"
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <stdexcept>
 
@@ -86,6 +87,8 @@ namespace {
     X("mask_prompt",                mask.prompt)                              \
     X("mask_negative_prompt",       mask.negative_prompt)                     \
     X("mask_feature_prompt",        mask.feature_prompt)                      \
+    X("mask_classes",               mask.classes)                             \
+    X("mask_feature_classes",       mask.feature_classes)                     \
     X("mask_keep_subject",          mask.keep_subject)                        \
     X("mask_dilate_ratio",          mask.dilate_ratio)                        \
     X("mask_shrink_ratio",          mask.shrink_ratio)                        \
@@ -204,6 +207,26 @@ void clamp_choice(std::string& v, const char* const* options, int n) {
     v = options[0];
 }
 
+// The terms of a "; " list that `allowed` holds, in its order and spelling.
+template <size_t N>
+std::string known_classes(const std::string& picks, const char* const (&allowed)[N]) {
+    std::vector<std::string> have;
+    for (size_t at = 0; at <= picks.size();) {
+        const size_t end = std::min(picks.find(';', at), picks.size());
+        std::string t = picks.substr(at, end - at);
+        t.erase(0, t.find_first_not_of(" \t"));
+        t.erase(t.find_last_not_of(" \t") + 1);
+        for (char& c : t) c = (char)std::tolower((unsigned char)c);
+        have.push_back(t);
+        at = end + 1;
+    }
+    std::string out;
+    for (const char* a : allowed)
+        if (std::find(have.begin(), have.end(), a) != have.end())
+            out += (out.empty() ? "" : "; ") + std::string(a);
+    return out;
+}
+
 }  // namespace
 
 
@@ -240,6 +263,8 @@ bool dataset_apply_preset(DatasetSettings& s, const std::string& name) {
         s.mask.negative_prompt = "painting; statue; poster";
         // Clouds yield feature points that drift.
         s.mask.feature_prompt = "sky; cloud";
+        s.mask.classes = "person; border";
+        s.mask.feature_classes = "sky";
         s.sfm.mask_features = true;
         s.border_enable = true;
         return true;
@@ -286,6 +311,9 @@ void sanitize_dataset_settings(DatasetSettings& s) {
     clamp_to(p.mask_memory_frames, 0, 64);
 
     MaskSettings& m = s.mask;
+    // A hand-edited word no box offers could never be unticked.
+    m.classes = known_classes(m.classes, kRemovableClasses);
+    m.feature_classes = known_classes(m.feature_classes, kFeatureClasses);
     clamp_to(m.max_image_size, 64, 8192);
     m.dilate_ratio = std::clamp(m.dilate_ratio, 0.0f, 1.0f);
     m.shrink_ratio = std::clamp(m.shrink_ratio, 0.0f, 1.0f);

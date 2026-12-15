@@ -49,9 +49,17 @@ std::FILE* open_curl(const char* url, uint64_t a, uint64_t b) {
 
 RemoteRange::RemoteRange(const RemoteFile& f, uint64_t begin, uint64_t end,
                          const std::atomic<bool>* cancel)
-    : f_(f), pos_(begin), end_(end), cancel_(cancel) {
-    if (begin < end) worker_ = std::thread([this] { fetch(); });
-    else done_ = true;
+    : f_(f), pos_(begin), end_(end), local_path_(local_file(f)), cancel_(cancel) {
+    if (!local_path_.empty()) {
+        local_.open(local_path_, std::ios::binary);
+        NN_CHECK(local_.is_open(), "cannot open %s", local_path_.c_str());
+        local_.seekg((std::streamoff)begin);
+        done_ = true;
+    } else if (begin < end) {
+        worker_ = std::thread([this] { fetch(); });
+    } else {
+        done_ = true;
+    }
 }
 
 RemoteRange::~RemoteRange() {
@@ -120,6 +128,14 @@ void RemoteRange::fetch() {
 void RemoteRange::read(void* dst, size_t n) {
     NN_CHECK(pos_ + n <= end_, "%s: read past the requested range", f_.name);
     uint8_t* out = static_cast<uint8_t*>(dst);
+    if (!local_path_.empty()) {
+        if (cancel_ && cancel_->load()) throw Cancelled();
+        local_.read(reinterpret_cast<char*>(out), (std::streamsize)n);
+        NN_CHECK(local_.gcount() == (std::streamsize)n, "%s ended %llu bytes early",
+                 local_path_.c_str(), (unsigned long long)(n - (size_t)local_.gcount()));
+        pos_ += n;
+        return;
+    }
     std::unique_lock<std::mutex> lk(mu_);
     while (n) {
         cv_.wait_for(lk, std::chrono::milliseconds(200),

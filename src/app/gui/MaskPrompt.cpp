@@ -79,6 +79,28 @@ const std::vector<MaskSubject>& feature_subjects_impl() {
     return v;
 }
 
+// kRemovableClasses and kFeatureClasses, in their order.
+const std::vector<MaskSubject>& class_subjects_impl() {
+    static const std::vector<MaskSubject> v = {
+        {&dmsg::subj_person,          "person"},
+        {&dmsg::subj_vehicle,         "vehicle"},
+        {&dmsg::subj_animal,          "animal"},
+        {&dmsg::subj_lens_border,     "border"},
+    };
+    return v;
+}
+
+const std::vector<MaskSubject>& class_feature_subjects_impl() {
+    static const std::vector<MaskSubject> v = {
+        {&dmsg::subj_sky,             "sky"},
+        {&dmsg::subj_water,           "water"},
+        {&dmsg::subj_glass,           "glass"},
+        {&dmsg::subj_mirror,          "mirror"},
+        {&dmsg::subj_screen,          "screen"},
+    };
+    return v;
+}
+
 const std::vector<MaskSubject>& exceptions_impl() {
     static const std::vector<MaskSubject> v = {
         {&dmsg::subj_painting,        "painting"},
@@ -227,6 +249,30 @@ bool draw_feature_palette(std::string& feature_prompt) {
     return edited;
 }
 
+const std::vector<MaskSubject>& mask_class_subjects() { return class_subjects_impl(); }
+const std::vector<MaskSubject>& mask_feature_class_subjects() {
+    return class_feature_subjects_impl();
+}
+
+bool draw_class_picks(std::string& picks, const std::vector<MaskSubject>& classes) {
+    const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+    const ImGuiStyle& st = ImGui::GetStyle();
+    bool edited = false;
+    for (size_t i = 0; i < classes.size(); i++) {
+        if (i) {
+            const float w = ImGui::GetFrameHeight() + st.ItemInnerSpacing.x +
+                            ImGui::CalcTextSize(classes[i].label->get()).x;
+            if (ImGui::GetItemRectMax().x + st.ItemSpacing.x + w < right) ImGui::SameLine();
+        }
+        bool on = prompt_has_term(picks, classes[i].term);
+        if (ui::Checkbox(*classes[i].label, &on)) {
+            prompt_toggle_term(picks, classes[i].term);
+            edited = true;
+        }
+    }
+    return edited;
+}
+
 bool draw_margin_slider(float& dilate_ratio, float& shrink_ratio, bool keep, float width,
                         bool inline_label) {
     float& ratio = keep ? shrink_ratio : dilate_ratio;
@@ -322,11 +368,13 @@ void draw_mask_objects(MaskSettings& settings, long long frame, const std::strin
 }
 
 OwnWeightsSwitch mask_weights_switch(std::string* model_id) {
-    return {[](const std::string& id) {
-                const ModelEntry* e = find_model(id);
-                return e && e->own_weights;
-            },
+    return {[](const std::string& id) { return find_model(id) != nullptr; },
             [model_id](const std::string& id) { *model_id = id; }};
+}
+
+OwnWeightsSwitch detector_weights_switch(std::string* detector_id) {
+    return {[](const std::string& id) { return find_detector(id) != nullptr; },
+            [detector_id](const std::string& id) { *detector_id = id; }};
 }
 
 void draw_mask_model_picker(std::string& model_id, std::string* detector_id,
@@ -350,7 +398,8 @@ void draw_mask_model_picker(std::string& model_id, std::string* detector_id,
     for (size_t i = 0; i < catalog.size(); i++)
         if (model_id == catalog[i].id) model_idx = (int)i;
     ImGui::SetNextItemWidth(px(kFieldW));
-    if (ui::BeginCombo(dmsg::mask_model, catalog[model_idx].label->get())) {
+    if (ui::BeginCombo(dmsg::mask_model, catalog[model_idx].label->get(),
+                       ImGuiComboFlags_HeightLarge)) {
         for (size_t i = 0; i < catalog.size(); i++) {
             if (!detector_id && catalog[i].kind != MaskModelKind::Sam) continue;
             if (item(*catalog[i].label, *catalog[i].blurb, model_is_cached(catalog[i]),
@@ -390,14 +439,28 @@ void draw_mask_model_picker(std::string& model_id, std::string* detector_id,
         own.draw_row(entry->id, mask_weights_switch(&model_id));
         return;
     }
+    // A file of the user's can stand in for either download.
+    std::vector<WeightsChoice> fetched, open;
+    if (entry) fetched.push_back({entry->id, mask_weights_switch(&model_id)});
+    if (detector) fetched.push_back({detector->id, detector_weights_switch(detector_id)});
+    for (const WeightsChoice& c : fetched)
+        if (!own.draw_chosen(c.id, c.sw)) open.push_back(c);
     switch (mask_picker_row(entry != nullptr, cached, downloading)) {
-        case PickerRow::GetModel:
+        case PickerRow::GetModel: {
             ui::BeginCallout("##maskdl");
             if (ui::DownloadButton(dmsg::mask_get_model)) request_download();
             ImGui::SameLine();
             ui::TextDisabled(dmsg::mask_one_time_download);
+            const WeightsChoice* first = !model_is_cached(*entry) ? &fetched[0]
+                                         : detector && !detector_weights_ready(*detector)
+                                             ? &fetched[1]
+                                             : nullptr;
+            if (first) own.draw_choose(first->id, first->sw);
+            else if (detector && !app::own_weights_path(detector->id).empty())
+                ui::TextDisabledWrapped(spirula::i18n::msg::weights::needs_vocab);
             ui::EndCallout();
             break;
+        }
         case PickerRow::Downloading:
             // The overlay is a byte count from curl, not a sentence.
             download_bar(download, download.status());
@@ -405,7 +468,10 @@ void draw_mask_model_picker(std::string& model_id, std::string* detector_id,
             if (ui::IconTextButton(dmsg::stop, Icon::Stop)) download.cancel();
             break;
         case PickerRow::Ready:
+            if (open.empty()) break;
             ui::TextColored(kOk, dmsg::mask_model_ready);
+            ImGui::SameLine();
+            own.draw_use_file(open);
             break;
         case PickerRow::None:
             break;

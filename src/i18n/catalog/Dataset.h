@@ -5595,6 +5595,18 @@ SS_MSG(subj_window_glass,
     PT("Vidro da janela"), IT("Vetro della finestra"), NL("Ruit"), RU("Оконное стекло"),
     TR("Pencere camı"));
 
+SS_MSG(subj_glass,
+    EN("Glass"), JA("ガラス"), ZH_HANS("玻璃"), ZH_HANT("玻璃"),
+    KO("유리"), DE("Glas"), FR("Verre"), ES("Cristal"),
+    PT("Vidro"), IT("Vetro"), NL("Glas"), RU("Стекло"),
+    TR("Cam"));
+
+SS_MSG(subj_lens_border,
+    EN("Outside the lens"), JA("レンズの外"), ZH_HANS("镜头以外"), ZH_HANT("鏡頭以外"),
+    KO("렌즈 바깥"), DE("Außerhalb der Linse"), FR("Hors de l’objectif"),
+    ES("Fuera de la lente"), PT("Fora da lente"), IT("Fuori dall’obiettivo"),
+    NL("Buiten de lens"), RU("За краем объектива"), TR("Lensin dışı"));
+
 SS_MSG(subj_flag,
     EN("Flag"), JA("旗"), ZH_HANS("旗帜"), ZH_HANT("旗幟"),
     KO("깃발"), DE("Fahne"), FR("Drapeau"), ES("Bandera"),
@@ -5744,6 +5756,21 @@ SS_MSG(preview_legend,
        "не останется только лишнее."),
     TR("Kırmızı = yeniden oluşturmadan çıkarılır. Yalnızca gitmesini "
        "istedikleriniz kırmızı olana dek istemi ayarlayın."));
+
+SS_MSG(preview_legend_classes,
+    EN("Red = removed from the reconstruction. Tick what you want gone."),
+    JA("赤は再構成から取り除かれる部分です。消したいものにチェックを入れてください。"),
+    ZH_HANS("红色 = 会从重建中剔除。勾选你想去掉的东西。"),
+    ZH_HANT("紅色 = 會從重建中剔除。勾選你想去掉的東西。"),
+    KO("빨강 = 재구성에서 제외됩니다. 없애고 싶은 것을 선택하세요."),
+    DE("Rot = fällt aus der Rekonstruktion heraus. Anhaken, was verschwinden soll."),
+    FR("Rouge = retiré de la reconstruction. Cochez ce que vous voulez supprimer."),
+    ES("Rojo = se elimina de la reconstrucción. Marque lo que quiere quitar."),
+    PT("Vermelho = removido da reconstrução. Marque o que quer tirar."),
+    IT("Rosso = tolto dalla ricostruzione. Spunti ciò che vuole eliminare."),
+    NL("Rood = valt uit de reconstructie. Vink aan wat weg moet."),
+    RU("Красное — то, что уйдёт из реконструкции. Отметьте, что нужно убрать."),
+    TR("Kırmızı = yeniden oluşturmadan çıkarılır. Gitmesini istediklerinizi işaretleyin."));
 
 SS_MSG(preview_polarity_help,
     EN("\"Remove\" is for distractors -- people, cars, the photographer's shadow. \"Keep only\" is for object captures, where everything but the subject should be ignored."),
@@ -11829,6 +11856,44 @@ SS_MSG(geom_model_moge_s_blurb,
     TR("141 MB, görüntü başına yaklaşık 0,3 s. Üçünün en hızlısı; normalleri "
        "gözle görülür biçimde daha kabadır."));
 
+SS_MSG(geom_model_spirula_b,
+    EN("Spirula base"),
+    JA("Spirula ベース"), ZH_HANS("Spirula 中"), ZH_HANT("Spirula 中"),
+    KO("Spirula 베이스"), DE("Spirula mittel"),
+    FR("Spirula moyen"),  ES("Spirula medio"),
+    PT("Spirula médio"),  IT("Spirula medio"),
+    NL("Spirula middel"), RU("Spirula средняя"),
+    TR("Spirula orta"));
+
+SS_MSG(geom_model_spirula_b_blurb,
+    EN("156 MB, about 0.2 s an image. The default: reads fisheye and distorted "
+       "frames as they are; metric depth, and the sky as no ground truth."),
+    JA("156 MB、1 枚あたり約 0.2 秒。既定値です。魚眼や歪んだフレームをそのまま"
+       "読みます。深度は実寸で、空は「正解なし」になります。"),
+    ZH_HANS("156 MB，每张约 0.2 秒。默认项：直接读取鱼眼和畸变画面；深度为真实尺度，"
+            "天空写成“无真值”。"),
+    ZH_HANT("156 MB，每張約 0.2 秒。預設項：直接讀取魚眼和畸變畫面；深度為真實尺度，"
+            "天空寫成「無真值」。"),
+    KO("156 MB, 장당 약 0.2 초. 기본값입니다. 어안과 왜곡된 프레임을 그대로 "
+       "읽습니다. 깊이는 실측 단위이고 하늘은 정답 없음입니다."),
+    DE("156 MB, etwa 0,2 s je Bild. Die Vorgabe: liest Fischaugen- und verzeichnete "
+       "Bilder direkt; metrische Tiefe, der Himmel als fehlende Referenz."),
+    FR("156 Mo, environ 0,2 s par image. Le choix par défaut : lit les images "
+       "fisheye et déformées telles quelles ; profondeur métrique, ciel sans vérité."),
+    ES("156 MB, unos 0,2 s por imagen. La opción por defecto: lee cuadros de ojo de "
+       "pez y distorsionados tal cual; profundidad métrica y el cielo sin verdad."),
+    PT("156 MB, cerca de 0,2 s por imagem. A predefinição: lê quadros "
+       "olho-de-peixe e distorcidos como estão; profundidade métrica e o céu sem "
+       "verdade."),
+    IT("156 MB, circa 0,2 s per immagine. Il valore predefinito: legge fotogrammi "
+       "fisheye e distorti così come sono; profondità metrica, il cielo senza verità."),
+    NL("156 MB, ongeveer 0,2 s per beeld. De standaard: leest fisheye- en "
+       "vervormde beelden zoals ze zijn; metrische diepte, de lucht zonder referentie."),
+    RU("156 МБ, около 0,2 с на кадр. Значение по умолчанию: берёт «рыбий глаз» и "
+       "искажённые кадры как есть; метрическая глубина, небо без эталона."),
+    TR("156 MB, görüntü başına yaklaşık 0,2 sn. Varsayılan: balık gözü ve bozuk "
+       "kareleri olduğu gibi okur; metrik derinlik, gökyüzü referanssız."));
+
 SS_MSG(geom_model_moge_b,
     EN("MoGe-2 base"),
     JA("MoGe-2 ベース"), ZH_HANS("MoGe-2 中"), ZH_HANT("MoGe-2 中"),
@@ -11839,32 +11904,30 @@ SS_MSG(geom_model_moge_b,
     TR("MoGe-2 orta"));
 
 SS_MSG(geom_model_moge_b_blurb,
-    EN("419 MB, about 0.4 s an image. The default: metric depth, and the sky "
-       "written as no ground truth rather than as a wall."),
-    JA("419 MB、1 枚あたり約 0.4 秒。既定値です。深度は実寸で、空は壁ではなく"
-       "「正解なし」として書き出されます。"),
-    ZH_HANS("419 MB，每张约 0.4 秒。默认项：深度为真实尺度，天空写成“无真值”"
-            "而不是一堵墙。"),
-    ZH_HANT("419 MB，每張約 0.4 秒。預設項：深度為真實尺度，天空寫成「無真值」"
-            "而不是一堵牆。"),
-    KO("419 MB, 장당 약 0.4 초. 기본값입니다. 깊이는 실측 단위이고 하늘은 벽이 "
-       "아니라 정답 없음으로 기록됩니다."),
-    DE("419 MB, etwa 0,4 s je Bild. Die Vorgabe: metrische Tiefe, und der "
-       "Himmel wird als fehlende Referenz statt als Wand geschrieben."),
-    FR("419 Mo, environ 0,4 s par image. Le choix par défaut : profondeur "
-       "métrique, et le ciel écrit comme absence de vérité plutôt qu'en mur."),
-    ES("419 MB, unos 0,4 s por imagen. La opción por defecto: profundidad "
-       "métrica, y el cielo escrito como sin referencia en vez de como muro."),
-    PT("419 MB, cerca de 0,4 s por imagem. A predefinição: profundidade "
-       "métrica, e o céu escrito como sem referência em vez de como parede."),
-    IT("419 MB, circa 0,4 s per immagine. Il valore predefinito: profondità "
-       "metrica, e il cielo scritto come assenza di riferimento anziché muro."),
-    NL("419 MB, ongeveer 0,4 s per beeld. De standaard: metrische diepte, en "
-       "de lucht geschreven als ontbrekende referentie in plaats van als muur."),
-    RU("419 МБ, около 0,4 с на изображение. Значение по умолчанию: глубина в "
-       "метрах, а небо пишется как отсутствие эталона, а не как стена."),
-    TR("419 MB, görüntü başına yaklaşık 0,4 s. Varsayılan: metrik derinlik ve "
-       "gökyüzü duvar yerine referans yok olarak yazılır."));
+    EN("419 MB, about 0.4 s an image. Metric depth, and the sky written as no "
+       "ground truth rather than as a wall."),
+    JA("419 MB、1 枚あたり約 0.4 秒。深度は実寸で、空は壁ではなく「正解なし」"
+       "として書き出されます。"),
+    ZH_HANS("419 MB，每张约 0.4 秒。深度为真实尺度，天空写成“无真值”而不是一堵墙。"),
+    ZH_HANT("419 MB，每張約 0.4 秒。深度為真實尺度，天空寫成「無真值」而不是一堵牆。"),
+    KO("419 MB, 장당 약 0.4 초. 깊이는 실측 단위이고 하늘은 벽이 아니라 정답 "
+       "없음으로 기록됩니다."),
+    DE("419 MB, etwa 0,4 s je Bild. Metrische Tiefe, und der Himmel wird als "
+       "fehlende Referenz statt als Wand geschrieben."),
+    FR("419 Mo, environ 0,4 s par image. Profondeur métrique, et le ciel écrit "
+       "comme absence de vérité plutôt qu'en mur."),
+    ES("419 MB, unos 0,4 s por imagen. Profundidad métrica, y el cielo escrito "
+       "como sin referencia en vez de como muro."),
+    PT("419 MB, cerca de 0,4 s por imagem. Profundidade métrica, e o céu escrito "
+       "como sem referência em vez de como parede."),
+    IT("419 MB, circa 0,4 s per immagine. Profondità metrica, e il cielo scritto "
+       "come assenza di riferimento anziché muro."),
+    NL("419 MB, ongeveer 0,4 s per beeld. Metrische diepte, en de lucht "
+       "geschreven als ontbrekende referentie in plaats van als muur."),
+    RU("419 МБ, около 0,4 с на изображение. Глубина в метрах, а небо пишется как "
+       "отсутствие эталона, а не как стена."),
+    TR("419 MB, görüntü başına yaklaşık 0,4 s. Metrik derinlik ve gökyüzü duvar "
+       "yerine referans yok olarak yazılır."));
 
 SS_MSG(geom_model_moge_l,
     EN("MoGe-2 large"),
@@ -12360,19 +12423,49 @@ SS_MSG(geom_preview_from_dataset,
     TR("Çıktı klasöründeki yeniden kurmanın kameraları kullanılıyor. Görüntü: {0}"));
 
 SS_MSG(geom_preview_assumed_lens,
-    EN("Nothing is reconstructed yet, so this assumes the lens named on the screen ({0}) with no distortion. The run itself uses the reconstruction's own cameras."),
-    JA("まだ再構成が無いので、画面で指定したレンズ（{0}）を歪み無しと仮定しています。実行時は再構成結果のカメラを使います。"),
-    ZH_HANS("目前还没有重建结果，所以这里假定画面上选的镜头（{0}）且无畸变。正式运行时会使用重建结果自己的相机。"),
-    ZH_HANT("目前還沒有重建結果，所以這裡假定畫面上選的鏡頭（{0}）且無畸變。正式執行時會使用重建結果自己的相機。"),
-    KO("아직 재구성이 없어서 화면에서 고른 렌즈({0})를 왜곡 없이 가정합니다. 실제 실행은 재구성 결과의 카메라를 씁니다."),
-    DE("Ohne Rekonstruktion wird das gewählte Objektiv ({0}) ohne Verzeichnung angenommen. Der Lauf nutzt die rekonstruierten Kameras."),
-    FR("Rien n'est encore reconstruit : on suppose l'objectif indiqué à l'écran ({0}) sans distorsion. L'exécution, elle, utilise les caméras de la reconstruction."),
-    ES("Todavía no hay nada reconstruido, así que se supone el objetivo indicado en pantalla ({0}) sin distorsión. La ejecución usa las cámaras de la reconstrucción."),
-    PT("Ainda não há nada reconstruído, por isso assume-se a objetiva indicada no ecrã ({0}) sem distorção. A execução usa as câmaras da reconstrução."),
-    IT("Non c'è ancora nulla di ricostruito, quindi si assume l'obiettivo indicato a schermo ({0}) senza distorsione. L'esecuzione usa le fotocamere della ricostruzione."),
-    NL("Er is nog niets gereconstrueerd, dus dit veronderstelt de op het scherm genoemde lens ({0}) zonder vervorming. De run zelf gebruikt de camera's van de reconstructie."),
-    RU("Реконструкции ещё нет, поэтому берётся объектив, названный на экране ({0}), без дисторсии. Сам запуск использует камеры реконструкции."),
-    TR("Yeniden oluşturma henüz yoksa seçilen mercek ({0}) bozulmasız varsayılır. Asıl işlem yeniden oluşturulan kameraları kullanır."));
+    EN("Nothing is reconstructed yet, so this reads the frame as the lens on the screen describes it ({0}). The run itself uses the reconstruction's own cameras."),
+    JA("まだ再構成が無いので、画面で指定したレンズ（{0}）のとおりにフレームを読んでいます。実行時は再構成結果のカメラを使います。"),
+    ZH_HANS("目前还没有重建结果，所以这里按画面上设定的镜头（{0}）读取画面。正式运行时会使用重建结果自己的相机。"),
+    ZH_HANT("目前還沒有重建結果，所以這裡按畫面上設定的鏡頭（{0}）讀取畫面。正式執行時會使用重建結果自己的相機。"),
+    KO("아직 재구성이 없어서 화면에서 정한 렌즈({0})대로 프레임을 읽습니다. 실제 실행은 재구성 결과의 카메라를 씁니다."),
+    DE("Ohne Rekonstruktion wird das Bild so gelesen, wie das gewählte Objektiv ({0}) es beschreibt. Der Lauf nutzt die rekonstruierten Kameras."),
+    FR("Rien n'est encore reconstruit : l'image est lue comme l'objectif indiqué à l'écran ({0}) la décrit. L'exécution, elle, utilise les caméras de la reconstruction."),
+    ES("Todavía no hay nada reconstruido, así que la imagen se lee como la describe el objetivo indicado en pantalla ({0}). La ejecución usa las cámaras de la reconstrucción."),
+    PT("Ainda não há nada reconstruído, por isso a imagem é lida como a objetiva indicada no ecrã ({0}) a descreve. A execução usa as câmaras da reconstrução."),
+    IT("Non c'è ancora nulla di ricostruito, quindi l'immagine è letta come la descrive l'obiettivo indicato a schermo ({0}). L'esecuzione usa le fotocamere della ricostruzione."),
+    NL("Er is nog niets gereconstrueerd, dus het beeld wordt gelezen zoals de op het scherm genoemde lens ({0}) het beschrijft. De run zelf gebruikt de camera's van de reconstructie."),
+    RU("Реконструкции ещё нет, поэтому кадр читается так, как его описывает объектив, заданный на экране ({0}). Сам запуск использует камеры реконструкции."),
+    TR("Henüz yeniden oluşturma yok; kare, ekranda seçilen merceğin ({0}) tarif ettiği gibi okunuyor. Asıl işlem yeniden oluşturulan kameraları kullanır."));
+
+SS_MSG(geom_preview_guessed_lens,
+    EN("No reconstruction yet, so the focal length of the lens on the screen ({0}) is guessed; \"Starting intrinsics\" sets it. The run uses the reconstructed cameras."),
+    JA("まだ再構成が無いので、画面で指定したレンズ（{0}）の焦点距離を推測しています。「内部パラメータの初期値」で指定できます。実行時は再構成結果のカメラを使います。"),
+    ZH_HANS("目前还没有重建结果，所以这里推测画面上所选镜头（{0}）的焦距，可在“内参初值”中设定。正式运行时使用重建结果的相机。"),
+    ZH_HANT("目前還沒有重建結果，所以這裡推測畫面上所選鏡頭（{0}）的焦距，可在「內參初值」中設定。正式執行時使用重建結果的相機。"),
+    KO("아직 재구성이 없어서 화면에서 고른 렌즈({0})의 초점 거리를 추정합니다. ‘내부 파라미터 시작값’에서 정할 수 있습니다. 실제 실행은 재구성 결과의 카메라를 씁니다."),
+    DE("Ohne Rekonstruktion wird die Brennweite des gewählten Objektivs ({0}) geschätzt; „Start-Intrinsik“ legt sie fest. Der Lauf nutzt die rekonstruierten Kameras."),
+    FR("Rien n'est encore reconstruit : la focale de l'objectif indiqué ({0}) est estimée ; « Intrinsèques de départ » la fixe. L'exécution utilise les caméras reconstruites."),
+    ES("Aún no hay reconstrucción: se estima la focal del objetivo en pantalla ({0}); «Intrínsecos iniciales» la fija. La ejecución usa las cámaras reconstruidas."),
+    PT("Ainda sem reconstrução: estima-se a focal da objetiva no ecrã ({0}); “Intrínsecos iniciais” define-a. A execução usa as câmaras reconstruídas."),
+    IT("Ancora nessuna ricostruzione: si stima la focale dell'obiettivo a schermo ({0}); «Intrinseci iniziali» la fissa. L'esecuzione usa le fotocamere ricostruite."),
+    NL("Nog geen reconstructie: de brandpuntsafstand van de lens op het scherm ({0}) is geschat; ‘Begin-intrinsieken’ legt die vast. De run gebruikt de gereconstrueerde camera's."),
+    RU("Реконструкции ещё нет: фокусное расстояние объектива с экрана ({0}) оценено; его задают «Начальные внутренние параметры». Запуск использует камеры реконструкции."),
+    TR("Henüz yeniden oluşturma yok: ekrandaki merceğin ({0}) odak uzaklığı tahmin ediliyor; “Başlangıç iç parametreleri” bunu belirler. İşlem yeniden oluşturulan kameraları kullanır."));
+
+SS_MSG(geom_preview_native,
+    EN("This model reads the frame as the lens took it, so no lens has to be assumed."),
+    JA("このモデルはレンズが撮ったままのフレームを読むので、レンズを仮定する必要がありません。"),
+    ZH_HANS("这个模型直接读取镜头拍下的原始画面，因此无需假定镜头。"),
+    ZH_HANT("這個模型直接讀取鏡頭拍下的原始畫面，因此無需假定鏡頭。"),
+    KO("이 모델은 렌즈가 찍은 그대로의 프레임을 읽으므로 렌즈를 가정할 필요가 없습니다."),
+    DE("Dieses Modell liest das Bild so, wie das Objektiv es aufnahm; ein Objektiv muss nicht angenommen werden."),
+    FR("Ce modèle lit l'image telle que l'objectif l'a prise : aucun objectif n'est à supposer."),
+    ES("Este modelo lee la imagen tal como la tomó el objetivo, así que no hay que suponer ningún objetivo."),
+    PT("Este modelo lê a imagem tal como a objetiva a captou, por isso não é preciso assumir nenhuma objetiva."),
+    IT("Questo modello legge l'immagine come l'ha ripresa l'obiettivo, quindi non serve assumere alcun obiettivo."),
+    NL("Dit model leest het beeld zoals de lens het opnam, dus er hoeft geen lens te worden verondersteld."),
+    RU("Эта модель читает кадр таким, каким его снял объектив, поэтому объектив предполагать не нужно."),
+    TR("Bu model kareyi merceğin çektiği gibi okur, bu yüzden bir mercek varsaymak gerekmez."));
 
 SS_MSG(geom_preview_nothing,
     EN("no picture to work on"),
@@ -12714,6 +12807,49 @@ SS_MSG(model_birefnet_lite_blurb,
     RU("Меньший BiRefNet: вдвое быстрее, края чуть менее уверенные. 178 МБ, MIT."),
     TR("Küçük BiRefNet: iki kat hızlı, kenarları biraz daha az kesin. 178 MB, "
        "MIT."));
+
+SS_MSG(model_spirula_masks_label,
+    EN("Spirula masks (fixed classes)"),
+    JA("Spirula マスク（固定クラス）"),
+    ZH_HANS("Spirula 蒙版（固定类别）"),
+    ZH_HANT("Spirula 遮罩（固定類別）"),
+    KO("Spirula 마스크(고정 클래스)"),
+    DE("Spirula-Masken (feste Klassen)"),
+    FR("Masques Spirula (classes fixes)"),
+    ES("Máscaras Spirula (clases fijas)"),
+    PT("Máscaras Spirula (classes fixas)"),
+    IT("Maschere Spirula (classi fisse)"),
+    NL("Spirula-maskers (vaste klassen)"),
+    RU("Маски Spirula (фиксированные классы)"),
+    TR("Spirula maskeleri (sabit sınıflar)"));
+
+SS_MSG(model_spirula_masks_blurb,
+    EN("46 MB. Masks people, vehicles, animals, sky, water, glass, mirrors, screens "
+       "and what is outside the lens, each frame on its own; no clicks."),
+    JA("46 MB。人、乗り物、動物、空、水、ガラス、鏡、画面、レンズの外を"
+       "フレームごとに単独でマスクします。クリックは使いません。"),
+    ZH_HANS("46 MB。遮出人、车辆、动物、天空、水、玻璃、镜子、屏幕和镜头以外，"
+            "逐帧独立处理；不用点击。"),
+    ZH_HANT("46 MB。遮出人、車輛、動物、天空、水、玻璃、鏡子、螢幕和鏡頭以外，"
+            "逐幀獨立處理；不用點擊。"),
+    KO("46 MB. 사람, 차량, 동물, 하늘, 물, 유리, 거울, 화면, 렌즈 바깥을 "
+       "프레임마다 따로 마스크합니다. 클릭은 쓰지 않습니다."),
+    DE("46 MB. Maskiert Menschen, Fahrzeuge, Tiere, Himmel, Wasser, Glas, Spiegel, "
+       "Bildschirme und das außerhalb der Linse, jedes Bild für sich; ohne Klicks."),
+    FR("46 Mo. Masque personnes, véhicules, animaux, ciel, eau, verre, miroirs, "
+       "écrans et le hors-objectif, image par image ; sans clics."),
+    ES("46 MB. Enmascara personas, vehículos, animales, cielo, agua, cristal, espejos, "
+       "pantallas y lo que queda fuera de la lente, cuadro a cuadro; sin clics."),
+    PT("46 MB. Mascara pessoas, veículos, animais, céu, água, vidro, espelhos, ecrãs "
+       "e o que fica fora da lente, quadro a quadro; sem cliques."),
+    IT("46 MB. Maschera persone, veicoli, animali, cielo, acqua, vetro, specchi, schermi "
+       "e ciò che è fuori dall’obiettivo, fotogramma per fotogramma; senza clic."),
+    NL("46 MB. Maskeert mensen, voertuigen, dieren, lucht, water, glas, spiegels, "
+       "schermen en wat buiten de lens valt, elk beeld apart; zonder klikken."),
+    RU("46 МБ. Маскирует людей, транспорт, животных, небо, воду, стекло, зеркала, "
+       "экраны и то, что за краем объектива, каждый кадр отдельно; без кликов."),
+    TR("46 MB. İnsanları, araçları, hayvanları, gökyüzünü, suyu, camı, aynaları, "
+       "ekranları ve lensin dışını, her kareyi ayrı maskeler; tıklama yok."));
 
 SS_MSG(mask_subject_note,
     EN("This model finds the main subject of each frame by itself: no prompt and no "

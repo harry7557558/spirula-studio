@@ -543,6 +543,26 @@ GuiApp::MaskingPanel GuiApp::dataset_masking_panel() {
     return p;
 }
 
+void GuiApp::draw_class_masking() {
+    ui::TextDisabled(dmsg::mask_what_to_remove);
+    draw_class_picks(_mask.classes, mask_class_subjects());
+    if (!ui::CollapsingHeader(dmsg::mask_advanced)) return;
+    ui::TextDisabled(dmsg::mask_features_only);
+    ui::help_on_hover(dmsg::mask_features_only_help);
+    ImGui::PushID("features");
+    draw_class_picks(_mask.feature_classes, mask_feature_class_subjects());
+    ImGui::PopID();
+    ImGui::SetNextItemWidth(px(kFieldW));
+    ui::SliderFloat(dmsg::mask_threshold, &_mask.threshold, 0.05f, 0.95f, "%.2f");
+    ui::help_on_hover(dmsg::mask_threshold_help);
+    ImGui::SetNextItemWidth(px(kFieldW));
+    if (ui::InputInt(dmsg::mask_max_size, &_mask.max_image_size))
+        _mask.max_image_size = std::max(0, _mask.max_image_size);
+    ui::help_on_hover(dmsg::mask_max_size_help);
+    draw_margin_slider(_mask.dilate_ratio, _mask.shrink_ratio, false, px(220.0f),
+                       /*inline_label=*/true);
+}
+
 void GuiApp::draw_masking_options(const MaskingPanel& p) {
     std::vector<PrepInput>& inputs = *p.inputs;
     // Masks that came with an input need no checkbox and no model. Say so here,
@@ -623,6 +643,7 @@ void GuiApp::draw_masking_options(const MaskingPanel& p) {
         draw_dataset_model_picker();
         const ModelEntry* entry = find_model(_model_id);
         const bool is_subject = entry && entry->kind == MaskModelKind::Subject;
+        const bool is_classes = entry && entry->kind == MaskModelKind::Classes;
         if (is_subject) {
             ImGui::PushTextWrapPos(px(560.0f));
             ui::TextDisabled(dmsg::mask_subject_note);
@@ -630,7 +651,7 @@ void GuiApp::draw_masking_options(const MaskingPanel& p) {
         } else if (!selected_mask_model().text && _mask.clicks.empty()) {
             ui::TextColored(kWarn, dmsg::mask_no_text_prompts);
         }
-        if (!is_subject && !_mask.clicks.empty()) {
+        if (!is_subject && !is_classes && !_mask.clicks.empty()) {
             int objects = 0;
             for (const MaskClick& c : _mask.clicks)
                 objects = std::max(objects, c.object + 1);
@@ -656,6 +677,10 @@ void GuiApp::draw_masking_options(const MaskingPanel& p) {
         // radio. Same order and same wording as the preview panel.
         const MaskModelFiles picked = selected_mask_model();
         const MaskModelKind kind = picked.kind;
+        if (kind == MaskModelKind::Classes) {
+            draw_class_masking();
+            return;
+        }
         const bool subject = kind == MaskModelKind::Subject;
         int polarity = _mask.keep_subject ? 1 : 0;
         if (subject) {

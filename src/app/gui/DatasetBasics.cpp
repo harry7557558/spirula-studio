@@ -564,20 +564,6 @@ void GuiApp::draw_pano360_rows(const std::vector<size_t>& rows, float& combo_w,
     combo_w = px(kFieldW);
 }
 
-// The lens and starting focal an input's images are fitted with: its first
-// camera group's, once "same as above" has been followed down the list.
-void GuiApp::source_lens(size_t input, std::string& model, float& focal) const {
-    const std::vector<CameraGroup> groups = camera_groups(_sources);
-    const std::vector<std::string> models =
-        camera_group_models(_sources, groups, _sfm_job.camera_model);
-    for (size_t i = 0; i < groups.size(); i++) {
-        if (groups[i].input != input) continue;
-        model = models[i];
-        focal = group_focal(_sources, groups[i]);
-        return;
-    }
-}
-
 // One lens per camera group, in place of the single "Camera / lens" control,
 // once there is more than one camera to tell apart -- which lets a 360 clip and
 // a phone clip reconstruct as one scene, neither fitted with the other's model.

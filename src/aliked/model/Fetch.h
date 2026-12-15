@@ -11,7 +11,9 @@
 // fetching and from where, and --aliked-model points at a file instead.
 
 #include "nn/io/Fetch.h"
+#include "nn/io/OwnWeights.h"
 
+#include <cstddef>
 #include <string>
 
 namespace aliked {
@@ -32,10 +34,14 @@ const ModelSource* find_model_source(const std::string& id);
 // sits below src/app/ in the layering and may not include it.
 std::string model_cache_path(const ModelSource& src);
 
-// Returns a path to a verified local copy, downloading through the system
-// `curl` if needed. Throws nn::Error with an actionable message -- including
-// the URL to fetch by hand -- when curl is missing, the download fails, or the
-// hash does not match.
+// The published files, and what a file the user chose in place of one holds.
+// identify() never throws.
+const nn::KnownWeights* known_weights(size_t& n);
+nn::WeightsIdentity identify(const std::string& path);
+
+// The file chosen for the id (nn::chosen_weights), else a verified copy fetched
+// with `curl` if needed. Throws nn::Error naming the URL to fetch by hand when
+// curl is missing, the download fails, or the hash does not match.
 std::string ensure_model(const ModelSource& src);
 
 // Resolve what the user asked for: an explicit path is used as-is (and, when

@@ -5,9 +5,10 @@
 //
 // The checkpoints are not ours; `spirula --licenses` prints their licences.
 // SAM 3 is not downloaded at all: its entries are the file the user chose
-// (app/OwnWeights.h). Downloads run on a worker thread
-// through the system `curl`, resumable, into "<file>.part" so an interrupted
-// fetch never looks like a complete model.
+// (app/OwnWeights.h), and a file chosen for any other takes its download's
+// place. Downloads run on a worker thread through the system `curl`,
+// resumable, into "<file>.part" so an interrupted fetch never looks like a
+// complete model.
 
 #include "app/gui/ProgressClock.h"
 #include "i18n/Message.h"
@@ -20,10 +21,10 @@
 
 namespace gui {
 
-// What a masking run segments with. Grounded is a SAM checkpoint with no text
-// tower paired with a TextDetector, which turns the prompt into boxes
-// (lang-segment-anything); Subject is BiRefNet, which reads no prompt.
-enum class MaskModelKind { Sam, Grounded, Subject };
+// What a masking run segments with. Grounded: SAM with no text tower plus a
+// TextDetector for boxes; Subject: BiRefNet, no prompt; Classes: a Spirula
+// masks pack, whose prompt names classes and which takes no click.
+enum class MaskModelKind { Sam, Grounded, Subject, Classes };
 
 // One file of a TextDetector.
 struct ExtraFile {
@@ -70,12 +71,14 @@ const TextDetector* find_detector(const std::string& id);
 // Clicks work but words do not: the entries a TextDetector is offered for.
 bool takes_detector(const ModelEntry& e);
 
-// Where a model would live, whether or not it is there yet; for own weights,
-// the chosen file or empty.
+// The file chosen for a model, else where its download would live, whether or
+// not it is there yet; for own weights, the chosen file or empty.
 std::string model_path(const ModelEntry& e);
 std::string detector_path(const TextDetector& d);
 bool model_is_cached(const ModelEntry& e);
 bool detector_is_cached(const TextDetector& d);
+// The detector's own file, chosen or downloaded, without its vocabulary.
+bool detector_weights_ready(const TextDetector& d);
 
 // The detector `detector_id` names when `e` takes one, else null.
 const TextDetector* detector_for(const ModelEntry& e, const std::string& detector_id);

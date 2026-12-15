@@ -11,10 +11,11 @@
 
 namespace nn {
 
-enum class WeightFormat { Unknown, Torch, Safetensors, Onnx, Ggml, Gguf };
+enum class WeightFormat { Unknown, Torch, Safetensors, Onnx, Ggml, Gguf, Pack };
 
 // By the first bytes, not the extension: a torch ZIP or legacy pickle, a
-// safetensors header, GGUF, a sam3.cpp/sam2 ggml magic, else protobuf ONNX.
+// safetensors header, GGUF, a weight pack, a sam3.cpp/sam2 ggml magic, else
+// protobuf ONNX.
 WeightFormat weight_format(const std::string& path);
 const char* weight_format_name(WeightFormat f);   // "PyTorch", "ONNX", ...
 // Why a file is refused for its container: "a GGUF file; <reads>".
@@ -48,10 +49,10 @@ std::string weights_sha256(const std::string& path);
 std::vector<const KnownWeights*> find_known(const KnownWeights* table, size_t n,
                                             const std::string& sha256);
 
-// The file chosen for a model id. The application installs the lookup (where
-// choices are kept is its business); it throws nn::Error saying how to choose
-// one when there is none. With none installed every id is refused.
-using WeightsLookup = std::function<std::string(const std::string& id)>;
+// The file chosen for a model id, by the application's lookup. `required`: it
+// throws nn::Error saying how to choose one when there is none, else returns
+// empty. With none installed every id is refused, or empty.
+using WeightsLookup = std::function<std::string(const std::string& id, bool required)>;
 void set_weights_lookup(WeightsLookup lookup);
 std::string own_weights(const std::string& id);
 
@@ -61,5 +62,13 @@ std::string own_weights(const std::string& id);
 void check_own_weights(const std::string& id, const std::string& path,
                        const WeightsIdentity& who, const KnownWeights* table, size_t n,
                        const char* tag);
+
+// A model that is also downloaded: the file (or folder) chosen in place of the
+// download, or empty when none is and the caller fetches. The second checks it
+// as check_own_weights does.
+std::string chosen_weights(const std::string& id);
+std::string chosen_weights(const std::string& id,
+                           const std::function<WeightsIdentity(const std::string&)>& identify,
+                           const KnownWeights* table, size_t n, const char* tag);
 
 }  // namespace nn

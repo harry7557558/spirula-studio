@@ -140,23 +140,38 @@ bool has_model(const fs::path& sparse) {
 
 }  // namespace
 
+std::vector<std::string> sfm_fetched_weights(int features, int matcher) {
+    std::vector<std::string> out;
+#if defined(SS_TOOL_SFM) && defined(SS_HAVE_ALIKED) && SS_HAVE_ALIKED
+    const std::string f = features > 0 ? sfm_pick(kSfmFeatures, features) : "";
+    if (f.rfind("aliked", 0) == 0) {
+        out.push_back(f);
+        if (matcher == 1) out.push_back("aliked-lightglue");
+    }
+#else
+    (void)features;
+    (void)matcher;
+#endif
+    return out;
+}
+
+bool sfm_weights_missing(const std::string& id) {
+#if defined(SS_TOOL_SFM) && defined(SS_HAVE_ALIKED) && SS_HAVE_ALIKED
+    const aliked::ModelSource* src = aliked::find_model_source(id);
+    return src && app::own_weights_path(id).empty() &&
+           !file_is_cached(nn::cached_path(src->onnx), src->onnx.bytes);
+#else
+    (void)id;
+    return false;
+#endif
+}
+
 std::vector<PendingDownload> sfm_feature_downloads(int features, int matcher) {
     std::vector<PendingDownload> out;
 #if defined(SS_TOOL_SFM) && defined(SS_HAVE_ALIKED) && SS_HAVE_ALIKED
-    auto take = [&](const nn::FetchFile& f) {
-        const std::string dest = nn::cached_path(f);
-        if (!file_is_cached(dest, f.bytes)) out.push_back(pending_download(f));
-    };
-    auto want_aliked = [&](const char* id) {
-        if (const aliked::ModelSource* src = aliked::find_model_source(id)) take(src->onnx);
-    };
-    if (features <= 0) return out;
-
-    const std::string f = sfm_pick(kSfmFeatures, features);
-    if (f.rfind("loma", 0) != 0) {
-        want_aliked(f.c_str());
-        if (matcher == 1) want_aliked("aliked-lightglue");
-    }
+    for (const std::string& id : sfm_fetched_weights(features, matcher))
+        if (sfm_weights_missing(id))
+            out.push_back(pending_download(aliked::find_model_source(id)->onnx));
 #else
     (void)features;
     (void)matcher;
@@ -552,24 +567,7 @@ void SfmRunner::append_lens_rows(const SfmJob& job, const PrepResult& prep, sfm:
     };
     const std::vector<LensRow> rows =
         lens_rows(job.prep.inputs, job.prep.pano, job.camera_model, photos, job.camera_mode == 2);
-    std::map<std::string, std::optional<FactoryFit>> fits;
-    const FactoryLookup factory = [&](const PrepInput& in, const LensRow& r) -> const FactoryFit* {
-        const bool packed = !in.is_video && in.packed_lenses >= 2 && r.track >= 0;
-        const bool photo = !packed && !in.is_video && !r.group.first.empty();
-        if (!photo && !packed && (r.track < 0 || !in.is_video)) return nullptr;
-        const std::string path = photo ? r.group.first : packed ? first_packed_photo(in.path) : in.path;
-        if (path.empty()) return nullptr;
-        const int track = photo ? kPhotoTrack : r.track;
-        const std::string key = path + '\n' + std::to_string(track) + '\n' + r.model;
-        auto it = fits.find(key);
-        if (it == fits.end()) {
-            FactoryFit f;
-            it = fits.emplace(key, fit_factory_lens(path, track, r.model, f)
-                                       ? std::optional<FactoryFit>(f)
-                                       : std::nullopt).first;
-        }
-        return it->second ? &*it->second : nullptr;
-    };
+    const FactoryLookup factory = factory_lookup_now();
     auto dir_of = [&](const LensRow& r) {
         return (r.prefix.empty() ? fs::path(prep.image_dir) : fs::path(prep.image_dir) / r.prefix)
             .string();

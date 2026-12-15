@@ -140,6 +140,52 @@ Image resize_image(const Image& src, int width, int height) {
     return out;
 }
 
+std::vector<float> resize_rgb_bilinear(const float* rgb, int width, int height,
+                                       int output_width, int output_height) {
+    NN_CHECK(rgb && width > 0 && height > 0 && output_width > 0 && output_height > 0,
+             "bilinear resize expects nonempty input and positive dimensions");
+    std::vector<float> a(rgb, rgb + (size_t)height * width * 3);
+    if (output_width != width) {
+        const Taps t = taps(width, output_width);
+        std::vector<float> b((size_t)height * output_width * 3);
+        parallel_for(height, [&](int64_t lo, int64_t hi) {
+            for (int64_t y = lo; y < hi; ++y) {
+                const float* row = a.data() + (size_t)y * width * 3;
+                float* dst = b.data() + (size_t)y * output_width * 3;
+                for (int x = 0; x < output_width; ++x) {
+                    const float* w = &t.w[(size_t)x * t.stride];
+                    for (int c = 0; c < 3; ++c) {
+                        float acc = 0.0f;
+                        for (int k = 0; k < t.count[(size_t)x]; ++k)
+                            acc += w[k] * row[(size_t)(t.first[(size_t)x] + k) * 3 + c];
+                        dst[(size_t)x * 3 + c] = acc;
+                    }
+                }
+            }
+        }, 8);
+        a.swap(b);
+    }
+    if (output_height != height) {
+        const Taps t = taps(height, output_height);
+        const size_t row = (size_t)output_width * 3;
+        std::vector<float> b((size_t)output_height * row);
+        parallel_for(output_height, [&](int64_t lo, int64_t hi) {
+            for (int64_t y = lo; y < hi; ++y) {
+                const float* w = &t.w[(size_t)y * t.stride];
+                float* dst = b.data() + (size_t)y * row;
+                for (size_t i = 0; i < row; ++i) {
+                    float acc = 0.0f;
+                    for (int k = 0; k < t.count[(size_t)y]; ++k)
+                        acc += w[k] * a[(size_t)(t.first[(size_t)y] + k) * row + i];
+                    dst[i] = acc;
+                }
+            }
+        }, 8);
+        a.swap(b);
+    }
+    return a;
+}
+
 std::vector<float> resize_rgb_bicubic(const float* rgb, int width, int height,
                                        int output_width, int output_height, BicubicWeights weights) {
     NN_CHECK(rgb && width > 0 && height > 0 && output_width > 0 && output_height > 0,

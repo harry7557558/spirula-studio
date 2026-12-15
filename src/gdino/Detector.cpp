@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <filesystem>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -74,21 +76,72 @@ std::string model_id_list() {
     return s;
 }
 
+const nn::KnownWeights* known_weights(size_t& n) {
+    static const std::vector<nn::KnownWeights> k = [] {
+        std::vector<nn::KnownWeights> v;
+        for (const ModelSource& s : kSources)
+            v.push_back({s.id, s.weights.sha256, s.weights.url});
+        return v;
+    }();
+    n = k.size();
+    return k.data();
+}
+
+nn::WeightsIdentity identify(const std::string& path) {
+    nn::WeightsIdentity out;
+    try {
+        const nn::WeightFormat format = nn::weight_format(path);
+        if (format != nn::WeightFormat::Safetensors) {
+            out.what = nn::wrong_format(format, "Grounding DINO is read from safetensors");
+            return out;
+        }
+        const nn::SafetensorsFile f(path);
+        const char* patch = "model.backbone.conv_encoder.model.embeddings.patch_embeddings."
+                            "projection.weight";
+        if (!f.has("model.text_projection.weight") || !f.has(patch)) {
+            out.what = "not a Grounding DINO checkpoint";
+            return out;
+        }
+        out.family = true;
+        // The Swin backbone's width: 96 is Swin-T (tiny), 128 Swin-B (base).
+        const std::vector<int64_t>& shape = f.entry(patch).shape;
+        const int64_t width = shape.empty() ? 0 : shape[0];
+        if (width == 96) out.ids = {"gdino-tiny"};
+        else if (width == 128) out.ids = {"gdino-base"};
+        else out.what = "a Grounding DINO on a backbone this build does not run";
+    } catch (const std::exception& e) {
+        out.what = e.what();
+    }
+    return out;
+}
+
+std::string vocab_beside(const std::string& weights) {
+    std::error_code ec;
+    const fs::path beside = fs::path(weights).parent_path() / "vocab.txt";
+    return fs::is_regular_file(beside, ec) ? beside.string() : std::string();
+}
+
 Resolved resolve_model(const std::string& id_or_path) {
     Resolved r;
-    if (const ModelSource* src = find_model_source(id_or_path)) {
-        r.weights = nn::ensure_file(src->weights, "gdino");
-        r.vocab = nn::ensure_file(src->vocab, "gdino");
-        return r;
+    const ModelSource* src = find_model_source(id_or_path);
+    if (src) {
+        size_t n = 0;
+        const nn::KnownWeights* known = known_weights(n);
+        r.weights = nn::chosen_weights(src->id, identify, known, n, "gdino");
+        if (r.weights.empty()) {
+            r.weights = nn::ensure_file(src->weights, "gdino");
+            r.vocab = nn::ensure_file(src->vocab, "gdino");
+            return r;
+        }
+    } else {
+        std::error_code ec;
+        NN_CHECK(fs::exists(id_or_path, ec),
+                 "'%s' is neither a known Grounding DINO id (%s) nor a file that exists",
+                 id_or_path.c_str(), model_id_list().c_str());
+        r.weights = id_or_path;
     }
-    std::error_code ec;
-    NN_CHECK(fs::exists(id_or_path, ec),
-             "'%s' is neither a known Grounding DINO id (%s) nor a file that exists",
-             id_or_path.c_str(), model_id_list().c_str());
-    r.weights = id_or_path;
-    const fs::path beside = fs::path(id_or_path).parent_path() / "vocab.txt";
-    r.vocab = fs::exists(beside, ec) ? beside.string()
-                                     : nn::ensure_file(kSources[0].vocab, "gdino");
+    r.vocab = vocab_beside(r.weights);
+    if (r.vocab.empty()) r.vocab = nn::ensure_file(kSources[0].vocab, "gdino");
     return r;
 }
 

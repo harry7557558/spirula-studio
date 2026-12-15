@@ -95,18 +95,20 @@ const WorkspaceState& GuiApp::workspace_state() {
 void GuiApp::fill_masking(PrepJob& prep) const {
     // A click-only pick hides the prompt boxes, so what is left in them is not run.
     const MaskModelFiles mask_model = selected_mask_model();
-    prep.mask_prompt = mask_model.text ? _mask.prompt : "";
-    prep.mask_negative_prompt = mask_model.text ? _mask.negative_prompt : "";
-    prep.mask_feature_prompt = mask_model.text ? _mask.feature_prompt : "";
-    prep.mask_keep_subject = _mask.keep_subject;
-    prep.mask_max_image_size = _mask.max_image_size;
-    prep.mask_dilate_ratio = _mask.boundary_ratio();
-    prep.mask_threshold = _mask.threshold;
-    prep.mask_nms = _mask.nms;
-    prep.mask_memory = _mask_memory;
+    const MaskSettings m =
+        mask_model.kind == MaskModelKind::Classes ? _mask.as_classes() : _mask;
+    prep.mask_prompt = mask_model.text ? m.prompt : "";
+    prep.mask_negative_prompt = mask_model.text ? m.negative_prompt : "";
+    prep.mask_feature_prompt = mask_model.text ? m.feature_prompt : "";
+    prep.mask_keep_subject = m.keep_subject;
+    prep.mask_max_image_size = m.max_image_size;
+    prep.mask_dilate_ratio = m.boundary_ratio();
+    prep.mask_threshold = m.threshold;
+    prep.mask_nms = m.nms;
+    prep.mask_memory = _mask_memory && mask_model.kind != MaskModelKind::Classes;
     prep.mask_detect_every = _mask_detect_every;
     prep.mask_memory_frames = _mask_memory_frames;
-    prep.mask_clicks = _mask.clicks;
+    prep.mask_clicks = m.clicks;
     prep.mask_model_path = mask_model.model;
     prep.mask_detector_path = mask_model.detector;
     prep.mask_detector_threshold = _mask.box_threshold;
@@ -233,6 +235,9 @@ void GuiApp::sync_dataset_jobs() {
     _sfm_job.mask_features = _colmap_job.mask_features = _mask_features;
     // The same step either way: `spirula geometry` over the finished dataset.
     _sfm_job.geometry = _colmap_job.geometry = _geometry;
+    if (_geometry.enable)
+        _sfm_job.geometry.weights_revision = _colmap_job.geometry.weights_revision =
+            geometry_weights_revision(_geometry.model);
     _sfm_job.geometry.worker_devices = _colmap_job.geometry.worker_devices = resolved_worker_devices();
     _sfm_job.dense = _colmap_job.dense = _dense;
     if (_redo_dense || _dense_rebuild) _sfm_job.dense.config.rebuild = _colmap_job.dense.config.rebuild = true;

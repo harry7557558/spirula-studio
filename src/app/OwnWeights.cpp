@@ -8,23 +8,32 @@
 
 #ifdef SS_OWN_WEIGHTS
 #include "nn/core/Error.h"
+#include "nn/core/Log.h"
 #include "nn/io/OwnWeights.h"
 #endif
 #ifdef SS_TOOL_GEOMETRY
+#include "marigold/model/Fetch.h"
 #include "metric3d/model/Variants.h"
 #include "moge/model/Variants.h"
 #endif
 #ifdef SS_TOOL_SAM
+#include "birefnet/BiRefNet.h"
+#include "gdino/GroundingDino.h"
 #include "sam/model/Variants.h"
+#endif
+#if defined(SS_TOOL_GEOMETRY) || defined(SS_TOOL_SAM)
+#include "ssnet/Ssnet.h"
 #endif
 #ifdef SS_HAVE_ROMA
 #include "roma/model/Variants.h"
 #endif
 #ifdef SS_OWN_WEIGHTS_SFM
+#include "aliked/model/Fetch.h"
 #include "flexglue/model/Variants.h"
 #include "loma/model/Variants.h"
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -32,6 +41,7 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <set>
 
 #ifdef _WIN32
 #include <io.h>
@@ -62,9 +72,14 @@ const std::vector<Source>& sources() {
 #ifdef SS_TOOL_GEOMETRY
         {"geometry", moge::known_weights, moge::identify},
         {"geometry", metric3d::known_weights, metric3d::identify},
+        {"geometry", ssnet::known_weights, ssnet::identify},
 #endif
 #ifdef SS_TOOL_SAM
         {"sam3", sam::known_weights, sam::identify},
+        {"spirula-masks", ssnet::known_weights, ssnet::identify},
+        {"sam2", sam::sam2_known_weights, sam::identify_sam2},
+        {"birefnet", birefnet::known_weights, birefnet::identify},
+        {"gdino", gdino::known_weights, gdino::identify},
 #endif
 #ifdef SS_HAVE_ROMA
         {"roma", spirula::roma::known_weights, spirula::roma::identify},
@@ -72,11 +87,17 @@ const std::vector<Source>& sources() {
 #ifdef SS_OWN_WEIGHTS_SFM
         {"loma", loma::known_weights, loma::identify},
         {"flexglue", flexglue::known_weights, flexglue::identify},
+        {"aliked", aliked::known_weights, aliked::identify},
 #endif
     };
     return k;
 }
 #endif
+
+bool exists(const std::string& path) {
+    std::error_code ec;
+    return fs::is_regular_file(path, ec) || fs::is_directory(path, ec);
+}
 
 }  // namespace
 
@@ -90,10 +111,23 @@ const std::vector<OwnModel>& own_models() {
         {"metric3d-vit-small", "Metric3D v2 ViT-S", "geometry", "geometry"},
         {"metric3d-vit-large", "Metric3D v2 ViT-L", "geometry", "geometry"},
         {"metric3d-vit-giant2", "Metric3D v2 ViT-giant2", "geometry", "geometry"},
+        {"spirula-geometry-base", "Spirula geometry (Base)", "geometry", "geometry", true},
+        // Marigold v2's sources: local copies of its two repositories.
+        {marigold::kBaseRepo, "Qwen-Image-Edit-2509", "marigold", "base", true, true},
+        {marigold::kTaskRepo, "Marigold v2", "marigold", "tasks", true, true},
 #endif
 #ifdef SS_TOOL_SAM
         {"sam3-q4_0", "SAM 3 (quantized)", "sam3", "sam3"},
         {"sam3-f16", "SAM 3 (full precision)", "sam3", "sam3"},
+        {"spirula-masks-small", "Spirula masks (Small)", "spirula-masks", "masks", true},
+        {"sam2.1-tiny", "SAM 2.1 Tiny", "sam2", "sam2", true},
+        {"sam2.1-small", "SAM 2.1 Small", "sam2", "sam2", true},
+        {"sam2.1-base-plus", "SAM 2.1 Base+", "sam2", "sam2", true},
+        {"sam2.1-large", "SAM 2.1 Large", "sam2", "sam2", true},
+        {"birefnet", "BiRefNet", "birefnet", "subject", true},
+        {"birefnet-lite", "BiRefNet Lite", "birefnet", "subject", true},
+        {"gdino-tiny", "Grounding DINO Tiny", "gdino", "detector", true},
+        {"gdino-base", "Grounding DINO Base", "gdino", "detector", true},
 #endif
 #ifdef SS_HAVE_ROMA
         {"romav2.0.1", "RoMa v2", "roma", "roma"},
@@ -108,6 +142,9 @@ const std::vector<OwnModel>& own_models() {
         {"loma-l", "LoMa-L matcher", "loma", "matcher"},
         {"loma-g", "LoMa-G matcher", "loma", "matcher"},
         {"flexglue", "FlexGlue", "flexglue", "flexglue"},
+        {"aliked-n16rot", "ALIKED N16-rot", "aliked", "detector", true},
+        {"aliked-n32", "ALIKED N32", "aliked", "detector", true},
+        {"aliked-lightglue", "LightGlue (ALIKED)", "aliked", "matcher", true},
 #endif
     };
     return k;
@@ -148,6 +185,20 @@ WeightsCheck check_weights(const std::string& id, const std::string& path) {
     std::error_code ec;
     if (!m) {
         c.what = format(W::unknown_model, {id, ""});
+        return c;
+    }
+    if (m->folder) {
+        if (!fs::is_directory(path, ec)) {
+            c.what = format(W::not_a_folder, {path});
+            return c;
+        }
+#ifdef SS_TOOL_GEOMETRY
+        c.what = marigold::folder_problem(id, path);
+        if (c.what.empty()) {
+            c.serves = {id};
+            c.known = m->name;
+        }
+#endif
         return c;
     }
     if (!fs::is_regular_file(path, ec)) {
@@ -200,9 +251,8 @@ std::string own_weights_path(const std::string& id) {
     const auto now = std::chrono::steady_clock::now();
     if (!g_seen_valid || now - g_seen_at > std::chrono::seconds(1)) {
         g_seen.clear();
-        std::error_code ec;
         for (const auto& [k, p] : spirula::weights::remembered_all())
-            if (fs::is_regular_file(p, ec)) g_seen[k] = p;
+            if (exists(p)) g_seen[k] = p;
         g_seen_at = now;
         g_seen_valid = true;
     }
@@ -226,17 +276,34 @@ bool remember_weights(const std::string& id, const std::string& path, const Weig
     return true;
 }
 
+bool forget_weights(const std::string& id) {
+    forget_seen();
+    return spirula::weights::forget(id);
+}
+
+bool downloads(const std::string& id) {
+    const OwnModel* m = find_own_model(id);
+    return m && m->download;
+}
+
 void install_weights_lookup() {
 #ifdef SS_OWN_WEIGHTS
-    nn::set_weights_lookup([](const std::string& id) {
+    nn::set_weights_lookup([](const std::string& id, bool required) {
         const std::string chosen = spirula::weights::remembered(id);
+        if (!chosen.empty() && exists(chosen)) return chosen;
+        if (!required) {
+            // A downloadable model goes back to its download, once said so.
+            static std::mutex mu;
+            static std::set<std::string> said;
+            std::lock_guard<std::mutex> lk(mu);
+            if (!chosen.empty() && said.insert(id).second)
+                NN_LOG_WARN("%s\n", format(W::chosen_gone, {own_model_name(id), chosen}).c_str());
+            return std::string();
+        }
         const std::string cmd = "spirula weights set " + id + " <file>";
-        std::error_code ec;
         if (chosen.empty())
             nn::fail("%s", format(W::lookup_none, {own_model_name(id), cmd}).c_str());
-        if (!fs::is_regular_file(chosen, ec))
-            nn::fail("%s", format(W::lookup_gone, {own_model_name(id), chosen, cmd}).c_str());
-        return chosen;
+        nn::fail("%s", format(W::lookup_gone, {own_model_name(id), chosen, cmd}).c_str());
     });
 #endif
 }
@@ -257,7 +324,7 @@ void usage() {
                  W::usage_check.get());
     std::fprintf(stderr, "  %s forget <model>\n        %s\n\n", prog.c_str(),
                  W::usage_forget.get());
-    std::fprintf(stderr, "%s\n", W::notice.get());
+    std::fprintf(stderr, "%s\n", W::notice_file.get());
 }
 
 std::string id_list() {
@@ -273,15 +340,19 @@ bool known_id(const std::string& id) {
 }
 
 int list() {
+    int id_w = 0, name_w = 0;
+    for (const OwnModel& m : own_models()) {
+        id_w = std::max(id_w, (int)std::strlen(m.id));
+        name_w = std::max(name_w, (int)std::strlen(m.name));
+    }
     for (const OwnModel& m : own_models()) {
         const std::string p = spirula::weights::remembered(m.id);
-        std::error_code ec;
-        const std::string state = p.empty() ? W::not_chosen.get()
-                                  : fs::is_regular_file(p, ec) ? p
-                                                               : format(W::file_gone, {p});
-        std::printf("  %-20s %-26s %s\n", m.id, m.name, state.c_str());
+        const std::string state = p.empty() ? (m.download ? W::uses_download : W::not_chosen).get()
+                                  : exists(p) ? p
+                                              : format(W::file_gone, {p});
+        std::printf("  %-*s %-*s %s\n", id_w, m.id, name_w, m.name, state.c_str());
     }
-    std::printf("\n%s\n", W::notice.get());
+    std::printf("\n%s\n", W::notice_file.get());
     return 0;
 }
 
@@ -338,7 +409,7 @@ int set_or_check(const std::string& id, const std::string& path, bool remember, 
         if (s != use && spirula::weights::remembered(s) == spirula::weights::remembered(use))
             also += (also.empty() ? "" : ", ") + std::string(own_model_name(s));
     if (!also.empty()) std::printf("%s\n", format(W::also_for, {also}).c_str());
-    std::printf("%s\n", W::notice.get());
+    std::printf("%s\n", (downloads(use) ? W::notice_file : W::notice).get());
     return 0;
 }
 
@@ -361,7 +432,7 @@ int weights_main(int argc, char** argv) {
         return set_or_check(args[1], args[2], args[0] == "set", yes);
     if (args[0] == "forget" && args.size() == 2) {
         if (!known_id(args[1])) return 2;
-        if (!spirula::weights::forget(args[1])) {
+        if (!forget_weights(args[1])) {
             std::fprintf(stderr, "%s\n", format(W::not_saved, {spirula::settings_path()}).c_str());
             return 1;
         }

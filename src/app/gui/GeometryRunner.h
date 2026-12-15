@@ -27,9 +27,10 @@ struct GeometryJob {
     // Canonical UUID from the frozen GUI choice; children must not re-rank.
     std::string device_uuid;
     std::string worker_devices;
-    // A model id (geometry_models()) or a path to an .onnx or .pt file.
-    std::string model = "moge2-vitb";
-    int  max_size = 1064;         // longest side of the maps, and of one face
+    // A model id (geometry_models()) or a path to an .onnx, .pt or .sswp file.
+    std::string model = "spirula-geometry-base";
+    std::string weights_revision;
+    int  max_size = 1008;         // longest side of the maps, and of one face; follows the model
     int  num_tokens = 3600;       // MoGe's ViT budget; Metric3D ignores it
     bool want_normal = true;
     bool want_depth = false;
@@ -48,9 +49,9 @@ struct GeometryJob {
     std::string image_exposure;
 };
 
-// One checkpoint the screen offers, MoGe's four first and each family's
-// largest last. Index 1 is the default -- moge2-vitb, which is metric, rejects
-// the sky, and is quicker than Metric3D's large.
+// One checkpoint the screen offers, each family's largest last. Index 0 is the
+// default: Spirula geometry, which is downloaded, metric, rejects the sky and
+// reads fisheye frames as they are.
 struct GeometryModel {
     const char* id;               // what --model spells
     const spirula::i18n::Msg* label;
@@ -59,14 +60,17 @@ struct GeometryModel {
 };
 const std::vector<GeometryModel>& geometry_models();
 bool geometry_model_cached(const std::string& id);
+// The size the model runs at unless the user typed one (app::default_geometry_size).
+int geometry_default_size(const std::string& id);
+std::string geometry_weights_revision(const std::string& id);
 
 // The weights file `id` reads that the user brings (app/OwnWeights.h): the id
-// itself, or MoGe-2 ViT-B for Marigold's depth; empty for a path. The second
-// form only while no file is chosen for it.
+// itself, or MoGe-2 ViT-B for Marigold's depth; empty for a path or a download.
+// The second form only while no file is chosen for it.
 std::string geometry_own_weights(const std::string& id);
 std::string geometry_own_weights_missing(const std::string& id);
 
-// What is left to fetch for `id`: Marigold's install, or nothing.
+// What is left to fetch for `id`: Spirula's pack, Marigold's install, or nothing.
 std::vector<PendingDownload> geometry_model_downloads(const std::string& id);
 
 // The disk an install that is built rather than downloaded (Marigold v2) still
@@ -74,9 +78,15 @@ std::vector<PendingDownload> geometry_model_downloads(const std::string& id);
 struct GeometryDisk {
     bool needed = false, fits = true;
     uint64_t disk = 0, free = 0, spare = 0;
+    uint64_t download = 0;   // over the network: what no chosen folder holds
     std::string where;
 };
 GeometryDisk geometry_model_disk(const std::string& id);
+// While a download or install is still to run: the files or folders a local
+// copy can be chosen as (app/OwnWeights.h).
+std::vector<std::string> geometry_fetched_weights(const std::string& id);
+// A downloaded model a chosen file can stand in for: the id, else empty.
+std::string geometry_downloaded_weights(const std::string& id);
 
 // "" when this build can estimate geometry, otherwise why it cannot.
 std::string geometry_availability();

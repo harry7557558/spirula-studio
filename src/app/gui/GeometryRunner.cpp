@@ -5,11 +5,14 @@
 #include "app/FrameMask.h"
 #include "app/AppPaths.h"
 #include "app/OwnWeights.h"
+#include "app/gui/FetchSource.h"
 #include "app/gui/Subprocess.h"
+#include "core/FileStamp.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Geometry.h"
 #include "i18n/catalog/Log.h"
+#include "ssnet/Release.h"
 
 #ifdef SS_TOOL_GEOMETRY
 #include "app/GeometryModel.h"
@@ -17,6 +20,8 @@
 #include "metric3d/model/Variants.h"
 #include "moge/model/Variants.h"
 #include "nn/Device.h"
+#include "nn/io/OwnWeights.h"
+#include "ssnet/Ssnet.h"
 #endif
 
 #include <algorithm>
@@ -54,6 +59,8 @@ std::string trim_right(const std::string& s) {
 
 const std::vector<GeometryModel>& geometry_models() {
     static const std::vector<GeometryModel> kModels = {
+        {"spirula-geometry-base", &dmsg::geom_model_spirula_b,
+         &dmsg::geom_model_spirula_b_blurb, ssnet::kGeometryBaseFile.bytes},
         {"moge2-vits", &dmsg::geom_model_moge_s, &dmsg::geom_model_moge_s_blurb, 0},
         {"moge2-vitb", &dmsg::geom_model_moge_b, &dmsg::geom_model_moge_b_blurb, 0},
         {"moge2-vitl", &dmsg::geom_model_moge_l, &dmsg::geom_model_moge_l_blurb, 0},
@@ -84,6 +91,13 @@ app::GeometryInstall install_needs(const std::string& id) {
     return need;
 }
 
+// A Spirula pack that is downloaded unless a file is chosen for it. Ids only:
+// draw code asks every frame, and a path would be read each time.
+const nn::FetchFile* pack_download(const std::string& id) {
+    const nn::FetchFile* f = ssnet::download(id);
+    return f && ssnet::is_task(id, ssnet::Task::Geometry) ? f : nullptr;
+}
+
 }  // namespace
 #endif
 
@@ -105,6 +119,9 @@ std::string geometry_own_weights_missing(const std::string& id) {
 std::vector<PendingDownload> geometry_model_downloads(const std::string& id) {
     std::vector<PendingDownload> out;
 #ifdef SS_TOOL_GEOMETRY
+    if (const nn::FetchFile* f = pack_download(id);
+        f && app::own_weights_path(id).empty() && !file_is_cached(nn::cached_path(*f), f->bytes))
+        out.push_back(pending_download(*f));
     if (id == marigold::kModelId) {
         // Both maps: a run that later turns depth on should not stop for a second
         // install. The child checks the disk before anything streams.
@@ -123,9 +140,29 @@ std::vector<PendingDownload> geometry_model_downloads(const std::string& id) {
     return out;
 }
 
+std::vector<std::string> geometry_fetched_weights(const std::string& id) {
+#ifdef SS_TOOL_GEOMETRY
+    if (id == marigold::kModelId && install_needs(id).needed())
+        return {marigold::kBaseRepo, marigold::kTaskRepo};
+    if (pack_download(id) && !geometry_model_downloads(id).empty()) return {id};
+#else
+    (void)id;
+#endif
+    return {};
+}
+
+std::string geometry_downloaded_weights(const std::string& id) {
+#ifdef SS_TOOL_GEOMETRY
+    if (pack_download(id)) return id;
+#else
+    (void)id;
+#endif
+    return {};
+}
+
 bool geometry_model_cached(const std::string& id) {
 #ifdef SS_TOOL_GEOMETRY
-    if (geometry_own_weights(id).empty()) {
+    if (geometry_own_weights(id).empty() && geometry_downloaded_weights(id).empty()) {
         std::error_code ec;
         return fs::is_regular_file(id, ec);   // a file the user pointed at
     }
@@ -136,6 +173,36 @@ bool geometry_model_cached(const std::string& id) {
 #endif
 }
 
+int geometry_default_size(const std::string& id) {
+#ifdef SS_TOOL_GEOMETRY
+    return app::default_geometry_size(id);
+#else
+    (void)id;
+    return 1064;
+#endif
+}
+
+std::string geometry_weights_revision(const std::string& id) {
+#ifdef SS_TOOL_GEOMETRY
+    const nn::FetchFile* published = pack_download(id);
+    if (!published && !app::geometry_reads_distorted_frames(id)) return {};
+    const std::string path = published ? app::own_weights_path(id) : id;
+    if (path.empty()) return published->sha256;
+    const std::string stamp = spirula::size_time_stamp(path);
+    if (stamp.empty()) return published ? published->sha256 : std::string();
+    thread_local std::string last_path, last_stamp, sha;
+    if (last_path != path || last_stamp != stamp || sha.empty()) {
+        sha = nn::weights_sha256(path);
+        last_path = path;
+        last_stamp = stamp;
+    }
+    return sha;
+#else
+    (void)id;
+    return {};
+#endif
+}
+
 GeometryDisk geometry_model_disk(const std::string& id) {
     GeometryDisk d;
 #ifdef SS_TOOL_GEOMETRY
@@ -143,6 +210,7 @@ GeometryDisk geometry_model_disk(const std::string& id) {
     d.needed = need.needed();
     d.fits = need.fits();
     d.disk = need.disk;
+    d.download = need.download - need.local;
     d.free = need.free;
     d.spare = need.spare;
     d.where = need.where;
