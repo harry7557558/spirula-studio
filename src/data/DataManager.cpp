@@ -51,11 +51,6 @@ namespace {
 // a 120 MP one's faces go one at a time.
 constexpr int64_t kWarpPassPixelBudget = (int64_t)1 << 24;
 
-// A file keeps a fitted copy once it has this many times its camera's pixels.
-// Measured: there the copy loads about twice as fast as the original decodes
-// and filters, and writing it costs one more load; below, it costs more disk.
-constexpr int64_t kFittedMinPixelRatio = 2;
-
 // Why a decode failed, for a message a user reads. stbi_failure_reason() is
 // a global every decode thread writes, so a missing file -- the common case,
 // a dataset moved mid-run -- is diagnosed from the filesystem instead.
@@ -637,34 +632,39 @@ void note_cache_dir_once(const std::string& cached, bool written) {
     std::fflush(written ? stdout : stderr);
 }
 
-// Keep alpha in the cache so its pixels do not depend on the composite colour.
-bool decode_rgb_via_new_cache(const std::string& src, const std::string& cached, int d,
-                              const std::string& rounding, int expected_h, int expected_w,
-                              PixelDType dtype, uint8_t* dst, int turns_cw,
-                              const float* over, int cache_w = 0, int cache_h = 0)
+// `src` area-filtered to cache_w x cache_h, its native shape, and kept as
+// `cached`; then loaded from those bytes, so the run that writes a copy trains
+// on what later runs read. False when it cannot be encoded.
+bool decode_rgb_via_new_cache(const std::string& src, const std::string& cached,
+                              const std::string& folder, int cache_w, int cache_h,
+                              int expected_h, int expected_w, PixelDType dtype, uint8_t* dst,
+                              int turns_cw, const float* over, bool reserve, bool& stored)
 {
-    const dscache::Format source_fmt = dscache::format_of(src);
-    const dscache::Format fmt = cache_w > 0 ? dscache::Format::Png : source_fmt;
-    const bool sixteen = source_fmt == dscache::Format::Png && stbi_is_16_bit(src.c_str());
+    const bool sixteen =
+        dscache::format_of(src) == dscache::Format::Png && stbi_is_16_bit(src.c_str());
     int w = 0, h = 0, n = 0;
     std::unique_ptr<void, decltype(&stbi_image_free)> px(
         sixteen ? (void*)stbi_load_16(src.c_str(), &w, &h, &n, 0)
                 : (void*)stbi_load(src.c_str(), &w, &h, &n, 0), stbi_image_free);
     if (!px) return false;
-    const int tw = cache_w > 0 ? cache_w : dscache::scaled_side(w, d, rounding);
-    const int th = cache_h > 0 ? cache_h : dscache::scaled_side(h, d, rounding);
+    // Alpha stays in a PNG copy, so its pixels do not depend on the composite colour.
+    const dscache::Format fmt = dscache::copy_format(n, sixteen ? 16 : 8);
     std::vector<uint8_t> bytes;
     if (sixteen) {
-        const std::vector<uint16_t> shrunk = shrink_native((const uint16_t*)px.get(), h, w, n, th, tw);
+        const std::vector<uint16_t> shrunk =
+            shrink_native((const uint16_t*)px.get(), h, w, n, cache_h, cache_w);
         px.reset();
-        bytes = dscache::encode(fmt, shrunk.data(), tw, th, n, 16);
+        bytes = dscache::encode(fmt, shrunk.data(), cache_w, cache_h, n, 16);
     } else {
-        const std::vector<uint8_t> shrunk = shrink_native((const uint8_t*)px.get(), h, w, n, th, tw);
+        const std::vector<uint8_t> shrunk =
+            shrink_native((const uint8_t*)px.get(), h, w, n, cache_h, cache_w);
         px.reset();
-        bytes = dscache::encode(fmt, shrunk.data(), tw, th, n, 8);
+        bytes = dscache::encode(fmt, shrunk.data(), cache_w, cache_h, n, 8);
     }
     if (bytes.empty()) return false;
-    note_cache_dir_once(cached, dscache::store(cached, bytes));
+    stored = (!reserve || dscache::has_room(cached, bytes.size())) &&
+             dscache::store(cached, bytes, folder);
+    note_cache_dir_once(cached, stored);
     decode_stbi_rgb_into(cached, &bytes, expected_h, expected_w, dtype, dst, turns_cw, over);
     return true;
 }
@@ -983,11 +983,11 @@ private:
     // Per-image detected RGB / depth / normal dtypes. Cached at construction
     // so the disk path doesn't re-probe headers on every fetch.
     std::vector<PixelDType>   _rgb_dtype;
-    // Images whose file is enough larger than their camera to keep a fitted
-    // copy (DataManagerConfig::cache_fitted_images); `_fitted_closed` once a
-    // copy could not be written, so the run stops encoding them.
-    std::vector<uint8_t>      _fitted;
-    mutable std::atomic<bool> _fitted_closed{false};
+    // Each image file's native size when its colour can be copied to
+    // <image_dir>_<f>/, else 0; `_copies_closed` once a copy could not be
+    // written, so the run stops encoding them.
+    std::vector<int32_t>      _source_w, _source_h;
+    mutable std::atomic<bool> _copies_closed{false};
     std::vector<PixelDType>   _depth_dtype;
     std::vector<PixelDType>   _normal_dtype;
 
@@ -1122,9 +1122,10 @@ private:
     // run has one.
     void decode_rgb_of(int64_t i, int dst_h, int dst_w, PixelDType dt, uint8_t* dst,
                        int decode_threads) const;
-    // Keeps `px`, image-sized RGB as decode_rgb_of filled it, as the PNG `fit`.
-    void store_fitted(const std::string& fit, const uint8_t* px, int h, int w,
-                      PixelDType dt) const;
+    // From the coarsest <image_dir>_<f>/ copy that still covers dst, written
+    // when absent. False when none applies or none could be read.
+    bool decode_rgb_via_copy(int64_t i, int dst_h, int dst_w, PixelDType dt, uint8_t* dst,
+                             int decode_threads) const;
 
     // ---- Setup helpers ---------------------------------------------------
     void probe_dtypes();
@@ -1388,16 +1389,16 @@ void DataManagerImpl::probe_dtypes() {
     for (int64_t i = 0; i < N; ++i) {
         _rgb_dtype[i] = probe_pixel_dtype(_image_filenames[i], PixelDType::UINT8);
     }
-    _fitted.assign((size_t)N, 0);
-    for (int64_t i = 0; _cfg.cache_fitted_images && i < N; ++i) {
+    _source_w.assign((size_t)N, 0);
+    _source_h.assign((size_t)N, 0);
+    for (int64_t i = 0; _cfg.cache_downscaled_images && i < N; ++i) {
         const std::string& src = _image_filenames[i];
         int w = 0, h = 0;
-        if (_rgb_dtype[i] == PixelDType::FLOAT32 || !probe_image_shape(src, w, h) ||
-            dscache::format_of(src) == dscache::Format::None)
+        if (_rgb_dtype[i] == PixelDType::FLOAT32 ||
+            dscache::format_of(src) == dscache::Format::None || !probe_image_shape(src, w, h))
             continue;
-        spirula::oriented_size(turns_of(i), w, h);
-        _fitted[i] = w >= _widths[i] && h >= _heights[i] &&
-                     (int64_t)w * h >= kFittedMinPixelRatio * (int64_t)_widths[i] * _heights[i];
+        _source_w[i] = w;
+        _source_h[i] = h;
     }
     if (has_depths()) {
         _depth_dtype.assign((size_t)N, PixelDType::UINT16);
@@ -1489,95 +1490,64 @@ void DataManagerImpl::warn_mask_aspect() const {
 
 void DataManagerImpl::decode_rgb_of(int64_t i, int dst_h, int dst_w, PixelDType dt,
                                     uint8_t* dst, int decode_threads) const {
+    if (decode_rgb_via_copy(i, dst_h, dst_w, dt, dst, decode_threads)) return;
+    decode_rgb_into(_image_filenames[(size_t)i], dst_h, dst_w, dt, dst, turns_of(i),
+                    decode_threads, composite_of(i));
+}
+
+bool DataManagerImpl::decode_rgb_via_copy(int64_t i, int dst_h, int dst_w, PixelDType dt,
+                                          uint8_t* dst, int decode_threads) const {
+    const int sw = _source_w.empty() ? 0 : _source_w[(size_t)i];
+    const int sh = _source_h.empty() ? 0 : _source_h[(size_t)i];
+    if (sw <= 0 || sh <= 0 || dt == PixelDType::FLOAT32) return false;
     const std::string& src = _image_filenames[(size_t)i];
-    const int d = _cfg.downscale_cache_divisor;
-    const std::string cached =
-        d > 1 && dt != PixelDType::FLOAT32 ? dscache::path_for(src, _cfg.image_dir, d) : "";
-    if (_cfg.cache_progressive_images && dt != PixelDType::FLOAT32 &&
-        dst_w < _widths[i] && dst_h < _heights[i]) {
-        const std::string& source = !cached.empty() && dscache::usable(cached, src, d) ? cached : src;
-        const bool turned = (turns_of(i) & 1) != 0;
-        const int w = turned ? dst_h : dst_w, h = turned ? dst_w : dst_h;
-        std::filesystem::path root(_cfg.image_dir);
-        if (root.filename().empty()) root = root.parent_path();
-        if (!root.empty() && source == cached) root += "_" + std::to_string(d);
-        const std::string level = dscache::path_for_size(source, w, h, root.string());
-        if (!level.empty()) {
-            try {
-                if (dscache::usable_size(level, w, h)) {
-                    try {
-                        decode_rgb_into(level, dst_h, dst_w, dt, dst, turns_of(i), decode_threads,
-                                        composite_of(i));
-                        return;
-                    } catch (const std::exception&) {}
-                }
-                std::error_code ec;
-                std::filesystem::remove(level, ec);
-                if (decode_rgb_via_new_cache(source, level, 1, "floor", dst_h, dst_w, dt,
-                                            dst, turns_of(i), composite_of(i), w, h)) return;
-            } catch (const std::exception&) {} // Cache failure must not prevent training.
-        }
-    }
-    if (!cached.empty()) {
+    const bool turned = (turns_of(i) & 1) != 0;
+    const int need_w = turned ? dst_h : dst_w, need_h = turned ? dst_w : dst_h;
+    // Factor d is the divisor's own size; each factor after it halves that.
+    const int d = _cfg.downscale_cache_divisor >= 2 ? _cfg.downscale_cache_divisor : 0;
+    const int base_w = d ? dscache::scaled_side(sw, d, _cfg.downscale_rounding_mode) : sw;
+    const int base_h = d ? dscache::scaled_side(sh, d, _cfg.downscale_rounding_mode) : sh;
+    const auto side = [d](int base, int f) { return progressive::scaled_extent(base, d ? f / d : f); };
+    std::vector<int> factors;
+    for (int f = d ? d : 2; f <= (1 << 20) && side(base_w, f) >= need_w && side(base_h, f) >= need_h;
+         f *= 2)
+        factors.push_back(f);
+    for (auto f = factors.rbegin(); f != factors.rend(); ++f) {
+        std::string folder;
+        const std::string cached = dscache::path_for(src, _cfg.image_dir, *f, &folder);
+        if (cached.empty()) return false;
         std::error_code ec;
-        bool fits = dscache::usable(cached, src, d);
+        bool fits = dscache::usable(cached, src, *f);
         bool absent = false;
         if (!fits) {
             absent = !std::filesystem::exists(cached, ec);
             // Absent at the first look, here now: another load stored it, whole.
-            if (!absent) fits = dscache::usable(cached, src, d);
+            if (!absent) fits = dscache::usable(cached, src, *f);
         }
         if (fits) {
             try {
                 decode_rgb_into(cached, dst_h, dst_w, dt, dst, turns_of(i), decode_threads,
                                 composite_of(i));
-                return;
-            } catch (const std::exception&) {}   // a damaged cache: the original
-        } else if (absent &&
-                   decode_rgb_via_new_cache(src, cached, d, _cfg.downscale_rounding_mode,
-                                            dst_h, dst_w, dt, dst, turns_of(i),
-                                            composite_of(i))) {
-            return;
+                return true;
+            } catch (const std::exception&) {
+                return false;   // a damaged copy: the original
+            }
         }
-    }
-    // The copy holds what the direct load below computes: turned, composited,
-    // at the camera's size. So a load is the same bytes with or without it.
-    const bool fitted = cached.empty() && _fitted[(size_t)i] && dst_w == _widths[i] &&
-                        dst_h == _heights[i];
-    const std::string fit = !fitted ? std::string()
-        : dscache::path_for_fitted(src, dst_w, dst_h, _cfg.image_dir, turns_of(i), composite_of(i));
-    if (!fit.empty() && dscache::usable_size(fit, dst_w, dst_h)) {
+        if (!absent) continue;   // a file that is not a copy of this one stays untouched
+        if (_copies_closed.load()) return false;
+        bool stored = false;
         try {
-            decode_stbi_rgb_into(fit, nullptr, dst_h, dst_w, dt, dst, 0, nullptr);
-            return;
-        } catch (const std::exception&) {}   // a damaged copy: rebuilt below
-    }
-    decode_rgb_into(src, dst_h, dst_w, dt, dst, turns_of(i), decode_threads, composite_of(i));
-    if (!fit.empty()) store_fitted(fit, dst, dst_h, dst_w, dt);
-}
-
-void DataManagerImpl::store_fitted(const std::string& fit, const uint8_t* px, int h, int w,
-                                   PixelDType dt) const {
-    if (_fitted_closed.load()) return;
-    const size_t raw = (size_t)w * h * 3 * pixel_dtype_size(dt);
-    bool stored = false;
-    try {
-        if (!_cfg.fitted_disk_reserve || dscache::has_room(fit, raw)) {
-            const std::vector<uint8_t> bytes = dscache::encode(
-                dscache::Format::Png, px, w, h, 3, dt == PixelDType::UINT16 ? 16 : 8, true);
-            std::error_code ec;
-            std::filesystem::remove(fit, ec);   // a damaged copy, which store() would keep
-            stored = !bytes.empty() && dscache::store(fit, bytes);
+            if (!decode_rgb_via_new_cache(src, cached, folder, side(base_w, *f), side(base_h, *f),
+                                          dst_h, dst_w, dt, dst, turns_of(i), composite_of(i),
+                                          _cfg.cache_disk_reserve, stored))
+                return false;
+        } catch (const std::exception&) {
+            return false;   // a cache failure must not stop a load
         }
-    } catch (const std::exception&) {}   // a cache failure must not stop a load
-    if (stored) {
-        note_cache_dir_once(fit, true);
-    } else if (!_fitted_closed.exchange(true)) {
-        const std::string dir = std::filesystem::path(fit).parent_path().string();
-        std::fprintf(stderr, "%s %s\n", dmsg::word_warning.get(),
-                     format(dmsg::downscale_cache_unwritable, {dir}).c_str());
-        std::fflush(stderr);
+        if (!stored) _copies_closed.store(true);
+        return true;
     }
+    return false;
 }
 
 void DataManagerImpl::decode_mask_of(int64_t i, int dst_h, int dst_w,

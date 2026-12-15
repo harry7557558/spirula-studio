@@ -113,7 +113,7 @@ std::string write_image(const fs::path& dir) {
 void data_manager(const std::string& image, CacheMode mode, const char* name) {
     DataManagerConfig cfg;
     cfg.cache_mode = mode;
-    cfg.cache_progressive_images = true;
+    cfg.cache_downscaled_images = true;
     cfg.load_masks = cfg.load_depths = cfg.load_normals = false;
     cfg.resolution_stages = {{0, 2}, {1, 1}};
     std::vector<float> viewmat(16, 0.0f);
@@ -135,12 +135,15 @@ void data_manager(const std::string& image, CacheMode mode, const char* name) {
         auto dm = make(0);
         int halves = 0, fulls = 0;
         bool shapes = true;
+        std::vector<uint8_t> half;
         for (int k = 0; k < 64; ++k) {
             const DecodedBatch& b = *dm->next_train_step().subs[0];
             if (b.resolution_divisor == 2) {
                 ++halves;
+                // Within a JPEG q95 copy's error of the 2x2 area average.
                 shapes &= b.width == 4 && b.intrins == std::vector<float>{5.0f, 6.0f, 2.0f, 1.5f} &&
-                          b.rgb_buffer.size() == 4 * 4 * 3 && std::abs(b.rgb_buffer[3] - 50) <= 1;
+                          b.rgb_buffer.size() == 4 * 4 * 3 && std::abs(b.rgb_buffer[3] - 50) <= 6;
+                half = b.rgb_buffer;
             } else {
                 ++fulls;
                 shapes &= b.width == W && b.intrins[0] == 10.0f && b.rgb_buffer[3] == 20;
@@ -148,17 +151,18 @@ void data_manager(const std::string& image, CacheMode mode, const char* name) {
         }
         check(halves == 1 && fulls == 63, tag + "one pass at half size, the rest at the loaded size");
         check(shapes, tag + "each batch's size, intrinsics and pixels match its divisor");
-        const auto cached = dscache::path_for_size(image, 4, 4);
-        check(dscache::usable_size(cached, 4, 4), tag + "progressive level persisted on disk");
+        const auto cached = dscache::path_for(image, "", 2);
+        check(dscache::usable(cached, image, 2) &&
+                  dscache::format_of(cached) == dscache::Format::Jpeg,
+              tag + "progressive level persisted on disk as a JPEG beside the image folder");
         {
             auto again = make(0);
             bool reused = false;
             for (int k = 0; k < 64; ++k) {
                 const auto& b = *again->next_train_step().subs[0];
-                if (b.resolution_divisor == 2)
-                    reused = b.rgb_buffer[3] == 50 && b.width == 4;
+                if (b.resolution_divisor == 2) reused = b.rgb_buffer == half && b.width == 4;
             }
-            check(reused, tag + "warm cache retains area-filtered pixels");
+            check(reused, tag + "warm cache loads the pixels the cold run trained on");
         }
         auto resumed = make(1);
         bool all_full = true;
@@ -258,7 +262,9 @@ void split_camera(const std::string& image) {
 int main() {
     schedule_math();
     const fs::path dir = fs::temp_directory_path() / "spirula-progressive-resolution-test";
+    const fs::path copies = dir.string() + "_2";
     fs::remove_all(dir);
+    fs::remove_all(copies);
     fs::create_directories(dir);
     const std::string image = write_image(dir);
     data_manager(image, CacheMode::CPU, "cpu cache");
@@ -266,6 +272,7 @@ int main() {
     stage_steps(image, CacheMode::CPU, "cpu cache");
     split_camera(image);
     fs::remove_all(dir);
+    fs::remove_all(copies);
     std::printf(g_failures ? "FAIL %d\n" : "PASS progressive resolution schedule and batches\n", g_failures);
     return g_failures ? 1 : 0;
 }

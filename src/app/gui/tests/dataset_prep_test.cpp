@@ -191,8 +191,10 @@ void test_camera_scan_skips_mask_edits() {
     for (const char* dir : {mk::kLayerDirName, gui::kLegacyFeatureMaskDirName, "lookalike"})
         for (const char* f : {"cam0/f0.base.png", "cam0/f0.drop.png", "cam0/f0.keep.png"})
             write_png(root / dir / f, 16, 12, 255);
-    write_png(root / image_discovery::kProgressiveCache / "images" / "4x3" / "cached.png", 4, 3, 127);
-    write_png(root / "cam0" / image_discovery::kProgressiveCache / "external" / "cached.png", 4, 3, 127);
+    for (const fs::path& level : {root / "cam0_2", root / "cam1" / "rig_4"}) {
+        write_png(level / "cached.png", 4, 3, 127);
+        std::ofstream(level / image_discovery::kDownscaleMarker) << "x";
+    }
     const std::vector<std::string> cams = gui::camera_subfolders(root.string());
     std::string listed;
     for (const std::string& c : cams) listed += c + " ";
@@ -202,7 +204,7 @@ void test_camera_scan_skips_mask_edits() {
     for (const std::string& c : cams)
         edits |= c.rfind(mk::kLayerDirName, 0) == 0 || c.rfind(gui::kLegacyFeatureMaskDirName, 0) == 0;
     check(!edits, "camera scan: nothing under mask_edits/ or feature_masks/: " + listed);
-    check(!gui::folder_has_images((root / image_discovery::kProgressiveCache).string()),
+    check(!gui::folder_has_images((root / "cam0_2").string()),
           "a cache-only folder is not a photo source");
     const auto groups = app::group_frames_by_camera(root.string());
     bool cached_group = false;

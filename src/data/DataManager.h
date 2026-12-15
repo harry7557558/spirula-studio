@@ -101,17 +101,14 @@ struct DataManagerConfig {
     // same frame and turn with it. Empty when no image asks for one.
     std::vector<uint8_t> exif_quarter_turns;
 
-    // Integer train_resolution_divisor whose downscaled RGB is cached on disk
-    // (data/DownscaleCache.h), 0 for none; `image_dir` is the dataset's
-    // absolute image folder, `downscale_rounding_mode` how the cache sizes them.
+    // Load colour at half its file's size or less from a copy in <image_dir>_<f>/
+    // (data/DownscaleCache.h); f runs d, 2d, 4d ... from the integer divisor
+    // `downscale_cache_divisor`, or 2, 4, 8 ... when that is 0.
+    bool        cache_downscaled_images = false;
     int         downscale_cache_divisor = 0;
-    bool        cache_progressive_images = false;
-    // A JPEG or PNG with no divisor cache and at least twice its camera's
-    // pixels keeps what it loads as on disk; later loads decode that instead.
-    bool        cache_fitted_images = false;
-    // Stop writing those once their volume is nearly full (dscache::has_room).
-    // Off only where a test has to write whatever room the machine has.
-    bool        fitted_disk_reserve = true;
+    // Stop writing copies while their volume has under 4 GiB free. Off only
+    // where a test has to write whatever room the machine has.
+    bool        cache_disk_reserve = true;
     std::string image_dir;
     std::string downscale_rounding_mode = "floor";
 
