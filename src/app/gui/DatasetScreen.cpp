@@ -49,6 +49,29 @@ std::pair<std::string, OwnWeightsSwitch> GuiApp::first_missing_own_weights(bool 
     return {};
 }
 
+// The first of the run's missing downloads, in the same order, when a file of
+// the user's can stand in for it; empty id when none can.
+WeightsChoice GuiApp::first_missing_fetched(bool mask, bool feat, bool geom) {
+    if (mask) {
+        const ModelEntry* e = find_model(_model_id);
+        if (!e || e->own_weights) return {};
+        if (!model_is_cached(*e)) return {e->id, mask_weights_switch(&_model_id)};
+        const TextDetector* d = detector_for(*e, _mask_detector_id);
+        if (d && !detector_weights_ready(*d))
+            return {d->id, detector_weights_switch(&_mask_detector_id)};
+        return {};
+    }
+    if (feat) {
+        for (const std::string& id : sfm_fetched_weights(_sfm_job.features, _sfm_job.matcher))
+            if (sfm_weights_missing(id)) return {id, feature_weights_switch()};
+        return {};
+    }
+    if (geom)
+        for (const std::string& id : geometry_fetched_weights(_geometry.model))
+            if (app::own_weights_path(id).empty()) return {id, {}};
+    return {};
+}
+
 // The form, and under it the button that acts on it. One column of the screen
 // when a run has something to show beside it, the whole of it otherwise.
 void GuiApp::draw_dataset_form(float height, bool running) {
@@ -225,6 +248,7 @@ void GuiApp::draw_dataset_form(float height, bool running) {
                 FileDownload& dl = need_mask_model   ? _download
                                    : need_feat_model ? _feat_download.current()
                                                      : _geom_download.current();
+                const bool fetching = dl.state() == FileDownload::State::Running;
                 draw_model_fetch(dl,
                                  need_mask_model   ? dmsg::mask_model_first
                                  : need_feat_model ? dmsg::feat_model_first
@@ -237,6 +261,12 @@ void GuiApp::draw_dataset_form(float height, bool running) {
                                      else if (need_feat_model) request_feature_download();
                                      else                      request_geometry_download();
                                  });
+                const WeightsChoice c =
+                    first_missing_fetched(need_mask_model, need_feat_model, need_geom_model);
+                if (!fetching && !c.id.empty()) {
+                    ImGui::SameLine();
+                    _own_weights.draw_choose(c.id, c.sw, /*compact=*/true);
+                }
             }
         }
         if (ready) {

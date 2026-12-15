@@ -4,7 +4,8 @@
 // Nothing here is fetched as a file. The 41 GB of bf16 Qwen-Image-Edit-2509
 // shards stream through the converter (model/Install.h), and only the 4-bit
 // form ever reaches the disk. Every source is published twice -- Hugging Face,
-// and the same bytes on ModelScope -- and the SHA-256 holds both to them.
+// and the same bytes on ModelScope -- and the SHA-256 holds both to them. A
+// local copy of a repository, chosen as a folder, is read in place of both.
 
 #include <cstdint>
 #include <string>
@@ -18,7 +19,19 @@ struct RemoteFile {
     const char* mirror;    // ModelScope
     const char* sha256;    // the LFS object id it is published under
     uint64_t    bytes;
+    const char* repo;      // the folder id a local copy is chosen under
 };
+
+// The repositories, as nn::chosen_weights names their folders.
+constexpr const char* kBaseRepo = "qwen-image-edit-2509";
+constexpr const char* kTaskRepo = "marigold-v2-0";
+
+// `f` in the folder chosen for its repository, or empty when it is not there
+// (it is fetched instead).
+std::string local_file(const RemoteFile& f);
+// Why `dir` cannot stand for `repo` (by size; the install checks the SHA-256),
+// or empty. The base needs every file; the task repository one whole task.
+std::string folder_problem(const std::string& repo, const std::string& dir);
 
 enum class Task { Depth, Normals };
 const char* task_name(Task t);

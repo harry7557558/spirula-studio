@@ -148,6 +148,7 @@ int geometry_model_preflight(const std::string& id_or_path, bool depth, bool nor
 // streamed (src/marigold/README.md), and the disk is checked beforehand.
 struct GeometryInstall {
     uint64_t download = 0, disk = 0, free = 0;
+    uint64_t local = 0;    // of `download`, read from chosen folders
     uint64_t spare = 0;    // left free on top of `disk`
     std::string where;     // the directory it is written to
     bool needed() const { return download > 0; }

@@ -368,11 +368,13 @@ void draw_mask_objects(MaskSettings& settings, long long frame, const std::strin
 }
 
 OwnWeightsSwitch mask_weights_switch(std::string* model_id) {
-    return {[](const std::string& id) {
-                const ModelEntry* e = find_model(id);
-                return e && e->own_weights;
-            },
+    return {[](const std::string& id) { return find_model(id) != nullptr; },
             [model_id](const std::string& id) { *model_id = id; }};
+}
+
+OwnWeightsSwitch detector_weights_switch(std::string* detector_id) {
+    return {[](const std::string& id) { return find_detector(id) != nullptr; },
+            [detector_id](const std::string& id) { *detector_id = id; }};
 }
 
 void draw_mask_model_picker(std::string& model_id, std::string* detector_id,
@@ -437,14 +439,28 @@ void draw_mask_model_picker(std::string& model_id, std::string* detector_id,
         own.draw_row(entry->id, mask_weights_switch(&model_id));
         return;
     }
+    // A file of the user's can stand in for either download.
+    std::vector<WeightsChoice> fetched, open;
+    if (entry) fetched.push_back({entry->id, mask_weights_switch(&model_id)});
+    if (detector) fetched.push_back({detector->id, detector_weights_switch(detector_id)});
+    for (const WeightsChoice& c : fetched)
+        if (!own.draw_chosen(c.id, c.sw)) open.push_back(c);
     switch (mask_picker_row(entry != nullptr, cached, downloading)) {
-        case PickerRow::GetModel:
+        case PickerRow::GetModel: {
             ui::BeginCallout("##maskdl");
             if (ui::DownloadButton(dmsg::mask_get_model)) request_download();
             ImGui::SameLine();
             ui::TextDisabled(dmsg::mask_one_time_download);
+            const WeightsChoice* first = !model_is_cached(*entry) ? &fetched[0]
+                                         : detector && !detector_weights_ready(*detector)
+                                             ? &fetched[1]
+                                             : nullptr;
+            if (first) own.draw_choose(first->id, first->sw);
+            else if (detector && !app::own_weights_path(detector->id).empty())
+                ui::TextDisabledWrapped(spirula::i18n::msg::weights::needs_vocab);
             ui::EndCallout();
             break;
+        }
         case PickerRow::Downloading:
             // The overlay is a byte count from curl, not a sentence.
             download_bar(download, download.status());
@@ -452,7 +468,10 @@ void draw_mask_model_picker(std::string& model_id, std::string* detector_id,
             if (ui::IconTextButton(dmsg::stop, Icon::Stop)) download.cancel();
             break;
         case PickerRow::Ready:
+            if (open.empty()) break;
             ui::TextColored(kOk, dmsg::mask_model_ready);
+            ImGui::SameLine();
+            own.draw_use_file(open);
             break;
         case PickerRow::None:
             break;

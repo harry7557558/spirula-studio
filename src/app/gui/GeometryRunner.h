@@ -76,9 +76,13 @@ std::vector<PendingDownload> geometry_model_downloads(const std::string& id);
 struct GeometryDisk {
     bool needed = false, fits = true;
     uint64_t disk = 0, free = 0, spare = 0;
+    uint64_t download = 0;   // over the network: what no chosen folder holds
     std::string where;
 };
 GeometryDisk geometry_model_disk(const std::string& id);
+// While an install is still to run: the folders a local copy of its sources
+// can be chosen as (app/OwnWeights.h).
+std::vector<std::string> geometry_fetched_weights(const std::string& id);
 
 // "" when this build can estimate geometry, otherwise why it cannot.
 std::string geometry_availability();

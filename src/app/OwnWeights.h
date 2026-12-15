@@ -1,8 +1,10 @@
 #pragma once
-// Models whose weights the user brings: which they are, whether a chosen file
-// suits the model it was chosen for, and remembering it (core/ModelWeights.h).
-// The GUI's picker and `spirula weights` share all of it; the loaders find the
-// file through the lookup installed here.
+// The weights file the user chooses for a model: which models take one,
+// whether a chosen file suits the model it was chosen for, and remembering it
+// (core/ModelWeights.h). Most are never downloaded; for those Spirula can
+// download, a chosen file takes the download's place. The GUI's picker and
+// `spirula weights` share all of it; the loaders find the file through the
+// lookup installed here.
 
 #include <string>
 #include <vector>
@@ -25,6 +27,8 @@ struct OwnModel {
     // a Metric3D file picked for MoGe-2 ViT-B, never a LoMa descriptor for its matcher.
     const char* family;
     const char* role;
+    bool download = false;   // Spirula can also download it
+    bool folder = false;     // a folder of the published files, not one file
 };
 // Only the families this build runs.
 const std::vector<OwnModel>& own_models();
@@ -44,11 +48,15 @@ struct WeightsCheck {
 // and reads its tensors: keep it off a UI thread.
 WeightsCheck check_weights(const std::string& id, const std::string& path);
 
-// The remembered file for `id` when it still exists, else empty.
+// The remembered file (or folder) for `id` when it still exists, else empty.
 std::string own_weights_path(const std::string& id);
 // For `id`, and for the other roles of its family the file serves (a LoMa
 // bundle's detector and descriptor). False when the settings file is not written.
 bool remember_weights(const std::string& id, const std::string& path, const WeightsCheck& c);
+// Forgets the file for `id` alone: back to the download, or to none.
+bool forget_weights(const std::string& id);
+// Whether Spirula can also download `id`.
+bool downloads(const std::string& id);
 
 // How a loader resolves an id: the remembered file, or an error naming how to
 // choose one. Once, before any model loads.

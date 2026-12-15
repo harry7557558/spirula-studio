@@ -26,4 +26,9 @@ nn::WeightsIdentity identify(const std::string& path);
 // returned as it is, for the loader to open.
 std::string resolve_model(const std::string& id_or_path);
 
+// SAM 2.1, which the app downloads and passes by path: sam3.cpp's .ggml
+// conversions, told apart by their Hiera trunk. identify_sam2 never throws.
+const nn::KnownWeights* sam2_known_weights(size_t& n);
+nn::WeightsIdentity identify_sam2(const std::string& path);
+
 }  // namespace sam

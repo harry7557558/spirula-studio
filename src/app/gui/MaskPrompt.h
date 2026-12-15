@@ -98,13 +98,15 @@ inline PickerRow mask_picker_row(bool has_entry, bool cached, bool downloading) 
 }
 
 // The checkpoint picker of the dataset screen and the mask editor, over the SAME
-// download (SAM 3: the file chosen through `own`). A null `detector_id` (the
-// editor) drops the TextDetector combo and the non-SAM entries.
+// download; `own` chooses SAM 3's file and any file in place of a download. A
+// null `detector_id` (the editor) drops the TextDetector combo and non-SAM entries.
 void draw_mask_model_picker(std::string& model_id, std::string* detector_id,
                             FileDownload& download,
                             const std::function<void()>& request_download,
                             OwnWeightsPicker& own);
-// Moves `*model_id` to another SAM 3 entry when the chosen file holds that one.
+// Moves `*model_id` (or `*detector_id`) to another entry when the chosen file
+// holds that one.
 OwnWeightsSwitch mask_weights_switch(std::string* model_id);
+OwnWeightsSwitch detector_weights_switch(std::string* detector_id);
 
 }  // namespace gui

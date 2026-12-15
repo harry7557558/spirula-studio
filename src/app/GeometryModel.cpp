@@ -147,6 +147,7 @@ GeometryInstall geometry_install_needs(const std::string& id, bool want_depth,
     if (!is_marigold(id)) return g;
     const marigold::InstallNeeds n = marigold::install_needs(want_depth, want_normal);
     g.download = n.download;
+    g.local = n.local;
     g.disk = n.disk;
     g.free = n.free;
     g.spare = marigold::kDiskSpare;

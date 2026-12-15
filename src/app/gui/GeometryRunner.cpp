@@ -128,6 +128,16 @@ std::vector<PendingDownload> geometry_model_downloads(const std::string& id) {
     return out;
 }
 
+std::vector<std::string> geometry_fetched_weights(const std::string& id) {
+#ifdef SS_TOOL_GEOMETRY
+    if (id == marigold::kModelId && install_needs(id).needed())
+        return {marigold::kBaseRepo, marigold::kTaskRepo};
+#else
+    (void)id;
+#endif
+    return {};
+}
+
 bool geometry_model_cached(const std::string& id) {
 #ifdef SS_TOOL_GEOMETRY
     if (geometry_own_weights(id).empty()) {
@@ -157,6 +167,7 @@ GeometryDisk geometry_model_disk(const std::string& id) {
     d.needed = need.needed();
     d.fits = need.fits();
     d.disk = need.disk;
+    d.download = need.download - need.local;
     d.free = need.free;
     d.spare = need.spare;
     d.where = need.where;

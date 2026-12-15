@@ -140,23 +140,38 @@ bool has_model(const fs::path& sparse) {
 
 }  // namespace
 
+std::vector<std::string> sfm_fetched_weights(int features, int matcher) {
+    std::vector<std::string> out;
+#if defined(SS_TOOL_SFM) && defined(SS_HAVE_ALIKED) && SS_HAVE_ALIKED
+    const std::string f = features > 0 ? sfm_pick(kSfmFeatures, features) : "";
+    if (f.rfind("aliked", 0) == 0) {
+        out.push_back(f);
+        if (matcher == 1) out.push_back("aliked-lightglue");
+    }
+#else
+    (void)features;
+    (void)matcher;
+#endif
+    return out;
+}
+
+bool sfm_weights_missing(const std::string& id) {
+#if defined(SS_TOOL_SFM) && defined(SS_HAVE_ALIKED) && SS_HAVE_ALIKED
+    const aliked::ModelSource* src = aliked::find_model_source(id);
+    return src && app::own_weights_path(id).empty() &&
+           !file_is_cached(nn::cached_path(src->onnx), src->onnx.bytes);
+#else
+    (void)id;
+    return false;
+#endif
+}
+
 std::vector<PendingDownload> sfm_feature_downloads(int features, int matcher) {
     std::vector<PendingDownload> out;
 #if defined(SS_TOOL_SFM) && defined(SS_HAVE_ALIKED) && SS_HAVE_ALIKED
-    auto take = [&](const nn::FetchFile& f) {
-        const std::string dest = nn::cached_path(f);
-        if (!file_is_cached(dest, f.bytes)) out.push_back(pending_download(f));
-    };
-    auto want_aliked = [&](const char* id) {
-        if (const aliked::ModelSource* src = aliked::find_model_source(id)) take(src->onnx);
-    };
-    if (features <= 0) return out;
-
-    const std::string f = sfm_pick(kSfmFeatures, features);
-    if (f.rfind("loma", 0) != 0) {
-        want_aliked(f.c_str());
-        if (matcher == 1) want_aliked("aliked-lightglue");
-    }
+    for (const std::string& id : sfm_fetched_weights(features, matcher))
+        if (sfm_weights_missing(id))
+            out.push_back(pending_download(aliked::find_model_source(id)->onnx));
 #else
     (void)features;
     (void)matcher;

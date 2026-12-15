@@ -1347,6 +1347,7 @@ private:
     void request_dense_download();
     std::pair<std::string, OwnWeightsSwitch> first_missing_own_weights(bool mask, bool feat,
                                                                        bool geom, bool dense);
+    WeightsChoice first_missing_fetched(bool mask, bool feat, bool geom);
     bool dense_model_missing() const;
     GeometryPanel _geometry_panel;
     PartitionPanel _partition_panel;

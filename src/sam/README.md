@@ -45,7 +45,8 @@ way in; that tree is now read-only and this is upstream.
 - **Weights are never bundled.** SAM 3's are a file the user brings
   (`spirula weights`, `app/OwnWeights.h`): sam3.cpp's `.ggml` or Meta's
   `sam3.pt` (with CLIP's `merges.txt` beside it for the text tower). SAM 2.1's
-  are fetched after the user has seen the terms (`src/app/gui/ModelCache.h`).
+  are fetched after the user has seen the terms (`src/app/gui/ModelCache.h`),
+  or are a file the user chose in place of the download.
 
 ## Layout
 

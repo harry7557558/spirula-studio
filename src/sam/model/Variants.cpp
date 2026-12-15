@@ -3,6 +3,7 @@
 #include "nn/io/TorchCheckpoint.h"
 #include "sam/model/Hparams.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <exception>
 #include <fstream>
@@ -26,6 +27,18 @@ const nn::KnownWeights kKnown[] = {
      "sam3.cpp sam3-f32.ggml"},
     {"sam3-f16", "9999e2341ceef5e136daa386eecb55cb414446a00ac2b55eb2dfd2f7c3cf8c9e",
      "facebook/sam3 sam3.pt"},
+};
+
+// The f16 files the app downloads, by LFS id.
+const nn::KnownWeights kSam2Known[] = {
+    {"sam2.1-tiny", "98ea059bb39bcf42a3109ee14ab3d25650adb737e896362716e2737d7833ae95",
+     "sam3.cpp sam2.1_hiera_tiny_f16.ggml"},
+    {"sam2.1-small", "acae059dd766240b072d0a3a062df3df1de06ddfd9f0b904593bdfd4b2222a93",
+     "sam3.cpp sam2.1_hiera_small_f16.ggml"},
+    {"sam2.1-base-plus", "a54f43aaeb42bb226c7fdaef5fd36b25b8dca7b374ec3ae2e5aae2395edd94c8",
+     "sam3.cpp sam2.1_hiera_base_plus_f16.ggml"},
+    {"sam2.1-large", "db302b5854ca86dc1b5af4a7de55a1b5827f81ca05325805eddb545ace7db74b",
+     "sam3.cpp sam2.1_hiera_large_f16.ggml"},
 };
 
 // The ggml header up to the field identify() needs: magic, version, ftype,
@@ -127,6 +140,46 @@ std::string resolve_model(const std::string& id_or_path) {
     const nn::KnownWeights* known = known_weights(n);
     nn::check_own_weights(id_or_path, path, identify(path), known, n, "sam");
     return path;
+}
+
+const nn::KnownWeights* sam2_known_weights(size_t& n) {
+    n = sizeof kSam2Known / sizeof kSam2Known[0];
+    return kSam2Known;
+}
+
+nn::WeightsIdentity identify_sam2(const std::string& path) {
+    nn::WeightsIdentity out;
+    const nn::WeightFormat format = nn::weight_format(path);
+    if (format != nn::WeightFormat::Ggml) {
+        out.what = nn::wrong_format(format, "SAM 2.1 is read from a sam3.cpp .ggml");
+        return out;
+    }
+    // magic, version, ftype, tensors, img_size, backbone, embed dim, heads,
+    // stage count, then the blocks per stage.
+    int32_t h[13] = {};
+    std::ifstream in(path, std::ios::binary);
+    in.read(reinterpret_cast<char*>(h), sizeof h);
+    if ((uint32_t)h[0] == kSam3Magic) {
+        out.what = "a SAM 3 checkpoint, not SAM 2.1";
+        return out;
+    }
+    out.family = true;
+    if (!in || h[1] != kSam2FileVersion || h[5] != 1) {
+        out.what = "a sam3.cpp SAM 2 file this build does not read";
+        return out;
+    }
+    struct Trunk { int32_t dim, stages[4]; const char* id; };
+    static const Trunk kTrunks[] = {
+        {96, {1, 2, 7, 2}, "sam2.1-tiny"},
+        {96, {1, 2, 11, 2}, "sam2.1-small"},
+        {112, {2, 3, 16, 3}, "sam2.1-base-plus"},
+        {144, {2, 6, 36, 4}, "sam2.1-large"},
+    };
+    for (const Trunk& t : kTrunks)
+        if (h[6] == t.dim && h[8] == 4 && std::equal(t.stages, t.stages + 4, h + 9))
+            out.ids = {t.id};
+    if (out.ids.empty()) out.what = "a SAM 2 on a Hiera trunk this build does not offer";
+    return out;
 }
 
 }  // namespace sam

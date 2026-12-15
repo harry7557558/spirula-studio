@@ -66,7 +66,10 @@ is checkpointed with the byte position at tensor boundaries, so an interrupted
 install resumes at the tensor it stopped on and still verifies the whole file.
 The free space is checked before anything streams (`InstallNeeds`, 1 GB kept
 spare), on the command line and in the GUI. `SS_HF_ENDPOINT` replaces
-`https://huggingface.co` (a mirror, or `file://` for a local copy).
+`https://huggingface.co` (a mirror, or `file://` for a local copy). A folder
+chosen for a repository (`spirula weights set qwen-image-edit-2509 <dir>`, or
+`marigold-v2-0`; the GUI offers both beside the install) is read in its place,
+by the same paths inside it and against the same SHA-256s.
 
 Measured: 44.8 GB streamed from Hugging Face in 561 s (80 MB/s); from a local
 copy (`SS_HF_ENDPOINT=file://...`) 145 s, bound by hashing and quantizing.

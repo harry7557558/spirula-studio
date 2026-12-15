@@ -241,15 +241,14 @@ void GuiApp::request_feature_download() {
     _feat_download.start(sfm_feature_downloads(_sfm_job.features, _sfm_job.matcher));
 }
 
-// A LoMa file for another variant moves the frontend to the one the list has:
-// the matcher itself, or the variant whose descriptor it is.
+// A LoMa or ALIKED file for another variant moves the frontend to the one the
+// list has: the matcher itself, or the variant whose descriptor it is.
 OwnWeightsSwitch GuiApp::feature_weights_switch() {
     auto variant = [](const std::string& id) {
         for (int i = 0; i < (int)std::size(kSfmFeatures); ++i) {
             const std::string f = kSfmFeatures[i];
             const std::vector<std::string> reads = sfm_own_weights(i, 0);
-            if (f.rfind("loma", 0) == 0 && (f == id || (!reads.empty() && reads.front() == id)))
-                return i;
+            if (f != "sift" && (f == id || (!reads.empty() && reads.front() == id))) return i;
         }
         return -1;
     };
@@ -272,19 +271,35 @@ void GuiApp::draw_feature_download() {
     // The user's files, one row each; a LoMa bundle fills all three.
     const std::vector<std::string> own = sfm_own_weights(_sfm_job.features, _sfm_job.matcher);
     for (const std::string& id : own) _own_weights.draw_row(id, feature_weights_switch());
+    // ALIKED and LightGlue: a file of the user's in place of either download.
+    const std::vector<std::string> fetched =
+        sfm_fetched_weights(_sfm_job.features, _sfm_job.matcher);
+    std::vector<WeightsChoice> open;
+    for (const std::string& id : fetched)
+        if (!_own_weights.draw_chosen(id, feature_weights_switch()))
+            open.push_back({id, feature_weights_switch()});
     if (!feature_model_missing()) {
-        if (own.empty()) ui::TextColored(kOk, dmsg::feat_model_ready);
+        if (own.empty() && (fetched.empty() || !open.empty())) {
+            ui::TextColored(kOk, dmsg::feat_model_ready);
+            ImGui::SameLine();
+            _own_weights.draw_use_file(open);
+        }
         return;
     }
-    if (sfm_feature_downloads(_sfm_job.features, _sfm_job.matcher).empty()) return;
+    const std::vector<PendingDownload> pending =
+        sfm_feature_downloads(_sfm_job.features, _sfm_job.matcher);
+    if (pending.empty()) return;
     uint64_t bytes = 0;
-    for (const PendingDownload& d :
-         sfm_feature_downloads(_sfm_job.features, _sfm_job.matcher))
-        bytes += d.bytes;
+    for (const PendingDownload& d : pending) bytes += d.bytes;
     ui::BeginCallout("##featdl");
     if (ui::DownloadButton(dmsg::feat_get_model)) request_feature_download();
     ImGui::SameLine();
     ui::TextDisabledRaw(human_bytes(bytes));
+    for (const WeightsChoice& c : open)
+        if (sfm_weights_missing(c.id)) {
+            _own_weights.draw_choose(c.id, c.sw);
+            break;
+        }
     if (dl.state() == FileDownload::State::Failed)
         ui::TextColoredWrappedRaw(kErr, dl.status());
     ui::EndCallout();

@@ -135,12 +135,20 @@ void GuiApp::draw_geometry_options() {
     } else if (geometry_model_missing()) {
         // Checked before a 45 GB stream starts, not discovered at 80%.
         const GeometryDisk disk = geometry_model_disk(_geometry.model);
+        // Local copies of the sources, read in place of the stream.
+        std::vector<std::string> open;
+        for (const std::string& id : geometry_fetched_weights(_geometry.model))
+            if (!_own_weights.draw_chosen(id)) open.push_back(id);
         ui::BeginCallout("##geomdl", disk.fits ? kWarn : kErr);
         ImGui::BeginDisabled(!disk.fits);
         if (ui::DownloadButton(dmsg::geom_get_model)) request_geometry_download();
         ImGui::EndDisabled();
-        ImGui::SameLine();
-        ui::TextDisabledRaw(human_bytes(catalog[(size_t)model_idx].bytes));
+        const uint64_t bytes = disk.needed ? disk.download : catalog[(size_t)model_idx].bytes;
+        if (bytes > 0) {
+            ImGui::SameLine();
+            ui::TextDisabledRaw(human_bytes(bytes));
+        }
+        if (!open.empty()) _own_weights.draw_choose(open.front());
         if (disk.needed && disk.fits)
             ui::TextDisabledWrapped(dmsg::geom_install_disk,
                                     {human_bytes(disk.disk), disk.where, human_bytes(disk.free)});

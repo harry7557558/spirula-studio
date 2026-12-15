@@ -53,8 +53,9 @@ namespace gui {
 
 GuiApp::GuiApp() {
     _own_weights.set_dialog(
-        [this](const std::string& title, const std::string& dir) {
-            open_pick(PickAction::OwnWeights, title, FileDialog::Mode::File, {}, dir);
+        [this](const std::string& title, const std::string& dir, bool folder) {
+            open_pick(PickAction::OwnWeights, title,
+                      folder ? FileDialog::Mode::Folder : FileDialog::Mode::File, {}, dir);
         },
         [this] { return _dialog.is_open(); });
     load_settings();
