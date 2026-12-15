@@ -9,7 +9,7 @@
 namespace gui {
 
 inline PendingDownload pending_download(const nn::FetchFile& f) {
-    return {f.url, nn::cached_path(f), f.bytes, nn::mirror_url(f)};
+    return {f.url, nn::cached_path(f), f.bytes, nn::mirror_url(f), f.sha256 ? f.sha256 : ""};
 }
 
 }  // namespace gui

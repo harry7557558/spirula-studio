@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
+#include <string>
 
 namespace fs = std::filesystem;
 
@@ -75,6 +76,11 @@ int main() {
                         never.state() == gui::FileDownload::State::Idle,
                     "a SAM 3 entry is offered for download");
         }
+        // Spirula's class pack heads the list, as a download held to its SHA-256.
+        const gui::ModelEntry& first = gui::model_catalog().front();
+        require(std::string(first.id) == "spirula-masks-small" && !first.own_weights &&
+                    first.url && first.sha256 && std::string(first.sha256).size() == 64,
+                "Spirula masks is not the first entry, or not a checked download");
         // A file chosen for a downloadable entry stands in for its download.
         const fs::path conf = fixture.root / "config";
 #ifdef _WIN32

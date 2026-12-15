@@ -2,9 +2,11 @@
 
 #include "nn/core/Error.h"
 #include "nn/io/WeightPack.h"
+#include "ssnet/Release.h"
 
 #include <exception>
 #include <filesystem>
+#include <vector>
 
 namespace ssnet {
 namespace {
@@ -14,10 +16,11 @@ struct Variant {
     const char* name;
     const char* task;   // the pack's @task and @size
     const char* size;
+    const nn::FetchFile* file;
 };
 const Variant kVariants[] = {
-    {"spirula-geometry-base", "Spirula geometry (Base)", "geometry", "base"},
-    {"spirula-masks-small", "Spirula masks (Small)", "masks", "small"},
+    {"spirula-geometry-base", "Spirula geometry (Base)", "geometry", "base", &kGeometryBaseFile},
+    {"spirula-masks-small", "Spirula masks (Small)", "masks", "small", &kMasksSmallFile},
 };
 
 const Variant* find(const std::string& id) {
@@ -43,9 +46,19 @@ const char* model_name(const std::string& id) {
     return v ? v->name : "Spirula model";
 }
 
+const nn::FetchFile* download(const std::string& id) {
+    const Variant* v = find(id);
+    return v ? v->file : nullptr;
+}
+
 const nn::KnownWeights* known_weights(size_t& n) {
-    n = 0;
-    return nullptr;
+    static const std::vector<nn::KnownWeights> k = [] {
+        std::vector<nn::KnownWeights> v;
+        for (const Variant& s : kVariants) v.push_back({s.id, s.file->sha256, s.file->url});
+        return v;
+    }();
+    n = k.size();
+    return k.data();
 }
 
 nn::WeightsIdentity identify(const std::string& path) {
@@ -71,12 +84,11 @@ nn::WeightsIdentity identify(const std::string& path) {
 }
 
 std::string resolve_model(const std::string& id_or_path) {
-    if (is_model_id(id_or_path)) {
-        const std::string path = nn::own_weights(id_or_path);
+    if (const Variant* v = find(id_or_path)) {
         size_t n = 0;
         const nn::KnownWeights* known = known_weights(n);
-        nn::check_own_weights(id_or_path, path, identify(path), known, n, "ssnet");
-        return path;
+        const std::string own = nn::chosen_weights(v->id, identify, known, n, "ssnet");
+        return own.empty() ? nn::ensure_file(*v->file, "ssnet") : own;
     }
     std::error_code ec;
     NN_CHECK(std::filesystem::exists(id_or_path, ec),

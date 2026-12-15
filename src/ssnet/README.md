@@ -3,9 +3,12 @@
 Two networks trained for this project, on the inference layer: a geometry
 model (depth, normals, sky) and a masks model (a fixed set of classes). Both
 ship as `.sswp` weight packs (`nn/io/WeightPack.h`), the only format read here.
-Neither is downloaded: the user picks the file (`app/OwnWeights.h`), and with
-no published SHA-256 yet, `nn::check_own_weights` warns once per file and uses
-it as it is.
+An id downloads its pack from a release of
+[spirula-vision-models](https://github.com/harry7557558/spirula-vision-models)
+(`Release.h`), checked against its SHA-256. A file chosen with `spirula weights`
+(`app/OwnWeights.h`) takes the download's place; one matching no published
+hash draws a warning once and is used as it is. The weights are Apache-2.0, part
+of them started from LingBot-Vision's backbone (`spirula --licenses`).
 
 | id | task | pack | on device | outputs | GPU ms, 1008x653 / 960² (RTX 5070) |
 |---|---|---|---|---|---|

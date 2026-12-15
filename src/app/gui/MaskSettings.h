@@ -38,9 +38,10 @@ struct MaskSettings {
     int current_object = 0;          // which one a new click joins
 
     // A class model's own picks (MaskModelKind::Classes), apart from the
-    // prompts so switching models loses neither. Its class names, as --text spells them.
+    // prompts so switching models loses neither. Its class names, as --text
+    // spells them: SAM's usual people and sky, and the lens border too.
     std::string classes = "person; border";
-    std::string feature_classes;
+    std::string feature_classes = "sky";
 
     // What the masker takes (sam::MaskOptions::dilate_ratio, signed). The
     // margin always grows what is THROWN AWAY: the named object when it is

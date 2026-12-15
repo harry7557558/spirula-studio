@@ -263,6 +263,7 @@ bool dataset_apply_preset(DatasetSettings& s, const std::string& name) {
         s.mask.negative_prompt = "painting; statue; poster";
         // Clouds yield feature points that drift.
         s.mask.feature_prompt = "sky; cloud";
+        s.mask.classes = "person; border";
         s.mask.feature_classes = "sky";
         s.sfm.mask_features = true;
         s.border_enable = true;

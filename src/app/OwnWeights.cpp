@@ -111,7 +111,7 @@ const std::vector<OwnModel>& own_models() {
         {"metric3d-vit-small", "Metric3D v2 ViT-S", "geometry", "geometry"},
         {"metric3d-vit-large", "Metric3D v2 ViT-L", "geometry", "geometry"},
         {"metric3d-vit-giant2", "Metric3D v2 ViT-giant2", "geometry", "geometry"},
-        {"spirula-geometry-base", "Spirula geometry (Base)", "geometry", "geometry"},
+        {"spirula-geometry-base", "Spirula geometry (Base)", "geometry", "geometry", true},
         // Marigold v2's sources: local copies of its two repositories.
         {marigold::kBaseRepo, "Qwen-Image-Edit-2509", "marigold", "base", true, true},
         {marigold::kTaskRepo, "Marigold v2", "marigold", "tasks", true, true},
@@ -119,7 +119,7 @@ const std::vector<OwnModel>& own_models() {
 #ifdef SS_TOOL_SAM
         {"sam3-q4_0", "SAM 3 (quantized)", "sam3", "sam3"},
         {"sam3-f16", "SAM 3 (full precision)", "sam3", "sam3"},
-        {"spirula-masks-small", "Spirula masks (Small)", "spirula-masks", "masks"},
+        {"spirula-masks-small", "Spirula masks (Small)", "spirula-masks", "masks", true},
         {"sam2.1-tiny", "SAM 2.1 Tiny", "sam2", "sam2", true},
         {"sam2.1-small", "SAM 2.1 Small", "sam2", "sam2", true},
         {"sam2.1-base-plus", "SAM 2.1 Base+", "sam2", "sam2", true},

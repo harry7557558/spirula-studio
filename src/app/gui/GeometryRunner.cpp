@@ -5,11 +5,13 @@
 #include "app/FrameMask.h"
 #include "app/AppPaths.h"
 #include "app/OwnWeights.h"
+#include "app/gui/FetchSource.h"
 #include "app/gui/Subprocess.h"
 #include "i18n/Locale.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Geometry.h"
 #include "i18n/catalog/Log.h"
+#include "ssnet/Release.h"
 
 #ifdef SS_TOOL_GEOMETRY
 #include "app/GeometryModel.h"
@@ -55,12 +57,12 @@ std::string trim_right(const std::string& s) {
 
 const std::vector<GeometryModel>& geometry_models() {
     static const std::vector<GeometryModel> kModels = {
+        {"spirula-geometry-base", &dmsg::geom_model_spirula_b,
+         &dmsg::geom_model_spirula_b_blurb, ssnet::kGeometryBaseFile.bytes},
         {"moge2-vits", &dmsg::geom_model_moge_s, &dmsg::geom_model_moge_s_blurb, 0},
         {"moge2-vitb", &dmsg::geom_model_moge_b, &dmsg::geom_model_moge_b_blurb, 0},
         {"moge2-vitl", &dmsg::geom_model_moge_l, &dmsg::geom_model_moge_l_blurb, 0},
         {"moge3-vitl", &dmsg::geom_model_moge3_l, &dmsg::geom_model_moge3_l_blurb, 0},
-        {"spirula-geometry-base", &dmsg::geom_model_spirula_b,
-         &dmsg::geom_model_spirula_b_blurb, 0},
         {"metric3d-vit-small", &dmsg::geom_model_small, &dmsg::geom_model_small_blurb, 0},
         {"metric3d-vit-large", &dmsg::geom_model_large, &dmsg::geom_model_large_blurb, 0},
         {"metric3d-vit-giant2", &dmsg::geom_model_giant, &dmsg::geom_model_giant_blurb, 0},
@@ -87,15 +89,20 @@ app::GeometryInstall install_needs(const std::string& id) {
     return need;
 }
 
+// A Spirula pack that is downloaded unless a file is chosen for it. Ids only:
+// draw code asks every frame, and a path would be read each time.
+const nn::FetchFile* pack_download(const std::string& id) {
+    const nn::FetchFile* f = ssnet::download(id);
+    return f && ssnet::is_task(id, ssnet::Task::Geometry) ? f : nullptr;
+}
+
 }  // namespace
 #endif
 
 std::string geometry_own_weights(const std::string& id) {
 #ifdef SS_TOOL_GEOMETRY
     if (id == marigold::kModelId) return kAnchorModel;
-    if (moge::is_model_id(id) || metric3d::is_model_id(id) ||
-        (ssnet::is_model_id(id) && ssnet::is_task(id, ssnet::Task::Geometry)))
-        return id;
+    if (moge::is_model_id(id) || metric3d::is_model_id(id)) return id;
 #else
     (void)id;
 #endif
@@ -110,6 +117,9 @@ std::string geometry_own_weights_missing(const std::string& id) {
 std::vector<PendingDownload> geometry_model_downloads(const std::string& id) {
     std::vector<PendingDownload> out;
 #ifdef SS_TOOL_GEOMETRY
+    if (const nn::FetchFile* f = pack_download(id);
+        f && app::own_weights_path(id).empty() && !file_is_cached(nn::cached_path(*f), f->bytes))
+        out.push_back(pending_download(*f));
     if (id == marigold::kModelId) {
         // Both maps: a run that later turns depth on should not stop for a second
         // install. The child checks the disk before anything streams.
@@ -132,6 +142,16 @@ std::vector<std::string> geometry_fetched_weights(const std::string& id) {
 #ifdef SS_TOOL_GEOMETRY
     if (id == marigold::kModelId && install_needs(id).needed())
         return {marigold::kBaseRepo, marigold::kTaskRepo};
+    if (pack_download(id) && !geometry_model_downloads(id).empty()) return {id};
+#else
+    (void)id;
+#endif
+    return {};
+}
+
+std::string geometry_downloaded_weights(const std::string& id) {
+#ifdef SS_TOOL_GEOMETRY
+    if (pack_download(id)) return id;
 #else
     (void)id;
 #endif
@@ -140,7 +160,7 @@ std::vector<std::string> geometry_fetched_weights(const std::string& id) {
 
 bool geometry_model_cached(const std::string& id) {
 #ifdef SS_TOOL_GEOMETRY
-    if (geometry_own_weights(id).empty()) {
+    if (geometry_own_weights(id).empty() && geometry_downloaded_weights(id).empty()) {
         std::error_code ec;
         return fs::is_regular_file(id, ec);   // a file the user pointed at
     }

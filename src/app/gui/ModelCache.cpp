@@ -11,6 +11,7 @@
 #include "core/ModelMirror.h"
 #include "core/AtomicFile.h"
 #include "core/Sha256.h"
+#include "ssnet/Release.h"
 
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Geometry.h"
@@ -71,6 +72,10 @@ const std::vector<ModelEntry>& model_catalog() {
     // all, the class pack only its class names. Blurbs give speed ratios, not milliseconds, which are one machine's;
     // src/sam/README.md has the table.
     static const std::vector<ModelEntry> kCatalog = {
+        {"spirula-masks-small", ssnet::kMasksSmallFile.file, &dmsg::model_spirula_masks_label,
+         &dmsg::model_spirula_masks_blurb, ssnet::kMasksSmallFile.bytes, true,
+         MaskModelKind::Classes, ssnet::kMasksSmallFile.url, nullptr,
+         ssnet::kMasksSmallFile.sha256},
         {"sam3-q4_0", "sam3-q4_0.ggml",
          &dmsg::model_sam3_label, &dmsg::model_sam3_blurb,
          0, true, MaskModelKind::Sam, nullptr, nullptr, nullptr, true},
@@ -100,9 +105,6 @@ const std::vector<ModelEntry>& model_catalog() {
          "https://huggingface.co/ZhengPeng7/BiRefNet_lite/resolve/main/model.safetensors",
          "https://modelscope.cn/models/1038lab/BiRefNet/resolve/master/"
          "BiRefNet_lite.safetensors"},
-        {"spirula-masks-small", "", &dmsg::model_spirula_masks_label,
-         &dmsg::model_spirula_masks_blurb, 0, true, MaskModelKind::Classes, nullptr, nullptr,
-         nullptr, true},
     };
     return kCatalog;
 }

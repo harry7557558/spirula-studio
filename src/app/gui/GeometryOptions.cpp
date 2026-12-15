@@ -162,7 +162,7 @@ void GuiApp::draw_geometry_options() {
 
     // ---- the checkpoint ----
     const auto& catalog = geometry_models();
-    int model_idx = 1;
+    int model_idx = 0;
     for (size_t i = 0; i < catalog.size(); i++)
         if (_geometry.model == catalog[i].id) model_idx = (int)i;
     ImGui::SetNextItemWidth(px(kFieldW));
@@ -204,7 +204,7 @@ void GuiApp::draw_geometry_options() {
         // Local copies of the sources, read in place of the stream.
         std::vector<std::string> open;
         for (const std::string& id : geometry_fetched_weights(_geometry.model))
-            if (!_own_weights.draw_chosen(id)) open.push_back(id);
+            if (!_own_weights.draw_chosen(id, geometry_weights_switch(id))) open.push_back(id);
         ui::BeginCallout("##geomdl", disk.fits ? kWarn : kErr);
         ImGui::BeginDisabled(!disk.fits);
         if (ui::DownloadButton(dmsg::geom_get_model)) request_geometry_download();
@@ -214,7 +214,8 @@ void GuiApp::draw_geometry_options() {
             ImGui::SameLine();
             ui::TextDisabledRaw(human_bytes(bytes));
         }
-        if (!open.empty()) _own_weights.draw_choose(open.front());
+        if (!open.empty())
+            _own_weights.draw_choose(open.front(), geometry_weights_switch(open.front()));
         if (disk.needed && disk.fits)
             ui::TextDisabledWrapped(dmsg::geom_install_disk,
                                     {human_bytes(disk.disk), disk.where, human_bytes(disk.free)});
@@ -227,8 +228,13 @@ void GuiApp::draw_geometry_options() {
         ui::EndCallout();
     } else if (const std::string own = geometry_own_weights(_geometry.model); !own.empty()) {
         _own_weights.draw_row(own, geometry_weights_switch(own));
-    } else {
+    } else if (const std::string id = geometry_downloaded_weights(_geometry.model);
+               id.empty() || !_own_weights.draw_chosen(id, geometry_weights_switch(id))) {
         ui::TextColored(kOk, dmsg::geom_model_ready);
+        if (!id.empty()) {
+            ImGui::SameLine();
+            _own_weights.draw_use_file({{id, geometry_weights_switch(id)}});
+        }
     }
 
     // ---- what it writes ----

@@ -80,7 +80,7 @@ struct Options {
     // Relative to the dataset, or absolute: a capture reconstructed from
     // photos read where they are keeps its images outside the dataset folder.
     std::string image_dir = "images";
-    std::string model = "moge2-vitb";
+    std::string model = "spirula-geometry-base";
     // The written maps' longest side, and Metric3D's inference size on top of
     // that (metric3d/README.md). A ceiling on one face, not on the frame.
     // Unset (-1): app::default_geometry_size() of the model.

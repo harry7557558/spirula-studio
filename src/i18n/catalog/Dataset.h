@@ -11866,32 +11866,33 @@ SS_MSG(geom_model_spirula_b,
     TR("Spirula orta"));
 
 SS_MSG(geom_model_spirula_b_blurb,
-    EN("156 MB, about 0.2 s an image. Reads fisheye and distorted frames as they "
-       "are; metric depth, and the sky as no ground truth."),
-    JA("156 MB、1 枚あたり約 0.2 秒。魚眼や歪んだフレームをそのまま読みます。"
-       "深度は実寸で、空は「正解なし」になります。"),
-    ZH_HANS("156 MB，每张约 0.2 秒。直接读取鱼眼和畸变画面；深度为真实尺度，"
+    EN("156 MB, about 0.2 s an image. The default: reads fisheye and distorted "
+       "frames as they are; metric depth, and the sky as no ground truth."),
+    JA("156 MB、1 枚あたり約 0.2 秒。既定値です。魚眼や歪んだフレームをそのまま"
+       "読みます。深度は実寸で、空は「正解なし」になります。"),
+    ZH_HANS("156 MB，每张约 0.2 秒。默认项：直接读取鱼眼和畸变画面；深度为真实尺度，"
             "天空写成“无真值”。"),
-    ZH_HANT("156 MB，每張約 0.2 秒。直接讀取魚眼和畸變畫面；深度為真實尺度，"
+    ZH_HANT("156 MB，每張約 0.2 秒。預設項：直接讀取魚眼和畸變畫面；深度為真實尺度，"
             "天空寫成「無真值」。"),
-    KO("156 MB, 장당 약 0.2 초. 어안과 왜곡된 프레임을 그대로 읽습니다. 깊이는 "
-       "실측 단위이고 하늘은 정답 없음입니다."),
-    DE("156 MB, etwa 0,2 s je Bild. Liest Fischaugen- und verzeichnete Bilder "
-       "direkt; metrische Tiefe, der Himmel als fehlende Referenz."),
-    FR("156 Mo, environ 0,2 s par image. Lit les images fisheye et déformées "
-       "telles quelles ; profondeur métrique, ciel sans vérité."),
-    ES("156 MB, unos 0,2 s por imagen. Lee cuadros de ojo de pez y distorsionados "
-       "tal cual; profundidad métrica y el cielo sin verdad."),
-    PT("156 MB, cerca de 0,2 s por imagem. Lê quadros olho-de-peixe e distorcidos "
-       "como estão; profundidade métrica e o céu sem verdade."),
-    IT("156 MB, circa 0,2 s per immagine. Legge fotogrammi fisheye e distorti così "
-       "come sono; profondità metrica, il cielo senza verità."),
-    NL("156 MB, ongeveer 0,2 s per beeld. Leest fisheye- en vervormde beelden "
-       "zoals ze zijn; metrische diepte, de lucht zonder referentie."),
-    RU("156 МБ, около 0,2 с на кадр. Берёт «рыбий глаз» и искажённые кадры как "
-       "есть; метрическая глубина, небо без эталона."),
-    TR("156 MB, görüntü başına yaklaşık 0,2 sn. Balık gözü ve bozuk kareleri olduğu "
-       "gibi okur; metrik derinlik, gökyüzü referanssız."));
+    KO("156 MB, 장당 약 0.2 초. 기본값입니다. 어안과 왜곡된 프레임을 그대로 "
+       "읽습니다. 깊이는 실측 단위이고 하늘은 정답 없음입니다."),
+    DE("156 MB, etwa 0,2 s je Bild. Die Vorgabe: liest Fischaugen- und verzeichnete "
+       "Bilder direkt; metrische Tiefe, der Himmel als fehlende Referenz."),
+    FR("156 Mo, environ 0,2 s par image. Le choix par défaut : lit les images "
+       "fisheye et déformées telles quelles ; profondeur métrique, ciel sans vérité."),
+    ES("156 MB, unos 0,2 s por imagen. La opción por defecto: lee cuadros de ojo de "
+       "pez y distorsionados tal cual; profundidad métrica y el cielo sin verdad."),
+    PT("156 MB, cerca de 0,2 s por imagem. A predefinição: lê quadros "
+       "olho-de-peixe e distorcidos como estão; profundidade métrica e o céu sem "
+       "verdade."),
+    IT("156 MB, circa 0,2 s per immagine. Il valore predefinito: legge fotogrammi "
+       "fisheye e distorti così come sono; profondità metrica, il cielo senza verità."),
+    NL("156 MB, ongeveer 0,2 s per beeld. De standaard: leest fisheye- en "
+       "vervormde beelden zoals ze zijn; metrische diepte, de lucht zonder referentie."),
+    RU("156 МБ, около 0,2 с на кадр. Значение по умолчанию: берёт «рыбий глаз» и "
+       "искажённые кадры как есть; метрическая глубина, небо без эталона."),
+    TR("156 MB, görüntü başına yaklaşık 0,2 sn. Varsayılan: balık gözü ve bozuk "
+       "kareleri olduğu gibi okur; metrik derinlik, gökyüzü referanssız."));
 
 SS_MSG(geom_model_moge_b,
     EN("MoGe-2 base"),
@@ -11903,32 +11904,30 @@ SS_MSG(geom_model_moge_b,
     TR("MoGe-2 orta"));
 
 SS_MSG(geom_model_moge_b_blurb,
-    EN("419 MB, about 0.4 s an image. The default: metric depth, and the sky "
-       "written as no ground truth rather than as a wall."),
-    JA("419 MB、1 枚あたり約 0.4 秒。既定値です。深度は実寸で、空は壁ではなく"
-       "「正解なし」として書き出されます。"),
-    ZH_HANS("419 MB，每张约 0.4 秒。默认项：深度为真实尺度，天空写成“无真值”"
-            "而不是一堵墙。"),
-    ZH_HANT("419 MB，每張約 0.4 秒。預設項：深度為真實尺度，天空寫成「無真值」"
-            "而不是一堵牆。"),
-    KO("419 MB, 장당 약 0.4 초. 기본값입니다. 깊이는 실측 단위이고 하늘은 벽이 "
-       "아니라 정답 없음으로 기록됩니다."),
-    DE("419 MB, etwa 0,4 s je Bild. Die Vorgabe: metrische Tiefe, und der "
-       "Himmel wird als fehlende Referenz statt als Wand geschrieben."),
-    FR("419 Mo, environ 0,4 s par image. Le choix par défaut : profondeur "
-       "métrique, et le ciel écrit comme absence de vérité plutôt qu'en mur."),
-    ES("419 MB, unos 0,4 s por imagen. La opción por defecto: profundidad "
-       "métrica, y el cielo escrito como sin referencia en vez de como muro."),
-    PT("419 MB, cerca de 0,4 s por imagem. A predefinição: profundidade "
-       "métrica, e o céu escrito como sem referência em vez de como parede."),
-    IT("419 MB, circa 0,4 s per immagine. Il valore predefinito: profondità "
-       "metrica, e il cielo scritto come assenza di riferimento anziché muro."),
-    NL("419 MB, ongeveer 0,4 s per beeld. De standaard: metrische diepte, en "
-       "de lucht geschreven als ontbrekende referentie in plaats van als muur."),
-    RU("419 МБ, около 0,4 с на изображение. Значение по умолчанию: глубина в "
-       "метрах, а небо пишется как отсутствие эталона, а не как стена."),
-    TR("419 MB, görüntü başına yaklaşık 0,4 s. Varsayılan: metrik derinlik ve "
-       "gökyüzü duvar yerine referans yok olarak yazılır."));
+    EN("419 MB, about 0.4 s an image. Metric depth, and the sky written as no "
+       "ground truth rather than as a wall."),
+    JA("419 MB、1 枚あたり約 0.4 秒。深度は実寸で、空は壁ではなく「正解なし」"
+       "として書き出されます。"),
+    ZH_HANS("419 MB，每张约 0.4 秒。深度为真实尺度，天空写成“无真值”而不是一堵墙。"),
+    ZH_HANT("419 MB，每張約 0.4 秒。深度為真實尺度，天空寫成「無真值」而不是一堵牆。"),
+    KO("419 MB, 장당 약 0.4 초. 깊이는 실측 단위이고 하늘은 벽이 아니라 정답 "
+       "없음으로 기록됩니다."),
+    DE("419 MB, etwa 0,4 s je Bild. Metrische Tiefe, und der Himmel wird als "
+       "fehlende Referenz statt als Wand geschrieben."),
+    FR("419 Mo, environ 0,4 s par image. Profondeur métrique, et le ciel écrit "
+       "comme absence de vérité plutôt qu'en mur."),
+    ES("419 MB, unos 0,4 s por imagen. Profundidad métrica, y el cielo escrito "
+       "como sin referencia en vez de como muro."),
+    PT("419 MB, cerca de 0,4 s por imagem. Profundidade métrica, e o céu escrito "
+       "como sem referência em vez de como parede."),
+    IT("419 MB, circa 0,4 s per immagine. Profondità metrica, e il cielo scritto "
+       "come assenza di riferimento anziché muro."),
+    NL("419 MB, ongeveer 0,4 s per beeld. Metrische diepte, en de lucht "
+       "geschreven als ontbrekende referentie in plaats van als muur."),
+    RU("419 МБ, около 0,4 с на изображение. Глубина в метрах, а небо пишется как "
+       "отсутствие эталона, а не как стена."),
+    TR("419 MB, görüntü başına yaklaşık 0,4 s. Metrik derinlik ve gökyüzü duvar "
+       "yerine referans yok olarak yazılır."));
 
 SS_MSG(geom_model_moge_l,
     EN("MoGe-2 large"),

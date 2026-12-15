@@ -5,6 +5,7 @@
 // pinhole, distorted and fisheye frames as they are (not panoramas); masks
 // predict one probability per class. src/ssnet/README.md.
 
+#include "nn/io/Fetch.h"
 #include "nn/io/OwnWeights.h"
 
 #include <cstddef>
@@ -23,14 +24,17 @@ std::string model_id_list();
 // "Spirula geometry (Base)", for messages.
 const char* model_name(const std::string& id);
 
-// Published files, for nn::check_own_weights. None yet.
+// The release an id downloads (ssnet/Release.h), else null.
+const nn::FetchFile* download(const std::string& id);
+// Published files, for nn::check_own_weights.
 const nn::KnownWeights* known_weights(size_t& n);
 
 // Which id the pack holds, read off its metadata. Never throws.
 nn::WeightsIdentity identify(const std::string& path);
 
-// An id resolves to the file chosen for it, checked; anything else must be a
-// file that exists. Throws nn::Error naming what to do.
+// An id resolves to the file chosen for it, checked, else to its download,
+// fetched when missing; anything else must be a file that exists. Throws
+// nn::Error naming what to do.
 std::string resolve_model(const std::string& id_or_path);
 
 // Whether `id_or_path` is a Spirula pack for `task`: an id of that task, or a

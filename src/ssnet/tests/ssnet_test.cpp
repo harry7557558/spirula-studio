@@ -11,6 +11,7 @@
 
 #include "nn/core/Error.h"
 #include "nn/core/Log.h"
+#include "nn/io/Fetch.h"
 #include "nn/io/Image.h"
 #include "nn/io/Resize.h"
 #include "nn/vk/Stream.h"
@@ -73,6 +74,11 @@ void test_model(const std::string& path, const std::string& image, int repeat) {
     std::printf("%s: %s\n", path.c_str(),
                 who.ids.empty() ? who.what.c_str() : ssnet::model_name(who.ids[0]));
     check(who.family, "identified as a Spirula pack");
+    size_t n = 0;
+    const nn::KnownWeights* known = ssnet::known_weights(n);
+    const auto published = nn::find_known(known, n, nn::sha256_file(path));
+    if (!published.empty())
+        check(who.serves(published[0]->id), "its published hash names the id its metadata does");
     const bool geometry = ssnet::is_task(path, ssnet::Task::Geometry);
     check(geometry != ssnet::is_task(path, ssnet::Task::Masks), "one task");
 
@@ -168,6 +174,19 @@ int main(int argc, char** argv) {
                   ssnet::is_task("spirula-masks-small", ssnet::Task::Masks) &&
                   !ssnet::is_task("spirula-masks-small", ssnet::Task::Geometry),
               "ids name their task");
+        {
+            size_t n = 0;
+            const nn::KnownWeights* known = ssnet::known_weights(n);
+            bool ok = n == 2 && !ssnet::download("moge2-vitb");
+            for (const char* id : {"spirula-geometry-base", "spirula-masks-small"}) {
+                const nn::FetchFile* f = ssnet::download(id);
+                const auto hit = f ? nn::find_known(known, n, f->sha256)
+                                   : std::vector<const nn::KnownWeights*>();
+                ok = ok && f && std::strlen(f->sha256) == 64 && hit.size() == 1 &&
+                     std::strcmp(hit[0]->id, id) == 0;
+            }
+            check(ok, "each id downloads one published pack");
+        }
         check(!ssnet::identify(argv[0]).family, "a non-pack file is not a Spirula pack");
         if (models.empty()) {
             std::printf("SKIP: no --model pack given\n");
