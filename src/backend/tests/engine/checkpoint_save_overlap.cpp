@@ -97,8 +97,9 @@ void staging(const fs::path& root) {
     assert_clean(paths);
 }
 
-TorchTensorView view(const void* data, std::vector<int64_t> shape) {
-    return {(uint64_t)data, 4, std::move(shape)};
+template <size_t R>
+BufferView<(int)R> view(const void* data, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(data, 4, shape);
 }
 
 void set_background(float dc) {

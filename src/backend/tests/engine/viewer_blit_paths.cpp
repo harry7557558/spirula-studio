@@ -21,11 +21,13 @@ void require(bool ok, const std::string& message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-TorchTensorView tvf(std::vector<float>& v, std::vector<int64_t> s) {
-    return {(uint64_t)(uintptr_t)v.data(), 4, std::move(s)};
+template <size_t R>
+BufferView<(int)R> tvf(std::vector<float>& v, const int64_t (&s)[R]) {
+    return BufferView<(int)R>(v.data(), 4, s);
 }
-TorchTensorView tvi(std::vector<int32_t>& v, std::vector<int64_t> s) {
-    return {(uint64_t)(uintptr_t)v.data(), 4, std::move(s)};
+template <size_t R>
+BufferView<(int)R> tvi(std::vector<int32_t>& v, const int64_t (&s)[R]) {
+    return BufferView<(int)R>(v.data(), 4, s);
 }
 
 ViewRequest request(bool grid) {

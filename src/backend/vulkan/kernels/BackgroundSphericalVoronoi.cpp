@@ -47,14 +47,8 @@ struct SvBwdParams {
 };
 static_assert(sizeof(SvBwdParams) == 12 * 8 + 12 * 4, "params layout must match the slang struct");
 
-int64_t _batch_count(const TorchTensorView& t, int64_t per_item) {
-    int64_t n = 1;
-    for (auto s : std::get<2>(t)) n *= s;
-    return n / per_item;
-}
-
-void _check_params(int K, int version, const TorchTensorView& params, const char* who) {
-    if (K < 1 || K > kSvMaxCells || _batch_count(params, 1) != (int64_t)kSvFloatsPerCell * K)
+void _check_params(int K, int version, const DeviceVector<float>& params, const char* who) {
+    if (K < 1 || K > kSvMaxCells || params.size() != (int64_t)kSvFloatsPerCell * K)
         throw std::runtime_error(std::string(who) + ": params must hold 7 floats per cell");
     if (version != 0 && version != 1)
         throw std::runtime_error(std::string(who) + ": unknown skybox version");
@@ -93,31 +87,31 @@ void render_background_sv_forward(
     std::string distortion,
     int num_cells,
     int sv_version,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
-    TorchTensorView sv_params,
-    TorchTensorView out_color,
-    TorchTensorView out_lse
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
+    const DeviceTensor2D<float>& dist_coeffs,
+    const DeviceVector<float>& sv_params,
+    const DeviceTensor3D<float3>& out_color,
+    const DeviceTensor3D<float>& out_lse
 ) {
     _check_params(num_cells, sv_version, sv_params, "render_background_sv_forward");
     const vkk::CamDistSpec cd = vkk::cam_dist_spec(camera_model, distortion, true);
-    const int64_t b = _batch_count(out_color, (int64_t)h * w * 3);
+    const int64_t b = out_color.numel() / ((int64_t)h * w);
     if (b * h * w == 0) return;
-    const bool lse_on = std::get<0>(out_lse) != 0;
-    if (_batch_count(viewmats, 16) != b || _batch_count(intrins, 4) != b ||
-        (lse_on && _batch_count(out_lse, (int64_t)h * w) != b))
+    const bool lse_on = out_lse.data_ptr() != nullptr;
+    if (viewmats.numel() != 4 * b || intrins.size() != b ||
+        (lse_on && out_lse.numel() / ((int64_t)h * w) != b))
         throw std::runtime_error("render_background_sv_forward: batch dims disagree");
     if (b > 65535) throw std::runtime_error("render_background_sv_forward: batch exceeds 65535");
 
     SvFwdParams p{};
-    p.viewmats = std::get<0>(viewmats);
-    p.intrins = std::get<0>(intrins);
-    p.dist_coeffs = vkk::or_fallback(std::get<0>(dist_coeffs));
-    p.sites = _prepare(num_cells, std::get<0>(sv_params));
+    p.viewmats = (uint64_t)viewmats.data_ptr();
+    p.intrins = (uint64_t)intrins.data_ptr();
+    p.dist_coeffs = vkk::or_fallback(dist_coeffs.data_ptr());
+    p.sites = _prepare(num_cells, (uint64_t)sv_params.data_ptr());
     p.colors = p.sites + (uint64_t)num_cells * 4 * sizeof(float);
-    p.out_img = std::get<0>(out_color);
-    p.out_lse = vkk::or_fallback(std::get<0>(out_lse));
+    p.out_img = (uint64_t)out_color.data_ptr();
+    p.out_lse = vkk::or_fallback(out_lse.data_ptr());
     p.lse_on = lse_on ? 1u : 0u;
     p.width = (uint32_t)w;
     p.height = (uint32_t)h;
@@ -138,36 +132,36 @@ void render_background_sv_backward(
     std::string distortion,
     int num_cells,
     int sv_version,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
-    TorchTensorView sv_params,
-    TorchTensorView out_color,
-    TorchTensorView out_lse,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
+    const DeviceTensor2D<float>& dist_coeffs,
+    const DeviceVector<float>& sv_params,
+    const DeviceTensor3D<float3>& out_color,
+    const DeviceTensor3D<float>& out_lse,
     const SkyboxImageGrad& grad,
-    TorchTensorView v_sv_params
+    const DeviceVector<float>& v_sv_params
 ) {
     _check_params(num_cells, sv_version, sv_params, "render_background_sv_backward");
     _check_params(num_cells, sv_version, v_sv_params, "render_background_sv_backward");
     const vkk::CamDistSpec cd = vkk::cam_dist_spec(camera_model, distortion);
-    const int64_t b = _batch_count(out_color, (int64_t)h * w * 3);
+    const int64_t b = out_color.numel() / ((int64_t)h * w);
     if (b * h * w == 0) return;
-    if (_batch_count(viewmats, 16) != b || _batch_count(intrins, 4) != b ||
-        _batch_count(out_lse, (int64_t)h * w) != b)
+    if (viewmats.numel() != 4 * b || intrins.size() != b ||
+        out_lse.numel() / ((int64_t)h * w) != b)
         throw std::runtime_error("render_background_sv_backward: batch dims disagree");
     if (!grad.v_render || !grad.transmittance)
         throw std::runtime_error("render_background_sv_backward: no image gradient");
     if (b > 65535) throw std::runtime_error("render_background_sv_backward: batch exceeds 65535");
 
     SvBwdParams p{};
-    p.viewmats = std::get<0>(viewmats);
-    p.intrins = std::get<0>(intrins);
-    p.dist_coeffs = vkk::or_fallback(std::get<0>(dist_coeffs));
-    p.params = std::get<0>(sv_params);
+    p.viewmats = (uint64_t)viewmats.data_ptr();
+    p.intrins = (uint64_t)intrins.data_ptr();
+    p.dist_coeffs = vkk::or_fallback(dist_coeffs.data_ptr());
+    p.params = (uint64_t)sv_params.data_ptr();
     p.sites = _prepare(num_cells, p.params);
     p.colors = p.sites + (uint64_t)num_cells * 4 * sizeof(float);
-    p.out_img = std::get<0>(out_color);
-    p.out_lse = std::get<0>(out_lse);
+    p.out_img = (uint64_t)out_color.data_ptr();
+    p.out_lse = (uint64_t)out_lse.data_ptr();
     p.v_render = (uint64_t)grad.v_render;
     p.transmittance = (uint64_t)grad.transmittance;
     p.draw_mask = vkk::or_fallback(grad.draw_mask);
@@ -175,7 +169,7 @@ void render_background_sv_backward(
     p.masked = grad.draw && grad.draw_mask ? 1u : 0u;
     p.mask_h = grad.mask_h;
     p.mask_w = grad.mask_w;
-    p.v_params = std::get<0>(v_sv_params);
+    p.v_params = (uint64_t)v_sv_params.data_ptr();
     p.width = (uint32_t)w;
     p.height = (uint32_t)h;
     p.K = (uint32_t)num_cells;

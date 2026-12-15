@@ -48,10 +48,10 @@ backend::vk::SpecList spec_list(const AppearanceChainParams& c) {
         c.bg_noise && c.bg_mask ? 1u : 0u};
 }
 
-AppParams make_params(const AppearanceChainParams& c, const TorchTensorView& rgb,
+AppParams make_params(const AppearanceChainParams& c, const BufferView<4>& rgb,
                       const DeviceTensor3D<float>& transmittance) {
     AppParams p{};
-    p.rgb = std::get<0>(rgb);
+    p.rgb = (uint64_t)rgb.data;
     p.rgb_fmt = (uint32_t)pixel_format(rgb);
     p.fwd_out = vkk::or_fallback(nullptr);
     p.raw16 = vkk::or_fallback(nullptr);
@@ -73,7 +73,7 @@ AppParams make_params(const AppearanceChainParams& c, const TorchTensorView& rgb
     p.seed = c.bg_seed;
     p.blocky = c.bg_blocky ? 1u : 0u;
     p.block_px = c.bg_block_px;
-    const auto& s = std::get<2>(rgb);
+    const auto& s = rgb.shape;
     p.B = (int32_t)s[0];
     p.H = (int32_t)s[1];
     p.W = (int32_t)s[2];
@@ -102,15 +102,15 @@ void dispatch_image(const char* entry, const AppearanceChainParams& c,
 }  // namespace
 
 void appearance_chain_forward(const AppearanceChainParams& c,
-                              TorchTensorView rgb,
+                              BufferView<4> rgb,
                               DeviceTensor3D<float> transmittance,
-                              TorchTensorView out_rgb, TorchTensorView raw16) {
+                              BufferView<4> out_rgb, BufferView<4> raw16) {
     AppParams p = make_params(c, rgb, transmittance);
     p.out_rgb = vkk::or_fallback(nullptr);
-    p.fwd_out = std::get<0>(out_rgb);
+    p.fwd_out = (uint64_t)out_rgb.data;
     p.out_fmt = (uint32_t)pixel_format(out_rgb);
-    p.raw16_on = std::get<0>(raw16) ? 1u : 0u;
-    if (p.raw16_on) p.raw16 = std::get<0>(raw16);
+    p.raw16_on = (uint64_t)raw16.data ? 1u : 0u;
+    if (p.raw16_on) p.raw16 = (uint64_t)raw16.data;
     p.v_transmittance = vkk::or_fallback(nullptr);
     // Flat over B*H*W, which rgb_store3's lane pairs need.
     vkk::dispatch_ring_flat("appearance_chain.appearance_fwd", spec_list(c),
@@ -119,7 +119,7 @@ void appearance_chain_forward(const AppearanceChainParams& c,
 }
 
 void appearance_chain_backward(const AppearanceChainParams& c,
-                               TorchTensorView rgb,
+                               BufferView<4> rgb,
                                DeviceTensor3D<float> transmittance,
                                DeviceTensor3D<float3> v_rgb,
                                DeviceTensor3D<float> v_transmittance) {

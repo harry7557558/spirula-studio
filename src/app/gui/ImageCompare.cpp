@@ -407,8 +407,7 @@ void ImageCompare::run_job(const Job& j, Shot& out) {
         const int64_t B = q.views, H = q.H, W = q.W;
         auto tv = [](std::vector<float>& v, size_t off, int64_t b, int64_t h,
                      int64_t w, int64_t c) {
-            return TorchTensorView{(uint64_t)(uintptr_t)(v.data() + off), 4,
-                                   {b, h, w, c}};
+            return BufferView<4>(v.data() + off, 4, {b, h, w, c});
         };
 
         const size_t n = (size_t)(B * H * W * C);
@@ -417,11 +416,8 @@ void ImageCompare::run_job(const Job& j, Shot& out) {
         gt.resize(q.rgb + n);
         if (want_raw) render_raw.resize(q.rgb + n);
         engine_copy_render_to_host(
-            tv(render, q.rgb, B, H, W, C),
-            TorchTensorView{0, 0, {}}, TorchTensorView{0, 0, {}},
-            want_raw ? tv(render_raw, q.rgb, B, H, W, C)
-                     : TorchTensorView{0, 0, {}},
-            TorchTensorView{0, 0, {}});
+            tv(render, q.rgb, B, H, W, C), {}, {},
+            want_raw ? tv(render_raw, q.rgb, B, H, W, C) : BufferView<4>{}, {});
         engine_copy_gt_rgb_to_host(tv(gt, q.rgb, B, H, W, C));
 
         // The mask keeps its own resolution: the loss samples it rather than
@@ -434,8 +430,7 @@ void ImageCompare::run_job(const Job& j, Shot& out) {
             q.mask = alpha.size();
             alpha.resize(q.mask + (size_t)(B * q.mh * q.mw));
             engine_copy_gt_alpha_to_host(
-                TorchTensorView{(uint64_t)(uintptr_t)(alpha.data() + q.mask), 1,
-                                {B, q.mh, q.mw, 1LL}});
+                BufferView<4>(alpha.data() + q.mask, 1, {B, q.mh, q.mw, 1}));
         }
 
         // The supervision modalities. Only what the run loads: a reference
@@ -452,11 +447,7 @@ void ImageCompare::run_job(const Job& j, Shot& out) {
             }
             q.r_depth = _wr_depth.size();
             _wr_depth.resize(q.r_depth + (size_t)(B * H * W));
-            engine_copy_render_to_host(TorchTensorView{0, 0, {}},
-                                       tv(_wr_depth, q.r_depth, B, H, W, 1),
-                                       TorchTensorView{0, 0, {}},
-                                       TorchTensorView{0, 0, {}},
-                                       TorchTensorView{0, 0, {}});
+            engine_copy_render_to_host({}, tv(_wr_depth, q.r_depth, B, H, W, 1), {}, {}, {});
         }
         if (s.has_normal) {
             auto sh = engine_get_gt_normal_shape();
@@ -481,7 +472,7 @@ void ImageCompare::run_job(const Job& j, Shot& out) {
             LossConfig preview_loss = loss;
             preview_loss.compute_loss_map = (preview_loss.loss_map_mode != 0);
             got_err = engine_preview_loss_map(
-                          preview_loss, tv(_werr, q.err, B, H, W, 1)) || got_err;
+                          preview_loss, _werr.data() + q.err) || got_err;
         }
 
         // Scored over the pixels the loss is computed on, which is why the

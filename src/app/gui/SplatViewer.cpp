@@ -29,8 +29,9 @@ namespace gui {
 
 namespace {
 
-TorchTensorView tv(const std::vector<float>& v, std::vector<int64_t> shape) {
-    return {(uint64_t)(uintptr_t)v.data(), (uint32_t)sizeof(float), std::move(shape)};
+template <size_t R>
+BufferView<(int)R> tv(const std::vector<float>& v, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(v.data(), 4, shape);
 }
 
 }  // namespace
@@ -464,14 +465,13 @@ void SplatViewer::run(std::string path) {
                       : std::vector<float>{});
             if (!_hardware && has_bg && !sky.data.empty()) {
                 const int64_t n_bg = (int64_t)sky.data.size();
-                const uint64_t bg_ptr = (uint64_t)(uintptr_t)sky.data.data();
                 if (sky.format == ckpt::Skybox::Format::Sv)
                     engine_scene_set_background_sv(_pending_slot, sky.size, sky.sv_version,
-                                                   TorchTensorView(bg_ptr, 4, {n_bg}),
+                                                   tv(sky.data, {n_bg}),
                                                    bg_transfer, bg_is_linear);
                 else
                     engine_scene_set_background_sh(_pending_slot, sky.size,
-                                                   TorchTensorView(bg_ptr, 4, {n_bg / 3, 3LL}),
+                                                   tv(sky.data, {n_bg / 3, 3}),
                                                    bg_transfer, bg_is_linear);
             }
         }

@@ -28,12 +28,12 @@ namespace {
 // the double fit by under 2e-5 a pixel where uncentred sums drift 1e-4.
 constexpr float kCenter = 0.5f;
 
-TorchTensorView rgb_view(uint64_t ptr, uint32_t elem, int64_t H, int64_t W) {
-    return TorchTensorView(ptr, elem, {H, W, 3});
+DeviceTensor2D<float3> rgb_view(uint64_t ptr, int64_t H, int64_t W) {
+    return DeviceTensor2D<float3>((float3*)ptr, H, W);
 }
 
-TorchTensorView mask_view(uint64_t ptr, int64_t H, int64_t W) {
-    return ptr ? TorchTensorView(ptr, 1, {H, W}) : _tv_null();
+DeviceTensor2D<uint8_t> mask_view(uint64_t ptr, int64_t H, int64_t W) {
+    return ptr ? DeviceTensor2D<uint8_t>((uint8_t*)ptr, H, W) : DeviceTensor2D<uint8_t>();
 }
 
 // Read back every call, so one owned buffer serves each kind of sum in turn.
@@ -119,20 +119,20 @@ void host_sums(const std::vector<float>& cur, const std::vector<float>& img,
 
 }  // namespace
 
-void engine_color_correct_device(TorchTensorView img, TorchTensorView ref, TorchTensorView mask,
-                                 TorchTensorView out, int iters, float eps) {
+void engine_color_correct_device(const DeviceTensor2D<float3>& img, const BufferView<3>& ref,
+                                 const DeviceTensor2D<uint8_t>& mask,
+                                 const DeviceTensor2D<float3>& out, int iters, float eps) {
     using colorfit::kCols;
     using colorfit::kMonos;
-    const auto& s = std::get<2>(img);
-    const int64_t n = s[0] * s[1];
-    backend::memcpy_async((void*)std::get<0>(out), (const void*)std::get<0>(img),
+    const int64_t n = img.numel();
+    backend::memcpy_async(out.data_ptr(), img.data_ptr(),
                           (size_t)n * 3 * sizeof(float), backend::MemcpyKind::DeviceToDevice);
     const size_t groups = (size_t)eval_score_groups(n);
     float* sums = partials(3 * groups * kEvalCcSums);
     float* warp_dev = (float*)DevicePool::global().acquire_dynamic(
         VramCategory::Other, "eng.eval_score.warp", 3 * kCols * sizeof(float));
-    const TorchTensorView sums_tv((uint64_t)sums, 4, {3, (int64_t)groups, kEvalCcSums});
-    const TorchTensorView warp_tv((uint64_t)warp_dev, 4, {3 * kCols});
+    const DeviceTensor3D<float> sums_tv(sums, 3, (int64_t)groups, kEvalCcSums);
+    const DeviceVector<float> warp_tv(warp_dev, 3 * kCols);
     // The fallback's host copies, fetched once per fit if it needs them.
     std::vector<float> h_img, h_ref;
     std::vector<uint8_t> h_mask;
@@ -151,13 +151,13 @@ void engine_color_correct_device(TorchTensorView img, TorchTensorView ref, Torch
             double w[kCols], conditioning = 0.0;
             bool solved = colorfit::solve_channel(total, total + kMonos, w, &conditioning);
             if (!solved || conditioning < kFloatConditioning || n < kFloatPixels) {
-                if (h_cur.empty()) h_cur = download_f32(std::get<0>(out), (size_t)n * 3);
+                if (h_cur.empty()) h_cur = download_f32((uint64_t)out.data_ptr(), (size_t)n * 3);
                 if (h_img.empty()) {
-                    h_img = download_f32(std::get<0>(img), (size_t)n * 3);
-                    h_ref = download_gt(std::get<0>(ref), std::get<1>(ref), (size_t)n * 3);
-                    if (std::get<0>(mask) != 0) {
+                    h_img = download_f32((uint64_t)img.data_ptr(), (size_t)n * 3);
+                    h_ref = download_gt((uint64_t)ref.data, ref.elem_size, (size_t)n * 3);
+                    if (mask.data_ptr() != nullptr) {
                         h_mask.resize((size_t)n);
-                        backend::memcpy_sync(h_mask.data(), (const void*)std::get<0>(mask),
+                        backend::memcpy_sync(h_mask.data(), mask.data_ptr(),
                                              h_mask.size(), backend::MemcpyKind::DeviceToHost);
                     }
                 }
@@ -178,17 +178,19 @@ namespace {
 // so a view costs one wait on the device however many variants it scores.
 struct MetricBatch {
     struct Job {
-        TorchTensorView ref, pred, mask;
+        BufferView<3> ref;
+        DeviceTensor2D<float3> pred;
+        DeviceTensor2D<uint8_t> mask;
         EngineImageScores* out;
         size_t diff_at, ssim_at, groups, tiles;
     };
     std::vector<Job> jobs;
     size_t floats = 0;
 
-    void add(TorchTensorView ref, TorchTensorView pred, TorchTensorView mask, EngineImageScores* out) {
-        const auto& s = std::get<2>(pred);
-        const size_t groups = (size_t)eval_score_groups(s[0] * s[1]);
-        const size_t tiles = (size_t)eval_ssim_tiles(s[0], s[1]);
+    void add(const BufferView<3>& ref, const DeviceTensor2D<float3>& pred,
+             const DeviceTensor2D<uint8_t>& mask, EngineImageScores* out) {
+        const size_t groups = (size_t)eval_score_groups(pred.numel());
+        const size_t tiles = (size_t)eval_ssim_tiles(pred.size<0>(), pred.size<1>());
         jobs.push_back({ref, pred, mask, out, floats, floats + groups * 3, groups, tiles});
         floats += groups * 3 + tiles;
     }
@@ -198,9 +200,8 @@ struct MetricBatch {
         float* buf = partials(floats);
         for (const Job& j : jobs) {
             eval_diff_sums(j.ref, j.pred, j.mask,
-                           TorchTensorView((uint64_t)(buf + j.diff_at), 4, {(int64_t)j.groups, 3}));
-            eval_ssim(j.ref, j.pred, j.mask,
-                      TorchTensorView((uint64_t)(buf + j.ssim_at), 4, {(int64_t)j.tiles}));
+                           DeviceTensor2D<float>(buf + j.diff_at, (int64_t)j.groups, 3));
+            eval_ssim(j.ref, j.pred, j.mask, DeviceVector<float>(buf + j.ssim_at, (int64_t)j.tiles));
         }
         const std::vector<float> host = download_f32((uint64_t)buf, floats);
         for (const Job& j : jobs) {
@@ -224,8 +225,9 @@ struct MetricBatch {
 
 }  // namespace
 
-EngineImageScores engine_image_scores_device(TorchTensorView ref, TorchTensorView pred,
-                                             TorchTensorView mask) {
+EngineImageScores engine_image_scores_device(const BufferView<3>& ref,
+                                             const DeviceTensor2D<float3>& pred,
+                                             const DeviceTensor2D<uint8_t>& mask) {
     EngineImageScores out;
     MetricBatch batch;
     batch.add(ref, pred, mask, &out);
@@ -244,11 +246,11 @@ size_t engine_score_extra_bytes(int64_t pixels, bool mask, const EngineScoreConf
 std::vector<EngineScoredView> engine_score_views(const EngineScoreConfig& cfg) {
     auto& e = engine();
     const int64_t B = e.camera.num, H = e.camera.height, W = e.camera.width;
-    const TorchTensorView render = _engine_image_view(std::get<0>(e.fwd.renders), e.fwd.rgb_fmt);
-    const TorchTensorView gt = e.gt.rgb;
-    const auto& gs = std::get<2>(gt);
-    if (B <= 0 || e.fwd.rgb_fmt != PixelFormat::F32 || std::get<0>(render) == 0 ||
-        gs.size() < 3 || gs[0] != B || gs[1] != H || gs[2] != W)
+    const DeviceTensor3D<float3>& render = std::get<0>(e.fwd.renders);
+    const BufferView<4>& gt = e.gt.rgb;
+    const auto& gs = gt.shape;
+    if (B <= 0 || e.fwd.rgb_fmt != PixelFormat::F32 || render.data_ptr() == nullptr ||
+        gs[0] != B || gs[1] != H || gs[2] != W)
         throw std::runtime_error("engine_score_views: no float render with its ground truth staged");
     const auto& alpha = e.gt.alpha;
     const bool has_mask = e.gt.has_mask && alpha.data_ptr() != nullptr && alpha.size<0>() == B;
@@ -268,27 +270,23 @@ std::vector<EngineScoredView> engine_score_views(const EngineScoreConfig& cfg) {
     const uint64_t al = align ? buffer("al", img_bytes) : 0;
     const uint64_t alcc = align ? buffer("alcc", img_bytes) : 0;
     const uint64_t alcc_m = align && has_mask ? buffer("alcc_m", img_bytes) : 0;
-    const uint32_t gt_elem = std::get<1>(gt);
-    const auto* intrins = (const float4*)e.camera.intrins.data_ptr();
+    const uint32_t gt_elem = gt.elem_size;
 
     std::vector<EngineScoredView> views((size_t)B);
     for (int64_t b = 0; b < B; ++b) {
         EngineScoredView& v = views[(size_t)b];
         v.H = (int)H;
         v.W = (int)W;
-        const uint64_t pred = std::get<0>(render) + (uint64_t)(b * H * W * 3) * sizeof(float);
-        const TorchTensorView pred_tv = rgb_view(pred, 4, H, W);
-        const TorchTensorView ref = rgb_view(std::get<0>(gt) + (uint64_t)(b * H * W * 3) * gt_elem,
-                                             gt_elem, H, W);
+        const uint64_t pred = (uint64_t)render.data_ptr() + (uint64_t)(b * H * W * 3) * sizeof(float);
+        const DeviceTensor2D<float3> pred_tv = rgb_view(pred, H, W);
+        const BufferView<3> ref((uint8_t*)gt.data + (b * H * W * 3) * gt_elem, gt_elem, {H, W, 3});
         eval_clamp(pred_tv);
         uint64_t m = 0;
         if (has_mask) {
             const size_t groups = (size_t)eval_score_groups(H * W);
             float* counts = partials(groups);
-            eval_mask_bit0(TorchTensorView((uint64_t)alpha.data_ptr() + (uint64_t)(b * Hm * Wm), 1,
-                                           {Hm, Wm}),
-                           (int)H, (int)W, mask_view(mask01, H, W),
-                           TorchTensorView((uint64_t)counts, 4, {(int64_t)groups}));
+            eval_mask_bit0(DeviceTensor2D<uint8_t>(alpha.data_ptr() + b * Hm * Wm, Hm, Wm),
+                           mask_view(mask01, H, W), DeviceVector<float>(counts, (int64_t)groups));
             double kept = 0.0;
             for (float c : download_f32((uint64_t)counts, groups)) kept += c;
             if (kept == 0.0) {
@@ -299,26 +297,23 @@ std::vector<EngineScoredView> engine_score_views(const EngineScoreConfig& cfg) {
             v.masked = !v.full_mask;
             if (v.masked) m = mask01;
         }
-        const TorchTensorView mtv = mask_view(m, H, W);
+        const DeviceTensor2D<uint8_t> mtv = mask_view(m, H, W);
         // The alignment's flow is fitted on the colour-corrected render, the
         // fit that leaves the mask out when the view has one.
         if (fit && (wants(cfg, "cc_") || (align && !m)))
-            engine_color_correct_device(pred_tv, ref, _tv_null(), rgb_view(cc, 4, H, W));
-        if (fit && m) engine_color_correct_device(pred_tv, ref, mtv, rgb_view(cc_m, 4, H, W));
+            engine_color_correct_device(pred_tv, ref, {}, rgb_view(cc, H, W));
+        if (fit && m) engine_color_correct_device(pred_tv, ref, mtv, rgb_view(cc_m, H, W));
         if (align) {
-            const std::vector<int64_t> s4{1, H, W, 3};
+            auto rgb = [&](uint64_t p) { return DeviceTensor3D<float3>((float3*)p, 1, H, W); };
             _engine_calib_align_device(
-                TorchTensorView(m ? cc_m : cc, 4, s4), TorchTensorView(std::get<0>(ref), gt_elem, s4),
-                TorchTensorView(pred, 4, s4),
-                m ? TorchTensorView(m, 1, {1, H, W, 1}) : _tv_null(),
-                TorchTensorView((uint64_t)(intrins + b), 4, {1, 4}), (int)H, (int)W,
-                TorchTensorView(al, 4, s4));
-            eval_clamp(rgb_view(al, 4, H, W));
+                rgb(m ? cc_m : cc), BufferView<4>(ref.data, gt_elem, {1, H, W, 3}),
+                rgb(pred), m ? DeviceTensor3D<uint8_t>((uint8_t*)m, 1, H, W) : DeviceTensor3D<uint8_t>(),
+                DeviceVector<float4>(e.camera.intrins.data_ptr() + b, 1), rgb(al));
+            eval_clamp(rgb_view(al, H, W));
             if (wants(cfg, "alcc_")) {
-                engine_color_correct_device(rgb_view(al, 4, H, W), ref, _tv_null(),
-                                            rgb_view(alcc, 4, H, W));
-                if (m) engine_color_correct_device(rgb_view(al, 4, H, W), ref, mtv,
-                                                   rgb_view(alcc_m, 4, H, W));
+                engine_color_correct_device(rgb_view(al, H, W), ref, {}, rgb_view(alcc, H, W));
+                if (m) engine_color_correct_device(rgb_view(al, H, W), ref, mtv,
+                                                   rgb_view(alcc_m, H, W));
             }
         }
         MetricBatch batch;
@@ -331,15 +326,15 @@ std::vector<EngineScoredView> engine_score_views(const EngineScoreConfig& cfg) {
             else if (!prefix.empty()) continue;
             v.variants.push_back({prefix, {}, {}});
             EngineScoredView::Variant& var = v.variants.back();
-            batch.add(ref, rgb_view(whole, 4, H, W), _tv_null(), &var.whole);
-            if (m) batch.add(ref, rgb_view(masked, 4, H, W), mtv, &var.masked);
+            batch.add(ref, rgb_view(whole, H, W), {}, &var.whole);
+            if (m) batch.add(ref, rgb_view(masked, H, W), mtv, &var.masked);
         }
         batch.run();
         if (cfg.images) {
             const size_t n3 = (size_t)(H * W * 3);
             v.pred = download_f32(pred, n3);
             if (align) v.al = download_f32(al, n3);
-            v.gt = download_gt(std::get<0>(ref), gt_elem, n3);
+            v.gt = download_gt((uint64_t)ref.data, gt_elem, n3);
             if (has_mask) {
                 v.mask.resize((size_t)(H * W));
                 backend::memcpy_sync(v.mask.data(), (const void*)mask01, v.mask.size(),

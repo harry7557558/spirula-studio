@@ -152,7 +152,7 @@ std::tuple<RenderOutput::TensorTuple, DeviceTensor3D<float>,
 launch_raster_2d_fwd(
     int64_t num_splats,
     const DeviceVector<int32_t>& gaussian_ids,
-    std::vector<DeviceTensorFloatND>& splats_s,
+    std::vector<DeviceTensorFloat2D>& splats_s,
     const uint32_t image_width, const uint32_t image_height,
     const DeviceTensor3D<int32_t>& tile_offsets,
     const DeviceVector<int32_t>& flatten_ids,
@@ -219,8 +219,8 @@ std::tuple<
     DeviceTensor3D<float>  // median depth, optional
 > rasterize_to_pixels_3dgs_fwd(
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
     const uint32_t image_width,
     const uint32_t image_height,
@@ -251,8 +251,8 @@ std::tuple<
     DeviceTensor3D<float>  // median depth, optional
 > rasterize_to_pixels_mip_fwd(
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
     const uint32_t image_width,
     const uint32_t image_height,
@@ -283,14 +283,14 @@ std::tuple<RenderOutput::TensorTuple, DeviceTensor3D<float>,
 launch_raster_eval3d_fwd(
     bool surfel, bool normal,
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
-    TorchTensorView viewmats,  // [..., C, 4, 4]
-    TorchTensorView intrins,  // [..., C, 4], fx, fy, cx, cy
+    const DeviceTensor2D<float4>& viewmats,  // [..., C, 4, 4]
+    const DeviceVector<float4>& intrins,  // [..., C, 4], fx, fy, cx, cy
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceTensor2D<uint2> aabb,  // [..., N] projected 2D AABB
     const uint32_t image_width,
     const uint32_t image_height,
@@ -321,9 +321,9 @@ launch_raster_eval3d_fwd(
     p.scales = (uint64_t)wb.raw_data(2);
     p.gaussian_ids = (uint64_t)gaussian_ids.data_ptr();
     p.s_screen = (uint64_t)sb.raw_data();
-    p.viewmats = std::get<0>(viewmats);
-    p.intrins = std::get<0>(intrins);
-    p.dist_coeffs = vkk::or_fallback(std::get<0>(dist_coeffs));
+    p.viewmats = (uint64_t)viewmats.data_ptr();
+    p.intrins = (uint64_t)intrins.data_ptr();
+    p.dist_coeffs = vkk::or_fallback(dist_coeffs.data_ptr());
     p.aabb = (uint64_t)aabb.data_ptr();
     p.tile_offsets = (uint64_t)tile_offsets.data_ptr();
     p.flatten_ids = (uint64_t)flatten_ids.data_ptr();
@@ -379,14 +379,14 @@ std::tuple<
     DeviceTensor3D<float>  // median depth, optional
 > rasterize_to_pixels_3dgut_fwd(
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
-    TorchTensorView viewmats,  // [..., C, 4, 4]
-    TorchTensorView intrins,  // [..., C, 4], fx, fy, cx, cy
+    const DeviceTensor2D<float4>& viewmats,  // [..., C, 4, 4]
+    const DeviceVector<float4>& intrins,  // [..., C, 4], fx, fy, cx, cy
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceTensor2D<uint2> aabb,  // [..., N] projected 2D AABB
     const uint32_t image_width,
     const uint32_t image_height,
@@ -410,14 +410,14 @@ std::tuple<
     DeviceTensor3D<float>  // median depth, optional
 > rasterize_to_pixels_3dgut_normal_fwd(
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
-    TorchTensorView viewmats,  // [..., C, 4, 4]
-    TorchTensorView intrins,  // [..., C, 4], fx, fy, cx, cy
+    const DeviceTensor2D<float4>& viewmats,  // [..., C, 4, 4]
+    const DeviceVector<float4>& intrins,  // [..., C, 4], fx, fy, cx, cy
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceTensor2D<uint2> aabb,  // [..., N] projected 2D AABB
     const uint32_t image_width,
     const uint32_t image_height,
@@ -441,14 +441,14 @@ std::tuple<
     DeviceTensor3D<float>  // median depth, optional
 > rasterize_to_pixels_2dgs_fwd(
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
-    TorchTensorView viewmats,  // [..., C, 4, 4]
-    TorchTensorView intrins,  // [..., C, 4], fx, fy, cx, cy
+    const DeviceTensor2D<float4>& viewmats,  // [..., C, 4, 4]
+    const DeviceVector<float4>& intrins,  // [..., C, 4], fx, fy, cx, cy
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceTensor2D<uint2> aabb,  // [..., N] projected 2D AABB
     const uint32_t image_width,
     const uint32_t image_height,

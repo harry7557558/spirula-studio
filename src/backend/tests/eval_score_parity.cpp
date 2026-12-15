@@ -47,8 +47,8 @@ std::vector<T> download(const T* d, size_t n) {
     return h;
 }
 
-TorchTensorView rgb(const void* p, int H, int W, uint32_t esize = 4) {
-    return TorchTensorView((uint64_t)p, esize, {(int64_t)H, (int64_t)W, 3});
+BufferView<3> rgb(const void* p, int H, int W, uint32_t esize = 4) {
+    return BufferView<3>(p, esize, {(int64_t)H, (int64_t)W, 3});
 }
 
 // A smooth photo-like image, a render of it off in colour and noise, some of
@@ -93,8 +93,8 @@ void scores(const Views& v, bool masked) {
     uint8_t* gt8 = upload(v.gt8);
     float* pred = upload(v.pred);
     uint8_t* mask = upload(v.mask);
-    const TorchTensorView mtv =
-        masked ? TorchTensorView((uint64_t)mask, 1, {(int64_t)H, (int64_t)W}) : TorchTensorView(0, 0, {});
+    const DeviceTensor2D<uint8_t> mtv =
+        masked ? DeviceTensor2D<uint8_t>(mask, H, W) : DeviceTensor2D<uint8_t>();
     const EngineImageScores d = engine_image_scores_device(rgb(gt8, H, W, 1), rgb(pred, H, W), mtv);
     std::string tag = masked ? "masked " : "";
     close((tag + "l1").c_str(), d.l1, spirula::image_l1(v.gt.data(), v.pred.data(), n, m, 3), 2e-6);
@@ -134,9 +134,8 @@ void mask_resample(int H, int W, int Hm, int Wm) {
     uint8_t* d = (uint8_t*)backend::device_malloc(((size_t)H * W + 15) / 16 * 16);
     const int64_t groups = eval_score_groups((int64_t)H * W);
     float* counts = (float*)backend::device_malloc(groups * sizeof(float));
-    eval_mask_bit0(TorchTensorView((uint64_t)s, 1, {(int64_t)Hm, (int64_t)Wm}), H, W,
-                   TorchTensorView((uint64_t)d, 1, {(int64_t)H, (int64_t)W}),
-                   TorchTensorView((uint64_t)counts, 4, {groups}));
+    eval_mask_bit0(DeviceTensor2D<uint8_t>(s, Hm, Wm), DeviceTensor2D<uint8_t>(d, H, W),
+                   DeviceVector<float>(counts, groups));
     const std::vector<uint8_t> got = download(d, (size_t)H * W);
     double total = 0;
     for (float c : download(counts, (size_t)groups)) total += c;
@@ -152,7 +151,7 @@ int bench(int W, int H) {
     uint8_t* gt8 = upload(v.gt8);
     float* pred = upload(v.pred);
     float* out = (float*)backend::device_malloc((size_t)H * W * 3 * sizeof(float));
-    const TorchTensorView none(0, 0, {});
+    const DeviceTensor2D<uint8_t> none;
     for (int rep = 0; rep < 4; ++rep) {
         backend::device_synchronize();
         auto t0 = std::chrono::steady_clock::now();

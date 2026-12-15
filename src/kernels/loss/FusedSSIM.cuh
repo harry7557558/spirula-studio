@@ -9,12 +9,12 @@
 
 
 float fused_ssim_forward(
-    TorchTensorView img1,           // [B, H, W, 3]
-    TorchTensorView img2,           // [B, H, W, 3]
-    TorchTensorView dm_dmu1,        // [B, H, W, 3] output, or null
-    TorchTensorView dm_dsigma1_sq,  // [B, H, W, 3] output, or null
-    TorchTensorView dm_dsigma12,    // [B, H, W, 3] output, or null
-    TorchTensorView ssim_loss_map,  // [B, H, W, 1] output, or null
+    BufferView<4> img1,           // [B, H, W, 3]
+    BufferView<4> img2,           // [B, H, W, 3]
+    BufferView<4> dm_dmu1,        // [B, H, W, 3] output, or null
+    BufferView<4> dm_dsigma1_sq,  // [B, H, W, 3] output, or null
+    BufferView<4> dm_dsigma12,    // [B, H, W, 3] output, or null
+    BufferView<4> ssim_loss_map,  // [B, H, W, 1] output, or null
     float ssim_loss_map_weight,
     bool inplace,
     bool is_l1
@@ -22,33 +22,33 @@ float fused_ssim_forward(
 
 
 void fused_ssim_backward(
-    TorchTensorView img1,           // [B, H, W, 3]
-    TorchTensorView img2,           // [B, H, W, 3]
+    BufferView<4> img1,           // [B, H, W, 3]
+    BufferView<4> img2,           // [B, H, W, 3]
     float dL_dmap,
-    TorchTensorView dm_dmu1,        // [B, H, W, 3] input, or null
-    TorchTensorView dm_dsigma1_sq,  // [B, H, W, 3] input, or null
-    TorchTensorView dm_dsigma12,    // [B, H, W, 3] input, or null
-    TorchTensorView dL_dimg1,       // [B, H, W, 3] output
+    BufferView<4> dm_dmu1,        // [B, H, W, 3] input, or null
+    BufferView<4> dm_dsigma1_sq,  // [B, H, W, 3] input, or null
+    BufferView<4> dm_dsigma12,    // [B, H, W, 3] input, or null
+    BufferView<4> dL_dimg1,       // [B, H, W, 3] output
     bool inplace
 );
 
 
 const float* ssim_keep_coverage(
-    TorchTensorView img1,           // [B, H, W, 3]
-    TorchTensorView img2,           // [B, H, W, 3]
-    TorchTensorView mask,           // [B, H, W] bool, or null
+    BufferView<4> img1,           // [B, H, W, 3]
+    BufferView<4> img2,           // [B, H, W, 3]
+    BufferView<4> mask,           // [B, H, W] bool, or null
     float saturation_threshold
 );
 
 
 float fused_ssim_inplace(
-    TorchTensorView img1,           // [B, H, W, 3]
-    TorchTensorView img2,           // [B, H, W, 3]
-    TorchTensorView mask,           // [B, H, W] bool, or null
+    BufferView<4> img1,           // [B, H, W, 3]
+    BufferView<4> img2,           // [B, H, W, 3]
+    BufferView<4> mask,           // [B, H, W] bool, or null
     float dL_dmap,
-    TorchTensorView dL_dimg1,       // [B, H, W, 3] output (accumulated)
+    BufferView<4> dL_dimg1,       // [B, H, W, 3] output (accumulated)
     bool return_ssim_val,
-    TorchTensorView ssim_loss_map,  // [B, H, W, 1] output, or null
+    BufferView<4> ssim_loss_map,  // [B, H, W, 1] output, or null
     float ssim_loss_map_weight,
     int ssim_loss_map_mode,
     // Positive: a pixel whose photo `img2` reaches it in any channel drops
@@ -62,12 +62,12 @@ float fused_ssim_inplace(
 
 
 float fused_ssim_inplace_async(
-    TorchTensorView img1,
-    TorchTensorView img2,
-    TorchTensorView mask,
+    BufferView<4> img1,
+    BufferView<4> img2,
+    BufferView<4> mask,
     float dL_dmap,
-    TorchTensorView dL_dimg1,
-    TorchTensorView ssim_loss_map,
+    BufferView<4> dL_dimg1,
+    BufferView<4> ssim_loss_map,
     float ssim_loss_map_weight,
     int ssim_loss_map_mode,
     float saturation_threshold,
@@ -78,25 +78,25 @@ float fused_ssim_inplace_async(
 
 
 float fused_scielab_inplace(
-    TorchTensorView img1,           // [B, H, W, 3], sRGB-encoded
-    TorchTensorView img2,           // [B, H, W, 3]
-    TorchTensorView mask,           // [B, H, W] bool, or null
+    BufferView<4> img1,           // [B, H, W, 3], sRGB-encoded
+    BufferView<4> img2,           // [B, H, W, 3]
+    BufferView<4> mask,           // [B, H, W] bool, or null
     float dL_dmap,
-    TorchTensorView dL_dimg1,       // [B, H, W, 3] output (accumulated)
+    BufferView<4> dL_dimg1,       // [B, H, W, 3] output (accumulated)
     bool return_val,
-    TorchTensorView loss_map,       // [B, H, W, 1] output (accumulated)
+    BufferView<4> loss_map,       // [B, H, W, 1] output (accumulated)
     float loss_map_weight,
     float saturation_threshold
 );
 
 
 float fused_scielab_inplace_async(
-    TorchTensorView img1,
-    TorchTensorView img2,
-    TorchTensorView mask,
+    BufferView<4> img1,
+    BufferView<4> img2,
+    BufferView<4> mask,
     float dL_dmap,
-    TorchTensorView dL_dimg1,
-    TorchTensorView loss_map,
+    BufferView<4> dL_dimg1,
+    BufferView<4> loss_map,
     float loss_map_weight,
     float saturation_threshold,
     AsyncReadout<float>& readout
@@ -104,13 +104,13 @@ float fused_scielab_inplace_async(
 
 
 float fused_flip_inplace(
-    TorchTensorView img1,           // [B, H, W, 3], sRGB-encoded
-    TorchTensorView img2,           // [B, H, W, 3]
-    TorchTensorView mask,           // [B, H, W] bool, or null
+    BufferView<4> img1,           // [B, H, W, 3], sRGB-encoded
+    BufferView<4> img2,           // [B, H, W, 3]
+    BufferView<4> mask,           // [B, H, W] bool, or null
     float dL_dmap,
-    TorchTensorView dL_dimg1,       // [B, H, W, 3] output (accumulated)
+    BufferView<4> dL_dimg1,       // [B, H, W, 3] output (accumulated)
     bool return_val,
-    TorchTensorView loss_map,       // [B, H, W, 1] output (accumulated)
+    BufferView<4> loss_map,       // [B, H, W, 1] output (accumulated)
     float loss_map_weight,
     bool map_features,
     float saturation_threshold
@@ -118,12 +118,12 @@ float fused_flip_inplace(
 
 
 float fused_flip_inplace_async(
-    TorchTensorView img1,
-    TorchTensorView img2,
-    TorchTensorView mask,
+    BufferView<4> img1,
+    BufferView<4> img2,
+    BufferView<4> mask,
     float dL_dmap,
-    TorchTensorView dL_dimg1,
-    TorchTensorView loss_map,
+    BufferView<4> dL_dimg1,
+    BufferView<4> loss_map,
     float loss_map_weight,
     bool map_features,
     float saturation_threshold,

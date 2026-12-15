@@ -58,14 +58,13 @@ __global__ void distort_image_kernel(
     }
 }
 
-// TorchTensorView -> contiguous TensorView<float, 4> for [B, H, W, C] images.
-// Used by distort/undistort so the channel count is taken from the runtime shape
-// rather than baked into a DeviceTensor3D<float> carrier (which would reject C != 1).
-static TensorView<float, 4> _bhwc_view(const TorchTensorView& tv) {
-    const auto& s = std::get<2>(tv);
-    int64_t B = s[0], H = s[1], W = s[2], C = (s.size() >= 4 ? s[3] : 1);
+// A float [B, H, W, C] image as a TensorView: the channel count is the
+// view's, chosen at run time.
+static TensorView<float, 4> _bhwc_view(const BufferView<4>& tv) {
+    const auto& s = tv.shape;
+    int64_t B = s[0], H = s[1], W = s[2], C = s[3];
     TensorView<float, 4> v;
-    v.data = (float*)std::get<0>(tv);
+    v.data = (float*)tv.data;
     v.shape[0] = B; v.shape[1] = H; v.shape[2] = W; v.shape[3] = C;
     v.strides[0] = H*W*C; v.strides[1] = W*C; v.strides[2] = C; v.strides[3] = 1;
     return v;
@@ -75,17 +74,17 @@ static TensorView<float, 4> _bhwc_view(const TorchTensorView& tv) {
 void distort_image_tensor(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
-    TorchTensorView in_image,           // [B, H, W, C] float
-    TorchTensorView out_image           // [B, H, W, C] float (must be pre-zeroed)
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
+    BufferView<4> in_image,           // [B, H, W, C] float
+    BufferView<4> out_image           // [B, H, W, C] float (must be pre-zeroed)
 ) {
-    const auto& s = std::get<2>(in_image);
+    const auto& s = in_image.shape;
     int b = s[0], h = s[1], w = s[2];
 
     #define LAUNCH(D) \
         distort_image_kernel<D, false><<<_LAUNCH_ARGS_3D(w, h, b, 16, 16, 1)>>>( \
-            cmt(camera_model), (float4*)std::get<0>(intrins), dist_coeffs, \
+            cmt(camera_model), intrins.data_ptr(), dist_coeffs, \
             _bhwc_view(in_image), _bhwc_view(out_image))
     _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
     #undef LAUNCH
@@ -96,17 +95,17 @@ void distort_image_tensor(
 void undistort_image_tensor(
     std::string camera_model,
     std::string distortion,
-    TorchTensorView intrins,            // [B, 4]
-    TorchTensorView dist_coeffs,        // [B, 8]
-    TorchTensorView in_image,           // [B, H, W, C] float
-    TorchTensorView out_image           // [B, H, W, C] float (must be pre-zeroed)
+    const DeviceVector<float4>& intrins,            // [B, 4]
+    const DeviceTensor2D<float>& dist_coeffs,        // [B, 8]
+    BufferView<4> in_image,           // [B, H, W, C] float
+    BufferView<4> out_image           // [B, H, W, C] float (must be pre-zeroed)
 ) {
-    const auto& s = std::get<2>(in_image);
+    const auto& s = in_image.shape;
     int b = s[0], h = s[1], w = s[2];
 
     #define LAUNCH(D) \
         distort_image_kernel<D, true><<<_LAUNCH_ARGS_3D(w, h, b, 16, 16, 1)>>>( \
-            cmt(camera_model), (float4*)std::get<0>(intrins), dist_coeffs, \
+            cmt(camera_model), intrins.data_ptr(), dist_coeffs, \
             _bhwc_view(in_image), _bhwc_view(out_image))
     _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
     #undef LAUNCH

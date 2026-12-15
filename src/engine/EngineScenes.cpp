@@ -72,23 +72,23 @@ std::string slot_prefix(int slot) {
     return "scene" + std::to_string(slot) + ".";
 }
 
-template<typename T>
-DeviceVector<T> upload_dv(const std::string& name, const TorchTensorView& src) {
+template<typename T, int R>
+DeviceVector<T> upload_dv(const std::string& name, const BufferView<R>& src) {
     DeviceVector<T> dv;
-    if (std::get<0>(src) == 0) return dv;
-    const int64_t n = std::get<2>(src)[0];
+    if (src.data == nullptr) return dv;
+    const int64_t n = src.shape[0];
     dv.resize_dynamic(VramCategory::Splat, name, n);
-    backend::memcpy_sync(dv.data_ptr(), (void*)std::get<0>(src),
+    backend::memcpy_sync(dv.data_ptr(), src.data,
                          (size_t)n * sizeof(T), backend::MemcpyKind::HostToDevice);
     return dv;
 }
 
 // Rows [first, first + rows of src) of a slot buffer; `width` elements a row.
-template<typename T>
-void upload_rows(T* dst, int64_t first, const TorchTensorView& src, int64_t width = 1) {
-    if (!dst || std::get<0>(src) == 0) return;
-    const int64_t n = std::get<2>(src)[0];
-    backend::memcpy_sync(dst + first * width, (void*)std::get<0>(src),
+template<typename T, int R>
+void upload_rows(T* dst, int64_t first, const BufferView<R>& src, int64_t width = 1) {
+    if (!dst || src.data == nullptr) return;
+    const int64_t n = src.shape[0];
+    backend::memcpy_sync(dst + first * width, src.data,
                          (size_t)(n * width) * sizeof(T), backend::MemcpyKind::HostToDevice);
 }
 
@@ -172,17 +172,17 @@ void engine_scene_begin_3dgs(int slot, int64_t num_splats, int num_sh, int sb_lo
 }
 
 
-void engine_scene_upload_3dgs(int slot, int64_t first, TorchTensorView means,
-                              TorchTensorView quats, TorchTensorView scales,
-                              TorchTensorView opacities, TorchTensorView features_dc,
-                              TorchTensorView features_sh) {
+void engine_scene_upload_3dgs(int slot, int64_t first, BufferView<2> means,
+                              BufferView<2> quats, BufferView<2> scales,
+                              BufferView<2> opacities, BufferView<2> features_dc,
+                              BufferView<3> features_sh) {
     ++engine().stochastic.revision;
     Scene& s = at(slot);
-    const int64_t n = std::get<2>(means)[0];
-    const auto& sh_shape = std::get<2>(features_sh);
-    if (std::get<2>(quats)[0] != n || std::get<2>(scales)[0] != n ||
-        std::get<2>(opacities)[0] != n || std::get<2>(features_dc)[0] != n ||
-        (s.num_sh > 0 && (sh_shape.size() < 2 || sh_shape[0] != n || sh_shape[1] != s.num_sh)))
+    const int64_t n = means.shape[0];
+    const auto& sh_shape = features_sh.shape;
+    if (quats.shape[0] != n || scales.shape[0] != n ||
+        opacities.shape[0] != n || features_dc.shape[0] != n ||
+        (s.num_sh > 0 && (sh_shape[0] != n || sh_shape[1] != s.num_sh)))
         throw std::runtime_error("engine_scene_upload_3dgs: row counts or SH width "
                                  "disagree with each other or the slot");
     if (first < 0 || first + n > s.max_num_splats)
@@ -192,7 +192,7 @@ void engine_scene_upload_3dgs(int slot, int64_t first, TorchTensorView means,
     upload_rows(s.world.scales.data_ptr(), first, scales);
     upload_rows(s.world.opacities.data_ptr(), first, opacities);
     upload_rows(s.world.features_dc.data_ptr(), first, features_dc);
-    const float* sh_rows = (const float*)std::get<0>(features_sh);
+    const float* sh_rows = (const float*)features_sh.data;
     if (s.num_sh > 0 && sh_rows) {
         if (s.world.sh_value_bits == 32)
             upload_rows(s.world.features_sh.data_ptr(), first, features_sh, s.num_sh);
@@ -211,28 +211,27 @@ void engine_scene_upload_3dgs(int slot, int64_t first, TorchTensorView means,
 void engine_scene_set_data_3dgs(
     int slot,
     int64_t num_splats,
-    TorchTensorView means,
-    TorchTensorView quats,
-    TorchTensorView scales,
-    TorchTensorView opacities,
-    TorchTensorView features_dc,
-    TorchTensorView features_sh,
+    BufferView<2> means,
+    BufferView<2> quats,
+    BufferView<2> scales,
+    BufferView<2> opacities,
+    BufferView<2> features_dc,
+    BufferView<3> features_sh,
     int sb_lobes,
     int sh_value_bits
 ) {
-    const int64_t max_num_splats = std::get<2>(means)[0];
-    if (std::get<2>(quats)[0] != max_num_splats ||
-        std::get<2>(scales)[0] != max_num_splats ||
-        std::get<2>(opacities)[0] != max_num_splats ||
-        std::get<2>(features_dc)[0] != max_num_splats ||
-        std::get<2>(features_sh)[0] != max_num_splats)
+    const int64_t max_num_splats = means.shape[0];
+    if (quats.shape[0] != max_num_splats ||
+        scales.shape[0] != max_num_splats ||
+        opacities.shape[0] != max_num_splats ||
+        features_dc.shape[0] != max_num_splats ||
+        features_sh.shape[0] != max_num_splats)
         throw std::runtime_error("engine_scene_set_data_3dgs: max_num_splats mismatch across splat tensors");
     if (max_num_splats < num_splats)
         throw std::runtime_error("engine_scene_set_data_3dgs: tensor size smaller than num_splats");
-    const auto& sh_shape = std::get<2>(features_sh);
-    const int num_sh = (sh_shape.size() >= 2) ? (int)sh_shape[1] : 0;
+    const int num_sh = (int)features_sh.shape[1];
     engine_scene_begin_3dgs(slot, max_num_splats, num_sh, sb_lobes,
-                            std::get<0>(features_sh) ? sh_value_bits : 32);
+                            features_sh.data ? sh_value_bits : 32);
     engine_scene_upload_3dgs(slot, 0, means, quats, scales, opacities, features_dc,
                              features_sh);
     at(slot).cur_num_splats = num_splats;
@@ -252,16 +251,16 @@ void engine_scene_set_color_space(int slot, bool enabled, int transfer,
 
 
 void engine_scene_set_background_sh(int slot, int sh_degree,
-                                   TorchTensorView coeffs, int transfer, bool is_linear) {
+                                   BufferView<2> coeffs, int transfer, bool is_linear) {
     Scene& s = at(slot);
-    if (std::get<0>(coeffs) == 0) {
+    if (coeffs.data == nullptr) {
         s.has_bg_sh = false;
         s.bg_sh_degree = 0;
         s.bg_sh_coeffs = DeviceVector<float3>{};
         return;
     }
-    const auto& shape = std::get<2>(coeffs);
-    if (sh_degree < 0 || sh_degree > 4 || std::get<1>(coeffs) != sizeof(float) ||
+    const auto& shape = coeffs.shape;
+    if (sh_degree < 0 || sh_degree > 4 || coeffs.elem_size != sizeof(float) ||
         shape.size() != 2 || shape[0] != (sh_degree + 1) * (sh_degree + 1) || shape[1] != 3)
         throw std::runtime_error("engine_scene_set_background_sh: invalid coefficient shape");
     s.bg_transfer = transfer;
@@ -273,15 +272,15 @@ void engine_scene_set_background_sh(int slot, int sh_degree,
     s.bg_sv_params = DeviceVector<float>{};
 }
 
-void engine_scene_set_background_sv(int slot, int cells, int version, TorchTensorView params,
+void engine_scene_set_background_sv(int slot, int cells, int version, BufferView<1> params,
                                    int transfer, bool is_linear) {
     Scene& s = at(slot);
     s.bg_sv_cells = 0;
     s.bg_sv_params = DeviceVector<float>{};
-    if (std::get<0>(params) == 0) return;
-    const auto& shape = std::get<2>(params);
+    if (params.data == nullptr) return;
+    const auto& shape = params.shape;
     if (cells < 1 || cells > kSvMaxCells || (version != 0 && version != 1) ||
-        std::get<1>(params) != sizeof(float) ||
+        params.elem_size != sizeof(float) ||
         shape.size() != 1 || shape[0] != (int64_t)kSvFloatsPerCell * cells)
         throw std::runtime_error("engine_scene_set_background_sv: invalid parameter shape");
     s.has_bg_sh = false;
@@ -420,17 +419,17 @@ void* scene_field(Scene& s, const std::string& field, size_t& elem_bytes,
 
 
 void engine_scene_update(int slot, const std::string& field,
-                         TorchTensorView data) {
+                         BufferView<2> data) {
     ++engine().stochastic.revision;
     Scene& s = at(slot);
     if (!s.loaded)
         throw std::runtime_error("engine_scene_update: slot holds no model");
     if (field == "features_sh" && s.world.sh_value_bits != 32) {
-        if (std::get<0>(data) == 0) return;
-        if (std::get<2>(data)[0] != s.max_num_splats)
+        if (data.data == nullptr) return;
+        if (data.shape[0] != s.max_num_splats)
             throw std::runtime_error("engine_scene_update: features_sh row count "
                                      "does not match the slot");
-        const float* rows = (const float*)std::get<0>(data);
+        const float* rows = (const float*)data.data;
         if (s.world.sh_value_bits == 8)
             encode_sh_rows(s.world.features_sh_quant8, rows, s.max_num_splats, s.num_sh, false);
         else
@@ -442,11 +441,11 @@ void engine_scene_update(int slot, const std::string& field,
     void* dst = scene_field(s, field, elem_bytes, count);
     if (!dst)
         throw std::runtime_error("engine_scene_update: no such field: " + field);
-    if (std::get<0>(data) == 0 || elem_bytes == 0) return;
-    if (std::get<2>(data)[0] != count)
+    if (data.data == nullptr || elem_bytes == 0) return;
+    if (data.shape[0] != count || (size_t)data.shape[1] * data.elem_size != elem_bytes)
         throw std::runtime_error("engine_scene_update: " + field +
-                                 " row count does not match the slot");
-    backend::memcpy_sync(dst, (void*)std::get<0>(data),
+                                 " rows do not match the slot");
+    backend::memcpy_sync(dst, data.data,
                          (size_t)count * elem_bytes,
                          backend::MemcpyKind::HostToDevice);
 }

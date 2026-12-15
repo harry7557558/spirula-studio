@@ -112,23 +112,22 @@ __global__ void ppisp_forward_kernel(
 /*[AutoHeaderGeneratorExport]*/
 void ppisp_forward(
     DeviceTensor3D<float3> in_image,    // [B, H, W, 3]
-    TorchTensorView ppisp_params,       // [N_cam or B, PPISP_NUM_PARAMS]
-    TorchTensorView intrins,            // [B, 4]
+    const DeviceTensor2D<float>& ppisp_params,       // [N_cam or B, PPISP_NUM_PARAMS]
+    const DeviceVector<float4>& intrins,            // [B, 4]
     const float actual_image_width,
     const float actual_image_height,
     std::string param_type,
-    TorchTensorView cam_indices,        // [B] int32, or null -> identity (ppisp_params is [B,P])
+    const DeviceVector<int32_t>& cam_indices,        // [B] int32, or null -> identity (ppisp_params is [B,P])
     DeviceTensor3D<float3> out_image    // [B, H, W, 3]
 ) {
     long b = in_image.size<0>(), h = in_image.size<1>(), w = in_image.size<2>();
-    const int* cam_idx_ptr = (std::get<0>(cam_indices) == 0) ?
-        nullptr : (const int*)std::get<0>(cam_indices);
+    const int* cam_idx_ptr = cam_indices.data_ptr();
     const PpispParamSpec spec = ppisp_param_spec(param_type);
     _with_ppisp_layout(spec.layout, [&](auto L) {
         ppisp_forward_kernel<L.value><<<_LAUNCH_ARGS_2D(h*w, b, 256, 1)>>>(
             _dt3d_to_tv4<float>(in_image),
-            (float*)std::get<0>(ppisp_params),
-            (float4*)std::get<0>(intrins),
+            ppisp_params.data_ptr(),
+            intrins.data_ptr(),
             actual_image_width,
             actual_image_height,
             cam_idx_ptr,
@@ -236,32 +235,31 @@ __global__ void ppisp_backward_kernel(
 /*[AutoHeaderGeneratorExport]*/
 void ppisp_backward(
     DeviceTensor3D<float3> in_image,    // [B, H, W, 3]
-    TorchTensorView ppisp_params,       // [N_cam or B, PPISP_NUM_PARAMS]
-    TorchTensorView intrins,            // [B, 4]
+    const DeviceTensor2D<float>& ppisp_params,       // [N_cam or B, PPISP_NUM_PARAMS]
+    const DeviceVector<float4>& intrins,            // [B, 4]
     const float actual_image_width,
     const float actual_image_height,
     DeviceTensor3D<float3> v_out_image, // [B, H, W, 3]
     std::string param_type,
-    TorchTensorView cam_indices,        // [B] int32, or null -> identity
+    const DeviceVector<int32_t>& cam_indices,        // [B] int32, or null -> identity
     DeviceTensor3D<float3> v_in_image,  // [B, H, W, 3]
-    TorchTensorView v_ppisp_params      // [N_cam or B, PPISP_NUM_PARAMS] (must be pre-zeroed)
+    const DeviceTensor2D<float>& v_ppisp_params      // [N_cam or B, PPISP_NUM_PARAMS] (must be pre-zeroed)
 ) {
     long b = in_image.size<0>(), h = in_image.size<1>(), w = in_image.size<2>();
-    const int* cam_idx_ptr = (std::get<0>(cam_indices) == 0) ?
-        nullptr : (const int*)std::get<0>(cam_indices);
+    const int* cam_idx_ptr = cam_indices.data_ptr();
     const PpispParamSpec spec = ppisp_param_spec(param_type);
     _with_ppisp_layout(spec.layout, [&](auto L) {
         ppisp_backward_kernel<L.value><<<_LAUNCH_ARGS_2D(h*w, b, 64, 1)>>>(
             _dt3d_to_tv4<float>(in_image),
-            (float*)std::get<0>(ppisp_params),
-            (float4*)std::get<0>(intrins),
+            ppisp_params.data_ptr(),
+            intrins.data_ptr(),
             actual_image_width,
             actual_image_height,
             cam_idx_ptr,
             spec.clamp_output,
             _dt3d_to_tv4<float>(v_out_image),
             _dt3d_to_tv4<float>(v_in_image),
-            (float*)std::get<0>(v_ppisp_params)
+            v_ppisp_params.data_ptr()
         );
     });
     CHECK_DEVICE_ERROR(cudaGetLastError());
@@ -356,34 +354,34 @@ __global__ void compute_ppisp_regularization_forward_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void compute_ppsip_regularization_forward(
-    TorchTensorView ppisp_params,       // [B, PPISP_NUM_PARAMS]
+    const DeviceTensor2D<float>& ppisp_params,       // [B, PPISP_NUM_PARAMS]
     const std::array<float, (int)PPISPRegLossIndex::length> loss_weights_0,
     std::string param_type,
     bool exposure_arithmetic_mean,      // log2(mean gain) = 0, else mean(log2 gain) = 0
-    TorchTensorView losses,             // [PPISPRegLossIndex::length] (must be pre-zeroed)
-    TorchTensorView raw_losses          // [B+1, RawPPISPRegLossIndex::length] (must be pre-zeroed)
+    const DeviceVector<float>& losses,             // [PPISPRegLossIndex::length] (must be pre-zeroed)
+    const DeviceTensor2D<float>& raw_losses          // [B+1, RawPPISPRegLossIndex::length] (must be pre-zeroed)
 ) {
     FixedArray<float, (int)PPISPRegLossIndex::length> loss_weights =
         *reinterpret_cast<const FixedArray<float, (int)PPISPRegLossIndex::length>*>(loss_weights_0.data());
 
-    long B = std::get<2>(ppisp_params)[0];
+    long B = ppisp_params.size<0>();
     const PpispParamSpec spec = ppisp_param_spec(param_type);
 
     _with_ppisp_reg_mode(spec.layout, exposure_arithmetic_mean, [&](auto L, auto A) {
         compute_raw_ppisp_regularization_forward_kernel<L.value, A.value>
         <<<_LAUNCH_ARGS_1D(B, WARP_SIZE)>>>(
             B,
-            (float*)std::get<0>(ppisp_params),
-            (float*)std::get<0>(raw_losses)
+            ppisp_params.data_ptr(),
+            raw_losses.data_ptr()
         );
         CHECK_DEVICE_ERROR(cudaGetLastError());
 
         compute_ppisp_regularization_forward_kernel<L.value, A.value>
         <<<1, 1>>>(
             B,
-            (float*)std::get<0>(raw_losses) + B * spec.num_raw_losses,
+            raw_losses.data_ptr() + B * spec.num_raw_losses,
             loss_weights,
-            (float*)std::get<0>(losses)
+            losses.data_ptr()
         );
         CHECK_DEVICE_ERROR(cudaGetLastError());
     });
@@ -484,18 +482,18 @@ __global__ void compute_ppisp_regularization_backward_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void compute_ppsip_regularization_backward(
-    TorchTensorView ppisp_params,       // [B, PPISP_NUM_PARAMS]
+    const DeviceTensor2D<float>& ppisp_params,       // [B, PPISP_NUM_PARAMS]
     const std::array<float, (int)PPISPRegLossIndex::length> loss_weights_0,
-    TorchTensorView raw_losses,         // [B+1, RawPPISPRegLossIndex::length]
-    TorchTensorView v_losses,           // [PPISPRegLossIndex::length]
+    const DeviceTensor2D<float>& raw_losses,         // [B+1, RawPPISPRegLossIndex::length]
+    const DeviceVector<float>& v_losses,           // [PPISPRegLossIndex::length]
     std::string param_type,
     bool exposure_arithmetic_mean,
-    TorchTensorView v_ppisp_params      // [B, PPISP_NUM_PARAMS] (must be pre-zeroed)
+    const DeviceTensor2D<float>& v_ppisp_params      // [B, PPISP_NUM_PARAMS] (must be pre-zeroed)
 ) {
     FixedArray<float, (int)PPISPRegLossIndex::length> loss_weights =
         *reinterpret_cast<const FixedArray<float, (int)PPISPRegLossIndex::length>*>(loss_weights_0.data());
 
-    long B = std::get<2>(ppisp_params)[0];
+    long B = ppisp_params.size<0>();
     const PpispParamSpec spec = ppisp_param_spec(param_type);
 
     // v_raw_losses is a small scratch buffer
@@ -507,9 +505,9 @@ void compute_ppsip_regularization_backward(
         compute_ppisp_regularization_backward_kernel<L.value, A.value>
         <<<1, 1>>>(
             B,
-            (float*)std::get<0>(raw_losses) + B * spec.num_raw_losses,
+            raw_losses.data_ptr() + B * spec.num_raw_losses,
             loss_weights,
-            (float*)std::get<0>(v_losses),
+            v_losses.data_ptr(),
             v_raw_losses
         );
         CHECK_DEVICE_ERROR(cudaGetLastError());
@@ -517,9 +515,9 @@ void compute_ppsip_regularization_backward(
         compute_raw_ppisp_regularization_backward_kernel<L.value, A.value>
         <<<_LAUNCH_ARGS_1D(B, WARP_SIZE)>>>(
             B,
-            (float*)std::get<0>(ppisp_params),
+            ppisp_params.data_ptr(),
             v_raw_losses,
-            (float*)std::get<0>(v_ppisp_params)
+            v_ppisp_params.data_ptr()
         );
         CHECK_DEVICE_ERROR(cudaGetLastError());
     });

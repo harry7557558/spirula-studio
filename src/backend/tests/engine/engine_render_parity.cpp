@@ -41,10 +41,10 @@ T* upload(const std::vector<T>& host) {
     return d;
 }
 
-TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
-TorchTensorView ttv_null() { return std::make_tuple((uint64_t)0, 4u, std::vector<int64_t>{0}); }
 
 int main(int argc, char** argv) {
     if (argc != 3 ||
@@ -132,15 +132,15 @@ int main(int argc, char** argv) {
         engine_copy_render_to_host(
             ttv(rgb.data(), {C, H, W, 3}), ttv(depth.data(), {C, H, W, 1}),
             ttv(Ts.data(), {C, H, W, 1}), ttv(raw.data(), {C, H, W, 3}),
-            ttv_null());
+            {});
         acc.insert(acc.end(), rgb.begin(), rgb.end());
         acc.insert(acc.end(), depth.begin(), depth.end());
         acc.insert(acc.end(), Ts.begin(), Ts.end());
         acc.insert(acc.end(), raw.begin(), raw.end());
         if (want_median) {
             std::vector<float> med(C * H * W);
-            engine_copy_render_to_host(ttv_null(), ttv_null(), ttv_null(),
-                                       ttv_null(),
+            engine_copy_render_to_host({}, {}, {},
+                                       {},
                                        ttv(med.data(), {C, H, W, 1}));
             acc.insert(acc.end(), med.begin(), med.end());
         }
@@ -229,14 +229,13 @@ int main(int argc, char** argv) {
         auto& depth_t = std::get<1>(engine().fwd.renders);
         float* d_normals =
             (float*)backend::device_malloc((size_t)C * H * W * 3 * 4);
-        depth_to_normal_forward_tv(
+        depth_to_normal_forward(
             ortho ? "ORTHOGRAPHIC" : "PINHOLE", ortho ? "NONE" : "OPENCV",
-            ttv(engine().camera.intrins.data_ptr(), {C, 4}),
-            ttv(engine().camera.dist_coeffs.data_ptr(),
-                {C, kCameraDistortionParams}),
-            /*is_ray_depth=*/true,
-            ttv(depth_t.data_ptr(), {C, H, W, 1}),
-            ttv(d_normals, {C, H, W, 3}));
+            DeviceVector<float4>(engine().camera.intrins.data_ptr(), C),
+            DeviceTensor2D<float>(engine().camera.dist_coeffs.data_ptr(), C,
+                                  kCameraDistortionParams),
+            /*is_ray_depth=*/true, DeviceTensor3D<float>(depth_t.data_ptr(), C, H, W),
+            DeviceTensor3D<float3>((float3*)d_normals, C, H, W));
         backend::device_synchronize();
         std::vector<float> normals(C * H * W * 3);
         backend::memcpy_sync(normals.data(), d_normals,
@@ -318,14 +317,16 @@ int main(int argc, char** argv) {
         for (int mode = 0; mode < 4; mode++) {
             bool cams = mode % 2 == 0;
             engine_blit_view(
-                "rgb", ttv(rgb_t.data_ptr(), {H, W, 3}),
-                ttv(depth_t.data_ptr(), {H, W, 1}), ttv(d_Ts, {H, W, 1}),
+                "rgb", DeviceTensor3D<float>((float*)rgb_t.data_ptr(), H, W, 3),
+                DeviceTensor3D<float>(depth_t.data_ptr(), H, W, 1),
+                DeviceTensor3D<float>(d_Ts, H, W, 1),
                 /*alpha_is_transmittance=*/true, mode >= 2 ? 4 : 0,
-                mode >= 2 ? "NONE" : "OPENCV", ttv(d_vi, {1, 4}), ttv(d_vm, {4, 4}),
-                ttv(d_vd, {1, kCameraDistortionParams}),
+                mode >= 2 ? "NONE" : "OPENCV", DeviceVector<float4>((float4*)d_vi, 1),
+                DeviceTensor2D<float>(d_vm, 4, 4),
+                DeviceTensor2D<float>(d_vd, 1, kCameraDistortionParams),
                 /*show_training_cameras=*/cams, /*show_overlay=*/true,
                 /*grid_dist=*/3.0f, 0.2f, -0.1f, 0.0f,
-                ttv(d_out, {H, W, 3}));
+                DeviceTensor3D<uint8_t>(d_out, H, W, 3));
             backend::device_synchronize();
             if (const char* err = backend::last_error()) {
                 std::fprintf(stderr, "backend error (blit %d): %s\n", mode,

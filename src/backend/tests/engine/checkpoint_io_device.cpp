@@ -52,11 +52,9 @@ void check_truncated_load(const fs::path& root) {
     engine_reset();
     float means[]{0, 0, 3, 1, 0, 4}, quats[]{1, 0, 0, 0, 1, 0, 0, 0};
     float scales[]{-2, -2, -2, -2, -2, -2}, opacity[]{0, 0}, color[6]{}, sh[18]{};
-    auto view = [](float* p, std::vector<int64_t> shape) -> TorchTensorView {
-        return {reinterpret_cast<uint64_t>(p), 4, std::move(shape)};
-    };
-    set_data_3dgs(2, view(means, {2, 3}), view(quats, {2, 4}), view(scales, {2, 3}),
-                  view(opacity, {2, 1}), view(color, {2, 3}), view(sh, {2, 3, 3}), 0);
+    auto view = [](float* p, int64_t width) { return BufferView<2>(p, 4, {2, width}); };
+    set_data_3dgs(2, view(means, 3), view(quats, 4), view(scales, 3),
+                  view(opacity, 1), view(color, 3), BufferView<3>(sh, 4, {2, 3, 3}), 0);
     engine_ensure_optim_state(32, 32, 32, false);
     engine_save_checkpoint(root.string(), true, 97);
     const auto tar = root / "state.tar";

@@ -3,10 +3,6 @@
 
 #include <core/Common.cuh>
 
-#ifndef NO_TORCH
-#define NO_TORCH
-#endif
-
 #include "core/GradQuant.cuh"
 #include "kernels/projection/ProjectionBwdQuantGrad.cuh"   // GradQuantBuffers struct
 

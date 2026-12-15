@@ -196,49 +196,32 @@ void _ensure_bg_skybox_optim_state() {
     bg.sh_optim_initialized = true;
 }
 
-static inline DeviceTensorFloatND _sh_slice_fnd(float3* base, int64_t n) {
-    // TorchTensorView convention: trailing dim is the per-cell element shape.
-    // T=float so we need s.back()*element_size == sizeof(float) -> trailing 1.
-    TorchTensorView tv((uint64_t)base, 4, {n, 3LL, 1LL});
-    return DeviceTensorFloatND(tv);
+static inline DeviceTensorFloat2D _sh_slice_fnd(float3* base, int64_t n) {
+    return DeviceVector<float3>(base, n);
 }
 
-static inline DeviceTensorFloatND _flat_fnd(float* base, int64_t n) {
-    return DeviceTensorFloatND(TorchTensorView((uint64_t)base, 4, {n, 1LL}));
+static inline DeviceTensorFloat2D _flat_fnd(float* base, int64_t n) {
+    return DeviceVector<float>(base, n);
 }
 
-// Build the (viewmats, intrins, dist_coeffs, sh_coeffs) TorchTensorView pack
-// used by render_background_sh_{forward,backward}. The engine's camera state
-// already holds per-batch data (set_camera_params copies in one row per batch
-// image), so we pass it as a flat [B, ...] tensor with no extra gather — the
-// SH kernel does NOT use cam_indices, because that's a global-camera-id
-// lookup that would index past the [B] buffer.
-struct BgShViews {
-    TorchTensorView viewmats, intrins, dist_coeffs, sh_coeffs;
+// The first C_batch rows of the engine's camera tables, as the skybox
+// launchers take them. set_camera_params copies one row per batch image, so
+// there is no gather: the kernels index [B] directly, not by camera id.
+struct BgCamViews {
+    DeviceTensor2D<float4> viewmats;
+    DeviceVector<float4> intrins;
+    DeviceTensor2D<float> dist_coeffs;
 };
-static BgShViews _engine_bg_sh_views(int C_batch) {
-    auto& bg = engine().background;
-    BgShViews v;
-    v.viewmats = TorchTensorView(
-        (uint64_t)engine().camera.viewmats.data_ptr(), 4,
-        {(int64_t)C_batch, 4LL, 4LL});
-    v.intrins = TorchTensorView(
-        (uint64_t)engine().camera.intrins.data_ptr(), 4,
-        {(int64_t)C_batch, 4LL});
-    if (engine().camera.dist_coeffs.data_ptr() != nullptr) {
-        v.dist_coeffs = TorchTensorView(
-            (uint64_t)engine().camera.dist_coeffs.data_ptr(), 4,
-            {(int64_t)C_batch, (int64_t)kCameraDistortionParams});
-    } else {
-        v.dist_coeffs = TorchTensorView(0, 4, {0LL, (int64_t)kCameraDistortionParams});
-    }
-    v.sh_coeffs = _dv_tv(bg.sh_coeffs);
-    return v;
+static BgCamViews _engine_bg_cam_views(int C_batch) {
+    const auto& cam = engine().camera;
+    float* dist = cam.dist_coeffs.data_ptr();
+    return {DeviceTensor2D<float4>(cam.viewmats.data_ptr(), C_batch, 4),
+            DeviceVector<float4>(cam.intrins.data_ptr(), C_batch),
+            DeviceTensor2D<float>(dist, dist ? C_batch : 0, kCameraDistortionParams)};
 }
 
-static TorchTensorView _sv_lse_tv(const DeviceVector<float>& lse, int C_batch, int H, int W) {
-    return TorchTensorView((uint64_t)lse.data_ptr(), 4,
-                           {(int64_t)C_batch, (int64_t)H, (int64_t)W});
+static DeviceTensor3D<float> _sv_lse(const DeviceVector<float>& lse, int C_batch, int H, int W) {
+    return DeviceTensor3D<float>(lse.data_ptr(), C_batch, H, W);
 }
 
 // The skybox for the bound cameras into `img` (slot's phase), and for the
@@ -249,32 +232,31 @@ static void _bg_render_skybox(DeviceTensor3D<float3>& img, PoolSlot slot, bool w
     const int H = engine().camera.height;
     const int W = engine().camera.width;
     img.resize(slot, C_batch, H, W);
-    BgShViews vs = _engine_bg_sh_views(C_batch);
+    BgCamViews vs = _engine_bg_cam_views(C_batch);
     if (bg.mode == EngineBackground::Mode::Image) {
         BackgroundImageFrame frame;
         std::copy(bg.image_rot, bg.image_rot + 9, frame.rot);
         render_background_image_forward(
             W, H, engine().camera.model_str, engine().camera.distortion_str,
             bg.image_w, bg.image_h, vs.viewmats, vs.intrins, vs.dist_coeffs,
-            _dv_tv(bg.image), _dv_tv(bg.image_lut), frame, _dt3d_tv(img));
+            bg.image, bg.image_lut, frame, img);
         return;
     }
     if (bg.mode == EngineBackground::Mode::Sh) {
         render_background_sh_forward(
             W, H, engine().camera.model_str, engine().camera.distortion_str,
-            bg.sh_degree, vs.viewmats, vs.intrins, vs.dist_coeffs,
-            vs.sh_coeffs, _dt3d_tv(img));
+            bg.sh_degree, vs.viewmats, vs.intrins, vs.dist_coeffs, bg.sh_coeffs, img);
         return;
     }
-    TorchTensorView lse = _tv_null();
+    DeviceTensor3D<float> lse;
     if (with_lse) {
         bg.bwd_lse.resize(PoolSlot::EngBgSkySvLse, (int64_t)C_batch * H * W);
-        lse = _sv_lse_tv(bg.bwd_lse, C_batch, H, W);
+        lse = _sv_lse(bg.bwd_lse, C_batch, H, W);
     }
     render_background_sv_forward(
         W, H, engine().camera.model_str, engine().camera.distortion_str,
         bg.sv_cells, bg.sv_version, vs.viewmats, vs.intrins, vs.dist_coeffs,
-        _dv_tv(bg.sv_params), _dt3d_tv(img), lse);
+        bg.sv_params, img, lse);
 }
 
 // The forward's image was a slice of the intersect phase, dead since the
@@ -400,7 +382,7 @@ void _engine_background_forward() {
     post_rgb.resize(PoolSlot::EngBgSkyRgbPost, C_batch, H, W);
     appearance_chain_forward(p, _engine_image_view(bg.fwd_pre_blend_rgb, PixelFormat::F32),
                              engine().fwd.render_Ts,
-                             _engine_image_view(post_rgb, PixelFormat::F32), _tv_null());
+                             _engine_image_view(post_rgb, PixelFormat::F32), {});
     fwd_rgb_tensor = post_rgb;
 }
 
@@ -428,20 +410,19 @@ void _engine_background_skybox_backward(const AppearanceChainParams& p,
     grad.draw_mask = p.bg_mask;
     grad.mask_h = p.bg_mask_h;
     grad.mask_w = p.bg_mask_w;
-    BgShViews vs = _engine_bg_sh_views(C_batch);
-    const TorchTensorView image = _dt3d_tv(bg.bwd_background);
+    BgCamViews vs = _engine_bg_cam_views(C_batch);
     if (sv) {
         render_background_sv_backward(
             W, H, engine().camera.model_str, engine().camera.distortion_str, bg.sv_cells,
-            bg.sv_version, vs.viewmats, vs.intrins, vs.dist_coeffs, _dv_tv(bg.sv_params),
-            image, _sv_lse_tv(bg.bwd_lse, C_batch, H, W), grad,
-            TorchTensorView((uint64_t)v_params, 4, {n}));
+            bg.sv_version, vs.viewmats, vs.intrins, vs.dist_coeffs, bg.sv_params,
+            bg.bwd_background, _sv_lse(bg.bwd_lse, C_batch, H, W), grad,
+            DeviceVector<float>(v_params, n));
         return;
     }
     render_background_sh_backward(
         W, H, engine().camera.model_str, engine().camera.distortion_str,
-        bg.sh_degree, vs.viewmats, vs.intrins, vs.dist_coeffs, image, grad,
-        TorchTensorView((uint64_t)v_params, 4, {n / 3, 3LL}));
+        bg.sh_degree, vs.viewmats, vs.intrins, vs.dist_coeffs, bg.bwd_background, grad,
+        DeviceVector<float3>((float3*)v_params, n / 3));
 }
 
 
@@ -450,13 +431,13 @@ void _engine_background_skybox_backward(const AppearanceChainParams& p,
 // added into v_render_Ts, overexposure_reg folded in on the composite.
 // ============================================================================
 void _engine_background_backward_hook(
-    TorchTensorView v_render_rgb,   // [C, H, W, 3] in/out (post-blend in; pre-blend out)
-    TorchTensorView v_render_Ts,    // [C, H, W, 1] in/out (accumulate blend's v_T)
+    const DeviceTensor3D<float3>& v_render_rgb,  // [C, H, W] in/out (post-blend in; pre-blend out)
+    const DeviceTensor3D<float>& v_render_Ts,    // [C, H, W] in/out (accumulate blend's v_T)
     float overexposure_reg_weight
 ) {
     auto& bg = engine().background;
     if (!bg.enabled) return;
-    if (std::get<0>(v_render_rgb) == 0 || std::get<0>(v_render_Ts) == 0) return;
+    if (v_render_rgb.data_ptr() == nullptr || v_render_Ts.data_ptr() == nullptr) return;
     if (engine().camera.num <= 0) return;
 
     // The forward hook must have run earlier this step; skip if it did not
@@ -468,9 +449,8 @@ void _engine_background_backward_hook(
     p.overexposure_weight = overexposure_reg_weight;
     if (p.bg == AppearanceBg::Image) p.bg_image = _engine_background_bwd_image();
     appearance_chain_backward(p, _engine_image_view(bg.fwd_pre_blend_rgb, PixelFormat::F32),
-                              engine().fwd.render_Ts, DeviceTensor3D<float3>(v_render_rgb),
-                              DeviceTensor3D<float>(v_render_Ts));
-    _engine_background_skybox_backward(p, (const float*)std::get<0>(v_render_rgb));
+                              engine().fwd.render_Ts, v_render_rgb, v_render_Ts);
+    _engine_background_skybox_backward(p, (const float*)v_render_rgb.data_ptr());
 }
 
 

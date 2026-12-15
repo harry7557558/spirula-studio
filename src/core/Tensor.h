@@ -65,12 +65,42 @@ inline std::pair<const char*, size_t> npy_scalar_descr(NpyScalar t) {
 }
 
 
-// Use this to communicate with Python, without need to compile/link ATen/LibTorch
-typedef std::tuple<
-    uint64_t,  // data_ptr
-    uint32_t,  // element_size
-    std::vector<int64_t>  // shape
-> TorchTensorView;
+// Non-owning host-side view of a buffer whose element type is chosen at run
+// time (a PixelFormat image, or host-or-device input). `shape` counts
+// `elem_size`-byte elements, channels last; fixed types take DeviceTensor*D.
+template<int R>
+struct BufferView {
+    static_assert(R >= 1, "BufferView: rank must be at least 1");
+    void* data = nullptr;
+    uint32_t elem_size = 0;
+    std::array<int64_t, R> shape{};
+
+    BufferView() = default;
+    // A braced shape of any other rank fails to compile, unlike std::array.
+    template<size_t M>
+    BufferView(const void* p, uint32_t size, const int64_t (&dims)[M])
+        : data(const_cast<void*>(p)), elem_size(size) {
+        static_assert(M == (size_t)R, "BufferView: shape has the wrong rank");
+        for (int i = 0; i < R; ++i) shape[i] = dims[i];
+    }
+
+    int64_t numel() const {
+        int64_t n = 1;
+        for (int64_t d : shape) n *= d;
+        return n;
+    }
+    size_t bytes() const { return (size_t)numel() * elem_size; }
+};
+
+template<size_t M>
+BufferView(const void*, uint32_t, const int64_t (&)[M]) -> BufferView<(int)M>;
+
+// A typed tensor over a view: the last view dim times its element size must
+// be sizeof(T), or the view holds T itself. A null view gives an empty tensor.
+inline void check_view_element(const void* data, int64_t bytes, size_t want) {
+    if (data != nullptr && bytes != (int64_t)want)
+        throw std::runtime_error("Element size mismatch");
+}
 
 
 namespace spirula {
@@ -849,7 +879,7 @@ inline void freeAllDeviceMemory() {
 }
 
 
-// 1D device vector -- non-owning view; memory owned by DevicePool or PyTorch.
+// 1D device vector -- non-owning view; memory owned by DevicePool or the caller.
 template<typename T>
 class DeviceVector {
 protected:
@@ -868,18 +898,13 @@ public:
     }
 
     DeviceVector() : _numel(0), _data_ptr(nullptr) {}
+    DeviceVector(T* p, int64_t numel) : _numel(numel), _data_ptr(p) {}
 
-    DeviceVector(const TorchTensorView& view) {
-        _data_ptr = (T*)std::get<0>(view);
-        uint32_t element_size = std::get<1>(view);
-        std::vector<int64_t> shape = std::get<2>(view);
-        if (shape.size() == 1)
-            shape.push_back(1);
-        if (shape.size() != 2)
-            throw std::runtime_error("Expected 2D tensor view with channel-last layout");
-        if (shape[1] * element_size != sizeof(T))
-            throw std::runtime_error("Element size mismatch");
-        _numel = shape[0];
+    DeviceVector(const BufferView<1>& v) : _numel(v.shape[0]), _data_ptr((T*)v.data) {
+        check_view_element(v.data, v.elem_size, sizeof(T));
+    }
+    DeviceVector(const BufferView<2>& v) : _numel(v.shape[0]), _data_ptr((T*)v.data) {
+        check_view_element(v.data, v.shape[1] * v.elem_size, sizeof(T));
     }
 
     // shallow copy
@@ -936,7 +961,7 @@ public:
 };
 
 
-// 2D device tensor -- non-owning view; memory owned by DevicePool or PyTorch.
+// 2D device tensor -- non-owning view; memory owned by DevicePool or the caller.
 template<typename T>
 class DeviceTensor2D {
 protected:
@@ -963,19 +988,16 @@ public:
     }
 
     DeviceTensor2D() : _numel_0(0), _numel_1(0), _data_ptr(nullptr) {}
+    DeviceTensor2D(T* p, int64_t numel_0, int64_t numel_1)
+        : _numel_0(numel_0), _numel_1(numel_1), _data_ptr(p) {}
 
-    DeviceTensor2D(const TorchTensorView& view) {
-        _data_ptr = (T*)std::get<0>(view);
-        uint32_t element_size = std::get<1>(view);
-        std::vector<int64_t> shape = std::get<2>(view);
-        if (shape.size() == 2)
-            shape.push_back(1);
-        if (shape.size() != 3)
-            throw std::runtime_error("Expected 3D tensor view with channel-last layout");
-        if (shape[2] * element_size != sizeof(T))
-            throw std::runtime_error("Element size mismatch");
-        _numel_0 = shape[0];
-        _numel_1 = shape[1];
+    DeviceTensor2D(const BufferView<2>& v)
+        : _numel_0(v.shape[0]), _numel_1(v.shape[1]), _data_ptr((T*)v.data) {
+        check_view_element(v.data, v.elem_size, sizeof(T));
+    }
+    DeviceTensor2D(const BufferView<3>& v)
+        : _numel_0(v.shape[0]), _numel_1(v.shape[1]), _data_ptr((T*)v.data) {
+        check_view_element(v.data, v.shape[2] * v.elem_size, sizeof(T));
     }
 
     // shallow copy
@@ -1036,7 +1058,7 @@ public:
 };
 
 
-// 3D device tensor -- non-owning view; memory owned by DevicePool or PyTorch.
+// 3D device tensor -- non-owning view; memory owned by DevicePool or the caller.
 template<typename T>
 class DeviceTensor3D {
 protected:
@@ -1065,20 +1087,18 @@ public:
     }
 
     DeviceTensor3D() : _numel_0(0), _numel_1(0), _numel_2(0), _data_ptr(nullptr) {}
+    DeviceTensor3D(T* p, int64_t numel_0, int64_t numel_1, int64_t numel_2)
+        : _numel_0(numel_0), _numel_1(numel_1), _numel_2(numel_2), _data_ptr(p) {}
 
-    DeviceTensor3D(const TorchTensorView& view) {
-        _data_ptr = (T*)std::get<0>(view);
-        uint32_t element_size = std::get<1>(view);
-        std::vector<int64_t> shape = std::get<2>(view);
-        if (shape.size() == 3)
-            shape.push_back(1);
-        if (shape.size() != 4)
-            throw std::runtime_error("Expected 4D tensor view with channel-last layout");
-        if (shape[3] * element_size != sizeof(T))
-            throw std::runtime_error("Element size mismatch");
-        _numel_0 = shape[0];
-        _numel_1 = shape[1];
-        _numel_2 = shape[2];
+    DeviceTensor3D(const BufferView<3>& v)
+        : _numel_0(v.shape[0]), _numel_1(v.shape[1]), _numel_2(v.shape[2]),
+          _data_ptr((T*)v.data) {
+        check_view_element(v.data, v.elem_size, sizeof(T));
+    }
+    DeviceTensor3D(const BufferView<4>& v)
+        : _numel_0(v.shape[0]), _numel_1(v.shape[1]), _numel_2(v.shape[2]),
+          _data_ptr((T*)v.data) {
+        check_view_element(v.data, v.shape[3] * v.elem_size, sizeof(T));
     }
 
     // shallow copy
@@ -1132,7 +1152,7 @@ public:
 };
 
 
-// 5D device tensor -- non-owning view; memory owned by DevicePool or PyTorch.
+// 5D device tensor -- non-owning view; memory owned by DevicePool or the caller.
 // Channel-last expected (last dim packs into sizeof(T)); fits bilagrid [N,C,L,H,W]
 // when each cell is a single float.
 template<typename T>
@@ -1169,21 +1189,15 @@ public:
     DeviceTensor5D() : _numel_0(0), _numel_1(0), _numel_2(0), _numel_3(0), _numel_4(0),
         _data_ptr(nullptr) {}
 
-    DeviceTensor5D(const TorchTensorView& view) {
-        _data_ptr = (T*)std::get<0>(view);
-        uint32_t element_size = std::get<1>(view);
-        std::vector<int64_t> shape = std::get<2>(view);
-        if (shape.size() == 5)
-            shape.push_back(1);
-        if (shape.size() != 6)
-            throw std::runtime_error("Expected 6D tensor view with channel-last layout");
-        if (shape[5] * element_size != sizeof(T))
-            throw std::runtime_error("Element size mismatch");
-        _numel_0 = shape[0];
-        _numel_1 = shape[1];
-        _numel_2 = shape[2];
-        _numel_3 = shape[3];
-        _numel_4 = shape[4];
+    DeviceTensor5D(const BufferView<5>& v)
+        : _numel_0(v.shape[0]), _numel_1(v.shape[1]), _numel_2(v.shape[2]),
+          _numel_3(v.shape[3]), _numel_4(v.shape[4]), _data_ptr((T*)v.data) {
+        check_view_element(v.data, v.elem_size, sizeof(T));
+    }
+    DeviceTensor5D(const BufferView<6>& v)
+        : _numel_0(v.shape[0]), _numel_1(v.shape[1]), _numel_2(v.shape[2]),
+          _numel_3(v.shape[3]), _numel_4(v.shape[4]), _data_ptr((T*)v.data) {
+        check_view_element(v.data, v.shape[5] * v.elem_size, sizeof(T));
     }
 
     // shallow copy
@@ -1231,128 +1245,72 @@ public:
 };
 
 
-// ND device tensor -- non-owning view.
-// Intended for heterogeneous containers (e.g. std::vector of tensors with different ranks).
-// For fixed-rank device-friendly code, prefer DeviceVector/Tensor2D/Tensor3D.
+// The channels-last view of a typed tensor: a non-arithmetic T of 4-byte words
+// (float3, int2) is that many 4-byte channels, any other T one channel.
 template<typename T>
-class DeviceTensorND {
-protected:
+constexpr uint32_t view_elem_size() {
+    return !std::is_arithmetic_v<T> && sizeof(T) % 4 == 0 ? 4u : (uint32_t)sizeof(T);
+}
+template<typename T>
+BufferView<2> as_view(const DeviceVector<T>& t) {
+    return {t.data_ptr(), view_elem_size<T>(),
+            {t.size(), (int64_t)(sizeof(T) / view_elem_size<T>())}};
+}
+template<typename T>
+BufferView<3> as_view(const DeviceTensor2D<T>& t) {
+    return {t.data_ptr(), view_elem_size<T>(),
+            {t.template size<0>(), t.template size<1>(), (int64_t)(sizeof(T) / view_elem_size<T>())}};
+}
+template<typename T>
+BufferView<4> as_view(const DeviceTensor3D<T>& t) {
+    return {t.data_ptr(), view_elem_size<T>(),
+            {t.template size<0>(), t.template size<1>(), t.template size<2>(),
+             (int64_t)(sizeof(T) / view_elem_size<T>())}};
+}
 
-    int64_t ndim;
-    std::vector<int64_t> shape;
-    T* __restrict__ _data_ptr;
+
+// One buffer of a splat parameter list, flattened to rows x floats per row:
+// all TensorArray needs. Converts from any float or floatN tensor.
+class DeviceTensorFloat2D : public DeviceTensor2D<float> {
+    template<typename T>
+    static constexpr int64_t floats_per() {
+        static_assert(std::is_same_v<T, float> || std::is_same_v<T, float2> ||
+                      std::is_same_v<T, float3> || std::is_same_v<T, float4>,
+                      "DeviceTensorFloat2D: float or floatN elements only");
+        return (int64_t)(sizeof(T) / sizeof(float));
+    }
+    void set(float* p, int64_t rows, int64_t cols) {
+        _data_ptr = p;
+        _numel_0 = rows;
+        _numel_1 = cols;
+    }
 
 public:
+    using DeviceTensor2D<float>::DeviceTensor2D;
+    DeviceTensorFloat2D() = default;
+    DeviceTensorFloat2D(const DeviceTensor2D<float>& t) : DeviceTensor2D<float>(t) {}
 
-    int64_t size(int dim) const {
-        if (dim < 0 || dim >= ndim)
-            throw std::runtime_error("Invalid dimension");
-        return shape[dim];
+    template<typename T>
+    DeviceTensorFloat2D(const DeviceVector<T>& v) {
+        set((float*)v.data_ptr(), v.size(), floats_per<T>());
     }
-
-    int64_t get_ndim() const {
-        return ndim;
+    template<typename T>
+    DeviceTensorFloat2D(const DeviceTensor2D<T>& t) {
+        set((float*)t.data_ptr(), t.template size<0>(),
+            t.template size<1>() * floats_per<T>());
     }
-
-    int64_t numel() const {
-        int64_t n = 1;
-        for (int i = 0; i < ndim; i++) n *= shape[i];
-        return n;
-    }
-
-    T* data_ptr() const {
-        return _data_ptr;
+    template<typename T>
+    DeviceTensorFloat2D(const DeviceTensor3D<T>& t) {
+        set((float*)t.data_ptr(), t.template size<0>(),
+            t.template size<1>() * t.template size<2>() * floats_per<T>());
     }
 
-    DeviceTensorND() : ndim(0), _data_ptr(nullptr) {}
-
-    DeviceTensorND(const TorchTensorView& view) {
-        _data_ptr = (T*)std::get<0>(view);
-        uint32_t element_size = std::get<1>(view);
-        std::vector<int64_t> s = std::get<2>(view);
-        if (s.empty())
-            throw std::runtime_error("Expected non-empty tensor view");
-        if (s.back() * element_size != sizeof(T))
-            throw std::runtime_error("Element size mismatch");
-        ndim = (int64_t)s.size() - 1;
-        shape.assign(s.begin(), s.begin() + ndim);
-    }
-
-    DeviceTensorND(const DeviceVector<T>& vec) {
-        _data_ptr = vec.data_ptr();
-        ndim = 1;
-        shape = {vec.size()};
-    }
-
-    DeviceTensorND(const DeviceTensor2D<T>& tensor) {
-        _data_ptr = tensor.data_ptr();
-        ndim = 2;
-        shape = {tensor.template size<0>(), tensor.template size<1>()};
-    }
-
-    DeviceTensorND(const DeviceTensor3D<T>& tensor) {
-        _data_ptr = tensor.data_ptr();
-        ndim = 3;
-        shape = {tensor.template size<0>(), tensor.template size<1>(), tensor.template size<2>()};
-    }
-};
-
-
-class DeviceTensorFloatND : public DeviceTensorND<float> {
-public:
-    using DeviceTensorND::DeviceTensorND;
-
-    DeviceTensorFloatND(const DeviceVector<float2>& vec) {
-        _data_ptr = (float*)vec.data_ptr();
-        ndim = 2;
-        shape = {vec.size(), 2};
-    }
-    DeviceTensorFloatND(const DeviceTensor2D<float2>& tensor) {
-        _data_ptr = (float*)tensor.data_ptr();
-        ndim = 3;
-        shape = {tensor.template size<0>(), tensor.template size<1>(), 2};
-    }
-    DeviceTensorFloatND(const DeviceTensor3D<float2>& tensor) {
-        _data_ptr = (float*)tensor.data_ptr();
-        ndim = 4;
-        shape = {tensor.template size<0>(), tensor.template size<1>(), tensor.template size<2>(), 2};
-    }
-
-    DeviceTensorFloatND(const DeviceVector<float3>& vec) {
-        _data_ptr = (float*)vec.data_ptr();
-        ndim = 2;
-        shape = {vec.size(), 3};
-    }
-    DeviceTensorFloatND(const DeviceTensor2D<float3>& tensor) {
-        _data_ptr = (float*)tensor.data_ptr();
-        ndim = 3;
-        shape = {tensor.template size<0>(), tensor.template size<1>(), 3};
-    }
-    DeviceTensorFloatND(const DeviceTensor3D<float3>& tensor) {
-        _data_ptr = (float*)tensor.data_ptr();
-        ndim = 4;
-        shape = {tensor.template size<0>(), tensor.template size<1>(), tensor.template size<2>(), 3};
-    }
-
-    DeviceTensorFloatND(const DeviceVector<float4>& vec) {
-        _data_ptr = (float*)vec.data_ptr();
-        ndim = 2;
-        shape = {vec.size(), 4};
-    }
-    DeviceTensorFloatND(const DeviceTensor2D<float4>& tensor) {
-        _data_ptr = (float*)tensor.data_ptr();
-        ndim = 3;
-        shape = {tensor.template size<0>(), tensor.template size<1>(), 4};
-    }
-    DeviceTensorFloatND(const DeviceTensor3D<float4>& tensor) {
-        _data_ptr = (float*)tensor.data_ptr();
-        ndim = 4;
-        shape = {tensor.template size<0>(), tensor.template size<1>(), tensor.template size<2>(), 4};
-    }
+    int64_t rows() const { return _numel_0; }
+    int64_t cols() const { return _numel_1; }
 };
 
 // The arena span of float buffers shaped like `tmpl`, as zeros_pool carves them.
-inline size_t pool_arena_span_like(const std::vector<DeviceTensorFloatND>& tmpl) {
+inline size_t pool_arena_span_like(const std::vector<DeviceTensorFloat2D>& tmpl) {
     size_t span = 0;
     for (const auto& t : tmpl) span += DevicePool::arena_span({(size_t)t.numel() * sizeof(float)});
     return span;

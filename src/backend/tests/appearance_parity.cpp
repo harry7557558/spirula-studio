@@ -47,11 +47,10 @@ std::vector<float> read(const float* d, int64_t n) {
     return h;
 }
 
-TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
-}
-TorchTensorView ttv_null() {
-    return std::make_tuple((uint64_t)0, (uint32_t)4, std::vector<int64_t>{0});
+// A 4-byte-element view; typed tensors check it when they take it.
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 DeviceTensor3D<float3> t3(const float* p) {
     return DeviceTensor3D<float3>(ttv(p, {B, H, W, 3}));
@@ -168,7 +167,7 @@ Result run_fused(const Case& c, const Inputs& in) {
         ? in.n_params[type_index(c.ppisp_type)] : 0;
     float* out = zeros(PIX * 3);
     appearance_chain_forward(p, ttv(in.raw, {B, H, W, 3}), t1(in.T),
-                             ttv(out, {B, H, W, 3}), ttv_null());
+                             ttv(out, {B, H, W, 3}), {});
     float* v = upload(read(in.v_out, PIX * 3));
     float* v_T = upload(read(in.T, PIX));  // added into, so start non-zero
     float* v_params = zeros(std::max<int64_t>(N_CAM * np, 1));
@@ -193,10 +192,11 @@ Result run_fused(const Case& c, const Inputs& in) {
 Result run_stages(const Case& c, const Inputs& in) {
     const int np = c.ppisp != AppearancePpisp::Off
         ? in.n_params[type_index(c.ppisp_type)] : 0;
-    const TorchTensorView params = c.ppisp != AppearancePpisp::Off
-        ? ttv(in.params[type_index(c.ppisp_type)], {N_CAM, np}) : ttv_null();
-    const TorchTensorView cams = ttv(in.cams, {B});
-    const TorchTensorView intr = ttv(in.intrins, {B, 4});
+    const DeviceTensor2D<float> params = c.ppisp != AppearancePpisp::Off
+        ? DeviceTensor2D<float>(in.params[type_index(c.ppisp_type)], N_CAM, np)
+        : DeviceTensor2D<float>();
+    const DeviceVector<int32_t> cams(in.cams, B);
+    const DeviceVector<float4> intr((float4*)in.intrins, B);
     const DeviceTensor2D<float3> cm(ttv(in.cs_matrix, {3, 1, 3}));
     const int xf = c.cs_transfer < 0 ? 0 : c.cs_transfer;
     const bool lin = c.cs_linear != 0;

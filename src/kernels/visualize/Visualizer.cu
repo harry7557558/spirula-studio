@@ -1103,18 +1103,17 @@ __global__ void blit_with_bvh_kernel(
     out_rgbs.store3(pix_y, pix_x, {(uint8_t)render_rgb.x, (uint8_t)render_rgb.y, (uint8_t)render_rgb.z});
 }
 
-// TorchTensorView -> TensorView helper (contiguous layout)
-template<typename T, int ndim>
-static TensorView<T, ndim> tv_to_view(const TorchTensorView& tv) {
-    TensorView<T, ndim> view;
-    view.data = (T*)std::get<0>(tv);
-    auto& shape = std::get<2>(tv);
-    long stride = 1;
-    for (int i = ndim - 1; i >= 0; i--) {
-        view.shape[i] = (i < (int)shape.size()) ? (long)shape[i] : 1L;
-        view.strides[i] = stride;
-        stride *= view.shape[i];
-    }
+// Contiguous TensorView over a typed [n0, n1, n2] tensor.
+template<typename T>
+static TensorView<T, 3> tensor_view(const DeviceTensor3D<T>& t) {
+    TensorView<T, 3> view;
+    view.data = t.data_ptr();
+    view.shape[0] = (long)t.template size<0>();
+    view.shape[1] = (long)t.template size<1>();
+    view.shape[2] = (long)t.template size<2>();
+    view.strides[2] = 1L;
+    view.strides[1] = view.shape[2];
+    view.strides[0] = view.shape[1] * view.shape[2];
     return view;
 }
 
@@ -1211,18 +1210,18 @@ __global__ void compute_min_max_kernel(
 // the next show_training_cameras=true call rebuilds.
 // ---------------------------------------------------------------------------
 void engine_viewer_init(
-    TorchTensorView camera_models,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
-    TorchTensorView distortions,
-    TorchTensorView camera_to_worlds,
-    TorchTensorView widths,
-    TorchTensorView heights,
+    BufferView<1> camera_models,
+    BufferView<2> intrins,
+    BufferView<2> dist_coeffs,
+    BufferView<1> distortions,
+    BufferView<3> camera_to_worlds,
+    BufferView<1> widths,
+    BufferView<1> heights,
     float camera_size)
 {
     std::lock_guard<std::mutex> _vlock(viewer_mutex());
     auto& v = engine().viewer;
-    int64_t N = std::get<2>(intrins)[0];
+    int64_t N = intrins.shape[0];
     if (N <= 0)
         throw std::runtime_error("engine_viewer_init: N_post must be > 0");
 
@@ -1232,15 +1231,15 @@ void engine_viewer_init(
     // Upload dataset-wide arrays (host or device input). _hv_to_dv copies
     // when host, zero-copies when device.
     v.d_intrins          = _hv_to_dv<float>(PoolSlot::ViewerIntrins,
-                              TorchTensorView(std::get<0>(intrins), 4, {N * 4LL}));
+                              BufferView<1>(intrins.data, 4, {N * 4}));
     v.d_widths           = _hv_to_dv<int32_t>(PoolSlot::ViewerWidths,  widths);
     v.d_heights          = _hv_to_dv<int32_t>(PoolSlot::ViewerHeights, heights);
     v.d_camera_models    = _hv_to_dv<int32_t>(PoolSlot::ViewerCmodels, camera_models);
     v.d_dist_coeffs      = _hv_to_dv<float>(PoolSlot::ViewerDist,
-                              TorchTensorView(std::get<0>(dist_coeffs), 4, {N * (int64_t)kCameraDistortionParams}));
+                              BufferView<1>(dist_coeffs.data, 4, {N * kCameraDistortionParams}));
     v.d_distortions      = _hv_to_dv<int32_t>(PoolSlot::ViewerDistTier, distortions);
     v.d_camera_to_worlds = _hv_to_dv<float>(PoolSlot::ViewerC2w,
-                              TorchTensorView(std::get<0>(camera_to_worlds), 4, {N * 12LL}));
+                              BufferView<1>(camera_to_worlds.data, 4, {N * 12}));
 
     // Allocate thumbnail cache (N * S * S * 4 bytes; zero-initialized so
     // unfilled cells render as transparent black).
@@ -1336,9 +1335,9 @@ static void _viewer_build_grid(float view_dist,      // viewer_mutex held
 
     int64_t M = (int64_t)colors.size() / 3;
     v.d_overlay_segs = _hv_to_dv<float>(PoolSlot::ViewerOverlaySegs,
-        TorchTensorView((uint64_t)segs.data(), 4, {M * 8}));
+        BufferView<1>(segs.data(), 4, {M * 8}));
     v.d_overlay_colors = _hv_to_dv<float>(PoolSlot::ViewerOverlayColors,
-        TorchTensorView((uint64_t)colors.data(), 4, {M * 3}));
+        BufferView<1>(colors.data(), 4, {M * 3}));
     v.num_overlay = (int)M;
     v.grid_spacing = s;
     v.grid_half = half;
@@ -1433,9 +1432,9 @@ __global__ void update_thumbnails_kernel(
 
 
 // Called from EngineTrainStep.cpp after _set_cur_cam_indices but before the
-// forward pass. cam_indices_tv is the same host or device int32 tensor used
+// forward pass. cam_indices is the same host or device int32 tensor used
 // by bilagrid (post-split layout).
-void engine_viewer_capture_thumbnails(TorchTensorView cam_indices_tv) {
+void engine_viewer_capture_thumbnails(BufferView<1> cam_indices) {
     // Fast path: skip the lock when nothing to do. v.initialized and
     // v.pending_thumb are written under the lock by engine_viewer_init /
     // this function. Reading them lockless is OK as a hint -- a stale
@@ -1443,8 +1442,8 @@ void engine_viewer_capture_thumbnails(TorchTensorView cam_indices_tv) {
     // pending_thumb only decreases monotonically once init has happened.
     if (!engine().viewer.initialized || engine().viewer.pending_thumb <= 0) return;
     if (!engine().gt.has_gt) return;
-    const TorchTensorView& gt_rgb = engine().gt.rgb;
-    if (std::get<0>(gt_rgb) == 0) return;
+    const BufferView<4>& gt_rgb = engine().gt.rgb;
+    if (gt_rgb.data == nullptr) return;
 
     std::lock_guard<std::mutex> _vlock(viewer_mutex());
     auto& v = engine().viewer;
@@ -1452,25 +1451,25 @@ void engine_viewer_capture_thumbnails(TorchTensorView cam_indices_tv) {
     // hit zero on another iter even before init).
     if (!v.initialized || v.pending_thumb <= 0) return;
 
-    const auto& gt_shape = std::get<2>(gt_rgb);
+    const auto& gt_shape = gt_rgb.shape;
     int64_t B_post = gt_shape[0];
     int64_t H = gt_shape[1];
     int64_t W = gt_shape[2];
     if (B_post <= 0 || H <= 0 || W <= 0) return;
 
-    uint64_t ci_ptr = std::get<0>(cam_indices_tv);
-    if (ci_ptr == 0) return;
+    const void* ci_ptr = cam_indices.data;
+    if (ci_ptr == nullptr) return;
 
     // Read cam_indices into host so we can update host_seen_mask + counter.
     std::vector<int32_t> host_ci((size_t)B_post);
-    bool ci_on_device = _is_device_ptr((void*)ci_ptr);
+    bool ci_on_device = _is_device_ptr(ci_ptr);
     if (ci_on_device) {
-        cudaMemcpy(host_ci.data(), (const void*)ci_ptr,
+        cudaMemcpy(host_ci.data(), ci_ptr,
                    (size_t)B_post * sizeof(int32_t),
                    cudaMemcpyDeviceToHost);
         CHECK_DEVICE_ERROR(cudaGetLastError());
     } else {
-        std::memcpy(host_ci.data(), (const void*)ci_ptr,
+        std::memcpy(host_ci.data(), ci_ptr,
                     (size_t)B_post * sizeof(int32_t));
     }
 
@@ -1520,7 +1519,7 @@ void engine_viewer_capture_thumbnails(TorchTensorView cam_indices_tv) {
     // training step, so the viewer stream must wait on it first.
     viewer_stream_wait_default();
     update_thumbnails_kernel<<<(uint32_t)B_post, 128, 0, viewer_stream()>>>(
-        (const void*)std::get<0>(gt_rgb), pixel_format(gt_rgb),
+        gt_rgb.data, pixel_format(gt_rgb),
         (int)H, (int)W,
         d_ci, (int)B_post, v.N_post, v.thumb_size,
         v.thumbnails.data_ptr(),
@@ -1532,16 +1531,14 @@ void engine_viewer_capture_thumbnails(TorchTensorView cam_indices_tv) {
 
 
 // ---------------------------------------------------------------------------
-// engine_blit_view: stateful replacement for blit_train_cameras_tensor.
-// Caches the BVH (built from engine().viewer's cached dataset arrays) on
+// engine_blit_view: caches the BVH (built from engine().viewer's cached dataset arrays) on
 // the first show_training_cameras=true call, reads thumbnails from the
 // engine's device-side cache, and writes annotated [H,W,3] uint8 output.
 // ---------------------------------------------------------------------------
 
 namespace {
-// Build the BVH into engine().viewer.bvh_* pool slots. Runs the same kernel
-// dance as blit_train_cameras_tensor's show-cams branch but emits to
-// dedicated "viewer.*" keys so the buffers survive across calls.
+// Build the BVH into engine().viewer.bvh_* pool slots, dedicated "viewer.*"
+// keys so the buffers survive across calls.
 void _viewer_build_bvh()
 {
     auto& v = engine().viewer;
@@ -1556,9 +1553,7 @@ void _viewer_build_bvh()
     float4* lss_buffer = DevicePool::global().acquire<float4>(PoolSlot::ViewerLss, (size_t)num_lss * 2);
     float4* tri_buffer = DevicePool::global().acquire<float4>(PoolSlot::ViewerTri, (size_t)num_tri * 4);
 
-    TorchTensorView dist_tv((uint64_t)v.d_dist_coeffs.data_ptr(), 4,
-                            {(int64_t)n, (int64_t)kCameraDistortionParams});
-    CameraDistortionCoeffsBuffer dist_buf(dist_tv);
+    CameraDistortionCoeffsBuffer dist_buf(v.d_dist_coeffs.data_ptr());
 
     fill_frustum_segments_kernel
     <<<_LAUNCH_ARGS_1D(n * 4 * kNumFrustumSegments, 4 * kNumFrustumSegments)>>>(
@@ -1634,22 +1629,22 @@ void _viewer_build_bvh()
 /*[AutoHeaderGeneratorExport]*/
 void engine_blit_view(
     std::string     buffer_key,
-    TorchTensorView render_buffer,
-    TorchTensorView render_depth,
-    TorchTensorView render_alpha,
+    const DeviceTensor3D<float>&   render_buffer,
+    const DeviceTensor3D<float>&   render_depth,
+    const DeviceTensor3D<float>&   render_alpha,
     bool            alpha_is_transmittance,
     int             view_camera_model,
     std::string     distortion,
-    TorchTensorView view_intrins,
-    TorchTensorView view_viewmat,
-    TorchTensorView view_dist_coeffs,
+    const DeviceVector<float4>&    view_intrins,
+    const DeviceTensor2D<float>&   view_viewmat,
+    const DeviceTensor2D<float>&   view_dist_coeffs,
     bool            show_training_cameras,
     bool            show_overlay,
     float           grid_dist,
     float           grid_target_x,
     float           grid_target_y,
     float           grid_target_z,
-    TorchTensorView out_rgb)
+    const DeviceTensor3D<uint8_t>& out_rgb)
 {
     std::lock_guard<std::mutex> _vlock(viewer_mutex());
     auto& v = engine().viewer;
@@ -1666,8 +1661,7 @@ void engine_blit_view(
     }
     show_overlay = show_overlay && v.num_overlay > 0;
 
-    auto& rgb_shape = std::get<2>(render_buffer);
-    int64_t h = rgb_shape[0], w = rgb_shape[1], c = rgb_shape[2];
+    int64_t h = render_buffer.size<0>(), w = render_buffer.size<1>(), c = render_buffer.size<2>();
     (void)buffer_key;  // shape (c==1 vs 3) already distinguishes colormap vs passthrough
 
     constexpr int kFloatPInfByte = 0x7f;
@@ -1685,7 +1679,7 @@ void engine_blit_view(
         cudaMemsetAsync(min_max + 0, kFloatPInfByte, sizeof(float), viewer_stream());
         cudaMemsetAsync(min_max + 1, kFloatNInfByte, sizeof(float), viewer_stream());
         compute_min_max_kernel<<<_LAUNCH_ARGS_2D_VS(w, h, 16, 16)>>>(
-            tv_to_view<float, 3>(render_buffer), min_max);
+            tensor_view(render_buffer), min_max);
         CHECK_DEVICE_ERROR(cudaGetLastError());
     }
 
@@ -1739,13 +1733,13 @@ void engine_blit_view(
 
     #define LAUNCH(D) \
         blit_with_bvh_kernel<D><<<_LAUNCH_ARGS_2D_VS(w, h, 8, 4)>>>( \
-            tv_to_view<float, 3>(render_buffer), \
-            tv_to_view<float, 3>(render_depth), \
-            tv_to_view<float, 3>(render_alpha), \
+            tensor_view(render_buffer), \
+            tensor_view(render_depth), \
+            tensor_view(render_alpha), \
             alpha_is_transmittance, \
             view_camera_model, (int)w, (int)h, \
-            (float4*)std::get<0>(view_intrins), \
-            (float*)std::get<0>(view_viewmat), \
+            view_intrins.data_ptr(), \
+            view_viewmat.data_ptr(), \
             view_dist_coeffs, \
             lss_buffer, lss_nodes, lss_aabb, \
             tri_buffer, tri_nodes, tri_aabb, \
@@ -1755,7 +1749,7 @@ void engine_blit_view(
             show_overlay, \
             thumb_view, \
             min_max, \
-            tv_to_view<uint8_t, 3>(out_rgb))
+            tensor_view(out_rgb))
     _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
     #undef LAUNCH
     CHECK_DEVICE_ERROR(cudaGetLastError());
@@ -1763,138 +1757,4 @@ void engine_blit_view(
     // Ensure the default stream (which the Python caller will use to read
     // out_rgb via .cpu()) waits for the viewer stream's blit kernel to finish.
     default_stream_wait_viewer();
-}
-
-
-/*[AutoHeaderGeneratorExport]*/
-void blit_train_cameras_tensor(
-    TorchTensorView render_rgbs,      // [H, W, C] float32
-    TorchTensorView render_depths,    // [H, W, 1] float32
-    TorchTensorView render_alphas,    // [H, W, 1] float32
-    const int view_camera_model,
-    std::string distortion,
-    TorchTensorView view_intrins,     // [1, 4] or [4] float32
-    TorchTensorView view_viewmat,     // [4, 4] float32
-    TorchTensorView view_dist_coeffs,
-    TorchTensorView intrins,          // [N, 4] float32
-    TorchTensorView widths,           // [N] int32
-    TorchTensorView heights,          // [N] int32
-    TorchTensorView camera_models,    // [N] int32
-    TorchTensorView dist_coeffs,
-    TorchTensorView distortions,      // [N] int32 CameraDistortionType
-    TorchTensorView camera_to_worlds, // [N, 3, 4] float32
-    TorchTensorView thumbnails,       // [B, H, W, 4] uint8
-    float camera_size,
-    bool show_training_cameras,
-    TorchTensorView out_rgb           // [H, W, 3] uint8, pre-allocated
-) {
-    auto& rgb_shape = std::get<2>(render_rgbs);
-    int64_t h = rgb_shape[0], w = rgb_shape[1], c = rgb_shape[2];
-    int64_t n = std::get<2>(intrins)[0];
-
-    constexpr int kFloatPInfByte = 0x7f;
-    constexpr int kFloatNInfByte = 0xfe;
-
-    float* min_max = nullptr;
-    if (c == 1) {
-        min_max = DevicePool::global().acquire<float>(PoolSlot::VisMinMax, 2);
-        cudaMemset(min_max + 0, kFloatPInfByte, sizeof(float));
-        cudaMemset(min_max + 1, kFloatNInfByte, sizeof(float));
-        compute_min_max_kernel<<<_LAUNCH_ARGS_2D(w, h, 16, 16)>>>(
-            tv_to_view<float, 3>(render_rgbs), min_max);
-        CHECK_DEVICE_ERROR(cudaGetLastError());
-    }
-
-    if (!show_training_cameras) {
-        #define LAUNCH(D) \
-            blit_with_bvh_kernel<D><<<_LAUNCH_ARGS_2D(w, h, 8, 4)>>>( \
-                tv_to_view<float, 3>(render_rgbs), \
-                tv_to_view<float, 3>(render_depths), \
-                tv_to_view<float, 3>(render_alphas), false, \
-                view_camera_model, w, h, \
-                (float4*)std::get<0>(view_intrins), \
-                (float*)std::get<0>(view_viewmat), \
-                view_dist_coeffs, \
-                nullptr, nullptr, nullptr, \
-                nullptr, nullptr, nullptr, \
-                nullptr, 0, false, false, \
-                tv_to_view<uint8_t, 4>(thumbnails), \
-                min_max, \
-                tv_to_view<uint8_t, 3>(out_rgb))
-        _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
-        #undef LAUNCH
-        CHECK_DEVICE_ERROR(cudaGetLastError());
-        return;
-    }
-
-    uint32_t num_lss = (uint32_t)(n * 8 * kNumFrustumSegments);
-    uint32_t num_tri = (uint32_t)(n * 4 * kNumFrustumFaces * kNumFrustumFaces);
-    float4* lss_buffer = DevicePool::global().acquire<float4>(PoolSlot::VisLss, (size_t)num_lss * 2);
-    float4* tri_buffer = DevicePool::global().acquire<float4>(PoolSlot::VisTri, (size_t)num_tri * 4);
-    fill_frustum_segments_kernel
-    <<<_LAUNCH_ARGS_1D(n * 4 * kNumFrustumSegments, 4 * kNumFrustumSegments)>>>(
-        (float4*)std::get<0>(intrins),
-        (int32_t*)std::get<0>(widths),
-        (int32_t*)std::get<0>(heights),
-        (int32_t*)std::get<0>(camera_models),
-        dist_coeffs,
-        (int32_t*)std::get<0>(distortions),
-        (float*)std::get<0>(camera_to_worlds),
-        camera_size,
-        lss_buffer,
-        tri_buffer);
-    CHECK_DEVICE_ERROR(cudaGetLastError());
-
-    float3* root_aabb = DevicePool::global().acquire<float3>(PoolSlot::VisRootAabb, 2);
-    cudaMemset(root_aabb + 0, kFloatPInfByte, sizeof(float3));
-    cudaMemset(root_aabb + 1, kFloatNInfByte, sizeof(float3));
-    compute_aabb_kernel<VisPrimitive::LinearSweptSphere>
-    <<<_LAUNCH_ARGS_1D(num_lss, 256)>>>(num_lss, lss_buffer, root_aabb);
-    CHECK_DEVICE_ERROR(cudaGetLastError());
-    compute_aabb_kernel<VisPrimitive::Triangle>
-    <<<_LAUNCH_ARGS_1D(num_tri, 256)>>>(num_tri, tri_buffer, root_aabb);
-    CHECK_DEVICE_ERROR(cudaGetLastError());
-
-    float3 rootAABBMin, rootAABBMax;
-    {
-        float h_aabb[6];
-        cudaMemcpy(h_aabb, root_aabb, 6 * sizeof(float), cudaMemcpyDeviceToHost);
-        float cx = 0.5f * (h_aabb[3] + h_aabb[0]);
-        float cy = 0.5f * (h_aabb[4] + h_aabb[1]);
-        float cz = 0.5f * (h_aabb[5] + h_aabb[2]);
-        float ex = 0.5f * (h_aabb[3] - h_aabb[0]);
-        float ey = 0.5f * (h_aabb[4] - h_aabb[1]);
-        float ez = 0.5f * (h_aabb[5] - h_aabb[2]);
-        float ms = 1.01f * fmaxf(fmaxf(ex, ey), ez);
-        rootAABBMin = {cx - ms, cy - ms, cz - ms};
-        rootAABBMax = {cx + ms, cy + ms, cz + ms};
-    }
-
-    auto lss_bvh = build_bvh<VisPrimitive::LinearSweptSphere>(
-        num_lss, lss_buffer, rootAABBMin, rootAABBMax, "vis.lss_bvh");
-    auto tri_bvh = build_bvh<VisPrimitive::Triangle>(
-        num_tri, tri_buffer, rootAABBMin, rootAABBMax, "vis.tri_bvh");
-
-    #define LAUNCH(D) \
-        blit_with_bvh_kernel<D><<<_LAUNCH_ARGS_2D(w, h, 8, 4)>>>( \
-            tv_to_view<float, 3>(render_rgbs), \
-            tv_to_view<float, 3>(render_depths), \
-            tv_to_view<float, 3>(render_alphas), false, \
-            view_camera_model, w, h, \
-            (float4*)std::get<0>(view_intrins), \
-            (float*)std::get<0>(view_viewmat), \
-            view_dist_coeffs, \
-            lss_buffer, \
-            lss_bvh.nodes, \
-            lss_bvh.aabb, \
-            tri_buffer, \
-            tri_bvh.nodes, \
-            tri_bvh.aabb, \
-            nullptr, (int)num_lss, true, false,   /* no overlay in the legacy path */ \
-            tv_to_view<uint8_t, 4>(thumbnails), \
-            min_max, \
-            tv_to_view<uint8_t, 3>(out_rgb))
-    _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
-    #undef LAUNCH
-    CHECK_DEVICE_ERROR(cudaGetLastError());
 }

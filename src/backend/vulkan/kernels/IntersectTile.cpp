@@ -91,15 +91,14 @@ int64_t intersect_tile_count(int width, int height, int macro_log2) {
 }
 
 void compute_tile_active(
-    TorchTensorView mask, int I, int width, int height, int macro_log2,
+    const DeviceTensor3D<uint8_t>& mask, int I, int width, int height, int macro_log2,
     int32_t* tile_active
 ) {
-    const auto& ms = std::get<2>(mask);
     TileActiveParams p{};
-    p.mask = vkk::or_fallback((const void*)std::get<0>(mask));
+    p.mask = vkk::or_fallback(mask.data_ptr());
     p.tile_active = (uint64_t)tile_active;
-    p.H_mask = (int32_t)ms[1];
-    p.W_mask = (int32_t)ms[2];
+    p.H_mask = (int32_t)mask.size<1>();
+    p.W_mask = (int32_t)mask.size<2>();
     p.width = width;
     p.height = height;
     p.tile_width = _CEIL_DIV((uint32_t)width, bin_tile_x(macro_log2));
@@ -116,7 +115,7 @@ void accumulate_active_radii(
     DeviceVector<float3> means,
     DeviceVector<float3> scales,
     DeviceVector<float> opacities,
-    TorchTensorView viewmats,
+    const DeviceTensor2D<float4>& viewmats,
     DeviceTensor2D<uint2> aabb,
     const uint32_t image_width,
     const uint32_t image_height,
@@ -136,7 +135,7 @@ void accumulate_active_radii(
     p.means = (uint64_t)means.data_ptr();
     p.scales = (uint64_t)scales.data_ptr();
     p.opacities = (uint64_t)opacities.data_ptr();
-    p.viewmats = std::get<0>(viewmats);
+    p.viewmats = (uint64_t)viewmats.data_ptr();
     p.aabb = (uint64_t)aabb.data_ptr();
     p.image_ids = vkk::or_fallback(packed ? image_ids->data_ptr() : nullptr);
     p.gaussian_ids = vkk::or_fallback(packed ? gaussian_ids->data_ptr() : nullptr);
@@ -160,11 +159,11 @@ std::tuple<
     DeviceTensor3D<int32_t>   // offsets [I, tile_h, tile_w]
 > do_intersect_tile_generic(
     DeviceTensor2D<uint2> aabb,   // [*N] packed, core/AabbQuant.cuh
-    DeviceTensorFloatND depths,   // [*N] float32
+    DeviceTensorFloat2D depths,   // [*N] float32
     ProjEllipseView ellipse,      // .data null for AABB mode
     FootprintView footprint,      // .means null for the ellipse / AABB test
     const uint32_t I,
-    TorchTensorView intrins,      // [I, 4]
+    const DeviceVector<float4>& intrins,      // [I, 4]
     const uint32_t image_width,
     const uint32_t image_height,
     DeviceVector<int32_t>* image_ids, // null for non-packed
@@ -201,7 +200,7 @@ std::tuple<
         fio.scales = (uint64_t)footprint.scales;
         fio.gaussian_ids = vkk::or_fallback(footprint.gaussian_ids);
         fio.viewmats = (uint64_t)footprint.viewmats;
-        fio.intrins = (uint64_t)std::get<0>(intrins);
+        fio.intrins = (uint64_t)(uint64_t)intrins.data_ptr();
         fio.planar = (uint32_t)footprint_planar(cmt(footprint.camera_model),
                                                 cdt(footprint.distortion));
     }
@@ -216,7 +215,7 @@ std::tuple<
         tile_quads.resize(PoolSlot::IsectTileRays, 12 * (n_tile + n_block));
         TileQuadsParams qp{};
         qp.viewmats = (uint64_t)footprint.viewmats;
-        qp.intrins = (uint64_t)std::get<0>(intrins);
+        qp.intrins = (uint64_t)(uint64_t)intrins.data_ptr();
         qp.dist_coeffs = vkk::or_fallback(footprint.dist_coeffs);
         qp.out_quads = (uint64_t)tile_quads.data_ptr();
         qp.tile_width = tile_width;

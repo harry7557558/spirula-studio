@@ -40,8 +40,7 @@ struct Dev {
     Dev(const Dev&) = delete;
     Dev& operator=(const Dev&) = delete;
     DeviceVector<T> v() const {
-        return DeviceVector<T>(std::make_tuple((uint64_t)p, (uint32_t)sizeof(T),
-                                               std::vector<int64_t>{n, 1}));
+        return DeviceVector<T>((T*)p, n);
     }
     std::vector<T> host() const {
         std::vector<T> h((size_t)n);

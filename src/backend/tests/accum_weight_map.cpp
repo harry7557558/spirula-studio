@@ -43,8 +43,9 @@ template <typename T> T* upload(const std::vector<T>& h) {
                          MemcpyKind::HostToDevice);
     return d;
 }
-TorchTensorView ttv(const void* p, std::vector<int64_t> s) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(s));
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, const int64_t (&s)[R]) {
+    return BufferView<(int)R>(p, 4, s);
 }
 
 const char* mode_name(DensifyAccumMode m) {
@@ -56,9 +57,7 @@ const char* mode_name(DensifyAccumMode m) {
 }
 
 static DeviceTensor2D<uint2> vec_to_2d_aabb(const DeviceVector<uint2>& vec) {
-    TorchTensorView tv{(uint64_t)vec.data_ptr(), (uint32_t)sizeof(unsigned),
-                       {vec.size(), 1LL, 2LL}};
-    return DeviceTensor2D<uint2>(tv);
+    return DeviceTensor2D<uint2>(vec.data_ptr(), vec.size(), 1);
 }
 
 
@@ -94,13 +93,13 @@ void run_mode(bool packed, DensifyAccumMode accum_mode) {
 
     float* d_radii = (float*)backend::device_malloc(N * sizeof(float));
     backend::memset_sync(d_radii, 0, N * sizeof(float));
-    std::vector<DeviceTensorFloatND> in_splats = {
-        DeviceTensorFloatND(ttv(upload(means), {N, 3, 1})),
-        DeviceTensorFloatND(ttv(upload(quats), {N, 4, 1})),
-        DeviceTensorFloatND(ttv(upload(scales), {N, 3, 1})),
-        DeviceTensorFloatND(ttv(upload(opac), {N, 1, 1})),
-        DeviceTensorFloatND(ttv(upload(dc), {N, 3, 1})),
-        DeviceTensorFloatND(ttv(upload(sh), {N, NUM_SH * 3, 1}))};
+    std::vector<DeviceTensorFloat2D> in_splats = {
+        DeviceTensorFloat2D(ttv(upload(means), {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(upload(quats), {N, 4, 1})),
+        DeviceTensorFloat2D(ttv(upload(scales), {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(upload(opac), {N, 1, 1})),
+        DeviceTensorFloat2D(ttv(upload(dc), {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(upload(sh), {N, NUM_SH * 3, 1}))};
     DeviceVector<float> radii(ttv(d_radii, {N, 1}));
     float* d_vm = upload(vm);
     float* d_intr = upload(intr);
@@ -122,13 +121,13 @@ void run_mode(bool packed, DensifyAccumMode accum_mode) {
         t3f1(d_v_depth), DeviceTensor3D<float3>{}};
 
     DeviceTensor2D<uint2> aabb_2d;
-    DeviceTensorFloatND depths_nd;
-    std::vector<DeviceTensorFloatND> splats_s;
+    DeviceTensorFloat2D depths_nd;
+    std::vector<DeviceTensorFloat2D> splats_s;
     DeviceVector<int32_t> cam_ids, gauss_ids;
     DeviceVector<uint2> aabb_vec;
     if (packed) {
         auto out = projection_3dgs_packed_forward(
-            N, ColorBasis{3, 0}, in_splats, ttv(d_vm, {(int64_t)C, 16}),
+            N, ColorBasis{3, 0}, in_splats, ttv(d_vm, {(int64_t)C, 4, 4}),
             ttv(d_intr, {(int64_t)C, 4}), W, H, "PINHOLE",
             dist_fixture::kTierNames[0], dist_tv, radii, std::nullopt,
             std::nullopt, 0, 32, 0);
@@ -137,16 +136,16 @@ void run_mode(bool packed, DensifyAccumMode accum_mode) {
         aabb_vec = std::get<2>(out);
         aabb_2d = vec_to_2d_aabb(aabb_vec);
         splats_s = std::get<4>(out);
-        depths_nd = DeviceTensorFloatND(std::get<3>(out));
+        depths_nd = DeviceTensorFloat2D(std::get<3>(out));
     } else {
         auto out = projection_3dgs_forward(
-            N, ColorBasis{3, 0}, in_splats, ttv(d_vm, {(int64_t)C, 16}),
+            N, ColorBasis{3, 0}, in_splats, ttv(d_vm, {(int64_t)C, 4, 4}),
             ttv(d_intr, {(int64_t)C, 4}), W, H, "PINHOLE",
             dist_fixture::kTierNames[0], dist_tv, radii, std::nullopt,
             std::nullopt, 0, 32, 0);
         aabb_2d = std::get<0>(out);
         splats_s = std::get<2>(out);
-        depths_nd = DeviceTensorFloatND(std::get<1>(out));
+        depths_nd = DeviceTensorFloat2D(std::get<1>(out));
     }
     DeviceVector<int32_t>* img_ids =
         (packed && cam_ids.data_ptr()) ? &cam_ids : nullptr;

@@ -38,11 +38,13 @@ static std::vector<float> download(const float* d, int64_t n) {
     return h;
 }
 
-static TorchTensorView ttv(void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+// A [B, H, W] image at `p`; null gives an empty tensor.
+template <typename T>
+static DeviceTensor3D<T> img(T* p, int64_t b, int64_t h, int64_t w) {
+    return p ? DeviceTensor3D<T>(p, b, h, w) : DeviceTensor3D<T>();
 }
-static TorchTensorView ttv_null() {
-    return std::make_tuple((uint64_t)0, (uint32_t)4, std::vector<int64_t>{0});
+static DeviceTensor3D<float3> img3(float* p, int64_t b, int64_t h, int64_t w) {
+    return img((float3*)p, b, h, w);
 }
 
 namespace {
@@ -97,32 +99,29 @@ Outcome run(const std::vector<uint8_t>& mask, bool zero_depth, float w_alpha,
     needs[0] = true;
     needs[7] = true;
     PerPixelGrads grads = {};
-    grads.v_render_rgb =
-        ttv(upload(std::vector<float>((size_t)3 * NP, 0.0f)), {B, H, W, 3});
-    grads.v_render_Ts = ttv(upload(std::vector<float>((size_t)NP, 0.0f)), {B, H, W, 1});
+    grads.v_render_rgb = img3(upload(std::vector<float>((size_t)3 * NP, 0.0f)), B, H, W);
+    grads.v_render_Ts = img(upload(std::vector<float>((size_t)NP, 0.0f)), B, H, W);
     float* d_map = map_mode != (int)DensifyLossMapMode::None
                        ? upload(std::vector<float>((size_t)NP, 0.0f)) : nullptr;
 
     auto once = [&]() {
         return compute_multi_scale_per_pixel_losses(
-            num_scales, ttv(d_rgb, {B, H, W, 3}), ttv(d_ref, {B, H, W, 3}), ttv_null(),
-            d_depth ? ttv(d_depth, {B, H, W, 1}) : ttv_null(), ttv_null(),
-            ttv_null(), ttv_null(), ttv(d_Ts, {B, H, W, 1}), ttv_null(),
-            ttv_null(), ttv_null(), ttv_null(), ttv_null(),
-            d_mask ? std::make_tuple((uint64_t)d_mask, (uint32_t)1,
-                                     std::vector<int64_t>{B, Hm, Wm, 1})
-                   : ttv_null(),
+            num_scales, BufferView<4>(d_rgb, 4, {B, H, W, 3}),
+            BufferView<4>(d_ref, 4, {B, H, W, 3}), {}, img(d_depth, B, H, W), {},
+            {}, {}, img(d_Ts, B, H, W), {},
+            {}, {}, {}, {},
+            img(d_mask, B, Hm, Wm),
             /*has_mask=*/d_mask != nullptr, weights, w_ssim, loss, sat,
-            ttv(d_v_losses, {(int64_t)LossIndex::length}), needs, B,
-            ttv_null(), d_map ? ttv(d_map, {B, H, W, 1}) : ttv_null(), map_mode,
+            DeviceVector<float>(d_v_losses, (int64_t)LossIndex::length), needs, B,
+            {}, img(d_map, B, H, W), map_mode,
             0.75f, 0.0f, grads, segment_and_ignore);
     };
     once();  // the loss scalars are read one iteration behind
     LossValues lv = once();
     backend::device_synchronize();
     return {lv.alpha_sup, lv.ssim, lv.rgb_loss,
-            download((const float*)std::get<0>(grads.v_render_rgb), 3 * NP),
-            download((const float*)std::get<0>(grads.v_render_Ts), NP),
+            download((const float*)grads.v_render_rgb.data_ptr(), 3 * NP),
+            download(grads.v_render_Ts.data_ptr(), NP),
             lv.delta_e, d_map ? download(d_map, NP) : std::vector<float>{}, lv.flip};
 }
 

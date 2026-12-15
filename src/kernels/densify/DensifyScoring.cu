@@ -110,7 +110,7 @@ void cov_scale_init_tensor(
     DeviceVector<int2> sizes,  // [C, 2], int32
     DeviceVector<float4> intrins,  // [C, 4]
     DeviceVector<float4> viewmats,  // [C, 4, 4] as 4*C float4 elements
-    TorchTensorView dist_coeffs, // [C, 8]
+    const DeviceTensor2D<float>& dist_coeffs, // [C, 8]
     DeviceVector<float> log_scales  // [N, 1] output
 ) {
     int64_t N = points.size();
@@ -546,7 +546,7 @@ void visit_camera_stats_tensor(
     bool packed,
     DeviceVector<int32_t> camera_ids,
     DeviceVector<int32_t> gaussian_ids,
-    DeviceTensorFloatND v_screen,    // packed screen-gradient rows
+    DeviceTensorFloat2D v_screen,    // packed screen-gradient rows
     int row_stride,
     int opac_offset,
     DeviceVector<uint32_t> visit_counters,

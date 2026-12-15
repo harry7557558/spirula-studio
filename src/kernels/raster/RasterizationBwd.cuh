@@ -16,13 +16,13 @@
 
 
 std::tuple<
-    std::vector<DeviceTensorFloatND>, std::vector<DeviceTensorFloatND>,  // gradient
+    std::vector<DeviceTensorFloat2D>, std::vector<DeviceTensorFloat2D>,  // gradient
     DeviceVector<float>  // accum_weight
 > rasterize_to_pixels_3dgs_bwd(
     // Gaussian parameters
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
     // image size
     const uint32_t image_width,
@@ -53,6 +53,6 @@ std::tuple<
     const DeviceTensor3D<float> v_median,  // [I, H, W], optional
     std::optional<RenderOutput::TensorTuple> v_distortion_outputs,
     float v_dist_rgb_per_depth,  // used when v_distortion_outputs has no rgb
-    std::optional<std::vector<DeviceTensorFloatND>> v_splats_w,
-    std::optional<std::vector<DeviceTensorFloatND>> v_splats_s
+    std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
+    std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s
 );

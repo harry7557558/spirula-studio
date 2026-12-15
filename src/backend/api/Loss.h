@@ -12,5 +12,4 @@
 
 #include "kernels/loss/FusedSSIM.cuh"
 #include "kernels/loss/PerPixelLoss.cuh"
-#include "kernels/loss/PerSplatLoss.cuh"
 #include "kernels/loss/PcaReg.cuh"

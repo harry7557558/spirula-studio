@@ -40,8 +40,9 @@ T* upload(const std::vector<T>& host) {
     return d;
 }
 
-TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 void readback(std::vector<float>& acc, const float* d, int64_t n) {
@@ -63,9 +64,7 @@ int check_error(const char* where) {
 // static: the engine library these tools link defines the same helper
 // inline (engine/EngineCommon.h), and MSVC refuses the duplicate.
 static DeviceTensor2D<uint2> vec_to_2d_aabb(const DeviceVector<uint2>& vec) {
-    TorchTensorView tv{(uint64_t)vec.data_ptr(), (uint32_t)sizeof(unsigned),
-                       {vec.size(), 1LL, 2LL}};
-    return DeviceTensor2D<uint2>(tv);
+    return DeviceTensor2D<uint2>(vec.data_ptr(), vec.size(), 1);
 }
 
 int main(int argc, char** argv) {
@@ -116,13 +115,13 @@ int main(int argc, char** argv) {
     float* d_dist = upload(dist);
     float* d_radii = (float*)backend::device_malloc(N * sizeof(float));
 
-    std::vector<DeviceTensorFloatND> in_splats = {
-        DeviceTensorFloatND(ttv(d_means, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_quats, {N, 4, 1})),
-        DeviceTensorFloatND(ttv(d_scales, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_opac, {N, 1, 1})),
-        DeviceTensorFloatND(ttv(d_dc, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_sh, {N, NUM_SH * 3, 1})),
+    std::vector<DeviceTensorFloat2D> in_splats = {
+        DeviceTensorFloat2D(ttv(d_means, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_quats, {N, 4, 1})),
+        DeviceTensorFloat2D(ttv(d_scales, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_opac, {N, 1, 1})),
+        DeviceTensorFloat2D(ttv(d_dc, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_sh, {N, NUM_SH * 3, 1})),
     };
     DeviceVector<float> radii(ttv(d_radii, {N, 1}));
 
@@ -149,15 +148,15 @@ int main(int argc, char** argv) {
     uint16_t* d_q16 = upload(q16);
     float* d_bcell = upload(bounds_cell);
     float* d_bfpbo = upload(bounds_fpbo);
-    std::vector<DeviceTensorFloatND> in_splats_q = in_splats;
-    in_splats_q[5] = DeviceTensorFloatND(ttv(nullptr, {N, NUM_SH * 3, 1}));
+    std::vector<DeviceTensorFloat2D> in_splats_q = in_splats;
+    in_splats_q[5] = DeviceTensorFloat2D(ttv(nullptr, {N, NUM_SH * 3, 1}));
 
     // Rows with spherical-beta lobes: the bands above, then the lobes.
     constexpr int kLobes = 2, K_SB = NUM_SH + 2 * kLobes;
-    std::vector<DeviceTensorFloatND> sb_splats = in_splats, sb_splats_q = in_splats;
-    sb_splats[5] = DeviceTensorFloatND(ttv(
+    std::vector<DeviceTensorFloat2D> sb_splats = in_splats, sb_splats_q = in_splats;
+    sb_splats[5] = DeviceTensorFloat2D(ttv(
         upload(lobe_rows::append(sh, N, NUM_SH, kLobes, 7101u)), {N, K_SB * 3, 1}));
-    sb_splats_q[5] = DeviceTensorFloatND(ttv(nullptr, {N, K_SB * 3, 1}));
+    sb_splats_q[5] = DeviceTensorFloat2D(ttv(nullptr, {N, K_SB * 3, 1}));
     const int64_t sb_cells = sh_fpbo_cells(N, K_SB);
     const lobe_rows::Codec sb_cell = lobe_rows::random_codec(sb_cells, 256, 7102u);
     const lobe_rows::Codec sb_blk = lobe_rows::random_codec(
@@ -211,21 +210,23 @@ int main(int argc, char** argv) {
         const int K = sb ? K_SB : NUM_SH;
         const auto& splats_in = sb ? (quant ? sb_splats_q : sb_splats)
                                    : (quant ? in_splats_q : in_splats);
-        std::optional<TorchTensorView> q_packed, q_bounds;
+        std::optional<DeviceVector<uint8_t>> q_packed;
+        std::optional<DeviceVector<float2>> q_bounds;
         int64_t q_stride = 256;
         if (quant && sb) {
             const lobe_rows::Codec& c = cfg.q_fpbo ? sb_blk : sb_cell;
-            q_packed = ttv(cfg.qbits == 8 ? (void*)upload(c.q8) : (void*)upload(c.q16),
-                           {sb_cells, 1});
-            q_bounds = ttv(upload(c.bounds), {(int64_t)c.bounds.size() / 2, 2});
+            q_packed = DeviceVector<uint8_t>(
+                cfg.qbits == 8 ? upload(c.q8) : (uint8_t*)upload(c.q16),
+                sb_cells * (cfg.qbits / 8));
+            q_bounds = DeviceVector<float2>((float2*)upload(c.bounds),
+                                            (int64_t)c.bounds.size() / 2);
             q_stride = cfg.q_fpbo ? 0 : 256;
         } else if (quant) {
-            q_packed = ttv(cfg.qbits == 8 ? (const void*)d_q8
-                                          : (const void*)d_q16,
-                           {cells, 1});
+            q_packed = DeviceVector<uint8_t>(
+                cfg.qbits == 8 ? d_q8 : (uint8_t*)d_q16, cells * (cfg.qbits / 8));
             const auto& b = cfg.q_fpbo ? bounds_fpbo : bounds_cell;
-            q_bounds = ttv(cfg.q_fpbo ? d_bfpbo : d_bcell,
-                           {(int64_t)b.size() / 2, 2});
+            q_bounds = DeviceVector<float2>((float2*)(cfg.q_fpbo ? d_bfpbo : d_bcell),
+                                            (int64_t)b.size() / 2);
             q_stride = cfg.q_fpbo ? 0 : 256;
         }
 
@@ -238,7 +239,7 @@ int main(int argc, char** argv) {
             auto fn = cfg.prim == 0   ? projection_3dgs_packed_forward
                       : cfg.prim == 1 ? projection_mip_packed_forward
                                       : projection_3dgut_packed_forward;
-            auto out = fn(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats_in, ttv(d_vm, {C, 16}),
+            auto out = fn(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats_in, ttv(d_vm, {C, 4, 4}),
                           ttv(d_intr, {C, 4}), W, H, cams[cfg.cam],
                           dist_fixture::kTierNames[cfg.dist],
                           dist_tv(cfg.dist), radii, q_packed, q_bounds,
@@ -252,7 +253,7 @@ int main(int argc, char** argv) {
             auto fn = cfg.prim == 0   ? projection_3dgs_forward
                       : cfg.prim == 1 ? projection_mip_forward
                                       : projection_3dgut_forward;
-            auto out = fn(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats_in, ttv(d_vm, {C, 16}),
+            auto out = fn(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats_in, ttv(d_vm, {C, 4, 4}),
                           ttv(d_intr, {C, 4}), W, H, cams[cfg.cam],
                           dist_fixture::kTierNames[cfg.dist],
                           dist_tv(cfg.dist), radii, q_packed, q_bounds,
@@ -265,7 +266,7 @@ int main(int argc, char** argv) {
         // --- deterministic screen-space gradients (sized by n_isect) ---
         // The RNG draw count depends on n_isect, which the packed-forward
         // parity test pins as identical across backends.
-        std::vector<DeviceTensorFloatND> v_screen;
+        std::vector<DeviceTensorFloat2D> v_screen;
         if (cfg.prim == 2) {
             std::vector<float> vs(n_isect * 3), vo(n_isect), vr(n_isect * 3);
             for (auto& v : vs) v = uf(-0.1f, 0.1f);
@@ -273,7 +274,7 @@ int main(int argc, char** argv) {
             for (auto& v : vr) v = uf(-1.f, 1.f);
             auto rows = interleave_screen(n_isect, SCRG_STRIDE,
                 {{SCRG_SCALE, &vs}, {SCRG_OPAC, &vo}, {SCRG_RGB, &vr}});
-            v_screen = {DeviceTensorFloatND(
+            v_screen = {DeviceTensorFloat2D(
                 ttv(upload(rows), {n_isect, SCRG_STRIDE, 1}))};
         } else {
             std::vector<float> vxy(n_isect * 2), vd(n_isect),
@@ -286,19 +287,19 @@ int main(int argc, char** argv) {
             auto rows = interleave_screen(n_isect, SCR2_STRIDE,
                 {{SCR2_XY, &vxy}, {SCR2_DEPTH, &vd}, {SCR2_CONIC, &vc},
                  {SCR2_OPAC, &vo}, {SCR2_RGB, &vr}});
-            v_screen = {DeviceTensorFloatND(
+            v_screen = {DeviceTensorFloat2D(
                 ttv(upload(rows), {n_isect, SCR2_STRIDE, 1}))};
         }
 
         // --- zeroed world-gradient outputs + optional viewmat grad ---
         const int wch[6] = {3, 4, 3, 1, 3, 3 * K};
-        std::vector<DeviceTensorFloatND> v_world;
+        std::vector<DeviceTensorFloat2D> v_world;
         std::vector<float*> v_world_ptrs;
         for (int c = 0; c < 6; c++) {
             std::vector<float> z(N * wch[c], 0.f);
             float* d = upload(z);
             v_world_ptrs.push_back(d);
-            v_world.push_back(DeviceTensorFloatND(ttv(d, {N, wch[c], 1})));
+            v_world.push_back(DeviceTensorFloat2D(ttv(d, {N, wch[c], 1})));
         }
         std::vector<float> zvm(C * 16, 0.f);
         float* d_vvm = upload(zvm);
@@ -307,7 +308,7 @@ int main(int argc, char** argv) {
         auto bwd = cfg.prim == 0   ? projection_3dgs_backward
                    : cfg.prim == 1 ? projection_mip_backward
                                    : projection_3dgut_backward;
-        bwd(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats_in, ttv(d_vm, {C, 16}),
+        bwd(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats_in, ttv(d_vm, {C, 4, 4}),
             ttv(d_intr, {C, 4}), W, H, cams[cfg.cam],
             dist_fixture::kTierNames[cfg.dist], dist_tv(cfg.dist),
             cam_ids, gauss_ids, aabb_2d, v_screen, v_world,

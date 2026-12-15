@@ -18,14 +18,14 @@ const DeviceVector<float2>& engine_refinement_score() {
         ? engine().optim.densify_sample_score : engine().optim.accum_buffer;
 }
 
-void engine_copy_accum_buffer(TorchTensorView dst) {
+void engine_copy_accum_buffer(BufferView<2> dst) {
     const auto& src = engine_refinement_score();
-    if (src.data_ptr() == nullptr || std::get<0>(dst) == 0)
+    if (src.data_ptr() == nullptr || dst.data == nullptr)
         return;
-    int64_t dst_n = std::get<2>(dst)[0];
+    int64_t dst_n = dst.shape[0];
     int64_t src_n = src.size();
     int64_t n = std::min(dst_n, src_n);
-    backend::memcpy_sync((void*)std::get<0>(dst), src.data_ptr(),
+    backend::memcpy_sync(dst.data, src.data_ptr(),
                n * sizeof(float2), backend::MemcpyKind::DeviceToHost);
 }
 
@@ -48,33 +48,33 @@ int engine_get_sb_lobes() {
 
 
 void engine_copy_render_to_host(
-    TorchTensorView out_rgb,
-    TorchTensorView out_depth,
-    TorchTensorView out_Ts,
-    TorchTensorView out_rgb_raw,
-    TorchTensorView out_median
+    BufferView<4> out_rgb,
+    BufferView<4> out_depth,
+    BufferView<4> out_Ts,
+    BufferView<4> out_rgb_raw,
+    BufferView<4> out_median
 ) {
     auto& renders = engine().fwd.renders;
     auto& rgb = std::get<0>(renders);
     auto& depth = std::get<1>(renders);
-    if (rgb.data_ptr() && std::get<0>(out_rgb) != 0 &&
+    if (rgb.data_ptr() && out_rgb.data != nullptr &&
         engine().fwd.rgb_fmt == PixelFormat::F16) {
         std::vector<uint16_t> h((size_t)rgb.numel() * 3);
         backend::memcpy_sync(h.data(), rgb.data_ptr(), h.size() * sizeof(uint16_t),
                              backend::MemcpyKind::DeviceToHost);
         const float* half_to_float = spirula::half_to_float_table();
-        float* dst = (float*)std::get<0>(out_rgb);
+        float* dst = (float*)out_rgb.data;
         for (size_t i = 0; i < h.size(); i++) dst[i] = half_to_float[h[i]];
-    } else if (rgb.data_ptr() && std::get<0>(out_rgb) != 0) {
-        backend::memcpy_sync((void*)std::get<0>(out_rgb), rgb.data_ptr(),
+    } else if (rgb.data_ptr() && out_rgb.data != nullptr) {
+        backend::memcpy_sync(out_rgb.data, rgb.data_ptr(),
                    rgb.numel() * sizeof(float3), backend::MemcpyKind::DeviceToHost);
     }
-    if (depth.data_ptr() && std::get<0>(out_depth) != 0) {
-        backend::memcpy_sync((void*)std::get<0>(out_depth), depth.data_ptr(),
+    if (depth.data_ptr() && out_depth.data != nullptr) {
+        backend::memcpy_sync(out_depth.data, depth.data_ptr(),
                    depth.numel() * sizeof(float), backend::MemcpyKind::DeviceToHost);
     }
-    if (engine().fwd.render_Ts.data_ptr() && std::get<0>(out_Ts) != 0) {
-        backend::memcpy_sync((void*)std::get<0>(out_Ts), engine().fwd.render_Ts.data_ptr(),
+    if (engine().fwd.render_Ts.data_ptr() && out_Ts.data != nullptr) {
+        backend::memcpy_sync(out_Ts.data, engine().fwd.render_Ts.data_ptr(),
                    engine().fwd.render_Ts.numel() * sizeof(float), backend::MemcpyKind::DeviceToHost);
     }
     // The pre-encode (linear / wide-gamut) render: kept in cs.fwd_pre by the
@@ -83,7 +83,7 @@ void engine_copy_render_to_host(
     auto& cs = engine().color_space;
     DeviceTensor3D<float3> pre = cs.fwd_pre;
     const auto& app = engine().appearance;
-    if (std::get<0>(out_rgb_raw) != 0 && pre.data_ptr() == nullptr &&
+    if (out_rgb_raw.data != nullptr && pre.data_ptr() == nullptr &&
         app.fused && app.params.cs_enabled) {
         // A training step's loss may have put v_rgb in the float32 raw render.
         const bool half = engine().fwd.raw_rgb16.data_ptr() != nullptr;
@@ -98,16 +98,16 @@ void engine_copy_render_to_host(
             appearance_chain_forward(
                 p, _engine_image_view(pre, half ? PixelFormat::F16 : PixelFormat::F32),
                 engine().fwd.render_Ts, _engine_image_view(lin, PixelFormat::F32),
-                _tv_null());
+                {});
             pre = lin;
         }
     }
-    if (std::get<0>(out_rgb_raw) != 0 && pre.data_ptr() != nullptr) {
-        backend::memcpy_sync((void*)std::get<0>(out_rgb_raw), pre.data_ptr(),
+    if (out_rgb_raw.data != nullptr && pre.data_ptr() != nullptr) {
+        backend::memcpy_sync(out_rgb_raw.data, pre.data_ptr(),
                    pre.numel() * sizeof(float3), backend::MemcpyKind::DeviceToHost);
     }
-    if (engine().fwd.render_median.data_ptr() && std::get<0>(out_median) != 0) {
-        backend::memcpy_sync((void*)std::get<0>(out_median), engine().fwd.render_median.data_ptr(),
+    if (engine().fwd.render_median.data_ptr() && out_median.data != nullptr) {
+        backend::memcpy_sync(out_median.data, engine().fwd.render_median.data_ptr(),
                    engine().fwd.render_median.numel() * sizeof(float), backend::MemcpyKind::DeviceToHost);
     }
 }
@@ -118,30 +118,30 @@ void engine_copy_render_to_host(
 // emit rgb + depth only; normal is left empty. Mirrors
 // engine_copy_render_to_host. Null out_* args are skipped.
 void engine_copy_distortion_to_host(
-    TorchTensorView out_rgb_dist,    // [C, H, W, 3] float32, CPU, optional
-    TorchTensorView out_depth_dist   // [C, H, W, 1] float32, CPU, optional
+    BufferView<4> out_rgb_dist,    // [C, H, W, 3] float32, CPU, optional
+    BufferView<4> out_depth_dist   // [C, H, W, 1] float32, CPU, optional
 ) {
     auto& dist = engine().fwd.distortions;
     auto& rgb = std::get<0>(dist);
     auto& depth = std::get<1>(dist);
-    if (rgb.data_ptr() && std::get<0>(out_rgb_dist) != 0) {
-        backend::memcpy_sync((void*)std::get<0>(out_rgb_dist), rgb.data_ptr(),
+    if (rgb.data_ptr() && out_rgb_dist.data != nullptr) {
+        backend::memcpy_sync(out_rgb_dist.data, rgb.data_ptr(),
                    rgb.numel() * sizeof(float3), backend::MemcpyKind::DeviceToHost);
     }
-    if (depth.data_ptr() && std::get<0>(out_depth_dist) != 0) {
-        backend::memcpy_sync((void*)std::get<0>(out_depth_dist), depth.data_ptr(),
+    if (depth.data_ptr() && out_depth_dist.data != nullptr) {
+        backend::memcpy_sync(out_depth_dist.data, depth.data_ptr(),
                    depth.numel() * sizeof(float), backend::MemcpyKind::DeviceToHost);
     }
 }
 
 
 void engine_copy_splats_to_host(
-    TorchTensorView means,
-    TorchTensorView quats,
-    TorchTensorView scales,
-    TorchTensorView opacities,
-    TorchTensorView features_dc,
-    TorchTensorView features_sh
+    BufferView<2> means,
+    BufferView<2> quats,
+    BufferView<2> scales,
+    BufferView<2> opacities,
+    BufferView<2> features_dc,
+    BufferView<3> features_sh
 ) {
     _dv_to_host(engine().world.means, means);
     _dv_to_host(engine().world.quats, quats);
@@ -149,8 +149,8 @@ void engine_copy_splats_to_host(
     _dv_to_host(engine().world.opacities, opacities);
     _dv_to_host(engine().world.features_dc, features_dc);
     // features_sh: DeviceTensor2D<float3>
-    if (engine().world.features_sh.data_ptr() && std::get<0>(features_sh) != 0) {
-        backend::memcpy_sync((void*)std::get<0>(features_sh), engine().world.features_sh.data_ptr(),
+    if (engine().world.features_sh.data_ptr() && features_sh.data != nullptr) {
+        backend::memcpy_sync(features_sh.data, engine().world.features_sh.data_ptr(),
                    engine().world.features_sh.numel() * sizeof(float3), backend::MemcpyKind::DeviceToHost);
     }
 }
@@ -161,12 +161,12 @@ void engine_copy_splats_to_host(
 // are sized max_num_splats and zeroed at the start of each backward. Mirrors
 // engine_copy_splats_to_host but reads engine().grad.* instead of world.*.
 void engine_copy_grads_to_host(
-    TorchTensorView means,
-    TorchTensorView quats,
-    TorchTensorView scales,
-    TorchTensorView opacities,
-    TorchTensorView features_dc,
-    TorchTensorView features_sh
+    BufferView<2> means,
+    BufferView<2> quats,
+    BufferView<2> scales,
+    BufferView<2> opacities,
+    BufferView<2> features_dc,
+    BufferView<3> features_sh
 ) {
     _dv_to_host(engine().grad.means, means);
     _dv_to_host(engine().grad.quats, quats);
@@ -174,8 +174,8 @@ void engine_copy_grads_to_host(
     _dv_to_host(engine().grad.opacities, opacities);
     _dv_to_host(engine().grad.features_dc, features_dc);
     // features_sh: DeviceTensor2D<float3>
-    if (engine().grad.features_sh.data_ptr() && std::get<0>(features_sh) != 0) {
-        backend::memcpy_sync((void*)std::get<0>(features_sh), engine().grad.features_sh.data_ptr(),
+    if (engine().grad.features_sh.data_ptr() && features_sh.data != nullptr) {
+        backend::memcpy_sync(features_sh.data, engine().grad.features_sh.data_ptr(),
                    engine().grad.features_sh.numel() * sizeof(float3), backend::MemcpyKind::DeviceToHost);
     }
 }
@@ -191,10 +191,9 @@ void engine_copy_grads_to_host(
 // Shape getters: callers use these to size the host buffer before calling
 // the copy. Returns (B, H, W, C); zeros when the buffer is empty.
 std::tuple<int64_t, int64_t, int64_t, int64_t> engine_get_gt_rgb_shape() {
-    const TorchTensorView& t = engine().gt.rgb;
-    if (std::get<0>(t) == 0) return {0, 0, 0, 0};
-    const auto& s = std::get<2>(t);
-    return {s[0], s[1], s[2], 3LL};
+    const BufferView<4>& t = engine().gt.rgb;
+    if (t.data == nullptr) return {0, 0, 0, 0};
+    return {t.shape[0], t.shape[1], t.shape[2], 3LL};
 }
 
 std::tuple<int64_t, int64_t, int64_t, int64_t> engine_get_gt_alpha_shape() {
@@ -210,35 +209,33 @@ std::tuple<int64_t, int64_t, int64_t, int64_t> engine_get_render_rgb_shape() {
 }
 
 // The host buffer is float; an 8-bit GT is widened here, as the loss reads it.
-void engine_copy_gt_rgb_to_host(TorchTensorView out) {
-    const TorchTensorView& t = engine().gt.rgb;
-    if (std::get<0>(t) == 0 || std::get<0>(out) == 0) return;
-    size_t n = 1;
-    for (int64_t d : std::get<2>(t)) n *= (size_t)d;
-    float* dst = (float*)std::get<0>(out);
-    if (std::get<1>(t) == 4) {
-        backend::memcpy_sync(dst, (const void*)std::get<0>(t), n * sizeof(float),
+void engine_copy_gt_rgb_to_host(BufferView<4> out) {
+    const BufferView<4>& t = engine().gt.rgb;
+    if (t.data == nullptr || out.data == nullptr) return;
+    const size_t n = (size_t)t.numel();
+    float* dst = (float*)out.data;
+    if (t.elem_size == 4) {
+        backend::memcpy_sync(dst, t.data, n * sizeof(float),
                              backend::MemcpyKind::DeviceToHost);
         return;
     }
-    if (std::get<1>(t) == 2) {
+    if (t.elem_size == 2) {
         std::vector<uint16_t> halves(n);
-        backend::memcpy_sync(halves.data(), (const void*)std::get<0>(t), n * sizeof(uint16_t),
+        backend::memcpy_sync(halves.data(), t.data, n * sizeof(uint16_t),
                              backend::MemcpyKind::DeviceToHost);
         const float* table = spirula::half_to_float_table();
         for (size_t i = 0; i < n; ++i) dst[i] = table[halves[i]];
         return;
     }
     std::vector<uint8_t> bytes(n);
-    backend::memcpy_sync(bytes.data(), (const void*)std::get<0>(t), n,
-                         backend::MemcpyKind::DeviceToHost);
+    backend::memcpy_sync(bytes.data(), t.data, n, backend::MemcpyKind::DeviceToHost);
     for (size_t i = 0; i < n; ++i) dst[i] = (float)bytes[i] / 255.0f;
 }
 
-void engine_copy_gt_alpha_to_host(TorchTensorView out) {
+void engine_copy_gt_alpha_to_host(BufferView<4> out) {
     auto& t = engine().gt.alpha;
-    if (t.data_ptr() == nullptr || std::get<0>(out) == 0) return;
-    backend::memcpy_sync((void*)std::get<0>(out), t.data_ptr(),
+    if (t.data_ptr() == nullptr || out.data == nullptr) return;
+    backend::memcpy_sync(out.data, t.data_ptr(),
                t.numel() * sizeof(bool), backend::MemcpyKind::DeviceToHost);
 }
 
@@ -261,44 +258,40 @@ std::tuple<int64_t, int64_t, int64_t, int64_t> engine_get_gt_normal_shape() {
     return {t.template size<0>(), t.template size<1>(), t.template size<2>(), 3LL};
 }
 
-void engine_copy_gt_depth_to_host(TorchTensorView out) {
+void engine_copy_gt_depth_to_host(BufferView<4> out) {
     auto& t = engine().gt.depth;
-    if (t.data_ptr() == nullptr || std::get<0>(out) == 0) return;
-    backend::memcpy_sync((void*)std::get<0>(out), t.data_ptr(),
+    if (t.data_ptr() == nullptr || out.data == nullptr) return;
+    backend::memcpy_sync(out.data, t.data_ptr(),
                t.numel() * sizeof(float), backend::MemcpyKind::DeviceToHost);
 }
 
-void engine_copy_gt_normal_to_host(TorchTensorView out) {
+void engine_copy_gt_normal_to_host(BufferView<4> out) {
     auto& t = engine().gt.normal;
-    if (t.data_ptr() == nullptr || std::get<0>(out) == 0) return;
-    backend::memcpy_sync((void*)std::get<0>(out), t.data_ptr(),
+    if (t.data_ptr() == nullptr || out.data == nullptr) return;
+    backend::memcpy_sync(out.data, t.data_ptr(),
                t.numel() * sizeof(float3), backend::MemcpyKind::DeviceToHost);
 }
 
-void engine_copy_render_depth_normal_to_host(TorchTensorView out) {
+void engine_copy_render_depth_normal_to_host(BufferView<4> out) {
     auto& depth = std::get<1>(engine().fwd.renders);
-    if (depth.data_ptr() == nullptr || std::get<0>(out) == 0) return;
+    if (depth.data_ptr() == nullptr || out.data == nullptr) return;
     const int64_t C = depth.template size<0>();
     const int64_t H = depth.template size<1>();
     const int64_t W = depth.template size<2>();
-    TorchTensorView normal = _pool_tv(PoolSlot::EngDepthNormal, C, H, W, 3);
+    const auto normal = _pool_img<float3>(PoolSlot::EngDepthNormal, C, H, W);
     // is_ray_depth is what EngineLoss.cpp passes; the rasterizer renders ray
     // depth whatever the primitive.
     depth_to_normal_forward(
         engine().camera.model_str, engine().camera.distortion_str,
-        _dv_tv(engine().camera.intrins), _dt2d_tv(engine().camera.dist_coeffs),
-        /*is_ray_depth=*/true, DeviceTensor3D<float>(_dt3d_tv(depth)),
-        DeviceTensor3D<float3>(normal));
-    backend::memcpy_sync((void*)std::get<0>(out),
-                         (void*)(uintptr_t)std::get<0>(normal),
-                         (size_t)(C * H * W) * sizeof(float3),
-                         backend::MemcpyKind::DeviceToHost);
+        engine().camera.intrins, engine().camera.dist_coeffs,
+        /*is_ray_depth=*/true, depth, normal);
+    _dt3d_to_host(normal, out);
 }
 
-void engine_copy_render_normal_to_host(TorchTensorView out) {
+void engine_copy_render_normal_to_host(BufferView<4> out) {
     auto& normal = std::get<2>(engine().fwd.renders);
-    if (normal.data_ptr() == nullptr || std::get<0>(out) == 0) return;
-    backend::memcpy_sync((void*)std::get<0>(out), normal.data_ptr(),
+    if (normal.data_ptr() == nullptr || out.data == nullptr) return;
+    backend::memcpy_sync(out.data, normal.data_ptr(),
                          normal.numel() * sizeof(float3),
                          backend::MemcpyKind::DeviceToHost);
 }
@@ -309,11 +302,12 @@ bool engine_primitive_renders_normal(const std::string& primitive) {
 
 
 bool engine_blit_render(int view_camera_model, std::string distortion,
-                        TorchTensorView view_intrins, TorchTensorView view_viewmat,
-                        TorchTensorView view_dist_coeffs, bool show_training_cameras,
+                        const DeviceVector<float4>& view_intrins,
+                        const DeviceTensor2D<float>& view_viewmat,
+                        const DeviceTensor2D<float>& view_dist_coeffs, bool show_training_cameras,
                         bool show_overlay, float grid_dist, float grid_target_x,
                         float grid_target_y, float grid_target_z,
-                        TorchTensorView out_rgb) {
+                        const DeviceTensor3D<uint8_t>& out_rgb) {
     auto& rgb = std::get<0>(engine().fwd.renders);
     auto& depth = std::get<1>(engine().fwd.renders);
     auto& Ts = engine().fwd.render_Ts;
@@ -321,11 +315,9 @@ bool engine_blit_render(int view_camera_model, std::string distortion,
         !rgb.data_ptr() || !depth.data_ptr() || !Ts.data_ptr())
         return false;
     const int64_t H = engine().camera.height, W = engine().camera.width;
-    auto view = [](const void* p, std::vector<int64_t> shape) {
-        return TorchTensorView{(uint64_t)(uintptr_t)p, (uint32_t)sizeof(float), std::move(shape)};
-    };
-    engine_blit_view("rgb", view(rgb.data_ptr(), {H, W, 3}), view(depth.data_ptr(), {H, W, 1}),
-                     view(Ts.data_ptr(), {H, W, 1}), /*alpha_is_transmittance=*/true,
+    engine_blit_view("rgb", DeviceTensor3D<float>((float*)rgb.data_ptr(), H, W, 3),
+                     DeviceTensor3D<float>(depth.data_ptr(), H, W, 1),
+                     DeviceTensor3D<float>(Ts.data_ptr(), H, W, 1), /*alpha_is_transmittance=*/true,
                      view_camera_model, std::move(distortion), view_intrins, view_viewmat,
                      view_dist_coeffs, show_training_cameras, show_overlay, grid_dist,
                      grid_target_x, grid_target_y, grid_target_z, out_rgb);

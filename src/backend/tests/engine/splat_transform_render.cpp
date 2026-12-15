@@ -22,11 +22,9 @@
 static constexpr int64_t N = 3000;
 static constexpr int W = 200, H = 150;
 
-static TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
-}
-static TorchTensorView ttv_null() {
-    return std::make_tuple((uint64_t)0, 4u, std::vector<int64_t>{0});
+template <size_t R>
+static BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 static int g_failures = 0;
@@ -55,8 +53,8 @@ static std::vector<float> render(const spirula::SplatCloud& c,
     forward_3dgs(prim, degree, false, false, 0);
     backend::device_synchronize();
     std::vector<float> rgb((size_t)H * W * 3);
-    engine_copy_render_to_host(ttv(rgb.data(), {1, H, W, 3}), ttv_null(),
-                               ttv_null(), ttv_null(), ttv_null());
+    engine_copy_render_to_host(ttv(rgb.data(), {1, H, W, 3}), {},
+                               {}, {}, {});
     return rgb;
 }
 

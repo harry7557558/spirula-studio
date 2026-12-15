@@ -955,7 +955,7 @@ SplatTileIntersector<Primitive, camera_model, distortion>::getIntersections_lbvh
 
 std::tuple<DeviceVector<int32_t>, DeviceVector<int32_t>>
 intersect_splat_tile_3dgs(
-    std::vector<DeviceTensorFloatND> splats_tuple,
+    std::vector<DeviceTensorFloat2D> splats_tuple,
     unsigned width,
     unsigned height,
     DeviceVector<float> viewmats,        // [C*16] row-major 4x4

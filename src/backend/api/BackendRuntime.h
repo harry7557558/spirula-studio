@@ -218,10 +218,9 @@ void memset_sync(void* dst, int value, size_t bytes);
 void memset_async(void* dst, int value, size_t bytes,
                   Stream stream = kDefaultStream);
 
-// True if `ptr` is a device (or managed) address; false for null and
-// pageable-host pointers. Used to auto-route TorchTensorView inputs that may
-// be either host or device memory (zero-copy view vs. staging upload).
-// Vulkan: address-range check against the pool's buffer-device-address spans.
+// True if `ptr` is a device (or managed) address; false for null and pageable
+// host pointers, which engine inputs get staged from. Vulkan: an address-range
+// check against the pool's buffer-device-address spans.
 bool is_device_pointer(const void* ptr);
 
 // --- synchronization ---

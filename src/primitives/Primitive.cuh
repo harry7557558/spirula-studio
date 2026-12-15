@@ -413,8 +413,8 @@ public:
     static constexpr int32_t raw_stride() { return STRIDE; }
 
     // Same one-tensor-vector plumbing as TensorArray, so the pool-owned
-    // storage still round-trips through the engine as DeviceTensorFloatND.
-    PackedTensorArray(std::vector<DeviceTensorFloatND> tensors) {
+    // storage still round-trips through the engine as DeviceTensorFloat2D.
+    PackedTensorArray(std::vector<DeviceTensorFloat2D> tensors) {
         _size = 0;
         _data = nullptr;
         if (tensors.size() == 0) return;
@@ -423,24 +423,24 @@ public:
                 + std::to_string(tensors.size()));
         _data = tensors[0].data_ptr();
         if (_data == nullptr) return;
-        _size = tensors[0].size(0);
+        _size = tensors[0].rows();
         if (tensors[0].numel() != _size * (int64_t)STRIDE)
             throw std::runtime_error("PackedTensorArray: row stride mismatch");
     }
 
     // Keyed "<slot>.0" like TensorArray's sub-buffers: engine teardown frees
     // these by the "<slot>." prefix (engine_release_screen_buffers).
-    static std::vector<DeviceTensorFloatND> empty_pool(
+    static std::vector<DeviceTensorFloat2D> empty_pool(
         int64_t size, PoolSlot key_prefix
     ) {
         DeviceTensor2D<float> b;
         b.resize_dynamic(slot_category(key_prefix),
                          std::string(slot_name(key_prefix)) + ".0",
                          size, (int64_t)STRIDE, slot_phase(key_prefix));
-        return { DeviceTensorFloatND(b) };
+        return { DeviceTensorFloat2D(b) };
     }
 
-    static std::vector<DeviceTensorFloatND> zeros_pool(
+    static std::vector<DeviceTensorFloat2D> zeros_pool(
         int64_t size, PoolSlot key_prefix
     ) {
         auto res = empty_pool(size, key_prefix);
@@ -450,8 +450,8 @@ public:
         return res;
     }
 
-    static std::vector<DeviceTensorFloatND> zeros_pool(
-        const std::vector<DeviceTensorFloatND>& tmpl_vec, PoolSlot key_prefix
+    static std::vector<DeviceTensorFloat2D> zeros_pool(
+        const std::vector<DeviceTensorFloat2D>& tmpl_vec, PoolSlot key_prefix
     ) {
         return zeros_pool(PackedTensorArray<STRIDE>(tmpl_vec)._size, key_prefix);
     }
@@ -502,7 +502,7 @@ public:
     float* raw_data(int i) const { return _data[i]; }
     int32_t raw_stride(int i) const { return _strides[i]; }
 
-    TensorArray(std::vector<DeviceTensorFloatND> tensors) {
+    TensorArray(std::vector<DeviceTensorFloat2D> tensors) {
         if (tensors.size() == 0) {
             _size = 0;
             for (int i = 0; i < N; ++i) {
@@ -516,53 +516,46 @@ public:
                 + std::to_string(N) + ", got " + std::to_string(tensors.size()));
         _size = 0;
         for (int i = 0; i < N; ++i)
-            if (tensors[i].data_ptr() != nullptr) { _size = tensors[i].size(0); break; }
+            if (tensors[i].data_ptr() != nullptr) { _size = tensors[i].rows(); break; }
         for (int i = 0; i < N; ++i) {
             _data[i] = tensors[i].data_ptr();
             if (_data[i] != nullptr) {
-                if (tensors[i].size(0) != _size)
+                if (tensors[i].rows() != _size)
                     throw std::runtime_error("Tensor size mismatch");
-                _strides[i] = _size == 0 ? 0 : (int32_t)(tensors[i].numel() / _size);
+                _strides[i] = _size == 0 ? 0 : (int32_t)tensors[i].cols();
             } else {
-                // Shape-only descriptor (e.g. world.features_sh when SH value
-                // quantization is on: the canonical store is the packed buffer
-                // but consumers like sh_degree() still need the row stride).
-                // Pointer arithmetic on a null _data[i] is fine as long as no
-                // kernel actually dereferences it (the VALUE_BITS != 32 paths
-                // read from the packed buffer instead). Skip default-
-                // constructed tensors (ndim == 0) -- e.g. unused vr/h gradient
-                // slots whose size(0) would throw "Invalid dimension".
-                _strides[i] = (tensors[i].get_ndim() > 0 && tensors[i].size(0) > 0)
-                    ? (int32_t)(tensors[i].numel() / tensors[i].size(0))
-                    : 0;
+                // Shape-only descriptor (world.features_sh under SH quantization):
+                // sh_degree() still needs the row stride, and no kernel reads the
+                // null pointer (VALUE_BITS != 32 reads the packed buffer).
+                _strides[i] = tensors[i].rows() > 0 ? (int32_t)tensors[i].cols() : 0;
             }
         }
     }
 
     // The N sub-buffers of an array are Never-class forward-cache scratch keyed
     // "<slot>.<i>" at runtime -> dynamic slots, categorized by the base slot.
-    static std::vector<DeviceTensorFloatND> empty_pool(
+    static std::vector<DeviceTensorFloat2D> empty_pool(
         int64_t size, std::array<int32_t, N> strides, PoolSlot key_prefix
     ) {
         const VramCategory cat = slot_category(key_prefix);
         const PoolPhase    ph  = slot_phase(key_prefix);
         const std::string  base = slot_name(key_prefix);
-        std::vector<DeviceTensorFloatND> res;
+        std::vector<DeviceTensorFloat2D> res;
         for (int i = 0; i < N; ++i) {
-            if (strides[i] <= 0) { res.push_back(DeviceTensorFloatND()); continue; }
+            if (strides[i] <= 0) { res.push_back(DeviceTensorFloat2D()); continue; }
             std::string key = base + "." + std::to_string(i);
             switch (strides[i]) {
-                case 1: { DeviceVector<float>  b; b.resize_dynamic(cat, key, size, ph); res.push_back(DeviceTensorFloatND(b)); break; }
-                case 2: { DeviceVector<float2> b; b.resize_dynamic(cat, key, size, ph); res.push_back(DeviceTensorFloatND(b)); break; }
-                case 3: { DeviceVector<float3> b; b.resize_dynamic(cat, key, size, ph); res.push_back(DeviceTensorFloatND(b)); break; }
-                case 4: { DeviceVector<float4> b; b.resize_dynamic(cat, key, size, ph); res.push_back(DeviceTensorFloatND(b)); break; }
-                default: { DeviceTensor2D<float> b; b.resize_dynamic(cat, key, size, (int64_t)strides[i], ph); res.push_back(DeviceTensorFloatND(b)); break; }
+                case 1: { DeviceVector<float>  b; b.resize_dynamic(cat, key, size, ph); res.push_back(DeviceTensorFloat2D(b)); break; }
+                case 2: { DeviceVector<float2> b; b.resize_dynamic(cat, key, size, ph); res.push_back(DeviceTensorFloat2D(b)); break; }
+                case 3: { DeviceVector<float3> b; b.resize_dynamic(cat, key, size, ph); res.push_back(DeviceTensorFloat2D(b)); break; }
+                case 4: { DeviceVector<float4> b; b.resize_dynamic(cat, key, size, ph); res.push_back(DeviceTensorFloat2D(b)); break; }
+                default: { DeviceTensor2D<float> b; b.resize_dynamic(cat, key, size, (int64_t)strides[i], ph); res.push_back(DeviceTensorFloat2D(b)); break; }
             }
         }
         return res;
     }
 
-    static std::vector<DeviceTensorFloatND> zeros_pool(
+    static std::vector<DeviceTensorFloat2D> zeros_pool(
         int64_t size, std::array<int32_t, N> strides, PoolSlot key_prefix
     ) {
         auto res = empty_pool(size, strides, key_prefix);
@@ -573,8 +566,8 @@ public:
         return res;
     }
 
-    static std::vector<DeviceTensorFloatND> zeros_pool(
-        const std::vector<DeviceTensorFloatND>& tmpl_vec, PoolSlot key_prefix
+    static std::vector<DeviceTensorFloat2D> zeros_pool(
+        const std::vector<DeviceTensorFloat2D>& tmpl_vec, PoolSlot key_prefix
     ) {
         TensorArray<N> tmpl(tmpl_vec);
         std::array<int32_t, N> strides_arr;

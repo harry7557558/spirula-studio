@@ -46,12 +46,6 @@ static_assert(sizeof(BackgroundShBwdReduceParams) == 2 * 8 + 2 * 4,
 constexpr int64_t kBwdPixelsPerThread = 16;
 constexpr int64_t kBwdMaxRows = 1024;
 
-int64_t _batch_count(const TorchTensorView& t, int64_t per_item) {
-    int64_t n = 1;
-    for (auto s : std::get<2>(t)) n *= s;
-    return n / per_item;
-}
-
 }  // namespace
 
 /* API definitions matching kernels/background/BackgroundSphericalHarmonics.cuh */
@@ -62,11 +56,11 @@ void render_background_sh_forward(
     std::string camera_model,
     std::string distortion,
     int sh_degree,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
-    TorchTensorView sh_coeffs,
-    TorchTensorView out_color
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
+    const DeviceTensor2D<float>& dist_coeffs,
+    const DeviceVector<float3>& sh_coeffs,
+    const DeviceTensor3D<float3>& out_color
 ) {
     if (sh_degree < 0 || sh_degree > 4)
         throw std::runtime_error(
@@ -74,18 +68,18 @@ void render_background_sh_forward(
 
     const vkk::CamDistSpec cd = vkk::cam_dist_spec(camera_model, distortion, true);
 
-    int64_t b = _batch_count(out_color, (int64_t)h * w * 3);
+    int64_t b = out_color.numel() / ((int64_t)h * w);
     if (b * h * w == 0) return;
-    if (_batch_count(viewmats, 16) != b || _batch_count(intrins, 4) != b)
+    if (viewmats.numel() != 4 * b || intrins.size() != b)
         throw std::runtime_error(
             "viewmats/intrins must have batch dim matching out_color");
 
     BackgroundShFwdParams p{};
-    p.viewmats = std::get<0>(viewmats);
-    p.intrins = std::get<0>(intrins);
-    p.dist_coeffs = vkk::or_fallback(std::get<0>(dist_coeffs));
-    p.sh_coeffs = std::get<0>(sh_coeffs);
-    p.out_img = std::get<0>(out_color);
+    p.viewmats = (uint64_t)viewmats.data_ptr();
+    p.intrins = (uint64_t)intrins.data_ptr();
+    p.dist_coeffs = vkk::or_fallback(dist_coeffs.data_ptr());
+    p.sh_coeffs = (uint64_t)sh_coeffs.data_ptr();
+    p.out_img = (uint64_t)out_color.data_ptr();
     p.width = (uint32_t)w;
     p.height = (uint32_t)h;
     p.B = (uint32_t)b;
@@ -103,12 +97,12 @@ void render_background_sh_backward(
     std::string camera_model,
     std::string distortion,
     int sh_degree,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
-    TorchTensorView out_color,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
+    const DeviceTensor2D<float>& dist_coeffs,
+    const DeviceTensor3D<float3>& out_color,
     const SkyboxImageGrad& grad,
-    TorchTensorView v_sh_coeffs
+    const DeviceVector<float3>& v_sh_coeffs
 ) {
     if (sh_degree < 0 || sh_degree > 4)
         throw std::runtime_error(
@@ -116,9 +110,9 @@ void render_background_sh_backward(
     if (!grad.v_render || !grad.transmittance)
         throw std::runtime_error("render_background_sh_backward: no image gradient");
     const vkk::CamDistSpec cd = vkk::cam_dist_spec(camera_model, distortion);
-    int64_t b = _batch_count(out_color, (int64_t)h * w * 3);
+    int64_t b = out_color.numel() / ((int64_t)h * w);
     if (b * h * w == 0) return;
-    if (_batch_count(viewmats, 16) != b || _batch_count(intrins, 4) != b)
+    if (viewmats.numel() != 4 * b || intrins.size() != b)
         throw std::runtime_error(
             "viewmats/intrins must have batch dim matching out_color");
     if (b > 65535)
@@ -134,10 +128,10 @@ void render_background_sh_backward(
         VramCategory::Appearance, "bg_sh.bwd_partials", (size_t)rows * K * 3 * sizeof(float));
 
     BackgroundShBwdParams p{};
-    p.viewmats = std::get<0>(viewmats);
-    p.intrins = std::get<0>(intrins);
-    p.dist_coeffs = vkk::or_fallback(std::get<0>(dist_coeffs));
-    p.out_color = std::get<0>(out_color);
+    p.viewmats = (uint64_t)viewmats.data_ptr();
+    p.intrins = (uint64_t)intrins.data_ptr();
+    p.dist_coeffs = vkk::or_fallback(dist_coeffs.data_ptr());
+    p.out_color = (uint64_t)out_color.data_ptr();
     p.v_render = (uint64_t)grad.v_render;
     p.transmittance = (uint64_t)grad.transmittance;
     p.draw_mask = vkk::or_fallback(grad.draw_mask);
@@ -157,7 +151,7 @@ void render_background_sh_backward(
 
     BackgroundShBwdReduceParams r{};
     r.partials = (uint64_t)partials;
-    r.v_sh_coeffs = std::get<0>(v_sh_coeffs);
+    r.v_sh_coeffs = (uint64_t)v_sh_coeffs.data_ptr();
     r.k3 = (uint32_t)(K * 3);
     r.rows = rows;
     vkk::dispatch("background_sh.background_sh_bwd_reduce",

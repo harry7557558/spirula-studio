@@ -133,28 +133,22 @@ static void _alloc_grad_buffers() {
 // backward and by the direct cotangent-injection entrypoint
 // (engine_backward_from_render_grad).
 static void _engine_raster_proj_backward(
-    TorchTensorView v_render_rgb,
-    TorchTensorView v_render_depth,
-    TorchTensorView v_render_Ts_tv,
+    const DeviceTensor3D<float3>& v_render_rgb,
+    const DeviceTensor3D<float>& v_render_depth,
+    const DeviceTensor3D<float>& v_render_Ts,
     const DeviceTensor3D<float>& accum_weight_map,
     DensifyAccumMode accum_mode,
     const DeviceTensor3D<float>& v_median = DeviceTensor3D<float>(),
-    TorchTensorView v_rgb_dist = _tv_null(),
-    TorchTensorView v_depth_dist = _tv_null(),
-    TorchTensorView v_normal_dist = _tv_null(),
+    const DeviceTensor3D<float3>& v_rgb_dist = DeviceTensor3D<float3>(),
+    const DeviceTensor3D<float>& v_depth_dist = DeviceTensor3D<float>(),
+    const DeviceTensor3D<float3>& v_normal_dist = DeviceTensor3D<float3>(),
     float v_dist_rgb_per_depth = 0.0f,
-    TorchTensorView v_render_normal = _tv_null()
+    const DeviceTensor3D<float3>& v_render_normal = DeviceTensor3D<float3>()
 ) {
     SplatStageTimer stage_timer;
     StepTimingScope timing(StepPart::Backward, StepScale::SplatsPixels);
-    RenderOutput::TensorTuple v_render_outputs = std::make_tuple(
-        DeviceTensor3D<float3>(v_render_rgb),
-        _tv_valid(v_render_depth) ? DeviceTensor3D<float>(v_render_depth)
-                                  : DeviceTensor3D<float>(),
-        _tv_valid(v_render_normal) ? DeviceTensor3D<float3>(v_render_normal)
-                                   : DeviceTensor3D<float3>()
-    );
-    DeviceTensor3D<float> v_render_Ts(v_render_Ts_tv);
+    RenderOutput::TensorTuple v_render_outputs =
+        std::make_tuple(v_render_rgb, v_render_depth, v_render_normal);
 
     // Distortion: route the forward distortion image D (for the backward's
     // S = (D + C^2)/W reconstruction) and its per-channel loss gradient to the
@@ -165,15 +159,11 @@ static void _engine_raster_proj_backward(
     std::optional<RenderOutput::TensorTuple> v_distortion_opt = std::nullopt;
     if (dist_any(dist_type)) {
         distortion_fwd_opt = engine().fwd.distortions;
-        // Build per-channel grad views ONLY for the channels dist_type carries.
-        // Absent channels arrive as null views (_tv_null, shape {0}); feeding
-        // those to DeviceTensor3D throws ("Expected 4D tensor view"), so leave
-        // them default-constructed (null) — e.g. dist_type=D has no rgb/normal.
+        // Only the channels dist_type carries; e.g. dist_type=D has no rgb/normal.
         v_distortion_opt = std::make_tuple(
-            dist_has_rgb(dist_type) && _tv_valid(v_rgb_dist)
-                ? DeviceTensor3D<float3>(v_rgb_dist) : DeviceTensor3D<float3>(),
-            dist_has_depth(dist_type)  ? DeviceTensor3D<float>(v_depth_dist)   : DeviceTensor3D<float>(),
-            dist_has_normal(dist_type) ? DeviceTensor3D<float3>(v_normal_dist) : DeviceTensor3D<float3>()
+            dist_has_rgb(dist_type)    ? v_rgb_dist    : DeviceTensor3D<float3>(),
+            dist_has_depth(dist_type)  ? v_depth_dist  : DeviceTensor3D<float>(),
+            dist_has_normal(dist_type) ? v_normal_dist : DeviceTensor3D<float3>()
         );
     }
 
@@ -181,30 +171,24 @@ static void _engine_raster_proj_backward(
     // fused or quantized, empty for 3dgs/mip (screen-only raster) and mean/quat/
     // scale alone for 3dgut or quantized fp32_geometry.
     const bool grad_q = engine().grad.quantize_grad;
-    std::vector<DeviceTensorFloatND> v_splats_w;
+    std::vector<DeviceTensorFloat2D> v_splats_w;
     if (!engine().optim.use_fused_proj_bwd_optim && !grad_q) {
-        DeviceTensorFloatND v_fnd_opac;
-        {
-            TorchTensorView opac_tv((uint64_t)engine().grad.opacities.data_ptr(), 4,
-                {engine().grad.opacities.size(), 1LL, 1LL});
-            v_fnd_opac = DeviceTensorFloatND(opac_tv);  // ndim=2, shape=[N, 1]
-        }
         v_splats_w = {
-            DeviceTensorFloatND(engine().grad.means),         // [N, 3]
-            DeviceTensorFloatND(engine().grad.quats),         // [N, 4]
-            DeviceTensorFloatND(engine().grad.scales),        // [N, 3]
-            v_fnd_opac,                                       // [N, 1]
-            DeviceTensorFloatND(engine().grad.features_dc),   // [N, 3]
-            DeviceTensorFloatND(engine().grad.features_sh),   // [N, K, 3]
+            DeviceTensorFloat2D(engine().grad.means),         // [N, 3]
+            DeviceTensorFloat2D(engine().grad.quats),         // [N, 4]
+            DeviceTensorFloat2D(engine().grad.scales),        // [N, 3]
+            DeviceTensorFloat2D(engine().grad.opacities),     // [N, 1]
+            DeviceTensorFloat2D(engine().grad.features_dc),   // [N, 3]
+            DeviceTensorFloat2D(engine().grad.features_sh),   // [N, K, 3]
         };
     } else if (engine_primitive_eval3d(engine().primitive) || (grad_q && engine().grad.fp32_geometry)) {
         v_splats_w = {
-            DeviceTensorFloatND(engine().grad.means),         // [N, 3]
-            DeviceTensorFloatND(engine().grad.quats),         // [N, 4]
-            DeviceTensorFloatND(engine().grad.scales),        // [N, 3]
-            DeviceTensorFloatND(),                            // opacities -- null
-            DeviceTensorFloatND(),                            // features_dc -- null
-            DeviceTensorFloatND(),                            // features_sh -- null
+            DeviceTensorFloat2D(engine().grad.means),         // [N, 3]
+            DeviceTensorFloat2D(engine().grad.quats),         // [N, 4]
+            DeviceTensorFloat2D(engine().grad.scales),        // [N, 3]
+            DeviceTensorFloat2D(),                            // opacities -- null
+            DeviceTensorFloat2D(),                            // features_dc -- null
+            DeviceTensorFloat2D(),                            // features_sh -- null
         };
     }
 
@@ -214,7 +198,7 @@ static void _engine_raster_proj_backward(
     if (engine().fwd.raw_rgb.data_ptr() != nullptr)
         std::get<0>(raster_out) = engine().fwd.raw_rgb;
 
-    std::vector<DeviceTensorFloatND> v_splats_w_out, v_splats_s_out;
+    std::vector<DeviceTensorFloat2D> v_splats_w_out, v_splats_s_out;
 
     if (engine().primitive == "3dgs" || engine().primitive == "mip") {
         auto [vw, vs, accum_weight] = rasterize_to_pixels_3dgs_bwd(
@@ -265,11 +249,11 @@ static void _engine_raster_proj_backward(
             engine().fwd.splats_w,
             engine().fwd.splats_s,
             engine().fwd.gaussian_ids,
-            _dt2d_tv(engine().camera.viewmats),
-            _dv_tv(engine().camera.intrins),
+            engine().camera.viewmats,
+            engine().camera.intrins,
             engine().camera.model_str,
         engine().camera.distortion_str,
-            _dt2d_tv(engine().camera.dist_coeffs),
+            engine().camera.dist_coeffs,
             engine().fwd.aabb,
             (uint32_t)engine().camera.width,
             (uint32_t)engine().camera.height,
@@ -320,16 +304,16 @@ static void _engine_raster_proj_backward(
         // unallocated). Pick the (packed, bounds) buffer + bounds-cell
         // stride based on which storage layout was set up at allocation
         // time (mirrors EngineForward.cpp).
-        std::optional<TorchTensorView> vp_opt = std::nullopt;
-        std::optional<TorchTensorView> vb_opt = std::nullopt;
+        std::optional<DeviceVector<uint8_t>> vp_opt = std::nullopt;
+        std::optional<DeviceVector<float2>> vb_opt = std::nullopt;
         int      sh_value_bits   = engine().world.sh_value_bits;
         uint32_t num_sh_buffer   = (uint32_t)engine().num_sh;
         int64_t  sh_bounds_stride = 0;
         if (sh_value_bits == 8) {
             auto pick = [&](auto& vq) {
                 if (!vq.initialized()) return;
-                vp_opt = TorchTensorView((uint64_t)vq.packed_ptr(), 1, {vq.packed_bytes()});
-                vb_opt = TorchTensorView((uint64_t)vq.bounds_ptr(), 4, {vq.n_bounds, 2LL});
+                vp_opt = DeviceVector<uint8_t>(vq.packed_ptr(), vq.packed_bytes());
+                vb_opt = DeviceVector<float2>(vq.bounds_ptr(), vq.n_bounds);
             };
             if (engine().world.features_sh_quant8_fpbo.initialized()) {
                 pick(engine().world.features_sh_quant8_fpbo);
@@ -341,8 +325,8 @@ static void _engine_raster_proj_backward(
         } else if (sh_value_bits == 16) {
             auto pick = [&](auto& vq) {
                 if (!vq.initialized()) return;
-                vp_opt = TorchTensorView((uint64_t)vq.packed_ptr(), 1, {vq.packed_bytes()});
-                vb_opt = TorchTensorView((uint64_t)vq.bounds_ptr(), 4, {vq.n_bounds, 2LL});
+                vp_opt = DeviceVector<uint8_t>(vq.packed_ptr(), vq.packed_bytes());
+                vb_opt = DeviceVector<float2>(vq.bounds_ptr(), vq.n_bounds);
             };
             if (engine().world.features_sh_quant16_fpbo.initialized()) {
                 pick(engine().world.features_sh_quant16_fpbo);
@@ -366,10 +350,10 @@ static void _engine_raster_proj_backward(
             if (g.features_sh_q.initialized()) { gq.sh_packed     = g.features_sh_q.packed_ptr(); gq.sh_bounds     = g.features_sh_q.bounds_ptr(); }
             auto call_qg = [&](auto fn) {
                 fn(engine().cur_num_splats, engine_color(), engine().fwd.splats_w,
-                   _dt2d_tv(engine().camera.viewmats), _dv_tv(engine().camera.intrins),
+                   engine().camera.viewmats, engine().camera.intrins,
                    (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                    engine().camera.model_str,
-        engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
+        engine().camera.distortion_str, engine().camera.dist_coeffs,
                    engine().fwd.camera_ids, engine().fwd.gaussian_ids, engine().fwd.aabb,
                    v_splats_s_out, v_splats_w_out, gq,
                    vp_opt, vb_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
@@ -381,30 +365,30 @@ static void _engine_raster_proj_backward(
         } else if (engine().primitive == "3dgs") {
             projection_3dgs_backward(
                 engine().cur_num_splats, engine_color(), engine().fwd.splats_w,
-                _dt2d_tv(engine().camera.viewmats), _dv_tv(engine().camera.intrins),
+                engine().camera.viewmats, engine().camera.intrins,
                 (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                 engine().camera.model_str,
-        engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
+        engine().camera.distortion_str, engine().camera.dist_coeffs,
                 engine().fwd.camera_ids, engine().fwd.gaussian_ids,
                 engine().fwd.aabb, v_splats_s_out, v_splats_w_out, nullptr,
                 vp_opt, vb_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
         } else if (engine().primitive == "mip") {
             projection_mip_backward(
                 engine().cur_num_splats, engine_color(), engine().fwd.splats_w,
-                _dt2d_tv(engine().camera.viewmats), _dv_tv(engine().camera.intrins),
+                engine().camera.viewmats, engine().camera.intrins,
                 (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                 engine().camera.model_str,
-        engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
+        engine().camera.distortion_str, engine().camera.dist_coeffs,
                 engine().fwd.camera_ids, engine().fwd.gaussian_ids,
                 engine().fwd.aabb, v_splats_s_out, v_splats_w_out, nullptr,
                 vp_opt, vb_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
         } else if (engine_primitive_eval3d(engine().primitive)) {
             projection_3dgut_backward(
                 engine().cur_num_splats, engine_color(), engine().fwd.splats_w,
-                _dt2d_tv(engine().camera.viewmats), _dv_tv(engine().camera.intrins),
+                engine().camera.viewmats, engine().camera.intrins,
                 (uint32_t)engine().camera.width, (uint32_t)engine().camera.height,
                 engine().camera.model_str,
-        engine().camera.distortion_str, _dt2d_tv(engine().camera.dist_coeffs),
+        engine().camera.distortion_str, engine().camera.dist_coeffs,
                 engine().fwd.camera_ids, engine().fwd.gaussian_ids,
                 engine().fwd.aabb, v_splats_s_out, v_splats_w_out, nullptr,
                 vp_opt, vb_opt, num_sh_buffer, sh_value_bits, sh_bounds_stride);
@@ -420,9 +404,9 @@ static void _engine_raster_proj_backward(
 // backward. Per-splat gradients land in engine().grad.* (read back with
 // engine_copy_grads_to_host). forward_3dgs must have run first.
 void engine_backward_from_render_grad(
-    TorchTensorView v_render_rgb,    // [C, H, W, 3] float32
-    TorchTensorView v_render_depth,  // [C, H, W, 1] float32
-    TorchTensorView v_render_Ts      // [C, H, W, 1] float32
+    const float* v_render_rgb,    // [C, H, W, 3]
+    const float* v_render_depth,  // [C, H, W]
+    const float* v_render_Ts      // [C, H, W]
 ) {
     if (std::get<0>(engine().fwd.renders).data_ptr() == nullptr)
         throw std::runtime_error("engine_backward_from_render_grad: forward_3dgs must be called first");
@@ -439,14 +423,14 @@ void engine_backward_from_render_grad(
     // Stage the cotangents into pool buffers. backend::MemcpyKind::Auto auto-detects
     // host vs device pointers (UVA), so the same entrypoint serves the
     // correctness path (CPU seeds) and the profiling path (CUDA seeds).
-    TorchTensorView v_rgb_buf   = _pool_tv(PoolSlot::EngVRgb,   C, H, W, 3);
-    TorchTensorView v_depth_buf = _pool_tv(PoolSlot::EngVDepth, C, H, W, 1);
-    TorchTensorView v_Ts_buf    = _pool_tv(PoolSlot::EngVTs,    C, H, W, 1);
-    backend::memcpy_sync((void*)std::get<0>(v_rgb_buf),   (void*)std::get<0>(v_render_rgb),
+    DeviceTensor3D<float3> v_rgb_buf  = _pool_img<float3>(PoolSlot::EngVRgb,  C, H, W);
+    DeviceTensor3D<float> v_depth_buf = _pool_img<float>(PoolSlot::EngVDepth, C, H, W);
+    DeviceTensor3D<float> v_Ts_buf    = _pool_img<float>(PoolSlot::EngVTs,    C, H, W);
+    backend::memcpy_sync(v_rgb_buf.data_ptr(),   v_render_rgb,
                (size_t)C * H * W * 3 * sizeof(float), backend::MemcpyKind::Auto);
-    backend::memcpy_sync((void*)std::get<0>(v_depth_buf), (void*)std::get<0>(v_render_depth),
+    backend::memcpy_sync(v_depth_buf.data_ptr(), v_render_depth,
                (size_t)C * H * W * 1 * sizeof(float), backend::MemcpyKind::Auto);
-    backend::memcpy_sync((void*)std::get<0>(v_Ts_buf),    (void*)std::get<0>(v_render_Ts),
+    backend::memcpy_sync(v_Ts_buf.data_ptr(),    v_render_Ts,
                (size_t)C * H * W * 1 * sizeof(float), backend::MemcpyKind::Auto);
 
     DeviceTensor3D<float> accum_weight_map;  // empty: no loss-map weighting
@@ -473,7 +457,7 @@ int engine_resolve_num_loss_scales(int num_loss_scales,
 }
 
 
-// Shared by engine_compute_loss_backward and engine_preview_loss_map: a valid
+// Shared by engine_compute_loss_backward and engine_preview_loss_map: a host
 // `map_out` stops after the per-pixel loss and copies the loss map there,
 // before anything that mutates a gradient or an optimizer moment.
 static std::map<std::string, float> _engine_loss(
@@ -495,9 +479,9 @@ static std::map<std::string, float> _engine_loss(
     float color_shift_reg_weight,
     float color_shift_reg_beta,
     bool segment_and_ignore_mask,
-    TorchTensorView map_out
+    float* map_out  // host, [C, H, W]; null for a training step
 ) {
-    const bool map_only = _tv_valid(map_out);
+    const bool map_only = map_out != nullptr;
     // Validate that forward was run
     if (std::get<0>(engine().fwd.renders) .data_ptr() == nullptr)
         throw std::runtime_error("engine_compute_loss_backward: forward_3dgs must be called first");
@@ -515,39 +499,35 @@ static std::map<std::string, float> _engine_loss(
         num_loss_scales, loss_scale_min_pixels, H, W);
 
     // Pool-allocate intermediates for loss computation
-    TorchTensorView loss_map_buf = compute_loss_map ?
-        _pool_tv_zero(PoolSlot::EngLossMap, C, H, W, 1) : _tv_null();
+    DeviceTensor3D<float> loss_map_buf = compute_loss_map ?
+        _pool_img_zero<float>(PoolSlot::EngLossMap, C, H, W) : DeviceTensor3D<float>();
 
     // v_losses: constant vector [1, 0, 1, 1, ...] (1 for all, 0 for psnr slot).
     // Uploaded once per engine lifetime; the flag lives in EngineState so
     // engine_reset() clears it along with the buffer it describes.
-    TorchTensorView v_losses_buf = _pool_tv_1d(PoolSlot::EngVLosses, (int)LossIndex::length);
+    DeviceVector<float> v_losses_buf;
+    v_losses_buf.resize(PoolSlot::EngVLosses, (int)LossIndex::length);
     if (!engine().v_losses_uploaded) {
         float h_v[(int)LossIndex::length];
         for (int i = 0; i < (int)LossIndex::length; i++) h_v[i] = 1.0f;
         h_v[(int)LossIndex::RgbPSNR] = 0.0f;
-        backend::memcpy_sync((void*)std::get<0>(v_losses_buf), h_v, sizeof(h_v), backend::MemcpyKind::HostToDevice);
+        backend::memcpy_sync(v_losses_buf.data_ptr(), h_v, sizeof(h_v), backend::MemcpyKind::HostToDevice);
         engine().v_losses_uploaded = true;
     }
 
     // Render outputs from forward pass (pool-backed, already populated)
-    TorchTensorView render_rgb = _engine_image_view(
+    const BufferView<4> render_rgb = _engine_image_view(
         std::get<0>(engine().fwd.renders), engine().fwd.rgb_fmt);
     // Absent when the forward was told nothing reads it.
-    TorchTensorView render_depth =
-        std::get<1>(engine().fwd.renders).data_ptr() == nullptr ? _tv_null()
-        : TorchTensorView((uint64_t)std::get<1>(engine().fwd.renders).data_ptr(),
-                          4, {C, H, W, 1});
-    TorchTensorView render_Ts = TorchTensorView(
-        (uint64_t)engine().fwd.render_Ts.data_ptr(), 4, {C, H, W, 1});
+    const DeviceTensor3D<float> render_depth =
+        _img_or_empty(std::get<1>(engine().fwd.renders).data_ptr(), C, H, W);
+    const DeviceTensor3D<float> render_Ts(engine().fwd.render_Ts.data_ptr(), C, H, W);
 
     // Camera-space render normal (2DGS, or 3DGUT when asked); depth_normal is
     // derived below.
-    TorchTensorView render_normal =
-        std::get<2>(engine().fwd.renders).data_ptr() == nullptr ? _tv_null()
-        : TorchTensorView((uint64_t)std::get<2>(engine().fwd.renders).data_ptr(),
-                          4, {C, H, W, 3});
-    TorchTensorView depth_normal = _tv_null();
+    const DeviceTensor3D<float3> render_normal =
+        _img_or_empty(std::get<2>(engine().fwd.renders).data_ptr(), C, H, W);
+    DeviceTensor3D<float3> depth_normal;
 
     // Distortion image D = W*S - C^2 from the forward, only the channels the
     // forward's dist_type emitted (depth always when active; rgb/normal
@@ -560,18 +540,10 @@ static std::map<std::string, float> _engine_loss(
         std::get<1>(engine().fwd.distortions).data_ptr() != nullptr;
     const bool has_normal_dist =
         std::get<2>(engine().fwd.distortions).data_ptr() != nullptr;
-    TorchTensorView rgb_dist = _tv_null();
-    TorchTensorView depth_dist = _tv_null();
-    TorchTensorView normal_dist = _tv_null();
-    if (has_rgb_dist)
-        rgb_dist = TorchTensorView(
-            (uint64_t)std::get<0>(engine().fwd.distortions).data_ptr(), 4, {C, H, W, 3});
-    if (has_depth_dist)
-        depth_dist = TorchTensorView(
-            (uint64_t)std::get<1>(engine().fwd.distortions).data_ptr(), 4, {C, H, W, 1});
-    if (has_normal_dist)
-        normal_dist = TorchTensorView(
-            (uint64_t)std::get<2>(engine().fwd.distortions).data_ptr(), 4, {C, H, W, 3});
+    const auto& dists = engine().fwd.distortions;
+    const DeviceTensor3D<float3> rgb_dist = _img_or_empty(std::get<0>(dists).data_ptr(), C, H, W);
+    const DeviceTensor3D<float> depth_dist = _img_or_empty(std::get<1>(dists).data_ptr(), C, H, W);
+    const DeviceTensor3D<float3> normal_dist = _img_or_empty(std::get<2>(dists).data_ptr(), C, H, W);
 
     // Depth -> normal: derive depth_normal from rendered depth when gt_normal
     // is provided. Also needed (independently of gt_normal) by the
@@ -579,19 +551,19 @@ static std::map<std::string, float> _engine_loss(
     // against this depth normal.
     bool compute_depth_normal = (engine().gt.normal.data_ptr() != nullptr) ||
         loss_weights[(int)LossWeightIndex::MedianDepthNormalReg] > 0.0f ||
-        (_tv_valid(render_normal) && loss_weights[(int)LossWeightIndex::NormalReg] > 0.0f);
+        (render_normal.data_ptr() != nullptr && loss_weights[(int)LossWeightIndex::NormalReg] > 0.0f);
     // bool is_ray_depth = (engine().primitive != "3dgs" && engine().primitive != "mip");
     bool is_ray_depth = true;
     if (compute_depth_normal) {
-        depth_normal = _pool_tv(PoolSlot::EngDepthNormal, C, H, W, 3);
+        depth_normal = _pool_img<float3>(PoolSlot::EngDepthNormal, C, H, W);
         depth_to_normal_forward(
             engine().camera.model_str,
         engine().camera.distortion_str,
-            _dv_tv(engine().camera.intrins),
-            _dt2d_tv(engine().camera.dist_coeffs),
+            engine().camera.intrins,
+            engine().camera.dist_coeffs,
             is_ray_depth,
-            DeviceTensor3D<float>(render_depth),
-            DeviceTensor3D<float3>(depth_normal)
+            render_depth,
+            depth_normal
         );
     }
 
@@ -599,26 +571,25 @@ static std::map<std::string, float> _engine_loss(
     // only when forward emitted it (output_median). The median normal is built
     // from the median depth the same way depth_normal is, and only when one of
     // the median-normal losses is active.
-    TorchTensorView median_depth = _tv_null();
-    TorchTensorView median_normal = _tv_null();
+    DeviceTensor3D<float> median_depth;
+    DeviceTensor3D<float3> median_normal;
     bool has_median = (engine().fwd.render_median.data_ptr() != nullptr);
     bool median_normal_active =
         loss_weights[(int)LossWeightIndex::MedianDepthNormalReg] > 0.0f ||
         loss_weights[(int)LossWeightIndex::MedianNormalSup] > 0.0f ||
         loss_weights[(int)LossWeightIndex::MedianRenderNormalReg] > 0.0f;
     if (has_median) {
-        median_depth = TorchTensorView(
-            (uint64_t)engine().fwd.render_median.data_ptr(), 4, {C, H, W, 1});
+        median_depth = DeviceTensor3D<float>(engine().fwd.render_median.data_ptr(), C, H, W);
         if (median_normal_active) {
-            median_normal = _pool_tv(PoolSlot::EngMedianNormal, C, H, W, 3);
+            median_normal = _pool_img<float3>(PoolSlot::EngMedianNormal, C, H, W);
             depth_to_normal_forward(
                 engine().camera.model_str,
         engine().camera.distortion_str,
-                _dv_tv(engine().camera.intrins),
-                _dt2d_tv(engine().camera.dist_coeffs),
+                engine().camera.intrins,
+                engine().camera.dist_coeffs,
                 is_ray_depth,
-                DeviceTensor3D<float>(median_depth),
-                DeviceTensor3D<float3>(median_normal)
+                median_depth,
+                median_normal
             );
         }
     }
@@ -652,24 +623,23 @@ static std::map<std::string, float> _engine_loss(
     // again, so without one v_rgb takes its buffer.
     if (engine().fwd.dist_type == DistortionType::None &&
         engine().fwd.raw_rgb16.data_ptr() != nullptr) {
-        pixel_grads.v_render_rgb =
-            _engine_image_view(engine().fwd.raw_rgb, PixelFormat::F32);
+        pixel_grads.v_render_rgb = engine().fwd.raw_rgb;
         engine().fwd.raw_rgb = DeviceTensor3D<float3>();
     } else {
-        pixel_grads.v_render_rgb = _pool_tv(PoolSlot::EngVRgb, C, H, W, 3);
+        pixel_grads.v_render_rgb = _pool_img<float3>(PoolSlot::EngVRgb, C, H, W);
     }
-    if (_tv_valid(render_depth))
-        pixel_grads.v_render_depth = _pool_tv(PoolSlot::EngVDepth, C, H, W, 1);
-    pixel_grads.v_render_Ts   = _pool_tv(PoolSlot::EngVTs,    C, H, W, 1);
+    if (render_depth.data_ptr() != nullptr)
+        pixel_grads.v_render_depth = _pool_img<float>(PoolSlot::EngVDepth, C, H, W);
+    pixel_grads.v_render_Ts   = _pool_img<float>(PoolSlot::EngVTs,    C, H, W);
     if (compute_depth_normal) {
-        pixel_grads.v_depth_normal = _pool_tv(PoolSlot::EngVDepthNormal, C, H, W, 3);
+        pixel_grads.v_depth_normal = _pool_img<float3>(PoolSlot::EngVDepthNormal, C, H, W);
     }
-    if (_tv_valid(render_normal))
-        pixel_grads.v_render_normal = _pool_tv(PoolSlot::EngVRenderNormal, C, H, W, 3);
+    if (render_normal.data_ptr() != nullptr)
+        pixel_grads.v_render_normal = _pool_img<float3>(PoolSlot::EngVRenderNormal, C, H, W);
     if (has_median) {
-        pixel_grads.v_median_depth = _pool_tv(PoolSlot::EngVMedianDepth, C, H, W, 1);
+        pixel_grads.v_median_depth = _pool_img<float>(PoolSlot::EngVMedianDepth, C, H, W);
         if (median_normal_active)
-            pixel_grads.v_median_normal = _pool_tv(PoolSlot::EngVMedianNormal, C, H, W, 3);
+            pixel_grads.v_median_normal = _pool_img<float3>(PoolSlot::EngVMedianNormal, C, H, W);
     }
     // GT-modality grads live at the GT's own resolution (which may differ
     // from render H, W). The per-pixel loss kernel bilinearly scatters into
@@ -679,21 +649,21 @@ static std::map<std::string, float> _engine_loss(
     if (engine().bilagrid_depth.enabled) {
         long Hd = engine().gt.depth.template size<1>();
         long Wd = engine().gt.depth.template size<2>();
-        pixel_grads.v_ref_depth = _pool_tv(PoolSlot::EngVRefDepth, C, Hd, Wd, 1);
+        pixel_grads.v_ref_depth = _pool_img<float>(PoolSlot::EngVRefDepth, C, Hd, Wd);
     }
     if (engine().bilagrid_normal.enabled) {
         long Hn = engine().gt.normal.template size<1>();
         long Wn = engine().gt.normal.template size<2>();
-        pixel_grads.v_ref_normal = _pool_tv(PoolSlot::EngVRefNormal, C, Hn, Wn, 3);
+        pixel_grads.v_ref_normal = _pool_img<float3>(PoolSlot::EngVRefNormal, C, Hn, Wn);
     }
     // Distortion gradient buffers (d loss / d D), consumed by the raster bwd.
     // RGB_D primitives: rgb + depth only; normal distortion grad stays null.
     if (has_rgb_dist && !derive_rgb_dist)
-        pixel_grads.v_rgb_dist    = _pool_tv(PoolSlot::EngVRgbDist,    C, H, W, 3);
+        pixel_grads.v_rgb_dist    = _pool_img<float3>(PoolSlot::EngVRgbDist,    C, H, W);
     if (has_depth_dist)
-        pixel_grads.v_depth_dist  = _pool_tv(PoolSlot::EngVDepthDist,  C, H, W, 1);
+        pixel_grads.v_depth_dist  = _pool_img<float>(PoolSlot::EngVDepthDist,  C, H, W);
     if (has_normal_dist)
-        pixel_grads.v_normal_dist = _pool_tv(PoolSlot::EngVNormalDist, C, H, W, 3);
+        pixel_grads.v_normal_dist = _pool_img<float3>(PoolSlot::EngVNormalDist, C, H, W);
 
     // --- Compute per-pixel losses + SSIM, get gradients ---
     LossValues lv = compute_multi_scale_per_pixel_losses(
@@ -701,17 +671,17 @@ static std::map<std::string, float> _engine_loss(
         render_rgb,
         engine().gt.rgb,
         render_depth,
-        _dt3d_tv(engine().gt.depth),
+        engine().gt.depth,
         render_normal,
         depth_normal,
-        _dt3d_tv(engine().gt.normal),
+        engine().gt.normal,
         render_Ts,
         rgb_dist,
         depth_dist,
         normal_dist,
         median_depth,
         median_normal,
-        _dt3d_tv(engine().gt.alpha),
+        engine().gt.alpha,
         engine().gt.has_mask,
         loss_weights,
         w_ssim,
@@ -720,7 +690,7 @@ static std::map<std::string, float> _engine_loss(
         v_losses_buf,
         needs_input_grad,
         -1,  // num_train_images: -1 means use batch size
-        _tv_null(),  // camera_indices: null means identity
+        DeviceVector<int64_t>(),  // camera_indices: null means identity
         loss_map_buf,
         loss_map_mode,
         robust_edge_aware_quantile,
@@ -732,21 +702,20 @@ static std::map<std::string, float> _engine_loss(
     // The one place the error map is conditioned, so the preview copy below
     // and the raster backward read the same picture; a learned-score step
     // divides it, unpowered, by the rendered score map for the bwd to average.
-    TorchTensorView score_fit = _tv_null();
-    if (!map_only && engine().fwd.render_score.data_ptr() != nullptr)
-        score_fit = TorchTensorView((uint64_t)engine().fwd.render_score.data_ptr(),
-                                    4, {C, H, W, 1});
-    if (compute_loss_map && _tv_valid(loss_map_buf))
+    DeviceTensor3D<float> score_fit;
+    if (!map_only)
+        score_fit = _img_or_empty(engine().fwd.render_score.data_ptr(), C, H, W);
+    const bool has_map = compute_loss_map && loss_map_buf.data_ptr() != nullptr;
+    if (has_map)
         normalize_clip_map_inplace_tensor(loss_map_buf, loss_map_normalize,
                                           loss_map_clip_quantile,
                                           loss_map_power, score_fit);
     if (!map_only)
-        engine().learned_score.ratio_map =
-            compute_loss_map && _tv_valid(loss_map_buf) && _tv_valid(score_fit);
+        engine().learned_score.ratio_map = has_map && score_fit.data_ptr() != nullptr;
 
     if (map_only) {
-        backend::memcpy_sync((void*)std::get<0>(map_out),
-                             (void*)std::get<0>(loss_map_buf),
+        backend::memcpy_sync(map_out,
+                             loss_map_buf.data_ptr(),
                              (size_t)(C * H * W) * sizeof(float),
                              backend::MemcpyKind::DeviceToHost);
         return {};
@@ -784,7 +753,7 @@ static std::map<std::string, float> _engine_loss(
             }
             const float* post_ptr =
                 (const float*)std::get<0>(engine().fwd.renders).data_ptr();
-            float* v_rgb_ptr = (float*)std::get<0>(pixel_grads.v_render_rgb);
+            float* v_rgb_ptr = (float*)pixel_grads.v_render_rgb.data_ptr();
             if (pre_ptr != nullptr && post_ptr != nullptr && v_rgb_ptr != nullptr) {
                 auto& cs = engine().color_shift_reg;
                 if (!cs.initialized) {
@@ -869,14 +838,13 @@ static std::map<std::string, float> _engine_loss(
         // Both buffers are in the splat working color space here. Whose
         // values v_render_rgb is the gradient OF is what picks between them:
         // the color-space bwd hook does not re-point fwd.renders.rgb.
-        TorchTensorView rgb_t =
+        const BufferView<4> rgb_t =
             engine().ppisp.cur_run_before_color_space
                 ? _engine_image_view(engine().ppisp.fwd_pre, PixelFormat::F32)
             : engine().color_space.splat_enabled
                 ? _engine_image_view(engine().color_space.fwd_pre, PixelFormat::F32)
                 : render_rgb;
-        DeviceTensor3D<float3> v_rgb_t(pixel_grads.v_render_rgb);
-        overexposure_grad_add(rgb_t, overexposure_reg_weight, v_rgb_t);
+        overexposure_grad_add(rgb_t, overexposure_reg_weight, pixel_grads.v_render_rgb);
     }
 
     // --- Background blend backward hook ---
@@ -894,12 +862,12 @@ static std::map<std::string, float> _engine_loss(
         depth_to_normal_backward(
             engine().camera.model_str,
         engine().camera.distortion_str,
-            _dv_tv(engine().camera.intrins),
-            _dt2d_tv(engine().camera.dist_coeffs),
+            engine().camera.intrins,
+            engine().camera.dist_coeffs,
             is_ray_depth,
-            DeviceTensor3D<float>(render_depth),
-            DeviceTensor3D<float3>(pixel_grads.v_depth_normal),
-            DeviceTensor3D<float>(pixel_grads.v_render_depth)
+            render_depth,
+            pixel_grads.v_depth_normal,
+            pixel_grads.v_render_depth
         );
     }
 
@@ -909,29 +877,26 @@ static std::map<std::string, float> _engine_loss(
         depth_to_normal_backward(
             engine().camera.model_str,
         engine().camera.distortion_str,
-            _dv_tv(engine().camera.intrins),
-            _dt2d_tv(engine().camera.dist_coeffs),
+            engine().camera.intrins,
+            engine().camera.dist_coeffs,
             is_ray_depth,
-            DeviceTensor3D<float>(median_depth),
-            DeviceTensor3D<float3>(pixel_grads.v_median_normal),
-            DeviceTensor3D<float>(pixel_grads.v_median_depth)
+            median_depth,
+            pixel_grads.v_median_normal,
+            pixel_grads.v_median_depth
         );
     }
 
     // --- Rasterization + projection backward ---
     // Build accum_weight_map from loss_map (pixel-space -> per-splat mapping in raster bwd)
     DeviceTensor3D<float> accum_weight_map;
-    if (compute_loss_map && _tv_valid(loss_map_buf)) {
-        accum_weight_map = DeviceTensor3D<float>(loss_map_buf);
-    }
+    if (compute_loss_map) accum_weight_map = loss_map_buf;
     _engine_raster_proj_backward(
         pixel_grads.v_render_rgb,
         pixel_grads.v_render_depth,
         pixel_grads.v_render_Ts,
         accum_weight_map,
         (DensifyAccumMode)loss_map_accum_mode,
-        has_median ? DeviceTensor3D<float>(pixel_grads.v_median_depth)
-                   : DeviceTensor3D<float>(),
+        has_median ? pixel_grads.v_median_depth : DeviceTensor3D<float>(),
         pixel_grads.v_rgb_dist,
         pixel_grads.v_depth_dist,
         pixel_grads.v_normal_dist,
@@ -1012,14 +977,14 @@ std::map<std::string, float> engine_compute_loss_backward(
                         overexposure_reg_weight,
                         color_shift_reg_weight, color_shift_reg_beta,
                         segment_and_ignore_mask,
-                        _tv_null());
+                        nullptr);
 }
 
 
-bool engine_preview_loss_map(const LossConfig& loss, TorchTensorView out) {
+bool engine_preview_loss_map(const LossConfig& loss, float* out) {
     if (!loss.compute_loss_map || loss.loss_map_mode == 0) return false;
     if (!engine().gt.has_gt) return false;
-    if (!_tv_valid(out))
+    if (out == nullptr)
         throw std::runtime_error("engine_preview_loss_map: null destination");
     // The regularizer weights are dropped: each of them only ever adds to a
     // gradient this call does not compute.

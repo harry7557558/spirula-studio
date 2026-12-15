@@ -55,22 +55,22 @@ void launch_fpbo_vk(
     const bool eval3d, const bool antialiased,
     const int64_t N,
     const ColorBasis color,
-    std::vector<DeviceTensorFloatND>& splats_world,
-    TorchTensorView viewmats, TorchTensorView intrins,
+    std::vector<DeviceTensorFloat2D>& splats_world,
+    const DeviceTensor2D<float4>& viewmats, const DeviceVector<float4>& intrins,
     const uint32_t image_width, const uint32_t image_height,
     const std::string& camera_model, const std::string& distortion,
-    const TorchTensorView& dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     const DeviceVector<int32_t>& camera_ids,
     const DeviceVector<int32_t>& gaussian_ids,
     DeviceTensor2D<uint2>& aabb,
-    const std::vector<DeviceTensorFloatND>& v_splats_world,
-    const std::vector<DeviceTensorFloatND>& v_splats_screen,
-    const std::vector<DeviceTensorFloatND>& g1_splats_world,
-    const std::vector<DeviceTensorFloatND>& g2_splats_world,
-    const std::optional<TorchTensorView>& sh_packed,
-    const std::optional<TorchTensorView>& sh_quant_bounds,
-    const std::optional<TorchTensorView>& sh_value_packed,
-    const std::optional<TorchTensorView>& sh_value_bounds,
+    const std::vector<DeviceTensorFloat2D>& v_splats_world,
+    const std::vector<DeviceTensorFloat2D>& v_splats_screen,
+    const std::vector<DeviceTensorFloat2D>& g1_splats_world,
+    const std::vector<DeviceTensorFloat2D>& g2_splats_world,
+    const std::optional<DeviceVector<uint8_t>>& sh_packed,
+    const std::optional<DeviceVector<float4>>& sh_quant_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     NonShQuantState non_sh,
     SplatVisitState visit, ProjectiveDepthOptim depth,
     DeviceVector<float>& radii,
@@ -87,7 +87,7 @@ void launch_fpbo_vk(
     const float max_screen_size, const float max_screen_size_penalty,
     bool use_scale_agnostic_mean, bool color_trust_linear, float eps_tr,
     bool sh_relative_step,
-    std::variant<int32_t, TorchTensorView> step, int quantization_level) {
+    std::variant<int32_t, DeviceVector<int32_t>> step, int quantization_level) {
     if (N == 0)
         return;
     if (quantization_level < 0 || quantization_level > 1)
@@ -99,11 +99,11 @@ void launch_fpbo_vk(
 
     Vanilla3DGS<0>::WorldBuffer wb(splats_world);
     Vanilla3DGS<0>::WorldBuffer vwb(
-        const_cast<std::vector<DeviceTensorFloatND>&>(v_splats_world));
+        const_cast<std::vector<DeviceTensorFloat2D>&>(v_splats_world));
     Vanilla3DGS<0>::WorldBuffer g1b(
-        const_cast<std::vector<DeviceTensorFloatND>&>(g1_splats_world));
+        const_cast<std::vector<DeviceTensorFloat2D>&>(g1_splats_world));
     Vanilla3DGS<0>::WorldBuffer g2b(
-        const_cast<std::vector<DeviceTensorFloatND>&>(g2_splats_world));
+        const_cast<std::vector<DeviceTensorFloat2D>&>(g2_splats_world));
 
     // The row holds the model's every band; the kernel's degree is capped at
     // the runtime warmup degree (mirrors the CUDA dispatcher).
@@ -111,7 +111,7 @@ void launch_fpbo_vk(
     const ColorSpec cs = color_spec(color, num_sh_buffer);
     const int sh_degree = (int)cs.sh_degree;
 
-    const uint32_t C = (uint32_t)std::get<2>(viewmats)[0];
+    const uint32_t C = (uint32_t)viewmats.size<0>();
     const bool packed = (camera_ids.data_ptr() && gaussian_ids.data_ptr());
 
     vkk::PackedCameraRanges ranges;
@@ -121,8 +121,8 @@ void launch_fpbo_vk(
     const int32_t scalar_step =
         std::get_if<int32_t>(&step) ? std::get<int32_t>(step) : -1;
     const uint64_t steps_ptr =
-        std::get_if<TorchTensorView>(&step)
-            ? std::get<0>(std::get<TorchTensorView>(step))
+        std::get_if<DeviceVector<int32_t>>(&step)
+            ? (uint64_t)std::get<DeviceVector<int32_t>>(step).data_ptr()
             : 0;
 
     const bool level1 = quantization_level == 1;
@@ -145,9 +145,9 @@ void launch_fpbo_vk(
     p.opacities = (uint64_t)wb.raw_data(3);
     p.features_dc = (uint64_t)wb.raw_data(4);
     p.features_sh = or_fallback((uint64_t)wb.raw_data(5));
-    p.viewmats = std::get<0>(viewmats);
-    p.intrins = std::get<0>(intrins);
-    p.dist_coeffs = or_fallback(std::get<0>(dist_coeffs));
+    p.viewmats = (uint64_t)viewmats.data_ptr();
+    p.intrins = (uint64_t)intrins.data_ptr();
+    p.dist_coeffs = or_fallback(dist_coeffs.data_ptr());
     p.camera_id_bounds = or_fallback(
         (uint64_t)(packed ? ranges.camera_id_bounds.data_ptr() : nullptr));
     p.camera_ids = or_fallback((uint64_t)(packed ? camera_ids.data_ptr()
@@ -155,11 +155,11 @@ void launch_fpbo_vk(
     p.aabb = (uint64_t)aabb.data_ptr();
     if (eval3d) {
         Vanilla3DGUT<0>::ScreenBuffer vsb(
-            const_cast<std::vector<DeviceTensorFloatND>&>(v_splats_screen));
+            const_cast<std::vector<DeviceTensorFloat2D>&>(v_splats_screen));
         p.vs_screen = (uint64_t)vsb.raw_data();
     } else {
         Vanilla3DGS<0>::ScreenBuffer vsb(
-            const_cast<std::vector<DeviceTensorFloatND>&>(v_splats_screen));
+            const_cast<std::vector<DeviceTensorFloat2D>&>(v_splats_screen));
         p.vs_screen = (uint64_t)vsb.raw_data();
     }
     p.vw_means = or_fallback((uint64_t)vwb.raw_data(0));
@@ -180,15 +180,15 @@ void launch_fpbo_vk(
     p.g2_dc = or_fallback((uint64_t)g2b.raw_data(4));
     p.g2_sh = or_fallback((uint64_t)g2b.raw_data(5));
     p.sh_packed = or_fallback(
-        sh_packed.has_value() ? std::get<0>(sh_packed.value()) : 0);
+        sh_packed.has_value() ? (uint64_t)sh_packed->data_ptr() : 0);
     p.sh_quant_bounds = or_fallback(
-        sh_quant_bounds.has_value() ? std::get<0>(sh_quant_bounds.value())
+        sh_quant_bounds.has_value() ? (uint64_t)sh_quant_bounds->data_ptr()
                                     : 0);
     p.sh_value_packed = or_fallback(
-        sh_value_packed.has_value() ? std::get<0>(sh_value_packed.value())
+        sh_value_packed.has_value() ? (uint64_t)sh_value_packed->data_ptr()
                                     : 0);
     p.sh_value_bounds = or_fallback(
-        sh_value_bounds.has_value() ? std::get<0>(sh_value_bounds.value())
+        sh_value_bounds.has_value() ? (uint64_t)sh_value_bounds->data_ptr()
                                     : 0);
     p.nq_means_packed = or_fallback(non_sh.means_packed);
     p.nq_quats_packed = or_fallback(non_sh.quats_packed);
@@ -292,21 +292,21 @@ void launch_fpbo_vk(
 
 #define _FPBO_PARAMS                                                        \
     const int64_t num_splats, const ColorBasis color,                       \
-        std::vector<DeviceTensorFloatND> splats_world,                      \
-        TorchTensorView viewmats, TorchTensorView intrins,                  \
+        std::vector<DeviceTensorFloat2D> splats_world,                      \
+        const DeviceTensor2D<float4>& viewmats, const DeviceVector<float4>& intrins,                  \
         const uint32_t image_width, const uint32_t image_height,            \
         const std::string camera_model, const std::string distortion,       \
-        const TorchTensorView dist_coeffs,                                  \
+        const DeviceTensor2D<float>& dist_coeffs,                                  \
         const DeviceVector<int32_t> camera_ids,                             \
         const DeviceVector<int32_t> gaussian_ids, DeviceTensor2D<uint2> aabb, \
-        const std::vector<DeviceTensorFloatND> v_splats_world,              \
-        const std::vector<DeviceTensorFloatND> v_splats_screen,             \
-        const std::vector<DeviceTensorFloatND> g1_splats_world,             \
-        const std::vector<DeviceTensorFloatND> g2_splats_world,             \
-        const std::optional<TorchTensorView> sh_packed,                     \
-        const std::optional<TorchTensorView> sh_quant_bounds,               \
-        const std::optional<TorchTensorView> sh_value_packed,               \
-        const std::optional<TorchTensorView> sh_value_bounds,               \
+        const std::vector<DeviceTensorFloat2D> v_splats_world,              \
+        const std::vector<DeviceTensorFloat2D> v_splats_screen,             \
+        const std::vector<DeviceTensorFloat2D> g1_splats_world,             \
+        const std::vector<DeviceTensorFloat2D> g2_splats_world,             \
+        const std::optional<DeviceVector<uint8_t>>& sh_packed,                     \
+        const std::optional<DeviceVector<float4>>& sh_quant_bounds,               \
+        const std::optional<DeviceVector<uint8_t>>& sh_value_packed,               \
+        const std::optional<DeviceVector<float2>>& sh_value_bounds,               \
         NonShQuantState non_sh, SplatVisitState visit, ProjectiveDepthOptim depth,                      \
         DeviceVector<float> radii,                                          \
         DeviceVector<float> densify_score, const float lr_means,            \
@@ -323,7 +323,7 @@ void launch_fpbo_vk(
         const float max_screen_size, const float max_screen_size_penalty,   \
         bool use_scale_agnostic_mean, bool color_trust_linear,              \
         float eps_tr, bool sh_relative_step,                                \
-        std::variant<int32_t, TorchTensorView> step, int quantization_level
+        std::variant<int32_t, DeviceVector<int32_t>> step, int quantization_level
 
 static void _fpbo_call(bool eval3d, bool antialiased, _FPBO_PARAMS) {
     launch_fpbo_vk(eval3d, antialiased, num_splats, color,

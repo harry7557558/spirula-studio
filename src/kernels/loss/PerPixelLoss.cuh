@@ -92,11 +92,36 @@ enum class PoolMaskClasses : uint32_t {
     All = (1u << 4) - 1
 };
 
+// Gradient outputs of the per-pixel loss; a null tensor skips its gradient.
 struct PerPixelGrads {
-    TorchTensorView v_render_rgb, v_ref_rgb, v_render_depth, v_ref_depth;
-    TorchTensorView v_render_normal, v_depth_normal, v_ref_normal;
-    TorchTensorView v_render_Ts, v_rgb_dist, v_depth_dist, v_normal_dist;
-    TorchTensorView v_median_depth, v_median_normal;
+    DeviceTensor3D<float3> v_render_rgb, v_ref_rgb;
+    DeviceTensor3D<float> v_render_depth, v_ref_depth;
+    DeviceTensor3D<float3> v_render_normal, v_depth_normal, v_ref_normal;
+    DeviceTensor3D<float> v_render_Ts;
+    DeviceTensor3D<float3> v_rgb_dist;
+    DeviceTensor3D<float> v_depth_dist;
+    DeviceTensor3D<float3> v_normal_dist;
+    DeviceTensor3D<float> v_median_depth;
+    DeviceTensor3D<float3> v_median_normal;
+};
+
+// The same outputs as the loss pyramid's own [B, H, W, C] views.
+struct PerPixelGradViews {
+    BufferView<4> v_render_rgb, v_ref_rgb, v_render_depth, v_ref_depth;
+    BufferView<4> v_render_normal, v_depth_normal, v_ref_normal;
+    BufferView<4> v_render_Ts, v_rgb_dist, v_depth_dist, v_normal_dist;
+    BufferView<4> v_median_depth, v_median_normal;
+
+    PerPixelGradViews() = default;
+    explicit PerPixelGradViews(const PerPixelGrads& g)
+        : v_render_rgb(as_view(g.v_render_rgb)), v_ref_rgb(as_view(g.v_ref_rgb)),
+          v_render_depth(as_view(g.v_render_depth)), v_ref_depth(as_view(g.v_ref_depth)),
+          v_render_normal(as_view(g.v_render_normal)),
+          v_depth_normal(as_view(g.v_depth_normal)), v_ref_normal(as_view(g.v_ref_normal)),
+          v_render_Ts(as_view(g.v_render_Ts)), v_rgb_dist(as_view(g.v_rgb_dist)),
+          v_depth_dist(as_view(g.v_depth_dist)), v_normal_dist(as_view(g.v_normal_dist)),
+          v_median_depth(as_view(g.v_median_depth)),
+          v_median_normal(as_view(g.v_median_normal)) {}
 };
 
 // Numeric values are shared with the `densify_loss_map_mode` config flag, and
@@ -196,20 +221,20 @@ struct LossValues {
 
 LossValues compute_multi_scale_per_pixel_losses(
     int num_loss_scales,
-    TorchTensorView render_rgb,
-    TorchTensorView ref_rgb,
-    TorchTensorView render_depth,
-    TorchTensorView ref_depth,
-    TorchTensorView render_normal,
-    TorchTensorView depth_normal,
-    TorchTensorView ref_normal,
-    TorchTensorView render_Ts,
-    TorchTensorView rgb_dist,
-    TorchTensorView depth_dist,
-    TorchTensorView normal_dist,
-    TorchTensorView median_depth,
-    TorchTensorView median_normal,
-    TorchTensorView ref_alpha,
+    BufferView<4> render_rgb,           // F32 or F16
+    BufferView<4> ref_rgb,              // any PixelFormat
+    const DeviceTensor3D<float>& render_depth,
+    const DeviceTensor3D<float>& ref_depth,
+    const DeviceTensor3D<float3>& render_normal,
+    const DeviceTensor3D<float3>& depth_normal,
+    const DeviceTensor3D<float3>& ref_normal,
+    const DeviceTensor3D<float>& render_Ts,
+    const DeviceTensor3D<float3>& rgb_dist,
+    const DeviceTensor3D<float>& depth_dist,
+    const DeviceTensor3D<float3>& normal_dist,
+    const DeviceTensor3D<float>& median_depth,
+    const DeviceTensor3D<float3>& median_normal,
+    const DeviceTensor3D<uint8_t>& ref_alpha,
     bool has_mask,
     const std::array<float, (int)LossWeightIndex::length> loss_weights_0,
     const float w_ssim,
@@ -219,14 +244,14 @@ LossValues compute_multi_scale_per_pixel_losses(
     // channel leaves the loss entirely -- value, map and gradient. Both are
     // clipped there, so no colour error at that pixel is recoverable.
     const float saturation_threshold,
-    TorchTensorView v_losses,
+    const DeviceVector<float>& v_losses,
     std::vector<bool> needs_input_grad,
     long num_train_images,
-    TorchTensorView camera_indices,
-    TorchTensorView loss_map_out,
+    const DeviceVector<int64_t>& camera_indices,
+    const DeviceTensor3D<float>& loss_map_out,
     int loss_map_mode,
     float robust_edge_aware_quantile,
     float nms_falloff,
-    PerPixelGrads& grads_out,
+    const PerPixelGrads& grads_out,
     bool segment_and_ignore_mask
 );

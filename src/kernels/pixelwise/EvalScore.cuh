@@ -29,23 +29,28 @@ inline int64_t eval_ssim_tiles(int64_t H, int64_t W) {
 
 
 
-void eval_mask_bit0(TorchTensorView src, int H, int W, TorchTensorView dst, TorchTensorView counts);
+void eval_mask_bit0(const DeviceTensor2D<uint8_t>& src, const DeviceTensor2D<uint8_t>& dst,
+                    const DeviceVector<float>& counts);
 
 
-void eval_clamp(TorchTensorView rgb);
+void eval_clamp(const DeviceTensor2D<float3>& rgb);
 
 
-void eval_cc_sums(TorchTensorView cur, TorchTensorView img, TorchTensorView ref,
-                  TorchTensorView mask, float lo, float hi, float center,
-                  TorchTensorView partials);
+void eval_cc_sums(const DeviceTensor2D<float3>& cur, const DeviceTensor2D<float3>& img,
+                  const BufferView<3>& ref, const DeviceTensor2D<uint8_t>& mask, float lo,
+                  float hi, float center,
+                  const DeviceTensor3D<float>& partials);
 
 
-void eval_cc_apply(TorchTensorView cur, TorchTensorView warp, float center);
+void eval_cc_apply(const DeviceTensor2D<float3>& cur, const DeviceVector<float>& warp,
+                   float center);
 
 
-void eval_diff_sums(TorchTensorView ref, TorchTensorView pred, TorchTensorView mask,
-                    TorchTensorView partials);
+void eval_diff_sums(const BufferView<3>& ref, const DeviceTensor2D<float3>& pred,
+                    const DeviceTensor2D<uint8_t>& mask,
+                    const DeviceTensor2D<float>& partials);
 
 
-void eval_ssim(TorchTensorView ref, TorchTensorView pred, TorchTensorView mask,
-               TorchTensorView partials);
+void eval_ssim(const BufferView<3>& ref, const DeviceTensor2D<float3>& pred,
+               const DeviceTensor2D<uint8_t>& mask,
+               const DeviceVector<float>& partials);

@@ -100,12 +100,6 @@ __global__ void render_background_image_forward_kernel(
             "Unknown camera distortion: " + std::string(name));                    \
     } } while (0)
 
-int64_t _batch_count(const TorchTensorView& t, int64_t per_item) {
-    int64_t n = 1;
-    for (auto s : std::get<2>(t)) n *= s;
-    return n / per_item;
-}
-
 }  // namespace
 
 
@@ -117,34 +111,33 @@ void render_background_image_forward(
     std::string distortion,
     int img_w,
     int img_h,
-    TorchTensorView viewmats,            // [B, 4, 4] row-major world->camera (per-batch)
-    TorchTensorView intrins,             // [B, 4]
-    TorchTensorView dist_coeffs,         // [B, 8]; null/empty -> zeros
-    TorchTensorView image,               // [img_h * img_w] uint32 RGBA8 code values
-    TorchTensorView lut,                 // [256] code value -> working value
+    const DeviceTensor2D<float4>& viewmats,  // [B, 4] rows of world->camera
+    const DeviceVector<float4>& intrins,     // [B]
+    const DeviceTensor2D<float>& dist_coeffs,  // [B, 8]; null -> zeros
+    const DeviceVector<uint32_t>& image,     // [img_h * img_w] RGBA8 code values
+    const DeviceVector<float>& lut,          // [256] code value -> working value
     const BackgroundImageFrame& frame,
-    TorchTensorView out_color            // [B, H, W, 3]  pre-allocated
+    const DeviceTensor3D<float3>& out_color  // [B, H, W]  pre-allocated
 ) {
     if (img_w < 1 || img_h < 1)
         throw std::runtime_error("render_background_image_forward: empty image");
-    const int64_t b = _batch_count(out_color, (int64_t)h * w * 3);
+    const int64_t b = out_color.numel() / ((int64_t)h * w);
     if (b * h * w == 0) return;
-    if (_batch_count(viewmats, 16) != b || _batch_count(intrins, 4) != b)
+    if (viewmats.numel() != 4 * b || intrins.size() != b)
         throw std::runtime_error("viewmats/intrins must have batch dim matching out_color");
-    if (_batch_count(image, 1) < (int64_t)img_w * img_h || _batch_count(lut, 1) < 256)
+    if (image.size() < (int64_t)img_w * img_h || lut.size() < 256)
         throw std::runtime_error("render_background_image_forward: image or table too small");
     const auto cm = cmt(camera_model);
     if (cm == (CameraModelType)-1)
         throw std::runtime_error("Camera model " + camera_model + " is not supported for skybox");
 
     const dim3 img_size = {(uint32_t)w, (uint32_t)h, (uint32_t)b};
-    const CameraDistortionCoeffsBuffer p_dist((float*)std::get<0>(dist_coeffs));
+    const CameraDistortionCoeffsBuffer p_dist(dist_coeffs.data_ptr());
     #define LAUNCH(D)                                                                  \
         render_background_image_forward_kernel<D><<<_LAUNCH_ARGS_3D(w, h, b, 16, 16, 1)>>>( \
-            img_size, (int)cm, (const float*)std::get<0>(viewmats),                    \
-            (const float4*)std::get<0>(intrins), p_dist,                               \
-            (const uint32_t*)std::get<0>(image), img_w, img_h,                         \
-            (const float*)std::get<0>(lut), frame, (float3*)std::get<0>(out_color))
+            img_size, (int)cm, (const float*)viewmats.data_ptr(),                      \
+            intrins.data_ptr(), p_dist, image.data_ptr(), img_w, img_h,                \
+            lut.data_ptr(), frame, out_color.data_ptr())
     _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
     #undef LAUNCH
     CHECK_DEVICE_ERROR(cudaGetLastError());

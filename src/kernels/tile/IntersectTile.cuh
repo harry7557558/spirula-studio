@@ -79,8 +79,8 @@ inline int footprint_planar(CameraModelType model, CameraDistortionType distorti
 // An eval3d forward's own inputs as a footprint view; splats_w in the
 // projection's layout (means, quats, scales, ...).
 inline FootprintView footprint_view(
-    const std::vector<DeviceTensorFloatND>& splats_w, const int32_t* gaussian_ids,
-    TorchTensorView viewmats, TorchTensorView dist_coeffs,
+    const std::vector<DeviceTensorFloat2D>& splats_w, const int32_t* gaussian_ids,
+    const DeviceTensor2D<float4>& viewmats, const DeviceTensor2D<float>& dist_coeffs,
     const std::string& camera_model, const std::string& distortion, bool surfel
 ) {
     FootprintView v;
@@ -88,8 +88,8 @@ inline FootprintView footprint_view(
     v.quats = splats_w[1].data_ptr();
     v.scales = splats_w[2].data_ptr();
     v.gaussian_ids = gaussian_ids;
-    v.viewmats = (const float*)std::get<0>(viewmats);
-    v.dist_coeffs = (const float*)std::get<0>(dist_coeffs);
+    v.viewmats = (const float*)viewmats.data_ptr();
+    v.dist_coeffs = dist_coeffs.data_ptr();
     v.camera_model = camera_model;
     v.distortion = distortion;
     v.surfel = surfel;
@@ -199,7 +199,7 @@ int64_t intersect_tile_count(int width, int height, int macro_log2);
 
 
 void compute_tile_active(
-    TorchTensorView mask,   // [I, H_mask, W_mask] bool
+    const DeviceTensor3D<uint8_t>& mask,  // [I, H_mask, W_mask] bool
     int I, int width, int height,
     int macro_log2,         // binning granularity, core/Common.cuh
     int32_t* tile_active    // [I, tile_h, tile_w]
@@ -212,7 +212,7 @@ void accumulate_active_radii(
     DeviceVector<float3> means,
     DeviceVector<float3> scales,
     DeviceVector<float> opacities,
-    TorchTensorView viewmats,
+    const DeviceTensor2D<float4>& viewmats,
     DeviceTensor2D<uint2> aabb,
     const uint32_t image_width,
     const uint32_t image_height,
@@ -230,11 +230,11 @@ std::tuple<
     DeviceTensor3D<int32_t>   // offsets [I, tile_h, tile_w]
 > do_intersect_tile_generic(
     DeviceTensor2D<uint2> aabb,   // [*N] packed, core/AabbQuant.cuh
-    DeviceTensorFloatND depths,   // [*N] float32
+    DeviceTensorFloat2D depths,   // [*N] float32
     ProjEllipseView ellipse,      // .data null for AABB mode
     FootprintView footprint,      // .means null for the ellipse / AABB test
     const uint32_t I,
-    TorchTensorView intrins,      // [I, 4]
+    const DeviceVector<float4>& intrins,      // [I, 4]
     const uint32_t image_width,
     const uint32_t image_height,
     DeviceVector<int32_t>* image_ids, // null for non-packed

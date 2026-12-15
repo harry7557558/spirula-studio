@@ -153,16 +153,9 @@ enum class PixelDType : uint8_t { UINT8 = 1, UINT16 = 2, FLOAT32 = 4 };
 inline uint32_t pixel_dtype_size(PixelDType t) { return (uint32_t)t; }
 
 
-// A single ready-to-consume training batch.
-//
-// `*_buffer` are host buffers (std::vector for ownership + automatic growth);
-// `*_view` is a non-owning TorchTensorView pointing into the corresponding
-// buffer in the [B, H, W, C] (or [B, H, W, 1]) channel-last layout expected
-// by the engine.
-//
-// Empty optional modalities (no mask / no depth / no normal) leave the
-// corresponding view at all-zero (data_ptr == 0), which the engine interprets
-// as "not provided".
+// A single ready-to-consume training batch: host `*_buffer`s and the
+// channel-last `*_view`s over them the engine takes. An absent modality (no
+// mask / depth / normal) leaves its view null, which reads as "not provided".
 struct DecodedBatch {
     // Per-batch metadata, POST-split: `width`, `height`, `num`, `model`,
     // `viewmats`, `intrins`, `dist_coeffs` are what set_camera_params
@@ -244,22 +237,22 @@ struct DecodedBatch {
     std::vector<int32_t>   input_source_models;   // input_num
     std::vector<float>     input_source_params;   // 16 * input_num
 
-    TorchTensorView        input_intrins_view{0, 0, {}};
-    TorchTensorView        input_dist_coeffs_view{0, 0, {}};
-    TorchTensorView        input_source_models_view{0, 0, {}};
-    TorchTensorView        input_source_params_view{0, 0, {}};
-    TorchTensorView        face_axes_view{0, 0, {}};
+    BufferView<2>          input_intrins_view;
+    BufferView<2>          input_dist_coeffs_view;
+    BufferView<1>          input_source_models_view;
+    BufferView<2>          input_source_params_view;
+    BufferView<3>          face_axes_view;
 
-    // Engine-facing TorchTensorViews. Lazily filled by `build_views()` once
+    // Engine-facing views. Lazily filled by `build_views()` once
     // the buffers are populated. The Engine consumes these directly via
     // set_camera_params / set_training_data.
-    TorchTensorView        viewmats_view{0, 0, {}};
-    TorchTensorView        intrins_view{0, 0, {}};
-    TorchTensorView        dist_coeffs_view{0, 0, {}};
-    TorchTensorView        rgb_view{0, 0, {}};
-    TorchTensorView        mask_view{0, 0, {}};
-    TorchTensorView        depth_view{0, 0, {}};
-    TorchTensorView        normal_view{0, 0, {}};
+    BufferView<3>          viewmats_view;
+    BufferView<2>          intrins_view;
+    BufferView<2>          dist_coeffs_view;
+    BufferView<4>          rgb_view;
+    BufferView<4>          mask_view;
+    BufferView<4>          depth_view;
+    BufferView<4>          normal_view;
 
     // Populate the *_view fields from the *_buffer fields. Idempotent.
     void build_views();

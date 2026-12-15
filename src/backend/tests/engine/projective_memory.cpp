@@ -25,11 +25,11 @@ void require_no_projective_memory() {
 void seed() {
     std::vector<float> means{0,0,3,1,0,4}, quats{1,0,0,0,1,0,0,0};
     std::vector<float> scales(6,-2), opacity(2,0), color(6,.5f), sh(18,0);
-    auto view = [](std::vector<float>& data, std::vector<int64_t> shape) {
-        return TorchTensorView{(uint64_t)data.data(),4,std::move(shape)};
+    auto view = [](std::vector<float>& data, int64_t width) {
+        return BufferView<2>(data.data(),4,{2,width});
     };
-    set_data_3dgs(2,view(means,{2,3}),view(quats,{2,4}),view(scales,{2,3}),
-        view(opacity,{2,1}),view(color,{2,3}),view(sh,{2,3,3}),0);
+    set_data_3dgs(2,view(means,3),view(quats,4),view(scales,3),
+        view(opacity,1),view(color,3),BufferView<3>(sh.data(),4,{2,3,3}),0);
     backend::device_synchronize();
 }
 }
@@ -51,7 +51,7 @@ int main() {
         require_no_projective_memory();
         require(engine().projective_centers_host.size() == 1,"missing lazy camera source");
         int32_t camera = 0;
-        _set_cur_cam_indices({(uint64_t)&camera,4,{1,1}});
+        _set_cur_cam_indices(BufferView<1>(&camera,4,{1}));
         OptimConfig cfg; cfg.lr_means = .001f; cfg.lr_projective_depth = 0;
         const size_t before = DevicePool::global().totalAllocBytes();
         engine_prepare_projective_depth(cfg); require_no_projective_memory();

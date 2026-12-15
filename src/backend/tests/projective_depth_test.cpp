@@ -13,7 +13,7 @@ namespace {
 template<class T> DeviceVector<T> upload(const std::vector<T>& host) {
     auto ptr = static_cast<T*>(backend::device_malloc(host.size()*sizeof(T)));
     backend::memcpy_sync(ptr,host.data(),host.size()*sizeof(T),backend::MemcpyKind::HostToDevice);
-    return DeviceVector<T>(TorchTensorView{(uint64_t)ptr,sizeof(T),{(int64_t)host.size(),1}});
+    return DeviceVector<T>((T*)ptr,(int64_t)host.size());
 }
 template<class T> std::vector<T> read(DeviceVector<T> device) {
     std::vector<T> host(device.size());
@@ -49,7 +49,7 @@ void benchmark() {
             auto observe = [&] {
                 if (enabled) backend::memset_async(bounds.data_ptr(),0,n*sizeof(float));
                 projective_depth_observe_tensor(n,n,true,camera_ids,gaussian_ids,
-                    DeviceTensorFloatND(flags),1,0,means,scales,quats,depth);
+                    DeviceTensorFloat2D(flags),1,0,means,scales,quats,depth);
             };
             for (int i = 0; i < 10; ++i) observe();
             backend::event_record(start);
@@ -83,7 +83,7 @@ std::vector<float> test() {
     ProjectiveDepthOptim depth{states.data_ptr(),information.data_ptr(),centers.data_ptr(),map.data_ptr(),
                               .01f,.01f,true,true,true};
     auto screen = upload(std::vector<float>{1,0,1,1,1});
-    projective_depth_observe_tensor(5,5,false,{},{},DeviceTensorFloatND(screen),1,0,means,scales,quats,depth);
+    projective_depth_observe_tensor(5,5,false,{},{},DeviceTensorFloat2D(screen),1,0,means,scales,quats,depth);
     auto dc = upload(std::vector<float3>(5,{.5f,.5f,.5f}));
     std::vector<DeviceVector<float3>> buffers;
     for (int i = 0; i < 5; ++i) buffers.push_back(upload(std::vector<float3>(5,{0,0,0})));
@@ -159,12 +159,12 @@ std::vector<float> test() {
         backend::memcpy_sync(information.data_ptr(),zero.data(),5*sizeof(float),backend::MemcpyKind::HostToDevice);
     };
     reset();
-    projective_depth_observe_tensor(10,5,false,{},{},DeviceTensorFloatND(unpacked_flags),1,0,means,scales,quats,depth);
+    projective_depth_observe_tensor(10,5,false,{},{},DeviceTensorFloat2D(unpacked_flags),1,0,means,scales,quats,depth);
     auto unpacked_information = read(information);
     require(unpacked_information[0] > 0 && unpacked_information[1] > 0,
             "multi-camera observations lost their camera mapping");
     reset();
-    projective_depth_observe_tensor(2,5,true,camera_ids,gaussian_ids,DeviceTensorFloatND(packed_flags),1,0,means,scales,quats,depth);
+    projective_depth_observe_tensor(2,5,true,camera_ids,gaussian_ids,DeviceTensorFloat2D(packed_flags),1,0,means,scales,quats,depth);
     auto packed_information = read(information);
     for (int i = 0; i < 5; ++i) {
         require(std::abs(packed_information[i]-unpacked_information[i]) <= 1e-5f*std::max(1.f,unpacked_information[i]),
@@ -180,7 +180,7 @@ std::vector<float> test() {
             write(means,trust_mean); write(states,trust_state); write(information,zero_information);
             write(bounds,zero_information);
             projective_depth_observe_tensor(packed ? 2 : 10,5,packed,camera_ids,gaussian_ids,
-                DeviceTensorFloatND(packed ? packed_flags : unpacked_flags),1,0,means,scales,quats,depth);
+                DeviceTensorFloat2D(packed ? packed_flags : unpacked_flags),1,0,means,scales,quats,depth);
             float expected = relative ? .4f : 2/std::sqrt(5.f);
             require(std::abs(read(bounds)[0]-expected)<1e-6f,
                     "non-first contributing camera lost its angular constraint");
@@ -195,10 +195,10 @@ std::vector<float> test() {
         depth.single_observation = true;
         depth.camera_indices = map.data_ptr();
         write(map,trust_camera);
-        projective_depth_observe_tensor(1,5,false,{},{},DeviceTensorFloatND(packed_flags),1,0,means,scales,quats,depth);
+        projective_depth_observe_tensor(1,5,false,{},{},DeviceTensorFloat2D(packed_flags),1,0,means,scales,quats,depth);
         float first_bound = read(bounds)[0];
         write(map,anchor);
-        projective_depth_observe_tensor(1,5,false,{},{},DeviceTensorFloatND(packed_flags),1,0,means,scales,quats,depth);
+        projective_depth_observe_tensor(1,5,false,{},{},DeviceTensorFloat2D(packed_flags),1,0,means,scales,quats,depth);
         require(read(bounds)[0] == first_bound && first_bound > 0,
                 "final accumulated pass erased an earlier camera's angular constraint");
         write(information,zero_information);
@@ -218,7 +218,7 @@ std::vector<float> test() {
         backend::memcpy_sync(camera_map.data_ptr(),order,sizeof(order),backend::MemcpyKind::HostToDevice);
         write(means,trust_mean); write(states,trust_state); write(bounds,zero_information);
         projective_depth_observe_tensor(2,5,true,camera_ids,gaussian_ids,
-            DeviceTensorFloatND(packed_flags),1,0,means,scales,quats,depth);
+            DeviceTensorFloat2D(packed_flags),1,0,means,scales,quats,depth);
         require(std::abs(read(bounds)[0]-6.f/13)<1e-6f,
                 "overlapping observations did not take an order-independent maximum");
         result.push_back(read(bounds)[0]);

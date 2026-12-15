@@ -13,14 +13,14 @@
 
 
 
-void set_zero_tensor(TorchTensorView x);
+void set_zero_tensor(DeviceVector<float> x);
 
 
 void fused_adam(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
+    DeviceVector<float> param,
+    DeviceVector<float> grad,
+    DeviceVector<float> exp_avg,
+    DeviceVector<float> exp_avg_sq,
     float lr,
     float beta1,
     float beta2,
@@ -30,28 +30,28 @@ void fused_adam(
 
 
 void offloaded_adam(
-    TorchTensorView param,      // Device
-    TorchTensorView grad,       // Device
-    TorchTensorView exp_avg,    // Host
-    TorchTensorView exp_avg_sq, // Host
+    DeviceVector<float> param,      // Device
+    DeviceVector<float> grad,       // Device
+    float* exp_avg,                 // Host, param.size() floats
+    float* exp_avg_sq,              // Host, param.size() floats
     float lr, float beta1, float beta2, float eps, int step
 );
 
 
 void semi_offloaded_adam(
-    TorchTensorView param,      // Device
-    TorchTensorView grad,       // Device
-    TorchTensorView exp_avg,    // Host
-    TorchTensorView exp_avg_sq, // Host
+    DeviceVector<float> param,      // Device
+    DeviceVector<float> grad,       // Device
+    float* exp_avg,                 // Host, param.size() floats
+    float* exp_avg_sq,              // Host, param.size() floats
     float lr, float beta1, float beta2, float eps, int step
 );
 
 
 void fused_adam_multi(
-    std::vector<TorchTensorView> params,
-    std::vector<TorchTensorView> grads,
-    std::vector<TorchTensorView> exp_avgs,
-    std::vector<TorchTensorView> exp_avg_sqs,
+    std::vector<DeviceVector<float>> params,
+    std::vector<DeviceVector<float>> grads,
+    std::vector<DeviceVector<float>> exp_avgs,
+    std::vector<DeviceVector<float>> exp_avg_sqs,
     float lr,
     float beta1,
     float beta2,
@@ -61,10 +61,10 @@ void fused_adam_multi(
 
 
 void fused_adam_riemannian_quat(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
+    DeviceVector<float4> param,
+    DeviceVector<float4> grad,
+    DeviceVector<float4> exp_avg,
+    DeviceVector<float4> exp_avg_sq,
     float lr,
     float beta1,
     float beta2,
@@ -74,11 +74,11 @@ void fused_adam_riemannian_quat(
 
 
 void fused_newton(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView hess_diag,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
+    DeviceVector<float> param,
+    DeviceVector<float> grad,
+    DeviceVector<float> hess_diag,
+    DeviceVector<float> exp_avg,
+    DeviceVector<float> exp_avg_sq,
     float lr,
     float beta1,
     float beta2,
@@ -89,11 +89,11 @@ void fused_newton(
 
 
 void fused_newton_multi(
-    std::vector<TorchTensorView> params,
-    std::vector<TorchTensorView> grads,
-    std::vector<TorchTensorView> hess_diags,
-    std::vector<TorchTensorView> exp_avgs,
-    std::vector<TorchTensorView> exp_avg_sqs,
+    std::vector<DeviceVector<float>> params,
+    std::vector<DeviceVector<float>> grads,
+    std::vector<DeviceVector<float>> hess_diags,
+    std::vector<DeviceVector<float>> exp_avgs,
+    std::vector<DeviceVector<float>> exp_avg_sqs,
     float lr,
     float beta1,
     float beta2,
@@ -104,14 +104,14 @@ void fused_newton_multi(
 
 
 void fused_adam_scale_agnostic_mean(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
-    TorchTensorView scales,
-    TorchTensorView quats,
-    TorchTensorView opacities,
-    TorchTensorView radii,
+    DeviceVector<float3> param,
+    DeviceVector<float3> grad,
+    DeviceVector<float3> exp_avg,
+    DeviceVector<float3> exp_avg_sq,
+    DeviceVector<float3> scales,
+    DeviceVector<float4> quats,
+    DeviceVector<float> opacities,
+    DeviceVector<float> radii,
     float lr,
     float beta1,
     float beta2,
@@ -152,10 +152,10 @@ void fused_optim_3dgs_geometry(
 
 void fused_adam_step(
     int64_t num_splats,
-    DeviceTensorFloatND param,
-    DeviceTensorFloatND grad,
-    DeviceTensorFloatND exp_avg,
-    DeviceTensorFloatND exp_avg_sq,
+    DeviceTensorFloat2D param,
+    DeviceTensorFloat2D grad,
+    DeviceTensorFloat2D exp_avg,
+    DeviceTensorFloat2D exp_avg_sq,
     float lr,
     int32_t step, DeviceVector<int32_t> per_splat_steps,
     float l2_reg,
@@ -166,17 +166,17 @@ void fused_adam_step(
 
 
 void fused_adagrad_step(
-    DeviceTensorFloatND param,
-    DeviceTensorFloatND grad,
-    DeviceTensorFloatND accum,
+    DeviceTensorFloat2D param,
+    DeviceTensorFloat2D grad,
+    DeviceTensorFloat2D accum,
     float lr
 );
 
 
 void fused_adam_step_quantized(
     int64_t num_splats,
-    DeviceTensorFloatND param,
-    DeviceTensorFloatND grad,
+    DeviceTensorFloat2D param,
+    DeviceTensorFloat2D grad,
     uint8_t* packed,                    // AoS (u, sqrt_g2) packed
     float4* quant_bounds,
     float lr,
@@ -193,7 +193,7 @@ void fused_adam_step_quantized(
 void fused_adam_step_quantized_value(
     int64_t num_splats,
     int64_t param_numel,                // = num_splats * stride (e.g. 3 * num_sh)
-    DeviceTensorFloatND grad,           // fp32 dense [num_splats, stride]; null under grad-quant
+    DeviceTensorFloat2D grad,           // fp32 dense [num_splats, stride]; null under grad-quant
     // Block-wise quantized SH grad (non-FPBO grad-quant path); null keeps the
     // fp32 `grad` read.
     const uint8_t* grad_q_packed,
@@ -215,14 +215,14 @@ void fused_adam_step_quantized_value(
 
 
 void fused_3dgs2tr_mean_optim(
-    TorchTensorView means,
-    TorchTensorView vr_means,
-    TorchTensorView h_means,
-    TorchTensorView scales,
-    TorchTensorView quats,
-    TorchTensorView opacities,
-    TorchTensorView exp_avg_means,
-    TorchTensorView exp_avg_sq_means,
+    DeviceVector<float3> means,
+    DeviceVector<float3> vr_means,
+    DeviceVector<float3> h_means,
+    DeviceVector<float3> scales,
+    DeviceVector<float4> quats,
+    DeviceVector<float> opacities,
+    DeviceVector<float3> exp_avg_means,
+    DeviceVector<float3> exp_avg_sq_means,
     float lr,
     float beta1,
     float beta2,
@@ -234,12 +234,12 @@ void fused_3dgs2tr_mean_optim(
 
 
 void fused_3dgs2tr_scale_optim(
-    TorchTensorView scales,
-    TorchTensorView vr_scales,
-    TorchTensorView h_scales,
-    TorchTensorView opacities,
-    TorchTensorView exp_avg_scales,
-    TorchTensorView exp_avg_sq_scales,
+    DeviceVector<float3> scales,
+    DeviceVector<float3> vr_scales,
+    DeviceVector<float3> h_scales,
+    DeviceVector<float> opacities,
+    DeviceVector<float3> exp_avg_scales,
+    DeviceVector<float3> exp_avg_sq_scales,
     float lr,
     float beta1,
     float beta2,
@@ -251,12 +251,12 @@ void fused_3dgs2tr_scale_optim(
 
 
 void fused_3dgs2tr_color_optim(
-    TorchTensorView colors,
-    TorchTensorView vr_colors,
-    TorchTensorView h_colors,
-    TorchTensorView opacities,
-    TorchTensorView exp_avg_colors,
-    TorchTensorView exp_avg_sq_colors,
+    DeviceVector<float3> colors,
+    DeviceVector<float3> vr_colors,
+    DeviceVector<float3> h_colors,
+    DeviceVector<float> opacities,
+    DeviceVector<float3> exp_avg_colors,
+    DeviceVector<float3> exp_avg_sq_colors,
     float lr,
     float beta1,
     float beta2,
@@ -268,11 +268,11 @@ void fused_3dgs2tr_color_optim(
 
 
 void fused_3dgs2tr_opacity_optim(
-    TorchTensorView opacities,
-    TorchTensorView vr_opacities,
-    TorchTensorView h_opacities,
-    TorchTensorView exp_avg_opacities,
-    TorchTensorView exp_avg_sq_opacities,
+    DeviceVector<float> opacities,
+    DeviceVector<float> vr_opacities,
+    DeviceVector<float> h_opacities,
+    DeviceVector<float> exp_avg_opacities,
+    DeviceVector<float> exp_avg_sq_opacities,
     float lr,
     float beta1,
     float beta2,
@@ -284,13 +284,13 @@ void fused_3dgs2tr_opacity_optim(
 
 
 void fused_3dgs2tr_quat_optim(
-    TorchTensorView quats,
-    TorchTensorView vr_quats,
-    TorchTensorView h_quats,
-    TorchTensorView scales,
-    TorchTensorView opacities,
-    TorchTensorView exp_avg_quats,
-    TorchTensorView exp_avg_sq_quats,
+    DeviceVector<float4> quats,
+    DeviceVector<float4> vr_quats,
+    DeviceVector<float4> h_quats,
+    DeviceVector<float3> scales,
+    DeviceVector<float> opacities,
+    DeviceVector<float4> exp_avg_quats,
+    DeviceVector<float4> exp_avg_sq_quats,
     float lr,
     float beta1,
     float beta2,
@@ -302,10 +302,10 @@ void fused_3dgs2tr_quat_optim(
 
 
 void fused_adam_linear_rgb_optim(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
+    DeviceVector<float> param,
+    DeviceVector<float> grad,
+    DeviceVector<float> exp_avg,
+    DeviceVector<float> exp_avg_sq,
     float lr,
     float beta1,
     float beta2,
@@ -315,11 +315,11 @@ void fused_adam_linear_rgb_optim(
 
 
 void fused_adamtr_linear_rgb_optim(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
-    TorchTensorView opacities,
+    DeviceVector<float3> param,
+    DeviceVector<float3> grad,
+    DeviceVector<float3> exp_avg,
+    DeviceVector<float3> exp_avg_sq,
+    DeviceVector<float> opacities,
     float lr,
     float beta1,
     float beta2,
@@ -333,11 +333,11 @@ void fused_adamtr_linear_rgb_optim(
 
 
 void fused_adamtr_rgb_optim(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
-    TorchTensorView opacities,
+    DeviceVector<float3> param,
+    DeviceVector<float3> grad,
+    DeviceVector<float3> exp_avg,
+    DeviceVector<float3> exp_avg_sq,
+    DeviceVector<float> opacities,
     float lr,
     float beta1,
     float beta2,
@@ -351,12 +351,12 @@ void fused_adamtr_rgb_optim(
 
 
 void fused_adamtr_linear_rgb_sh_optim(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
-    TorchTensorView colors,
-    TorchTensorView opacities,
+    DeviceTensor2D<float3> param,
+    DeviceTensor2D<float3> grad,
+    DeviceTensor2D<float3> exp_avg,
+    DeviceTensor2D<float3> exp_avg_sq,
+    DeviceVector<float3> colors,
+    DeviceVector<float> opacities,
     float lr,
     float beta1,
     float beta2,
@@ -371,12 +371,12 @@ void fused_adamtr_linear_rgb_sh_optim(
 
 
 void fused_adamtr_rgb_sh_optim(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
-    TorchTensorView colors,
-    TorchTensorView opacities,
+    DeviceTensor2D<float3> param,
+    DeviceTensor2D<float3> grad,
+    DeviceTensor2D<float3> exp_avg,
+    DeviceTensor2D<float3> exp_avg_sq,
+    DeviceVector<float3> colors,
+    DeviceVector<float> opacities,
     float lr,
     float beta1,
     float beta2,

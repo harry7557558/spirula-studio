@@ -75,14 +75,14 @@ __global__ void fused_3dgs2tr_mean_optim_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_3dgs2tr_mean_optim(
-    TorchTensorView means,
-    TorchTensorView vr_means,
-    TorchTensorView h_means,
-    TorchTensorView scales,
-    TorchTensorView quats,
-    TorchTensorView opacities,
-    TorchTensorView exp_avg_means,
-    TorchTensorView exp_avg_sq_means,
+    DeviceVector<float3> means,
+    DeviceVector<float3> vr_means,
+    DeviceVector<float3> h_means,
+    DeviceVector<float3> scales,
+    DeviceVector<float4> quats,
+    DeviceVector<float> opacities,
+    DeviceVector<float3> exp_avg_means,
+    DeviceVector<float3> exp_avg_sq_means,
     float lr,
     float beta1,
     float beta2,
@@ -91,20 +91,20 @@ void fused_3dgs2tr_mean_optim(
     int step1,
     int step2
 ) {
-    const int num_gs = (int)(_tv_numel(means) / 3);
+    const int num_gs = (int)means.size();
     if (num_gs == 0)
         return;
 
     fused_3dgs2tr_mean_optim_kernel<<<_LAUNCH_ARGS_1D(num_gs, 256)>>>(
         num_gs,
-        (float3*)_tv_f(means),
-        (float3*)_tv_f(vr_means),
-        (float3*)_tv_f(h_means),
-        (float3*)_tv_f(scales),
-        (float4*)_tv_f(quats),
-        _tv_f(opacities),
-        (float3*)_tv_f(exp_avg_means),
-        (float3*)_tv_f(exp_avg_sq_means),
+        means.data_ptr(),
+        vr_means.data_ptr(),
+        h_means.data_ptr(),
+        scales.data_ptr(),
+        quats.data_ptr(),
+        opacities.data_ptr(),
+        exp_avg_means.data_ptr(),
+        exp_avg_sq_means.data_ptr(),
         lr,
         beta1,
         beta2,
@@ -175,12 +175,12 @@ __global__ void fused_3dgs2tr_scale_optim_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_3dgs2tr_scale_optim(
-    TorchTensorView scales,
-    TorchTensorView vr_scales,
-    TorchTensorView h_scales,
-    TorchTensorView opacities,
-    TorchTensorView exp_avg_scales,
-    TorchTensorView exp_avg_sq_scales,
+    DeviceVector<float3> scales,
+    DeviceVector<float3> vr_scales,
+    DeviceVector<float3> h_scales,
+    DeviceVector<float> opacities,
+    DeviceVector<float3> exp_avg_scales,
+    DeviceVector<float3> exp_avg_sq_scales,
     float lr,
     float beta1,
     float beta2,
@@ -189,18 +189,18 @@ void fused_3dgs2tr_scale_optim(
     int step1,
     int step2
 ) {
-    const int num_gs = (int)(_tv_numel(scales) / 3);
+    const int num_gs = (int)scales.size();
     if (num_gs == 0)
         return;
 
     fused_3dgs2tr_scale_optim_kernel<<<_LAUNCH_ARGS_1D(num_gs, 256)>>>(
         num_gs,
-        (float3*)_tv_f(scales),
-        (float3*)_tv_f(vr_scales),
-        (float3*)_tv_f(h_scales),
-        _tv_f(opacities),
-        (float3*)_tv_f(exp_avg_scales),
-        (float3*)_tv_f(exp_avg_sq_scales),
+        scales.data_ptr(),
+        vr_scales.data_ptr(),
+        h_scales.data_ptr(),
+        opacities.data_ptr(),
+        exp_avg_scales.data_ptr(),
+        exp_avg_sq_scales.data_ptr(),
         lr,
         beta1,
         beta2,
@@ -274,12 +274,12 @@ __global__ void fused_3dgs2tr_color_optim_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_3dgs2tr_color_optim(
-    TorchTensorView colors,
-    TorchTensorView vr_colors,
-    TorchTensorView h_colors,
-    TorchTensorView opacities,
-    TorchTensorView exp_avg_colors,
-    TorchTensorView exp_avg_sq_colors,
+    DeviceVector<float3> colors,
+    DeviceVector<float3> vr_colors,
+    DeviceVector<float3> h_colors,
+    DeviceVector<float> opacities,
+    DeviceVector<float3> exp_avg_colors,
+    DeviceVector<float3> exp_avg_sq_colors,
     float lr,
     float beta1,
     float beta2,
@@ -288,18 +288,18 @@ void fused_3dgs2tr_color_optim(
     int step1,
     int step2
 ) {
-    const int num_gs = (int)(_tv_numel(colors) / 3);
+    const int num_gs = (int)colors.size();
     if (num_gs == 0)
         return;
 
     fused_3dgs2tr_color_optim_kernel<<<_LAUNCH_ARGS_1D(num_gs, 256)>>>(
         num_gs,
-        (float3*)_tv_f(colors),
-        (float3*)_tv_f(vr_colors),
-        (float3*)_tv_f(h_colors),
-        _tv_f(opacities),
-        (float3*)_tv_f(exp_avg_colors),
-        (float3*)_tv_f(exp_avg_sq_colors),
+        colors.data_ptr(),
+        vr_colors.data_ptr(),
+        h_colors.data_ptr(),
+        opacities.data_ptr(),
+        exp_avg_colors.data_ptr(),
+        exp_avg_sq_colors.data_ptr(),
         lr,
         beta1,
         beta2,
@@ -365,11 +365,11 @@ __global__ void fused_3dgs2tr_opacity_optim_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_3dgs2tr_opacity_optim(
-    TorchTensorView opacities,
-    TorchTensorView vr_opacities,
-    TorchTensorView h_opacities,
-    TorchTensorView exp_avg_opacities,
-    TorchTensorView exp_avg_sq_opacities,
+    DeviceVector<float> opacities,
+    DeviceVector<float> vr_opacities,
+    DeviceVector<float> h_opacities,
+    DeviceVector<float> exp_avg_opacities,
+    DeviceVector<float> exp_avg_sq_opacities,
     float lr,
     float beta1,
     float beta2,
@@ -378,17 +378,17 @@ void fused_3dgs2tr_opacity_optim(
     int step1,
     int step2
 ) {
-    const int num_gs = (int)_tv_numel(opacities);
+    const int num_gs = (int)opacities.size();
     if (num_gs == 0)
         return;
 
     fused_3dgs2tr_opacity_optim_kernel<<<_LAUNCH_ARGS_1D(num_gs, 256)>>>(
         num_gs,
-        _tv_f(opacities),
-        _tv_f(vr_opacities),
-        _tv_f(h_opacities),
-        _tv_f(exp_avg_opacities),
-        _tv_f(exp_avg_sq_opacities),
+        opacities.data_ptr(),
+        vr_opacities.data_ptr(),
+        h_opacities.data_ptr(),
+        exp_avg_opacities.data_ptr(),
+        exp_avg_sq_opacities.data_ptr(),
         lr,
         beta1,
         beta2,
@@ -561,13 +561,13 @@ __global__ void fused_3dgs2tr_quat_optim_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_3dgs2tr_quat_optim(
-    TorchTensorView quats,
-    TorchTensorView vr_quats,
-    TorchTensorView h_quats,
-    TorchTensorView scales,
-    TorchTensorView opacities,
-    TorchTensorView exp_avg_quats,
-    TorchTensorView exp_avg_sq_quats,
+    DeviceVector<float4> quats,
+    DeviceVector<float4> vr_quats,
+    DeviceVector<float4> h_quats,
+    DeviceVector<float3> scales,
+    DeviceVector<float> opacities,
+    DeviceVector<float4> exp_avg_quats,
+    DeviceVector<float4> exp_avg_sq_quats,
     float lr,
     float beta1,
     float beta2,
@@ -576,19 +576,19 @@ void fused_3dgs2tr_quat_optim(
     int step1,
     int step2
 ) {
-    const int num_gs = (int)(_tv_numel(quats) / 4);
+    const int num_gs = (int)quats.size();
     if (num_gs == 0)
         return;
 
     fused_3dgs2tr_quat_optim_kernel<<<_LAUNCH_ARGS_1D(num_gs, 256)>>>(
         num_gs,
-        (float4*)_tv_f(quats),
-        (float4*)_tv_f(vr_quats),
-        (float4*)_tv_f(h_quats),
-        (float3*)_tv_f(scales),
-        _tv_f(opacities),
-        (float4*)_tv_f(exp_avg_quats),
-        (float4*)_tv_f(exp_avg_sq_quats),
+        quats.data_ptr(),
+        vr_quats.data_ptr(),
+        h_quats.data_ptr(),
+        scales.data_ptr(),
+        opacities.data_ptr(),
+        exp_avg_quats.data_ptr(),
+        exp_avg_sq_quats.data_ptr(),
         lr,
         beta1,
         beta2,

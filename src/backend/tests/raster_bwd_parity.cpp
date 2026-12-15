@@ -34,8 +34,9 @@ T* upload(const std::vector<T>& host) {
     return d;
 }
 
-TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 void readback(std::vector<float>& acc, const float* d, int64_t n) {
@@ -57,9 +58,7 @@ int check_error() {
 // static: the engine library these tools link defines the same helper
 // inline (engine/EngineCommon.h), and MSVC refuses the duplicate.
 static DeviceTensor2D<uint2> vec_to_2d_aabb(const DeviceVector<uint2>& vec) {
-    TorchTensorView tv{(uint64_t)vec.data_ptr(), (uint32_t)sizeof(unsigned),
-                       {vec.size(), 1LL, 2LL}};
-    return DeviceTensor2D<uint2>(tv);
+    return DeviceTensor2D<uint2>(vec.data_ptr(), vec.size(), 1);
 }
 
 int main(int argc, char** argv) {
@@ -110,13 +109,13 @@ int main(int argc, char** argv) {
     float* d_dist = upload(dist);
     float* d_radii = (float*)backend::device_malloc(N * sizeof(float));
 
-    std::vector<DeviceTensorFloatND> in_splats = {
-        DeviceTensorFloatND(ttv(d_means, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_quats, {N, 4, 1})),
-        DeviceTensorFloatND(ttv(d_scales, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_opac, {N, 1, 1})),
-        DeviceTensorFloatND(ttv(d_dc, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_sh, {N, NUM_SH * 3, 1})),
+    std::vector<DeviceTensorFloat2D> in_splats = {
+        DeviceTensorFloat2D(ttv(d_means, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_quats, {N, 4, 1})),
+        DeviceTensorFloat2D(ttv(d_scales, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_opac, {N, 1, 1})),
+        DeviceTensorFloat2D(ttv(d_dc, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_sh, {N, NUM_SH * 3, 1})),
     };
     DeviceVector<float> radii(ttv(d_radii, {N, 1}));
 
@@ -243,16 +242,16 @@ int main(int argc, char** argv) {
         backend::memset_sync(d_radii, 0, N * sizeof(float));
 
         // --- projection ---
-        std::vector<DeviceTensorFloatND> splats_s;
+        std::vector<DeviceTensorFloat2D> splats_s;
         DeviceVector<int32_t> cam_ids, gauss_ids;
         DeviceTensor2D<uint2> aabb_2d;
         DeviceVector<uint2> aabb_vec;
-        DeviceTensorFloatND depths_nd;
+        DeviceTensorFloat2D depths_nd;
         if (cfg.packed) {
             auto fn = cfg.prim == 0   ? projection_3dgs_packed_forward
                       : cfg.prim == 3 ? projection_2dgs_packed_forward
                                       : projection_3dgut_packed_forward;
-            auto out = fn(N, ColorBasis{3, 0}, in_splats, ttv(d_vm, {(int64_t)C, 16}),
+            auto out = fn(N, ColorBasis{3, 0}, in_splats, ttv(d_vm, {(int64_t)C, 4, 4}),
                           ttv(d_intr, {(int64_t)C, 4}), W, H, cams[cfg.cam],
                           dist_fixture::kTierNames[cfg.dist],
                           dist_tv(cfg.dist), radii, std::nullopt,
@@ -263,12 +262,12 @@ int main(int argc, char** argv) {
             auto depths_vec = std::get<3>(out);
             splats_s = std::get<4>(out);
             aabb_2d = vec_to_2d_aabb(aabb_vec);
-            depths_nd = DeviceTensorFloatND(depths_vec);
+            depths_nd = DeviceTensorFloat2D(depths_vec);
         } else {
             auto fn = cfg.prim == 0   ? projection_3dgs_forward
                       : cfg.prim == 3 ? projection_2dgs_forward
                                       : projection_3dgut_forward;
-            auto out = fn(N, ColorBasis{3, 0}, in_splats, ttv(d_vm, {(int64_t)C, 16}),
+            auto out = fn(N, ColorBasis{3, 0}, in_splats, ttv(d_vm, {(int64_t)C, 4, 4}),
                           ttv(d_intr, {(int64_t)C, 4}), W, H, cams[cfg.cam],
                           dist_fixture::kTierNames[cfg.dist],
                           dist_tv(cfg.dist), radii, std::nullopt,
@@ -276,7 +275,7 @@ int main(int argc, char** argv) {
             aabb_2d = std::get<0>(out);
             auto depths_2d = std::get<1>(out);
             splats_s = std::get<2>(out);
-            depths_nd = DeviceTensorFloatND(depths_2d);
+            depths_nd = DeviceTensorFloat2D(depths_2d);
         }
         backend::device_synchronize();
         if (check_error()) return 1;
@@ -289,7 +288,7 @@ int main(int argc, char** argv) {
         if (cfg.prim >= 2)
             footprint = footprint_view(
                 in_splats, cfg.packed ? gauss_ids.data_ptr() : nullptr,
-                ttv(d_vm, {(int64_t)C, 16}), dist_tv(cfg.dist), cams[cfg.cam],
+                ttv(d_vm, {(int64_t)C, 4, 4}), dist_tv(cfg.dist), cams[cfg.cam],
                 dist_fixture::kTierNames[cfg.dist], cfg.prim == 3);
         auto [isect_ids, flatten_ids, tile_offsets] =
             do_intersect_tile_generic(aabb_2d, depths_nd,
@@ -312,7 +311,7 @@ int main(int argc, char** argv) {
                                       : rasterize_to_pixels_3dgut_normal_fwd;
             rout = fn(
                 N, in_splats, splats_s, gauss_ids,
-                ttv(d_vm, {(int64_t)C, 16}), ttv(d_intr, {(int64_t)C, 4}),
+                ttv(d_vm, {(int64_t)C, 4, 4}), ttv(d_intr, {(int64_t)C, 4}),
                 cams[cfg.cam], dist_fixture::kTierNames[cfg.dist],
                 dist_tv(cfg.dist), aabb_2d, W, H,
                 tile_offsets, flatten_ids, macro_log2, cfg.dt,
@@ -357,7 +356,7 @@ int main(int argc, char** argv) {
             auto [v_w, v_s, v_viewmats, aw_out] =
                 bwd(
                     N, in_splats, splats_s, gauss_ids,
-                    ttv(d_vm, {(int64_t)C, 16}),
+                    ttv(d_vm, {(int64_t)C, 4, 4}),
                     ttv(d_intr, {(int64_t)C, 4}), cams[cfg.cam],
                     dist_fixture::kTierNames[cfg.dist], dist_tv(cfg.dist),
                     aabb_2d, W, H,

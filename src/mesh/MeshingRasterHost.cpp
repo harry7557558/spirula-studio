@@ -74,10 +74,6 @@ struct DBuf {
     operator T*() const { return p; }
 };
 
-inline TorchTensorView tv(const float* p, std::initializer_list<int64_t> shape) {
-    return TorchTensorView((uint64_t)p, 4, shape);
-}
-
 // Bounds on one cull launch; below the pair cap, SubmitBudget sizes it from the
 // launches before. RTX 5070: 2.7M vertices x 530 cameras in one launch took
 // 3.8 s, past the 2 s TDR; 262K vertices x 16 cameras at most 0.11 s.
@@ -129,11 +125,9 @@ struct RenderContext {
 
     // in_splats in the projection's WorldBuffer layout (6 entries). f_sh is a
     // dummy [N,3] view (never read: we project with sh_degree=0 -> DC only).
-    // DeviceTensorFloatND uses a channel-last view: the trailing 1 is the
-    // per-scalar channel, so [N,K] is passed as the view shape {N,K,1}.
-    std::vector<DeviceTensorFloatND> in_splats() const {
+    std::vector<DeviceTensorFloat2D> in_splats() const {
         auto nd = [](const float* p, int64_t rows, int64_t cols) {
-            return DeviceTensorFloatND(TorchTensorView((uint64_t)p, 4, {rows, cols, 1}));
+            return DeviceTensorFloat2D(DeviceTensor2D<float>(const_cast<float*>(p), rows, cols));
         };
         return {
             nd(d_means.get(), N, 3),
@@ -201,13 +195,14 @@ static void render_one(RenderContext* ctx, int cam_idx,
         camera_model_to_string((CameraModelType)ctx->models[cam_idx]);
     const std::string distortion =
         camera_distortion_to_string((CameraDistortionType)ctx->dists[cam_idx]);
-    std::vector<DeviceTensorFloatND> in_splats = ctx->in_splats();
+    std::vector<DeviceTensorFloat2D> in_splats = ctx->in_splats();
 
     // per-camera views (single image, I=1)
-    TorchTensorView viewmats = tv(ctx->d_viewmats.get() + (size_t)cam_idx * 16, {1, 4, 4});
-    TorchTensorView intrins  = tv(ctx->d_intrins.get()  + (size_t)cam_idx * 4,  {1, 4});
-    TorchTensorView dist     = tv(ctx->d_dist.get() + (size_t)cam_idx * kCameraDistortionParams,
-                                  {1, kCameraDistortionParams});
+    const DeviceTensor2D<float4> viewmats(
+        (float4*)(ctx->d_viewmats.get() + (size_t)cam_idx * 16), 1, 4);
+    const DeviceVector<float4> intrins((float4*)(ctx->d_intrins.get() + (size_t)cam_idx * 4), 1);
+    const DeviceTensor2D<float> dist(ctx->d_dist.get() + (size_t)cam_idx * kCameraDistortionParams,
+                                     1, kCameraDistortionParams);
 
     ctx->radii.zero();  // projection accumulates via atomicMax
 
@@ -220,7 +215,7 @@ static void render_one(RenderContext* ctx, int cam_idx,
         /*sh_bounds_stride=*/0);
 
     // --- tile intersection (exact footprints) ---
-    DeviceTensorFloatND depths_nd(depths_2d);
+    DeviceTensorFloat2D depths_nd(depths_2d);
     ProjEllipseView ellipse =
         proj_ellipse_view(splats_s[0].data_ptr(), /*eval3d=*/true);
     int macro_log2 = kMacroLog2Default;

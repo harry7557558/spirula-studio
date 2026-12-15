@@ -32,8 +32,9 @@ T* upload(const std::vector<T>& host) {
     return d;
 }
 
-TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 void readback_f(std::vector<float>& acc, const float* d, int64_t n) {
@@ -123,9 +124,7 @@ int main(int argc, char** argv) {
         if (case_i == 1) {
             std::vector<int32_t> st(N);
             for (auto& v : st) v = 1 + (int32_t)(rng() % 50);
-            steps = DeviceVector<int32_t>(
-                std::make_tuple((uint64_t)upload(st), (uint32_t)4,
-                                std::vector<int64_t>{N, 1}));
+            steps = DeviceVector<int32_t>(upload(st), N);
         }
         fused_adam_step(N, ttv(d_param, {N, S, 1}), ttv(d_grad, {N, S, 1}),
                         ttv(d_g1, {N, S, 1}), ttv(d_g2, {N, S, 1}),
@@ -289,8 +288,7 @@ int main(int argc, char** argv) {
         for (auto& v : data) v = (int32_t)(rng() & 0xffff);
         int32_t* d_data = upload(data);
         increment_int32_inplace(
-            DeviceVector<int32_t>(std::make_tuple(
-                (uint64_t)d_data, (uint32_t)4, std::vector<int64_t>{ni, 1})),
+            DeviceVector<int32_t>(d_data, ni),
             ni);
         backend::device_synchronize();
         std::vector<int32_t> got(ni);

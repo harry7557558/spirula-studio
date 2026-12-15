@@ -22,13 +22,9 @@
 
 namespace {
 
-TorchTensorView table_tv(DeviceTensor2D<float>& t) {
-    return TorchTensorView((uint64_t)t.data_ptr(), 4, {t.size<0>(), t.size<1>()});
-}
-
 // The step's [C, ...] gradient and Hessian rows. The update zeroes what it
 // consumed, so only rows this allocation has not handed out before need it.
-void batch_tables(int64_t C, TorchTensorView& grad, TorchTensorView& hess) {
+void batch_tables(int64_t C) {
     auto& cw = engine().calib_warp;
     const int64_t nn = (int64_t)cw.grid_n * cw.grid_n;
     const int64_t DH = calib_warp_hess_floats(cw.D);
@@ -42,46 +38,23 @@ void batch_tables(int64_t C, TorchTensorView& grad, TorchTensorView& hess) {
                               (backend::Stream)0);
         cw.zeroed_rows = C;
     }
-    grad = table_tv(cw.grad);
-    hess = table_tv(cw.hess);
 }
 
-TorchTensorView cam_tv() {
-    const int* p = engine().bilagrid_cur_cam_indices.data_ptr();
-    if (p == nullptr) return _tv_null();
-    return TorchTensorView((uint64_t)p, 4, {(int64_t)engine().bilagrid_cur_cam_indices.size()});
-}
-
-TorchTensorView intrins_tv() {
-    return TorchTensorView((uint64_t)engine().camera.intrins.data_ptr(), 4,
-                           {(int64_t)engine().camera.num, 4});
-}
-
-TorchTensorView render_tv() {
+BufferView<4> render_view() {
     return _engine_image_view(std::get<0>(engine().fwd.renders), engine().fwd.rgb_fmt);
 }
 
-TorchTensorView ts_tv() {
-    const auto& t = engine().fwd.render_Ts;
-    if (engine().calib_warp.D != 4 || t.data_ptr() == nullptr) return _tv_null();
-    return TorchTensorView((uint64_t)t.data_ptr(), 4,
-                           {(int64_t)engine().camera.num, (int64_t)engine().camera.height,
-                            (int64_t)engine().camera.width, 1});
+// A [C, H, W] render channel the parallax term reads; empty without one.
+DeviceTensor3D<float> parallax_map(const DeviceTensor3D<float>& t) {
+    if (engine().calib_warp.D != 4 || t.data_ptr() == nullptr) return {};
+    return DeviceTensor3D<float>(t.data_ptr(), engine().camera.num, engine().camera.height,
+                                 engine().camera.width);
 }
+DeviceTensor3D<float> ts_map() { return parallax_map(engine().fwd.render_Ts); }
+DeviceTensor3D<float> depth_map() { return parallax_map(std::get<1>(engine().fwd.renders)); }
 
-TorchTensorView mask_tv() {
-    const auto& a = engine().gt.alpha;
-    if (!engine().gt.has_mask || a.data_ptr() == nullptr) return _tv_null();
-    return TorchTensorView((uint64_t)a.data_ptr(), 1,
-                           {a.size<0>(), a.size<1>(), a.size<2>(), 1});
-}
-
-TorchTensorView depth_tv() {
-    const auto& d = std::get<1>(engine().fwd.renders);
-    if (engine().calib_warp.D != 4 || d.data_ptr() == nullptr) return _tv_null();
-    return TorchTensorView((uint64_t)d.data_ptr(), 4,
-                           {(int64_t)engine().camera.num, (int64_t)engine().camera.height,
-                            (int64_t)engine().camera.width, 1});
+DeviceTensor3D<uint8_t> mask_map() {
+    return engine().gt.has_mask ? engine().gt.alpha : DeviceTensor3D<uint8_t>();
 }
 
 // SS_CALIB_WARP_LOG=<steps>: the table's size, in English like the other deep
@@ -160,22 +133,25 @@ template <typename T>
 static void warp_aux(DeviceTensor3D<T>& map, const char* key, bool cut_by_source = false) {
     void* out = warp_aux_buffer(map, key);
     if (!out) return;
-    const TorchTensorView src = _dt3d_tv(map);
+    const BufferView<4> src = as_view(map);
+    BufferView<4> dst = src;
+    dst.data = out;
     auto& cw = engine().calib_warp;
-    calib_warp_aux_forward(src, depth_tv(), ts_tv(), table_tv(cw.params), intrins_tv(), cam_tv(),
-                           cw.grid_n, cw.D, (int)engine().camera.height,
-                           (int)engine().camera.width, cut_by_source,
-                           TorchTensorView((uint64_t)out, std::get<1>(src), std::get<2>(src)));
-    map = DeviceTensor3D<T>(TorchTensorView((uint64_t)out, std::get<1>(src), std::get<2>(src)));
+    calib_warp_aux_forward(src, depth_map(), ts_map(), cw.params, engine().camera.intrins,
+                           engine().bilagrid_cur_cam_indices, cw.grid_n, cw.D,
+                           (int)engine().camera.height, (int)engine().camera.width,
+                           cut_by_source, dst);
+    map = DeviceTensor3D<T>((T*)out, map.template size<0>(), map.template size<1>(),
+                            map.template size<2>());
 }
 
 // Whether the batch's ground truth is one the warp applies to, and its
 // warped copy's buffer: float16, half of float32 and finer than an 8-bit source.
 static bool _warped_gt_applies() {
     auto& cw = engine().calib_warp;
-    if (!cw.enabled || !engine().gt.has_gt || !_tv_valid(engine().gt.rgb)) return false;
-    const auto& gs = std::get<2>(engine().gt.rgb);
-    return gs.size() >= 3 && gs[0] == engine().camera.num && gs[1] == engine().camera.height &&
+    if (!cw.enabled || !engine().gt.has_gt || engine().gt.rgb.data == nullptr) return false;
+    const auto& gs = engine().gt.rgb.shape;
+    return gs[0] == engine().camera.num && gs[1] == engine().camera.height &&
            gs[2] == engine().camera.width;
 }
 static void* _warped_gt_buffer() {
@@ -192,11 +168,12 @@ static bool _swap_in_warped_gt(bool tiles_skipped) {
     if (!_warped_gt_applies()) return false;
     const int64_t C = engine().camera.num, H = engine().camera.height,
                   W = engine().camera.width;
-    const TorchTensorView gt = engine().gt.rgb;
+    const BufferView<4> gt = engine().gt.rgb;
     void* out = _warped_gt_buffer();
-    const TorchTensorView out_tv((uint64_t)out, 2, {C, H, W, 3});
-    calib_warp_gt_forward(gt, render_tv(), depth_tv(), ts_tv(), table_tv(cw.params), intrins_tv(),
-                          cam_tv(), cw.grid_n, cw.D, out_tv, mask_tv());
+    const BufferView<4> out_tv(out, 2, {C, H, W, 3});
+    calib_warp_gt_forward(gt, render_view(), depth_map(), ts_map(), cw.params,
+                          engine().camera.intrins, engine().bilagrid_cur_cam_indices, cw.grid_n,
+                          cw.D, out_tv, mask_map());
     cw.src_gt = gt;
     engine().gt.rgb = out_tv;
     cw.src_depth = engine().gt.depth;
@@ -236,25 +213,25 @@ void _engine_calib_warp_preview() {
     if (_swap_in_warped_gt(false)) engine().calib_warp.swapped = false;
 }
 
-void _engine_calib_warp_after_loss(TorchTensorView v_render_rgb) {
+void _engine_calib_warp_after_loss(const DeviceTensor3D<float3>& v_render_rgb) {
     auto& cw = engine().calib_warp;
-    if (!cw.active_this_step || !_tv_valid(v_render_rgb)) return;
+    if (!cw.active_this_step || v_render_rgb.data_ptr() == nullptr) return;
     StepTimingScope timing(StepPart::Calibration, StepScale::Pixels);
     const int64_t C = engine().camera.num, H = engine().camera.height,
                   W = engine().camera.width;
-    const TorchTensorView cams = cam_tv(), intr = intrins_tv(), params = table_tv(cw.params);
-    TorchTensorView grad, hess;
-    batch_tables(C, grad, hess);
+    const DeviceVector<int32_t>& cams = engine().bilagrid_cur_cam_indices;
+    const DeviceVector<float4>& intr = engine().camera.intrins;
+    batch_tables(C);
     // The loss is a mean over 3 C H W values; this brings an L1 gradient to the
     // eps-scaled sign an IRLS (Charbonnier) residual carries, which the
     // Hessian's weights assume.
     const float v_scale = 3.0f * (float)(C * H * W) * kRobustEps;
     // The warped copy the loss just read, so five plain taps a pixel instead
     // of five bilinear samples of the source.
-    calib_warp_accumulate(engine().gt.rgb, render_tv(), depth_tv(), ts_tv(), v_render_rgb, v_scale,
-                          params, intr, cams, mask_tv(), cw.grid_n, cw.D, kRobustEps, 1.0f, true,
-                          grad, hess);
-    calib_warp_update(params, grad, hess, cams, intr, 1.0f, (int)C, cw.grid_n, cw.D, cw.step,
+    calib_warp_accumulate(engine().gt.rgb, render_view(), depth_map(), ts_map(), v_render_rgb,
+                          v_scale, cw.params, intr, cams, mask_map(), cw.grid_n, cw.D, kRobustEps,
+                          1.0f, true, cw.grad, cw.hess);
+    calib_warp_update(cw.params, cw.grad, cw.hess, cams, intr, 1.0f, (int)C, cw.grid_n, cw.D, cw.step,
                       kDamping, cw.smooth, kPrior, kMaxStepPx);
 }
 
@@ -295,49 +272,50 @@ size_t _engine_calib_align_scratch(int64_t H, int64_t W) {
     return bytes;
 }
 
-void _engine_calib_align_device(TorchTensorView est, TorchTensorView gt, TorchTensorView src,
-                                TorchTensorView mask, TorchTensorView intr, int H, int W,
-                                TorchTensorView out) {
+void _engine_calib_align_device(const DeviceTensor3D<float3>& est, const BufferView<4>& gt,
+                                const DeviceTensor3D<float3>& src,
+                                const DeviceTensor3D<uint8_t>& mask,
+                                const DeviceVector<float4>& intr,
+                                const DeviceTensor3D<float3>& out) {
     DevicePool& pool = DevicePool::global();
     auto buffer = [&](const std::string& key, size_t size) {
-        return (uint64_t)pool.acquire_dynamic(VramCategory::Pixel, "eng.calib_align." + key, size,
-                                              PoolPhase::Loss);
+        return pool.acquire_dynamic(VramCategory::Pixel, "eng.calib_align." + key, size,
+                                    PoolPhase::Loss);
     };
+    const int64_t H = est.size<1>(), W = est.size<2>();
     const auto dims = align_levels(H, W);
-    std::vector<TorchTensorView> est_l{est}, gt_l{gt};
+    std::vector<BufferView<4>> est_l{as_view(est)}, gt_l{gt};
     for (size_t l = 1; l < dims.size(); ++l) {
         const std::string k = std::to_string(l);
         const int64_t h = dims[l].first, w = dims[l].second;
-        est_l.emplace_back(buffer("est" + k, align_image_bytes(h, w)), 4,
-                           std::vector<int64_t>{1, h, w, 3});
-        gt_l.emplace_back(buffer("gt" + k, align_image_bytes(h, w)), 4,
-                          std::vector<int64_t>{1, h, w, 3});
-        calib_warp_downsample2(est_l[l - 1], est_l[l]);
-        calib_warp_downsample2(gt_l[l - 1], gt_l[l]);
+        const DeviceTensor3D<float3> e((float3*)buffer("est" + k, align_image_bytes(h, w)), 1, h, w);
+        const DeviceTensor3D<float3> g((float3*)buffer("gt" + k, align_image_bytes(h, w)), 1, h, w);
+        calib_warp_downsample2(est_l[l - 1], e);
+        calib_warp_downsample2(gt_l[l - 1], g);
+        est_l.push_back(as_view(e));
+        gt_l.push_back(as_view(g));
     }
 
     constexpr int n = kAlignGrid;
     constexpr float kStep = 1.0f, kDamp = 0.1f, kSmooth = 0.02f, kMaxStep = 1.5f, kEps = 0.03f;
     constexpr int iters = 10;   // per pyramid level
     const size_t table = align_table_bytes();
-    const TorchTensorView params(buffer("params", 2 * table), 4, {1, n * n * 2});
-    const TorchTensorView grad(buffer("grad", 2 * table), 4, {1, n * n * 2});
-    const TorchTensorView hess(buffer("hess", 3 * table), 4, {1, n * n * 3});
-    for (const TorchTensorView* t : {&params, &grad, &hess})
-        backend::memset_async((void*)std::get<0>(*t), 0,
-                              (size_t)std::get<2>(*t)[1] * sizeof(float), (backend::Stream)0);
+    const DeviceTensor2D<float> params((float*)buffer("params", 2 * table), 1, n * n * 2);
+    const DeviceTensor2D<float> grad((float*)buffer("grad", 2 * table), 1, n * n * 2);
+    const DeviceTensor2D<float> hess((float*)buffer("hess", 3 * table), 1, n * n * 3);
+    for (const DeviceTensor2D<float>* t : {&params, &grad, &hess})
+        backend::memset_async(t->data_ptr(), 0, (size_t)t->numel() * sizeof(float),
+                              (backend::Stream)0);
     for (int l = (int)dims.size() - 1; l >= 0; --l) {
         const float fs = (float)dims[(size_t)l].second / (float)W;
         for (int it = 0; it < iters; ++it) {
-            calib_warp_accumulate(est_l[(size_t)l], gt_l[(size_t)l], _tv_null(), _tv_null(),
-                                  _tv_null(), 0.0f, params, intr, _tv_null(), mask, n, 2, kEps,
-                                  fs, false, grad, hess);
-            calib_warp_update(params, grad, hess, _tv_null(), intr, fs, 1, n, 2, kStep, kDamp,
+            calib_warp_accumulate(est_l[(size_t)l], gt_l[(size_t)l], {}, {}, {}, 0.0f, params,
+                                  intr, {}, mask, n, 2, kEps, fs, false, grad, hess);
+            calib_warp_update(params, grad, hess, {}, intr, fs, 1, n, 2, kStep, kDamp,
                               kSmooth, 0.0f, kMaxStep);
         }
     }
-    calib_warp_gt_forward(src, gt, _tv_null(), _tv_null(), params, intr, _tv_null(), n, 2, out,
-                          mask);
+    calib_warp_gt_forward(as_view(src), gt, {}, {}, params, intr, {}, n, 2, as_view(out), mask);
 }
 
 void engine_calib_warp_align(const float* gt, const float* est, const float* src,
@@ -354,21 +332,19 @@ void engine_calib_warp_align(const float* gt, const float* est, const float* src
         return (uint64_t)pool.acquire_dynamic(VramCategory::Pixel, "eng.calib_align." + key, size,
                                               PoolPhase::Loss);
     };
-    auto upload = [](const TorchTensorView& t, const void* host, size_t size) {
-        backend::memcpy_sync((void*)std::get<0>(t), host, size, backend::MemcpyKind::HostToDevice);
+    auto upload = [&](const std::string& key, const void* host, size_t size) {
+        void* d = (void*)buffer(key, size);
+        backend::memcpy_sync(d, host, size, backend::MemcpyKind::HostToDevice);
+        return d;
     };
-    const std::vector<int64_t> shape{1, H, W, 3};
-    const TorchTensorView est_tv(buffer("est0", img), 4, shape), gt_tv(buffer("gt0", img), 4, shape),
-        src_tv(buffer("src", img), 4, shape), intr(buffer("intrins", sizeof(float4)), 4, {1, 4});
-    const TorchTensorView valid = mask ? TorchTensorView(buffer("mask", (size_t)H * W), 1,
-                                                         {1, (int64_t)H, (int64_t)W, 1})
-                                       : _tv_null();
-    upload(est_tv, est, img);
-    upload(gt_tv, gt, img);
-    upload(src_tv, src, img);
-    upload(intr, intrins, sizeof(float4));
-    if (mask) upload(valid, mask, (size_t)H * W);
+    const DeviceTensor3D<float3> est_t((float3*)upload("est0", est, img), 1, H, W);
+    const DeviceTensor3D<float3> src_t((float3*)upload("src", src, img), 1, H, W);
+    const BufferView<4> gt_v(upload("gt0", gt, img), 4, {1, H, W, 3});
+    const DeviceVector<float4> intr((float4*)upload("intrins", intrins, sizeof(float4)), 1);
+    const DeviceTensor3D<uint8_t> valid =
+        mask ? DeviceTensor3D<uint8_t>((uint8_t*)upload("mask", mask, (size_t)H * W), 1, H, W)
+             : DeviceTensor3D<uint8_t>();
     // Into the estimate's buffer: the warp reads only src and gt.
-    _engine_calib_align_device(est_tv, gt_tv, src_tv, valid, intr, H, W, est_tv);
-    backend::memcpy_sync(out, (void*)std::get<0>(est_tv), img, backend::MemcpyKind::DeviceToHost);
+    _engine_calib_align_device(est_t, gt_v, src_t, valid, intr, est_t);
+    backend::memcpy_sync(out, est_t.data_ptr(), img, backend::MemcpyKind::DeviceToHost);
 }

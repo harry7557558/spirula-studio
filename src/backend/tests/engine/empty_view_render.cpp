@@ -17,8 +17,9 @@ static constexpr int64_t N = 64;
 static constexpr int W = 96, H = 64;
 static constexpr int NUM_SH = 15;
 
-static TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+static BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 int main() {
@@ -64,13 +65,12 @@ int main() {
                     engine_copy_render_to_host(
                         ttv(rgb.data(), {1, H, W, 3}), ttv(depth.data(), {1, H, W, 1}),
                         ttv(Ts.data(), {1, H, W, 1}), ttv(raw.data(), {1, H, W, 3}),
-                        std::make_tuple((uint64_t)0, 4u, std::vector<int64_t>{0}));
+                        {});
                     for (float t : Ts) max_alpha = std::max(max_alpha, 1.0f - t);
                     try {
                         std::vector<float> v_rgb(H * W * 3, 1.0f), v_zero(H * W, 0.0f);
-                        engine_backward_from_render_grad(ttv(v_rgb.data(), {1, H, W, 3}),
-                                                         ttv(v_zero.data(), {1, H, W, 1}),
-                                                         ttv(v_zero.data(), {1, H, W, 1}));
+                        engine_backward_from_render_grad(v_rgb.data(), v_zero.data(),
+                                                         v_zero.data());
                         backend::device_synchronize();
                         if (const char* e = backend::last_error()) err = e;
                     } catch (const std::exception& e) {

@@ -16,12 +16,9 @@ static constexpr int64_t N = 800;
 static constexpr int NUM_SH = 4;   // degree 1 buffer
 static constexpr int C = 2, W = 64, H = 48;
 
-static TorchTensorView ttv(const void* p, uint32_t elem,
-                           std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, elem, std::move(shape));
-}
-static TorchTensorView ttv_null() {
-    return std::make_tuple((uint64_t)0, 4u, std::vector<int64_t>{0});
+template <size_t R>
+static BufferView<(int)R> ttv(const void* p, uint32_t elem, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, elem, shape);
 }
 
 struct RunResult {
@@ -98,7 +95,7 @@ static RunResult run_once() {
             ttv(gt_rgb.data(), 1, {C, H, W, 3}),
             ttv(gt_depth.data(), 2, {C, H, W, 1}),
             ttv(gt_normal.data(), 1, {C, H, W, 3}),
-            ttv_null(), ttv_null(), cfg);
+            {}, {}, cfg);
         for (const char* key : {"psnr", "ssim", "rgb_loss"})
             result.metrics.push_back(losses.at(key));
     }

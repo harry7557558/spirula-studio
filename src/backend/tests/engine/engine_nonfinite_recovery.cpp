@@ -28,12 +28,9 @@ static constexpr int64_t N = 2048;   // 8 quantization blocks of 256
 static constexpr int NUM_SH = 4;     // degree 1 buffer
 static constexpr int C = 2, W = 64, H = 48;
 
-static TorchTensorView ttv(const void* p, uint32_t elem,
-                           std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, elem, std::move(shape));
-}
-static TorchTensorView ttv_null() {
-    return std::make_tuple((uint64_t)0, 4u, std::vector<int64_t>{0});
+template <size_t R>
+static BufferView<(int)R> ttv(const void* p, uint32_t elem, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, elem, shape);
 }
 
 struct Scene {
@@ -128,7 +125,7 @@ static std::map<std::string, float> step_n(Scene& s, int from, int to) {
             ttv(s.gt_rgb.data(), 1, {C, H, W, 3}),
             ttv(s.gt_depth.data(), 2, {C, H, W, 1}),
             ttv(s.gt_normal.data(), 1, {C, H, W, 3}),
-            ttv_null(), ttv_null(), s.cfg);
+            {}, {}, s.cfg);
     return last;
 }
 

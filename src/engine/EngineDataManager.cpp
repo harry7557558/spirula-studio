@@ -3,6 +3,7 @@
 #include "data/DataManager.h"
 #include "engine/BackgroundLuma.h"
 #include "engine/Engine.h"
+#include "engine/EngineCommon.h"
 #include "engine/EngineInternal.h"
 #include "engine/EngineState.h"
 #include "i18n/catalog/Log.h"
@@ -168,7 +169,7 @@ static EngineStepConfig _resolve_split_vs_fpbo(const EngineStepConfig& cfg,
 
 
 // Mean Rec.709 luma of one reference image, in display code values.
-static float _sampled_mean_luma(uint64_t base, int64_t n_px, int64_t width,
+static float _sampled_mean_luma(const uint8_t* base, int64_t n_px, int64_t width,
                                 uint32_t elem) {
     int64_t stride = std::max<int64_t>(1, n_px / 256);
     // Coprime with the row length, or the walk samples one column of pixels.
@@ -181,7 +182,7 @@ static float _sampled_mean_luma(uint64_t base, int64_t n_px, int64_t width,
     double sum = 0.0;
     int64_t n = 0;
     for (int64_t i = 0; i < n_px; i += stride, n++) {
-        const void* p = (const void*)(base + (uint64_t)i * pitch);
+        const void* p = base + (uint64_t)i * pitch;
         float c[3];
         if (elem == 1) {
             const uint8_t* q = (const uint8_t*)p;
@@ -208,20 +209,19 @@ static float _sampled_mean_luma(uint64_t base, int64_t n_px, int64_t width,
 
 
 static bool _sub_has_gt_rgb(const DecodedBatch& sub) {
-    const auto& shape = std::get<2>(sub.rgb_view);
-    return std::get<0>(sub.rgb_view) != 0 && shape.size() == 4 &&
-           shape[3] == 3 && shape[1] * shape[2] > 0;
+    const auto& shape = sub.rgb_view.shape;
+    return sub.rgb_view.data != nullptr && shape[3] == 3 && shape[1] * shape[2] > 0;
 }
 
 // Mean display luma of row `j` of a sub-batch's reference images, through the
 // per-camera cache when the rows are whole input images (indices per row).
 static float _gt_row_luma(const DecodedBatch& sub, int64_t j) {
-    const TorchTensorView& rgb = sub.rgb_view;
-    const auto& shape = std::get<2>(rgb);
+    const BufferView<4>& rgb = sub.rgb_view;
+    const auto& shape = rgb.shape;
     const int64_t px = shape[1] * shape[2];
-    const uint32_t elem = std::get<1>(rgb);
+    const uint32_t elem = rgb.elem_size;
     auto compute = [&] {
-        return _sampled_mean_luma(std::get<0>(rgb) + (uint64_t)(j * px) * 3 * elem,
+        return _sampled_mean_luma((const uint8_t*)rgb.data + (uint64_t)(j * px) * 3 * elem,
                                   px, shape[2], elem);
     };
     if ((int64_t)sub.indices.size() != shape[0]) return compute();
@@ -242,7 +242,7 @@ static void _normalize_weights_by_luminance(LossConfig& loss, const TrainStep& s
     double sum = 0.0, total_px = 0.0;
     for (const auto& sub : stp.subs) {
         if (!_sub_has_gt_rgb(*sub)) continue;
-        const auto& shape = std::get<2>(sub->rgb_view);
+        const auto& shape = sub->rgb_view.shape;
         const int64_t B = shape[0], px = shape[1] * shape[2];
         if ((int64_t)sub->indices.size() != B) continue;
         for (int64_t j = 0; j < B; j++) {
@@ -297,7 +297,7 @@ static void _update_background_exponents(const TrainStep& stp,
     bool any = false;
     for (const auto& sub : stp.subs) {
         if (!_sub_has_gt_rgb(*sub)) continue;
-        const int64_t B = std::get<2>(sub->rgb_view)[0];
+        const int64_t B = sub->rgb_view.shape[0];
         const int K = std::max(sub->K, 1);
         if ((int64_t)sub->post_offsets.size() * K < B) continue;
         for (int64_t j = 0; j < B; j++) {
@@ -384,8 +384,7 @@ std::map<std::string, float> engine_train_step_managed(
         const DecodedBatch& b = *stp.subs[0];
         static std::vector<int32_t> _bg_idx_buf;   // reused across steps
         build_bg_idx(b, _bg_idx_buf);
-        TorchTensorView bilagrid_cam_indices(
-            (uint64_t)_bg_idx_buf.data(), 4, {(int64_t)b.num, 1LL});
+        BufferView<1> bilagrid_cam_indices(_bg_idx_buf.data(), 4, {(int64_t)b.num});
 
         if (b.K <= 1 && b.input_source_models.empty()) {
             // Standard path: GT is already at engine shape, no warp needed.
@@ -454,8 +453,7 @@ std::map<std::string, float> engine_train_step_managed(
         hs.gt_depth     = b.depth_view;
         hs.gt_normal    = b.normal_view;
         hs.gt_alpha     = b.mask_view;
-        hs.bilagrid_cam_indices = TorchTensorView(
-            (uint64_t)bg_bufs[i].data(), 4, {(int64_t)b.num, 1LL});
+        hs.bilagrid_cam_indices = BufferView<1>(bg_bufs[i].data(), 4, {(int64_t)b.num});
         hsubs.push_back(std::move(hs));
     }
 
@@ -492,24 +490,6 @@ void engine_stop_train_prefetch() {
 // ---------------------------------------------------------------------------
 // Forward-only paths: take a batch, install it, render it. See Engine.h.
 // ---------------------------------------------------------------------------
-static TorchTensorView _tv_null() { return {0, 0, {}}; }
-
-// Slice [k_start, k_start + k_count) off the leading dim; null passes through.
-static TorchTensorView _slice_rows(const TorchTensorView& tv, int64_t k_start,
-                                   int64_t k_count) {
-    uint64_t base = std::get<0>(tv);
-    if (base == 0) return tv;
-    const auto& shape = std::get<2>(tv);
-    if (shape.empty()) return tv;
-    int64_t inner = 1;
-    for (size_t i = 1; i < shape.size(); ++i) inner *= shape[i];
-    std::vector<int64_t> out = shape;
-    out[0] = k_count;
-    return TorchTensorView(base + (uint64_t)k_start * (uint64_t)inner *
-                                      (uint64_t)std::get<1>(tv),
-                           std::get<1>(tv), std::move(out));
-}
-
 // How many post-split views one pass of a batch renders.
 static int _batch_views(const DecodedBatch& b, int pass) {
     if (b.K <= 1 && b.input_source_models.empty()) return (int)b.num;
@@ -530,8 +510,8 @@ static void _install_batch(const DecodedBatch& b, bool with_geometry,
                           camera_distortion_to_string(b.distortion),
                           b.viewmats_view, b.intrins_view, b.dist_coeffs_view);
         set_training_data(b.rgb_view,
-                          geom ? b.depth_view : _tv_null(),
-                          geom ? b.normal_view : _tv_null(),
+                          geom ? b.depth_view : BufferView<4>{},
+                          geom ? b.normal_view : BufferView<4>{},
                           b.mask_view, input_depth_is_ray_depth);
     } else {
         // Faces of unequal size render one pass at a time; the rows of a pass
@@ -559,9 +539,9 @@ static void _install_batch(const DecodedBatch& b, bool with_geometry,
             b.input_num, (int)b.input_height, (int)b.input_width,
             Kc, Hc, Wc,
             b.rgb_view, b.mask_view, (int)b.mask_height, (int)b.mask_width,
-            geom ? b.depth_view : _tv_null(),
+            geom ? b.depth_view : BufferView<4>{},
             geom ? (int)b.depth_height : 0, geom ? (int)b.depth_width : 0,
-            geom ? b.normal_view : _tv_null(),
+            geom ? b.normal_view : BufferView<4>{},
             geom ? (int)b.normal_height : 0, geom ? (int)b.normal_width : 0,
             input_depth_is_ray_depth,
             b.input_intrins_view, b.input_dist_coeffs_view,
@@ -687,8 +667,7 @@ int engine_preview_forward(int index, std::string primitive, int sh_degree,
     std::vector<int32_t> cam_idx((size_t)views);
     for (int v = 0; v < views; ++v)
         cam_idx[(size_t)v] = b.post_offsets[0] + k0 + v;
-    TorchTensorView cam_view((uint64_t)cam_idx.data(), 4,
-                             {(int64_t)views, 1LL});
+    const BufferView<1> cam_view(cam_idx.data(), 4, {(int64_t)views});
     _set_cur_cam_indices(cam_view);
 
     // With the geometry GT and the training step's normal and distortion

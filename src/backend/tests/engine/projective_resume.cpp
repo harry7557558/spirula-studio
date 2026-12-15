@@ -14,11 +14,11 @@ void seed(std::vector<float> opacity) {
     const int64_t n = (int64_t)opacity.size();
     std::vector<float> means(3*n,0), quats(4*n,0), scales(3*n,-2), color(3*n,.5f), sh(9*n,0);
     for (int64_t i = 0; i < n; i++) { means[3*i] = (float)i; means[3*i+2] = 3+(float)i; quats[4*i] = 1; }
-    auto view = [](std::vector<float>& data, std::vector<int64_t> shape) {
-        return TorchTensorView{(uint64_t)data.data(),4,std::move(shape)};
+    auto view = [n](std::vector<float>& data, int64_t width) {
+        return BufferView<2>(data.data(),4,{n,width});
     };
-    set_data_3dgs(n,view(means,{n,3}),view(quats,{n,4}),view(scales,{n,3}),
-                  view(opacity,{n,1}),view(color,{n,3}),view(sh,{n,3,3}),0);
+    set_data_3dgs(n,view(means,3),view(quats,4),view(scales,3),
+                  view(opacity,1),view(color,3),BufferView<3>(sh.data(),4,{n,3,3}),0);
     backend::device_synchronize();
 }
 

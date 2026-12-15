@@ -74,21 +74,21 @@ void dispatch_image(const char* entry, const PpispParamSpec& spec,
 }  // namespace
 
 void ppisp_forward(
-    DeviceTensor3D<float3> in_image, TorchTensorView ppisp_params,
-    TorchTensorView intrins, const float actual_image_width,
+    DeviceTensor3D<float3> in_image, const DeviceTensor2D<float>& ppisp_params,
+    const DeviceVector<float4>& intrins, const float actual_image_width,
     const float actual_image_height, std::string param_type,
-    TorchTensorView cam_indices, DeviceTensor3D<float3> out_image
+    const DeviceVector<int32_t>& cam_indices, DeviceTensor3D<float3> out_image
 ) {
     const int64_t b = in_image.size<0>();
     const int64_t h = in_image.size<1>();
     const int64_t w = in_image.size<2>();
     const PpispParamSpec spec = ppisp_param_spec(param_type);
-    const uint64_t cam_ptr = std::get<0>(cam_indices);
+    const uint64_t cam_ptr = (uint64_t)cam_indices.data_ptr();
 
     PpispImageParams p{};
     p.in_image = (uint64_t)in_image.data_ptr();
-    p.ppisp_params = std::get<0>(ppisp_params);
-    p.intrins = std::get<0>(intrins);
+    p.ppisp_params = (uint64_t)ppisp_params.data_ptr();
+    p.intrins = (uint64_t)intrins.data_ptr();
     p.cam_indices = vkk::or_fallback(cam_ptr);
     p.out_image = (uint64_t)out_image.data_ptr();
     p.v_in_image = vkk::or_fallback(nullptr);
@@ -103,26 +103,26 @@ void ppisp_forward(
 }
 
 void ppisp_backward(
-    DeviceTensor3D<float3> in_image, TorchTensorView ppisp_params,
-    TorchTensorView intrins, const float actual_image_width,
+    DeviceTensor3D<float3> in_image, const DeviceTensor2D<float>& ppisp_params,
+    const DeviceVector<float4>& intrins, const float actual_image_width,
     const float actual_image_height, DeviceTensor3D<float3> v_out_image,
-    std::string param_type, TorchTensorView cam_indices,
-    DeviceTensor3D<float3> v_in_image, TorchTensorView v_ppisp_params
+    std::string param_type, const DeviceVector<int32_t>& cam_indices,
+    DeviceTensor3D<float3> v_in_image, const DeviceTensor2D<float>& v_ppisp_params
 ) {
     const int64_t b = in_image.size<0>();
     const int64_t h = in_image.size<1>();
     const int64_t w = in_image.size<2>();
     const PpispParamSpec spec = ppisp_param_spec(param_type);
-    const uint64_t cam_ptr = std::get<0>(cam_indices);
+    const uint64_t cam_ptr = (uint64_t)cam_indices.data_ptr();
 
     PpispImageParams p{};
     p.in_image = (uint64_t)in_image.data_ptr();
-    p.ppisp_params = std::get<0>(ppisp_params);
-    p.intrins = std::get<0>(intrins);
+    p.ppisp_params = (uint64_t)ppisp_params.data_ptr();
+    p.intrins = (uint64_t)intrins.data_ptr();
     p.cam_indices = vkk::or_fallback(cam_ptr);
     p.out_image = (uint64_t)v_out_image.data_ptr();
     p.v_in_image = (uint64_t)v_in_image.data_ptr();
-    p.v_ppisp_params = std::get<0>(v_ppisp_params);
+    p.v_ppisp_params = (uint64_t)v_ppisp_params.data_ptr();
     p.B = (int32_t)b;
     p.H = (int32_t)h;
     p.W = (int32_t)w;
@@ -133,19 +133,19 @@ void ppisp_backward(
 }
 
 void compute_ppsip_regularization_forward(
-    TorchTensorView ppisp_params,
+    const DeviceTensor2D<float>& ppisp_params,
     const std::array<float, (int)PPISPRegLossIndex::length> loss_weights_0,
     std::string param_type, bool exposure_arithmetic_mean,
-    TorchTensorView losses, TorchTensorView raw_losses
+    const DeviceVector<float>& losses, const DeviceTensor2D<float>& raw_losses
 ) {
     const PpispParamSpec spec = ppisp_param_spec(param_type);
-    const int64_t B = std::get<2>(ppisp_params)[0];
+    const int64_t B = ppisp_params.size<0>();
     const int nr = spec.num_raw_losses;
     const backend::vk::SpecList sl = spec_list(spec, exposure_arithmetic_mean);
 
     PpispRegParams p{};
-    p.ppisp_params = std::get<0>(ppisp_params);
-    p.raw_losses = std::get<0>(raw_losses);
+    p.ppisp_params = (uint64_t)ppisp_params.data_ptr();
+    p.raw_losses = (uint64_t)raw_losses.data_ptr();
     p.losses = vkk::or_fallback(nullptr);
     p.v_ppisp_params = vkk::or_fallback(nullptr);
     for (int i = 0; i < (int)PPISPRegLossIndex::length; i++)
@@ -158,8 +158,8 @@ void compute_ppsip_regularization_forward(
     PpispRegParams pf{};
     pf.ppisp_params = vkk::or_fallback(nullptr);
     pf.raw_losses =
-        std::get<0>(raw_losses) + (uint64_t)B * nr * sizeof(float);
-    pf.losses = std::get<0>(losses);
+        (uint64_t)raw_losses.data_ptr() + (uint64_t)B * nr * sizeof(float);
+    pf.losses = (uint64_t)losses.data_ptr();
     pf.v_ppisp_params = vkk::or_fallback(nullptr);
     for (int i = 0; i < (int)PPISPRegLossIndex::length; i++)
         pf.loss_weights[i] = loss_weights_0[i];
@@ -169,14 +169,14 @@ void compute_ppsip_regularization_forward(
 }
 
 void compute_ppsip_regularization_backward(
-    TorchTensorView ppisp_params,
+    const DeviceTensor2D<float>& ppisp_params,
     const std::array<float, (int)PPISPRegLossIndex::length> loss_weights_0,
-    TorchTensorView raw_losses, TorchTensorView v_losses,
+    const DeviceTensor2D<float>& raw_losses, const DeviceVector<float>& v_losses,
     std::string param_type, bool exposure_arithmetic_mean,
-    TorchTensorView v_ppisp_params
+    const DeviceTensor2D<float>& v_ppisp_params
 ) {
     const PpispParamSpec spec = ppisp_param_spec(param_type);
-    const int64_t B = std::get<2>(ppisp_params)[0];
+    const int64_t B = ppisp_params.size<0>();
     const int nr = spec.num_raw_losses;
     const backend::vk::SpecList sl = spec_list(spec, exposure_arithmetic_mean);
 
@@ -188,8 +188,8 @@ void compute_ppsip_regularization_backward(
     PpispRegParams pf{};
     pf.ppisp_params = vkk::or_fallback(nullptr);
     pf.raw_losses =
-        std::get<0>(raw_losses) + (uint64_t)B * nr * sizeof(float);
-    pf.losses = std::get<0>(v_losses);
+        (uint64_t)raw_losses.data_ptr() + (uint64_t)B * nr * sizeof(float);
+    pf.losses = (uint64_t)v_losses.data_ptr();
     pf.v_ppisp_params = (uint64_t)v_raw_losses;
     for (int i = 0; i < (int)PPISPRegLossIndex::length; i++)
         pf.loss_weights[i] = loss_weights_0[i];
@@ -199,10 +199,10 @@ void compute_ppsip_regularization_backward(
 
     // v_raw_losses -> v_ppisp_params (per image).
     PpispRegParams p{};
-    p.ppisp_params = std::get<0>(ppisp_params);
+    p.ppisp_params = (uint64_t)ppisp_params.data_ptr();
     p.raw_losses = (uint64_t)v_raw_losses;
     p.losses = vkk::or_fallback(nullptr);
-    p.v_ppisp_params = std::get<0>(v_ppisp_params);
+    p.v_ppisp_params = (uint64_t)v_ppisp_params.data_ptr();
     for (int i = 0; i < (int)PPISPRegLossIndex::length; i++)
         p.loss_weights[i] = loss_weights_0[i];
     p.B = (int32_t)B;

@@ -80,14 +80,14 @@ __global__ void fused_adam_scale_agnostic_mean_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_adam_scale_agnostic_mean(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
-    TorchTensorView scales,
-    TorchTensorView quats,
-    TorchTensorView opacities,
-    TorchTensorView radii,
+    DeviceVector<float3> param,
+    DeviceVector<float3> grad,
+    DeviceVector<float3> exp_avg,
+    DeviceVector<float3> exp_avg_sq,
+    DeviceVector<float3> scales,
+    DeviceVector<float4> quats,
+    DeviceVector<float> opacities,
+    DeviceVector<float> radii,
     float lr,
     float beta1,
     float beta2,
@@ -95,19 +95,19 @@ void fused_adam_scale_agnostic_mean(
     float eps_tr,
     int step
 ) {
-    const int64_t numel = _tv_numel(param) / 3;
+    const int64_t numel = param.size();
     if (numel == 0)
         return;
 
     fused_adam_scale_agnostic_mean_kernel<<<_LAUNCH_ARGS_1D(numel, 256)>>>(
-        (float3*)_tv_f(param),
-        (float3*)_tv_f(grad),
-        (float3*)_tv_f(exp_avg),
-        (float3*)_tv_f(exp_avg_sq),
-        (float3*)_tv_f(scales),
-        (float4*)_tv_f(quats),
-        _tv_f(opacities),
-        _tv_f(radii),
+        param.data_ptr(),
+        grad.data_ptr(),
+        exp_avg.data_ptr(),
+        exp_avg_sq.data_ptr(),
+        scales.data_ptr(),
+        quats.data_ptr(),
+        opacities.data_ptr(),
+        radii.data_ptr(),
         lr,
         beta1,
         beta2,

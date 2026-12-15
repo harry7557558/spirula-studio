@@ -55,11 +55,11 @@ __global__ void fused_newton_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_newton(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView hess_diag,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
+    DeviceVector<float> param,
+    DeviceVector<float> grad,
+    DeviceVector<float> hess_diag,
+    DeviceVector<float> exp_avg,
+    DeviceVector<float> exp_avg_sq,
     float lr,
     float beta1,
     float beta2,
@@ -67,16 +67,16 @@ void fused_newton(
     int step1,
     int step2
 ) {
-    const int numel = (int)_tv_numel(param);
+    const int numel = (int)param.size();
     if (numel == 0)
         return;
 
     fused_newton_kernel<float><<<_LAUNCH_ARGS_1D(numel, 256)>>>(
-        _tv_f(param),
-        _tv_f(grad),
-        _tv_f(hess_diag),
-        _tv_f(exp_avg),
-        _tv_f(exp_avg_sq),
+        param.data_ptr(),
+        grad.data_ptr(),
+        hess_diag.data_ptr(),
+        exp_avg.data_ptr(),
+        exp_avg_sq.data_ptr(),
         lr,
         beta1,
         beta2,
@@ -90,11 +90,11 @@ void fused_newton(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_newton_multi(
-    std::vector<TorchTensorView> params,
-    std::vector<TorchTensorView> grads,
-    std::vector<TorchTensorView> hess_diags,
-    std::vector<TorchTensorView> exp_avgs,
-    std::vector<TorchTensorView> exp_avg_sqs,
+    std::vector<DeviceVector<float>> params,
+    std::vector<DeviceVector<float>> grads,
+    std::vector<DeviceVector<float>> hess_diags,
+    std::vector<DeviceVector<float>> exp_avgs,
+    std::vector<DeviceVector<float>> exp_avg_sqs,
     float lr,
     float beta1,
     float beta2,

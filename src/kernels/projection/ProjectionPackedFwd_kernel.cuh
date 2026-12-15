@@ -6,10 +6,6 @@
 #include "core/AabbQuant.cuh"
 #include "shaders/packed_mask.h"
 
-#ifndef NO_TORCH
-#define NO_TORCH
-#endif
-
 
 #include <cooperative_groups.h>
 namespace cg = cooperative_groups;

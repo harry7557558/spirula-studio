@@ -47,8 +47,9 @@ static std::vector<T> download(const void* d, int64_t n) {
     return h;
 }
 
-static TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+static BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 static int g_failures = 0;
@@ -150,7 +151,7 @@ static void lobes_color(const Scene& s, int c, int64_t i, const double* mean,
 }
 
 struct Device {
-    std::vector<DeviceTensorFloatND> splats;
+    std::vector<DeviceTensorFloat2D> splats;
     float* rows = nullptr;
     float *vm = nullptr, *intr = nullptr, *dist = nullptr, *radii = nullptr;
 };
@@ -159,12 +160,12 @@ static Device to_device(const Scene& s, const std::vector<float>& rows, int K) {
     Device d;
     d.rows = upload(rows);
     d.splats = {
-        DeviceTensorFloatND(ttv(upload(s.means), {N, 3, 1})),
-        DeviceTensorFloatND(ttv(upload(s.quats), {N, 4, 1})),
-        DeviceTensorFloatND(ttv(upload(s.scales), {N, 3, 1})),
-        DeviceTensorFloatND(ttv(upload(s.opac), {N, 1, 1})),
-        DeviceTensorFloatND(ttv(upload(s.dc), {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d.rows, {N, (int64_t)K * 3, 1})),
+        DeviceTensorFloat2D(ttv(upload(s.means), {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(upload(s.quats), {N, 4, 1})),
+        DeviceTensorFloat2D(ttv(upload(s.scales), {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(upload(s.opac), {N, 1, 1})),
+        DeviceTensorFloat2D(ttv(upload(s.dc), {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d.rows, {N, (int64_t)K * 3, 1})),
     };
     d.vm = upload(s.vm);
     d.intr = upload(s.intr);
@@ -183,13 +184,13 @@ static int stride_of(bool eval3d) { return eval3d ? SCRG_STRIDE : SCR2_STRIDE; }
 static int rgb_of(bool eval3d) { return eval3d ? SCRG_RGB : SCR2_RGB; }
 
 static Fwd forward(const Device& d, ColorBasis color, bool eval3d,
-                   const char* cam, std::optional<TorchTensorView> vp = {},
-                   std::optional<TorchTensorView> vb = {}, uint32_t num_sh = 0,
+                   const char* cam, std::optional<DeviceVector<uint8_t>> vp = {},
+                   std::optional<DeviceVector<float2>> vb = {}, uint32_t num_sh = 0,
                    int bits = 32, int64_t bstride = 256) {
     backend::memset_sync(d.radii, 0, N * sizeof(float));
     DeviceVector<float> radii(ttv(d.radii, {N, 1}));
     auto fn = eval3d ? projection_3dgut_forward : projection_3dgs_forward;
-    auto out = fn(N, color, d.splats, ttv(d.vm, {C, 16}), ttv(d.intr, {C, 4}),
+    auto out = fn(N, color, d.splats, ttv(d.vm, {C, 4, 4}), ttv(d.intr, {C, 4}),
                   W, H, cam, "NONE", ttv(d.dist, {C, kCameraDistortionParams}),
                   radii, vp, vb, num_sh, bits, bstride);
     backend::device_synchronize();
@@ -355,8 +356,8 @@ static void run(ColorBasis basis, bool eval3d, const char* cam) {
         uint8_t* dp = upload(packed);
         float* db = upload(bounds);
         const Fwd fq = forward(d, basis, eval3d, cam,
-                               ttv(dp, {(int64_t)packed.size(), 1}),
-                               ttv(db, {(int64_t)bounds.size() / 2, 2}),
+                               DeviceVector<uint8_t>(dp, (int64_t)packed.size()),
+                               DeviceVector<float2>((float2*)db, (int64_t)bounds.size() / 2),
                                (uint32_t)s.K, 16, fpbo ? 0 : 256);
         check_forward(s, decoded, fq, eval3d, cam,
                       fpbo ? "forward q16, FPBO layout" : "forward q16, cell blocks");
@@ -364,8 +365,8 @@ static void run(ColorBasis basis, bool eval3d, const char* cam) {
         dp = upload(packed);
         db = upload(bounds);
         const Fwd f8 = forward(d, basis, eval3d, cam,
-                               ttv(dp, {(int64_t)packed.size(), 1}),
-                               ttv(db, {(int64_t)bounds.size() / 2, 2}),
+                               DeviceVector<uint8_t>(dp, (int64_t)packed.size()),
+                               DeviceVector<float2>((float2*)db, (int64_t)bounds.size() / 2),
                                (uint32_t)s.K, 8, fpbo ? 0 : 256);
         check_forward(s, decoded, f8, eval3d, cam,
                       fpbo ? "forward q8, FPBO layout" : "forward q8, cell blocks");
@@ -381,15 +382,15 @@ static void run(ColorBasis basis, bool eval3d, const char* cam) {
     for (int64_t idx = 0; idx < C * N; idx++)
         for (int k = 0; k < 3; k++)
             v_rows[(size_t)(idx * st + ro + k)] = v_rgb[(size_t)(idx * 3 + k)];
-    std::vector<DeviceTensorFloatND> v_screen = {
-        DeviceTensorFloatND(ttv(upload(v_rows), {C * N, st, 1}))};
+    std::vector<DeviceTensorFloat2D> v_screen = {
+        DeviceTensorFloat2D(ttv(upload(v_rows), {C * N, st, 1}))};
     const int wch[6] = {3, 4, 3, 1, 3, 3 * s.K};
-    std::vector<DeviceTensorFloatND> v_world;
+    std::vector<DeviceTensorFloat2D> v_world;
     for (int c = 0; c < 6; c++)
-        v_world.push_back(DeviceTensorFloatND(
+        v_world.push_back(DeviceTensorFloat2D(
             ttv(upload(std::vector<float>((size_t)(N * wch[c]), 0.f)), {N, wch[c], 1})));
     auto bwd = eval3d ? projection_3dgut_backward : projection_3dgs_backward;
-    bwd(N, basis, d.splats, ttv(d.vm, {C, 16}), ttv(d.intr, {C, 4}), W, H, cam,
+    bwd(N, basis, d.splats, ttv(d.vm, {C, 4, 4}), ttv(d.intr, {C, 4}), W, H, cam,
         "NONE", ttv(d.dist, {C, kCameraDistortionParams}), DeviceVector<int32_t>{},
         DeviceVector<int32_t>{}, f.aabb_dev, v_screen, v_world, nullptr,
         std::nullopt, std::nullopt, (uint32_t)s.K, 32, 256);
@@ -422,16 +423,16 @@ static void run(ColorBasis basis, bool eval3d, const char* cam) {
         GradQuantBuffers gq;
         gq.sh_packed = gq_sh;
         gq.sh_bounds = (float2*)gq_b;
-        std::vector<DeviceTensorFloatND> vw0;
+        std::vector<DeviceTensorFloat2D> vw0;
         for (int c = 0; c < 6; c++)
             vw0.push_back(c < 3 && eval3d
-                ? DeviceTensorFloatND(ttv(upload(std::vector<float>(
+                ? DeviceTensorFloat2D(ttv(upload(std::vector<float>(
                                               (size_t)(N * wch[c]), 0.f)),
                                           {N, wch[c], 1}))
-                : DeviceTensorFloatND());
+                : DeviceTensorFloat2D());
         auto qg = eval3d ? projection_3dgut_backward_quantgrad
                          : projection_3dgs_backward_quantgrad;
-        qg(N, basis, d.splats, ttv(d.vm, {C, 16}), ttv(d.intr, {C, 4}), W, H,
+        qg(N, basis, d.splats, ttv(d.vm, {C, 4, 4}), ttv(d.intr, {C, 4}), W, H,
            cam, "NONE", ttv(d.dist, {C, kCameraDistortionParams}),
            DeviceVector<int32_t>{}, DeviceVector<int32_t>{}, f.aabb_dev, v_screen,
            vw0, gq, std::nullopt, std::nullopt, (uint32_t)s.K, 32, 256);
@@ -455,21 +456,21 @@ static void run(ColorBasis basis, bool eval3d, const char* cam) {
 
     // ---- FPBO: its first-moment update from zero state is 0.1 * gradient ----
     {
-        std::vector<DeviceTensorFloatND> splats_f = to_device(s, s.rows, s.K).splats;
-        std::vector<DeviceTensorFloatND> zw, g1, g2;
+        std::vector<DeviceTensorFloat2D> splats_f = to_device(s, s.rows, s.K).splats;
+        std::vector<DeviceTensorFloat2D> zw, g1, g2;
         float* g1_rows = nullptr;
         for (int c = 0; c < 6; c++) {
             const std::vector<float> z((size_t)(N * wch[c]), 0.f);
-            zw.push_back(DeviceTensorFloatND());
+            zw.push_back(DeviceTensorFloat2D());
             float* p1 = upload(z);
             if (c == 5) g1_rows = p1;
-            g1.push_back(DeviceTensorFloatND(ttv(p1, {N, wch[c], 1})));
-            g2.push_back(DeviceTensorFloatND(ttv(upload(z), {N, wch[c], 1})));
+            g1.push_back(DeviceTensorFloat2D(ttv(p1, {N, wch[c], 1})));
+            g2.push_back(DeviceTensorFloat2D(ttv(upload(z), {N, wch[c], 1})));
         }
         float* radii = upload(std::vector<float>((size_t)N, 0.f));
         auto fn = eval3d ? fused_projection_bwd_optimizer_3dgut
                          : fused_projection_bwd_optimizer_3dgs;
-        fn(N, basis, splats_f, ttv(d.vm, {C, 16}), ttv(d.intr, {C, 4}), W, H, cam,
+        fn(N, basis, splats_f, ttv(d.vm, {C, 4, 4}), ttv(d.intr, {C, 4}), W, H, cam,
            "NONE", ttv(d.dist, {C, kCameraDistortionParams}),
            DeviceVector<int32_t>{}, DeviceVector<int32_t>{}, f.aabb_dev, zw,
            v_screen, g1, g2, std::nullopt, std::nullopt, std::nullopt,

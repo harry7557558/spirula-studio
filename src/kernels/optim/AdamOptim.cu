@@ -55,25 +55,25 @@ __global__ void fused_adam_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_adam(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
+    DeviceVector<float> param,
+    DeviceVector<float> grad,
+    DeviceVector<float> exp_avg,
+    DeviceVector<float> exp_avg_sq,
     float lr,
     float beta1,
     float beta2,
     float eps,
     int step
 ) {
-    const int64_t numel = _tv_numel(param);
+    const int64_t numel = param.size();
     if (numel == 0)
         return;
 
     fused_adam_kernel<float><<<_LAUNCH_ARGS_1D(numel, 256)>>>(
-        _tv_f(param),
-        _tv_f(grad),
-        _tv_f(exp_avg),
-        _tv_f(exp_avg_sq),
+        param.data_ptr(),
+        grad.data_ptr(),
+        exp_avg.data_ptr(),
+        exp_avg_sq.data_ptr(),
         lr,
         beta1,
         beta2,
@@ -147,13 +147,13 @@ void fused_adam_core(float* p, const float* g, float* m, float* v,
 
 /*[AutoHeaderGeneratorExport]*/
 void offloaded_adam(
-    TorchTensorView param,      // Device
-    TorchTensorView grad,       // Device
-    TorchTensorView exp_avg,    // Host
-    TorchTensorView exp_avg_sq, // Host
+    DeviceVector<float> param,      // Device
+    DeviceVector<float> grad,       // Device
+    float* exp_avg,                 // Host, param.size() floats
+    float* exp_avg_sq,              // Host, param.size() floats
     float lr, float beta1, float beta2, float eps, int step
 ) {
-    const int64_t numel = _tv_numel(param);
+    const int64_t numel = param.size();
     if (numel == 0) return;
 
     const float bias_correction1 = 1.0f - powf(beta1, step);
@@ -161,10 +161,10 @@ void offloaded_adam(
     const float step_size = lr / bias_correction1;
     const float bc2_sqrt = bias_correction2;
 
-    float* p_ptr = _tv_f(param);
-    float* g_ptr = _tv_f(grad);
-    float* m_ptr = _tv_f(exp_avg);
-    float* v_ptr = _tv_f(exp_avg_sq);
+    float* p_ptr = param.data_ptr();
+    float* g_ptr = grad.data_ptr();
+    float* m_ptr = exp_avg;
+    float* v_ptr = exp_avg_sq;
 
     const int chunk_size = 1024 * 256; // ~1MB per buffer to stay in L3 cache
     cudaStream_t stream = (cudaStream_t)0;
@@ -199,22 +199,22 @@ void offloaded_adam(
 
 /*[AutoHeaderGeneratorExport]*/
 void semi_offloaded_adam(
-    TorchTensorView param,      // Device
-    TorchTensorView grad,       // Device
-    TorchTensorView exp_avg,    // Host
-    TorchTensorView exp_avg_sq, // Host
+    DeviceVector<float> param,      // Device
+    DeviceVector<float> grad,       // Device
+    float* exp_avg,                 // Host, param.size() floats
+    float* exp_avg_sq,              // Host, param.size() floats
     float lr, float beta1, float beta2, float eps, int step
 ) {
-    const int64_t numel = _tv_numel(param);
+    const int64_t numel = param.size();
     if (numel == 0) return;
 
     // 64MB VRAM; TODO: reduce this for smaller inputs
     constexpr int64_t chunk_size = 64 * 0x100000 / (2 * sizeof(float));
 
-    float* p_ptr = _tv_f(param);
-    float* g_ptr = _tv_f(grad);
-    float* m_ptr_host = _tv_f(exp_avg);
-    float* v_ptr_host = _tv_f(exp_avg_sq);
+    float* p_ptr = param.data_ptr();
+    float* g_ptr = grad.data_ptr();
+    float* m_ptr_host = exp_avg;
+    float* v_ptr_host = exp_avg_sq;
 
     float* buffer = DevicePool::global().acquire<float>(PoolSlot::SemiOffloadedAdamBuf, 2 * chunk_size);
     float* m_ptr_device = buffer;
@@ -258,10 +258,10 @@ void semi_offloaded_adam(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_adam_multi(
-    std::vector<TorchTensorView> params,
-    std::vector<TorchTensorView> grads,
-    std::vector<TorchTensorView> exp_avgs,
-    std::vector<TorchTensorView> exp_avg_sqs,
+    std::vector<DeviceVector<float>> params,
+    std::vector<DeviceVector<float>> grads,
+    std::vector<DeviceVector<float>> exp_avgs,
+    std::vector<DeviceVector<float>> exp_avg_sqs,
     float lr,
     float beta1,
     float beta2,
@@ -327,25 +327,25 @@ __global__ void fused_adam_riemannian_quat_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_adam_riemannian_quat(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
+    DeviceVector<float4> param,
+    DeviceVector<float4> grad,
+    DeviceVector<float4> exp_avg,
+    DeviceVector<float4> exp_avg_sq,
     float lr,
     float beta1,
     float beta2,
     float eps,
     int step
 ) {
-    const int64_t numel = _tv_numel(param) / 4;
+    const int64_t numel = param.size();
     if (numel == 0)
         return;
 
     fused_adam_riemannian_quat_kernel<<<_LAUNCH_ARGS_1D(numel, 256)>>>(
-        (float4*)_tv_f(param),
-        (float4*)_tv_f(grad),
-        (float4*)_tv_f(exp_avg),
-        (float4*)_tv_f(exp_avg_sq),
+        param.data_ptr(),
+        grad.data_ptr(),
+        exp_avg.data_ptr(),
+        exp_avg_sq.data_ptr(),
         lr,
         beta1,
         beta2,

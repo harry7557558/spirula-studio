@@ -802,62 +802,56 @@ PixelDType probe_pixel_dtype(const std::string& path,
 // DecodedBatch::build_views
 // ===========================================================================
 void DecodedBatch::build_views() {
-    auto mk = [](const void* data, uint32_t es,
-                 std::vector<int64_t> shape) -> TorchTensorView {
-        return TorchTensorView((uint64_t)data, es, std::move(shape));
-    };
     // Start from nothing. A batch is a reused object -- the prefetch pools
     // recycle their slots and the preview keeps one static batch across
     // datasets -- and downstream a non-null view IS the statement that the
     // batch carries that modality. Leaving last time's view standing is how a
     // masked dataset's mask ends up supervising an unmasked one.
-    const TorchTensorView none{0, 0, {}};
-    input_intrins_view = input_dist_coeffs_view = none;
-    input_source_models_view = input_source_params_view = none;
-    viewmats_view = intrins_view = dist_coeffs_view = none;
-    rgb_view = mask_view = depth_view = normal_view = none;
+    input_intrins_view = input_dist_coeffs_view = input_source_params_view = {};
+    input_source_models_view = {};
+    face_axes_view = viewmats_view = {};
+    intrins_view = dist_coeffs_view = {};
+    rgb_view = mask_view = depth_view = normal_view = {};
     // Camera-param views use the POST-split count.
     int64_t B_post = num;
-    viewmats_view    = mk(viewmats.data(),    4, {B_post, 4LL, 4LL});
-    intrins_view     = mk(intrins.data(),     4, {B_post, 4LL});
-    dist_coeffs_view = mk(dist_coeffs.data(), 4,
-                          {B_post, (long long)kCameraDistortionParams});
+    viewmats_view    = BufferView<3>(viewmats.data(),    4, {B_post, 4, 4});
+    intrins_view     = BufferView<2>(intrins.data(),     4, {B_post, 4});
+    dist_coeffs_view = BufferView<2>(dist_coeffs.data(), 4, {B_post, kCameraDistortionParams});
 
     // Per-INPUT intrins / dist_coeffs views (size B_in). Empty when the
     // warp kernel doesn't need them.
     int64_t B_in = input_num;
     if (!input_intrins.empty()) {
-        input_intrins_view = mk(input_intrins.data(), 4, {B_in, 4LL});
-        input_dist_coeffs_view = mk(input_dist_coeffs.data(), 4,
-                                   {B_in, (long long)kCameraDistortionParams});
+        input_intrins_view = BufferView<2>(input_intrins.data(), 4, {B_in, 4});
+        input_dist_coeffs_view = BufferView<2>(input_dist_coeffs.data(), 4,
+                                               {B_in, kCameraDistortionParams});
         if (!input_source_models.empty()) {
-            input_source_models_view = TorchTensorView(
-                (uint64_t)input_source_models.data(), 4, {B_in});
-            input_source_params_view = mk(input_source_params.data(), 4, {B_in, 16LL});
+            input_source_models_view = BufferView<1>(input_source_models.data(), 4, {B_in});
+            input_source_params_view = BufferView<2>(input_source_params.data(), 4, {B_in, 16});
         }
     }
 
     if (!face_axes.empty())
-        face_axes_view = mk(face_axes.data(), 4, {B_post, 3LL, 3LL});
+        face_axes_view = BufferView<3>(face_axes.data(), 4, {B_post, 3, 3});
 
     // Image / modality views stay at INPUT shape. The engine warps on the
     // fly when K > 1; when K == 1, input == post by construction.
     int64_t H_in = input_height, W_in = input_width;
     if (B_in > 0 && H_in > 0 && W_in > 0 && !rgb_buffer.empty()) {
-        rgb_view = mk(rgb_buffer.data(), pixel_dtype_size(rgb_dtype),
-                      {B_in, H_in, W_in, 3LL});
+        rgb_view = BufferView<4>(rgb_buffer.data(), pixel_dtype_size(rgb_dtype),
+                                 {B_in, H_in, W_in, 3});
     }
     if (!mask_buffer.empty()) {
-        mask_view = mk(mask_buffer.data(), 1,
-                       {B_in, (int64_t)mask_height, (int64_t)mask_width, 1LL});
+        mask_view = BufferView<4>(mask_buffer.data(), 1,
+                                  {B_in, (int64_t)mask_height, (int64_t)mask_width, 1});
     }
     if (!depth_buffer.empty()) {
-        depth_view = mk(depth_buffer.data(), pixel_dtype_size(depth_dtype),
-                        {B_in, (int64_t)depth_height, (int64_t)depth_width, 1LL});
+        depth_view = BufferView<4>(depth_buffer.data(), pixel_dtype_size(depth_dtype),
+                                   {B_in, (int64_t)depth_height, (int64_t)depth_width, 1});
     }
     if (!normal_buffer.empty()) {
-        normal_view = mk(normal_buffer.data(), pixel_dtype_size(normal_dtype),
-                         {B_in, (int64_t)normal_height, (int64_t)normal_width, 3LL});
+        normal_view = BufferView<4>(normal_buffer.data(), pixel_dtype_size(normal_dtype),
+                                    {B_in, (int64_t)normal_height, (int64_t)normal_width, 3});
     }
 }
 

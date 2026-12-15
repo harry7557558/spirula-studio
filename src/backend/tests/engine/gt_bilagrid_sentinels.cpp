@@ -58,18 +58,17 @@ static void test_depth_scalars() {
         (size_t)(256 + 5) * C * sizeof(uint32_t));
     backend::memset_sync(temp, 0, (size_t)(256 + 5) * C * sizeof(uint32_t));
 
-    TorchTensorView depth_tv((uint64_t)d_depth, 4,
-                             {(int64_t)C, (int64_t)h, (int64_t)w, 1LL, 1LL});
-    TorchTensorView out_tv((uint64_t)d_out, 4, {(int64_t)C});
+    const DeviceTensor3D<float> depth_tv(d_depth, C, h, w);
+    const DeviceVector<float> out_tv(d_out, C);
 
-    compute_depth_scalars_tensor(depth_tv, /*patched=*/true, out_tv);
+    compute_depth_scalars(depth_tv, /*patched=*/true, out_tv);
     backend::device_synchronize();
     std::vector<float> one = download(d_out, C);
     bool only_first = one[0] > 0.0f;
     for (int c = 1; c < C; c++) only_first &= (one[(size_t)c] == -1.0f);
     check(only_first, "depth scalars: `patched` writes slot 0 and nothing else");
 
-    compute_depth_scalars_tensor(depth_tv, /*patched=*/false, out_tv);
+    compute_depth_scalars(depth_tv, /*patched=*/false, out_tv);
     backend::device_synchronize();
     std::vector<float> got = download(d_out, C);
     bool all_written = true, distinct = false;

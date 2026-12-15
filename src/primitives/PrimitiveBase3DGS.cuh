@@ -280,14 +280,14 @@ struct _BasePrimitive3DGS {
 
     #endif  // #ifdef __CUDACC__
 
-        static std::vector<DeviceTensorFloatND> empty_pool(int64_t size, int num_sh, PoolSlot key_prefix) {
+        static std::vector<DeviceTensorFloat2D> empty_pool(int64_t size, int num_sh, PoolSlot key_prefix) {
             return TensorArray<6>::empty_pool(size, {3, 4, 3, 1, 3, (int32_t)(3*num_sh)}, key_prefix);
         }
-        static std::vector<DeviceTensorFloatND> zeros_pool(int64_t size, int num_sh, PoolSlot key_prefix) {
+        static std::vector<DeviceTensorFloat2D> zeros_pool(int64_t size, int num_sh, PoolSlot key_prefix) {
             return TensorArray<6>::zeros_pool(size, {3, 4, 3, 1, 3, (int32_t)(3*num_sh)}, key_prefix);
         }
-        static std::vector<DeviceTensorFloatND> zeros_pool(
-            const std::vector<DeviceTensorFloatND>& tmpl, PoolSlot key_prefix) {
+        static std::vector<DeviceTensorFloat2D> zeros_pool(
+            const std::vector<DeviceTensorFloat2D>& tmpl, PoolSlot key_prefix) {
             return TensorArray<6>::zeros_pool(tmpl, key_prefix);
         }
     };

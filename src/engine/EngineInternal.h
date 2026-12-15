@@ -168,27 +168,27 @@ void bilagrid_scatter_floats(
 // --- Cross-section helpers within the Engine split. ---
 
 // Stash cam_indices for the current step (used by both bilagrid and PPISP).
-void _set_cur_cam_indices(TorchTensorView tv);
+void _set_cur_cam_indices(BufferView<1> cams);
 
 // Viewer thumbnail capture (no-op until engine_viewer_init() is called or
 // once all post-cameras have been seen). Called from the fused train step
 // right after _set_cur_cam_indices and after set_training_data{,_warped}
 // has populated engine().gt.rgb; downsamples each post-camera slot's GT
 // into the device-side thumbnail cache and marks the host seen-mask bit.
-void engine_viewer_capture_thumbnails(TorchTensorView cam_indices_tv);
+void engine_viewer_capture_thumbnails(BufferView<1> cam_indices_tv);
 
 // Bilagrid: backward hook + state setup + TV readout. The hook overwrites
 // v_render_rgb (post->pre bilagrid) when RGB bilagrid is enabled, and
 // accumulates per-type sparse image grads.
 void _engine_bilagrid_backward_hook(
-    TorchTensorView v_render_rgb,
-    TorchTensorView v_ref_depth,
-    TorchTensorView v_ref_normal);
+    const DeviceTensor3D<float3>& v_render_rgb,
+    const DeviceTensor3D<float>& v_ref_depth,
+    const DeviceTensor3D<float3>& v_ref_normal);
 void _ensure_bilagrid_optim_state();
 // Split-batch steps: `total` cameras over the step's passes (0 ends it), then
 // each pass's first row, after its set_camera_params. See BilagridStepRows.
 void _engine_bilagrid_step_rows(int64_t total);
-void _engine_bilagrid_pass_rows(int64_t row, TorchTensorView cam_indices);
+void _engine_bilagrid_pass_rows(int64_t row, BufferView<1> cam_indices);
 void _engine_bilagrid_tv_into(float* tv_buf3_device);
 
 // How many pyramid levels the per-pixel loss will actually use at this render
@@ -211,8 +211,8 @@ bool _engine_stochastic_depth_sorted();
 // folds in overexposure_reg -- which needs the blend composite.
 void _engine_background_forward();
 void _engine_background_backward_hook(
-    TorchTensorView v_render_rgb,
-    TorchTensorView v_render_Ts,
+    const DeviceTensor3D<float3>& v_render_rgb,
+    const DeviceTensor3D<float>& v_render_Ts,
     float overexposure_reg_weight);
 
 // The background's share of the appearance chain. Its skybox image dies at
@@ -228,8 +228,8 @@ void _ensure_bg_skybox_optim_state();
 // forward_3dgs; engine().appearance says whether this step's forward took it.
 // The forward returns false when the per-stage kernels are to run instead.
 bool _engine_appearance_forward(AppearancePpisp ppisp);
-void _engine_appearance_backward(TorchTensorView v_render_rgb,
-                                 TorchTensorView v_render_Ts,
+void _engine_appearance_backward(const DeviceTensor3D<float3>& v_render_rgb,
+                                 const DeviceTensor3D<float>& v_render_Ts,
                                  float overexposure_reg_weight);
 // The chain's output again, in the ImageBwd phase, for a step whose forward
 // kept it only transiently (AppearanceState::transient_post).
@@ -248,25 +248,25 @@ StepRender _engine_arm_step_forward(const EngineStepConfig& cfg,
                                     const std::string& primitive,
                                     bool image_stages);
 // PPISP and the colour grids the forward left to run, in the step's order.
-void _engine_step_image_stages(TorchTensorView cam_indices);
+void _engine_step_image_stages(BufferView<1> cam_indices);
 
 // An image buffer of `fmt` for [C, H, W] pixels, typed as the float3 tensor the
 // engine passes renders around as; fwd.rgb_fmt says how renders.rgb is stored.
 DeviceTensor3D<float3> _engine_image(PoolSlot slot, int64_t C, int64_t H,
                                      int64_t W, PixelFormat fmt);
-TorchTensorView _engine_image_view(const DeviceTensor3D<float3>& t, PixelFormat fmt);
+BufferView<4> _engine_image_view(const DeviceTensor3D<float3>& t, PixelFormat fmt);
 
 // Color space, from forward_3dgs after the background blend: the forward
 // encodes the render for display, the backward turns v_render_rgb back into
 // working-space gradient before raster bwd. No-op when none is configured.
 void _engine_color_space_forward();
-void _engine_color_space_backward_hook(TorchTensorView v_render_rgb);
+void _engine_color_space_backward_hook(const DeviceTensor3D<float3>& v_render_rgb);
 // Apply image-side conversion in-place on engine().gt.rgb. Called from
 // set_training_data after the H->D upload.
 void _engine_color_space_apply_to_gt();
 
 // PPISP: backward hook + state setup + regularization-loss compute.
-void _engine_ppisp_backward_hook(TorchTensorView v_render_rgb);
+void _engine_ppisp_backward_hook(const DeviceTensor3D<float3>& v_render_rgb);
 // PPISP forward on whatever cam indices are already installed.
 void _engine_ppisp_forward_current();
 void _ensure_ppisp_optim_state();
@@ -275,16 +275,18 @@ void _ensure_ppisp_optim_state();
 // the loss-gradient update after it, and the swap undone after the backward.
 // tiles_skipped: the forward left out tiles the unwarped mask excludes.
 void _engine_calib_warp_before_loss(int step, bool tiles_skipped);
-void _engine_calib_warp_after_loss(TorchTensorView v_render_rgb);
+void _engine_calib_warp_after_loss(const DeviceTensor3D<float3>& v_render_rgb);
 void _engine_calib_warp_restore_gt();
 // The compare view's: gt.rgb as the loss would read it for the installed view.
 void _engine_calib_warp_preview();
-// eval_align on device views (est, src [1,H,W,3] f32, gt any format, mask
-// [1,H,W,1] bit 0 or null, intrinsics [1,4]); `out` may alias `est`. Its
-// pyramid and tables, _engine_calib_align_scratch bytes, come from the open Loss phase.
-void _engine_calib_align_device(TorchTensorView est, TorchTensorView gt, TorchTensorView src,
-                                TorchTensorView mask, TorchTensorView intr, int H, int W,
-                                TorchTensorView out);
+// eval_align on one device view (gt [1,H,W,3] any format, mask bit 0 or null);
+// `out` may alias `est`. Its pyramid and tables, _engine_calib_align_scratch
+// bytes, come from the open Loss phase.
+void _engine_calib_align_device(const DeviceTensor3D<float3>& est, const BufferView<4>& gt,
+                                const DeviceTensor3D<float3>& src,
+                                const DeviceTensor3D<uint8_t>& mask,
+                                const DeviceVector<float4>& intr,
+                                const DeviceTensor3D<float3>& out);
 size_t _engine_calib_align_scratch(int64_t H, int64_t W);
 
 // Force-allocate splat optimizer state to a given quant layout (checkpoint

@@ -746,19 +746,18 @@ int64_t intersect_tile_count(int width, int height, int macro_log2) {
 
 /*[AutoHeaderGeneratorExport]*/
 void compute_tile_active(
-    TorchTensorView mask,   // [I, H_mask, W_mask] bool
+    const DeviceTensor3D<uint8_t>& mask,  // [I, H_mask, W_mask] bool
     int I, int width, int height,
     int macro_log2,         // binning granularity, core/Common.cuh
     int32_t* tile_active    // [I, tile_h, tile_w]
 ) {
-    const auto& ms = std::get<2>(mask);
-    const int H_mask = (int)ms[1], W_mask = (int)ms[2];
+    const int H_mask = (int)mask.size<1>(), W_mask = (int)mask.size<2>();
     const BinTile bt = bin_tile(macro_log2);
     const uint32_t tile_width = _CEIL_DIV((uint32_t)width, bt.ix);
     const uint32_t tile_height = _CEIL_DIV((uint32_t)height, bt.iy);
     const uint32_t n_tiles = (uint32_t)I * tile_width * tile_height;
     tile_active_kernel<<<_LAUNCH_ARGS_1D(n_tiles, 256)>>>(
-        (const uint8_t*)std::get<0>(mask), I, H_mask, W_mask, width, height,
+        mask.data_ptr(), I, H_mask, W_mask, width, height,
         tile_width, tile_height, bt, tile_active);
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
@@ -827,7 +826,7 @@ void accumulate_active_radii(
     DeviceVector<float3> means,
     DeviceVector<float3> scales,
     DeviceVector<float> opacities,
-    TorchTensorView viewmats,
+    const DeviceTensor2D<float4>& viewmats,
     DeviceTensor2D<uint2> aabb,
     const uint32_t image_width,
     const uint32_t image_height,
@@ -848,7 +847,7 @@ void accumulate_active_radii(
     active_radii_accum_kernel<<<_LAUNCH_ARGS_1D(total, 256)>>>(
         (uint32_t)num_splats, (uint32_t)total,
         means.data_ptr(), scales.data_ptr(), opacities.data_ptr(),
-        (const float*)std::get<0>(viewmats), aabb.data_ptr(),
+        (const float*)viewmats.data_ptr(), aabb.data_ptr(),
         image_width, image_height,
         image_ids ? image_ids->data_ptr() : nullptr,
         gaussian_ids ? gaussian_ids->data_ptr() : nullptr,
@@ -864,11 +863,11 @@ std::tuple<
     DeviceTensor3D<int32_t>   // offsets [I, tile_h, tile_w]
 > do_intersect_tile_generic(
     DeviceTensor2D<uint2> aabb,   // [*N] packed, core/AabbQuant.cuh
-    DeviceTensorFloatND depths,   // [*N] float32
+    DeviceTensorFloat2D depths,   // [*N] float32
     ProjEllipseView ellipse,      // .data null for AABB mode
     FootprintView footprint,      // .means null for the ellipse / AABB test
     const uint32_t I,
-    TorchTensorView intrins,      // [I, 4]
+    const DeviceVector<float4>& intrins,      // [I, 4]
     const uint32_t image_width,
     const uint32_t image_height,
     DeviceVector<int32_t>* image_ids, // null for non-packed
@@ -905,7 +904,7 @@ std::tuple<
         fp.scales = footprint.scales;
         fp.gaussian_ids = footprint.gaussian_ids;
         fp.viewmats = footprint.viewmats;
-        fp.intrins = (const float4*)std::get<0>(intrins);
+        fp.intrins = intrins.data_ptr();
         fp.surfel = footprint.surfel;
         fp.planar = footprint_planar(camera_model, cdt(footprint.distortion));
     }
@@ -921,7 +920,7 @@ std::tuple<
         const CameraDistortionType cd = cdt(footprint.distortion);
         #define _QUADS(D) tile_quad_rays_kernel<CameraDistortionType::D> \
             <<<_LAUNCH_ARGS_1D(n_tile + n_block, 256)>>>( \
-                I, footprint.viewmats, (const float4*)std::get<0>(intrins), dist_buf, \
+                I, footprint.viewmats, intrins.data_ptr(), dist_buf, \
                 (int)camera_model, tile_width, tile_height, bt, \
                 (float)image_width, (float)image_height, (float3*)tile_quads.data_ptr())
         if (cd == CameraDistortionType::None) _QUADS(None);
@@ -1093,7 +1092,7 @@ std::tuple<
         )<<<_LAUNCH_ARGS_1D(I*N, 256)>>>(
             packed ? 1 : I, N,
             image_ids != nullptr ? image_ids->data_ptr() : nullptr,
-            (const float4*)std::get<0>(intrins),
+            intrins.data_ptr(),
             aabb.data_ptr(),
             image_width, image_height,
             depths.data_ptr(),

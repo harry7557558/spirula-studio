@@ -274,7 +274,7 @@ __global__ void rasterize_stochastic_kernel(
 template<typename Prim, bool eval3d, CameraModelType camera_model, CameraDistortionType distortion>
 void launch_stochastic(
     uint32_t I, uint32_t N, uint32_t n_isects, const uint32_t* gaussian_ids,
-    const std::vector<DeviceTensorFloatND>& splats_w, const std::vector<DeviceTensorFloatND>& splats_s,
+    const std::vector<DeviceTensorFloat2D>& splats_w, const std::vector<DeviceTensorFloat2D>& splats_s,
     const float* depths, const float* viewmats, const float4* intrins,
     const CameraDistortionCoeffsBuffer& dist_buf, const uint2* aabb,
     uint32_t W, uint32_t H, uint32_t tw, uint32_t th, int macro_log2,
@@ -304,15 +304,15 @@ std::tuple<
     bool output_normal,       // 3dgut renders its normal too
     bool output_depth,
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
-    DeviceTensorFloatND depths,       // what the tile intersector sorted by
-    TorchTensorView viewmats,         // [I, 4, 4]
-    TorchTensorView intrins,          // [I, 4]
+    DeviceTensorFloat2D depths,       // what the tile intersector sorted by
+    const DeviceTensor2D<float4>& viewmats,         // [I, 4, 4]
+    const DeviceVector<float4>& intrins,          // [I, 4]
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceTensor2D<uint2> aabb,
     const uint32_t image_width,
     const uint32_t image_height,
@@ -339,8 +339,8 @@ std::tuple<
     const uint32_t tile_width = (uint32_t)tile_offsets.size<2>();
     const uint32_t n_isects = (uint32_t)flatten_ids.size();
     CameraDistortionCoeffsBuffer dist_buf(dist_coeffs);
-    const float* viewmats_ptr = (const float*)std::get<0>(viewmats);
-    const float4* intrins_ptr = (const float4*)std::get<0>(intrins);
+    const float* viewmats_ptr = (const float*)viewmats.data_ptr();
+    const float4* intrins_ptr = intrins.data_ptr();
     const uint32_t* gids = (const uint32_t*)gaussian_ids.data_ptr();
     float3* rgb = std::get<0>(renders).data_ptr();
     float* depth = output_depth ? std::get<1>(renders).data_ptr() : nullptr;

@@ -121,11 +121,10 @@ _SS_DEF_SLANG_PIXEL_WISE(ThinPrism, _prism)
     } } while (0)
 
 
-static inline TensorView<float, 4> _bhw1_view(const TorchTensorView& tv) {
-    const auto& s = std::get<2>(tv);
-    int64_t B = s[0], H = s[1], W = s[2];
+static inline TensorView<float, 4> _bhw1_view(const DeviceTensor3D<float>& t) {
+    int64_t B = t.size<0>(), H = t.size<1>(), W = t.size<2>();
     TensorView<float, 4> v;
-    v.data = (float*)std::get<0>(tv);
+    v.data = t.data_ptr();
     v.shape[0] = B; v.shape[1] = H; v.shape[2] = W; v.shape[3] = 1;
     v.strides[0] = H*W; v.strides[1] = W; v.strides[2] = 1; v.strides[3] = 1;
     return v;

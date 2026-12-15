@@ -19,8 +19,9 @@ static constexpr int C = 2;
 static constexpr int W = 256, H = 128;
 static constexpr int NUM_SH = 15;
 
-static TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+static BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 int main() {
@@ -78,7 +79,7 @@ int main() {
             raw(C * H * W * 3);
         engine_copy_render_to_host(ttv(rgb.data(), {C, H, W, 3}), ttv(depth.data(), {C, H, W, 1}),
                                    ttv(Ts.data(), {C, H, W, 1}), ttv(raw.data(), {C, H, W, 3}),
-                                   std::make_tuple((uint64_t)0, 4u, std::vector<int64_t>{0}));
+                                   {});
         // Columns from the seam: 0-3 at it, then the rest of the frame.
         double edge = 0, rest = 0, edge_max = 0;
         int n_edge = 0, n_rest = 0;
@@ -111,9 +112,7 @@ int main() {
             set_cameras(c, 1);
             forward_3dgs(prim, 3, false);
             std::vector<float> v_rgb(H * W * 3, 1.0f), v_zero(H * W, 0.0f);
-            engine_backward_from_render_grad(ttv(v_rgb.data(), {1, H, W, 3}),
-                                             ttv(v_zero.data(), {1, H, W, 1}),
-                                             ttv(v_zero.data(), {1, H, W, 1}));
+            engine_backward_from_render_grad(v_rgb.data(), v_zero.data(), v_zero.data());
             backend::device_synchronize();
             std::vector<float> gm(M * 3), gq(M * 4), gs(M * 3), go(M), gd(M * 3),
                 gsh(M * engine_get_num_sh() * 3);

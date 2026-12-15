@@ -233,96 +233,84 @@ __global__ void eval_ssim_kernel(const void* __restrict__ ref, PixelFormat ref_f
     es_block_store(acc, partials + (int64_t)blockIdx.y * gridDim.x + blockIdx.x);
 }
 
-const void* es_ptr(const TorchTensorView& t) { return (const void*)std::get<0>(t); }
-
-void es_image(const TorchTensorView& t, const char* what, int64_t& H, int64_t& W) {
-    const auto& s = std::get<2>(t);
-    if (s.size() != 3 || s[2] != 3) throw std::runtime_error(std::string(what) + ": expects [H, W, 3]");
-    H = s[0];
-    W = s[1];
-}
-
-const uint8_t* es_mask(const TorchTensorView& mask, int64_t H, int64_t W) {
-    if (std::get<0>(mask) == 0) return nullptr;
-    const auto& s = std::get<2>(mask);
-    if (s.size() < 2 || s[0] != H || s[1] != W)
+const uint8_t* es_mask(const DeviceTensor2D<uint8_t>& mask, int64_t H, int64_t W) {
+    if (mask.data_ptr() == nullptr) return nullptr;
+    if (mask.size<0>() != H || mask.size<1>() != W)
         throw std::runtime_error("eval score: the mask must be [H, W] at the image's size");
-    return (const uint8_t*)es_ptr(mask);
+    return mask.data_ptr();
 }
 
 }  // namespace
 
 
 /*[AutoHeaderGeneratorExport]*/
-void eval_mask_bit0(TorchTensorView src, int H, int W, TorchTensorView dst, TorchTensorView counts) {
-    const auto& s = std::get<2>(src);
-    const int Hm = (int)s[0], Wm = (int)s[1];
+void eval_mask_bit0(const DeviceTensor2D<uint8_t>& src, const DeviceTensor2D<uint8_t>& dst,
+                    const DeviceVector<float>& counts) {
+    const int Hm = (int)src.size<0>(), Wm = (int)src.size<1>();
+    const int H = (int)dst.size<0>(), W = (int)dst.size<1>();
     if (H <= 0 || W <= 0 || Hm <= 0 || Wm <= 0) return;
     const int64_t groups = eval_score_groups((int64_t)H * W);
     eval_mask_bit0_kernel<<<(unsigned)groups, kEvalScoreBlock>>>(
-        (const uint8_t*)es_ptr(src), Hm, Wm, H, W, (uint8_t*)es_ptr(dst), (float*)es_ptr(counts));
+        src.data_ptr(), Hm, Wm, H, W, dst.data_ptr(), counts.data_ptr());
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
 /*[AutoHeaderGeneratorExport]*/
-void eval_clamp(TorchTensorView rgb) {
-    int64_t H, W;
-    es_image(rgb, "eval_clamp", H, W);
-    const int64_t n = H * W * 3;
+void eval_clamp(const DeviceTensor2D<float3>& rgb) {
+    const int64_t n = rgb.numel() * 3;
     if (n <= 0) return;
     eval_clamp_kernel<<<(unsigned)_CEIL_DIV(n, kEvalScoreBlock), kEvalScoreBlock>>>(
-        (float*)es_ptr(rgb), n);
+        (float*)rgb.data_ptr(), n);
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
 /*[AutoHeaderGeneratorExport]*/
-void eval_cc_sums(TorchTensorView cur, TorchTensorView img, TorchTensorView ref,
-                  TorchTensorView mask, float lo, float hi, float center,
-                  TorchTensorView partials) {
-    int64_t H, W;
-    es_image(cur, "eval_cc_sums", H, W);
+void eval_cc_sums(const DeviceTensor2D<float3>& cur, const DeviceTensor2D<float3>& img,
+                  const BufferView<3>& ref, const DeviceTensor2D<uint8_t>& mask, float lo,
+                  float hi, float center,
+                  const DeviceTensor3D<float>& partials) {  // [3, groups, kEvalCcSums]
+    const int64_t H = cur.size<0>(), W = cur.size<1>();
     const int64_t n = H * W;
     if (n <= 0) return;
     const dim3 grid((unsigned)eval_score_groups(n), 3);
     eval_cc_sums_kernel<<<grid, kEvalScoreBlock>>>(
-        (const float*)es_ptr(cur), (const float*)es_ptr(img), es_ptr(ref), pixel_format(ref),
-        es_mask(mask, H, W), n, lo, hi, center, (float*)es_ptr(partials));
+        (const float*)cur.data_ptr(), (const float*)img.data_ptr(), ref.data, pixel_format(ref),
+        es_mask(mask, H, W), n, lo, hi, center, partials.data_ptr());
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
 /*[AutoHeaderGeneratorExport]*/
-void eval_cc_apply(TorchTensorView cur, TorchTensorView warp, float center) {
-    int64_t H, W;
-    es_image(cur, "eval_cc_apply", H, W);
-    const int64_t n = H * W;
+void eval_cc_apply(const DeviceTensor2D<float3>& cur, const DeviceVector<float>& warp,
+                   float center) {
+    const int64_t n = cur.numel();
     if (n <= 0) return;
     eval_cc_apply_kernel<<<(unsigned)_CEIL_DIV(n, kEvalScoreBlock), kEvalScoreBlock>>>(
-        (float*)es_ptr(cur), (const float*)es_ptr(warp), n, center);
+        (float*)cur.data_ptr(), warp.data_ptr(), n, center);
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
 /*[AutoHeaderGeneratorExport]*/
-void eval_diff_sums(TorchTensorView ref, TorchTensorView pred, TorchTensorView mask,
-                    TorchTensorView partials) {
-    int64_t H, W;
-    es_image(pred, "eval_diff_sums", H, W);
+void eval_diff_sums(const BufferView<3>& ref, const DeviceTensor2D<float3>& pred,
+                    const DeviceTensor2D<uint8_t>& mask,
+                    const DeviceTensor2D<float>& partials) {  // [groups, 3]
+    const int64_t H = pred.size<0>(), W = pred.size<1>();
     const int64_t n = H * W;
     if (n <= 0) return;
     eval_diff_sums_kernel<<<(unsigned)eval_score_groups(n), kEvalScoreBlock>>>(
-        es_ptr(ref), pixel_format(ref), (const float*)es_ptr(pred), es_mask(mask, H, W), n,
-        (float*)es_ptr(partials));
+        ref.data, pixel_format(ref), (const float*)pred.data_ptr(), es_mask(mask, H, W), n,
+        partials.data_ptr());
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
 /*[AutoHeaderGeneratorExport]*/
-void eval_ssim(TorchTensorView ref, TorchTensorView pred, TorchTensorView mask,
-               TorchTensorView partials) {
-    int64_t H, W;
-    es_image(pred, "eval_ssim", H, W);
+void eval_ssim(const BufferView<3>& ref, const DeviceTensor2D<float3>& pred,
+               const DeviceTensor2D<uint8_t>& mask,
+               const DeviceVector<float>& partials) {  // [tiles]
+    const int64_t H = pred.size<0>(), W = pred.size<1>();
     if (H < 11 || W < 11) throw std::runtime_error("eval_ssim: image smaller than the 11x11 window");
     const dim3 grid((unsigned)_CEIL_DIV(W, kEvalSsimTile), (unsigned)_CEIL_DIV(H, kEvalSsimTile));
-    eval_ssim_kernel<<<grid, kEvalScoreBlock>>>(es_ptr(ref), pixel_format(ref),
-                                                (const float*)es_ptr(pred), es_mask(mask, H, W),
-                                                (int)H, (int)W, (float*)es_ptr(partials));
+    eval_ssim_kernel<<<grid, kEvalScoreBlock>>>(ref.data, pixel_format(ref),
+                                                (const float*)pred.data_ptr(), es_mask(mask, H, W),
+                                                (int)H, (int)W, partials.data_ptr());
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }

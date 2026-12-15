@@ -56,26 +56,26 @@ __global__ void fused_adam_linear_rgb_optim_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_adam_linear_rgb_optim(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
+    DeviceVector<float> param,
+    DeviceVector<float> grad,
+    DeviceVector<float> exp_avg,
+    DeviceVector<float> exp_avg_sq,
     float lr,
     float beta1,
     float beta2,
     float eps,
     int step
 ) {
-    const int numel = (int)_tv_numel(param);
+    const int numel = (int)param.size();
     if (numel == 0)
         return;
 
     fused_adam_linear_rgb_optim_kernel<<<_LAUNCH_ARGS_1D(numel, 256)>>>(
         numel,
-        _tv_f(param),
-        _tv_f(grad),
-        _tv_f(exp_avg),
-        _tv_f(exp_avg_sq),
+        param.data_ptr(),
+        grad.data_ptr(),
+        exp_avg.data_ptr(),
+        exp_avg_sq.data_ptr(),
         lr,
         beta1,
         beta2,
@@ -183,11 +183,11 @@ __global__ void fused_adamtr_rgb_optim_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_adamtr_linear_rgb_optim(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
-    TorchTensorView opacities,
+    DeviceVector<float3> param,
+    DeviceVector<float3> grad,
+    DeviceVector<float3> exp_avg,
+    DeviceVector<float3> exp_avg_sq,
+    DeviceVector<float> opacities,
     float lr,
     float beta1,
     float beta2,
@@ -198,7 +198,7 @@ void fused_adamtr_linear_rgb_optim(
     int step,
     float grad_scale, bool zero_grad
 ) {
-    const int num_gs = (int)(_tv_numel(param) / 3);
+    const int num_gs = (int)param.size();
     if (num_gs == 0)
         return;
 
@@ -206,11 +206,11 @@ void fused_adamtr_linear_rgb_optim(
                          : fused_adamtr_rgb_optim_kernel<true,  false>;
     kfn<<<_LAUNCH_ARGS_1D(num_gs, 256)>>>(
         num_gs,
-        (float3*)_tv_f(param),
-        (float3*)_tv_f(grad),
-        (float3*)_tv_f(exp_avg),
-        (float3*)_tv_f(exp_avg_sq),
-        _tv_f(opacities),
+        param.data_ptr(),
+        grad.data_ptr(),
+        exp_avg.data_ptr(),
+        exp_avg_sq.data_ptr(),
+        opacities.data_ptr(),
         lr,
         beta1,
         beta2,
@@ -228,11 +228,11 @@ void fused_adamtr_linear_rgb_optim(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_adamtr_rgb_optim(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
-    TorchTensorView opacities,
+    DeviceVector<float3> param,
+    DeviceVector<float3> grad,
+    DeviceVector<float3> exp_avg,
+    DeviceVector<float3> exp_avg_sq,
+    DeviceVector<float> opacities,
     float lr,
     float beta1,
     float beta2,
@@ -243,7 +243,7 @@ void fused_adamtr_rgb_optim(
     int step,
     float grad_scale, bool zero_grad
 ) {
-    const int num_gs = (int)(_tv_numel(param) / 3);
+    const int num_gs = (int)param.size();
     if (num_gs == 0)
         return;
 
@@ -251,11 +251,11 @@ void fused_adamtr_rgb_optim(
                          : fused_adamtr_rgb_optim_kernel<false, false>;
     kfn<<<_LAUNCH_ARGS_1D(num_gs, 256)>>>(
         num_gs,
-        (float3*)_tv_f(param),
-        (float3*)_tv_f(grad),
-        (float3*)_tv_f(exp_avg),
-        (float3*)_tv_f(exp_avg_sq),
-        _tv_f(opacities),
+        param.data_ptr(),
+        grad.data_ptr(),
+        exp_avg.data_ptr(),
+        exp_avg_sq.data_ptr(),
+        opacities.data_ptr(),
         lr,
         beta1,
         beta2,
@@ -369,12 +369,12 @@ __global__ void fused_adamtr_rgb_sh_optim_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_adamtr_linear_rgb_sh_optim(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
-    TorchTensorView colors,
-    TorchTensorView opacities,
+    DeviceTensor2D<float3> param,
+    DeviceTensor2D<float3> grad,
+    DeviceTensor2D<float3> exp_avg,
+    DeviceTensor2D<float3> exp_avg_sq,
+    DeviceVector<float3> colors,
+    DeviceVector<float> opacities,
     float lr,
     float beta1,
     float beta2,
@@ -386,11 +386,10 @@ void fused_adamtr_linear_rgb_sh_optim(
     SbOptimCells sb,
     float grad_scale, bool zero_grad
 ) {
-    int64_t colors_numel = _tv_numel(colors);
-    const int64_t num_gs = colors_numel / 3;
+    const int64_t num_gs = colors.size();
     if (num_gs == 0)
         return;
-    const int num_sh = (int)(_tv_numel(param) / colors_numel);
+    const int num_sh = (int)(param.numel() / num_gs);
     if (num_sh == 0)
         return;
     const int64_t num_params = num_gs * num_sh * 3;
@@ -401,12 +400,12 @@ void fused_adamtr_linear_rgb_sh_optim(
     kfn<<<_LAUNCH_ARGS_1D(num_params, 256)>>>(
         num_params,
         num_sh,
-        _tv_f(param),
-        _tv_f(grad),
-        _tv_f(exp_avg),
-        _tv_f(exp_avg_sq),
-        _tv_f(colors),
-        _tv_f(opacities),
+        (float*)param.data_ptr(),
+        (float*)grad.data_ptr(),
+        (float*)exp_avg.data_ptr(),
+        (float*)exp_avg_sq.data_ptr(),
+        (float*)colors.data_ptr(),
+        opacities.data_ptr(),
         lr,
         beta1,
         beta2,
@@ -425,12 +424,12 @@ void fused_adamtr_linear_rgb_sh_optim(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_adamtr_rgb_sh_optim(
-    TorchTensorView param,
-    TorchTensorView grad,
-    TorchTensorView exp_avg,
-    TorchTensorView exp_avg_sq,
-    TorchTensorView colors,
-    TorchTensorView opacities,
+    DeviceTensor2D<float3> param,
+    DeviceTensor2D<float3> grad,
+    DeviceTensor2D<float3> exp_avg,
+    DeviceTensor2D<float3> exp_avg_sq,
+    DeviceVector<float3> colors,
+    DeviceVector<float> opacities,
     float lr,
     float beta1,
     float beta2,
@@ -442,11 +441,10 @@ void fused_adamtr_rgb_sh_optim(
     SbOptimCells sb,
     float grad_scale, bool zero_grad
 ) {
-    int64_t colors_numel = _tv_numel(colors);
-    const int64_t num_gs = colors_numel / 3;
+    const int64_t num_gs = colors.size();
     if (num_gs == 0)
         return;
-    const int num_sh = (int)(_tv_numel(param) / colors_numel);
+    const int num_sh = (int)(param.numel() / num_gs);
     if (num_sh == 0)
         return;
     const int64_t num_params = num_gs * num_sh * 3;
@@ -457,12 +455,12 @@ void fused_adamtr_rgb_sh_optim(
     kfn<<<_LAUNCH_ARGS_1D(num_params, 256)>>>(
         num_params,
         num_sh,
-        _tv_f(param),
-        _tv_f(grad),
-        _tv_f(exp_avg),
-        _tv_f(exp_avg_sq),
-        _tv_f(colors),
-        _tv_f(opacities),
+        (float*)param.data_ptr(),
+        (float*)grad.data_ptr(),
+        (float*)exp_avg.data_ptr(),
+        (float*)exp_avg_sq.data_ptr(),
+        (float*)colors.data_ptr(),
+        opacities.data_ptr(),
         lr,
         beta1,
         beta2,

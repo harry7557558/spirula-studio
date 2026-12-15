@@ -12,7 +12,7 @@ namespace {
 template<class T> DeviceVector<T> upload(const std::vector<T>& host) {
     auto ptr = static_cast<T*>(backend::device_malloc(host.size()*sizeof(T)));
     backend::memcpy_sync(ptr,host.data(),host.size()*sizeof(T),backend::MemcpyKind::HostToDevice);
-    return DeviceVector<T>(TorchTensorView{(uint64_t)ptr,sizeof(T),{(int64_t)host.size(),1}});
+    return DeviceVector<T>((T*)ptr,(int64_t)host.size());
 }
 void require(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);

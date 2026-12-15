@@ -16,20 +16,20 @@
 
 
 std::tuple<
-    std::vector<DeviceTensorFloatND>, std::vector<DeviceTensorFloatND>,  // gradient
+    std::vector<DeviceTensorFloat2D>, std::vector<DeviceTensorFloat2D>,  // gradient
     DeviceTensor2D<float>,  // v_viewmats
     DeviceVector<float>  // accum_weight
 > rasterize_to_pixels_3dgut_bwd(
     // Gaussian parameters
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
-    TorchTensorView viewmats,  // [..., C, 4, 4]
-    TorchTensorView intrins,  // [..., C, 4], fx, fy, cx, cy
+    const DeviceTensor2D<float4>& viewmats,  // [..., C, 4, 4]
+    const DeviceVector<float4>& intrins,  // [..., C, 4], fx, fy, cx, cy
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceTensor2D<uint2> aabb,  // [..., N] projected 2D AABB, for sub-tile culling
     // image size
     const uint32_t image_width,
@@ -57,27 +57,27 @@ std::tuple<
     const DeviceTensor3D<float> v_median, // [..., image_height, image_width], optional
     std::optional<RenderOutput::TensorTuple> v_distortion_outputs,
     float v_dist_rgb_per_depth,  // used when v_distortion_outputs has no rgb
-    std::optional<std::vector<DeviceTensorFloatND>> v_splats_w,
-    std::optional<std::vector<DeviceTensorFloatND>> v_splats_s,
+    std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
+    std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
     bool need_viewmat_grad
 );
 
 
 std::tuple<
-    std::vector<DeviceTensorFloatND>, std::vector<DeviceTensorFloatND>,  // gradient
+    std::vector<DeviceTensorFloat2D>, std::vector<DeviceTensorFloat2D>,  // gradient
     DeviceTensor2D<float>,  // v_viewmats
     DeviceVector<float>  // accum_weight
 > rasterize_to_pixels_3dgut_normal_bwd(
     // Gaussian parameters
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
-    TorchTensorView viewmats,  // [..., C, 4, 4]
-    TorchTensorView intrins,  // [..., C, 4], fx, fy, cx, cy
+    const DeviceTensor2D<float4>& viewmats,  // [..., C, 4, 4]
+    const DeviceVector<float4>& intrins,  // [..., C, 4], fx, fy, cx, cy
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceTensor2D<uint2> aabb,  // [..., N] projected 2D AABB, for sub-tile culling
     // image size
     const uint32_t image_width,
@@ -105,27 +105,27 @@ std::tuple<
     const DeviceTensor3D<float> v_median, // [..., image_height, image_width], optional
     std::optional<RenderOutput::TensorTuple> v_distortion_outputs,
     float v_dist_rgb_per_depth,  // used when v_distortion_outputs has no rgb
-    std::optional<std::vector<DeviceTensorFloatND>> v_splats_w,
-    std::optional<std::vector<DeviceTensorFloatND>> v_splats_s,
+    std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
+    std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
     bool need_viewmat_grad
 );
 
 
 std::tuple<
-    std::vector<DeviceTensorFloatND>, std::vector<DeviceTensorFloatND>,  // gradient
+    std::vector<DeviceTensorFloat2D>, std::vector<DeviceTensorFloat2D>,  // gradient
     DeviceTensor2D<float>,  // v_viewmats
     DeviceVector<float>  // accum_weight
 > rasterize_to_pixels_2dgs_bwd(
     // Gaussian parameters
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
-    TorchTensorView viewmats,  // [..., C, 4, 4]
-    TorchTensorView intrins,  // [..., C, 4], fx, fy, cx, cy
+    const DeviceTensor2D<float4>& viewmats,  // [..., C, 4, 4]
+    const DeviceVector<float4>& intrins,  // [..., C, 4], fx, fy, cx, cy
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceTensor2D<uint2> aabb,  // [..., N] projected 2D AABB, for sub-tile culling
     // image size
     const uint32_t image_width,
@@ -153,7 +153,7 @@ std::tuple<
     const DeviceTensor3D<float> v_median, // [..., image_height, image_width], optional
     std::optional<RenderOutput::TensorTuple> v_distortion_outputs,
     float v_dist_rgb_per_depth,  // used when v_distortion_outputs has no rgb
-    std::optional<std::vector<DeviceTensorFloatND>> v_splats_w,
-    std::optional<std::vector<DeviceTensorFloatND>> v_splats_s,
+    std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
+    std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s,
     bool need_viewmat_grad
 );

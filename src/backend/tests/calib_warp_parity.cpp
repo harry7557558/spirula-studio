@@ -36,11 +36,11 @@ std::vector<T> download(const T* d, size_t n) {
     return h;
 }
 
-TorchTensorView ttv(const void* p, std::vector<int64_t> shape, uint32_t esize = 4) {
-    return std::make_tuple((uint64_t)p, esize, std::move(shape));
+// A view typed tensors check when they take it.
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R], uint32_t esize = 4) {
+    return BufferView<(int)R>(p, esize, shape);
 }
-
-TorchTensorView ttv_null() { return std::make_tuple((uint64_t)0, (uint32_t)4, std::vector<int64_t>{0}); }
 
 // Smooth texture with detail at several scales, so the warp is observable
 // everywhere but the linearization holds over a pixel or two.
@@ -89,9 +89,9 @@ int bench(int W, int H) {
     float* grad = upload(std::vector<float>((size_t)P, 0.0f));
     float* hess = upload(std::vector<float>((size_t)n * n * 3, 0.0f));
     float* intr = upload(std::vector<float>{1000.0f, 1000.0f, W * 0.5f, H * 0.5f});
-    const TorchTensorView g = ttv(gt, {B, H, W, 3}, 1), r = ttv(render, {B, H, W, 3});
-    const TorchTensorView o = ttv(out, {B, H, W, 3}, 2), vv = ttv(v, {B, H, W, 3});
-    const TorchTensorView t = ttv(params, {B, P}), it = ttv(intr, {B, 4});
+    const BufferView<4> g = ttv(gt, {B, H, W, 3}, 1), r = ttv(render, {B, H, W, 3});
+    const BufferView<4> o = ttv(out, {B, H, W, 3}, 2), vv = ttv(v, {B, H, W, 3});
+    const BufferView<2> t = ttv(params, {B, P}), it = ttv(intr, {B, 4});
     auto time = [&](const char* what, auto&& fn) {
         for (int i = 0; i < 5; ++i) fn();
         backend::device_synchronize();
@@ -104,23 +104,23 @@ int bench(int W, int H) {
         std::printf("calib_warp_parity: %-28s %8.3f ms at %dx%d\n", what, ms, W, H);
     };
     time("forward (f16 out)", [&] {
-        calib_warp_gt_forward(g, r, ttv_null(), ttv_null(), t, it, ttv_null(), n, D, o, ttv_null());
+        calib_warp_gt_forward(g, r, {}, {}, t, it, {}, n, D, o, {});
     });
     time("accumulate (registration)", [&] {
-        calib_warp_accumulate(g, r, ttv_null(), ttv_null(), ttv_null(), 0.0f, t, it, ttv_null(),
-                              ttv_null(), n, D, 0.03f, 1.0f, false, ttv(grad, {B, P}),
+        calib_warp_accumulate(g, r, {}, {}, {}, 0.0f, t, it, {},
+                              {}, n, D, 0.03f, 1.0f, false, ttv(grad, {B, P}),
                               ttv(hess, {B, n * n * 3}));
     });
     time("accumulate (loss gradient)", [&] {
-        calib_warp_accumulate(g, r, ttv_null(), ttv_null(), vv, 1.0f, t, it, ttv_null(), ttv_null(), n,
+        calib_warp_accumulate(g, r, {}, {}, vv, 1.0f, t, it, {}, {}, n,
                               D, 0.03f, 1.0f, false, ttv(grad, {B, P}), ttv(hess, {B, n * n * 3}));
     });
     time("accumulate (loss, pre-warped)", [&] {
-        calib_warp_accumulate(o, r, ttv_null(), ttv_null(), vv, 1.0f, t, it, ttv_null(), ttv_null(), n,
+        calib_warp_accumulate(o, r, {}, {}, vv, 1.0f, t, it, {}, {}, n,
                               D, 0.03f, 1.0f, true, ttv(grad, {B, P}), ttv(hess, {B, n * n * 3}));
     });
     time("update", [&] {
-        calib_warp_update(t, ttv(grad, {B, P}), ttv(hess, {B, n * n * 3}), ttv_null(), it, 1.0f, B, n,
+        calib_warp_update(t, ttv(grad, {B, P}), ttv(hess, {B, n * n * 3}), {}, it, 1.0f, B, n,
                           D, 0.0f, 0.1f, 0.05f, 0.01f, 1.5f);
     });
     for (void* p : std::initializer_list<void*>{gt, render, v, out, params, grad, hess, intr})
@@ -188,12 +188,12 @@ int main(int argc, char** argv) {
         const auto img = [&](const void* p, uint32_t es = 4) { return ttv(p, {k.B, k.H, k.W, 3}, es); };
         const auto tab = [&](const void* p, int cols) { return ttv(p, {k.N, cols}); };
         const auto btab = [&](const void* p, int cols) { return ttv(p, {k.B, cols}); };
-        const TorchTensorView t_depth = k.D == 4 ? ttv(d_depth, {k.B, k.H, k.W, 1}) : ttv_null();
-        const TorchTensorView t_ts = k.D == 4 ? ttv(d_ts, {k.B, k.H, k.W, 1}) : ttv_null();
+        const BufferView<4> t_depth = k.D == 4 ? ttv(d_depth, {k.B, k.H, k.W, 1}) : BufferView<4>();
+        const BufferView<4> t_ts = k.D == 4 ? ttv(d_ts, {k.B, k.H, k.W, 1}) : BufferView<4>();
 
         // render := gt warped by the truth, so the fit should land on the truth.
         calib_warp_gt_forward(img(gt), img(gt), t_depth, t_ts, tab(d_truth, P), ttv(d_intr, {k.B, 4}),
-                              ttv(d_cams, {k.B}), k.n, k.D, img(render), ttv_null());
+                              ttv(d_cams, {k.B}), k.n, k.D, img(render), {});
         auto fwd = download(render, (size_t)px * 3);
         tight.insert(tight.end(), fwd.begin(), fwd.end());
         // Classes 2 and 0 exclude the same taps. Class 3 keeps colour like class 1.
@@ -221,7 +221,7 @@ int main(int argc, char** argv) {
         }
         // The uint8 path reads the same values to within the quantization.
         calib_warp_gt_forward(img(gt8, 1), img(gt), t_depth, t_ts, tab(d_truth, P), ttv(d_intr, {k.B, 4}),
-                              ttv(d_cams, {k.B}), k.n, k.D, img(out), ttv_null());
+                              ttv(d_cams, {k.B}), k.n, k.D, img(out), {});
         auto fwd8 = download(out, (size_t)px * 3);
         double worst8 = 0.0;
         for (size_t i = 0; i < fwd8.size(); ++i) worst8 = std::max(worst8, (double)std::fabs(fwd8[i] - fwd[i]));
@@ -231,7 +231,7 @@ int main(int argc, char** argv) {
         }
         // A zero table lands on the pixel centres, where Catmull-Rom is exact.
         calib_warp_gt_forward(img(gt), img(gt), t_depth, t_ts, tab(params, P), ttv(d_intr, {k.B, 4}),
-                              ttv(d_cams, {k.B}), k.n, k.D, img(out), ttv_null());
+                              ttv(d_cams, {k.B}), k.n, k.D, img(out), {});
         auto ident = download(out, (size_t)px * 3);
         double worst_id = 0.0;
         for (size_t i = 0; i < ident.size(); ++i)
@@ -268,7 +268,7 @@ int main(int argc, char** argv) {
         }
         // A float16 output, read back through the engine's own codec.
         calib_warp_gt_forward(img(gt), img(gt), t_depth, t_ts, tab(d_truth, P), ttv(d_intr, {k.B, 4}),
-                              ttv(d_cams, {k.B}), k.n, k.D, img(out16, 2), ttv_null());
+                              ttv(d_cams, {k.B}), k.n, k.D, img(out16, 2), {});
         auto h16 = download(out16, (size_t)px * 3);
         double worst16 = 0.0;
         for (size_t i = 0; i < h16.size(); ++i) {
@@ -298,10 +298,10 @@ int main(int argc, char** argv) {
             float* o_nm = upload(nm);
             uint8_t* o_mm = upload(mm);
             uint8_t* o_mc = upload(mm);
-            const TorchTensorView td = ttv(d_dm, {k.B, Ha, Wa, 1}), tn = ttv(d_nm, {k.B, Ha, Wa, 3}),
+            const BufferView<4> td = ttv(d_dm, {k.B, Ha, Wa, 1}), tn = ttv(d_nm, {k.B, Ha, Wa, 3}),
                                   tm = ttv(d_mm, {k.B, Ha, Wa, 1}, 1);
             for (bool planted : {false, true}) {
-                const TorchTensorView t = tab(planted ? d_truth : params, P);
+                const BufferView<2> t = tab(planted ? d_truth : params, P);
                 calib_warp_aux_forward(td, t_depth, t_ts, t, ttv(d_intr, {k.B, 4}), ttv(d_cams, {k.B}),
                                        k.n, k.D, k.H, k.W, false, ttv(o_dm, {k.B, Ha, Wa, 1}));
                 calib_warp_aux_forward(tn, t_depth, t_ts, t, ttv(d_intr, {k.B, 4}), ttv(d_cams, {k.B}),
@@ -392,7 +392,7 @@ int main(int argc, char** argv) {
                 backend::device_free(q);
         }
 
-        calib_warp_accumulate(img(gt), img(render), t_depth, t_ts, ttv_null(), 0.0f, tab(params, P),
+        calib_warp_accumulate(img(gt), img(render), t_depth, t_ts, {}, 0.0f, tab(params, P),
                               ttv(d_intr, {k.B, 4}), ttv(d_cams, {k.B}),
                               ttv(d_mask, {k.B, k.H, k.W, 1}, 1), k.n, k.D, 0.03f, 1.0f, false,
                               btab(grad, P), btab(hess, k.n * k.n * DH));
@@ -411,9 +411,9 @@ int main(int argc, char** argv) {
             calib_warp_downsample2(img(gt), half(g2));
             calib_warp_downsample2(img(render), half(r2));
             for (int it = 0; it < 60; ++it) {
-                calib_warp_accumulate(half(g2), half(r2), ttv_null(), ttv_null(), ttv_null(), 0.0f,
+                calib_warp_accumulate(half(g2), half(r2), {}, {}, {}, 0.0f,
                                       tab(params, P), ttv(d_intr, {k.B, 4}), ttv(d_cams, {k.B}),
-                                      ttv_null(), k.n, k.D, 0.03f, (float)W2 / k.W, false, btab(grad, P),
+                                      {}, k.n, k.D, 0.03f, (float)W2 / k.W, false, btab(grad, P),
                                       btab(hess, k.n * k.n * DH));
                 calib_warp_update(tab(params, P), btab(grad, P), btab(hess, k.n * k.n * DH),
                                   ttv(d_cams, {k.B}), ttv(d_intr, {k.B, 4}), (float)W2 / k.W, k.B,
@@ -450,7 +450,7 @@ int main(int argc, char** argv) {
                 backend::memset_sync(h2, 0, (size_t)k.B * k.n * k.n * DH * sizeof(float));
                 calib_warp_accumulate(pass ? img(render) : img(gt), img(gt), t_depth, t_ts,
                                       img(d_v), 1e5f, tab(d_truth, P), ttv(d_intr, {k.B, 4}),
-                                      ttv(d_cams, {k.B}), ttv_null(), k.n, k.D, 0.03f, 1.0f,
+                                      ttv(d_cams, {k.B}), {}, k.n, k.D, 0.03f, 1.0f,
                                       pass == 1, btab(pass ? g_warped : g_direct, P),
                                       btab(h2, k.n * k.n * DH));
             }
@@ -471,7 +471,7 @@ int main(int argc, char** argv) {
         // The Gauss-Newton loop from zero; damping and priors near zero.
         for (int it = 0; it < 100; ++it) {
             if (it > 0)
-                calib_warp_accumulate(img(gt), img(render), t_depth, t_ts, ttv_null(), 0.0f, tab(params, P),
+                calib_warp_accumulate(img(gt), img(render), t_depth, t_ts, {}, 0.0f, tab(params, P),
                                       ttv(d_intr, {k.B, 4}), ttv(d_cams, {k.B}),
                                       ttv(d_mask, {k.B, k.H, k.W, 1}, 1), k.n, k.D, 0.03f, 1.0f, false,
                                       btab(grad, P), btab(hess, k.n * k.n * DH));

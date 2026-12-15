@@ -25,34 +25,40 @@ inline int calib_warp_hess_floats(int D) { return D == 4 ? 9 : 3; }
 
 
 void calib_warp_gt_forward(
-    TorchTensorView gt_rgb, TorchTensorView render_rgb, TorchTensorView render_depth,
-    TorchTensorView render_Ts, TorchTensorView params, TorchTensorView intrins,
-    TorchTensorView cam_indices, int grid_n, int D, TorchTensorView out_rgb,
-    TorchTensorView mask
+    const BufferView<4>& gt_rgb, const BufferView<4>& render_rgb,
+    const DeviceTensor3D<float>& render_depth, const DeviceTensor3D<float>& render_Ts,
+    const DeviceTensor2D<float>& params, const DeviceVector<float4>& intrins,
+    const DeviceVector<int32_t>& cam_indices, int grid_n, int D, const BufferView<4>& out_rgb,
+    const DeviceTensor3D<uint8_t>& mask
 );
 
 
 void calib_warp_aux_forward(
-    TorchTensorView src, TorchTensorView render_depth, TorchTensorView render_Ts,
-    TorchTensorView params, TorchTensorView intrins, TorchTensorView cam_indices,
-    int grid_n, int D, int render_H, int render_W, bool cut_by_source, TorchTensorView out
+    const BufferView<4>& src, const DeviceTensor3D<float>& render_depth,
+    const DeviceTensor3D<float>& render_Ts, const DeviceTensor2D<float>& params,
+    const DeviceVector<float4>& intrins, const DeviceVector<int32_t>& cam_indices,
+    int grid_n, int D, int render_H, int render_W, bool cut_by_source,
+    const BufferView<4>& out  // src's shape and type
 );
 
 
 void calib_warp_accumulate(
-    TorchTensorView gt_rgb, TorchTensorView render_rgb, TorchTensorView render_depth,
-    TorchTensorView render_Ts, TorchTensorView v_render_rgb, float v_scale,
-    TorchTensorView params, TorchTensorView intrins, TorchTensorView cam_indices,
-    TorchTensorView mask, int grid_n, int D, float robust_eps, float f_scale, bool gt_is_warped,
-    TorchTensorView grad, TorchTensorView hess
+    const BufferView<4>& gt_rgb, const BufferView<4>& render_rgb,
+    const DeviceTensor3D<float>& render_depth, const DeviceTensor3D<float>& render_Ts,
+    const DeviceTensor3D<float3>& v_render_rgb, float v_scale,
+    const DeviceTensor2D<float>& params, const DeviceVector<float4>& intrins,
+    const DeviceVector<int32_t>& cam_indices, const DeviceTensor3D<uint8_t>& mask, int grid_n,
+    int D, float robust_eps, float f_scale, bool gt_is_warped,
+    const DeviceTensor2D<float>& grad, const DeviceTensor2D<float>& hess
 );
 
 
 void calib_warp_update(
-    TorchTensorView params, TorchTensorView grad, TorchTensorView hess,
-    TorchTensorView cam_indices, TorchTensorView intrins, float f_scale, int batch, int grid_n,
+    const DeviceTensor2D<float>& params, const DeviceTensor2D<float>& grad,
+    const DeviceTensor2D<float>& hess, const DeviceVector<int32_t>& cam_indices,
+    const DeviceVector<float4>& intrins, float f_scale, int batch, int grid_n,
     int D, float step, float damping, float smooth, float prior, float max_step
 );
 
 
-void calib_warp_downsample2(TorchTensorView in_rgb, TorchTensorView out_rgb);
+void calib_warp_downsample2(const BufferView<4>& in_rgb, const DeviceTensor3D<float3>& out_rgb);

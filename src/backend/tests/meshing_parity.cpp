@@ -70,8 +70,9 @@ T* alloc(size_t n) {
     return (T*)backend::device_malloc(n * sizeof(T));
 }
 
-TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 void readback(std::vector<float>& acc, const float* d, int64_t n) {
@@ -427,13 +428,13 @@ int main(int argc, char** argv) {
     float* d_radii = alloc<float>(N);
     DeviceVector<float> radii(ttv(d_radii, {(int64_t)N, 1}));
 
-    std::vector<DeviceTensorFloatND> in_splats = {
-        DeviceTensorFloatND(ttv(d_means, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_quats, {N, 4, 1})),
-        DeviceTensorFloatND(ttv(d_logsc, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_logit, {N, 1, 1})),
-        DeviceTensorFloatND(ttv(d_fdc, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_fdc, {N, 3, 1})),   // dummy f_sh
+    std::vector<DeviceTensorFloat2D> in_splats = {
+        DeviceTensorFloat2D(ttv(d_means, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_quats, {N, 4, 1})),
+        DeviceTensorFloat2D(ttv(d_logsc, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_logit, {N, 1, 1})),
+        DeviceTensorFloat2D(ttv(d_fdc, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_fdc, {N, 3, 1})),   // dummy f_sh
     };
 
     const size_t npix = (size_t)W * H;
@@ -448,7 +449,7 @@ int main(int argc, char** argv) {
             ttv(d_dist + dist_fixture::row_offset(2, NCAM, cam),
                 {1, kCameraDistortionParams}),
             radii, std::nullopt, std::nullopt, 0, 32, 0);
-        DeviceTensorFloatND depths_nd(depths_2d);
+        DeviceTensorFloat2D depths_nd(depths_2d);
         int macro_log2 = kMacroLog2Default;
         auto [isect_ids, flatten_ids, tile_offsets] = do_intersect_tile_generic(
             aabb_2d, depths_nd, ellipse_view(splats_s, true),
@@ -521,7 +522,7 @@ int main(int argc, char** argv) {
             ttv(d_equi_intr, {1, 4}), equi_W, equi_H, "EQUIRECTANGULAR", "NONE",
             ttv(d_dist, {1, kCameraDistortionParams}),
             radii, std::nullopt, std::nullopt, 0, 32, 0);
-        DeviceTensorFloatND depths_nd(depths_2d);
+        DeviceTensorFloat2D depths_nd(depths_2d);
         int macro_log2 = kMacroLog2Default;
         auto [isect_ids, flatten_ids, tile_offsets] = do_intersect_tile_generic(
             aabb_2d, depths_nd, ellipse_view(splats_s, true),

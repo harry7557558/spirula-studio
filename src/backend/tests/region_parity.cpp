@@ -31,8 +31,7 @@ T* upload(const std::vector<T>& host) {
 
 template <typename T>
 DeviceVector<T> dv(const void* p, int64_t n) {
-    return DeviceVector<T>(std::make_tuple((uint64_t)p, (uint32_t)sizeof(T),
-                                           std::vector<int64_t>{n, 1}));
+    return DeviceVector<T>((T*)p, n);
 }
 
 DeviceVector<float4> dv4(const std::vector<float>& host, void*& keep) {

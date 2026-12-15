@@ -125,13 +125,13 @@ inline void launch_rasterize_to_pixels_bwd_kernel(
 
 template<typename SplatPrimitive, DistortionType dist_type, DensifyAccumMode accum_mode, bool output_median>
 inline std::tuple<
-    std::vector<DeviceTensorFloatND>, std::vector<DeviceTensorFloatND>,  // gradient
+    std::vector<DeviceTensorFloat2D>, std::vector<DeviceTensorFloat2D>,  // gradient
     DeviceVector<float>  // accum_weight
 > _rasterize_to_pixels_bwd_tensor(
     // Gaussian parameters
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
     // image size
     const uint32_t image_width,
@@ -157,8 +157,8 @@ inline std::tuple<
     const DeviceTensor3D<float> v_median,
     std::optional<RenderOutput::TensorTuple> v_distortion_outputs_tuple,
     float v_dist_rgb_per_depth,
-    std::optional<std::vector<DeviceTensorFloatND>> v_splats_w,
-    std::optional<std::vector<DeviceTensorFloatND>> v_splats_s
+    std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
+    std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s
 ) {
     // Opens the raster-backward phase: the screen-gradient buffer below shares
     // the tile intersector's arena (POOL_ALIAS_TABLE, core/PoolSlots.h).
@@ -213,13 +213,13 @@ inline std::tuple<
 
 template<typename SplatPrimitive>
 inline std::tuple<
-    std::vector<DeviceTensorFloatND>, std::vector<DeviceTensorFloatND>,
+    std::vector<DeviceTensorFloat2D>, std::vector<DeviceTensorFloat2D>,
     DeviceVector<float>  // accum_weight
 > rasterize_to_pixels_bwd_tensor(
     // Gaussian parameters
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
     // image size
     const uint32_t image_width,
@@ -250,8 +250,8 @@ inline std::tuple<
     const DeviceTensor3D<float> v_median,
     std::optional<RenderOutput::TensorTuple> v_distortion_outputs,
     float v_dist_rgb_per_depth,  // used when v_distortion_outputs has no rgb
-    std::optional<std::vector<DeviceTensorFloatND>> v_splats_w,
-    std::optional<std::vector<DeviceTensorFloatND>> v_splats_s
+    std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
+    std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s
 ) {
 #define A(DT,AM,M) F(DT,DensifyAccumMode::AM,M)
 #define F(DT,AM,M) _rasterize_to_pixels_bwd_tensor<SplatPrimitive, DistortionType::DT, AM, M>
@@ -291,13 +291,13 @@ inline std::tuple<
 
 /*[AutoHeaderGeneratorExport]*/
 std::tuple<
-    std::vector<DeviceTensorFloatND>, std::vector<DeviceTensorFloatND>,  // gradient
+    std::vector<DeviceTensorFloat2D>, std::vector<DeviceTensorFloat2D>,  // gradient
     DeviceVector<float>  // accum_weight
 > rasterize_to_pixels_3dgs_bwd(
     // Gaussian parameters
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
     // image size
     const uint32_t image_width,
@@ -328,8 +328,8 @@ std::tuple<
     const DeviceTensor3D<float> v_median,  // [I, H, W], optional
     std::optional<RenderOutput::TensorTuple> v_distortion_outputs,
     float v_dist_rgb_per_depth,  // used when v_distortion_outputs has no rgb
-    std::optional<std::vector<DeviceTensorFloatND>> v_splats_w,
-    std::optional<std::vector<DeviceTensorFloatND>> v_splats_s
+    std::optional<std::vector<DeviceTensorFloat2D>> v_splats_w,
+    std::optional<std::vector<DeviceTensorFloat2D>> v_splats_s
 ) {
     return rasterize_to_pixels_bwd_tensor<Vanilla3DGS<0>>(
         num_splats, splats_w, splats_s, gaussian_ids,

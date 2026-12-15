@@ -43,8 +43,9 @@ T* upload(const std::vector<T>& host) {
     return d;
 }
 
-TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 void readback_f(std::vector<float>& acc, const float* d, int64_t n) {
@@ -102,9 +103,7 @@ int check_error(const char* where) {
 }
 
 static DeviceTensor2D<uint2> vec_to_2d_aabb(const DeviceVector<uint2>& vec) {
-    TorchTensorView tv{(uint64_t)vec.data_ptr(), (uint32_t)sizeof(unsigned),
-                       {vec.size(), 1LL, 2LL}};
-    return DeviceTensor2D<uint2>(tv);
+    return DeviceTensor2D<uint2>(vec.data_ptr(), vec.size(), 1);
 }
 
 
@@ -223,21 +222,24 @@ int main(int argc, char** argv) {
         const int K = NUM_SH + 2 * cfg.lobes;
         float* d_sh = upload(cfg.lobes ? lobe_rows::append(sh, N, NUM_SH, cfg.lobes, 7301u)
                                        : sh);
-        std::vector<DeviceTensorFloatND> splats = {
-            DeviceTensorFloatND(ttv(d_means, {N, 3, 1})),
-            DeviceTensorFloatND(ttv(d_quats, {N, 4, 1})),
-            DeviceTensorFloatND(ttv(d_scales, {N, 3, 1})),
-            DeviceTensorFloatND(ttv(d_opac, {N, 1, 1})),
-            DeviceTensorFloatND(ttv(d_dc, {N, 3, 1})),
-            DeviceTensorFloatND(ttv(d_sh, {N, K * 3, 1})),
+        std::vector<DeviceTensorFloat2D> splats = {
+            DeviceTensorFloat2D(ttv(d_means, {N, 3, 1})),
+            DeviceTensorFloat2D(ttv(d_quats, {N, 4, 1})),
+            DeviceTensorFloat2D(ttv(d_scales, {N, 3, 1})),
+            DeviceTensorFloat2D(ttv(d_opac, {N, 1, 1})),
+            DeviceTensorFloat2D(ttv(d_dc, {N, 3, 1})),
+            DeviceTensorFloat2D(ttv(d_sh, {N, K * 3, 1})),
         };
-        std::vector<DeviceTensorFloatND> splats_fwd = splats;
-        std::optional<TorchTensorView> q_val_packed, q_val_bounds;
+        std::vector<DeviceTensorFloat2D> splats_fwd = splats;
+        std::optional<DeviceVector<uint8_t>> q_val_packed;
+        std::optional<DeviceVector<float2>> q_val_bounds;
 
         // Level-1 quantized buffers (also the forward's SH value source).
         uint8_t *d_shq = nullptr, *d_shv = nullptr;
         float *d_shq_b = nullptr, *d_shv_b = nullptr;
-        std::optional<TorchTensorView> shq_tv, shq_b_tv, shv_tv, shv_b_tv;
+        std::optional<DeviceVector<uint8_t>> shq_tv, shv_tv;
+        std::optional<DeviceVector<float4>> shq_b_tv;
+        std::optional<DeviceVector<float2>> shv_b_tv;
         // FPBO layout: whole 256-splat blocks of whole u32 words.
         const int64_t cells = sh_fpbo_cells(N, K);
         if (level1) {
@@ -260,12 +262,12 @@ int main(int argc, char** argv) {
             d_shv = upload(shv);
             d_shq_b = upload(shq_b);
             d_shv_b = upload(shv_b);
-            shq_tv = ttv(d_shq, {cells, 1});
-            shq_b_tv = ttv(d_shq_b, {NB, 4});
-            shv_tv = ttv(d_shv, {cells, 1});
-            shv_b_tv = ttv(d_shv_b, {NB, 2});
+            shq_tv = DeviceVector<uint8_t>(d_shq, cells * 2);
+            shq_b_tv = DeviceVector<float4>((float4*)d_shq_b, NB);
+            shv_tv = DeviceVector<uint8_t>(d_shv, cells * 2);
+            shv_b_tv = DeviceVector<float2>((float2*)d_shv_b, NB);
             // Forward reads the SH values via the codec (FPBO layout).
-            splats_fwd[5] = DeviceTensorFloatND(
+            splats_fwd[5] = DeviceTensorFloat2D(
                 ttv(nullptr, {N, K * 3, 1}));
             q_val_packed = shv_tv;
             q_val_bounds = shv_b_tv;
@@ -279,7 +281,7 @@ int main(int argc, char** argv) {
             auto fn = cfg.prim == 0   ? projection_3dgs_packed_forward
                       : cfg.prim == 1 ? projection_mip_packed_forward
                                       : projection_3dgut_packed_forward;
-            auto out = fn(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats_fwd, ttv(d_vm, {C, 16}),
+            auto out = fn(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats_fwd, ttv(d_vm, {C, 4, 4}),
                           ttv(d_intr, {C, 4}), W, H, cams[cfg.cam],
                           dist_fixture::kTierNames[cfg.dist],
                           dist_tv(cfg.dist), radii, q_val_packed,
@@ -293,7 +295,7 @@ int main(int argc, char** argv) {
             auto fn = cfg.prim == 0   ? projection_3dgs_forward
                       : cfg.prim == 1 ? projection_mip_forward
                                       : projection_3dgut_forward;
-            auto out = fn(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats_fwd, ttv(d_vm, {C, 16}),
+            auto out = fn(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats_fwd, ttv(d_vm, {C, 4, 4}),
                           ttv(d_intr, {C, 4}), W, H, cams[cfg.cam],
                           dist_fixture::kTierNames[cfg.dist],
                           dist_tv(cfg.dist), radii, q_val_packed,
@@ -305,7 +307,7 @@ int main(int argc, char** argv) {
         if (check_error("fwd")) return 1;
 
         // --- screen-space gradients ---
-        std::vector<DeviceTensorFloatND> v_screen;
+        std::vector<DeviceTensorFloat2D> v_screen;
         if (cfg.prim == 2) {
             std::vector<float> vs(n_isect * 3), vo(n_isect), vr(n_isect * 3);
             for (auto& v : vs) v = uf(-0.1f, 0.1f);
@@ -313,7 +315,7 @@ int main(int argc, char** argv) {
             for (auto& v : vr) v = uf(-1.f, 1.f);
             auto rows = interleave_screen(n_isect, SCRG_STRIDE,
                 {{SCRG_SCALE, &vs}, {SCRG_OPAC, &vo}, {SCRG_RGB, &vr}});
-            v_screen = {DeviceTensorFloatND(
+            v_screen = {DeviceTensorFloat2D(
                 ttv(upload(rows), {n_isect, SCRG_STRIDE, 1}))};
         } else {
             std::vector<float> vxy(n_isect * 2), vd(n_isect),
@@ -326,27 +328,27 @@ int main(int argc, char** argv) {
             auto rows = interleave_screen(n_isect, SCR2_STRIDE,
                 {{SCR2_XY, &vxy}, {SCR2_DEPTH, &vd}, {SCR2_CONIC, &vc},
                  {SCR2_OPAC, &vo}, {SCR2_RGB, &vr}});
-            v_screen = {DeviceTensorFloatND(
+            v_screen = {DeviceTensorFloat2D(
                 ttv(upload(rows), {n_isect, SCR2_STRIDE, 1}))};
         }
 
         // --- world-space gradients (vw_mask) ---
         const int wch[6] = {3, 4, 3, 1, 3, 3 * K};
-        std::vector<DeviceTensorFloatND> v_world;
+        std::vector<DeviceTensorFloat2D> v_world;
         for (int c = 0; c < 6; c++) {
             if (c < 5 && (cfg.vw_mask >> c) & 1) {
                 std::vector<float> z(N * wch[c]);
                 for (auto& v : z) v = uf(-0.05f, 0.05f);
                 v_world.push_back(
-                    DeviceTensorFloatND(ttv(upload(z), {N, wch[c], 1})));
+                    DeviceTensorFloat2D(ttv(upload(z), {N, wch[c], 1})));
             } else {
                 v_world.push_back(
-                    DeviceTensorFloatND(ttv(nullptr, {N, wch[c], 1})));
+                    DeviceTensorFloat2D(ttv(nullptr, {N, wch[c], 1})));
             }
         }
 
         // --- Adam state ---
-        std::vector<DeviceTensorFloatND> g1_world, g2_world;
+        std::vector<DeviceTensorFloat2D> g1_world, g2_world;
         std::vector<float*> g1_ptrs, g2_ptrs;
         for (int c = 0; c < 6; c++) {
             std::vector<float> a(N * wch[c]), b(N * wch[c]);
@@ -355,9 +357,9 @@ int main(int argc, char** argv) {
             g1_ptrs.push_back(upload(a));
             g2_ptrs.push_back(upload(b));
             g1_world.push_back(
-                DeviceTensorFloatND(ttv(g1_ptrs[c], {N, wch[c], 1})));
+                DeviceTensorFloat2D(ttv(g1_ptrs[c], {N, wch[c], 1})));
             g2_world.push_back(
-                DeviceTensorFloatND(ttv(g2_ptrs[c], {N, wch[c], 1})));
+                DeviceTensorFloat2D(ttv(g2_ptrs[c], {N, wch[c], 1})));
         }
 
         NonShQuantState non_sh{};
@@ -385,13 +387,13 @@ int main(int argc, char** argv) {
         }
 
         // steps + densify score
-        std::variant<int32_t, TorchTensorView> step;
+        std::variant<int32_t, DeviceVector<int32_t>> step;
         int32_t* d_steps = nullptr;
         if (cfg.per_splat_steps) {
             std::vector<int32_t> st(N);
             for (auto& v : st) v = 1 + (int32_t)(rng() % 50);
             d_steps = upload(st);
-            step = ttv(d_steps, {N, 1});
+            step = DeviceVector<int32_t>(d_steps, N);
         } else {
             step = (int32_t)10;
         }
@@ -446,7 +448,7 @@ int main(int argc, char** argv) {
             if (cfg.packed && call == 1)
                 backend::memcpy_sync(gauss_ids.data_ptr(), gauss_host.data(),
                                      n_isect * 4, MemcpyKind::HostToDevice);
-            fn(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats, ttv(d_vm, {C, 16}),
+            fn(N, ColorBasis{cfg.max_deg, cfg.lobes}, splats, ttv(d_vm, {C, 4, 4}),
                ttv(d_intr, {C, 4}), W, H, cams[cfg.cam],
                dist_fixture::kTierNames[cfg.dist], dist_tv(cfg.dist),
                cam_ids, gauss_ids, aabb_2d, v_world,
@@ -463,7 +465,7 @@ int main(int argc, char** argv) {
                cfg.sam, cfg.ctl,
                /*eps_tr=*/1e-4f, cfg.rel,
                call == 0 ? step
-                         : std::variant<int32_t, TorchTensorView>(
+                         : std::variant<int32_t, DeviceVector<int32_t>>(
                                (int32_t)11),
                cfg.level);
             backend::device_synchronize();

@@ -259,14 +259,14 @@ void launch_moments(
 
 void rasterize_moments_3dgut_fwd(
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const std::string& camera_model,
     const std::string& distortion,
-    TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceTensor2D<uint2> aabb,
     uint32_t image_width,
     uint32_t image_height,
@@ -286,8 +286,8 @@ void rasterize_moments_3dgut_fwd(
     Prim::ScreenBuffer sbuffer(splats_s);
     CameraDistortionCoeffsBuffer dist_buf(dist_coeffs);
 
-    const float* viewmats_ptr = (const float*)std::get<0>(viewmats);
-    const float4* intrins_ptr = (const float4*)std::get<0>(intrins);
+    const float* viewmats_ptr = (const float*)viewmats.data_ptr();
+    const float4* intrins_ptr = intrins.data_ptr();
     const uint2* aabb_ptr = aabb.data_ptr();
     const uint32_t* gids = (const uint32_t*)gaussian_ids.data_ptr();
 

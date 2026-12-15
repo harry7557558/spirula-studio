@@ -543,7 +543,6 @@ __global__ void calib_warp_aux_fwd_kernel(
     }
 }
 
-const void* _cw_ptr(const TorchTensorView& t) { return (const void*)std::get<0>(t); }
 
 void _cw_check(int n, int D) {
     if (n < 2 || n * n > kCwBlock)
@@ -557,51 +556,51 @@ void _cw_check(int n, int D) {
 
 /*[AutoHeaderGeneratorExport]*/
 void calib_warp_gt_forward(
-    TorchTensorView gt_rgb, TorchTensorView render_rgb, TorchTensorView render_depth,
-    TorchTensorView render_Ts, TorchTensorView params, TorchTensorView intrins,
-    TorchTensorView cam_indices, int grid_n, int D, TorchTensorView out_rgb,
-    TorchTensorView mask
+    const BufferView<4>& gt_rgb, const BufferView<4>& render_rgb,
+    const DeviceTensor3D<float>& render_depth, const DeviceTensor3D<float>& render_Ts,
+    const DeviceTensor2D<float>& params, const DeviceVector<float4>& intrins,
+    const DeviceVector<int32_t>& cam_indices, int grid_n, int D, const BufferView<4>& out_rgb,
+    const DeviceTensor3D<uint8_t>& mask
 ) {
     _cw_check(grid_n, D);
-    const auto& s = std::get<2>(render_rgb);
+    const auto& s = render_rgb.shape;
     const int B = (int)s[0], H = (int)s[1], W = (int)s[2];
     if (B <= 0 || H <= 0 || W <= 0) return;
-    const auto& ms = std::get<2>(mask);
-    const bool has_mask = std::get<0>(mask) != 0 && ms.size() >= 3;
-    const int Hm = has_mask ? (int)ms[1] : 0, Wm = has_mask ? (int)ms[2] : 0;
-    const int P = (int)std::get<2>(params)[1];
+    const bool has_mask = mask.data_ptr() != nullptr;
+    const int Hm = has_mask ? (int)mask.size<1>() : 0, Wm = has_mask ? (int)mask.size<2>() : 0;
+    const int P = (int)params.size<1>();
     dim3 grid(_CEIL_DIV(H * W, kCwBlock), B);
     calib_warp_gt_fwd_kernel<<<grid, kCwBlock>>>(
-        _cw_ptr(gt_rgb), pixel_format(gt_rgb), _cw_ptr(render_rgb), pixel_format(render_rgb),
-        (const float*)_cw_ptr(render_depth), (const float*)_cw_ptr(render_Ts),
-        (const float*)_cw_ptr(params), P,
-        (const float4*)_cw_ptr(intrins), (const int32_t*)_cw_ptr(cam_indices),
-        has_mask ? (const uint8_t*)_cw_ptr(mask) : nullptr, Hm, Wm,
-        H, W, grid_n, D, PixelOut((void*)_cw_ptr(out_rgb), pixel_format(out_rgb)));
+        gt_rgb.data, pixel_format(gt_rgb), render_rgb.data, pixel_format(render_rgb),
+        render_depth.data_ptr(), render_Ts.data_ptr(), params.data_ptr(), P,
+        intrins.data_ptr(), cam_indices.data_ptr(), mask.data_ptr(), Hm, Wm,
+        H, W, grid_n, D, PixelOut(out_rgb.data, pixel_format(out_rgb)));
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
 /*[AutoHeaderGeneratorExport]*/
 void calib_warp_aux_forward(
-    TorchTensorView src, TorchTensorView render_depth, TorchTensorView render_Ts,
-    TorchTensorView params, TorchTensorView intrins, TorchTensorView cam_indices,
-    int grid_n, int D, int render_H, int render_W, bool cut_by_source, TorchTensorView out
+    const BufferView<4>& src, const DeviceTensor3D<float>& render_depth,
+    const DeviceTensor3D<float>& render_Ts, const DeviceTensor2D<float>& params,
+    const DeviceVector<float4>& intrins, const DeviceVector<int32_t>& cam_indices,
+    int grid_n, int D, int render_H, int render_W, bool cut_by_source,
+    const BufferView<4>& out  // src's shape and type
 ) {
     _cw_check(grid_n, D);
-    const auto& s = std::get<2>(src);
+    const auto& s = src.shape;
     const int B = (int)s[0], Ha = (int)s[1], Wa = (int)s[2], Ch = (int)s[3];
     if (B <= 0 || Ha <= 0 || Wa <= 0 || render_H <= 0 || render_W <= 0) return;
-    const int P = (int)std::get<2>(params)[1];
-    const uint32_t elem = std::get<1>(src);
+    const int P = (int)params.size<1>();
+    const uint32_t elem = src.elem_size;
     if (!((elem == 1 && Ch == 1) || (elem == 4 && (Ch == 1 || Ch == 3))))
         throw std::runtime_error("calib_warp_aux_forward: a uint8 mask, depth or normal map");
     dim3 grid(_CEIL_DIV(Ha * Wa, kCwBlock), B);
     auto launch = [&](auto kernel) {
         kernel<<<grid, kCwBlock>>>(
-            _cw_ptr(src), (const float*)_cw_ptr(render_depth), (const float*)_cw_ptr(render_Ts),
-            (const float*)_cw_ptr(params), P, (const float4*)_cw_ptr(intrins),
-            (const int32_t*)_cw_ptr(cam_indices), render_H, render_W, Ha, Wa, grid_n, D,
-            cut_by_source, (void*)_cw_ptr(out));
+            src.data, render_depth.data_ptr(), render_Ts.data_ptr(),
+            params.data_ptr(), P, intrins.data_ptr(),
+            cam_indices.data_ptr(), render_H, render_W, Ha, Wa, grid_n, D,
+            cut_by_source, out.data);
     };
     if (elem == 1) launch(calib_warp_aux_fwd_kernel<0>);
     else if (Ch == 1) launch(calib_warp_aux_fwd_kernel<1>);
@@ -611,17 +610,18 @@ void calib_warp_aux_forward(
 
 /*[AutoHeaderGeneratorExport]*/
 void calib_warp_accumulate(
-    TorchTensorView gt_rgb, TorchTensorView render_rgb, TorchTensorView render_depth,
-    TorchTensorView render_Ts, TorchTensorView v_render_rgb, float v_scale,
-    TorchTensorView params, TorchTensorView intrins, TorchTensorView cam_indices,
-    TorchTensorView mask, int grid_n, int D, float robust_eps, float f_scale, bool gt_is_warped,
-    TorchTensorView grad, TorchTensorView hess
+    const BufferView<4>& gt_rgb, const BufferView<4>& render_rgb,
+    const DeviceTensor3D<float>& render_depth, const DeviceTensor3D<float>& render_Ts,
+    const DeviceTensor3D<float3>& v_render_rgb, float v_scale,
+    const DeviceTensor2D<float>& params, const DeviceVector<float4>& intrins,
+    const DeviceVector<int32_t>& cam_indices, const DeviceTensor3D<uint8_t>& mask, int grid_n,
+    int D, float robust_eps, float f_scale, bool gt_is_warped,
+    const DeviceTensor2D<float>& grad, const DeviceTensor2D<float>& hess
 ) {
     _cw_check(grid_n, D);
-    const auto& ms = std::get<2>(mask);
-    const bool has_mask = std::get<0>(mask) != 0 && ms.size() >= 3;
-    const int Hm = has_mask ? (int)ms[1] : 0, Wm = has_mask ? (int)ms[2] : 0;
-    const auto& s = std::get<2>(render_rgb);
+    const bool has_mask = mask.data_ptr() != nullptr;
+    const int Hm = has_mask ? (int)mask.size<1>() : 0, Wm = has_mask ? (int)mask.size<2>() : 0;
+    const auto& s = render_rgb.shape;
     const int B = (int)s[0], H = (int)s[1], W = (int)s[2];
     if (B <= 0 || H <= 0 || W <= 0) return;
     const int n = grid_n;
@@ -632,41 +632,40 @@ void calib_warp_accumulate(
     dim3 grid((n - 1) * (n - 1) * sub_blocks, B);
     auto k = D == 4 ? calib_warp_accum_kernel<4> : calib_warp_accum_kernel<2>;
     k<<<grid, kCwBlock>>>(
-        _cw_ptr(gt_rgb), pixel_format(gt_rgb), _cw_ptr(render_rgb), pixel_format(render_rgb),
-        (const float*)_cw_ptr(v_render_rgb), v_scale, (const float*)_cw_ptr(render_depth),
-        (const float*)_cw_ptr(render_Ts),
-        (const float*)_cw_ptr(params), (const float4*)_cw_ptr(intrins),
-        (const int32_t*)_cw_ptr(cam_indices),
-        has_mask ? (const uint8_t*)_cw_ptr(mask) : nullptr, Hm, Wm,
+        gt_rgb.data, pixel_format(gt_rgb), render_rgb.data, pixel_format(render_rgb),
+        (const float*)v_render_rgb.data_ptr(), v_scale, render_depth.data_ptr(),
+        render_Ts.data_ptr(), params.data_ptr(), intrins.data_ptr(),
+        cam_indices.data_ptr(), mask.data_ptr(), Hm, Wm,
         H, W, n, robust_eps, f_scale, gt_is_warped, sub_blocks, chunk,
-        (float*)_cw_ptr(grad), (float*)_cw_ptr(hess));
+        grad.data_ptr(), hess.data_ptr());
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
 /*[AutoHeaderGeneratorExport]*/
 void calib_warp_update(
-    TorchTensorView params, TorchTensorView grad, TorchTensorView hess,
-    TorchTensorView cam_indices, TorchTensorView intrins, float f_scale, int batch, int grid_n,
+    const DeviceTensor2D<float>& params, const DeviceTensor2D<float>& grad,
+    const DeviceTensor2D<float>& hess, const DeviceVector<int32_t>& cam_indices,
+    const DeviceVector<float4>& intrins, float f_scale, int batch, int grid_n,
     int D, float step, float damping, float smooth, float prior, float max_step
 ) {
     _cw_check(grid_n, D);
     if (batch <= 0) return;
     auto k = D == 4 ? calib_warp_update_kernel<4> : calib_warp_update_kernel<2>;
     k<<<batch, kCwBlock>>>(
-        (float*)_cw_ptr(params), (float*)_cw_ptr(grad), (float*)_cw_ptr(hess),
-        (const int32_t*)_cw_ptr(cam_indices), (const float4*)_cw_ptr(intrins), f_scale, grid_n,
+        params.data_ptr(), grad.data_ptr(), hess.data_ptr(),
+        cam_indices.data_ptr(), intrins.data_ptr(), f_scale, grid_n,
         step, damping, smooth, prior, max_step);
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
 /*[AutoHeaderGeneratorExport]*/
-void calib_warp_downsample2(TorchTensorView in_rgb, TorchTensorView out_rgb) {
-    const auto& si = std::get<2>(in_rgb);
-    const auto& so = std::get<2>(out_rgb);
-    const int B = (int)si[0], H = (int)si[1], W = (int)si[2], H2 = (int)so[1], W2 = (int)so[2];
+void calib_warp_downsample2(const BufferView<4>& in_rgb, const DeviceTensor3D<float3>& out_rgb) {
+    const auto& si = in_rgb.shape;
+    const int B = (int)si[0], H = (int)si[1], W = (int)si[2];
+    const int H2 = (int)out_rgb.size<1>(), W2 = (int)out_rgb.size<2>();
     const int64_t n = (int64_t)B * H2 * W2;
     if (n <= 0) return;
     calib_warp_downsample2_kernel<<<_LAUNCH_ARGS_1D(n, kCwBlock)>>>(
-        _cw_ptr(in_rgb), pixel_format(in_rgb), B, H, W, H2, W2, (float*)_cw_ptr(out_rgb));
+        in_rgb.data, pixel_format(in_rgb), B, H, W, H2, W2, (float*)out_rgb.data_ptr());
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }

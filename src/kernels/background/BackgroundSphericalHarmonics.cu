@@ -259,12 +259,6 @@ static void _launch_bg_sh_backward(
     } } while (0)
 
 
-static inline int64_t _batch_count(const TorchTensorView& t, int64_t per_item) {
-    int64_t n = 1;
-    for (auto s : std::get<2>(t)) n *= s;
-    return n / per_item;
-}
-
 static inline int _camera_model_int(const std::string& camera_model) {
     auto cm = cmt(camera_model);
     if (cm == (CameraModelType)-1)
@@ -280,28 +274,26 @@ void render_background_sh_forward(
     std::string camera_model,
     std::string distortion,
     int sh_degree,                       // actual SH degree (0..4)
-    TorchTensorView viewmats,            // [B, 4, 4] row-major world->camera (per-batch)
-    TorchTensorView intrins,             // [B, 4]
-    TorchTensorView dist_coeffs,         // [B, 8]; null/empty -> zeros
-    TorchTensorView sh_coeffs,           // [(sh_degree+1)^2, 3]
-    TorchTensorView out_color            // [B, H, W, 3]  pre-allocated
+    const DeviceTensor2D<float4>& viewmats,  // [B, 4] rows of world->camera
+    const DeviceVector<float4>& intrins,     // [B]
+    const DeviceTensor2D<float>& dist_coeffs,  // [B, 8]; null -> zeros
+    const DeviceVector<float3>& sh_coeffs,   // [(sh_degree+1)^2]
+    const DeviceTensor3D<float3>& out_color  // [B, H, W]  pre-allocated
 ) {
     if (sh_degree < 0 || sh_degree > 4)
         throw std::runtime_error("render_background_sh_forward: sh_degree must be in [0, 4]");
 
-    // Batch count of output = product of out_color leading dims / (H*W*3).
-    int64_t b = _batch_count(out_color, (int64_t)h * w * 3);
+    int64_t b = out_color.numel() / ((int64_t)h * w);
     if (b * h * w == 0) return;
-    if (_batch_count(viewmats, 16) != b || _batch_count(intrins, 4) != b)
+    if (viewmats.numel() != 4 * b || intrins.size() != b)
         throw std::runtime_error("viewmats/intrins must have batch dim matching out_color");
 
     const dim3 img_size = {(uint32_t)w, (uint32_t)h, (uint32_t)b};
-    const float*  p_vm        = (const float*)std::get<0>(viewmats);
-    const float4* p_intrins   = (const float4*)std::get<0>(intrins);
-    const CameraDistortionCoeffsBuffer p_dist(
-        (float*)std::get<0>(dist_coeffs));  // null -> zero default
-    const float3* p_sh_coeffs = (const float3*)std::get<0>(sh_coeffs);
-    float3*       p_out       = (float3*)std::get<0>(out_color);
+    const float*  p_vm        = (const float*)viewmats.data_ptr();
+    const float4* p_intrins   = intrins.data_ptr();
+    const CameraDistortionCoeffsBuffer p_dist(dist_coeffs.data_ptr());  // null -> zero default
+    const float3* p_sh_coeffs = sh_coeffs.data_ptr();
+    float3*       p_out       = out_color.data_ptr();
 
     int cm = _camera_model_int(camera_model);
 
@@ -321,24 +313,22 @@ void render_background_sh_backward(
     std::string camera_model,
     std::string distortion,
     int sh_degree,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
-    TorchTensorView out_color,            // [B, H, W, 3] the forward's output
-    const SkyboxImageGrad& grad,          // dL/d out_color
-    TorchTensorView v_sh_coeffs           // [(sh_degree+1)^2, 3] accumulated into
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
+    const DeviceTensor2D<float>& dist_coeffs,
+    const DeviceTensor3D<float3>& out_color,  // [B, H, W] the forward's output
+    const SkyboxImageGrad& grad,              // dL/d out_color
+    const DeviceVector<float3>& v_sh_coeffs   // [(sh_degree+1)^2] accumulated into
 ) {
     if (sh_degree < 0 || sh_degree > 4)
         throw std::runtime_error("render_background_sh_backward: sh_degree must be in [0, 4]");
 
-    const auto& oc = std::get<2>(out_color);
-    if (oc.size() < 3 || oc[oc.size() - 1] != 3 ||
-        oc[oc.size() - 2] != (int64_t)w || oc[oc.size() - 3] != (int64_t)h)
-        throw std::runtime_error("out_color must be (..., H, W, 3)");
+    if (out_color.size<1>() != (int64_t)h || out_color.size<2>() != (int64_t)w)
+        throw std::runtime_error("out_color must be (B, H, W)");
     if (!grad.v_render || !grad.transmittance)
         throw std::runtime_error("render_background_sh_backward: no image gradient");
 
-    int64_t b = _batch_count(out_color, (int64_t)h * w * 3);
+    int64_t b = out_color.size<0>();
     if (b * h * w == 0) return;
     if (b > 65535)
         throw std::runtime_error("render_background_sh_backward: batch exceeds 65535");
@@ -350,11 +340,11 @@ void render_background_sh_backward(
         1, std::min<int64_t>(want, std::max<int64_t>(kShBwdMaxBlocks / b, 1)));
 
     const dim3 img_size = {(uint32_t)w, (uint32_t)h, (uint32_t)b};
-    const float*  p_vm          = (const float*)std::get<0>(viewmats);
-    const float4* p_intrins     = (const float4*)std::get<0>(intrins);
-    const CameraDistortionCoeffsBuffer p_dist((float*)std::get<0>(dist_coeffs));
-    const float3* p_out_color   = (const float3*)std::get<0>(out_color);
-    float3*       p_v_sh        = (float3*)std::get<0>(v_sh_coeffs);
+    const float*  p_vm          = (const float*)viewmats.data_ptr();
+    const float4* p_intrins     = intrins.data_ptr();
+    const CameraDistortionCoeffsBuffer p_dist(dist_coeffs.data_ptr());
+    const float3* p_out_color   = out_color.data_ptr();
+    float3*       p_v_sh        = v_sh_coeffs.data_ptr();
 
     int cm = _camera_model_int(camera_model);
 

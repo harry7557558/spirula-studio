@@ -24,11 +24,11 @@ void render_background_image_forward(
     std::string distortion,
     int img_w,
     int img_h,
-    TorchTensorView viewmats,            // [B, 4, 4] row-major world->camera (per-batch)
-    TorchTensorView intrins,             // [B, 4]
-    TorchTensorView dist_coeffs,         // [B, 8]; null/empty -> zeros
-    TorchTensorView image,               // [img_h * img_w] uint32 RGBA8 code values
-    TorchTensorView lut,                 // [256] code value -> working value
+    const DeviceTensor2D<float4>& viewmats,  // [B, 4] rows of world->camera
+    const DeviceVector<float4>& intrins,     // [B]
+    const DeviceTensor2D<float>& dist_coeffs,  // [B, 8]; null -> zeros
+    const DeviceVector<uint32_t>& image,     // [img_h * img_w] RGBA8 code values
+    const DeviceVector<float>& lut,          // [256] code value -> working value
     const BackgroundImageFrame& frame,
-    TorchTensorView out_color            // [B, H, W, 3]  pre-allocated
+    const DeviceTensor3D<float3>& out_color  // [B, H, W]  pre-allocated
 );

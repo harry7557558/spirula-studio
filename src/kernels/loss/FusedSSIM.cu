@@ -2127,37 +2127,28 @@ __global__ void fused_flip_kernel(
 }
 
 // ------------------------------------------
-// Interface functions using TorchTensorView
+// Interface functions using BufferView<4>
 // ------------------------------------------
 
 #include <core/Tensor.h>
 
-static inline float3* _nullable_f3(const TorchTensorView& tv) {
-    uint64_t ptr = std::get<0>(tv);
-    return ptr ? (float3*)ptr : nullptr;
-}
-static inline float* _nullable_f(const TorchTensorView& tv) {
-    uint64_t ptr = std::get<0>(tv);
-    return ptr ? (float*)ptr : nullptr;
-}
-static inline uint8_t* _nullable_u8(const TorchTensorView& tv) {
-    uint64_t ptr = std::get<0>(tv);
-    return ptr ? (uint8_t*)ptr : nullptr;
-}
+static inline float3* _nullable_f3(const BufferView<4>& tv) { return (float3*)tv.data; }
+static inline float* _nullable_f(const BufferView<4>& tv) { return (float*)tv.data; }
+static inline uint8_t* _nullable_u8(const BufferView<4>& tv) { return (uint8_t*)tv.data; }
 
 /*[AutoHeaderGeneratorExport]*/
 float fused_ssim_forward(
-    TorchTensorView img1,           // [B, H, W, 3]
-    TorchTensorView img2,           // [B, H, W, 3]
-    TorchTensorView dm_dmu1,        // [B, H, W, 3] output, or null
-    TorchTensorView dm_dsigma1_sq,  // [B, H, W, 3] output, or null
-    TorchTensorView dm_dsigma12,    // [B, H, W, 3] output, or null
-    TorchTensorView ssim_loss_map,  // [B, H, W, 1] output, or null
+    BufferView<4> img1,           // [B, H, W, 3]
+    BufferView<4> img2,           // [B, H, W, 3]
+    BufferView<4> dm_dmu1,        // [B, H, W, 3] output, or null
+    BufferView<4> dm_dsigma1_sq,  // [B, H, W, 3] output, or null
+    BufferView<4> dm_dsigma12,    // [B, H, W, 3] output, or null
+    BufferView<4> ssim_loss_map,  // [B, H, W, 1] output, or null
     float ssim_loss_map_weight,
     bool inplace,
     bool is_l1
 ) {
-    const auto& s = std::get<2>(img1);
+    const auto& s = img1.shape;
     int B = s[0], H = s[1], W = s[2];
 
     float* ssim_buf = DevicePool::global().acquire<float>(PoolSlot::SsimScalar, 1);
@@ -2169,8 +2160,8 @@ float fused_ssim_forward(
 
     fwd<<<_LAUNCH_ARGS_3D(W, H, B, BLOCK_X, BLOCK_Y, 1)>>>(
         B, H, W,
-        (float3*)std::get<0>(img1),
-        (float3*)std::get<0>(img2),
+        (float3*)img1.data,
+        (float3*)img2.data,
         ssim_buf,
         ssim_loss_map_weight,
         _nullable_f(ssim_loss_map),
@@ -2186,16 +2177,16 @@ float fused_ssim_forward(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_ssim_backward(
-    TorchTensorView img1,           // [B, H, W, 3]
-    TorchTensorView img2,           // [B, H, W, 3]
+    BufferView<4> img1,           // [B, H, W, 3]
+    BufferView<4> img2,           // [B, H, W, 3]
     float dL_dmap,
-    TorchTensorView dm_dmu1,        // [B, H, W, 3] input, or null
-    TorchTensorView dm_dsigma1_sq,  // [B, H, W, 3] input, or null
-    TorchTensorView dm_dsigma12,    // [B, H, W, 3] input, or null
-    TorchTensorView dL_dimg1,       // [B, H, W, 3] output
+    BufferView<4> dm_dmu1,        // [B, H, W, 3] input, or null
+    BufferView<4> dm_dsigma1_sq,  // [B, H, W, 3] input, or null
+    BufferView<4> dm_dsigma12,    // [B, H, W, 3] input, or null
+    BufferView<4> dL_dimg1,       // [B, H, W, 3] output
     bool inplace
 ) {
-    const auto& s = std::get<2>(img1);
+    const auto& s = img1.shape;
     int B = s[0], H = s[1], W = s[2];
 
     float3* p_dm_dmu1 = _nullable_f3(dm_dmu1);
@@ -2206,10 +2197,10 @@ void fused_ssim_backward(
         (inplace ? ssim_backward_kernel<true> : ssim_backward_kernel<false>)
         <<<_LAUNCH_ARGS_3D(W, H, B, BLOCK_X, BLOCK_Y, 1)>>>(
             B, H, W,
-            (float3*)std::get<0>(img1),
-            (float3*)std::get<0>(img2),
+            (float3*)img1.data,
+            (float3*)img2.data,
             dL_dmap,
-            (float3*)std::get<0>(dL_dimg1),
+            (float3*)dL_dimg1.data,
             p_dm_dmu1,
             p_dm_dsigma1_sq,
             p_dm_dsigma12
@@ -2219,14 +2210,14 @@ void fused_ssim_backward(
         (inplace ? memory_efficient_ssim_backward_kernel<true> : memory_efficient_ssim_backward_kernel<false>)
         <<<_LAUNCH_ARGS_3D(W, H, B, BLOCK_X_ME, BLOCK_Y_ME, 1)>>>(
             B, H, W,
-            SsimImg{(const void*)std::get<0>(img1), PixelFormat::F32},
-            SsimImg{(const void*)std::get<0>(img2), PixelFormat::F32},
+            SsimImg{(const void*)img1.data, PixelFormat::F32},
+            SsimImg{(const void*)img2.data, PixelFormat::F32},
             nullptr,
             /*B_mask=*/0, /*H_mask=*/0, /*W_mask=*/0,
             /*sat=*/-1.0f,
             /*mask_w=*/nullptr,
             dL_dmap,
-            (float3*)std::get<0>(dL_dimg1),
+            (float3*)dL_dimg1.data,
             nullptr, 1.0f, nullptr, false
         );
     }
@@ -2291,20 +2282,20 @@ static void _launch_ssim_bt(
 // accumulate gradient into dL_dimg1, optionally write loss map.
 // Internal: not exported through the auto-header generator.
 static inline void _launch_fused_ssim_inplace(
-    TorchTensorView img1,
-    TorchTensorView img2,
-    TorchTensorView mask,
+    BufferView<4> img1,
+    BufferView<4> img2,
+    BufferView<4> mask,
     float dL_dmap,
-    TorchTensorView dL_dimg1,
+    BufferView<4> dL_dimg1,
     float* ssim_buf,                // non-null to receive SSIM scalar
-    TorchTensorView ssim_loss_map,
+    BufferView<4> ssim_loss_map,
     float ssim_loss_map_weight,
     int ssim_loss_map_mode,
     float saturation_threshold,
     float blur_tolerance,
     const float* clip_keep
 ) {
-    const auto& s = std::get<2>(img1);
+    const auto& s = img1.shape;
     int B = s[0], H = s[1], W = s[2];
     // Mask's [B, H, W] may differ from img1's (e.g. broadcast mask or
     // GT-resolution mask paired with renders at a different resolution).
@@ -2313,16 +2304,14 @@ static inline void _launch_fused_ssim_inplace(
     uint8_t* mask_ptr = _nullable_u8(mask);
     int B_mask = 0, H_mask = 0, W_mask = 0;
     if (mask_ptr != nullptr) {
-        const auto& ms = std::get<2>(mask);
-        if (ms.size() >= 3) {
-            B_mask = (int)ms[0];
-            H_mask = (int)ms[1];
-            W_mask = (int)ms[2];
-        }
+        const auto& ms = mask.shape;
+        B_mask = (int)ms[0];
+        H_mask = (int)ms[1];
+        W_mask = (int)ms[2];
     }
 
-    const SsimImg p_img1{(const void*)std::get<0>(img1), pixel_format(img1)};
-    const SsimImg p_img2{(const void*)std::get<0>(img2), pixel_format(img2)};
+    const SsimImg p_img1{(const void*)img1.data, pixel_format(img1)};
+    const SsimImg p_img2{(const void*)img2.data, pixel_format(img2)};
     // Without an image mask the clip coverage is the whole coverage.
     const float* mask_w = clip_keep && mask_ptr == nullptr
         ? clip_keep
@@ -2347,7 +2336,7 @@ static inline void _launch_fused_ssim_inplace(
             saturation_threshold,
             mask_w,
             dL_dmap,
-            (float3*)std::get<0>(dL_dimg1),
+            (float3*)dL_dimg1.data,
             ssim_buf,
             ssim_loss_map_weight,
             _nullable_f(ssim_loss_map),
@@ -2371,34 +2360,34 @@ static inline void _launch_fused_ssim_inplace(
 // `sat` positive, not clipped in the photo `img2`. Lives in SsimMaskWeight.
 /*[AutoHeaderGeneratorExport]*/
 const float* ssim_keep_coverage(
-    TorchTensorView img1,           // [B, H, W, 3]
-    TorchTensorView img2,           // [B, H, W, 3]
-    TorchTensorView mask,           // [B, H, W] bool, or null
+    BufferView<4> img1,           // [B, H, W, 3]
+    BufferView<4> img2,           // [B, H, W, 3]
+    BufferView<4> mask,           // [B, H, W] bool, or null
     float saturation_threshold
 ) {
-    const auto& s = std::get<2>(img1);
+    const auto& s = img1.shape;
     uint8_t* mask_ptr = _nullable_u8(mask);
     int B_mask = 0, H_mask = 0, W_mask = 0;
-    if (mask_ptr != nullptr && std::get<2>(mask).size() >= 3) {
-        const auto& ms = std::get<2>(mask);
+    if (mask_ptr != nullptr) {
+        const auto& ms = mask.shape;
         B_mask = (int)ms[0]; H_mask = (int)ms[1]; W_mask = (int)ms[2];
     }
     return _ssim_mask_coverage(
         (int)s[0], (int)s[1], (int)s[2],
-        SsimImg{(const void*)std::get<0>(img1), pixel_format(img1)},
-        SsimImg{(const void*)std::get<0>(img2), pixel_format(img2)},
+        SsimImg{(const void*)img1.data, pixel_format(img1)},
+        SsimImg{(const void*)img2.data, pixel_format(img2)},
         saturation_threshold, mask_ptr, B_mask, H_mask, W_mask);
 }
 
 /*[AutoHeaderGeneratorExport]*/
 float fused_ssim_inplace(
-    TorchTensorView img1,           // [B, H, W, 3]
-    TorchTensorView img2,           // [B, H, W, 3]
-    TorchTensorView mask,           // [B, H, W] bool, or null
+    BufferView<4> img1,           // [B, H, W, 3]
+    BufferView<4> img2,           // [B, H, W, 3]
+    BufferView<4> mask,           // [B, H, W] bool, or null
     float dL_dmap,
-    TorchTensorView dL_dimg1,       // [B, H, W, 3] output (accumulated)
+    BufferView<4> dL_dimg1,       // [B, H, W, 3] output (accumulated)
     bool return_ssim_val,
-    TorchTensorView ssim_loss_map,  // [B, H, W, 1] output, or null
+    BufferView<4> ssim_loss_map,  // [B, H, W, 1] output, or null
     float ssim_loss_map_weight,
     int ssim_loss_map_mode,
     // Positive: a pixel whose photo `img2` reaches it in any channel drops
@@ -2430,12 +2419,12 @@ float fused_ssim_inplace(
 
 /*[AutoHeaderGeneratorExport]*/
 float fused_ssim_inplace_async(
-    TorchTensorView img1,
-    TorchTensorView img2,
-    TorchTensorView mask,
+    BufferView<4> img1,
+    BufferView<4> img2,
+    BufferView<4> mask,
     float dL_dmap,
-    TorchTensorView dL_dimg1,
-    TorchTensorView ssim_loss_map,
+    BufferView<4> dL_dimg1,
+    BufferView<4> ssim_loss_map,
     float ssim_loss_map_weight,
     int ssim_loss_map_mode,
     float saturation_threshold,
@@ -2458,30 +2447,28 @@ float fused_ssim_inplace_async(
 }
 
 static inline void _launch_fused_scielab_inplace(
-    TorchTensorView img1,
-    TorchTensorView img2,
-    TorchTensorView mask,
+    BufferView<4> img1,
+    BufferView<4> img2,
+    BufferView<4> mask,
     float dL_dmap,
-    TorchTensorView dL_dimg1,
+    BufferView<4> dL_dimg1,
     float* val_buf,
-    TorchTensorView loss_map,
+    BufferView<4> loss_map,
     float loss_map_weight,
     float saturation_threshold
 ) {
-    const auto& s = std::get<2>(img1);
+    const auto& s = img1.shape;
     int B = s[0], H = s[1], W = s[2];
     uint8_t* mask_ptr = _nullable_u8(mask);
     int B_mask = 0, H_mask = 0, W_mask = 0;
     if (mask_ptr != nullptr) {
-        const auto& ms = std::get<2>(mask);
-        if (ms.size() >= 3) {
-            B_mask = (int)ms[0];
-            H_mask = (int)ms[1];
-            W_mask = (int)ms[2];
-        }
+        const auto& ms = mask.shape;
+        B_mask = (int)ms[0];
+        H_mask = (int)ms[1];
+        W_mask = (int)ms[2];
     }
-    const SsimImg p_img1{(const void*)std::get<0>(img1), pixel_format(img1)};
-    const SsimImg p_img2{(const void*)std::get<0>(img2), pixel_format(img2)};
+    const SsimImg p_img1{(const void*)img1.data, pixel_format(img1)};
+    const SsimImg p_img2{(const void*)img2.data, pixel_format(img2)};
 
     float3* cov = nullptr;
     if (mask_ptr != nullptr || saturation_threshold > 0.0f) {
@@ -2518,13 +2505,13 @@ static inline void _launch_fused_scielab_inplace(
 // when not asked for. dL_dimg1 and loss_map may each be null.
 /*[AutoHeaderGeneratorExport]*/
 float fused_scielab_inplace(
-    TorchTensorView img1,           // [B, H, W, 3], sRGB-encoded
-    TorchTensorView img2,           // [B, H, W, 3]
-    TorchTensorView mask,           // [B, H, W] bool, or null
+    BufferView<4> img1,           // [B, H, W, 3], sRGB-encoded
+    BufferView<4> img2,           // [B, H, W, 3]
+    BufferView<4> mask,           // [B, H, W] bool, or null
     float dL_dmap,
-    TorchTensorView dL_dimg1,       // [B, H, W, 3] output (accumulated)
+    BufferView<4> dL_dimg1,       // [B, H, W, 3] output (accumulated)
     bool return_val,
-    TorchTensorView loss_map,       // [B, H, W, 1] output (accumulated)
+    BufferView<4> loss_map,       // [B, H, W, 1] output (accumulated)
     float loss_map_weight,
     float saturation_threshold
 ) {
@@ -2545,12 +2532,12 @@ float fused_scielab_inplace(
 
 /*[AutoHeaderGeneratorExport]*/
 float fused_scielab_inplace_async(
-    TorchTensorView img1,
-    TorchTensorView img2,
-    TorchTensorView mask,
+    BufferView<4> img1,
+    BufferView<4> img2,
+    BufferView<4> mask,
     float dL_dmap,
-    TorchTensorView dL_dimg1,
-    TorchTensorView loss_map,
+    BufferView<4> dL_dimg1,
+    BufferView<4> loss_map,
     float loss_map_weight,
     float saturation_threshold,
     AsyncReadout<float>& readout
@@ -2566,31 +2553,29 @@ float fused_scielab_inplace_async(
 }
 
 static inline void _launch_fused_flip_inplace(
-    TorchTensorView img1,
-    TorchTensorView img2,
-    TorchTensorView mask,
+    BufferView<4> img1,
+    BufferView<4> img2,
+    BufferView<4> mask,
     float dL_dmap,
-    TorchTensorView dL_dimg1,
+    BufferView<4> dL_dimg1,
     float* val_buf,
-    TorchTensorView loss_map,
+    BufferView<4> loss_map,
     float loss_map_weight,
     bool map_features,
     float saturation_threshold
 ) {
-    const auto& s = std::get<2>(img1);
+    const auto& s = img1.shape;
     int B = s[0], H = s[1], W = s[2];
     uint8_t* mask_ptr = _nullable_u8(mask);
     int B_mask = 0, H_mask = 0, W_mask = 0;
     if (mask_ptr != nullptr) {
-        const auto& ms = std::get<2>(mask);
-        if (ms.size() >= 3) {
-            B_mask = (int)ms[0];
-            H_mask = (int)ms[1];
-            W_mask = (int)ms[2];
-        }
+        const auto& ms = mask.shape;
+        B_mask = (int)ms[0];
+        H_mask = (int)ms[1];
+        W_mask = (int)ms[2];
     }
-    const SsimImg p_img1{(const void*)std::get<0>(img1), pixel_format(img1)};
-    const SsimImg p_img2{(const void*)std::get<0>(img2), pixel_format(img2)};
+    const SsimImg p_img1{(const void*)img1.data, pixel_format(img1)};
+    const SsimImg p_img2{(const void*)img2.data, pixel_format(img2)};
 
     uint4* cov = nullptr;
     if (mask_ptr != nullptr || saturation_threshold > 0.0f) {
@@ -2627,13 +2612,13 @@ static inline void _launch_fused_flip_inplace(
 // map_features maps the feature error alone. dL_dimg1, loss_map may be null.
 /*[AutoHeaderGeneratorExport]*/
 float fused_flip_inplace(
-    TorchTensorView img1,           // [B, H, W, 3], sRGB-encoded
-    TorchTensorView img2,           // [B, H, W, 3]
-    TorchTensorView mask,           // [B, H, W] bool, or null
+    BufferView<4> img1,           // [B, H, W, 3], sRGB-encoded
+    BufferView<4> img2,           // [B, H, W, 3]
+    BufferView<4> mask,           // [B, H, W] bool, or null
     float dL_dmap,
-    TorchTensorView dL_dimg1,       // [B, H, W, 3] output (accumulated)
+    BufferView<4> dL_dimg1,       // [B, H, W, 3] output (accumulated)
     bool return_val,
-    TorchTensorView loss_map,       // [B, H, W, 1] output (accumulated)
+    BufferView<4> loss_map,       // [B, H, W, 1] output (accumulated)
     float loss_map_weight,
     bool map_features,
     float saturation_threshold
@@ -2656,12 +2641,12 @@ float fused_flip_inplace(
 
 /*[AutoHeaderGeneratorExport]*/
 float fused_flip_inplace_async(
-    TorchTensorView img1,
-    TorchTensorView img2,
-    TorchTensorView mask,
+    BufferView<4> img1,
+    BufferView<4> img2,
+    BufferView<4> mask,
     float dL_dmap,
-    TorchTensorView dL_dimg1,
-    TorchTensorView loss_map,
+    BufferView<4> dL_dimg1,
+    BufferView<4> loss_map,
     float loss_map_weight,
     bool map_features,
     float saturation_threshold,

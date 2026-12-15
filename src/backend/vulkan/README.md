@@ -550,8 +550,8 @@ the engine level.
   visualizer — frustum geometry, LBVH build (morton keys over
   `backend::sort_pairs<int64,int32>` bits 0..63, Karras internal nodes,
   bottom-up AABBs), depth min/max, the annotate/colormap/overlay blit, the
-  thumbnail capture, and both entry points (`engine_blit_view` cached path +
-  legacy `blit_train_cameras_tensor`). Portability substitutions: float
+  thumbnail capture, and the `engine_blit_view` entry point. Portability
+  substitutions: float
   atomicMin/Max as InterlockedMin/Max over an ORDER-PRESERVING u32 mapping
   (exact; tree AABBs unmapped by a small pass, min_max decoded by the
   consumer), the 8x4 warp-ballot gray fit as a groupshared serial reduction

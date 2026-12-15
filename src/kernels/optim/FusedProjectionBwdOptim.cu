@@ -112,28 +112,28 @@ inline void launch_fused_projection_bwd_optimizer_3dgs_kernel(
     const int64_t N,
     const ColorBasis& color,
     const uint32_t num_sh_buffer,
-    std::vector<DeviceTensorFloatND> splats_world,
-    TorchTensorView viewmats,  // [..., C, 4, 4]
-    TorchTensorView intrins,  // [..., C, 4], fx, fy, cx, cy
+    std::vector<DeviceTensorFloat2D> splats_world,
+    const DeviceTensor2D<float4>& viewmats,  // [..., C, 4, 4]
+    const DeviceVector<float4>& intrins,  // [..., C, 4], fx, fy, cx, cy
     const uint32_t image_width,
     const uint32_t image_height,
     const CameraModelType camera_model,
     const CameraDistortionType distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     // fwd outputs
     DeviceVector<int32_t> camera_ids,
     DeviceVector<int32_t> gaussian_ids,
     DeviceTensor2D<uint2> aabb,
     // grad outputs
-    const std::vector<DeviceTensorFloatND> v_splats_world,
-    const std::vector<DeviceTensorFloatND> v_splats_screen,
+    const std::vector<DeviceTensorFloat2D> v_splats_world,
+    const std::vector<DeviceTensorFloat2D> v_splats_screen,
     // optimizer states
-    const std::vector<DeviceTensorFloatND> g1_splats_world,
-    const std::vector<DeviceTensorFloatND> g2_splats_world,
-    const std::optional<TorchTensorView> sh_packed,         // AoS packed SH state
-    const std::optional<TorchTensorView> sh_quant_bounds,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::vector<DeviceTensorFloat2D> g1_splats_world,
+    const std::vector<DeviceTensorFloat2D> g2_splats_world,
+    const std::optional<DeviceVector<uint8_t>>& sh_packed,         // AoS packed SH state
+    const std::optional<DeviceVector<float4>>& sh_quant_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     NonShQuantState non_sh,
     SplatVisitState visit, ProjectiveDepthOptim depth,
     // optimizer params
@@ -161,9 +161,9 @@ inline void launch_fused_projection_bwd_optimizer_3dgs_kernel(
     const float eps_tr,
     const bool sh_relative_step,
     const int32_t scalar_step,
-    const std::optional<TorchTensorView> steps
+    const std::optional<DeviceVector<int32_t>>& steps
 ) {
-    uint32_t C = (uint32_t)std::get<2>(viewmats)[0]; // number of cameras (first dim)
+    uint32_t C = (uint32_t)viewmats.size<0>(); // number of cameras (first dim)
     // Note: viewmats shape is [C, 4, 4], so index 0 = C
 
     if (N == 0)
@@ -187,9 +187,9 @@ inline void launch_fused_projection_bwd_optimizer_3dgs_kernel(
         CHECK_DEVICE_ERROR(cudaGetLastError());
     }
 
-    const float* viewmats_ptr = (const float*)std::get<0>(viewmats);
-    const float4* intrins_ptr = (const float4*)std::get<0>(intrins);
-    const int32_t* steps_ptr = steps.has_value() ? (const int32_t*)std::get<0>(steps.value()) : nullptr;
+    const float* viewmats_ptr = (const float*)viewmats.data_ptr();
+    const float4* intrins_ptr = intrins.data_ptr();
+    const int32_t* steps_ptr = steps.has_value() ? steps->data_ptr() : nullptr;
     typename SplatPrimitive::WorldBuffer world(splats_world);
     world.set_color(color, num_sh_buffer);
 
@@ -203,10 +203,10 @@ inline void launch_fused_projection_bwd_optimizer_3dgs_kernel(
             v_splats_world, \
             v_splats_screen, \
             g1_splats_world, g2_splats_world, \
-            sh_packed.has_value() ? (const uint8_t*)std::get<0>(sh_packed.value()) : nullptr, \
-            sh_quant_bounds.has_value() ? (float4*)std::get<0>(sh_quant_bounds.value()) : nullptr, \
-            sh_value_packed.has_value() ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr, \
-            sh_value_bounds.has_value() ? (float2*)std::get<0>(sh_value_bounds.value()) : nullptr, \
+            sh_packed.has_value() ? sh_packed->data_ptr() : nullptr, \
+            sh_quant_bounds.has_value() ? sh_quant_bounds->data_ptr() : nullptr, \
+            sh_value_packed.has_value() ? sh_value_packed->data_ptr() : nullptr, \
+            sh_value_bounds.has_value() ? sh_value_bounds->data_ptr() : nullptr, \
             non_sh, visit, depth, \
             /*v_viewmats.has_value() ? v_viewmats.value().data_ptr<float>() : nullptr */ \
             radii.data_ptr(), \
@@ -250,28 +250,28 @@ static inline void _fused_projection_bwd_optimizer_dispatch(
     // fwd inputs
     const int64_t num_splats,
     const ColorBasis& color,
-    std::vector<DeviceTensorFloatND> splats_world,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    std::vector<DeviceTensorFloat2D> splats_world,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     // fwd outputs
     const DeviceVector<int32_t> camera_ids,
     const DeviceVector<int32_t> gaussian_ids,
     DeviceTensor2D<uint2> aabb,
     // grad outputs
-    const std::vector<DeviceTensorFloatND> v_splats_world,
-    const std::vector<DeviceTensorFloatND> v_splats_screen,
+    const std::vector<DeviceTensorFloat2D> v_splats_world,
+    const std::vector<DeviceTensorFloat2D> v_splats_screen,
     // optimizer states
-    const std::vector<DeviceTensorFloatND> g1_splats_world,
-    const std::vector<DeviceTensorFloatND> g2_splats_world,
-    const std::optional<TorchTensorView> sh_packed,
-    const std::optional<TorchTensorView> sh_quant_bounds,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::vector<DeviceTensorFloat2D> g1_splats_world,
+    const std::vector<DeviceTensorFloat2D> g2_splats_world,
+    const std::optional<DeviceVector<uint8_t>>& sh_packed,
+    const std::optional<DeviceVector<float4>>& sh_quant_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     NonShQuantState non_sh,
     SplatVisitState visit, ProjectiveDepthOptim depth,
     // optimizer params
@@ -300,12 +300,12 @@ static inline void _fused_projection_bwd_optimizer_dispatch(
     bool color_trust_linear,
     float eps_tr,
     bool sh_relative_step,
-    std::variant<int32_t, TorchTensorView> step,
+    std::variant<int32_t, DeviceVector<int32_t>> step,
     int quantization_level
 ) {
     int32_t scalar_step = std::get_if<int32_t>(&step) ? std::get<int32_t>(step) : -1;
-    std::optional<TorchTensorView> steps_view = std::get_if<TorchTensorView>(&step) ?
-        (std::optional<TorchTensorView>)std::get<TorchTensorView>(step) : std::nullopt;
+    std::optional<DeviceVector<int32_t>> steps_view = std::get_if<DeviceVector<int32_t>>(&step) ?
+        std::optional<DeviceVector<int32_t>>(std::get<DeviceVector<int32_t>>(step)) : std::nullopt;
 
     // The packed SH-Adam buffer is sized for the whole row (engine().num_sh,
     // lobes included) and is indexed with that stride whatever the warmup.
@@ -398,25 +398,25 @@ static inline void _fused_projection_bwd_optimizer_dispatch(
 void fused_projection_bwd_optimizer_3dgs(
     const int64_t num_splats,
     const ColorBasis color,
-    std::vector<DeviceTensorFloatND> splats_world,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    std::vector<DeviceTensorFloat2D> splats_world,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     const DeviceVector<int32_t> camera_ids,
     const DeviceVector<int32_t> gaussian_ids,
     DeviceTensor2D<uint2> aabb,
-    const std::vector<DeviceTensorFloatND> v_splats_world,
-    const std::vector<DeviceTensorFloatND> v_splats_screen,
-    const std::vector<DeviceTensorFloatND> g1_splats_world,
-    const std::vector<DeviceTensorFloatND> g2_splats_world,
-    const std::optional<TorchTensorView> sh_packed,
-    const std::optional<TorchTensorView> sh_quant_bounds,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::vector<DeviceTensorFloat2D> v_splats_world,
+    const std::vector<DeviceTensorFloat2D> v_splats_screen,
+    const std::vector<DeviceTensorFloat2D> g1_splats_world,
+    const std::vector<DeviceTensorFloat2D> g2_splats_world,
+    const std::optional<DeviceVector<uint8_t>>& sh_packed,
+    const std::optional<DeviceVector<float4>>& sh_quant_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     NonShQuantState non_sh,
     SplatVisitState visit, ProjectiveDepthOptim depth,
     DeviceVector<float> radii,
@@ -444,7 +444,7 @@ void fused_projection_bwd_optimizer_3dgs(
     bool color_trust_linear,
     float eps_tr,
     bool sh_relative_step,
-    std::variant<int32_t, TorchTensorView> step,
+    std::variant<int32_t, DeviceVector<int32_t>> step,
     int quantization_level
 ) {
     _fused_projection_bwd_optimizer_dispatch<Vanilla3DGS>(
@@ -468,25 +468,25 @@ void fused_projection_bwd_optimizer_3dgs(
 void fused_projection_bwd_optimizer_mip(
     const int64_t num_splats,
     const ColorBasis color,
-    std::vector<DeviceTensorFloatND> splats_world,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    std::vector<DeviceTensorFloat2D> splats_world,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     const DeviceVector<int32_t> camera_ids,
     const DeviceVector<int32_t> gaussian_ids,
     DeviceTensor2D<uint2> aabb,
-    const std::vector<DeviceTensorFloatND> v_splats_world,
-    const std::vector<DeviceTensorFloatND> v_splats_screen,
-    const std::vector<DeviceTensorFloatND> g1_splats_world,
-    const std::vector<DeviceTensorFloatND> g2_splats_world,
-    const std::optional<TorchTensorView> sh_packed,
-    const std::optional<TorchTensorView> sh_quant_bounds,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::vector<DeviceTensorFloat2D> v_splats_world,
+    const std::vector<DeviceTensorFloat2D> v_splats_screen,
+    const std::vector<DeviceTensorFloat2D> g1_splats_world,
+    const std::vector<DeviceTensorFloat2D> g2_splats_world,
+    const std::optional<DeviceVector<uint8_t>>& sh_packed,
+    const std::optional<DeviceVector<float4>>& sh_quant_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     NonShQuantState non_sh,
     SplatVisitState visit, ProjectiveDepthOptim depth,
     DeviceVector<float> radii,
@@ -514,7 +514,7 @@ void fused_projection_bwd_optimizer_mip(
     bool color_trust_linear,
     float eps_tr,
     bool sh_relative_step,
-    std::variant<int32_t, TorchTensorView> step,
+    std::variant<int32_t, DeviceVector<int32_t>> step,
     int quantization_level
 ) {
     _fused_projection_bwd_optimizer_dispatch<MipSplatting>(
@@ -538,25 +538,25 @@ void fused_projection_bwd_optimizer_mip(
 void fused_projection_bwd_optimizer_3dgut(
     const int64_t num_splats,
     const ColorBasis color,
-    std::vector<DeviceTensorFloatND> splats_world,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    std::vector<DeviceTensorFloat2D> splats_world,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     const DeviceVector<int32_t> camera_ids,
     const DeviceVector<int32_t> gaussian_ids,
     DeviceTensor2D<uint2> aabb,
-    const std::vector<DeviceTensorFloatND> v_splats_world,
-    const std::vector<DeviceTensorFloatND> v_splats_screen,
-    const std::vector<DeviceTensorFloatND> g1_splats_world,
-    const std::vector<DeviceTensorFloatND> g2_splats_world,
-    const std::optional<TorchTensorView> sh_packed,
-    const std::optional<TorchTensorView> sh_quant_bounds,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::vector<DeviceTensorFloat2D> v_splats_world,
+    const std::vector<DeviceTensorFloat2D> v_splats_screen,
+    const std::vector<DeviceTensorFloat2D> g1_splats_world,
+    const std::vector<DeviceTensorFloat2D> g2_splats_world,
+    const std::optional<DeviceVector<uint8_t>>& sh_packed,
+    const std::optional<DeviceVector<float4>>& sh_quant_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     NonShQuantState non_sh,
     SplatVisitState visit, ProjectiveDepthOptim depth,
     DeviceVector<float> radii,
@@ -584,7 +584,7 @@ void fused_projection_bwd_optimizer_3dgut(
     bool color_trust_linear,
     float eps_tr,
     bool sh_relative_step,
-    std::variant<int32_t, TorchTensorView> step,
+    std::variant<int32_t, DeviceVector<int32_t>> step,
     int quantization_level
 ) {
     _fused_projection_bwd_optimizer_dispatch<Vanilla3DGUT>(

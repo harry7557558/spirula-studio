@@ -36,14 +36,14 @@ void quantile_of_abs_of_finite_elements_tensor(
 
 
 void normalize_clip_map_inplace_tensor(
-    TorchTensorView data,  // [B, ...], rows normalized independently
+    const DeviceTensor3D<float>& data,  // [B, H, W], rows normalized independently
     bool normalize_median,
     float clip_quantile,
     float power,
     // The learned score's rendered map, same shape: the result is then the
     // map, conditioned but not powered, over it -- the ratio the score update
     // reads (docs/notes/learned-densify-score.md). Null skips.
-    TorchTensorView fit
+    const DeviceTensor3D<float>& fit
 );
 
 
@@ -85,7 +85,7 @@ void cov_scale_init_tensor(
     DeviceVector<int2> sizes,  // [C, 2], int32
     DeviceVector<float4> intrins,  // [C, 4]
     DeviceVector<float4> viewmats,  // [C, 4, 4] as 4*C float4 elements
-    TorchTensorView dist_coeffs, // [C, 8]
+    const DeviceTensor2D<float>& dist_coeffs, // [C, 8]
     DeviceVector<float> log_scales  // [N, 1] output
 );
 
@@ -159,7 +159,7 @@ void visit_camera_stats_tensor(
     bool packed,
     DeviceVector<int32_t> camera_ids,
     DeviceVector<int32_t> gaussian_ids,
-    DeviceTensorFloatND v_screen,    // packed screen-gradient rows
+    DeviceTensorFloat2D v_screen,    // packed screen-gradient rows
     int row_stride,
     int opac_offset,
     DeviceVector<uint32_t> visit_counters,
@@ -316,7 +316,7 @@ void smoothed_laplacian_edge_filter_tensor(
 
 void canny_edge_filter_tensor(
     DeviceTensor3D<float3> img_in,
-    TorchTensorView mask,
+    const DeviceTensor3D<uint8_t>& mask,  // [B, Hm, Wm], or null
     DeviceTensor3D<float> img_out
 );
 
@@ -324,7 +324,7 @@ void canny_edge_filter_tensor(
 void robust_canny_residual_tensor(
     DeviceTensor3D<float3> render,   // [B, H, W, 3]
     DeviceTensor3D<float3> ref,      // [B, H, W, 3]
-    TorchTensorView mask,
+    const DeviceTensor3D<uint8_t>& mask,  // [B, Hm, Wm], or null
     float quantile,                  // Tukey cutoff = per-image q-quantile of |r|
     DeviceTensor3D<float> img_out    // [B, H, W, 1] -- written (not added)
 );

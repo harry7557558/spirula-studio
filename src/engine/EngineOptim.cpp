@@ -367,12 +367,11 @@ void engine_ensure_optim_state(int sh_optim_bits, int sh_value_bits,
 }
 
 
-// Build a [N, P]-shaped DeviceTensorFloatND view over a raw float buffer used
+// Build a [N, P]-shaped DeviceTensorFloat2D view over a raw float buffer used
 // for the per-attribute Adam state (g1/g2). Mirrors the layout produced by
-// `DeviceTensorFloatND(DeviceVector<floatK>)`.
-static inline DeviceTensorFloatND _fnd_view(float* ptr, int64_t N, int64_t P) {
-    TorchTensorView tv((uint64_t)ptr, 4, {N, P, 1LL});
-    return DeviceTensorFloatND(tv);
+// `DeviceTensorFloat2D(DeviceVector<floatK>)`.
+static inline DeviceTensorFloat2D _fnd_view(float* ptr, int64_t N, int64_t P) {
+    return DeviceTensor2D<float>(ptr, N, P);
 }
 
 
@@ -477,8 +476,7 @@ void engine_observe_projective_depth() {
             VramCategory::Splat, kProjectiveBoundStep,
             (size_t)s.cur_num_splats * sizeof(float), PoolPhase::RasterBwd);
         backend::memset_async(bound, 0, s.cur_num_splats * sizeof(float));
-        s.projective_angular_bound = DeviceVector<float>(std::make_tuple(
-            (uint64_t)bound, (uint32_t)sizeof(float), std::vector<int64_t>{s.cur_num_splats, 1}));
+        s.projective_angular_bound = DeviceVector<float>((float*)bound, s.cur_num_splats);
         depth.angular_bound = bound;
     }
     bool gut = engine_primitive_eval3d(s.primitive);
@@ -505,25 +503,25 @@ void engine_fused_proj_bwd_optim_step(int step, const OptimConfig& cfg) {
     // 3DGUT adds raster world gradients; 3DGS/Mip receive only projection
     // gradients, plus the PCA regularizer's when it ran. Null channels are
     // guarded by both raster stores and fused projection loads.
-    std::vector<DeviceTensorFloatND> v_splats_w;
+    std::vector<DeviceTensorFloat2D> v_splats_w;
     const auto& pca = engine().pca_reg;
     if (engine().grad.means.data_ptr() != nullptr) {
         v_splats_w = {
-            DeviceTensorFloatND(engine().grad.means),         // [N, 3]
-            DeviceTensorFloatND(engine().grad.quats),         // [N, 4]
-            DeviceTensorFloatND(engine().grad.scales),        // [N, 3]
-            pca.v_opacities.data_ptr() ? DeviceTensorFloatND(pca.v_opacities) : DeviceTensorFloatND(),
-            DeviceTensorFloatND(),                            // features_dc -- null
-            DeviceTensorFloatND(),                            // features_sh -- null
+            DeviceTensorFloat2D(engine().grad.means),         // [N, 3]
+            DeviceTensorFloat2D(engine().grad.quats),         // [N, 4]
+            DeviceTensorFloat2D(engine().grad.scales),        // [N, 3]
+            pca.v_opacities.data_ptr() ? DeviceTensorFloat2D(pca.v_opacities) : DeviceTensorFloat2D(),
+            DeviceTensorFloat2D(),                            // features_dc -- null
+            DeviceTensorFloat2D(),                            // features_sh -- null
         };
     } else if (pca.v_means.data_ptr() != nullptr) {
         v_splats_w = {
-            DeviceTensorFloatND(pca.v_means),
-            pca.v_quats.data_ptr() ? DeviceTensorFloatND(pca.v_quats) : DeviceTensorFloatND(),
-            pca.v_scales.data_ptr() ? DeviceTensorFloatND(pca.v_scales) : DeviceTensorFloatND(),
-            pca.v_opacities.data_ptr() ? DeviceTensorFloatND(pca.v_opacities) : DeviceTensorFloatND(),
-            DeviceTensorFloatND(),
-            DeviceTensorFloatND(),
+            DeviceTensorFloat2D(pca.v_means),
+            pca.v_quats.data_ptr() ? DeviceTensorFloat2D(pca.v_quats) : DeviceTensorFloat2D(),
+            pca.v_scales.data_ptr() ? DeviceTensorFloat2D(pca.v_scales) : DeviceTensorFloat2D(),
+            pca.v_opacities.data_ptr() ? DeviceTensorFloat2D(pca.v_opacities) : DeviceTensorFloat2D(),
+            DeviceTensorFloat2D(),
+            DeviceTensorFloat2D(),
         };
     }
 
@@ -534,14 +532,14 @@ void engine_fused_proj_bwd_optim_step(int step, const OptimConfig& cfg) {
     // SH g1/g2 view: zero-shaped empty view when quantized SH is active so
     // the kernel takes its quant path (driven by sh_packed != nullptr).
     const bool quantize_sh = (cfg.sh_optim_bits != 32);
-    DeviceTensorFloatND g1_sh = quantize_sh
-        ? DeviceTensorFloatND()
+    DeviceTensorFloat2D g1_sh = quantize_sh
+        ? DeviceTensorFloat2D()
         : _fnd_view((float*)engine().optim.g1_features_sh.data_ptr(), M, K3);
-    DeviceTensorFloatND g2_sh = quantize_sh
-        ? DeviceTensorFloatND()
+    DeviceTensorFloat2D g2_sh = quantize_sh
+        ? DeviceTensorFloat2D()
         : _fnd_view((float*)engine().optim.g2_features_sh.data_ptr(), M, K3);
 
-    std::vector<DeviceTensorFloatND> g1 = {
+    std::vector<DeviceTensorFloat2D> g1 = {
         _fnd_view((float*)engine().optim.g1_means.data_ptr(),       M, 3),
         _fnd_view((float*)engine().optim.g1_quats.data_ptr(),       M, 4),
         _fnd_view((float*)engine().optim.g1_scales.data_ptr(),      M, 3),
@@ -549,7 +547,7 @@ void engine_fused_proj_bwd_optim_step(int step, const OptimConfig& cfg) {
         _fnd_view((float*)engine().optim.g1_features_dc.data_ptr(), M, 3),
         g1_sh,
     };
-    std::vector<DeviceTensorFloatND> g2 = {
+    std::vector<DeviceTensorFloat2D> g2 = {
         _fnd_view((float*)engine().optim.g2_means.data_ptr(),       M, 3),
         _fnd_view((float*)engine().optim.g2_quats.data_ptr(),       M, 4),
         _fnd_view((float*)engine().optim.g2_scales.data_ptr(),      M, 3),
@@ -559,22 +557,20 @@ void engine_fused_proj_bwd_optim_step(int step, const OptimConfig& cfg) {
     };
 
     // SH quantization: pass packed-byte + per-block bounds when active.
-    std::optional<TorchTensorView> sh_packed_opt   = std::nullopt;
-    std::optional<TorchTensorView> sh_bounds_opt   = std::nullopt;
+    std::optional<DeviceVector<uint8_t>> sh_packed_opt   = std::nullopt;
+    std::optional<DeviceVector<float4>> sh_bounds_opt   = std::nullopt;
     if (quantize_sh && engine().optim.sh_quant_state_fpbo.initialized()) {
         auto& qs = engine().optim.sh_quant_state_fpbo;
-        sh_packed_opt = TorchTensorView(
-            (uint64_t)qs.packed_ptr(), 1, {qs.packed_bytes()});
-        sh_bounds_opt = TorchTensorView(
-            (uint64_t)qs.bounds_ptr(), 4, {qs.n_bounds, 4LL});
+        sh_packed_opt = DeviceVector<uint8_t>(qs.packed_ptr(), qs.packed_bytes());
+        sh_bounds_opt = DeviceVector<float4>(qs.bounds_ptr(), qs.n_bounds);
     }
 
     // Per-splat bias correction: increment all steps by 1 before use.
-    std::variant<int32_t, TorchTensorView> step_arg;
+    std::variant<int32_t, DeviceVector<int32_t>> step_arg;
     if (cfg.use_per_splat_bias_correction) {
         increment_int32_inplace(engine().optim.bias_correction_steps,
                                 engine().max_num_splats);
-        step_arg = _dv_tv(engine().optim.bias_correction_steps);
+        step_arg = engine().optim.bias_correction_steps;
     } else {
         step_arg = (int32_t)(step + 1);
     }
@@ -592,20 +588,16 @@ void engine_fused_proj_bwd_optim_step(int step, const OptimConfig& cfg) {
     // FPBO kernel expects the per-splat-block layout (1 float2 per 256 splats)
     // -- the allocation in _ensure_optim_state above set that up in
     // engine().world.features_sh_quant{8,16}_fpbo.
-    std::optional<TorchTensorView> sh_value_packed_opt = std::nullopt;
-    std::optional<TorchTensorView> sh_value_bounds_opt = std::nullopt;
+    std::optional<DeviceVector<uint8_t>> sh_value_packed_opt = std::nullopt;
+    std::optional<DeviceVector<float2>> sh_value_bounds_opt = std::nullopt;
     if (cfg.sh_value_bits == 8 && engine().world.features_sh_quant8_fpbo.initialized()) {
         auto& vq = engine().world.features_sh_quant8_fpbo;
-        sh_value_packed_opt = TorchTensorView(
-            (uint64_t)vq.packed_ptr(), 1, {vq.packed_bytes()});
-        sh_value_bounds_opt = TorchTensorView(
-            (uint64_t)vq.bounds_ptr(), 4, {vq.n_bounds, 2LL});
+        sh_value_packed_opt = DeviceVector<uint8_t>(vq.packed_ptr(), vq.packed_bytes());
+        sh_value_bounds_opt = DeviceVector<float2>(vq.bounds_ptr(), vq.n_bounds);
     } else if (cfg.sh_value_bits == 16 && engine().world.features_sh_quant16_fpbo.initialized()) {
         auto& vq = engine().world.features_sh_quant16_fpbo;
-        sh_value_packed_opt = TorchTensorView(
-            (uint64_t)vq.packed_ptr(), 1, {vq.packed_bytes()});
-        sh_value_bounds_opt = TorchTensorView(
-            (uint64_t)vq.bounds_ptr(), 4, {vq.n_bounds, 2LL});
+        sh_value_packed_opt = DeviceVector<uint8_t>(vq.packed_ptr(), vq.packed_bytes());
+        sh_value_bounds_opt = DeviceVector<float2>(vq.bounds_ptr(), vq.n_bounds);
     }
 
     // Densification world-grad score output. Allocated (pool-backed) only
@@ -646,13 +638,13 @@ void engine_fused_proj_bwd_optim_step(int step, const OptimConfig& cfg) {
     auto call_dispatch = [&](auto fn) {
         fn(
             N, color, splats_w,
-            _dt2d_tv(engine().camera.viewmats),
-            _dv_tv(engine().camera.intrins),
+            engine().camera.viewmats,
+            engine().camera.intrins,
             (uint32_t)engine().camera.width,
             (uint32_t)engine().camera.height,
             engine().camera.model_str,
         engine().camera.distortion_str,
-            _dt2d_tv(engine().camera.dist_coeffs),
+            engine().camera.dist_coeffs,
             engine().fwd.camera_ids,
             engine().fwd.gaussian_ids,
             aabb_q,
@@ -819,11 +811,11 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
             const int s1 = step + 1;
             const float beta1 = 0.9f, beta2 = 0.999f, eps = 1e-15f;
             (cfg.color_is_linear ? fused_adamtr_linear_rgb_optim : fused_adamtr_rgb_optim)(
-                _dv_tv(engine().world.features_dc),
-                _dv_tv(engine().grad.features_dc),
-                _dv_tv(engine().optim.g1_features_dc),
-                _dv_tv(engine().optim.g2_features_dc),
-                _dv_tv(engine().world.opacities),
+                engine().world.features_dc,
+                engine().grad.features_dc,
+                engine().optim.g1_features_dc,
+                engine().optim.g2_features_dc,
+                engine().world.opacities,
                 cfg.lr_features_dc,
                 beta1, beta2, eps, cfg.eps_tr,
                 cfg.dc_reg_weight, cfg.sh_reg_weight, s1,
@@ -831,10 +823,10 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
             );
         } else {
             fused_adam_step(N,
-                DeviceTensorFloatND(engine().world.features_dc),
-                DeviceTensorFloatND(engine().grad.features_dc),
-                DeviceTensorFloatND(engine().optim.g1_features_dc),
-                DeviceTensorFloatND(engine().optim.g2_features_dc),
+                DeviceTensorFloat2D(engine().world.features_dc),
+                DeviceTensorFloat2D(engine().grad.features_dc),
+                DeviceTensorFloat2D(engine().optim.g1_features_dc),
+                DeviceTensorFloat2D(engine().optim.g2_features_dc),
                 cfg.lr_features_dc, step + 1, per_splat_steps,
                 // fused_adam_step divides l2_reg by the parameter count;
                 // FPBO applies 2*dc_reg/3 per splat, so pre-multiply by N.
@@ -877,7 +869,7 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
         fused_adam_step_quantized_value(
             N,
             (int64_t)N * (int64_t)engine().num_sh * 3LL,
-            DeviceTensorFloatND(engine().grad.features_sh),
+            DeviceTensorFloat2D(engine().grad.features_sh),
             sh_grad_q_packed, sh_grad_q_bounds,
             engine().optim.sh_quant_state.packed_ptr(),
             engine().optim.sh_quant_state.bounds_ptr(),
@@ -893,7 +885,7 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
         fused_adam_step_quantized_value(
             N,
             (int64_t)N * (int64_t)engine().num_sh * 3LL,
-            DeviceTensorFloatND(engine().grad.features_sh),
+            DeviceTensorFloat2D(engine().grad.features_sh),
             sh_grad_q_packed, sh_grad_q_bounds,
             engine().optim.sh_quant_state.packed_ptr(),
             engine().optim.sh_quant_state.bounds_ptr(),
@@ -906,8 +898,8 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
     } else if (cfg.sh_optim_bits != 32 && engine().optim.sh_quant_state.initialized()) {
         // SH-quant (optim) only -- fp32 SH values.
         fused_adam_step_quantized(N,
-            DeviceTensorFloatND(engine().world.features_sh),
-            DeviceTensorFloatND(engine().grad.features_sh),
+            DeviceTensorFloat2D(engine().world.features_sh),
+            DeviceTensorFloat2D(engine().grad.features_sh),
             engine().optim.sh_quant_state.packed_ptr(),
             engine().optim.sh_quant_state.bounds_ptr(),
             cfg.lr_features_sh, step + 1, per_splat_steps,
@@ -918,12 +910,12 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
         const int s1 = step + 1;
         const float beta1 = 0.9f, beta2 = 0.999f, eps = 1e-15f;
         (cfg.color_is_linear ? fused_adamtr_linear_rgb_sh_optim : fused_adamtr_rgb_sh_optim)(
-            _dt2d_tv(engine().world.features_sh),
-            _dt2d_tv(engine().grad.features_sh),
-            _dt2d_tv(engine().optim.g1_features_sh),
-            _dt2d_tv(engine().optim.g2_features_sh),
-            _dv_tv(engine().world.features_dc),
-            _dv_tv(engine().world.opacities),
+            engine().world.features_sh,
+            engine().grad.features_sh,
+            engine().optim.g1_features_sh,
+            engine().optim.g2_features_sh,
+            engine().world.features_dc,
+            engine().world.opacities,
             cfg.lr_features_sh,
             beta1, beta2, eps, sh_trust.eps_tr, sh_trust.sh_relative,
             cfg.sh_reg_weight, s1, sb,
@@ -931,10 +923,10 @@ void engine_optim_step(int step, const OptimConfig& cfg) {
         );
     } else {
         fused_adam_step(N,
-            DeviceTensorFloatND(engine().world.features_sh),
-            DeviceTensorFloatND(engine().grad.features_sh),
-            DeviceTensorFloatND(engine().optim.g1_features_sh),
-            DeviceTensorFloatND(engine().optim.g2_features_sh),
+            DeviceTensorFloat2D(engine().world.features_sh),
+            DeviceTensorFloat2D(engine().grad.features_sh),
+            DeviceTensorFloat2D(engine().optim.g1_features_sh),
+            DeviceTensorFloat2D(engine().optim.g2_features_sh),
             cfg.lr_features_sh, step + 1, per_splat_steps,
             cfg.sh_reg_weight, 0.0f, sb,
             grad_scale, zero_grad);

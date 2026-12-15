@@ -29,11 +29,8 @@ struct DeviceInputs {
     }
 };
 
-TorchTensorView view(void* data, std::vector<int64_t> shape, uint32_t bytes = 4) {
-    return std::make_tuple(reinterpret_cast<uint64_t>(data), bytes, std::move(shape));
-}
-
-TorchTensorView absent() { return view(nullptr, {0}); }
+template <typename T>
+DeviceTensor3D<T> image(T* data, int64_t h, int64_t w) { return DeviceTensor3D<T>(data, 1, h, w); }
 
 struct Outcome {
     float loss;
@@ -54,35 +51,35 @@ Outcome run(int64_t h, int64_t w, int scales, bool masked,
             target[i] = 0.4f + float((i * 37) % 113) / 17.0f;
         mask[i] = i % w >= w / 2;
     }
-    auto rgb = view(inputs.upload(std::vector<float>(3 * count, 0.4f)), {1, h, w, 3});
-    auto depth = view(inputs.upload(rendered), {1, h, w, 1});
-    auto gt = reference == ReferenceDepth::Missing ? absent()
-        : view(inputs.upload(target), {1, h, w, 1});
-    auto transmittance = view(inputs.upload(std::vector<float>(count, 0.5f)), {1, h, w, 1});
-    auto alpha = masked ? view(inputs.upload(mask), {1, h, w, 1}, 1) : absent();
+    const BufferView<4> rgb(inputs.upload(std::vector<float>(3 * count, 0.4f)), 4, {1, h, w, 3});
+    auto depth = image(inputs.upload(rendered), h, w);
+    auto gt = reference == ReferenceDepth::Missing ? DeviceTensor3D<float>()
+        : image(inputs.upload(target), h, w);
+    auto transmittance = image(inputs.upload(std::vector<float>(count, 0.5f)), h, w);
+    auto alpha = masked ? image(inputs.upload(mask), h, w) : DeviceTensor3D<uint8_t>();
     std::array<float, static_cast<int>(LossWeightIndex::length)> weights{};
     weights[static_cast<int>(LossWeightIndex::DepthSup)] = weight;
     std::vector<float> upstream(static_cast<int>(LossIndex::length), 0.0f);
     upstream[static_cast<int>(LossIndex::DepthSup)] = 1.0f;
-    auto v_losses = view(inputs.upload(upstream), {static_cast<int>(LossIndex::length)});
+    const DeviceVector<float> v_losses(inputs.upload(upstream), static_cast<int>(LossIndex::length));
     std::vector<bool> needs(13, false);
     // SSIM requires its RGB gradient buffer even when its weight is zero.
     needs[0] = needs[2] = true;
     PerPixelGrads grads{};
-    grads.v_render_rgb = view(inputs.upload(std::vector<float>(3 * count, 0.0f)), {1, h, w, 3});
-    grads.v_render_depth = view(inputs.upload(std::vector<float>(count, 0.0f)), {1, h, w, 1});
+    grads.v_render_rgb = image((float3*)inputs.upload(std::vector<float>(3 * count, 0.0f)), h, w);
+    grads.v_render_depth = image(inputs.upload(std::vector<float>(count, 0.0f)), h, w);
 
     // Loss scalars arrive one evaluation behind.
     LossValues losses{};
     for (int replay = 0; replay < 3; ++replay) {
         losses = compute_multi_scale_per_pixel_losses(scales, rgb, rgb, depth, gt,
-            absent(), absent(), absent(), transmittance, absent(), absent(), absent(),
-            absent(), absent(), alpha, masked, weights, 0.0f, 0, -1.0f, v_losses, needs,
-            1, absent(), absent(), static_cast<int>(DensifyLossMapMode::None), 0.75f, 0.0f, grads, false);
+            {}, {}, {}, transmittance, {}, {}, {},
+            {}, {}, alpha, masked, weights, 0.0f, 0, -1.0f, v_losses, needs,
+            1, {}, {}, static_cast<int>(DensifyLossMapMode::None), 0.75f, 0.0f, grads, false);
         backend::device_synchronize();
     }
     Outcome result{losses.depth_sup, std::vector<float>(count)};
-    backend::memcpy_sync(result.gradient.data(), reinterpret_cast<void*>(std::get<0>(grads.v_render_depth)),
+    backend::memcpy_sync(result.gradient.data(), grads.v_render_depth.data_ptr(),
         count * sizeof(float), backend::MemcpyKind::DeviceToHost);
     return result;
 }

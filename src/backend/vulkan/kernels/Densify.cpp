@@ -790,24 +790,21 @@ int batch_quantile_positive_radix_select(const float* d_x, int B, int N,
                                          backend::Stream stream);
 
 void normalize_clip_map_inplace_tensor(
-    TorchTensorView data,
+    const DeviceTensor3D<float>& data,
     bool normalize_median,
     float clip_quantile,
     float power,
-    TorchTensorView fit
+    const DeviceTensor3D<float>& fit
 ) {
     const bool do_clip = (clip_quantile > 0.0f && clip_quantile < 1.0f);
-    const uint64_t fit_ptr = std::get<0>(fit);
+    const uint64_t fit_ptr = (uint64_t)fit.data_ptr();
     if (!normalize_median && !do_clip && power == 1.0f && !fit_ptr) return;
-    float* ptr = (float*)std::get<0>(data);
+    float* ptr = data.data_ptr();
     if (ptr == nullptr) return;
-    const auto& shape = std::get<2>(data);
-    if (shape.empty()) return;
-    int64_t total = 1;
-    for (size_t i = 0; i < shape.size(); i++) total *= shape[i];
-    if (shape[0] <= 0 || total <= 0) return;
-    const int B = (int)shape[0];
-    const int N = (int)(total / shape[0]);
+    const int64_t total = data.numel();
+    if (data.size<0>() <= 0 || total <= 0) return;
+    const int B = (int)data.size<0>();
+    const int N = (int)(total / data.size<0>());
 
     float* norm = DevicePool::global().acquire<float>(PoolSlot::DensifyMapNorm,
                                                       2 * (size_t)B);
@@ -870,7 +867,7 @@ void visit_camera_stats_tensor(int64_t n_isect, int64_t num_splats,
                                int num_cameras, bool packed,
                                DeviceVector<int32_t> camera_ids,
                                DeviceVector<int32_t> gaussian_ids,
-                               DeviceTensorFloatND v_screen, int row_stride,
+                               DeviceTensorFloat2D v_screen, int row_stride,
                                int opac_offset,
                                DeviceVector<uint32_t> visit_counters,
                                DeviceVector<int32_t> cam_map,

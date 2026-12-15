@@ -31,11 +31,9 @@
 static constexpr int64_t N = 3000;
 static constexpr int W = 160, H = 120;
 
-static TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
-}
-static TorchTensorView ttv_null() {
-    return std::make_tuple((uint64_t)0, 4u, std::vector<int64_t>{0});
+template <size_t R>
+static BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 static int g_failures = 0;
@@ -54,7 +52,7 @@ static Frame read_back(bool normal) {
     f.depth.resize((size_t)H * W);
     f.T.resize((size_t)H * W);
     engine_copy_render_to_host(ttv(f.rgb.data(), {1, H, W, 3}), ttv(f.depth.data(), {1, H, W, 1}),
-                               ttv(f.T.data(), {1, H, W, 1}), ttv_null(), ttv_null());
+                               ttv(f.T.data(), {1, H, W, 1}), {}, {});
     if (normal) {
         f.normal.assign((size_t)H * W * 3, 0.0f);
         engine_copy_render_normal_to_host(ttv(f.normal.data(), {1, H, W, 3}));
@@ -115,8 +113,8 @@ static int bench(const char* ply, const char* cameras, int index, bool sorted_on
     std::printf("%lld splats, SH %d, %d lobes\n", (long long)c.num, c.sh_degree, c.sb_lobes);
     auto rgb = [&]() {
         std::vector<float> v((size_t)BW * BH * 3);
-        engine_copy_render_to_host(ttv(v.data(), {1, BH, BW, 3}), ttv_null(), ttv_null(),
-                                   ttv_null(), ttv_null());
+        engine_copy_render_to_host(ttv(v.data(), {1, BH, BW, 3}), {}, {},
+                                   {}, {});
         return v;
     };
     auto median = [](std::vector<double> v) {

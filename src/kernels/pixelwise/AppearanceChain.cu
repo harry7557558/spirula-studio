@@ -279,22 +279,22 @@ static void _with_app_layout(const AppearanceChainParams& p, F&& f) {
     }
 }
 
-static PixelPtr _app_in(const TorchTensorView& tv) {
-    return PixelPtr((const void*)std::get<0>(tv), pixel_format(tv));
+static PixelPtr _app_in(const BufferView<4>& tv) {
+    return PixelPtr((const void*)tv.data, pixel_format(tv));
 }
-static PixelOut _app_out(const TorchTensorView& tv) {
-    return PixelOut((void*)std::get<0>(tv), pixel_format(tv));
+static PixelOut _app_out(const BufferView<4>& tv) {
+    return PixelOut((void*)tv.data, pixel_format(tv));
 }
 
 /*[AutoHeaderGeneratorExport]*/
 void appearance_chain_forward(
     const AppearanceChainParams& p,
-    TorchTensorView rgb,                   // [B, H, W, 3] raw render, float32 or float16
+    BufferView<4> rgb,                   // [B, H, W, 3] raw render, float32 or float16
     DeviceTensor3D<float> transmittance,   // [B, H, W, 1]
-    TorchTensorView out_rgb,               // [B, H, W, 3] float32 or float16
-    TorchTensorView raw16                  // a float16 copy of `rgb`, or null
+    BufferView<4> out_rgb,               // [B, H, W, 3] float32 or float16
+    BufferView<4> raw16                  // a float16 copy of `rgb`, or null
 ) {
-    const auto& s = std::get<2>(rgb);
+    const auto& s = rgb.shape;
     long b = s[0], h = s[1], w = s[2];
     if (b * h * w == 0) return;
     _with_app_layout(p, [&](auto L) {
@@ -308,12 +308,12 @@ void appearance_chain_forward(
 /*[AutoHeaderGeneratorExport]*/
 void appearance_chain_backward(
     const AppearanceChainParams& p,
-    TorchTensorView rgb,                     // [B, H, W, 3] as the forward read it
+    BufferView<4> rgb,                     // [B, H, W, 3] as the forward read it
     DeviceTensor3D<float>  transmittance,    // [B, H, W, 1]
     DeviceTensor3D<float3> v_rgb,            // in: d/d output, out: d/d raw render
     DeviceTensor3D<float>  v_transmittance   // [B, H, W, 1], added into
 ) {
-    const auto& s = std::get<2>(rgb);
+    const auto& s = rgb.shape;
     long b = s[0], h = s[1], w = s[2];
     if (b * h * w == 0) return;
     // 2 * weight / N for L = weight * mean(max(-x, x-1, 0)^2) over N = B*H*W*3.

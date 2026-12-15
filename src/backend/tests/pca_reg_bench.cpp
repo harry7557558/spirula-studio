@@ -23,8 +23,7 @@ DeviceVector<T> dev(int64_t n, const void* host = nullptr) {
     T* p = (T*)backend::device_malloc(std::max<size_t>(16, (size_t)n * sizeof(T)));
     if (host) backend::memcpy_sync(p, host, (size_t)n * sizeof(T), MemcpyKind::HostToDevice);
     else backend::memset_sync(p, 0, (size_t)n * sizeof(T));
-    return DeviceVector<T>(std::make_tuple((uint64_t)p, (uint32_t)sizeof(T),
-                                           std::vector<int64_t>{n, 1}));
+    return DeviceVector<T>((T*)p, n);
 }
 
 struct Timer {

@@ -30,8 +30,9 @@
 #define APIENTRY
 #endif
 
-static TorchTensorView tv(const std::vector<float>& v, std::vector<int64_t> shape) {
-    return {(uint64_t)(uintptr_t)v.data(), 4u, std::move(shape)};
+template <size_t R>
+static BufferView<(int)R> tv(const std::vector<float>& v, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(v.data(), 4, shape);
 }
 
 using Buffer = gui::HardwareSplatRenderer::Buffer;
@@ -46,7 +47,7 @@ static std::vector<float> compute_display(Buffer buffer, int W, int H, const cha
                                           const std::vector<float>& intr, int sh_degree) {
     const size_t n = size_t(W)*H;
     std::vector<float> rgb(n*3), depth(n), Ts(n), out(n*3);
-    TorchTensorView nil{0,4,{0}};
+    BufferView<4> nil;
     engine_copy_render_to_host(tv(rgb,{1,H,W,3}),tv(depth,{1,H,W,1}),tv(Ts,{1,H,W,1}),nil,nil);
     if (buffer == Buffer::Depth) {
         static const float k[3][8] = {
@@ -75,9 +76,10 @@ static std::vector<float> compute_display(Buffer buffer, int W, int H, const cha
         backend::memcpy_sync(d_depth,depth.data(),n*4,backend::MemcpyKind::HostToDevice);
         backend::memcpy_sync(d_intr,intr.data(),16,backend::MemcpyKind::HostToDevice);
         backend::memcpy_sync(d_dist,dist.data(),dist.size()*4,backend::MemcpyKind::HostToDevice);
-        auto dv = [](float* p, std::vector<int64_t> shape) { return TorchTensorView{(uint64_t)(uintptr_t)p,4u,std::move(shape)}; };
-        depth_to_normal_forward_tv(camera,"NONE",dv(d_intr,{1,4}),dv(d_dist,{1,kCameraDistortionParams}),true,
-                                   dv(d_depth,{1,H,W,1}),dv(d_normal,{1,H,W,3}));
+        depth_to_normal_forward(camera,"NONE",DeviceVector<float4>((float4*)d_intr,1),
+                                DeviceTensor2D<float>(d_dist,1,kCameraDistortionParams),true,
+                                DeviceTensor3D<float>(d_depth,1,H,W),
+                                DeviceTensor3D<float3>((float3*)d_normal,1,H,W));
         backend::memcpy_sync(out.data(),d_normal,n*12,backend::MemcpyKind::DeviceToHost);
         for (float* p : {d_depth,d_normal,d_intr,d_dist}) backend::device_free(p);
         for (auto& v : out) v = .5f+.5f*v;
@@ -509,7 +511,7 @@ static bool stochastic_frames() {
     std::vector<float> cv = {1,0,0,0, 0,-1,0,0, 0,0,-1,0, 0,0,0,1};
     std::vector<float> intr = {100,100,W*.5f,H*.5f}, dist(kCameraDistortionParams,0);
     std::vector<float> compute(W*H*3), pixels(W*H*4);
-    TorchTensorView nil{0,4,{0}};
+    BufferView<4> nil;
     bool failed = false;
     for (int camera = 0; camera < 5; ++camera) for (int primitive = 0; primitive < 4; ++primitive) {
         float fx = 100, fy = 100;
@@ -723,7 +725,7 @@ int main(int argc, char** argv) {
                     forward_3dgs(names[p],3,false,false,0); backend::device_synchronize();
                     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
                     std::vector<float> reference(W*H*3), pixels(W*H*4);
-                    TorchTensorView nil{0,4,{0}};
+                    BufferView<4> nil;
                     engine_copy_render_to_host(tv(reference,{1,H,W,3}),nil,nil,nil,nil);
                     auto tex = renderer.render(W,H,view,camera_model,fx,fy,p,3,identity,0,false);
                     for (int drain = 0; drain < 2; ++drain) {
@@ -848,7 +850,7 @@ int main(int argc, char** argv) {
         std::vector<float> cv = {1,0,0,0, 0,-1,0,0, 0,0,-1,0, 0,0,0,1};
         std::vector<float> intr = {100,100,W*.5f,H*.5f}, dist(kCameraDistortionParams,0);
         std::vector<float> compute(W*H*3), pixels(W*H*4);
-        TorchTensorView nil{0,4,{0}};
+        BufferView<4> nil;
         bool failed = false;
         for (int color = 0; color < 3; ++color) {
         const int transfer = color == 1 ? 2 : color == 2 ? 3 : 0;

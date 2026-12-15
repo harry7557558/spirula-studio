@@ -32,8 +32,7 @@ static T* upload(const std::vector<T>& host) {
 
 template <typename T>
 static DeviceVector<T> dv(const void* p, int64_t n) {
-    return DeviceVector<T>(std::make_tuple((uint64_t)p, (uint32_t)sizeof(T),
-                                           std::vector<int64_t>{n, 1}));
+    return DeviceVector<T>((T*)p, n);
 }
 
 // nan_only spares the -inf case its own input: feeding -inf in is the point,

@@ -21,14 +21,14 @@
 // allocates the device buffer.
 void rasterize_moments_3dgut_fwd(
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
-    TorchTensorView viewmats,            // [..., C, 4, 4]
-    TorchTensorView intrins,             // [..., C, 4], fx, fy, cx, cy
+    const DeviceTensor2D<float4>& viewmats,  // [C, 4] rows
+    const DeviceVector<float4>& intrins,     // [C], fx, fy, cx, cy
     const std::string& camera_model,
     const std::string& distortion,
-    TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceTensor2D<uint2> aabb,          // [..., N] packed AABB
     uint32_t image_width,
     uint32_t image_height,

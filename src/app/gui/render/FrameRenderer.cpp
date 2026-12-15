@@ -33,8 +33,9 @@ const char* const kModelNames[kNumProjections] = {"PINHOLE", "FISHEYE", "EQUISOL
                                                  "EQUIRECTANGULAR", "ORTHOGRAPHIC"};
 const char* const kTierNames[3] = {"NONE", "OPENCV", "THIN_PRISM"};
 
-TorchTensorView tv(std::vector<float>& v, std::vector<int64_t> shape) {
-    return {(uint64_t)(uintptr_t)v.data(), (uint32_t)sizeof(float), std::move(shape)};
+template <size_t R>
+BufferView<(int)R> tv(const std::vector<float>& v, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(v.data(), 4, shape);
 }
 
 float logit(float p) {

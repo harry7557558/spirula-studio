@@ -50,22 +50,22 @@ inline void launch_projection_projection_fused_bwd_kernel(
     // fwd inputs
     int64_t N,
     const ColorBasis& color,
-    const std::vector<DeviceTensorFloatND> &splats_world_tuple,
-    TorchTensorView viewmats,  // [C, 4, 4]
-    TorchTensorView intrins,   // [C, 4], fx, fy, cx, cy
+    const std::vector<DeviceTensorFloat2D> &splats_world_tuple,
+    const DeviceTensor2D<float4>& viewmats,  // [C, 4, 4]
+    const DeviceVector<float4>& intrins,   // [C, 4], fx, fy, cx, cy
     const uint32_t image_width,
     const uint32_t image_height,
     const CameraModelType camera_model,
     const CameraDistortionType distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     // fwd outputs
     const DeviceVector<int32_t> camera_ids,  // [nnz] or null
     const DeviceVector<int32_t> gaussian_ids,  // [nnz] or null
     const DeviceTensor2D<uint2> aabb,  // [C, N]
     // grad outputs
-    const std::vector<DeviceTensorFloatND> v_splats_screen,
+    const std::vector<DeviceTensorFloat2D> v_splats_screen,
     // returns
-    std::vector<DeviceTensorFloatND> v_splats_world,
+    std::vector<DeviceTensorFloat2D> v_splats_world,
     DeviceTensor2D<float>* v_viewmats,
     // SH VALUE-quant args, plumbed through to project_vjp's SH read.
     const uint8_t* sh_value_packed,
@@ -76,9 +76,9 @@ inline void launch_projection_projection_fused_bwd_kernel(
 ) {
     typename SplatPrimitive::WorldBuffer splats_world(splats_world_tuple);
     splats_world.set_color(color, num_sh_buffer);
-    uint32_t C = (uint32_t)std::get<2>(viewmats)[0]; // number of cameras
-    const float* viewmats_ptr = (const float*)std::get<0>(viewmats);
-    const float4* intrins_ptr = (const float4*)std::get<0>(intrins);
+    uint32_t C = (uint32_t)viewmats.size<0>(); // number of cameras
+    const float* viewmats_ptr = (const float*)viewmats.data_ptr();
+    const float4* intrins_ptr = intrins.data_ptr();
 
     const bool is_packed = (camera_ids.data_ptr() && gaussian_ids.data_ptr());
     if (is_packed) {  // packed
@@ -134,35 +134,35 @@ static void projection_backward(
     // fwd inputs
     const int64_t num_splats,
     const ColorBasis color,
-    const std::vector<DeviceTensorFloatND> &splats_world,
-    TorchTensorView viewmats,  // [C, 4, 4]
-    TorchTensorView intrins,   // [C, 4], fx, fy, cx, cy
+    const std::vector<DeviceTensorFloat2D> &splats_world,
+    const DeviceTensor2D<float4>& viewmats,  // [C, 4, 4]
+    const DeviceVector<float4>& intrins,   // [C, 4], fx, fy, cx, cy
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string& camera_model,
     const std::string& distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     // fwd outputs
     const DeviceVector<int32_t> camera_ids,  // [nnz] or null
     const DeviceVector<int32_t> gaussian_ids,  // [nnz] or null
     const DeviceTensor2D<uint2> aabb,  // [C, N]
     // grad outputs
-    const std::vector<DeviceTensorFloatND> &v_splats_screen,
+    const std::vector<DeviceTensorFloat2D> &v_splats_screen,
     // returns
-    const std::vector<DeviceTensorFloatND> &v_splats_world,
+    const std::vector<DeviceTensorFloat2D> &v_splats_world,
     DeviceTensor2D<float>* v_viewmats,
     // SH VALUE-quant. Nulls + sh_value_bits=32 leaves the bwd on the fp32
     // SH path (callers without value-quant active pass std::nullopt + 32).
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride
 ) {
     const uint8_t* vp = sh_value_packed.has_value()
-        ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr;
+        ? sh_value_packed->data_ptr() : nullptr;
     const float2* vb = sh_value_bounds.has_value()
-        ? (const float2*)std::get<0>(sh_value_bounds.value()) : nullptr;
+        ? sh_value_bounds->data_ptr() : nullptr;
     const uint32_t row = typename PrimT<0>::WorldBuffer(splats_world).row_coeffs(num_sh_buffer);
     dispatch_color<PrimT>(color, row, [&](auto prim) {
         launch_projection_projection_fused_bwd_kernel<decltype(prim)>(
@@ -178,27 +178,27 @@ void projection_3dgs_backward(
     // fwd inputs
     const int64_t num_splats,
     const ColorBasis color,
-    const std::vector<DeviceTensorFloatND> &splats_world,
-    TorchTensorView viewmats,  // [C, 4, 4]
-    TorchTensorView intrins,   // [C, 4], fx, fy, cx, cy
+    const std::vector<DeviceTensorFloat2D> &splats_world,
+    const DeviceTensor2D<float4>& viewmats,  // [C, 4, 4]
+    const DeviceVector<float4>& intrins,   // [C, 4], fx, fy, cx, cy
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     // fwd outputs
     const DeviceVector<int32_t> camera_ids,  // [nnz] or null
     const DeviceVector<int32_t> gaussian_ids,  // [nnz] or null
     const DeviceTensor2D<uint2> aabb,  // [C, N]
     // grad outputs
-    const std::vector<DeviceTensorFloatND> &v_splats_screen,
+    const std::vector<DeviceTensorFloat2D> &v_splats_screen,
     // returns
-    const std::vector<DeviceTensorFloatND> &v_splats_world,
+    const std::vector<DeviceTensorFloat2D> &v_splats_world,
     DeviceTensor2D<float>* v_viewmats,
     // SH VALUE-quant. Nulls + sh_value_bits=32 leaves the bwd on the fp32
     // SH path (callers without value-quant active pass std::nullopt + 32).
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride
@@ -215,27 +215,27 @@ void projection_mip_backward(
     // fwd inputs
     const int64_t num_splats,
     const ColorBasis color,
-    const std::vector<DeviceTensorFloatND> &splats_world,
-    TorchTensorView viewmats,  // [C, 4, 4]
-    TorchTensorView intrins,   // [C, 4], fx, fy, cx, cy
+    const std::vector<DeviceTensorFloat2D> &splats_world,
+    const DeviceTensor2D<float4>& viewmats,  // [C, 4, 4]
+    const DeviceVector<float4>& intrins,   // [C, 4], fx, fy, cx, cy
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     // fwd outputs
     const DeviceVector<int32_t> camera_ids,  // [nnz] or null
     const DeviceVector<int32_t> gaussian_ids,  // [nnz] or null
     const DeviceTensor2D<uint2> aabb,  // [C, N]
     // grad outputs
-    const std::vector<DeviceTensorFloatND> &v_splats_screen,
+    const std::vector<DeviceTensorFloat2D> &v_splats_screen,
     // returns
-    const std::vector<DeviceTensorFloatND> &v_splats_world,
+    const std::vector<DeviceTensorFloat2D> &v_splats_world,
     DeviceTensor2D<float>* v_viewmats,
     // SH VALUE-quant. Nulls + sh_value_bits=32 leaves the bwd on the fp32
     // SH path (callers without value-quant active pass std::nullopt + 32).
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride
@@ -252,27 +252,27 @@ void projection_3dgut_backward(
     // fwd inputs
     const int64_t num_splats,
     const ColorBasis color,
-    const std::vector<DeviceTensorFloatND> &splats_world,
-    TorchTensorView viewmats,  // [C, 4, 4]
-    TorchTensorView intrins,   // [C, 4], fx, fy, cx, cy
+    const std::vector<DeviceTensorFloat2D> &splats_world,
+    const DeviceTensor2D<float4>& viewmats,  // [C, 4, 4]
+    const DeviceVector<float4>& intrins,   // [C, 4], fx, fy, cx, cy
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     // fwd outputs
     const DeviceVector<int32_t> camera_ids,  // [nnz] or null
     const DeviceVector<int32_t> gaussian_ids,  // [nnz] or null
     const DeviceTensor2D<uint2> aabb,  // [C, N]
     // grad outputs
-    const std::vector<DeviceTensorFloatND> &v_splats_screen,
+    const std::vector<DeviceTensorFloat2D> &v_splats_screen,
     // returns
-    const std::vector<DeviceTensorFloatND> &v_splats_world,
+    const std::vector<DeviceTensorFloat2D> &v_splats_world,
     DeviceTensor2D<float>* v_viewmats,
     // SH VALUE-quant. Nulls + sh_value_bits=32 leaves the bwd on the fp32
     // SH path (callers without value-quant active pass std::nullopt + 32).
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride

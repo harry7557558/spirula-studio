@@ -6,10 +6,6 @@
 #include "kernels/optim/FusedProjectionBwdOptim.cuh"
 #include "kernels/optim/ScreenSizeHinge.cuh"
 
-#ifndef NO_TORCH
-#define NO_TORCH
-#endif
-
 #include "generated/slang.cuh"
 namespace SlangProjectiveDepth {
 #include "generated/set_namespace.cuh"

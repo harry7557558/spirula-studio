@@ -26,42 +26,41 @@ static inline TensorView<T, 4> _make_view4(T* data, long B, long H, long W, long
     return v;
 }
 
-static inline float* _fptr(const TorchTensorView& tv) { return (float*)std::get<0>(tv); }
-static inline float3* _f3ptr(const TorchTensorView& tv) { return (float3*)std::get<0>(tv); }
-static inline uint8_t* _u8ptr(const TorchTensorView& tv) { return (uint8_t*)std::get<0>(tv); }
-static inline int64_t* _i64ptr(const TorchTensorView& tv) { return (int64_t*)std::get<0>(tv); }
-static inline bool _has(const TorchTensorView& tv) { return std::get<0>(tv) != 0; }
+static inline float* _fptr(const BufferView<4>& tv) { return (float*)tv.data; }
+static inline float3* _f3ptr(const BufferView<4>& tv) { return (float3*)tv.data; }
+static inline uint8_t* _u8ptr(const BufferView<4>& tv) { return (uint8_t*)tv.data; }
+static inline bool _has(const BufferView<4>& tv) { return tv.data != nullptr; }
 
 // Per-scale/per-buffer loss scratch. Keys are built at runtime from a pyramid
 // scale index and buffer name ("ppl.s{n}.{name}", "ppl.g.{name}.s{n}"); all of
 // it dies inside the loss, so it lives in the Loss phase of the alias arena.
-static inline TorchTensorView _pool_alloc_f(const std::string& key, long B, long H, long W, long C) {
+static inline BufferView<4> _pool_alloc_f(const std::string& key, long B, long H, long W, long C) {
     float* p = (float*)DevicePool::global().acquire_dynamic(
         VramCategory::Pixel, key, (size_t)(B * H * W * C) * sizeof(float),
         PoolPhase::Loss);
-    return TorchTensorView((uint64_t)p, 4, {B, H, W, C});
+    return BufferView<4>(p, 4, {B, H, W, C});
 }
 // An RGB level of a float16 render is float16 too, ref and render alike.
-static inline TorchTensorView _pool_alloc_rgb(const std::string& key, long B, long H,
+static inline BufferView<4> _pool_alloc_rgb(const std::string& key, long B, long H,
                                               long W, PixelFormat f) {
     void* p = DevicePool::global().acquire_dynamic(
         VramCategory::Pixel, key, pixel_buffer_bytes(f, B * H * W, 3), PoolPhase::Loss);
-    return TorchTensorView((uint64_t)p, pixel_format_bytes(f), {B, H, W, 3});
+    return BufferView<4>(p, pixel_format_bytes(f), {B, H, W, 3});
 }
-static inline TorchTensorView _pool_alloc_b(const std::string& key, long B, long H, long W) {
+static inline BufferView<4> _pool_alloc_b(const std::string& key, long B, long H, long W) {
     bool* p = (bool*)DevicePool::global().acquire_dynamic(
         VramCategory::Pixel, key, (size_t)(B * H * W) * sizeof(bool),
         PoolPhase::Loss);
-    return TorchTensorView((uint64_t)p, 1, {B, H, W, 1});
+    return BufferView<4>(p, 1, {B, H, W, 1});
 }
 
-static inline TensorView<float, 4> _tv_view4(const TorchTensorView& tv) {
-    const auto& s = std::get<2>(tv);
+static inline TensorView<float, 4> _tv_view4(const BufferView<4>& tv) {
+    const auto& s = tv.shape;
     return _make_view4(_fptr(tv), s[0], s[1], s[2], s[3]);
 }
-static inline TensorView<uint8_t, 4> _tv_view4_u8(const TorchTensorView& tv) {
-    const auto& s = std::get<2>(tv);
-    return _make_view4((uint8_t*)std::get<0>(tv), s[0], s[1], s[2], s[3]);
+static inline TensorView<uint8_t, 4> _tv_view4_u8(const BufferView<4>& tv) {
+    const auto& s = tv.shape;
+    return _make_view4((uint8_t*)tv.data, s[0], s[1], s[2], s[3]);
 }
 
 template<typename T, uint size>
@@ -484,38 +483,38 @@ __global__ void per_pixel_losses_reduce_backward_kernel(
 }
 
 
-// Read source (H, W) from a TorchTensorView shape [B, H, W, C], or (0, 0) if
+// Read source (H, W) from a BufferView<4> shape [B, H, W, C], or (0, 0) if
 // the view is null. Used to pass per-modality dims to the kernel.
-static inline void _hw_or_zero(const TorchTensorView& tv, int& H, int& W) {
+static inline void _hw_or_zero(const BufferView<4>& tv, int& H, int& W) {
     if (!_has(tv)) { H = 0; W = 0; return; }
-    const auto& s = std::get<2>(tv);
+    const auto& s = tv.shape;
     H = (int)s[1]; W = (int)s[2];
 }
 
 static void _compute_per_pixel_losses_forward(
     long B, long pixels_per_image,
     int W_render, int H_render,
-    TorchTensorView render_rgb,
-    TorchTensorView ref_rgb,
-    TorchTensorView render_depth,
-    TorchTensorView ref_depth,
-    TorchTensorView render_normal,
-    TorchTensorView depth_normal,
-    TorchTensorView ref_normal,
-    TorchTensorView render_Ts,
-    TorchTensorView rgb_dist,
-    TorchTensorView depth_dist,
-    TorchTensorView normal_dist,
-    TorchTensorView median_depth,
-    TorchTensorView median_normal,
-    TorchTensorView ref_alpha,
+    BufferView<4> render_rgb,
+    BufferView<4> ref_rgb,
+    BufferView<4> render_depth,
+    BufferView<4> ref_depth,
+    BufferView<4> render_normal,
+    BufferView<4> depth_normal,
+    BufferView<4> ref_normal,
+    BufferView<4> render_Ts,
+    BufferView<4> rgb_dist,
+    BufferView<4> depth_dist,
+    BufferView<4> normal_dist,
+    BufferView<4> median_depth,
+    BufferView<4> median_normal,
+    BufferView<4> ref_alpha,
     bool has_mask,
     bool segment_and_ignore_mask,
     float saturation_threshold,
     const float* clip_keep,
     FixedArray<float, (uint)LossWeightIndex::length> loss_weights,
     long num_train_images,
-    TorchTensorView camera_indices,
+    const DeviceVector<int64_t>& camera_indices,
     float* loss_map_ptr,
     float* raw_losses_ptr,
     float* losses_ptr
@@ -527,9 +526,9 @@ static void _compute_per_pixel_losses_forward(
         B, pixels_per_image,
         W_render, H_render,
         Wd, Hd, Wn, Hn, Wa, Ha,
-        _i64ptr(camera_indices),
-        (const void*)std::get<0>(render_rgb), pixel_format(render_rgb),
-        (const void*)std::get<0>(ref_rgb), pixel_format(ref_rgb),
+        camera_indices.data_ptr(),
+        (const void*)render_rgb.data, pixel_format(render_rgb),
+        (const void*)ref_rgb.data, pixel_format(ref_rgb),
         _fptr(render_depth),
         _fptr(ref_depth),
         _f3ptr(render_normal),
@@ -566,20 +565,20 @@ static void _compute_per_pixel_losses_forward(
 static void _compute_per_pixel_losses_backward(
     long B, long pixels_per_image,
     int W_render, int H_render,
-    TorchTensorView render_rgb,
-    TorchTensorView ref_rgb,
-    TorchTensorView render_depth,
-    TorchTensorView ref_depth,
-    TorchTensorView render_normal,
-    TorchTensorView depth_normal,
-    TorchTensorView ref_normal,
-    TorchTensorView render_Ts,
-    TorchTensorView rgb_dist,
-    TorchTensorView depth_dist,
-    TorchTensorView normal_dist,
-    TorchTensorView median_depth,
-    TorchTensorView median_normal,
-    TorchTensorView ref_alpha,
+    BufferView<4> render_rgb,
+    BufferView<4> ref_rgb,
+    BufferView<4> render_depth,
+    BufferView<4> ref_depth,
+    BufferView<4> render_normal,
+    BufferView<4> depth_normal,
+    BufferView<4> ref_normal,
+    BufferView<4> render_Ts,
+    BufferView<4> rgb_dist,
+    BufferView<4> depth_dist,
+    BufferView<4> normal_dist,
+    BufferView<4> median_depth,
+    BufferView<4> median_normal,
+    BufferView<4> ref_alpha,
     bool has_mask,
     bool segment_and_ignore_mask,
     float saturation_threshold,
@@ -588,8 +587,8 @@ static void _compute_per_pixel_losses_backward(
     FixedArray<float, (uint)LossWeightIndex::length> loss_weights,
     float* v_losses_ptr,
     long num_train_images,
-    TorchTensorView camera_indices,
-    PerPixelGrads& grads
+    const DeviceVector<int64_t>& camera_indices,
+    const PerPixelGradViews& grads
 ) {
     float* v_raw_losses = DevicePool::global().acquire<float>(
         PoolSlot::PplVRawLosses, (size_t)(num_train_images+1) * (uint)RawLossIndex::length);
@@ -610,9 +609,9 @@ static void _compute_per_pixel_losses_backward(
         B, pixels_per_image,
         W_render, H_render,
         Wd, Hd, Wn, Hn, Wa, Ha,
-        _i64ptr(camera_indices),
-        (const void*)std::get<0>(render_rgb), pixel_format(render_rgb),
-        (const void*)std::get<0>(ref_rgb), pixel_format(ref_rgb),
+        camera_indices.data_ptr(),
+        (const void*)render_rgb.data, pixel_format(render_rgb),
+        (const void*)ref_rgb.data, pixel_format(ref_rgb),
         _fptr(render_depth),
         _fptr(ref_depth),
         _f3ptr(render_normal),
@@ -664,7 +663,7 @@ __global__ void _widen_kernel(const PoolSrc src, float* __restrict__ dst, size_t
     if (i < n) dst[i] = pixel_load1(src.p, src.f, i);
 }
 
-static PoolSrc _pool_src(const TorchTensorView& tv);
+static PoolSrc _pool_src(const BufferView<4>& tv);
 
 // The low-res side: float, or float16 for an RGB level.
 struct PoolDst {
@@ -675,26 +674,26 @@ struct PoolDst {
     }
 };
 
-static PoolDst _pool_dst(const TorchTensorView& tv) {
-    const auto& s = std::get<2>(tv);
-    return {PixelOut((void*)std::get<0>(tv), pixel_format(tv)), (uint32_t)s[1],
+static PoolDst _pool_dst(const BufferView<4>& tv) {
+    const auto& s = tv.shape;
+    return {PixelOut((void*)tv.data, pixel_format(tv)), (uint32_t)s[1],
             (uint32_t)s[2], (uint32_t)s[3]};
 }
 
 // The edge-aware maps take float images; a compact one is widened for them.
-static TorchTensorView _as_float(const TorchTensorView& tv, const std::string& key) {
+static BufferView<4> _as_float(const BufferView<4>& tv, const std::string& key) {
     if (!_has(tv) || pixel_format(tv) == PixelFormat::F32) return tv;
-    const auto& s = std::get<2>(tv);
-    TorchTensorView out = _pool_alloc_f(key, s[0], s[1], s[2], s[3]);
+    const auto& s = tv.shape;
+    BufferView<4> out = _pool_alloc_f(key, s[0], s[1], s[2], s[3]);
     const size_t n = (size_t)s[0] * s[1] * s[2] * s[3];
     _widen_kernel<<<_LAUNCH_ARGS_1D(n, 256)>>>(_pool_src(tv), _fptr(out), n);
     CHECK_DEVICE_ERROR(cudaGetLastError());
     return out;
 }
 
-static PoolSrc _pool_src(const TorchTensorView& tv) {
-    const auto& s = std::get<2>(tv);
-    return {(const void*)std::get<0>(tv), pixel_format(tv), (uint32_t)s[1],
+static PoolSrc _pool_src(const BufferView<4>& tv) {
+    const auto& s = tv.shape;
+    return {(const void*)tv.data, pixel_format(tv), (uint32_t)s[1],
             (uint32_t)s[2], (uint32_t)s[3]};
 }
 
@@ -835,17 +834,17 @@ __global__ void avg_pool_downsample_bool_kernel(
 }
 
 
-static void _avg_pool_downsample_float(const TorchTensorView& src, const TorchTensorView& dst) {
-    const auto& s = std::get<2>(dst);
+static void _avg_pool_downsample_float(const BufferView<4>& src, const BufferView<4>& dst) {
+    const auto& s = dst.shape;
     long b = s[0], h = s[1], w = s[2];
     avg_pool_downsample_float_kernel<<<_LAUNCH_ARGS_3D(w, h, b, 16, 16, 1)>>>(
         _pool_src(src), _pool_dst(dst));
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
-static void _avg_pool_downsample_gt_geometry(const TorchTensorView& src,
-                                             const TorchTensorView& dst) {
-    const auto& s = std::get<2>(dst);
+static void _avg_pool_downsample_gt_geometry(const BufferView<4>& src,
+                                             const BufferView<4>& dst) {
+    const auto& s = dst.shape;
     long b = s[0], h = s[1], w = s[2], c = s[3];
     if (c == 1)
         avg_pool_downsample_gt_geometry_kernel<1>
@@ -880,11 +879,11 @@ __global__ void zero_masked_grad_kernel(
 }
 
 // A no-op for a mask the kernel cannot sample against `grad`'s batch.
-static void _zero_masked_grad(const TorchTensorView& grad, const TorchTensorView& mask,
+static void _zero_masked_grad(const BufferView<4>& grad, const BufferView<4>& mask,
                               PoolMaskClasses keep = PoolMaskClasses::Rgb) {
-    const auto& s = std::get<2>(grad);
-    const auto& ms = std::get<2>(mask);
-    if (!_has(grad) || !_has(mask) || ms.size() < 3 || ms[0] != s[0] || ms[1] <= 0 ||
+    const auto& s = grad.shape;
+    const auto& ms = mask.shape;
+    if (!_has(grad) || !_has(mask) || ms[0] != s[0] || ms[1] <= 0 ||
         ms[2] <= 0)
         return;
     zero_masked_grad_kernel<<<_LAUNCH_ARGS_3D(s[2], s[1], s[0], 16, 16, 1)>>>(
@@ -892,10 +891,10 @@ static void _zero_masked_grad(const TorchTensorView& grad, const TorchTensorView
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
-static void _avg_pool_downsample_masked_float(const TorchTensorView& src,
-                                             const TorchTensorView& mask,
-                                             const TorchTensorView& dst, PoolMaskClasses classes) {
-    const auto& s = std::get<2>(dst);
+static void _avg_pool_downsample_masked_float(const BufferView<4>& src,
+                                             const BufferView<4>& mask,
+                                             const BufferView<4>& dst, PoolMaskClasses classes) {
+    const auto& s = dst.shape;
     long b = s[0], h = s[1], w = s[2], c = s[3];
     if (c == 1)
         avg_pool_downsample_masked_float_kernel<1>
@@ -908,8 +907,8 @@ static void _avg_pool_downsample_masked_float(const TorchTensorView& src,
     CHECK_DEVICE_ERROR(cudaGetLastError());
 }
 
-static void _avg_pool_downsample_bool(const TorchTensorView& src, const TorchTensorView& dst) {
-    const auto& s = std::get<2>(dst);
+static void _avg_pool_downsample_bool(const BufferView<4>& src, const BufferView<4>& dst) {
+    const auto& s = dst.shape;
     long b = s[0], h = s[1], w = s[2];
     avg_pool_downsample_bool_kernel<<<_LAUNCH_ARGS_3D(w, h, b, 16, 16, 1)>>>(
         _tv_view4_u8(src), _tv_view4_u8(dst));
@@ -1011,9 +1010,9 @@ __global__ void loss_map_nms_apply_kernel(
 }
 
 // falloff 0 is the hard suppression canny does; 1 leaves the map untouched.
-static void _loss_map_nms_inplace(const TorchTensorView& img,
+static void _loss_map_nms_inplace(const BufferView<4>& img,
                                   const std::string& key, float falloff) {
-    const auto& sh = std::get<2>(img);
+    const auto& sh = img.shape;
     long B = sh[0], H = sh[1], W = sh[2];
     if (B <= 0 || H <= 0 || W <= 0 || falloff >= 1.0f)
         return;
@@ -1053,20 +1052,20 @@ __global__ void avg_pool_upsample_float_kernel(
 /*[AutoHeaderGeneratorExport]*/
 LossValues compute_multi_scale_per_pixel_losses(
     int num_loss_scales,
-    TorchTensorView render_rgb,
-    TorchTensorView ref_rgb,
-    TorchTensorView render_depth,
-    TorchTensorView ref_depth,
-    TorchTensorView render_normal,
-    TorchTensorView depth_normal,
-    TorchTensorView ref_normal,
-    TorchTensorView render_Ts,
-    TorchTensorView rgb_dist,
-    TorchTensorView depth_dist,
-    TorchTensorView normal_dist,
-    TorchTensorView median_depth,
-    TorchTensorView median_normal,
-    TorchTensorView ref_alpha,
+    BufferView<4> render_rgb,           // F32 or F16
+    BufferView<4> ref_rgb,              // any PixelFormat
+    const DeviceTensor3D<float>& render_depth,
+    const DeviceTensor3D<float>& ref_depth,
+    const DeviceTensor3D<float3>& render_normal,
+    const DeviceTensor3D<float3>& depth_normal,
+    const DeviceTensor3D<float3>& ref_normal,
+    const DeviceTensor3D<float>& render_Ts,
+    const DeviceTensor3D<float3>& rgb_dist,
+    const DeviceTensor3D<float>& depth_dist,
+    const DeviceTensor3D<float3>& normal_dist,
+    const DeviceTensor3D<float>& median_depth,
+    const DeviceTensor3D<float3>& median_normal,
+    const DeviceTensor3D<uint8_t>& ref_alpha,
     bool has_mask,
     const std::array<float, (int)LossWeightIndex::length> loss_weights_0,
     const float w_ssim,
@@ -1076,18 +1075,20 @@ LossValues compute_multi_scale_per_pixel_losses(
     // channel leaves the loss entirely -- value, map and gradient. Both are
     // clipped there, so no colour error at that pixel is recoverable.
     const float saturation_threshold,
-    TorchTensorView v_losses,
+    const DeviceVector<float>& v_losses,
     std::vector<bool> needs_input_grad,
     long num_train_images,
-    TorchTensorView camera_indices,
-    TorchTensorView loss_map_out,
+    const DeviceVector<int64_t>& camera_indices,
+    const DeviceTensor3D<float>& loss_map_out,
     int loss_map_mode,
     float robust_edge_aware_quantile,
     float nms_falloff,
-    PerPixelGrads& grads_out,
+    const PerPixelGrads& grads_out,
     bool segment_and_ignore_mask
 ) {
     pool_begin_phase(PoolPhase::Loss);
+    PerPixelGradViews grads_v(grads_out);
+    const BufferView<4> loss_map_v = as_view(loss_map_out);
     const auto _mode = densify_loss_map_base((DensifyLossMapMode)loss_map_mode);
     const bool _nms = densify_loss_map_has_nms((DensifyLossMapMode)loss_map_mode);
     const bool _ssim_bt = perceptual_loss == (int)PerceptualLoss::SsimBlurTolerant;
@@ -1121,35 +1122,35 @@ LossValues compute_multi_scale_per_pixel_losses(
     // LossFull weighs the term as the loss does; alone in the map, a zero
     // ssim_lambda must not blank it (the score is scale-free).
     const float _map_w = (_per_pixel_write || w_ssim > 0.0f) ? w_ssim : 1.0f;
-    const auto& s = std::get<2>(render_rgb);
+    const auto& s = render_rgb.shape;
     long B = s[0], H = s[1], W = s[2];
 
     FixedArray<float, (uint)LossWeightIndex::length> loss_weights =
         *reinterpret_cast<const FixedArray<float, (uint)LossWeightIndex::length>*>(loss_weights_0.data());
 
-    if (!_has(camera_indices))
+    if (camera_indices.data_ptr() == nullptr)
         num_train_images = B;
 
-    // Scale arrays: [scale] -> TorchTensorView (null if not used)
+    // Scale arrays: [scale] -> BufferView<4> (null if not used)
     constexpr int MAX_SCALES = 4;
     if (num_loss_scales > MAX_SCALES)
         throw std::runtime_error("num_loss_scales > MAX_SCALES");
 
-    TorchTensorView render_rgb_s[MAX_SCALES], ref_rgb_s[MAX_SCALES];
-    TorchTensorView render_depth_s[MAX_SCALES], ref_depth_s[MAX_SCALES];
-    TorchTensorView render_normal_s[MAX_SCALES], depth_normal_s[MAX_SCALES], ref_normal_s[MAX_SCALES];
-    TorchTensorView render_Ts_s[MAX_SCALES];
-    TorchTensorView rgb_dist_s[MAX_SCALES], depth_dist_s[MAX_SCALES], normal_dist_s[MAX_SCALES];
-    TorchTensorView median_depth_s[MAX_SCALES], median_normal_s[MAX_SCALES];
-    TorchTensorView ref_alpha_s[MAX_SCALES];
+    BufferView<4> render_rgb_s[MAX_SCALES], ref_rgb_s[MAX_SCALES];
+    BufferView<4> render_depth_s[MAX_SCALES], ref_depth_s[MAX_SCALES];
+    BufferView<4> render_normal_s[MAX_SCALES], depth_normal_s[MAX_SCALES], ref_normal_s[MAX_SCALES];
+    BufferView<4> render_Ts_s[MAX_SCALES];
+    BufferView<4> rgb_dist_s[MAX_SCALES], depth_dist_s[MAX_SCALES], normal_dist_s[MAX_SCALES];
+    BufferView<4> median_depth_s[MAX_SCALES], median_normal_s[MAX_SCALES];
+    BufferView<4> ref_alpha_s[MAX_SCALES];
 
     render_rgb_s[0] = render_rgb; ref_rgb_s[0] = ref_rgb;
-    render_depth_s[0] = render_depth; ref_depth_s[0] = ref_depth;
-    render_normal_s[0] = render_normal; depth_normal_s[0] = depth_normal; ref_normal_s[0] = ref_normal;
-    render_Ts_s[0] = render_Ts;
-    rgb_dist_s[0] = rgb_dist; depth_dist_s[0] = depth_dist; normal_dist_s[0] = normal_dist;
-    median_depth_s[0] = median_depth; median_normal_s[0] = median_normal;
-    ref_alpha_s[0] = ref_alpha;
+    render_depth_s[0] = as_view(render_depth); ref_depth_s[0] = as_view(ref_depth);
+    render_normal_s[0] = as_view(render_normal); depth_normal_s[0] = as_view(depth_normal); ref_normal_s[0] = as_view(ref_normal);
+    render_Ts_s[0] = as_view(render_Ts);
+    rgb_dist_s[0] = as_view(rgb_dist); depth_dist_s[0] = as_view(depth_dist); normal_dist_s[0] = as_view(normal_dist);
+    median_depth_s[0] = as_view(median_depth); median_normal_s[0] = as_view(median_normal);
+    ref_alpha_s[0] = as_view(ref_alpha);
 
     // Downsample to create scales. Each modality halves its OWN previous-scale
     // shape (rather than the render shape) so GT modalities at a different
@@ -1166,28 +1167,28 @@ LossValues compute_multi_scale_per_pixel_losses(
                                          : _pool_alloc_rgb(pfx + name, B, nH, nW, f);
         };
 
-        auto ds_f = [&](TorchTensorView& prev, TorchTensorView& curr, const std::string& name,
+        auto ds_f = [&](BufferView<4>& prev, BufferView<4>& curr, const std::string& name,
                         int C, PixelFormat f = PixelFormat::F32) {
             if (_has(prev)) {
-                const auto& pps = std::get<2>(prev);
+                const auto& pps = prev.shape;
                 long nH = std::max((long)1, (long)pps[1] / 2);
                 long nW = std::max((long)1, (long)pps[2] / 2);
                 curr = alloc_level(name, nH, nW, C, f);
                 _avg_pool_downsample_float(prev, curr);
             }
         };
-        auto ds_geo = [&](TorchTensorView& prev, TorchTensorView& curr, const std::string& name, int C) {
+        auto ds_geo = [&](BufferView<4>& prev, BufferView<4>& curr, const std::string& name, int C) {
             if (_has(prev)) {
-                const auto& pps = std::get<2>(prev);
+                const auto& pps = prev.shape;
                 long nH = std::max((long)1, (long)pps[1] / 2);
                 long nW = std::max((long)1, (long)pps[2] / 2);
                 curr = _pool_alloc_f(pfx + name, B, nH, nW, C);
                 _avg_pool_downsample_gt_geometry(prev, curr);
             }
         };
-        auto ds_b = [&](TorchTensorView& prev, TorchTensorView& curr, const std::string& name) {
+        auto ds_b = [&](BufferView<4>& prev, BufferView<4>& curr, const std::string& name) {
             if (_has(prev)) {
-                const auto& pps = std::get<2>(prev);
+                const auto& pps = prev.shape;
                 long nH = std::max((long)1, (long)pps[1] / 2);
                 long nW = std::max((long)1, (long)pps[2] / 2);
                 curr = _pool_alloc_b(pfx + name, B, nH, nW);
@@ -1195,15 +1196,15 @@ LossValues compute_multi_scale_per_pixel_losses(
             }
         };
 
-        auto ds_m = [&](TorchTensorView& prev, TorchTensorView& curr,
+        auto ds_m = [&](BufferView<4>& prev, BufferView<4>& curr,
                         const std::string& name, int C,
                         PoolMaskClasses classes = PoolMaskClasses::Foreground,
                         PixelFormat f = PixelFormat::F32) {
             if (!_has(prev)) return;
-            const TorchTensorView& mk = ref_alpha_s[sc-1];
-            const auto& pps = std::get<2>(prev);
-            const auto& mks = std::get<2>(mk);
-            const bool usable = _has(mk) && mks.size() >= 3 && mks[0] == pps[0] &&
+            const BufferView<4>& mk = ref_alpha_s[sc-1];
+            const auto& pps = prev.shape;
+            const auto& mks = mk.shape;
+            const bool usable = _has(mk) && mks[0] == pps[0] &&
                                 mks[1] > 0 && mks[2] > 0;
             if (!has_mask || !usable) {
                 ds_f(prev, curr, name, C, f);
@@ -1241,7 +1242,7 @@ LossValues compute_multi_scale_per_pixel_losses(
     float ssim_val = 0.0f, delta_e = 0.0f, flip_val = 0.0f;
 
     for (int scale = 0; scale < num_loss_scales; ++scale) {
-        const auto& ss = std::get<2>(render_rgb_s[scale]);
+        const auto& ss = render_rgb_s[scale].shape;
         long Hs = ss[1], Ws = ss[2];
         size_t ppi = (size_t)(Hs * Ws);
 
@@ -1255,12 +1256,12 @@ LossValues compute_multi_scale_per_pixel_losses(
         cudaMemset(losses_ptr, 0, (uint)LossIndex::length * sizeof(float));
 
         float* loss_map_ptr = nullptr;
-        TorchTensorView loss_map_scale = {};
-        if (_has(loss_map_out)) {
+        BufferView<4> loss_map_scale = {};
+        if (_has(loss_map_v)) {
             // Scale 0 is the output's own shape, so it is written in place.
             if (scale == 0) {
-                loss_map_scale = loss_map_out;
-                cudaMemsetAsync(_fptr(loss_map_out), 0, B * H * W * sizeof(float));
+                loss_map_scale = loss_map_v;
+                cudaMemsetAsync(_fptr(loss_map_v), 0, B * H * W * sizeof(float));
             } else {
                 loss_map_scale = _pool_alloc_f("ppl.loss_map.s" + std::to_string(scale),
                                                B, Hs, Ws, 1);
@@ -1278,7 +1279,7 @@ LossValues compute_multi_scale_per_pixel_losses(
         const float* clip_keep =
             saturation_threshold > 0.0f && _has(ref_rgb_s[scale])
                 ? ssim_keep_coverage(render_rgb_s[scale], ref_rgb_s[scale],
-                                     TorchTensorView{}, saturation_threshold)
+                                     BufferView<4>{}, saturation_threshold)
                 : nullptr;
         _compute_per_pixel_losses_forward(
             B, ppi, (int)Ws, (int)Hs,
@@ -1291,58 +1292,51 @@ LossValues compute_multi_scale_per_pixel_losses(
             per_pixel_loss_map_ptr, raw_losses_ptr, losses_ptr
         );
 
-        // Backward losses.
-        //
-        // Per-scale grad scratches: at scale 0 we ALIAS to grads_out so the loss
-        // kernel writes directly into the caller's gradient buffer and we skip
-        // a full-resolution scratch allocation per output field. At scale > 0
-        // we allocate a smaller per-scale-keyed scratch (ppl.g.*.s<scale>) for
-        // the kernel to write into; upsample_grad then accumulates it into
-        // grads_out. The old single key "ppl.g.*" was forced to scale-0 size
-        // by the pool's high-water-mark even when only the smaller scales
-        // actually needed it.
-        PerPixelGrads scale_grads = {};
+        // Backward. Scale 0 writes straight into grads_out; a coarser scale
+        // gets its own per-scale key (one shared key would be held at scale-0
+        // size by the pool's high-water mark), and upsample_grad adds it in.
+        PerPixelGradViews scale_grads;
         // Per-scale grad scratches use the INPUT's own shape (so GT modalities
         // at a different resolution from the render allocate at their own size,
         // not the render-scale's). At scale 0 we still alias to the caller's
         // grads_out buffer when provided (single contiguous write target).
-        auto alloc_grad_f = [&](TorchTensorView& out, TorchTensorView grads_out_field,
-                                bool need, TorchTensorView& input,
+        auto alloc_grad_f = [&](BufferView<4>& out, BufferView<4> grads_out_field,
+                                bool need, BufferView<4>& input,
                                 const std::string& name, int C) {
             if (!(need && _has(input))) return;
             if (scale == 0 && _has(grads_out_field)) {
                 out = grads_out_field;  // alias: kernel writes straight to grads_out
             } else {
-                const auto& is = std::get<2>(input);
+                const auto& is = input.shape;
                 out = _pool_alloc_f("ppl.g." + name + ".s" + std::to_string(scale),
                                     is[0], is[1], is[2], C);
             }
         };
-        alloc_grad_f(scale_grads.v_render_rgb, grads_out.v_render_rgb,     needs_input_grad[0],  render_rgb_s[scale],   "vrgb",  3);
-        alloc_grad_f(scale_grads.v_ref_rgb,    grads_out.v_ref_rgb,        needs_input_grad[1],  ref_rgb_s[scale],      "vfrgb", 3);
-        alloc_grad_f(scale_grads.v_render_depth, grads_out.v_render_depth, needs_input_grad[2],  render_depth_s[scale], "vrd",   1);
-        alloc_grad_f(scale_grads.v_ref_depth,  grads_out.v_ref_depth,      needs_input_grad[3],  ref_depth_s[scale],    "vfd",   1);
-        alloc_grad_f(scale_grads.v_render_normal, grads_out.v_render_normal, needs_input_grad[4],  render_normal_s[scale], "vrn",   3);
-        alloc_grad_f(scale_grads.v_depth_normal, grads_out.v_depth_normal, needs_input_grad[5],  depth_normal_s[scale], "vdn",   3);
-        alloc_grad_f(scale_grads.v_ref_normal, grads_out.v_ref_normal,     needs_input_grad[6],  ref_normal_s[scale],   "vfn",   3);
-        alloc_grad_f(scale_grads.v_render_Ts,  grads_out.v_render_Ts,      needs_input_grad[7],  render_Ts_s[scale],    "vrT",   1);
-        alloc_grad_f(scale_grads.v_rgb_dist,   grads_out.v_rgb_dist,       needs_input_grad[8],  rgb_dist_s[scale],     "vrgbd", 3);
-        alloc_grad_f(scale_grads.v_depth_dist, grads_out.v_depth_dist,     needs_input_grad[9],  depth_dist_s[scale],   "vdd",   1);
-        alloc_grad_f(scale_grads.v_normal_dist, grads_out.v_normal_dist,   needs_input_grad[10], normal_dist_s[scale],  "vnd",   3);
+        alloc_grad_f(scale_grads.v_render_rgb, grads_v.v_render_rgb,     needs_input_grad[0],  render_rgb_s[scale],   "vrgb",  3);
+        alloc_grad_f(scale_grads.v_ref_rgb,    grads_v.v_ref_rgb,        needs_input_grad[1],  ref_rgb_s[scale],      "vfrgb", 3);
+        alloc_grad_f(scale_grads.v_render_depth, grads_v.v_render_depth, needs_input_grad[2],  render_depth_s[scale], "vrd",   1);
+        alloc_grad_f(scale_grads.v_ref_depth,  grads_v.v_ref_depth,      needs_input_grad[3],  ref_depth_s[scale],    "vfd",   1);
+        alloc_grad_f(scale_grads.v_render_normal, grads_v.v_render_normal, needs_input_grad[4],  render_normal_s[scale], "vrn",   3);
+        alloc_grad_f(scale_grads.v_depth_normal, grads_v.v_depth_normal, needs_input_grad[5],  depth_normal_s[scale], "vdn",   3);
+        alloc_grad_f(scale_grads.v_ref_normal, grads_v.v_ref_normal,     needs_input_grad[6],  ref_normal_s[scale],   "vfn",   3);
+        alloc_grad_f(scale_grads.v_render_Ts,  grads_v.v_render_Ts,      needs_input_grad[7],  render_Ts_s[scale],    "vrT",   1);
+        alloc_grad_f(scale_grads.v_rgb_dist,   grads_v.v_rgb_dist,       needs_input_grad[8],  rgb_dist_s[scale],     "vrgbd", 3);
+        alloc_grad_f(scale_grads.v_depth_dist, grads_v.v_depth_dist,     needs_input_grad[9],  depth_dist_s[scale],   "vdd",   1);
+        alloc_grad_f(scale_grads.v_normal_dist, grads_v.v_normal_dist,   needs_input_grad[10], normal_dist_s[scale],  "vnd",   3);
         bool need_md = needs_input_grad.size() > 11 && needs_input_grad[11];
         bool need_mn = needs_input_grad.size() > 12 && needs_input_grad[12];
-        alloc_grad_f(scale_grads.v_median_depth, grads_out.v_median_depth, need_md, median_depth_s[scale], "vmd", 1);
-        alloc_grad_f(scale_grads.v_median_normal, grads_out.v_median_normal, need_mn, median_normal_s[scale], "vmn", 3);
+        alloc_grad_f(scale_grads.v_median_depth, grads_v.v_median_depth, need_md, median_depth_s[scale], "vmd", 1);
+        alloc_grad_f(scale_grads.v_median_normal, grads_v.v_median_normal, need_mn, median_normal_s[scale], "vmn", 3);
 
         // GT-resolution grads use atomicAdd inside the bwd kernel (one render
         // pixel may scatter into 4 GT taps), so the destination buffer must
         // start zeroed. Render-resolution grads (v_render_*) keep the direct
         // single-writer pattern and don't need pre-zeroing.
-        auto zero_view = [](TorchTensorView tv) {
+        auto zero_view = [](BufferView<4> tv) {
             if (_has(tv)) {
-                const auto& sh = std::get<2>(tv);
+                const auto& sh = tv.shape;
                 size_t n = (size_t)sh[0] * (size_t)sh[1] * (size_t)sh[2] * (size_t)sh[3];
-                cudaMemsetAsync((void*)std::get<0>(tv), 0, n * sizeof(float));
+                cudaMemsetAsync((void*)tv.data, 0, n * sizeof(float));
             }
         };
         zero_view(scale_grads.v_ref_depth);
@@ -1355,7 +1349,7 @@ LossValues compute_multi_scale_per_pixel_losses(
             rgb_dist_s[scale], depth_dist_s[scale], normal_dist_s[scale],
             median_depth_s[scale], median_normal_s[scale],
             ref_alpha_s[scale], has_mask, segment_and_ignore_mask, saturation_threshold,
-            clip_keep, raw_losses_ptr, loss_weights, _fptr(v_losses),
+            clip_keep, raw_losses_ptr, loss_weights, v_losses.data_ptr(),
             num_train_images, camera_indices, scale_grads
         );
 
@@ -1377,11 +1371,11 @@ LossValues compute_multi_scale_per_pixel_losses(
             fused_ssim_inplace(
                 render_rgb_s[scale], ref_rgb_s[scale], ref_alpha_s[scale],
                 _ssim ? -w_ssim : 0.0f,
-                _ssim ? scale_grads.v_render_rgb : TorchTensorView{},
+                _ssim ? scale_grads.v_render_rgb : BufferView<4>{},
                 /*return_ssim_val=*/false, loss_map_scale, _map_w,
                 _ssim_mode, saturation_threshold, ssim_blur, clip_keep);
         }
-        TorchTensorView scielab_map = _scielab_map ? loss_map_scale : TorchTensorView{};
+        BufferView<4> scielab_map = _scielab_map ? loss_map_scale : BufferView<4>{};
         if (_scielab && scale == 0) {
             delta_e = fused_scielab_inplace_async(
                 render_rgb_s[scale], ref_rgb_s[scale], ref_alpha_s[scale],
@@ -1392,11 +1386,11 @@ LossValues compute_multi_scale_per_pixel_losses(
             fused_scielab_inplace(
                 render_rgb_s[scale], ref_rgb_s[scale], ref_alpha_s[scale],
                 w_ssim * kScielabLossPerDeltaE,
-                _scielab ? scale_grads.v_render_rgb : TorchTensorView{},
+                _scielab ? scale_grads.v_render_rgb : BufferView<4>{},
                 /*return_val=*/false, scielab_map,
                 _map_w * kScielabLossPerDeltaE, saturation_threshold);
         }
-        TorchTensorView flip_map = _flip_map ? loss_map_scale : TorchTensorView{};
+        BufferView<4> flip_map = _flip_map ? loss_map_scale : BufferView<4>{};
         if (_flip && scale == 0) {
             flip_val = fused_flip_inplace_async(
                 render_rgb_s[scale], ref_rgb_s[scale], ref_alpha_s[scale],
@@ -1405,7 +1399,7 @@ LossValues compute_multi_scale_per_pixel_losses(
         } else if (_flip || _flip_map) {
             fused_flip_inplace(
                 render_rgb_s[scale], ref_rgb_s[scale], ref_alpha_s[scale], w_ssim,
-                _flip ? scale_grads.v_render_rgb : TorchTensorView{},
+                _flip ? scale_grads.v_render_rgb : BufferView<4>{},
                 /*return_val=*/false, flip_map, _map_w, _flip_features,
                 saturation_threshold);
         }
@@ -1420,7 +1414,7 @@ LossValues compute_multi_scale_per_pixel_losses(
                 // reconstruct it.
                 canny_edge_filter_tensor(
                     DeviceTensor3D<float3>(_as_float(ref_rgb_s[scale], "ppl.f32.frgb.s" + std::to_string(scale))),
-                    ref_alpha_s[scale],
+                    DeviceTensor3D<uint8_t>(ref_alpha_s[scale]),
                     DeviceTensor3D<float>(loss_map_scale)
                 );
                 CHECK_DEVICE_ERROR(cudaGetLastError());
@@ -1432,7 +1426,7 @@ LossValues compute_multi_scale_per_pixel_losses(
                 robust_canny_residual_tensor(
                     DeviceTensor3D<float3>(_as_float(render_rgb_s[scale], "ppl.f32.rrgb.s" + std::to_string(scale))),
                     DeviceTensor3D<float3>(_as_float(ref_rgb_s[scale], "ppl.f32.frgb.s" + std::to_string(scale))),
-                    ref_alpha_s[scale],
+                    DeviceTensor3D<uint8_t>(ref_alpha_s[scale]),
                     robust_edge_aware_quantile,
                     DeviceTensor3D<float>(loss_map_scale)
                 );
@@ -1459,10 +1453,10 @@ LossValues compute_multi_scale_per_pixel_losses(
         CHECK_DEVICE_ERROR(cudaGetLastError());
 
         // Upsample loss map
-        if (_has(loss_map_out) && loss_map_ptr) {
+        if (_has(loss_map_v) && loss_map_ptr) {
             if (scale > 0) {
                 avg_pool_upsample_float_kernel<<<_LAUNCH_ARGS_3D(W, H, B, 16, 16, 1)>>>(
-                    _make_view4(_fptr(loss_map_out), B, H, W, 1L),
+                    _make_view4(_fptr(loss_map_v), B, H, W, 1L),
                     _make_view4(loss_map_ptr, B, Hs, Ws, 1L),
                     1 << scale,
                     scale == 1 ? 1.0f / num_loss_scales : 1.0f,
@@ -1472,19 +1466,13 @@ LossValues compute_multi_scale_per_pixel_losses(
             }
         }
 
-        // Upsample gradients and accumulate into grads_out.
-        // At scale 0 the per-scale buffer aliases grads_out (see alloc_grad_f
-        // above), so the copy becomes a self-copy -- skip it via pointer check.
-        //
-        // Each modality's grad shape comes from its own view (NOT from outer
-        // render H/W), because GT modalities (v_ref_depth, v_ref_normal) live
-        // at the GT's resolution, which may differ from render. The src view
-        // is the per-scale scratch (downsampled by 2^scale relative to its
-        // own modality), the dst view is the full-resolution accumulator.
-        auto upsample_grad = [&](TorchTensorView& grad_scale, TorchTensorView& grad_acc, int C) {
+        // Accumulate each scale into grads_out; scale 0 aliases it already. Each
+        // shape comes from its own view: GT depth and normals may be at another
+        // resolution from the render.
+        auto upsample_grad = [&](BufferView<4>& grad_scale, BufferView<4>& grad_acc, int C) {
             if (_has(grad_acc) && scale == 0) {
                 if (_fptr(grad_scale) == _fptr(grad_acc)) return;  // aliased
-                const auto& ds = std::get<2>(grad_acc);
+                const auto& ds = grad_acc.shape;
                 long dB = ds[0], dH = ds[1], dW = ds[2];
                 cudaMemcpy(_fptr(grad_acc), _fptr(grad_scale),
                            (size_t)dB * dH * dW * C * sizeof(float),
@@ -1492,8 +1480,8 @@ LossValues compute_multi_scale_per_pixel_losses(
                 return;
             }
             if (_has(grad_scale) && _has(grad_acc)) {
-                const auto& ds = std::get<2>(grad_acc);    // full-res dst
-                const auto& ss = std::get<2>(grad_scale);  // scale-s src
+                const auto& ds = grad_acc.shape;    // full-res dst
+                const auto& ss = grad_scale.shape;  // scale-s src
                 long dB = ds[0], dH = ds[1], dW = ds[2];
                 long sH = ss[1], sW = ss[2];
                 float a = (scale == 1 ? 1.0f / num_loss_scales : 1.0f);
@@ -1507,32 +1495,32 @@ LossValues compute_multi_scale_per_pixel_losses(
             }
         };
 
-        upsample_grad(scale_grads.v_render_rgb, grads_out.v_render_rgb, 3);
-        upsample_grad(scale_grads.v_ref_rgb, grads_out.v_ref_rgb, 3);
-        upsample_grad(scale_grads.v_render_depth, grads_out.v_render_depth, 1);
-        upsample_grad(scale_grads.v_ref_depth, grads_out.v_ref_depth, 1);
-        upsample_grad(scale_grads.v_render_normal, grads_out.v_render_normal, 3);
-        upsample_grad(scale_grads.v_depth_normal, grads_out.v_depth_normal, 3);
-        upsample_grad(scale_grads.v_ref_normal, grads_out.v_ref_normal, 3);
-        upsample_grad(scale_grads.v_render_Ts, grads_out.v_render_Ts, 1);
-        upsample_grad(scale_grads.v_rgb_dist, grads_out.v_rgb_dist, 3);
-        upsample_grad(scale_grads.v_depth_dist, grads_out.v_depth_dist, 1);
-        upsample_grad(scale_grads.v_normal_dist, grads_out.v_normal_dist, 3);
-        upsample_grad(scale_grads.v_median_depth, grads_out.v_median_depth, 1);
-        upsample_grad(scale_grads.v_median_normal, grads_out.v_median_normal, 3);
+        upsample_grad(scale_grads.v_render_rgb, grads_v.v_render_rgb, 3);
+        upsample_grad(scale_grads.v_ref_rgb, grads_v.v_ref_rgb, 3);
+        upsample_grad(scale_grads.v_render_depth, grads_v.v_render_depth, 1);
+        upsample_grad(scale_grads.v_ref_depth, grads_v.v_ref_depth, 1);
+        upsample_grad(scale_grads.v_render_normal, grads_v.v_render_normal, 3);
+        upsample_grad(scale_grads.v_depth_normal, grads_v.v_depth_normal, 3);
+        upsample_grad(scale_grads.v_ref_normal, grads_v.v_ref_normal, 3);
+        upsample_grad(scale_grads.v_render_Ts, grads_v.v_render_Ts, 1);
+        upsample_grad(scale_grads.v_rgb_dist, grads_v.v_rgb_dist, 3);
+        upsample_grad(scale_grads.v_depth_dist, grads_v.v_depth_dist, 1);
+        upsample_grad(scale_grads.v_normal_dist, grads_v.v_normal_dist, 3);
+        upsample_grad(scale_grads.v_median_depth, grads_v.v_median_depth, 1);
+        upsample_grad(scale_grads.v_median_normal, grads_v.v_median_normal, 3);
     }
 
     // Scale 0 leaves masked gradients zero; upsampled coarse scales need masking.
     // An ignore pixel takes no alpha gradient either, unlike a cut-out's empty one.
     if (has_mask && num_loss_scales > 1) {
-        _zero_masked_grad(grads_out.v_render_rgb, ref_alpha);
+        _zero_masked_grad(grads_v.v_render_rgb, ref_alpha_s[0]);
         if (segment_and_ignore_mask)
-            _zero_masked_grad(grads_out.v_render_Ts, ref_alpha, PoolMaskClasses::Alpha);
+            _zero_masked_grad(grads_v.v_render_Ts, ref_alpha_s[0], PoolMaskClasses::Alpha);
     }
     // The map scores kept pixels only: a segment trains colour or alpha, never
     // densification. A one-scale NMS map was masked before its thinning.
     if (has_mask && (num_loss_scales > 1 || !_nms))
-        _zero_masked_grad(loss_map_out, ref_alpha, PoolMaskClasses::Foreground);
+        _zero_masked_grad(loss_map_v, ref_alpha_s[0], PoolMaskClasses::Foreground);
 
     // Scale total losses by 1/num_scales (device-side)
     if (num_loss_scales > 1) {

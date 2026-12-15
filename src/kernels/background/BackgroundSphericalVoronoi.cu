@@ -465,12 +465,6 @@ __global__ void __launch_bounds__(kSvThreads) sv_backward_kernel(
             "Unknown camera distortion: " + std::string(name));                    \
     } } while (0)
 
-int64_t _sv_batch(const TorchTensorView& t, int64_t per_item) {
-    int64_t n = 1;
-    for (auto s : std::get<2>(t)) n *= s;
-    return n / per_item;
-}
-
 int _sv_camera_model(const std::string& camera_model) {
     auto cm = cmt(camera_model);
     if (cm == (CameraModelType)-1)
@@ -478,8 +472,8 @@ int _sv_camera_model(const std::string& camera_model) {
     return (int)cm;
 }
 
-void _sv_check(int K, const TorchTensorView& params, const char* who) {
-    if (K < 1 || K > kSvMaxCells || _sv_batch(params, 1) != 7 * (int64_t)K)
+void _sv_check(int K, const DeviceVector<float>& params, const char* who) {
+    if (K < 1 || K > kSvMaxCells || params.size() != 7 * (int64_t)K)
         throw std::runtime_error(std::string(who) + ": params must hold 7 floats per cell");
 }
 
@@ -514,35 +508,35 @@ void render_background_sv_forward(
     std::string distortion,
     int num_cells,
     int sv_version,                      // 0 `sv`, 1 `sv_1`: core/SphericalVoronoi.h
-    TorchTensorView viewmats,            // [B, 4, 4] row-major world->camera
-    TorchTensorView intrins,             // [B, 4]
-    TorchTensorView dist_coeffs,         // [B, 8]; null/empty -> zeros
-    TorchTensorView sv_params,           // [7 * num_cells], see spherical_voronoi.slang
-    TorchTensorView out_color,           // [B, H, W, 3]
-    TorchTensorView out_lse              // [B, H, W] log-sum-exp for the backward, or null
+    const DeviceTensor2D<float4>& viewmats,  // [B, 4] rows of world->camera
+    const DeviceVector<float4>& intrins,     // [B]
+    const DeviceTensor2D<float>& dist_coeffs,  // [B, 8]; null -> zeros
+    const DeviceVector<float>& sv_params,    // [7 * num_cells], see spherical_voronoi.slang
+    const DeviceTensor3D<float3>& out_color,  // [B, H, W]
+    const DeviceTensor3D<float>& out_lse     // [B, H, W] log-sum-exp for the backward, or null
 ) {
     _sv_check(num_cells, sv_params, "render_background_sv_forward");
     _sv_check_version(sv_version, "render_background_sv_forward");
-    const int64_t b = _sv_batch(out_color, (int64_t)h * w * 3);
+    const int64_t b = out_color.numel() / ((int64_t)h * w);
     if (b * h * w == 0) return;
-    float* lse = (float*)std::get<0>(out_lse);
-    if (_sv_batch(viewmats, 16) != b || _sv_batch(intrins, 4) != b ||
-        (lse && _sv_batch(out_lse, (int64_t)h * w) != b))
+    float* lse = out_lse.data_ptr();
+    if (viewmats.numel() != 4 * b || intrins.size() != b ||
+        (lse && out_lse.numel() / ((int64_t)h * w) != b))
         throw std::runtime_error("render_background_sv_forward: batch dims disagree");
     const int cm = _sv_camera_model(camera_model);
-    const float* params = (const float*)std::get<0>(sv_params);
+    const float* params = sv_params.data_ptr();
     float4 *sites, *colors;
     _sv_prepare(num_cells, params, sites, colors);
 
     const dim3 img_size = {(uint32_t)w, (uint32_t)h, (uint32_t)b};
     const dim3 grid = _sv_grid(w, h, b, kSvFwdPerThread);
-    const CameraDistortionCoeffsBuffer p_dist((float*)std::get<0>(dist_coeffs));
+    const CameraDistortionCoeffsBuffer p_dist(dist_coeffs.data_ptr());
     #define LAUNCH(D) \
         sv_forward_kernel<D><<<grid, kSvThreads>>>( \
             img_size, cm, num_cells, sv_logit_shift(sv_version), \
-            (const float*)std::get<0>(viewmats), \
-            (const float4*)std::get<0>(intrins), p_dist, sites, colors, \
-            (float3*)std::get<0>(out_color), lse)
+            (const float*)viewmats.data_ptr(), \
+            intrins.data_ptr(), p_dist, sites, colors, \
+            out_color.data_ptr(), lse)
     _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
     #undef LAUNCH
     CHECK_DEVICE_ERROR(cudaGetLastError());
@@ -557,40 +551,40 @@ void render_background_sv_backward(
     std::string distortion,
     int num_cells,
     int sv_version,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
-    TorchTensorView sv_params,
-    TorchTensorView out_color,           // the forward's outputs
-    TorchTensorView out_lse,
-    const SkyboxImageGrad& grad,         // dL/d out_color
-    TorchTensorView v_sv_params          // [7 * num_cells], accumulated into
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
+    const DeviceTensor2D<float>& dist_coeffs,
+    const DeviceVector<float>& sv_params,
+    const DeviceTensor3D<float3>& out_color,  // the forward's outputs
+    const DeviceTensor3D<float>& out_lse,
+    const SkyboxImageGrad& grad,              // dL/d out_color
+    const DeviceVector<float>& v_sv_params    // [7 * num_cells], accumulated into
 ) {
     _sv_check(num_cells, sv_params, "render_background_sv_backward");
     _sv_check_version(sv_version, "render_background_sv_backward");
     _sv_check(num_cells, v_sv_params, "render_background_sv_backward");
-    const int64_t b = _sv_batch(out_color, (int64_t)h * w * 3);
+    const int64_t b = out_color.numel() / ((int64_t)h * w);
     if (b * h * w == 0) return;
-    if (_sv_batch(viewmats, 16) != b || _sv_batch(intrins, 4) != b ||
-        _sv_batch(out_lse, (int64_t)h * w) != b)
+    if (viewmats.numel() != 4 * b || intrins.size() != b ||
+        out_lse.numel() / ((int64_t)h * w) != b)
         throw std::runtime_error("render_background_sv_backward: batch dims disagree");
     if (!grad.v_render || !grad.transmittance)
         throw std::runtime_error("render_background_sv_backward: no image gradient");
     const int cm = _sv_camera_model(camera_model);
-    const float* params = (const float*)std::get<0>(sv_params);
+    const float* params = sv_params.data_ptr();
     float4 *sites, *colors;
     _sv_prepare(num_cells, params, sites, colors);
 
     const dim3 img_size = {(uint32_t)w, (uint32_t)h, (uint32_t)b};
     const dim3 grid = _sv_grid(w, h, b, kSvBwdPerThread);
-    const CameraDistortionCoeffsBuffer p_dist((float*)std::get<0>(dist_coeffs));
+    const CameraDistortionCoeffsBuffer p_dist(dist_coeffs.data_ptr());
     #define LAUNCH(D) \
         sv_backward_kernel<D><<<grid, kSvThreads>>>( \
             img_size, cm, num_cells, sv_logit_shift(sv_version), \
-            (const float*)std::get<0>(viewmats), \
-            (const float4*)std::get<0>(intrins), p_dist, sites, colors, params, \
-            (const float3*)std::get<0>(out_color), (const float*)std::get<0>(out_lse), grad, \
-            (float*)std::get<0>(v_sv_params))
+            (const float*)viewmats.data_ptr(), \
+            intrins.data_ptr(), p_dist, sites, colors, params, \
+            out_color.data_ptr(), out_lse.data_ptr(), grad, \
+            v_sv_params.data_ptr())
     _SS_DISPATCH_DISTORTION(distortion, LAUNCH);
     #undef LAUNCH
     CHECK_DEVICE_ERROR(cudaGetLastError());

@@ -25,8 +25,9 @@ void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-TorchTensorView view(std::vector<float>& data, std::vector<int64_t> shape) {
-    return {(uint64_t)data.data(), 4, std::move(shape)};
+template <size_t R>
+BufferView<(int)R> view(std::vector<float>& data, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(data.data(), 4, shape);
 }
 
 void run(const fs::path& dir, int64_t n, ColorBasis basis, int bits, bool fused, bool verify, bool y_up = false) {

@@ -13,11 +13,11 @@ void require(bool value, const char* message) {
 void seed() {
     std::vector<float> means{0,0,3,1,0,4}, quats{1,0,0,0,1,0,0,0};
     std::vector<float> scales(6,-2), opacity(2,0), color(6,.5f), sh(18,0);
-    auto tensor = [](std::vector<float>& data, std::vector<int64_t> shape) {
-        return TorchTensorView{(uint64_t)data.data(),4,std::move(shape)};
+    auto tensor = [](std::vector<float>& data, int64_t width) {
+        return BufferView<2>(data.data(),4,{2,width});
     };
-    set_data_3dgs(2,tensor(means,{2,3}),tensor(quats,{2,4}),tensor(scales,{2,3}),
-        tensor(opacity,{2,1}),tensor(color,{2,3}),tensor(sh,{2,3,3}),0);
+    set_data_3dgs(2,tensor(means,3),tensor(quats,4),tensor(scales,3),
+        tensor(opacity,1),tensor(color,3),BufferView<3>(sh.data(),4,{2,3,3}),0);
     backend::device_synchronize();
 }
 }
@@ -33,7 +33,7 @@ int main() {
         s.optim.zero_grad_in_optim = false;
         OptimConfig cfg; cfg.lr_projective_depth = .01f; cfg.lr_means = .001f;
         auto select = [&](std::vector<int32_t> indices) {
-            _set_cur_cam_indices({(uint64_t)indices.data(),4,{(int64_t)indices.size(),1}});
+            _set_cur_cam_indices(BufferView<1>(indices.data(),4,{(int64_t)indices.size()}));
             engine_prepare_projective_depth(cfg);
             return s.optim.observe_projective;
         };
@@ -43,7 +43,7 @@ int main() {
         depth = select({0,1});
         require(depth.single_photometric && !depth.single_observation,
                 "coincident views need the stable derivative and atomic observations");
-        TorchTensorView device{(uint64_t)s.bilagrid_cur_cam_indices.data_ptr(),4,{2,1}};
+        BufferView<1> device(s.bilagrid_cur_cam_indices.data_ptr(),4,{2});
         _set_cur_cam_indices(device); engine_prepare_projective_depth(cfg);
         require(s.optim.observe_projective.single_photometric,
                 "device camera indices lost their coincident-center metadata");
@@ -80,9 +80,9 @@ int main() {
         cfg.projective_photometric = false; depth = select({0,1});
         require(!depth.single_photometric,"geometry supervision used a photometric identity");
         int32_t unused = 0;
-        _set_cur_cam_indices({(uint64_t)&unused,4,{0,1}}); engine_prepare_projective_depth(cfg);
+        _set_cur_cam_indices(BufferView<1>(&unused,4,{0})); engine_prepare_projective_depth(cfg);
         require(!s.optim.observe_projective.states,"zero-sized camera metadata retained an active descriptor");
-        _set_cur_cam_indices({0,0,{}}); engine_prepare_projective_depth(cfg);
+        _set_cur_cam_indices({}); engine_prepare_projective_depth(cfg);
         require(!s.optim.observe_projective.states && !s.optim.projective_one_center,
                 "empty camera metadata retained a projective descriptor");
         engine_reset();

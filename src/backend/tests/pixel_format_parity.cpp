@@ -43,19 +43,16 @@ std::vector<float> download(const void* d, int64_t n) {
     return h;
 }
 
-TorchTensorView view(const void* p, uint32_t esize, int64_t C) {
-    return std::make_tuple((uint64_t)p, esize, std::vector<int64_t>{B, H, W, C});
-}
-TorchTensorView null_view() {
-    return std::make_tuple((uint64_t)0, (uint32_t)4, std::vector<int64_t>{0});
+BufferView<4> view(const void* p, uint32_t esize, int64_t C) {
+    return BufferView<4>(p, esize, {B, H, W, C});
 }
 
 struct Result {
     std::vector<float> v_rgb, v_Ts, map;
 };
 
-Result run(TorchTensorView rgb, TorchTensorView ref, const float* Ts,
-           const uint8_t* mask, int mode, int scales = 3, int loss = 0) {
+Result run(BufferView<4> rgb, BufferView<4> ref, float* Ts,
+           uint8_t* mask, int mode, int scales = 3, int loss = 0) {
     std::array<float, (int)LossWeightIndex::length> weights{};
     weights[(int)LossWeightIndex::RgbSupL1] = 0.8f;
     weights[(int)LossWeightIndex::RgbSupL2] = 0.2f;
@@ -69,16 +66,15 @@ Result run(TorchTensorView rgb, TorchTensorView ref, const float* Ts,
     float* v_rgb = upload(std::vector<float>((size_t)3 * NP, 0.0f));
     float* v_Ts = upload(std::vector<float>((size_t)NP, 0.0f));
     float* map = upload(std::vector<float>((size_t)NP, 0.0f));
-    grads.v_render_rgb = view(v_rgb, 4, 3);
-    grads.v_render_Ts = view(v_Ts, 4, 1);
+    grads.v_render_rgb = DeviceTensor3D<float3>((float3*)v_rgb, B, H, W);
+    grads.v_render_Ts = DeviceTensor3D<float>(v_Ts, B, H, W);
     compute_multi_scale_per_pixel_losses(
-        scales, rgb, ref, null_view(), null_view(), null_view(), null_view(),
-        null_view(), view(Ts, 4, 1), null_view(), null_view(), null_view(),
-        null_view(), null_view(), view(mask, 1, 1), /*has_mask=*/true,
+        scales, rgb, ref, {}, {}, {}, {},
+        {}, DeviceTensor3D<float>(Ts, B, H, W), {}, {}, {},
+        {}, {}, DeviceTensor3D<uint8_t>(mask, B, H, W), /*has_mask=*/true,
         weights, 0.2f, loss, /*saturation_threshold=*/0.9f,
-        std::make_tuple((uint64_t)d_v_losses, (uint32_t)4,
-                        std::vector<int64_t>{(int64_t)LossIndex::length}),
-        needs, B, null_view(), view(map, 4, 1), mode, 0.75f, 0.5f, grads, false);
+        DeviceVector<float>(d_v_losses, (int64_t)LossIndex::length),
+        needs, B, {}, DeviceTensor3D<float>(map, B, H, W), mode, 0.75f, 0.5f, grads, false);
     backend::device_synchronize();
     Result r{download(v_rgb, 3 * NP), download(v_Ts, NP), download(map, NP)};
     for (void* p : {(void*)d_v_losses, (void*)v_rgb, (void*)v_Ts, (void*)map})
@@ -158,10 +154,9 @@ void* alloc_image(int64_t pixels, PixelFormat f) {
     return d;
 }
 
-TorchTensorView image_view(const void* p, PixelFormat f, int64_t b, int64_t h,
-                           int64_t w) {
-    return std::make_tuple((uint64_t)p, pixel_format_bytes(f),
-                           std::vector<int64_t>{b, h, w, 3});
+BufferView<4> image_view(const void* p, PixelFormat f, int64_t b, int64_t h,
+                         int64_t w) {
+    return BufferView<4>(p, pixel_format_bytes(f), {b, h, w, 3});
 }
 
 // Batches whose pixel count is odd, so a float16 pair straddles two images,
@@ -184,8 +179,7 @@ void check_half_stages(std::mt19937& rng) {
         uint16_t* d_rgb16 = upload(rgb16);
         float* d_rgbf = upload(rgb16f);
         float* d_Ts = upload(Ts);
-        const DeviceTensor3D<float> Ts_t(std::make_tuple(
-            (uint64_t)d_Ts, (uint32_t)4, std::vector<int64_t>{nb, h, w, 1}));
+        const DeviceTensor3D<float> Ts_t(d_Ts, nb, h, w);
         char what[128];
 
         // The appearance chain: a background blend over the render.
@@ -201,10 +195,10 @@ void check_half_stages(std::mt19937& rng) {
                                  image_view(raw16, PixelFormat::F16, nb, h, w));
         appearance_chain_forward(ap, image_view(d_rgbf, PixelFormat::F32, nb, h, w),
                                  Ts_t, image_view(out_h, PixelFormat::F16, nb, h, w),
-                                 null_view());
+                                 {});
         appearance_chain_forward(ap, image_view(d_rgb16, PixelFormat::F16, nb, h, w),
                                  Ts_t, image_view(out_hh, PixelFormat::F16, nb, h, w),
-                                 null_view());
+                                 {});
         backend::device_synchronize();
         const std::vector<float> ref = download(out_f, 3 * np);
         std::snprintf(what, sizeof(what), "appearance chain, float16 out, %d image(s)", nb);
@@ -299,8 +293,7 @@ void check_half_stages(std::mt19937& rng) {
             overexposure_grad_add(k == 0 ? image_view(d_rgbf, PixelFormat::F32, nb, h, w)
                                          : image_view(d_rgb16, PixelFormat::F16, nb, h, w),
                                   0.5f,
-                                  DeviceTensor3D<float3>(image_view(vr, PixelFormat::F32,
-                                                                    nb, h, w)));
+                                  DeviceTensor3D<float3>((float3*)vr, nb, h, w));
             backend::device_synchronize();
             v[k] = download(vr, 3 * np);
             backend::device_free(vr);

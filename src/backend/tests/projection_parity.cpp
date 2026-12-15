@@ -38,8 +38,9 @@ T* upload(const std::vector<T>& host) {
     return d;
 }
 
-TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 // The AABB rides as 16-bit fixed point (core/AabbQuant.cuh); compare the
@@ -125,14 +126,14 @@ int main(int argc, char** argv) {
     float* d_dist = upload(dist);
     float* d_radii = (float*)backend::device_malloc(N * sizeof(float));
 
-    // TorchTensorView convention: trailing dim x element_size == sizeof(T).
-    std::vector<DeviceTensorFloatND> in_splats = {
-        DeviceTensorFloatND(ttv(d_means, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_quats, {N, 4, 1})),
-        DeviceTensorFloatND(ttv(d_scales, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_opac, {N, 1, 1})),
-        DeviceTensorFloatND(ttv(d_dc, {N, 3, 1})),
-        DeviceTensorFloatND(ttv(d_sh, {N, NUM_SH * 3, 1})),
+    // View convention: trailing dim x element_size == sizeof(T).
+    std::vector<DeviceTensorFloat2D> in_splats = {
+        DeviceTensorFloat2D(ttv(d_means, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_quats, {N, 4, 1})),
+        DeviceTensorFloat2D(ttv(d_scales, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_opac, {N, 1, 1})),
+        DeviceTensorFloat2D(ttv(d_dc, {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(d_sh, {N, NUM_SH * 3, 1})),
     };
     DeviceVector<float> radii(ttv(d_radii, {N, 1}));
 
@@ -161,7 +162,7 @@ int main(int argc, char** argv) {
                               : prim == 2 ? projection_3dgut_forward
                                           : projection_2dgs_forward;
                     auto out = fn(
-                        N, ColorBasis{shd, 0}, in_splats, ttv(d_vm, {C, 16}),
+                        N, ColorBasis{shd, 0}, in_splats, ttv(d_vm, {C, 4, 4}),
                         ttv(d_intr, {C, 4}), W, H, cams[ci],
                         dist_fixture::kTierNames[tier],
                         shd ? dist_tv(tier)
@@ -233,16 +234,15 @@ int main(int argc, char** argv) {
     float* d_bcell = upload(bounds_cell);
     float* d_bfpbo = upload(bounds_fpbo);
 
-    std::vector<DeviceTensorFloatND> in_splats_q = in_splats;
-    in_splats_q[5] = DeviceTensorFloatND(ttv(nullptr, {N, NUM_SH * 3, 1}));
+    std::vector<DeviceTensorFloat2D> in_splats_q = in_splats;
+    in_splats_q[5] = DeviceTensorFloat2D(ttv(nullptr, {N, NUM_SH * 3, 1}));
 
     auto quant_args = [&](int bits, int fpbo) {
-        TorchTensorView packed_tv =
-            ttv(bits == 8 ? (const void*)d_q8 : (const void*)d_q16,
-                {cells, 1});
-        TorchTensorView bounds_tv = ttv(
-            fpbo ? d_bfpbo : d_bcell,
-            {(int64_t)(fpbo ? bounds_fpbo : bounds_cell).size() / 2, 2});
+        std::optional<DeviceVector<uint8_t>> packed_tv = DeviceVector<uint8_t>(
+            bits == 8 ? d_q8 : (uint8_t*)d_q16, cells * (bits / 8));
+        std::optional<DeviceVector<float2>> bounds_tv = DeviceVector<float2>(
+            (float2*)(fpbo ? d_bfpbo : d_bcell),
+            (int64_t)(fpbo ? bounds_fpbo : bounds_cell).size() / 2);
         return std::make_pair(packed_tv, bounds_tv);
     };
 
@@ -260,7 +260,7 @@ int main(int argc, char** argv) {
                                       : projection_3dgut_forward;
                 auto [packed_tv, bounds_tv] = quant_args(bits, fpbo);
                 auto out = fn(
-                    N, ColorBasis{3, 0}, in_splats_q, ttv(d_vm, {C, 16}),
+                    N, ColorBasis{3, 0}, in_splats_q, ttv(d_vm, {C, 4, 4}),
                     ttv(d_intr, {C, 4}), W, H, cams[prim],
                     dist_fixture::kTierNames[tier], dist_tv(tier), radii,
                     packed_tv, bounds_tv,
@@ -295,7 +295,7 @@ int main(int argc, char** argv) {
                       : prim == 1 ? projection_mip_packed_forward
                       : prim == 2 ? projection_3dgut_packed_forward
                                   : projection_2dgs_packed_forward;
-            auto out = fn(N, ColorBasis{3, 0}, in_splats, ttv(d_vm, {C, 16}),
+            auto out = fn(N, ColorBasis{3, 0}, in_splats, ttv(d_vm, {C, 4, 4}),
                           ttv(d_intr, {C, 4}), W, H, cams[ci],
                           dist_fixture::kTierNames[tier], dist_tv(tier),
                           radii, std::nullopt, std::nullopt, 0, 32, 0);
@@ -339,7 +339,7 @@ int main(int argc, char** argv) {
         auto fn = prim == 0 ? projection_3dgs_packed_forward
                             : projection_3dgut_packed_forward;
         auto [packed_tv, bounds_tv] = quant_args(bits, fpbo);
-        auto out = fn(N, ColorBasis{3, 0}, in_splats_q, ttv(d_vm, {C, 16}),
+        auto out = fn(N, ColorBasis{3, 0}, in_splats_q, ttv(d_vm, {C, 4, 4}),
                       ttv(d_intr, {C, 4}), W, H, cams[k],
                       dist_fixture::kTierNames[tier], dist_tv(tier), radii,
                       packed_tv, bounds_tv,
@@ -376,11 +376,11 @@ int main(int argc, char** argv) {
     // --- spherical-beta lobes: rows of SH 3 + 2 lobes ---
     {
         constexpr int kLobes = 2, K = NUM_SH + 2 * kLobes;
-        std::vector<DeviceTensorFloatND> sb_splats = in_splats;
-        sb_splats[5] = DeviceTensorFloatND(ttv(
+        std::vector<DeviceTensorFloat2D> sb_splats = in_splats;
+        sb_splats[5] = DeviceTensorFloat2D(ttv(
             upload(lobe_rows::append(sh, N, NUM_SH, kLobes, 7001u)), {N, K * 3, 1}));
-        std::vector<DeviceTensorFloatND> sb_splats_q = sb_splats;
-        sb_splats_q[5] = DeviceTensorFloatND(ttv(nullptr, {N, K * 3, 1}));
+        std::vector<DeviceTensorFloat2D> sb_splats_q = sb_splats;
+        sb_splats_q[5] = DeviceTensorFloat2D(ttv(nullptr, {N, K * 3, 1}));
         const int64_t sb_cells = sh_fpbo_cells(N, K);
         const lobe_rows::Codec cell = lobe_rows::random_codec(sb_cells, 256, 7002u);
         const lobe_rows::Codec blk = lobe_rows::random_codec(
@@ -400,7 +400,7 @@ int main(int argc, char** argv) {
             {1, false, 3, 0, 3, 16, true},  {0, true, 0, 1, 3, 32, false},
             {3, true, 3, 0, 2, 32, false},  {2, true, 1, 2, 3, 16, true},
         };
-        auto read_screen = [&](const DeviceTensorFloatND& t, bool gut) {
+        auto read_screen = [&](const DeviceTensorFloat2D& t, bool gut) {
             if (gut)
                 readback_screen(acc, t, SCRG_STRIDE, SCREEN_ROWS_GUT_COMPS);
             else
@@ -409,11 +409,14 @@ int main(int argc, char** argv) {
         for (const SbCfg& c : sb_cfgs) {
             const bool q = c.bits != 32;
             const lobe_rows::Codec& codec = c.fpbo ? blk : cell;
-            std::optional<TorchTensorView> vp, vb;
+            std::optional<DeviceVector<uint8_t>> vp;
+            std::optional<DeviceVector<float2>> vb;
             if (q) {
-                vp = ttv(c.bits == 8 ? upload(codec.q8) : (void*)upload(codec.q16),
-                         {sb_cells, 1});
-                vb = ttv(upload(codec.bounds), {(int64_t)codec.bounds.size() / 2, 2});
+                vp = DeviceVector<uint8_t>(
+                    c.bits == 8 ? upload(codec.q8) : (uint8_t*)upload(codec.q16),
+                    sb_cells * (c.bits / 8));
+                vb = DeviceVector<float2>((float2*)upload(codec.bounds),
+                                          (int64_t)codec.bounds.size() / 2);
             }
             const ColorBasis basis{c.sh_degree, kLobes};
             const auto& splats = q ? sb_splats_q : sb_splats;
@@ -424,7 +427,7 @@ int main(int argc, char** argv) {
                           : c.prim == 1 ? projection_mip_packed_forward
                           : c.prim == 2 ? projection_3dgut_packed_forward
                                         : projection_2dgs_packed_forward;
-                auto out = fn(N, basis, splats, ttv(d_vm, {C, 16}), ttv(d_intr, {C, 4}),
+                auto out = fn(N, basis, splats, ttv(d_vm, {C, 4, 4}), ttv(d_intr, {C, 4}),
                               W, H, cams[c.cam], dist_fixture::kTierNames[c.tier],
                               dist_tv(c.tier), radii, vp, vb, (uint32_t)K, c.bits,
                               c.fpbo ? 0 : 256);
@@ -446,7 +449,7 @@ int main(int argc, char** argv) {
                           : c.prim == 1 ? projection_mip_forward
                           : c.prim == 2 ? projection_3dgut_forward
                                         : projection_2dgs_forward;
-                auto out = fn(N, basis, splats, ttv(d_vm, {C, 16}), ttv(d_intr, {C, 4}),
+                auto out = fn(N, basis, splats, ttv(d_vm, {C, 4, 4}), ttv(d_intr, {C, 4}),
                               W, H, cams[c.cam], dist_fixture::kTierNames[c.tier],
                               dist_tv(c.tier), radii, vp, vb, (uint32_t)K, c.bits,
                               c.fpbo ? 0 : 256);

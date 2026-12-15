@@ -20,7 +20,8 @@ struct EvalScoreParams {
 };
 static_assert(sizeof(EvalScoreParams) == 7 * 8 + 11 * 4 + 4, "layout");
 
-uint64_t ptr(const TorchTensorView& t) { return std::get<0>(t); }
+uint64_t ptr(const BufferView<3>& t) { return (uint64_t)t.data; }
+template <typename Tensor> uint64_t ptr(const Tensor& t) { return (uint64_t)t.data_ptr(); }
 
 EvalScoreParams base() {
     EvalScoreParams p{};
@@ -28,17 +29,9 @@ EvalScoreParams base() {
     return p;
 }
 
-void image(const TorchTensorView& t, const char* what, int64_t& H, int64_t& W) {
-    const auto& s = std::get<2>(t);
-    if (s.size() != 3 || s[2] != 3) throw std::runtime_error(std::string(what) + ": expects [H, W, 3]");
-    H = s[0];
-    W = s[1];
-}
-
-void set_mask(EvalScoreParams& p, const TorchTensorView& mask, int64_t H, int64_t W) {
+void set_mask(EvalScoreParams& p, const DeviceTensor2D<uint8_t>& mask, int64_t H, int64_t W) {
     if (ptr(mask) == 0) return;
-    const auto& s = std::get<2>(mask);
-    if (s.size() < 2 || s[0] != H || s[1] != W)
+    if (mask.size<0>() != H || mask.size<1>() != W)
         throw std::runtime_error("eval score: the mask must be [H, W] at the image's size");
     p.mask = ptr(mask);
     p.has_mask = 1;
@@ -51,11 +44,12 @@ void check_pixels(int64_t n) {
 
 }  // namespace
 
-void eval_mask_bit0(TorchTensorView src, int H, int W, TorchTensorView dst, TorchTensorView counts) {
-    const auto& s = std::get<2>(src);
+void eval_mask_bit0(const DeviceTensor2D<uint8_t>& src, const DeviceTensor2D<uint8_t>& dst,
+                    const DeviceVector<float>& counts) {
+    const int H = (int)dst.size<0>(), W = (int)dst.size<1>();
     EvalScoreParams p = base();
-    p.Hm = (int32_t)s[0];
-    p.Wm = (int32_t)s[1];
+    p.Hm = (int32_t)src.size<0>();
+    p.Wm = (int32_t)src.size<1>();
     p.H = H;
     p.W = W;
     if (H <= 0 || W <= 0 || p.Hm <= 0 || p.Wm <= 0) return;
@@ -69,9 +63,8 @@ void eval_mask_bit0(TorchTensorView src, int H, int W, TorchTensorView dst, Torc
     vkk::dispatch_ring("eval_score.eval_mask_bit0", {}, (uint32_t)groups, 1, 1, &p, sizeof(p));
 }
 
-void eval_clamp(TorchTensorView rgb) {
-    int64_t H, W;
-    image(rgb, "eval_clamp", H, W);
+void eval_clamp(const DeviceTensor2D<float3>& rgb) {
+    const int64_t H = rgb.size<0>(), W = rgb.size<1>();
     check_pixels(H * W);
     EvalScoreParams p = base();
     p.cur = ptr(rgb);
@@ -83,11 +76,10 @@ void eval_clamp(TorchTensorView rgb) {
     vkk::dispatch_ring("eval_score.eval_clamp", {}, f.per_row, f.rows, 1, &p, sizeof(p));
 }
 
-void eval_cc_sums(TorchTensorView cur, TorchTensorView img, TorchTensorView ref,
-                  TorchTensorView mask, float lo, float hi, float center,
-                  TorchTensorView partials) {
-    int64_t H, W;
-    image(cur, "eval_cc_sums", H, W);
+void eval_cc_sums(const DeviceTensor2D<float3>& cur, const DeviceTensor2D<float3>& img,
+                  const BufferView<3>& ref, const DeviceTensor2D<uint8_t>& mask, float lo,
+                  float hi, float center, const DeviceTensor3D<float>& partials) {
+    const int64_t H = cur.size<0>(), W = cur.size<1>();
     check_pixels(H * W);
     EvalScoreParams p = base();
     p.cur = ptr(cur);
@@ -106,9 +98,9 @@ void eval_cc_sums(TorchTensorView cur, TorchTensorView img, TorchTensorView ref,
     vkk::dispatch_ring("eval_score.eval_cc_sums", {}, (uint32_t)groups, 3, 1, &p, sizeof(p));
 }
 
-void eval_cc_apply(TorchTensorView cur, TorchTensorView warp, float center) {
-    int64_t H, W;
-    image(cur, "eval_cc_apply", H, W);
+void eval_cc_apply(const DeviceTensor2D<float3>& cur, const DeviceVector<float>& warp,
+                   float center) {
+    const int64_t H = cur.size<0>(), W = cur.size<1>();
     check_pixels(H * W);
     EvalScoreParams p = base();
     p.cur = ptr(cur);
@@ -122,10 +114,9 @@ void eval_cc_apply(TorchTensorView cur, TorchTensorView warp, float center) {
     vkk::dispatch_ring("eval_score.eval_cc_apply", {}, f.per_row, f.rows, 1, &p, sizeof(p));
 }
 
-void eval_diff_sums(TorchTensorView ref, TorchTensorView pred, TorchTensorView mask,
-                    TorchTensorView partials) {
-    int64_t H, W;
-    image(pred, "eval_diff_sums", H, W);
+void eval_diff_sums(const BufferView<3>& ref, const DeviceTensor2D<float3>& pred,
+                    const DeviceTensor2D<uint8_t>& mask, const DeviceTensor2D<float>& partials) {
+    const int64_t H = pred.size<0>(), W = pred.size<1>();
     check_pixels(H * W);
     EvalScoreParams p = base();
     p.cur = ptr(pred);
@@ -140,10 +131,9 @@ void eval_diff_sums(TorchTensorView ref, TorchTensorView pred, TorchTensorView m
     vkk::dispatch_ring("eval_score.eval_diff_sums", {}, (uint32_t)groups, 1, 1, &p, sizeof(p));
 }
 
-void eval_ssim(TorchTensorView ref, TorchTensorView pred, TorchTensorView mask,
-               TorchTensorView partials) {
-    int64_t H, W;
-    image(pred, "eval_ssim", H, W);
+void eval_ssim(const BufferView<3>& ref, const DeviceTensor2D<float3>& pred,
+               const DeviceTensor2D<uint8_t>& mask, const DeviceVector<float>& partials) {
+    const int64_t H = pred.size<0>(), W = pred.size<1>();
     if (H < 11 || W < 11) throw std::runtime_error("eval_ssim: image smaller than the 11x11 window");
     check_pixels(H * W);
     EvalScoreParams p = base();

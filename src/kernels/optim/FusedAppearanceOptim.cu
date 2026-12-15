@@ -109,10 +109,10 @@ __global__ void fused_adam_with_steps_kernel(
 /*[AutoHeaderGeneratorExport]*/
 void fused_adam_step(
     int64_t num_splats,
-    DeviceTensorFloatND param,
-    DeviceTensorFloatND grad,
-    DeviceTensorFloatND exp_avg,
-    DeviceTensorFloatND exp_avg_sq,
+    DeviceTensorFloat2D param,
+    DeviceTensorFloat2D grad,
+    DeviceTensorFloat2D exp_avg,
+    DeviceTensorFloat2D exp_avg_sq,
     float lr,
     int32_t step, DeviceVector<int32_t> per_splat_steps,
     float l2_reg,
@@ -178,9 +178,9 @@ __global__ void fused_adagrad_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void fused_adagrad_step(
-    DeviceTensorFloatND param,
-    DeviceTensorFloatND grad,
-    DeviceTensorFloatND accum,
+    DeviceTensorFloat2D param,
+    DeviceTensorFloat2D grad,
+    DeviceTensorFloat2D accum,
     float lr
 ) {
     int64_t numel = param.numel();
@@ -308,8 +308,8 @@ __global__ void fused_adam_with_steps_8bit_kernel(
 /*[AutoHeaderGeneratorExport]*/
 void fused_adam_step_quantized(
     int64_t num_splats,
-    DeviceTensorFloatND param,
-    DeviceTensorFloatND grad,
+    DeviceTensorFloat2D param,
+    DeviceTensorFloat2D grad,
     uint8_t* packed,                    // AoS (u, sqrt_g2) packed
     float4* quant_bounds,
     float lr,
@@ -527,7 +527,7 @@ __global__ void fused_adam_with_steps_qq_kernel(
 void fused_adam_step_quantized_value(
     int64_t num_splats,
     int64_t param_numel,                // = num_splats * stride (e.g. 3 * num_sh)
-    DeviceTensorFloatND grad,           // fp32 dense [num_splats, stride]; null under grad-quant
+    DeviceTensorFloat2D grad,           // fp32 dense [num_splats, stride]; null under grad-quant
     // Block-wise quantized SH grad (non-FPBO grad-quant path); null keeps the
     // fp32 `grad` read.
     const uint8_t* grad_q_packed,

@@ -32,14 +32,14 @@ static_assert(sizeof(RasterMomentsParams) == 13 * 8 + 8 * 4,
 
 void rasterize_moments_3dgut_fwd(
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const std::string& camera_model,
     const std::string& distortion,
-    TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceTensor2D<uint2> aabb,
     uint32_t image_width,
     uint32_t image_height,
@@ -64,9 +64,9 @@ void rasterize_moments_3dgut_fwd(
     p.scales = (uint64_t)wb.raw_data(2);
     p.gaussian_ids = vkk::or_fallback(gaussian_ids.data_ptr());
     p.s_screen = (uint64_t)sb.raw_data();
-    p.viewmats = std::get<0>(viewmats);
-    p.intrins = std::get<0>(intrins);
-    p.dist_coeffs = vkk::or_fallback(std::get<0>(dist_coeffs));
+    p.viewmats = (uint64_t)viewmats.data_ptr();
+    p.intrins = (uint64_t)intrins.data_ptr();
+    p.dist_coeffs = vkk::or_fallback(dist_coeffs.data_ptr());
     p.aabb = (uint64_t)aabb.data_ptr();
     p.tile_offsets = (uint64_t)tile_offsets.data_ptr();
     p.flatten_ids = (uint64_t)flatten_ids.data_ptr();

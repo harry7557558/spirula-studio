@@ -106,7 +106,7 @@ size_t tree_bytes(int64_t n) {
 
 template <class T>
 DeviceVector<T> work_view(uint8_t* base, size_t at, int64_t count) {
-    return DeviceVector<T>(TorchTensorView((uint64_t)(base + at), (uint32_t)sizeof(T), {count, 1}));
+    return DeviceVector<T>(reinterpret_cast<T*>(base + at), count);
 }
 
 struct Pass {

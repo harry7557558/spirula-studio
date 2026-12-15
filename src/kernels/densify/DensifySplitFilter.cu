@@ -230,8 +230,8 @@ struct CannyMask {
     const uint8_t* pixels;
     int h, w;
 
-    explicit CannyMask(const TorchTensorView& mask) : pixels((const uint8_t*)std::get<0>(mask)),
-        h(pixels ? (int)std::get<2>(mask)[1] : 0), w(pixels ? (int)std::get<2>(mask)[2] : 0) {}
+    explicit CannyMask(const DeviceTensor3D<uint8_t>& mask) : pixels(mask.data_ptr()),
+        h(pixels ? (int)mask.size<1>() : 0), w(pixels ? (int)mask.size<2>() : 0) {}
 
     __device__ bool keeps(int b, int x, int y, int width, int height) const {
         return !pixels || (nearest_sample_u8(pixels, b, x, y, width, height, w, h) & 1);
@@ -342,7 +342,7 @@ __global__ void canny_edge_filter_kernel(
 /*[AutoHeaderGeneratorExport]*/
 void canny_edge_filter_tensor(
     DeviceTensor3D<float3> img_in,
-    TorchTensorView mask,
+    const DeviceTensor3D<uint8_t>& mask,  // [B, Hm, Wm], or null
     DeviceTensor3D<float> img_out
 ) {
     int B  = img_in.template size<0>();
@@ -532,7 +532,7 @@ __global__ void canny_edge_filter_kernel_scalar(
 void robust_canny_residual_tensor(
     DeviceTensor3D<float3> render,   // [B, H, W, 3]
     DeviceTensor3D<float3> ref,      // [B, H, W, 3]
-    TorchTensorView mask,
+    const DeviceTensor3D<uint8_t>& mask,  // [B, Hm, Wm], or null
     float quantile,                  // Tukey cutoff = per-image q-quantile of |r|
     DeviceTensor3D<float> img_out    // [B, H, W, 1] -- written (not added)
 ) {

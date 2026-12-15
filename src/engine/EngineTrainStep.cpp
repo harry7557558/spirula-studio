@@ -16,44 +16,6 @@
 #include <string>
 
 
-// Per-camera batch slice of a TorchTensorView. Returns a view at the k-th
-// row of the leading dim with shape [1, rest...]. Null TVs pass through
-// unchanged (signaling "absent" GT modality).
-static TorchTensorView _slice_tv_first_dim(const TorchTensorView& tv, int64_t k) {
-    uint64_t base = std::get<0>(tv);
-    if (base == 0) return tv;
-    uint32_t esize = std::get<1>(tv);
-    const auto& shape = std::get<2>(tv);
-    if (shape.empty()) return tv;
-    int64_t inner = 1;
-    for (size_t i = 1; i < shape.size(); ++i) inner *= shape[i];
-    uint64_t offset_bytes = (uint64_t)k * (uint64_t)inner * (uint64_t)esize;
-    std::vector<int64_t> new_shape = shape;
-    new_shape[0] = 1;
-    return TorchTensorView(base + offset_bytes, esize, std::move(new_shape));
-}
-
-
-// Slice [k_start : k_start + k_count] along the leading dim. Used by the
-// warp split-batch path to carve out K consecutive post-split cameras per
-// sub-batch (one slice for the per-input-image table, another for the
-// K-per-input post-camera table). Null TVs pass through.
-static TorchTensorView _slice_tv_range_first_dim(const TorchTensorView& tv,
-                                                 int64_t k_start, int64_t k_count) {
-    uint64_t base = std::get<0>(tv);
-    if (base == 0) return tv;
-    uint32_t esize = std::get<1>(tv);
-    const auto& shape = std::get<2>(tv);
-    if (shape.empty()) return tv;
-    int64_t inner = 1;
-    for (size_t i = 1; i < shape.size(); ++i) inner *= shape[i];
-    uint64_t offset_bytes = (uint64_t)k_start * (uint64_t)inner * (uint64_t)esize;
-    std::vector<int64_t> new_shape = shape;
-    new_shape[0] = k_count;
-    return TorchTensorView(base + offset_bytes, esize, std::move(new_shape));
-}
-
-
 // Folds this batch's screen gradients into the per-camera visit stats. Runs
 // right after the backward, before the optimizer sorts the packed ids.
 static void _visit_accumulate_camera_stats(const std::string& primitive) {
@@ -123,7 +85,7 @@ StepRender _engine_arm_step_forward(const EngineStepConfig& cfg,
     return render;
 }
 
-void _engine_step_image_stages(TorchTensorView cam_indices) {
+void _engine_step_image_stages(BufferView<1> cam_indices) {
     // PPISP already ran inside the forward in the before-color-space order,
     // and in the fused chain's after-encode one.
     const bool ppisp_fused = engine().appearance.fused &&
@@ -155,7 +117,7 @@ static std::map<std::string, float> _engine_step_fwd_bwd_only(
     std::string primitive,
     int sh_degree,
     bool packed,
-    TorchTensorView bilagrid_cam_indices,
+    BufferView<1> bilagrid_cam_indices,
     const EngineStepConfig& cfg
 ) {
     // Times the whole fwd+bwd for the binning search. Free: the loss values
@@ -195,7 +157,7 @@ static std::map<std::string, float> _engine_step_fwd_bwd_only(
             engine().camera.width, engine().camera.height, macro_log2);
         engine().fwd.tile_active.resize(PoolSlot::IsectTileActive,
                                         per_image * engine().camera.num);
-        compute_tile_active(_dt3d_tv(engine().gt.alpha), (int)engine().camera.num,
+        compute_tile_active(engine().gt.alpha, (int)engine().camera.num,
                             engine().camera.width, engine().camera.height,
                             macro_log2,
                             engine().fwd.tile_active.data_ptr());
@@ -349,7 +311,7 @@ std::map<std::string, float> _engine_train_step_after_setup(
     std::string primitive,
     int sh_degree,
     bool packed,
-    TorchTensorView bilagrid_cam_indices,
+    BufferView<1> bilagrid_cam_indices,
     const EngineStepConfig& cfg
 ) {
     // Viewer: capture thumbnails of the GT for any new post-camera ids in
@@ -429,14 +391,14 @@ static std::map<std::string, float> _engine_train_step_split_one_per_camera(
     int sh_degree,
     bool packed,
     int width, int height, std::string camera_model, std::string distortion,
-    TorchTensorView viewmats,      // [B, 4, 4]
-    TorchTensorView intrins,       // [B, 4]
-    TorchTensorView dist_coeffs,   // [B, K]
-    TorchTensorView gt_rgb,        // [B, H, W, 3] or null
-    TorchTensorView gt_depth,      // [B, Hd, Wd, 1] or null
-    TorchTensorView gt_normal,     // [B, Hn, Wn, 3] or null
-    TorchTensorView gt_alpha,      // [B, Hm, Wm, 1] or null (mask)
-    TorchTensorView bilagrid_cam_indices, // [B] int32 or null
+    BufferView<3> viewmats,      // [B, 4, 4]
+    BufferView<2> intrins,       // [B, 4]
+    BufferView<2> dist_coeffs,   // [B, K]
+    BufferView<4> gt_rgb,        // [B, H, W, 3] or null
+    BufferView<4> gt_depth,      // [B, Hd, Wd, 1] or null
+    BufferView<4> gt_normal,     // [B, Hn, Wn, 3] or null
+    BufferView<4> gt_alpha,      // [B, Hm, Wm, 1] or null (mask)
+    BufferView<1> bilagrid_cam_indices, // [B] int32 or null
     const EngineStepConfig& cfg
 ) {
     if (cfg.optim.use_fused_proj_bwd_optim) {
@@ -446,10 +408,7 @@ static std::map<std::string, float> _engine_train_step_split_one_per_camera(
             "kernel; would need a separate non-fused-proj-bwd path).");
     }
 
-    const auto& viewmats_shape = std::get<2>(viewmats);
-    if (viewmats_shape.empty())
-        throw std::runtime_error("split_batch: empty viewmats");
-    int64_t B = viewmats_shape[0];
+    int64_t B = viewmats.shape[0];
     if (B <= 0)
         throw std::runtime_error("split_batch: zero cameras in batch");
 
@@ -510,14 +469,14 @@ static std::map<std::string, float> _engine_train_step_split_one_per_camera(
         // adds accumulate across sub-batches.
         engine().optim.skip_grad_zero = (k > 0);
 
-        TorchTensorView vmt_k = _slice_tv_first_dim(viewmats,    k);
-        TorchTensorView itr_k = _slice_tv_first_dim(intrins,     k);
-        TorchTensorView dst_k = _slice_tv_first_dim(dist_coeffs, k);
-        TorchTensorView rgb_k = _slice_tv_first_dim(gt_rgb,      k);
-        TorchTensorView dep_k = _slice_tv_first_dim(gt_depth,    k);
-        TorchTensorView nrm_k = _slice_tv_first_dim(gt_normal,   k);
-        TorchTensorView aph_k = _slice_tv_first_dim(gt_alpha,    k);
-        TorchTensorView bgi_k = _slice_tv_first_dim(bilagrid_cam_indices, k);
+        auto vmt_k = _slice_rows(viewmats,    k);
+        auto itr_k = _slice_rows(intrins,     k);
+        auto dst_k = _slice_rows(dist_coeffs, k);
+        auto rgb_k = _slice_rows(gt_rgb,      k);
+        auto dep_k = _slice_rows(gt_depth,    k);
+        auto nrm_k = _slice_rows(gt_normal,   k);
+        auto aph_k = _slice_rows(gt_alpha,    k);
+        auto bgi_k = _slice_rows(bilagrid_cam_indices, k);
 
         set_camera_params(width, height, camera_model, distortion, vmt_k, itr_k, dst_k);
         set_training_data(rgb_k, dep_k, nrm_k, aph_k,
@@ -608,8 +567,7 @@ std::map<std::string, float> engine_train_step_hetero(
     // per-call color_shift EMA decay.
     int64_t total_cams = 0;
     for (const auto& s : subs) {
-        const auto& vs = std::get<2>(s.viewmats);
-        int64_t nb = vs.empty() ? 0 : vs[0];
+        int64_t nb = s.viewmats.shape[0];
         if (nb <= 0)
             throw std::runtime_error("engine_train_step_hetero: empty sub-batch");
         total_cams += nb;
@@ -645,21 +603,20 @@ std::map<std::string, float> engine_train_step_hetero(
     BilagridRowsScope bilagrid_rows(total_cams);
 
     for (const auto& s : subs) {
-        const auto& vs = std::get<2>(s.viewmats);
-        int64_t nb = vs[0];
+        int64_t nb = s.viewmats.shape[0];
         for (int64_t c = 0; c < nb; ++c) {
             // Zero grads + radii only on the VERY FIRST camera of the step;
             // every subsequent camera (any sub-batch) atomic-adds into them.
             engine().optim.skip_grad_zero = (kcam > 0);
 
-            TorchTensorView vmt_c = _slice_tv_first_dim(s.viewmats,    c);
-            TorchTensorView itr_c = _slice_tv_first_dim(s.intrins,     c);
-            TorchTensorView dst_c = _slice_tv_first_dim(s.dist_coeffs, c);
-            TorchTensorView rgb_c = _slice_tv_first_dim(s.gt_rgb,      c);
-            TorchTensorView dep_c = _slice_tv_first_dim(s.gt_depth,    c);
-            TorchTensorView nrm_c = _slice_tv_first_dim(s.gt_normal,   c);
-            TorchTensorView aph_c = _slice_tv_first_dim(s.gt_alpha,    c);
-            TorchTensorView bgi_c = _slice_tv_first_dim(s.bilagrid_cam_indices, c);
+            auto vmt_c = _slice_rows(s.viewmats,    c);
+            auto itr_c = _slice_rows(s.intrins,     c);
+            auto dst_c = _slice_rows(s.dist_coeffs, c);
+            auto rgb_c = _slice_rows(s.gt_rgb,      c);
+            auto dep_c = _slice_rows(s.gt_depth,    c);
+            auto nrm_c = _slice_rows(s.gt_normal,   c);
+            auto aph_c = _slice_rows(s.gt_alpha,    c);
+            auto bgi_c = _slice_rows(s.bilagrid_cam_indices, c);
 
             set_camera_params(s.width, s.height, s.camera_model, s.distortion,
                               vmt_c, itr_c, dst_c);
@@ -715,14 +672,14 @@ std::map<std::string, float> engine_train_step(
     int sh_degree,
     bool packed,
     int width, int height, std::string camera_model, std::string distortion,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
-    TorchTensorView dist_coeffs,
-    TorchTensorView gt_rgb,
-    TorchTensorView gt_depth,
-    TorchTensorView gt_normal,
-    TorchTensorView gt_alpha,
-    TorchTensorView bilagrid_cam_indices,
+    BufferView<3> viewmats,
+    BufferView<2> intrins,
+    BufferView<2> dist_coeffs,
+    BufferView<4> gt_rgb,
+    BufferView<4> gt_depth,
+    BufferView<4> gt_normal,
+    BufferView<4> gt_alpha,
+    BufferView<1> bilagrid_cam_indices,
     const EngineStepConfig& cfg
 ) {
     if (cfg.optim.split_batch) {
@@ -749,27 +706,27 @@ static std::map<std::string, float> _engine_train_step_split_warped(
     int step, int max_steps,
     std::string primitive, int sh_degree, bool packed,
     int out_W, int out_H,
-    TorchTensorView post_viewmats,
-    TorchTensorView post_intrins,
-    TorchTensorView post_dist_coeffs,
+    BufferView<3> post_viewmats,
+    BufferView<2> post_intrins,
+    BufferView<2> post_dist_coeffs,
     std::string input_camera_model,
     std::string input_distortion,
     int B_in, int in_H, int in_W,
     int K,
-    TorchTensorView input_intrins,
-    TorchTensorView input_dist_coeffs,
-    TorchTensorView input_source_models,
-    TorchTensorView input_source_params,
-    TorchTensorView gt_rgb_byte,
-    TorchTensorView gt_alpha_byte,
+    BufferView<2> input_intrins,
+    BufferView<2> input_dist_coeffs,
+    BufferView<1> input_source_models,
+    BufferView<2> input_source_params,
+    BufferView<4> gt_rgb_byte,
+    BufferView<4> gt_alpha_byte,
     int mask_in_H, int mask_in_W,
-    TorchTensorView gt_depth_byte,
+    BufferView<4> gt_depth_byte,
     int depth_in_H, int depth_in_W,
-    TorchTensorView gt_normal_byte,
+    BufferView<4> gt_normal_byte,
     int normal_in_H, int normal_in_W,
-    TorchTensorView face_axes,
+    BufferView<3> face_axes,
     const std::vector<WarpFacePass>& face_passes,
-    TorchTensorView bilagrid_cam_indices,
+    BufferView<1> bilagrid_cam_indices,
     const EngineStepConfig& cfg
 ) {
     if (cfg.optim.use_fused_proj_bwd_optim) {
@@ -838,16 +795,14 @@ static std::map<std::string, float> _engine_train_step_split_warped(
 
     for (int64_t j = 0; j < B_in; ++j) {
         // Per-input-image slices (B_in axis).
-        TorchTensorView rgb_k   = _slice_tv_first_dim(gt_rgb_byte,        j);
-        TorchTensorView mask_k  = _slice_tv_first_dim(gt_alpha_byte,      j);
-        TorchTensorView dep_k   = _slice_tv_first_dim(gt_depth_byte,      j);
-        TorchTensorView nrm_k   = _slice_tv_first_dim(gt_normal_byte,     j);
-        TorchTensorView i_itr_k = _slice_tv_first_dim(input_intrins,      j);
-        TorchTensorView i_dst_k = _slice_tv_first_dim(input_dist_coeffs,  j);
-        TorchTensorView i_src_m_k = std::get<0>(input_source_models) == 0
-            ? input_source_models : _slice_tv_first_dim(input_source_models, j);
-        TorchTensorView i_src_p_k = std::get<0>(input_source_params) == 0
-            ? input_source_params : _slice_tv_first_dim(input_source_params, j);
+        auto rgb_k   = _slice_rows(gt_rgb_byte,        j);
+        auto mask_k  = _slice_rows(gt_alpha_byte,      j);
+        auto dep_k   = _slice_rows(gt_depth_byte,      j);
+        auto nrm_k   = _slice_rows(gt_normal_byte,     j);
+        auto i_itr_k = _slice_rows(input_intrins,      j);
+        auto i_dst_k = _slice_rows(input_dist_coeffs,  j);
+        auto i_src_m_k = _slice_rows(input_source_models, j);
+        auto i_src_p_k = _slice_rows(input_source_params, j);
 
         for (int c = 0; c < C; ++c) {
             // The faces of this pass, a run of the K axis at one size. Their
@@ -868,12 +823,11 @@ static std::map<std::string, float> _engine_train_step_split_warped(
                 cfg_pass.loss.w_ssim *= w;
             }
 
-            TorchTensorView p_vmt_k = _slice_tv_range_first_dim(post_viewmats,    row, Kc);
-            TorchTensorView p_itr_k = _slice_tv_range_first_dim(post_intrins,     row, Kc);
-            TorchTensorView p_dst_k = _slice_tv_range_first_dim(post_dist_coeffs, row, Kc);
-            TorchTensorView bgi_k   = _slice_tv_range_first_dim(bilagrid_cam_indices, row, Kc);
-            TorchTensorView axes_k  = std::get<0>(face_axes) == 0
-                ? face_axes : _slice_tv_range_first_dim(face_axes, row, Kc);
+            auto p_vmt_k = _slice_rows(post_viewmats,    row, Kc);
+            auto p_itr_k = _slice_rows(post_intrins,     row, Kc);
+            auto p_dst_k = _slice_rows(post_dist_coeffs, row, Kc);
+            auto bgi_k   = _slice_rows(bilagrid_cam_indices, row, Kc);
+            auto axes_k  = _slice_rows(face_axes, row, Kc);
 
             set_camera_params(Wc, Hc, post_model, post_dist,
                               p_vmt_k, p_itr_k, p_dst_k);
@@ -938,30 +892,30 @@ std::map<std::string, float> engine_train_step_warped(
     std::string primitive, int sh_degree, bool packed,
     // POST-split camera setup (B*K cameras, all PINHOLE).
     int out_W, int out_H,
-    TorchTensorView post_viewmats,        // [B*K, 4, 4]
-    TorchTensorView post_intrins,         // [B*K, 4]
-    TorchTensorView post_dist_coeffs,     // [B*K, 8]
+    BufferView<3> post_viewmats,        // [B*K, 4, 4]
+    BufferView<2> post_intrins,         // [B*K, 4]
+    BufferView<2> post_dist_coeffs,     // [B*K, 8]
     // Warp inputs (operate on INPUT shape).
     std::string input_camera_model,       // "FISHEYE" / "EQUISOLID" / "EQUIRECTANGULAR"
     std::string input_distortion,
     int B_in, int in_H, int in_W,
     int K,
-    TorchTensorView input_intrins,        // [B_in, 4]
-    TorchTensorView input_dist_coeffs,    // [B_in, 8]
-    TorchTensorView input_source_models,  // [B_in] int32 (nullable)
-    TorchTensorView input_source_params,  // [B_in, 16]
-    TorchTensorView gt_rgb_byte,          // [B_in, in_H, in_W, 3] u8/u16
-    TorchTensorView gt_alpha_byte,        // [B_in, mask_in_H, mask_in_W, 1] u8 (nullable)
+    BufferView<2> input_intrins,        // [B_in, 4]
+    BufferView<2> input_dist_coeffs,    // [B_in, 8]
+    BufferView<1> input_source_models,  // [B_in] int32 (nullable)
+    BufferView<2> input_source_params,  // [B_in, 16]
+    BufferView<4> gt_rgb_byte,          // [B_in, in_H, in_W, 3] u8/u16
+    BufferView<4> gt_alpha_byte,        // [B_in, mask_in_H, mask_in_W, 1] u8 (nullable)
     int mask_in_H, int mask_in_W,
-    TorchTensorView gt_depth_byte,        // [B_in, depth_in_H, depth_in_W, 1] u16/f32 (nullable)
+    BufferView<4> gt_depth_byte,        // [B_in, depth_in_H, depth_in_W, 1] u16/f32 (nullable)
     int depth_in_H, int depth_in_W,
-    TorchTensorView gt_normal_byte,       // [B_in, normal_in_H, normal_in_W, 3] u8/f32 (nullable)
+    BufferView<4> gt_normal_byte,       // [B_in, normal_in_H, normal_in_W, 3] u8/f32 (nullable)
     int normal_in_H, int normal_in_W,
-    TorchTensorView face_axes,            // [B_in*K, 3, 3]
+    BufferView<3> face_axes,            // [B_in*K, 3, 3]
     // Runs of equal-size faces; empty or one entry = one pass at out_W x out_H.
     const std::vector<WarpFacePass>& face_passes,
     // Bilagrid cam indices in the POST-split index space.
-    TorchTensorView bilagrid_cam_indices,
+    BufferView<1> bilagrid_cam_indices,
     const EngineStepConfig& cfg
 ) {
     if (cfg.optim.split_batch || face_passes.size() > 1) {

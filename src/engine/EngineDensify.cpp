@@ -12,30 +12,6 @@
 #include <vector>
 
 
-// Helper: build DeviceVector<T> from TorchTensorView (non-owning view).
-template<typename T>
-static inline DeviceVector<T> _dv(const TorchTensorView& tv) {
-    return DeviceVector<T>(tv);
-}
-// For null-able TorchTensorViews, return default (null) DeviceVector.
-template<typename T>
-static inline DeviceVector<T> _dv_or_null(const TorchTensorView& tv) {
-    if (std::get<0>(tv) == 0) return DeviceVector<T>();
-    return DeviceVector<T>(tv);
-}
-// For [N, K, C] tensors like features_sh: flatten to [N*K, C] then build DeviceVector.
-template<typename T>
-static inline DeviceVector<T> _dv_flat(const TorchTensorView& tv) {
-    if (std::get<0>(tv) == 0) return DeviceVector<T>();
-    const auto& shape = std::get<2>(tv);
-    int64_t flat_count = 1;
-    for (size_t i = 0; i + 1 < shape.size(); i++) flat_count *= shape[i];
-    TorchTensorView flat_tv(std::get<0>(tv), std::get<1>(tv),
-        {flat_count, (int64_t)(sizeof(T) / std::get<1>(tv))});
-    return DeviceVector<T>(flat_tv);
-}
-
-
 // One damped Richardson-Lucy step of the learned score, when this step's
 // raster bwd accumulated the ratio map. The prior follows the stats it leaves
 // one step late, through a readout that never waits on the device.
@@ -300,9 +276,7 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
     DeviceVector<float3> dv_features_sh;
     {
         auto& t = engine().world.features_sh;
-        TorchTensorView tv((uint64_t)t.data_ptr(), 4,
-            {t.size<0>() * t.size<1>(), 3LL});
-        dv_features_sh = DeviceVector<float3>(tv);
+        dv_features_sh = DeviceVector<float3>(t.data_ptr(), t.size<0>() * t.size<1>());
     }
     auto& dv_g1_means = engine().optim.g1_means;
     auto& dv_g1_quats = engine().optim.g1_quats;
@@ -337,15 +311,12 @@ int engine_densify_step(int step, int max_steps, const DensifyConfig& cfg) {
         uint8_t* packed = engine().optim.use_fused_proj_bwd_optim
             ? engine().optim.sh_quant_state_fpbo.packed_ptr()
             : engine().optim.sh_quant_state.packed_ptr();
-        TorchTensorView tv((uint64_t)packed, 1, {sh_flat, 12LL});
-        dv_g1_features_sh = DeviceVector<float3>(tv);
-        dv_g2_features_sh = DeviceVector<float3>(tv);
+        dv_g1_features_sh = DeviceVector<float3>((float3*)packed, sh_flat);
+        dv_g2_features_sh = dv_g1_features_sh;
     } else {
         // Non-quantized: storage is float3 N*K elements (12 bytes each), shape [N*K, 3], element_size=4
-        TorchTensorView tv1((uint64_t)engine().optim.g1_features_sh.data_ptr(), 4, {sh_flat, 3LL});
-        TorchTensorView tv2((uint64_t)engine().optim.g2_features_sh.data_ptr(), 4, {sh_flat, 3LL});
-        dv_g1_features_sh = DeviceVector<float3>(tv1);
-        dv_g2_features_sh = DeviceVector<float3>(tv2);
+        dv_g1_features_sh = DeviceVector<float3>((float3*)engine().optim.g1_features_sh.data_ptr(), sh_flat);
+        dv_g2_features_sh = DeviceVector<float3>((float3*)engine().optim.g2_features_sh.data_ptr(), sh_flat);
     }
     auto& dv_radii = engine().optim.radii;
     auto& dv_accum_buf = engine().optim.accum_buffer;

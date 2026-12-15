@@ -4,10 +4,6 @@
 
 #define _KERNEL_CUH_INC
 
-#ifndef NO_TORCH
-#define NO_TORCH
-#endif
-
 
 // Modified from https://github.com/nerfstudio-project/gsplat/blob/main/gsplat/cuda/csrc/RasterizeToPixels3DGSFwd.cu
 

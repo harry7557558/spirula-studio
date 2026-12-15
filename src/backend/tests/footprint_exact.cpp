@@ -49,8 +49,9 @@ static std::vector<T> download(const T* d, size_t n) {
     return host;
 }
 
-static TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+static BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 struct View {
@@ -112,13 +113,13 @@ int main(int argc, char** argv) {
 
     const std::vector<float> vm = {c20,  0, s20, cam_t[0], 0, 1, 0,   cam_t[1],
                                    -s20, 0, c20, cam_t[2], 0, 0, 0, 1};
-    std::vector<DeviceTensorFloatND> in_splats = {
-        DeviceTensorFloatND(ttv(upload(means), {N, 3, 1})),
-        DeviceTensorFloatND(ttv(upload(quats), {N, 4, 1})),
-        DeviceTensorFloatND(ttv(upload(scales), {N, 3, 1})),
-        DeviceTensorFloatND(ttv(upload(opac), {N, 1, 1})),
-        DeviceTensorFloatND(ttv(upload(dc), {N, 3, 1})),
-        DeviceTensorFloatND(ttv(nullptr, {N, 3, 1})),
+    std::vector<DeviceTensorFloat2D> in_splats = {
+        DeviceTensorFloat2D(ttv(upload(means), {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(upload(quats), {N, 4, 1})),
+        DeviceTensorFloat2D(ttv(upload(scales), {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(upload(opac), {N, 1, 1})),
+        DeviceTensorFloat2D(ttv(upload(dc), {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(nullptr, {N, 3, 1})),
     };
     float* d_vm = upload(vm);
     float* d_dist = upload(dist_fixture::distortion_rows(1));
@@ -146,7 +147,7 @@ int main(int argc, char** argv) {
         const char* tier = dist_fixture::kTierNames[view.tier];
         auto dist_tv = ttv(d_dist + dist_fixture::row_offset(view.tier, 1),
                            {1, kCameraDistortionParams});
-        auto vm_tv = ttv(d_vm, {1, 16});
+        auto vm_tv = ttv(d_vm, {1, 4, 4});
         auto intr_tv = ttv(d_intr, {1, 4});
         const std::string model = view.model;
         const bool centered = view.dx == 0.f && view.dy == 0.f;
@@ -158,8 +159,8 @@ int main(int argc, char** argv) {
             N, ColorBasis{}, in_splats, vm_tv, intr_tv, W, H, model, tier, dist_tv, radii,
             std::nullopt, std::nullopt, 0, 32, 0);
         DeviceTensor2D<uint2> aabb = std::get<0>(proj);
-        DeviceTensorFloatND depths(std::get<1>(proj));
-        std::vector<DeviceTensorFloatND> splats_s = std::get<2>(proj);
+        DeviceTensorFloat2D depths(std::get<1>(proj));
+        std::vector<DeviceTensorFloat2D> splats_s = std::get<2>(proj);
         backend::device_synchronize();
 
         // --- the reference's rows, order and bounds ---
@@ -206,16 +207,15 @@ int main(int argc, char** argv) {
         std::stable_sort(order.begin(), order.end(), [&](int32_t a, int32_t b) {
             return std::fabs(depth[a]) < std::fabs(depth[b]);
         });
-        std::vector<DeviceTensorFloatND> rows_all = {
-            DeviceTensorFloatND(ttv(upload(rows), {N, SCRG_STRIDE, 1}))};
+        std::vector<DeviceTensorFloat2D> rows_all = {
+            DeviceTensorFloat2D(ttv(upload(rows), {N, SCRG_STRIDE, 1}))};
         const std::vector<uint2> box_all(
             (size_t)N, uint2{SS_AABB16_PACK(0u, 65535u), SS_AABB16_PACK(0u, 65535u)});
         uint2* d_box_all = upload(box_all);
-        DeviceTensor2D<uint2> aabb_all(
-            TorchTensorView{(uint64_t)d_box_all, (uint32_t)sizeof(unsigned), {1LL, N, 2LL}});
+        DeviceTensor2D<uint2> aabb_all((uint2*)d_box_all, 1, N);
 
         auto raster = surfel ? rasterize_to_pixels_2dgs_fwd : rasterize_to_pixels_3dgut_fwd;
-        auto render = [&](std::vector<DeviceTensorFloatND>& screen, DeviceTensor2D<uint2>& bounds,
+        auto render = [&](std::vector<DeviceTensorFloat2D>& screen, DeviceTensor2D<uint2>& bounds,
                           const DeviceTensor3D<int32_t>& offsets,
                           const DeviceVector<int32_t>& ids, int macro) {
             auto out = raster(N, in_splats, screen, DeviceVector<int32_t>(), vm_tv, intr_tv,

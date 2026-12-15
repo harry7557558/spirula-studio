@@ -34,8 +34,7 @@ T* upload(const std::vector<T>& host) {
 
 template <typename T>
 DeviceVector<T> dv(const void* p, int64_t n) {
-    return DeviceVector<T>(std::make_tuple((uint64_t)p, (uint32_t)sizeof(T),
-                                           std::vector<int64_t>{n, 1}));
+    return DeviceVector<T>((T*)p, n);
 }
 
 void readback_f(std::vector<float>& acc, const float* d, int64_t n) {
@@ -89,10 +88,9 @@ static bool check_masked_radii() {
     for (bool packed : {false, true}) {
         auto* boxes = packed ? upload<uint2>({right, right, wide, wide}) :
                                upload<uint2>({wide, right, wide, right});
-        DeviceTensor2D<uint2> aabb(TorchTensorView{(uint64_t)boxes, 4,
-                                                     {packed ? 4 : 2, packed ? 1 : 2, 2}});
+        DeviceTensor2D<uint2> aabb(boxes, packed ? 4 : 2, packed ? 1 : 2);
         radii.zero();
-        accumulate_active_radii(2, 2, means, scales, opac, {(uint64_t)vm, 4, {2, 16}},
+        accumulate_active_radii(2, 2, means, scales, opac, DeviceTensor2D<float4>((float4*)vm, 2, 4),
                                 aabb, 16, 8, packed ? &cams : nullptr, packed ? &ids : nullptr,
                                 tiles, 0, radii);
         std::vector<float> got;

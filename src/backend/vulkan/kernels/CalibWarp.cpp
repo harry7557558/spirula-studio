@@ -35,14 +35,16 @@ void check(int n, int D) {
         throw std::runtime_error("calib_warp: D must be 2 or 4");
 }
 
-uint64_t ptr(const TorchTensorView& t) { return std::get<0>(t); }
+uint64_t ptr(const BufferView<4>& t) { return (uint64_t)t.data; }
+template <typename Tensor> uint64_t ptr(const Tensor& t) { return (uint64_t)t.data_ptr(); }
 
-CalibWarpParams base_params(TorchTensorView gt_rgb, TorchTensorView render_rgb,
-                            TorchTensorView render_depth, TorchTensorView render_Ts,
-                            TorchTensorView params,
-                            TorchTensorView intrins, TorchTensorView cam_indices,
-                            int n) {
-    const auto& s = std::get<2>(render_rgb);
+CalibWarpParams base_params(const BufferView<4>& gt_rgb, const BufferView<4>& render_rgb,
+                            const DeviceTensor3D<float>& render_depth,
+                            const DeviceTensor3D<float>& render_Ts,
+                            const DeviceTensor2D<float>& params,
+                            const DeviceVector<float4>& intrins,
+                            const DeviceVector<int32_t>& cam_indices, int n) {
+    const auto& s = render_rgb.shape;
     CalibWarpParams p{};
     p.gt = vkk::or_fallback(ptr(gt_rgb));
     p.render = vkk::or_fallback(ptr(render_rgb));
@@ -51,7 +53,7 @@ CalibWarpParams base_params(TorchTensorView gt_rgb, TorchTensorView render_rgb,
     p.Ts = vkk::or_fallback(ptr(render_Ts));
     p.has_Ts = ptr(render_Ts) != 0 ? 1 : 0;
     p.params = ptr(params);
-    p.intrins = vkk::or_fallback(ptr(intrins));
+    p.intrins = vkk::or_fallback(intrins.data_ptr());
     p.cam_indices = vkk::or_fallback(ptr(cam_indices));
     p.grad = vkk::or_fallback(nullptr);
     p.hess = vkk::or_fallback(nullptr);
@@ -77,10 +79,11 @@ backend::vk::SpecList spec(int D, uint32_t aux_kind = 0) {
 }  // namespace
 
 void calib_warp_gt_forward(
-    TorchTensorView gt_rgb, TorchTensorView render_rgb, TorchTensorView render_depth,
-    TorchTensorView render_Ts, TorchTensorView params, TorchTensorView intrins,
-    TorchTensorView cam_indices, int grid_n, int D, TorchTensorView out_rgb,
-    TorchTensorView mask
+    const BufferView<4>& gt_rgb, const BufferView<4>& render_rgb,
+    const DeviceTensor3D<float>& render_depth, const DeviceTensor3D<float>& render_Ts,
+    const DeviceTensor2D<float>& params, const DeviceVector<float4>& intrins,
+    const DeviceVector<int32_t>& cam_indices, int grid_n, int D, const BufferView<4>& out_rgb,
+    const DeviceTensor3D<uint8_t>& mask
 ) {
     check(grid_n, D);
     CalibWarpParams p = base_params(gt_rgb, render_rgb, render_depth, render_Ts, params,
@@ -88,12 +91,11 @@ void calib_warp_gt_forward(
     if (p.B <= 0 || p.H <= 0 || p.W <= 0) return;
     p.out = ptr(out_rgb);
     p.out_fmt = (uint32_t)pixel_format(out_rgb);
-    const auto& ms = std::get<2>(mask);
-    if (ptr(mask) != 0 && ms.size() >= 3) {
+    if (ptr(mask) != 0) {
         p.mask = ptr(mask);
         p.has_mask = 1;
-        p.Hm = (int32_t)ms[1];
-        p.Wm = (int32_t)ms[2];
+        p.Hm = (int32_t)mask.size<1>();
+        p.Wm = (int32_t)mask.size<2>();
     }
     vkk::Fold f = vkk::fold_1d((int64_t)p.B * p.H * p.W, 256);
     p.wgs_per_row = f.per_row;
@@ -104,14 +106,16 @@ void calib_warp_gt_forward(
 }
 
 void calib_warp_aux_forward(
-    TorchTensorView src, TorchTensorView render_depth, TorchTensorView render_Ts,
-    TorchTensorView params, TorchTensorView intrins, TorchTensorView cam_indices,
-    int grid_n, int D, int render_H, int render_W, bool cut_by_source, TorchTensorView out
+    const BufferView<4>& src, const DeviceTensor3D<float>& render_depth,
+    const DeviceTensor3D<float>& render_Ts, const DeviceTensor2D<float>& params,
+    const DeviceVector<float4>& intrins, const DeviceVector<int32_t>& cam_indices,
+    int grid_n, int D, int render_H, int render_W, bool cut_by_source,
+    const BufferView<4>& out
 ) {
     check(grid_n, D);
-    const auto& s = std::get<2>(src);
-    const uint32_t elem = std::get<1>(src);
-    const int64_t ch = s.size() >= 4 ? s[3] : 1;
+    const auto& s = src.shape;
+    const uint32_t elem = src.elem_size;
+    const int64_t ch = s[3];
     if (!((elem == 1 && ch == 1) || (elem == 4 && (ch == 1 || ch == 3))))
         throw std::runtime_error("calib_warp_aux_forward: a uint8 mask, depth or normal map");
     CalibWarpParams p{};
@@ -123,7 +127,7 @@ void calib_warp_aux_forward(
     p.has_depth = ptr(render_depth) != 0 ? 1 : 0;
     p.has_Ts = ptr(render_Ts) != 0 ? 1 : 0;
     p.params = ptr(params);
-    p.intrins = vkk::or_fallback(ptr(intrins));
+    p.intrins = vkk::or_fallback(intrins.data_ptr());
     p.cam_indices = vkk::or_fallback(ptr(cam_indices));
     p.has_cam = ptr(cam_indices) != 0 ? 1 : 0;
     p.B = (int32_t)s[0];
@@ -144,11 +148,13 @@ void calib_warp_aux_forward(
 }
 
 void calib_warp_accumulate(
-    TorchTensorView gt_rgb, TorchTensorView render_rgb, TorchTensorView render_depth,
-    TorchTensorView render_Ts, TorchTensorView v_render_rgb, float v_scale,
-    TorchTensorView params, TorchTensorView intrins, TorchTensorView cam_indices,
-    TorchTensorView mask, int grid_n, int D, float robust_eps, float f_scale, bool gt_is_warped,
-    TorchTensorView grad, TorchTensorView hess
+    const BufferView<4>& gt_rgb, const BufferView<4>& render_rgb,
+    const DeviceTensor3D<float>& render_depth, const DeviceTensor3D<float>& render_Ts,
+    const DeviceTensor3D<float3>& v_render_rgb, float v_scale,
+    const DeviceTensor2D<float>& params, const DeviceVector<float4>& intrins,
+    const DeviceVector<int32_t>& cam_indices, const DeviceTensor3D<uint8_t>& mask, int grid_n,
+    int D, float robust_eps, float f_scale, bool gt_is_warped,
+    const DeviceTensor2D<float>& grad, const DeviceTensor2D<float>& hess
 ) {
     check(grid_n, D);
     CalibWarpParams p = base_params(gt_rgb, render_rgb, render_depth, render_Ts, params,
@@ -162,12 +168,11 @@ void calib_warp_accumulate(
     p.v_rgb = vkk::or_fallback(ptr(v_render_rgb));
     p.has_v = ptr(v_render_rgb) != 0 ? 1 : 0;
     p.v_scale = v_scale;
-    const auto& ms = std::get<2>(mask);
-    if (ptr(mask) != 0 && ms.size() >= 3) {
+    if (ptr(mask) != 0) {
         p.mask = ptr(mask);
         p.has_mask = 1;
-        p.Hm = (int32_t)ms[1];
-        p.Wm = (int32_t)ms[2];
+        p.Hm = (int32_t)mask.size<1>();
+        p.Wm = (int32_t)mask.size<2>();
     }
     p.eps = robust_eps;
     p.f_scale = f_scale;
@@ -182,16 +187,17 @@ void calib_warp_accumulate(
 }
 
 void calib_warp_update(
-    TorchTensorView params, TorchTensorView grad, TorchTensorView hess,
-    TorchTensorView cam_indices, TorchTensorView intrins, float f_scale, int batch, int grid_n,
+    const DeviceTensor2D<float>& params, const DeviceTensor2D<float>& grad,
+    const DeviceTensor2D<float>& hess, const DeviceVector<int32_t>& cam_indices,
+    const DeviceVector<float4>& intrins, float f_scale, int batch, int grid_n,
     int D, float step, float damping, float smooth, float prior, float max_step
 ) {
     check(grid_n, D);
     if (batch <= 0) return;
     CalibWarpParams p{};
     p.gt = p.render = p.v_rgb = p.depth = p.Ts = p.out = p.mask = vkk::or_fallback(nullptr);
-    p.intrins = vkk::or_fallback(ptr(intrins));
-    p.has_intr = ptr(intrins) != 0 ? 1 : 0;
+    p.intrins = vkk::or_fallback(intrins.data_ptr());
+    p.has_intr = intrins.data_ptr() != nullptr ? 1 : 0;
     p.f_scale = f_scale;
     p.params = ptr(params);
     p.grad = ptr(grad);
@@ -211,9 +217,8 @@ void calib_warp_update(
                        &p, sizeof(p));
 }
 
-void calib_warp_downsample2(TorchTensorView in_rgb, TorchTensorView out_rgb) {
-    const auto& si = std::get<2>(in_rgb);
-    const auto& so = std::get<2>(out_rgb);
+void calib_warp_downsample2(const BufferView<4>& in_rgb, const DeviceTensor3D<float3>& out_rgb) {
+    const auto& si = in_rgb.shape;
     CalibWarpParams p{};
     p.render = p.v_rgb = p.depth = p.Ts = p.params = p.intrins = p.cam_indices = p.grad =
         p.hess = p.mask = vkk::or_fallback(nullptr);
@@ -223,8 +228,8 @@ void calib_warp_downsample2(TorchTensorView in_rgb, TorchTensorView out_rgb) {
     p.B = (int32_t)si[0];
     p.H = (int32_t)si[1];
     p.W = (int32_t)si[2];
-    p.Hm = (int32_t)so[1];
-    p.Wm = (int32_t)so[2];
+    p.Hm = (int32_t)out_rgb.size<1>();
+    p.Wm = (int32_t)out_rgb.size<2>();
     const int64_t n = (int64_t)p.B * p.Hm * p.Wm;
     if (n <= 0) return;
     vkk::Fold f = vkk::fold_1d(n, 256);

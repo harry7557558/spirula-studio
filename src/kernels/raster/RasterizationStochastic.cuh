@@ -42,15 +42,15 @@ std::tuple<
     bool output_normal,       // 3dgut renders its normal too
     bool output_depth,
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
-    DeviceTensorFloatND depths,       // what the tile intersector sorted by
-    TorchTensorView viewmats,         // [I, 4, 4]
-    TorchTensorView intrins,          // [I, 4]
+    DeviceTensorFloat2D depths,       // what the tile intersector sorted by
+    const DeviceTensor2D<float4>& viewmats,         // [I, 4, 4]
+    const DeviceVector<float4>& intrins,          // [I, 4]
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceTensor2D<uint2> aabb,
     const uint32_t image_width,
     const uint32_t image_height,

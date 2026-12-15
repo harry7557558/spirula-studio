@@ -290,19 +290,19 @@ void _engine_bilagrid_tv_into(float* tv_buf3_device) {
     if (engine().bilagrid_normal.enabled) run(engine().bilagrid_normal, 2);
 }
 
-void _set_cur_cam_indices(TorchTensorView tv) {
+void _set_cur_cam_indices(BufferView<1> cams) {
     auto& s = engine();
     s.optim.projective_one_center = false;
     s.optim.projective_center_id = -1;
-    if (std::get<0>(tv) == 0 || std::get<2>(tv).empty() || std::get<2>(tv)[0] <= 0) {
+    if (cams.data == nullptr || cams.shape[0] <= 0) {
         s.bilagrid_cur_cam_indices = DeviceVector<int32_t>();
         return;
     }
-    s.bilagrid_cur_cam_indices = _hv_to_dv<int32_t>(PoolSlot::EngBgCamIndices,tv);
-    int64_t n = std::get<2>(tv)[0];
+    s.bilagrid_cur_cam_indices = _hv_to_dv<int32_t>(PoolSlot::EngBgCamIndices,cams);
+    int64_t n = cams.shape[0];
     const auto& centers = s.projective_centers_host;
     if (centers.empty()) { s.optim.projective_one_center = n == 1; return; }
-    const int32_t* indices = reinterpret_cast<const int32_t*>(std::get<0>(tv));
+    const int32_t* indices = static_cast<const int32_t*>(cams.data);
     std::vector<int32_t> host;
     if (_is_device_ptr(indices)) {
         host.resize(n);
@@ -330,7 +330,7 @@ void _set_cur_cam_indices(TorchTensorView tv) {
 // a multi-image batch with different per-image cam_idx values to be processed
 // in a single kernel launch without any gather of grid params. When
 // `cam_indices` is empty/null, kernels fall back to identity (ni -> ni).
-void engine_bilagrid_forward(TorchTensorView cam_indices) {
+void engine_bilagrid_forward(BufferView<1> cam_indices) {
     StepTimingScope timing(
         engine().bilagrid_rgb.enabled ? StepPart::Appearance : StepPart::Geometry,
         StepScale::Pixels);
@@ -407,10 +407,9 @@ void engine_bilagrid_forward(TorchTensorView cam_indices) {
         float* scalar_full = engine().bilagrid_depth.scalars.data_ptr();
         float* tmp_scalars = DevicePool::global().acquire<float>(
             PoolSlot::EngBgDepthTmpScalars, (size_t)C_batch);
-        TorchTensorView depth_tv((uint64_t)engine().bilagrid_depth.fwd_pre.data_ptr(),
-            4, {C_batch, H_d, W_d, 1, 1});
-        TorchTensorView scalar_tv((uint64_t)tmp_scalars, 4, {C_batch});
-        compute_depth_scalars_tensor(depth_tv, /*patched=*/false, scalar_tv);
+        compute_depth_scalars(DeviceTensor3D<float>(engine().bilagrid_depth.fwd_pre.data_ptr(),
+                                                    C_batch, H_d, W_d),
+                              /*patched=*/false, DeviceVector<float>(tmp_scalars, C_batch));
         // Scatter tmp_scalars -> scalar_full at cam_indices.
         if (cam_idx_dev != nullptr) {
             bilagrid_scatter_floats(tmp_scalars, cam_idx_dev, C_batch,
@@ -503,16 +502,15 @@ void _engine_bilagrid_step_rows(int64_t total) {
     rows.cams.assign((size_t)rows.total, -1);
 }
 
-void _engine_bilagrid_pass_rows(int64_t row, TorchTensorView cam_indices) {
+void _engine_bilagrid_pass_rows(int64_t row, BufferView<1> cam_indices) {
     auto& rows = engine().bilagrid_rows;
     if (rows.total == 0) return;
     const int64_t n = engine().camera.num;
     if (row < 0 || row + n > rows.total)
         throw std::runtime_error("bilagrid: a pass's cameras exceed the step's");
     rows.row = (int)row;
-    const int32_t* idx = reinterpret_cast<const int32_t*>(std::get<0>(cam_indices));
-    const auto& shape = std::get<2>(cam_indices);
-    const int64_t have = idx != nullptr && !shape.empty() ? shape[0] : 0;
+    const int32_t* idx = static_cast<const int32_t*>(cam_indices.data);
+    const int64_t have = idx != nullptr ? cam_indices.shape[0] : 0;
     std::vector<int32_t> host;
     if (have > 0 && _is_device_ptr(idx)) {
         host.resize((size_t)have);
@@ -550,9 +548,9 @@ static float* _bilagrid_pass_grad(
 }
 
 void _engine_bilagrid_backward_hook(
-    TorchTensorView v_render_rgb,   // [C, H, W, 3] -- overwritten when RGB enabled
-    TorchTensorView v_ref_depth,    // [C, H, W, 1] -- input only
-    TorchTensorView v_ref_normal    // [C, H, W, 3] -- input only
+    const DeviceTensor3D<float3>& v_render_rgb,  // overwritten when RGB enabled
+    const DeviceTensor3D<float>& v_ref_depth,    // input only
+    const DeviceTensor3D<float3>& v_ref_normal   // input only
 ) {
     int H = engine().camera.height;
     int W = engine().camera.width;
@@ -582,7 +580,7 @@ void _engine_bilagrid_backward_hook(
     }
 
     // --- RGB backward ---
-    if (engine().bilagrid_rgb.enabled && std::get<0>(v_render_rgb) != 0 &&
+    if (engine().bilagrid_rgb.enabled && v_render_rgb.data_ptr() != nullptr &&
         engine().bilagrid_rgb.fwd_pre.data_ptr() != nullptr)
     {
         int L = (int)engine().bilagrid_rgb.grids.size<1>();
@@ -595,7 +593,7 @@ void _engine_bilagrid_backward_hook(
 
         // v_render_rgb is the gradient w.r.t. POST-bilagrid rgb (what entered loss).
         // The backward overwrites it with the gradient w.r.t. PRE-bilagrid rgb.
-        float* v_rgb_ptr = (float*)std::get<0>(v_render_rgb);
+        float* v_rgb_ptr = (float*)v_render_rgb.data_ptr();
         if (engine().bilagrid_rgb.fwd_pre_transient) {
             pool_begin_phase(PoolPhase::ImageBwd);
             engine().bilagrid_rgb.fwd_pre = _engine_appearance_replay();
@@ -686,7 +684,7 @@ void _engine_bilagrid_backward_hook(
     // would compute the ∂L/∂pre-bilagrid (= ∂L/∂gt_depth) buffer. That kernel's
     // output is never consumed downstream (GT isn't a parameter), and skipping
     // it eliminates a full-resolution C*H*W*4 byte scratch + one kernel launch.
-    if (engine().bilagrid_depth.enabled && std::get<0>(v_ref_depth) != 0 &&
+    if (engine().bilagrid_depth.enabled && v_ref_depth.data_ptr() != nullptr &&
         engine().bilagrid_depth.fwd_pre.data_ptr() != nullptr)
     {
         int L = (int)engine().bilagrid_depth.grids.size<1>();
@@ -705,7 +703,7 @@ void _engine_bilagrid_backward_hook(
         float* scalars = engine().bilagrid_depth.scalars.data_ptr();
         const float* depth_pre =
             (const float*)engine().bilagrid_depth.fwd_pre.data_ptr();
-        const float* v_depth_out = (const float*)std::get<0>(v_ref_depth);
+        const float* v_depth_out = (const float*)v_ref_depth.data_ptr();
         spirula::bilagrid::ContextKey bg_key_depth{
             spirula::bilagrid::family_id("depth"), H_d, W_d, L, gH, gW};
         spirula::bilagrid::BilagridBwdSelector* dsel =
@@ -737,7 +735,7 @@ void _engine_bilagrid_backward_hook(
     // --- Normal backward (accumulate; discard input grad) ---
     // Same reasoning as depth: v_rgb=nullptr skips the unused gt-side grad
     // kernel, saving a C*H*W*12 byte scratch + one kernel launch.
-    if (engine().bilagrid_normal.enabled && std::get<0>(v_ref_normal) != 0 &&
+    if (engine().bilagrid_normal.enabled && v_ref_normal.data_ptr() != nullptr &&
         engine().bilagrid_normal.fwd_pre.data_ptr() != nullptr)
     {
         int L = (int)engine().bilagrid_normal.grids.size<1>();
@@ -751,7 +749,7 @@ void _engine_bilagrid_backward_hook(
             C_batch, PoolSlot::EngBgNormalImageGrad, 2);
         const float* normal_pre =
             (const float*)engine().bilagrid_normal.fwd_pre.data_ptr();
-        const float* v_normal_out = (const float*)std::get<0>(v_ref_normal);
+        const float* v_normal_out = (const float*)v_ref_normal.data_ptr();
         spirula::bilagrid::ContextKey bg_key_normal{
             spirula::bilagrid::family_id("normal"), H_n, W_n, L, gH, gW};
         spirula::bilagrid::BilagridBwdSelector* nsel =

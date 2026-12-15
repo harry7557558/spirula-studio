@@ -27,9 +27,9 @@ constexpr float kSh0 = 0.28209479177387814f;
 // strong. Past the clamp, red saturates and blue pins off whatever the SH does.
 constexpr float kTint[3] = {3.0f, 0.8f, -1.5f};
 
-TorchTensorView tv(std::vector<float>& v, std::vector<int64_t> shape) {
-    return {(uint64_t)(uintptr_t)v.data(), (uint32_t)sizeof(float),
-            std::move(shape)};
+template <size_t R>
+BufferView<(int)R> tv(const std::vector<float>& v, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(v.data(), 4, shape);
 }
 
 }  // namespace

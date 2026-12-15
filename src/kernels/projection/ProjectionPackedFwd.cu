@@ -79,11 +79,11 @@ inline std::tuple<
     DeviceVector<int32_t>,    // gaussian_ids [nnz]
     DeviceVector<uint2>,      // aabb [nnz] packed, core/AabbQuant.cuh
     DeviceVector<float>,      // sorting_depths [nnz]
-    std::vector<DeviceTensorFloatND>  // out splats
+    std::vector<DeviceTensorFloat2D>  // out splats
 > launch_projection_packed_fwd_kernel(
     const int64_t N,
     const ColorBasis& color,
-    const std::vector<DeviceTensorFloatND> &in_splats,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
     const float* viewmats_ptr,
     const float4* intrins_ptr,
     const uint32_t C,
@@ -91,7 +91,7 @@ inline std::tuple<
     const uint32_t image_height,
     const CameraModelType camera_model,
     const CameraDistortionType distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceVector<float> radii,
     const uint8_t* sh_value_packed,
     const float2* sh_value_bounds,
@@ -148,7 +148,7 @@ inline std::tuple<
     DeviceVector<uint2> aabb; aabb.resize(PoolSlot::ProjAabb, nnz);
     DeviceVector<float> sorting_depths; sorting_depths.resize(PoolSlot::ProjDepths, nnz);
 
-    std::vector<DeviceTensorFloatND> splats_screen = SplatPrimitive::ScreenBuffer::empty_pool(nnz, PoolSlot::ProjScreen);
+    std::vector<DeviceTensorFloat2D> splats_screen = SplatPrimitive::ScreenBuffer::empty_pool(nnz, PoolSlot::ProjScreen);
 
     #define _LAUNCH_ARGS ( \
             (cudaStream_t)0, C, N, \
@@ -181,32 +181,32 @@ inline std::tuple<
 template<template<int> class PrimT>
 static std::tuple<
     DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,
-    DeviceVector<float>, std::vector<DeviceTensorFloatND>
+    DeviceVector<float>, std::vector<DeviceTensorFloat2D>
 > projection_packed_forward(
     const int64_t num_splats,
     const ColorBasis color,
-    const std::vector<DeviceTensorFloatND> &in_splats,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string& camera_model,
     const std::string& distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceVector<float> radii,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride
 ) {
-    const uint32_t C = (uint32_t)std::get<2>(viewmats)[0];
-    const float* vm = (const float*)std::get<0>(viewmats);
-    const float4* intr = (const float4*)std::get<0>(intrins);
+    const uint32_t C = (uint32_t)viewmats.size<0>();
+    const float* vm = (const float*)viewmats.data_ptr();
+    const float4* intr = intrins.data_ptr();
     const uint8_t* vp = sh_value_packed.has_value()
-        ? (const uint8_t*)std::get<0>(sh_value_packed.value()) : nullptr;
+        ? sh_value_packed->data_ptr() : nullptr;
     const float2* vb = sh_value_bounds.has_value()
-        ? (const float2*)std::get<0>(sh_value_bounds.value()) : nullptr;
+        ? sh_value_bounds->data_ptr() : nullptr;
     const uint32_t row = typename PrimT<0>::WorldBuffer(in_splats).row_coeffs(num_sh_buffer);
     return dispatch_color<PrimT>(color, row, [&](auto prim) {
         return launch_projection_packed_fwd_kernel<decltype(prim)>(
@@ -219,21 +219,21 @@ static std::tuple<
 /*[AutoHeaderGeneratorExport]*/
 std::tuple<
     DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,
-    DeviceVector<float>, std::vector<DeviceTensorFloatND>
+    DeviceVector<float>, std::vector<DeviceTensorFloat2D>
 > projection_3dgs_packed_forward(
     const int64_t num_splats,
     const ColorBasis color,
-    const std::vector<DeviceTensorFloatND> &in_splats,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceVector<float> radii,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride
@@ -247,21 +247,21 @@ std::tuple<
 /*[AutoHeaderGeneratorExport]*/
 std::tuple<
     DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,
-    DeviceVector<float>, std::vector<DeviceTensorFloatND>
+    DeviceVector<float>, std::vector<DeviceTensorFloat2D>
 > projection_mip_packed_forward(
     const int64_t num_splats,
     const ColorBasis color,
-    const std::vector<DeviceTensorFloatND> &in_splats,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceVector<float> radii,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride
@@ -275,21 +275,21 @@ std::tuple<
 /*[AutoHeaderGeneratorExport]*/
 std::tuple<
     DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,
-    DeviceVector<float>, std::vector<DeviceTensorFloatND>
+    DeviceVector<float>, std::vector<DeviceTensorFloat2D>
 > projection_3dgut_packed_forward(
     const int64_t num_splats,
     const ColorBasis color,
-    const std::vector<DeviceTensorFloatND> &in_splats,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceVector<float> radii,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride
@@ -303,21 +303,21 @@ std::tuple<
 /*[AutoHeaderGeneratorExport]*/
 std::tuple<
     DeviceVector<int32_t>, DeviceVector<int32_t>, DeviceVector<uint2>,
-    DeviceVector<float>, std::vector<DeviceTensorFloatND>
+    DeviceVector<float>, std::vector<DeviceTensorFloat2D>
 > projection_2dgs_packed_forward(
     const int64_t num_splats,
     const ColorBasis color,
-    const std::vector<DeviceTensorFloatND> &in_splats,
-    TorchTensorView viewmats,
-    TorchTensorView intrins,
+    const std::vector<DeviceTensorFloat2D> &in_splats,
+    const DeviceTensor2D<float4>& viewmats,
+    const DeviceVector<float4>& intrins,
     const uint32_t image_width,
     const uint32_t image_height,
     const std::string camera_model,
     const std::string distortion,
-    const TorchTensorView dist_coeffs,
+    const DeviceTensor2D<float>& dist_coeffs,
     DeviceVector<float> radii,
-    const std::optional<TorchTensorView> sh_value_packed,
-    const std::optional<TorchTensorView> sh_value_bounds,
+    const std::optional<DeviceVector<uint8_t>>& sh_value_packed,
+    const std::optional<DeviceVector<float2>>& sh_value_bounds,
     const uint32_t num_sh_buffer,
     const int sh_value_bits,
     const int64_t sh_bounds_stride

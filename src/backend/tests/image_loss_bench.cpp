@@ -25,8 +25,11 @@ T* upload(const std::vector<T>& v) {
     return p;
 }
 
-TorchTensorView view(const void* p, int h, int w, int c) {
-    return {(uint64_t)p, 4u, {1, h, w, c}};
+BufferView<4> view(const void* p, int h, int w, int c) {
+    return BufferView<4>(p, 4, {1, h, w, c});
+}
+template <typename T> DeviceTensor3D<T> image(void* p, int h, int w) {
+    return DeviceTensor3D<T>((T*)p, 1, h, w);
 }
 
 int main(int argc, char** argv) {
@@ -75,12 +78,12 @@ int main(int argc, char** argv) {
     if (name.find("f16") != std::string::npos) {
         std::vector<uint16_t> half(3 * pixels);
         for (auto& x : half) x = (uint16_t)(((10 + rng() % 5) << 10) | (rng() & 0x3ff));
-        av = {(uint64_t)upload(half), 2u, {1, h, w, 3}};
+        av = BufferView<4>(upload(half), 2, {1, h, w, 3});
     }
     if (name.find("u8") != std::string::npos) {
         std::vector<uint8_t> bytes(3 * pixels);
         for (auto& x : bytes) x = (uint8_t)(rng() & 255u);
-        bv = {(uint64_t)upload(bytes), 1u, {1, h, w, 3}};
+        bv = BufferView<4>(upload(bytes), 1, {1, h, w, 3});
     }
     const std::string type = chain || ppisp ? name.substr(name.find(':') + 1) : "no_crf_no_vig";
     const bool pp_on = (chain || ppisp) && type != "off";
@@ -97,14 +100,15 @@ int main(int argc, char** argv) {
     app.ppisp = pp_on ? AppearancePpisp::BeforeEncode : AppearancePpisp::Off;
     app.ppisp_layout = spec.layout; app.ppisp_clamp = spec.clamp_output;
     app.ppisp_params = params; app.v_ppisp_params = vp; app.intrins = intr;
-    auto pview = TorchTensorView{(uint64_t)params, 4u, {1, spec.num_params}};
-    auto vpview = TorchTensorView{(uint64_t)vp, 4u, {1, spec.num_params}};
+    const DeviceTensor2D<float> pview(params, 1, spec.num_params);
+    const DeviceTensor2D<float> vpview(vp, 1, spec.num_params);
+    const DeviceVector<float4> intr4((float4*)intr, 1);
     std::array<float, (int)LossWeightIndex::length> weights{};
     weights[(int)LossWeightIndex::RgbSupL1] = 0.8f;
     std::vector<bool> needs(13, false);
     needs[0] = true;
     PerPixelGrads grads{};
-    grads.v_render_rgb = view(out, h, w, 3);
+    grads.v_render_rgb = image<float3>(out, h, w);
     auto one = [&]() {
         if (grid) {
             backend::memset_async(vg, 0, cells * sizeof(float));
@@ -118,27 +122,27 @@ int main(int argc, char** argv) {
             backend::memset_async(vp, 0, spec.num_params * sizeof(float));
             backend::memset_async(vt, 0, pixels * sizeof(float));
             if (chain) {
-                appearance_chain_forward(app, view(a,h,w,3), DeviceTensor3D<float>(view(transmittance,h,w,1)), view(out,h,w,3), {});
+                appearance_chain_forward(app, view(a,h,w,3), image<float>(transmittance,h,w), view(out,h,w,3), {});
                 backend::memcpy_async(out, grad, 3*pixels*sizeof(float), MemcpyKind::DeviceToDevice);
-                appearance_chain_backward(app, view(a,h,w,3), DeviceTensor3D<float>(view(transmittance,h,w,1)),
-                    DeviceTensor3D<float3>(view(out,h,w,3)), DeviceTensor3D<float>(view(vt,h,w,1)));
+                appearance_chain_backward(app, view(a,h,w,3), image<float>(transmittance,h,w),
+                    image<float3>(out,h,w), image<float>(vt,h,w));
             } else {
-                ppisp_forward(DeviceTensor3D<float3>(view(a,h,w,3)),pview,
-                    TorchTensorView{(uint64_t)intr,4u,{1,4}},float(w),float(h),type,{},DeviceTensor3D<float3>(view(out,h,w,3)));
-                ppisp_backward(DeviceTensor3D<float3>(view(a,h,w,3)),pview,
-                    TorchTensorView{(uint64_t)intr,4u,{1,4}},float(w),float(h),DeviceTensor3D<float3>(view(grad,h,w,3)),
-                    type,{},DeviceTensor3D<float3>(view(out,h,w,3)),vpview);
+                ppisp_forward(image<float3>(a,h,w),pview,
+                    intr4,float(w),float(h),type,{},image<float3>(out,h,w));
+                ppisp_backward(image<float3>(a,h,w),pview,
+                    intr4,float(w),float(h),image<float3>(grad,h,w),
+                    type,{},image<float3>(out,h,w),vpview);
             }
         } else {
             backend::memset_async(out, 0, 3 * pixels * sizeof(float));
             backend::memset_async(map, 0, pixels * sizeof(float));
             compute_multi_scale_per_pixel_losses(1,
                 av, bv, {}, {}, {}, {}, {},
-                view(transmittance, h, w, 1), {}, {}, {}, {}, {}, {},
+                image<float>(transmittance, h, w), {}, {}, {}, {}, {}, {},
                 false, weights, 0.2f,
                 (int)(bt ? PerceptualLoss::SsimBlurTolerant : PerceptualLoss::Ssim),
-                0.f, view(losses, 1, 1, (int)LossIndex::length), needs, 1, {},
-                view(map, h, w, 1), (int)DensifyLossMapMode::SsimContrastStruct,
+                0.f, DeviceVector<float>(losses, (int)LossIndex::length), needs, 1, {},
+                image<float>(map, h, w), (int)DensifyLossMapMode::SsimContrastStruct,
                 0.9f, 0.f, grads, false);
         }
     };

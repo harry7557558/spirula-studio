@@ -61,13 +61,10 @@ struct Rng {
     }
 };
 
-TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
-}
-
-TorchTensorView ttv_null() {
-    return std::make_tuple((uint64_t)0, (uint32_t)4,
-                           std::vector<int64_t>{0});
+// A 4-byte-element view; typed tensors check it when they take it.
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 DeviceTensor3D<float3> dt3(const void* p, int64_t b, int64_t h, int64_t w) {
@@ -127,7 +124,7 @@ int main(int argc, char** argv) {
             float* out_image = alloc_zero<float>(3 * np);
             ppisp_forward(dt3(in_image, B, H, W), ttv(params, {n_tab, t.n_params}),
                           ttv(intrins, {B, 4}), aw, ah, t.name,
-                          cams ? ttv(cams, {B}) : ttv_null(),
+                          cams ? DeviceVector<int32_t>(cams, B) : DeviceVector<int32_t>(),
                           dt3(out_image, B, H, W));
             readback_f(g_tight, out_image, 3 * np);
 
@@ -138,7 +135,7 @@ int main(int argc, char** argv) {
                            ttv(params, {n_tab, t.n_params}),
                            ttv(intrins, {B, 4}), aw, ah,
                            dt3(v_out, B, H, W), t.name,
-                           cams ? ttv(cams, {B}) : ttv_null(),
+                           cams ? DeviceVector<int32_t>(cams, B) : DeviceVector<int32_t>(),
                            dt3(v_in, B, H, W),
                            ttv(v_params, {n_tab, t.n_params}));
             readback_f(g_tight, v_in, 3 * np);
@@ -251,7 +248,7 @@ int main(int argc, char** argv) {
         float* in_image = upload(in_h);
         float* out_image = alloc_zero<float>(3 * np);
         ppisp_forward(dt3(in_image, Bx, H, W), ttv(params, {Bx, n_params}),
-                      ttv(intrins, {Bx, 4}), aw, ah, "no_crf", ttv_null(),
+                      ttv(intrins, {Bx, 4}), aw, ah, "no_crf", {},
                       dt3(out_image, Bx, H, W));
 
         std::vector<float> out_h(3 * np);
@@ -284,7 +281,7 @@ int main(int argc, char** argv) {
         float* v_params = alloc_zero<float>(Bx * n_params);
         ppisp_backward(dt3(in_image, Bx, H, W), ttv(params, {Bx, n_params}),
                        ttv(intrins, {Bx, 4}), aw, ah, dt3(v_out, Bx, H, W),
-                       "no_crf", ttv_null(), dt3(v_in, Bx, H, W),
+                       "no_crf", {}, dt3(v_in, Bx, H, W),
                        ttv(v_params, {Bx, n_params}));
         readback_f(g_tight, v_in, 3 * np);
         readback_f(g_loose, v_params, Bx * n_params);
@@ -317,7 +314,7 @@ int main(int argc, char** argv) {
         for (int c = 0; c < 2; c++)
             ppisp_forward(dt3(in_image, Bc, H, W),
                           ttv(params, {Bc, n_params}), ttv(intrins, {Bc, 4}),
-                          aw, ah, c ? "no_crf_clamp" : "no_crf", ttv_null(),
+                          aw, ah, c ? "no_crf_clamp" : "no_crf", {},
                           dt3(c ? clamped : plain, Bc, H, W));
 
         std::vector<float> hp(3 * np), hc(3 * np);
@@ -358,7 +355,7 @@ int main(int argc, char** argv) {
             ppisp_backward(dt3(in_image, Bc, H, W),
                            ttv(params, {Bc, n_params}), ttv(intrins, {Bc, 4}),
                            aw, ah, dt3(v_out, Bc, H, W),
-                           c ? "no_crf_clamp" : "no_crf", ttv_null(),
+                           c ? "no_crf_clamp" : "no_crf", {},
                            dt3(c ? v_in_clamp : v_in_plain, Bc, H, W),
                            ttv(c ? v_params_clamp : v_params_plain,
                                {Bc, n_params}));

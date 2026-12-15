@@ -102,8 +102,8 @@ inline std::tuple<
 > rasterize_to_pixels_fwd_tensor(
     // Gaussian parameters
     int64_t num_splats,  // = cur_num_splats
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
     // image size
     const uint32_t image_width,
@@ -168,8 +168,8 @@ static std::tuple<
     RenderOutput::TensorTuple, DeviceTensor3D<float>
 > rasterize_to_pixels_2d_fwd(
     int64_t num_splats,
-    const std::vector<DeviceTensorFloatND>& splats_w,
-    const std::vector<DeviceTensorFloatND>& splats_s,
+    const std::vector<DeviceTensorFloat2D>& splats_w,
+    const std::vector<DeviceTensorFloat2D>& splats_s,
     const DeviceVector<int32_t>& gaussian_ids,
     const uint32_t image_width,
     const uint32_t image_height,
@@ -217,8 +217,8 @@ std::tuple<
 > rasterize_to_pixels_3dgs_fwd(
     // Gaussian parameters
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
     // image size
     const uint32_t image_width,
@@ -258,8 +258,8 @@ std::tuple<
 > rasterize_to_pixels_mip_fwd(
     // Gaussian parameters
     int64_t num_splats,
-    std::vector<DeviceTensorFloatND> splats_w,
-    std::vector<DeviceTensorFloatND> splats_s,
+    std::vector<DeviceTensorFloat2D> splats_w,
+    std::vector<DeviceTensorFloat2D> splats_s,
     DeviceVector<int32_t> gaussian_ids,
     // image size
     const uint32_t image_width,

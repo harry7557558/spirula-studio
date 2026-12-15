@@ -74,8 +74,9 @@ void check_y_up(const std::filesystem::path& root) {
             "Y-up background matches the training-axes one");
 }
 
-TorchTensorView view(std::vector<float>& data, std::vector<int64_t> shape) {
-    return {(uint64_t)data.data(), 4, std::move(shape)};
+template <size_t R>
+BufferView<(int)R> view(std::vector<float>& data, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(data.data(), 4, shape);
 }
 
 void seed(int slot = -1) {

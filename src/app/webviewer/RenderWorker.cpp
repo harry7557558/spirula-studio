@@ -39,10 +39,10 @@ struct BackgroundView {
 // Small helpers
 // ---------------------------------------------------------------------------
 
-TorchTensorView tvp(const void* p, uint32_t elem_size, std::vector<int64_t> shape) {
-    return {(uint64_t)(uintptr_t)p, elem_size, std::move(shape)};
+template <size_t R>
+BufferView<(int)R> tvp(const void* p, uint32_t elem_size, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, elem_size, shape);
 }
-TorchTensorView tv_null() { return {0, 0, {}}; }
 
 bool remaps(const std::array<float, 16>& T) {
     static const std::array<float, 16> kI{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
@@ -302,9 +302,8 @@ struct RenderWorker::Impl {
                               tvp(intr, 4, {1, 4}),
                               tvp(dist, 4, {1, 8}));
             forward_3dgs(primitive, sh_deg, cfg.packed, false, 0);
-            engine_copy_render_to_host(tvp(rgb.data(), 4, {1, H, W, 3}), tv_null(),
-                                       tvp(Ts.data(), 4, {1, H, W, 1}),
-                                       tv_null(), tv_null());
+            engine_copy_render_to_host(tvp(rgb.data(), 4, {1, H, W, 3}), {},
+                                       tvp(Ts.data(), 4, {1, H, W, 1}), {}, {});
         }
         std::vector<uint8_t> out((size_t)npx * 4);
         auto to8 = [](float v) {
@@ -466,11 +465,12 @@ struct RenderWorker::Impl {
             float* dc = (float*)d_dist.upload(dist0, sizeof dist0);
             uint8_t* dout = (uint8_t*)d_out.ensure(npx * 3);
             if (!engine_blit_render((int)camera_model_from_name(q.model), "NONE",
-                                    tvp(di, 4, {1, 4}), tvp(dv, 4, {4, 4}),
-                                    tvp(dc, 4, {1, kCameraDistortionParams}),
+                                    DeviceVector<float4>((float4*)di, 1),
+                                    DeviceTensor2D<float>(dv, 4, 4),
+                                    DeviceTensor2D<float>(dc, 1, kCameraDistortionParams),
                                     q.show_cams, q.show_grid, grid_dist,
                                     grid_target[0], grid_target[1], grid_target[2],
-                                    tvp(dout, 1, {H, W, 3})))
+                                    DeviceTensor3D<uint8_t>(dout, H, W, 3)))
                 return false;
             backend::memcpy_sync(out_host.data(), dout, npx * 3,
                                  backend::MemcpyKind::DeviceToHost);
@@ -490,8 +490,8 @@ struct RenderWorker::Impl {
                 tvp(rgb.data(), 4, {1, H, W, 3}),
                 tvp(depth.data(), 4, {1, H, W, 1}),
                 tvp(Ts.data(), 4, {1, H, W, 1}),
-                want_raw ? tvp(rgb_raw.data(), 4, {1, H, W, 3}) : tv_null(),
-                want_median ? tvp(median.data(), 4, {1, H, W, 1}) : tv_null());
+                want_raw ? tvp(rgb_raw.data(), 4, {1, H, W, 3}) : BufferView<4>{},
+                want_median ? tvp(median.data(), 4, {1, H, W, 1}) : BufferView<4>{});
             if (want_dist) {
                 rgbd.resize(npx * 3);
                 depthd.resize(npx);
@@ -529,10 +529,11 @@ struct RenderWorker::Impl {
                 float* dn = (float*)d_normals.ensure(npx * 12);
                 float* di = (float*)d_intr.upload(intr, sizeof intr);
                 float* dc = (float*)d_dist.upload(dist0, sizeof dist0);
-                depth_to_normal_forward_tv(
-                    q.model, "NONE", tvp(di, 4, {1, 4}), tvp(dc, 4, {1, 8}),
-                    /*is_ray_depth=*/true,
-                    tvp(dd, 4, {1, H, W, 1}), tvp(dn, 4, {1, H, W, 3}));
+                depth_to_normal_forward(
+                    q.model, "NONE", DeviceVector<float4>((float4*)di, 1),
+                    DeviceTensor2D<float>(dc, 1, kCameraDistortionParams),
+                    /*is_ray_depth=*/true, DeviceTensor3D<float>(dd, 1, H, W),
+                    DeviceTensor3D<float3>((float3*)dn, 1, H, W));
                 std::vector<float> n_host(npx * 3);
                 backend::memcpy_sync(n_host.data(), dn, npx * 12,
                                      backend::MemcpyKind::DeviceToHost);
@@ -625,18 +626,18 @@ struct RenderWorker::Impl {
             uint8_t* dout = (uint8_t*)d_out.ensure(npx * 3);
             engine_blit_view(
                 q.key,
-                tvp(db, 4, {H, W, C}),
-                tvp(dz, 4, {H, W, 1}),
-                tvp(da, 4, {H, W, 3}), /*alpha_is_transmittance=*/false,
+                DeviceTensor3D<float>(db, H, W, C),
+                DeviceTensor3D<float>(dz, H, W, 1),
+                DeviceTensor3D<float>(da, H, W, 3), /*alpha_is_transmittance=*/false,
                 (int)camera_model_from_name(q.model), "NONE",
-                tvp(di, 4, {1, 4}),
-                tvp(dv, 4, {4, 4}),
-                tvp(dc, 4, {1, kCameraDistortionParams}),
+                DeviceVector<float4>((float4*)di, 1),
+                DeviceTensor2D<float>(dv, 4, 4),
+                DeviceTensor2D<float>(dc, 1, kCameraDistortionParams),
                 q.show_cams,
                 q.show_grid,
                 grid_dist,
                 grid_target[0], grid_target[1], grid_target[2],
-                tvp(dout, 1, {H, W, 3}));
+                DeviceTensor3D<uint8_t>(dout, H, W, 3));
             backend::memcpy_sync(out_host.data(), dout, npx * 3,
                                  backend::MemcpyKind::DeviceToHost);
             if (backend::last_error())

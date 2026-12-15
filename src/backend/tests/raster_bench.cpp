@@ -32,8 +32,9 @@ T* upload(const std::vector<T>& host) {
     return d;
 }
 
-TorchTensorView ttv(const void* p, std::vector<int64_t> shape) {
-    return std::make_tuple((uint64_t)p, (uint32_t)4, std::move(shape));
+template <size_t R>
+BufferView<(int)R> ttv(const void* p, const int64_t (&shape)[R]) {
+    return BufferView<(int)R>(p, 4, shape);
 }
 
 int check_error(const char* where) {
@@ -45,9 +46,7 @@ int check_error(const char* where) {
 }
 
 DeviceTensor2D<uint2> vec_to_2d_aabb(const DeviceVector<uint2>& vec) {
-    TorchTensorView tv{(uint64_t)vec.data_ptr(), (uint32_t)sizeof(unsigned),
-                       {vec.size(), 1LL, 2LL}};
-    return DeviceTensor2D<uint2>(tv);
+    return DeviceTensor2D<uint2>(vec.data_ptr(), vec.size(), 1);
 }
 
 template <typename F>
@@ -130,13 +129,13 @@ int main(int argc, char** argv) {
     backend::memset_sync(d_radii, 0, N * sizeof(float));
     DeviceVector<float> radii(ttv(d_radii, {N, 1}));
 
-    std::vector<DeviceTensorFloatND> splats = {
-        DeviceTensorFloatND(ttv(upload(means), {N, 3, 1})),
-        DeviceTensorFloatND(ttv(upload(quats), {N, 4, 1})),
-        DeviceTensorFloatND(ttv(upload(scales), {N, 3, 1})),
-        DeviceTensorFloatND(ttv(upload(opac), {N, 1, 1})),
-        DeviceTensorFloatND(ttv(upload(dc), {N, 3, 1})),
-        DeviceTensorFloatND(ttv(nullptr, {N, 3, 1})),
+    std::vector<DeviceTensorFloat2D> splats = {
+        DeviceTensorFloat2D(ttv(upload(means), {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(upload(quats), {N, 4, 1})),
+        DeviceTensorFloat2D(ttv(upload(scales), {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(upload(opac), {N, 1, 1})),
+        DeviceTensorFloat2D(ttv(upload(dc), {N, 3, 1})),
+        DeviceTensorFloat2D(ttv(nullptr, {N, 3, 1})),
     };
     means.clear(); means.shrink_to_fit();
     quats.clear(); quats.shrink_to_fit();
@@ -147,21 +146,21 @@ int main(int argc, char** argv) {
                        {C, kCameraDistortionParams});
     auto project = eval3d ? projection_3dgut_packed_forward : projection_3dgs_packed_forward;
     auto proj = project(
-        N, ColorBasis{}, splats, ttv(d_vm, {C, 16}), ttv(d_intr, {C, 4}), W, H, "PINHOLE",
+        N, ColorBasis{}, splats, ttv(d_vm, {C, 4, 4}), ttv(d_intr, {C, 4}), W, H, "PINHOLE",
         dist_fixture::kTierNames[0], dist_tv, radii, std::nullopt,
         std::nullopt, 0, 32, 0);
     DeviceVector<int32_t> cam_ids = std::get<0>(proj);
     DeviceVector<int32_t> gauss_ids = std::get<1>(proj);
     DeviceTensor2D<uint2> aabb_2d = vec_to_2d_aabb(std::get<2>(proj));
-    DeviceTensorFloatND depths(std::get<3>(proj));
-    std::vector<DeviceTensorFloatND> splats_s = std::get<4>(proj);
+    DeviceTensorFloat2D depths(std::get<3>(proj));
+    std::vector<DeviceTensorFloat2D> splats_s = std::get<4>(proj);
     const int64_t n_visible = cam_ids.size();
     backend::device_synchronize();
     if (check_error("projection")) return 1;
 
     FootprintView footprint;
     if (eval3d)
-        footprint = footprint_view(splats, gauss_ids.data_ptr(), ttv(d_vm, {C, 16}),
+        footprint = footprint_view(splats, gauss_ids.data_ptr(), ttv(d_vm, {C, 4, 4}),
                                    dist_tv, "PINHOLE", dist_fixture::kTierNames[0], false);
     auto intersections = do_intersect_tile_generic(
         aabb_2d, depths, ellipse_view(splats_s, eval3d, cut), footprint, (uint32_t)C,
@@ -212,7 +211,7 @@ int main(int argc, char** argv) {
     auto fwd = [&] {
         if (eval3d)
             return rasterize_to_pixels_3dgut_fwd(N, splats, splats_s, gauss_ids,
-                ttv(d_vm, {C, 16}), ttv(d_intr, {C, 4}), "PINHOLE",
+                ttv(d_vm, {C, 4, 4}), ttv(d_intr, {C, 4}), "PINHOLE",
                 dist_fixture::kTierNames[0], dist_tv, aabb_2d, W, H,
                 tile_offsets, flatten_ids, macro_log2, dt, false, true, SplatScoreRender{});
         return rasterize_to_pixels_3dgs_fwd(N, splats, splats_s, gauss_ids, W,
@@ -242,14 +241,14 @@ int main(int argc, char** argv) {
     // --dead-criterion max_weight adds the per-splat peak alpha * T output.
     float* d_mw = (float*)backend::device_malloc(N * sizeof(float));
     backend::memset_sync(d_mw, 0, N * sizeof(float));
-    std::vector<DeviceTensorFloatND> v_world, v_screen;
+    std::vector<DeviceTensorFloat2D> v_world, v_screen;
     DeviceVector<float> v_weight;
     auto bwd = [&](DeviceVector<float> max_weight) {
         std::optional<RenderOutput::TensorTuple> dist_fwd, v_dist;
         if (dist_any(dt)) { dist_fwd = std::get<3>(rout); v_dist = RenderOutput::TensorTuple{t3f3(d_v_rgb), t3f1(d_v_depth), DeviceTensor3D<float3>{}}; }
         if (eval3d) {
             auto result = rasterize_to_pixels_3dgut_bwd(N, splats, splats_s, gauss_ids,
-                ttv(d_vm, {C, 16}), ttv(d_intr, {C, 4}), "PINHOLE",
+                ttv(d_vm, {C, 4, 4}), ttv(d_intr, {C, 4}), "PINHOLE",
                 dist_fixture::kTierNames[0], dist_tv, aabb_2d, W, H,
                 tile_offsets, flatten_ids, macro_log2, std::get<1>(rout), std::get<2>(rout),
                 std::get<0>(rout), dist_fwd, dt, DeviceTensor3D<float>{}, t3f1(d_awmap), aw,

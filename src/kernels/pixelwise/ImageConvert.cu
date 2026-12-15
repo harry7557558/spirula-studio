@@ -283,12 +283,11 @@ __global__ void rendered_depth_to_expected_depth_backward_kernel(
 
 /*[AutoHeaderGeneratorExport]*/
 void rendered_depth_to_expected_depth_forward(
-    TorchTensorView depth,  // [B, H, W, 1]
-    TorchTensorView transmittance,  // [B, H, W, 1]
-    TorchTensorView out_depth  // [B, H, W, 1]
+    const DeviceTensor3D<float>& depth,          // [B, H, W]
+    const DeviceTensor3D<float>& transmittance,  // [B, H, W]
+    const DeviceTensor3D<float>& out_depth       // [B, H, W]
 ) {
-    const auto& s = std::get<2>(depth);
-    int64_t b = s[0], h = s[1], w = s[2];
+    int64_t b = depth.size<0>(), h = depth.size<1>(), w = depth.size<2>();
 
     float* max_depth = DevicePool::global().acquire<float>(PoolSlot::RdtedMaxDepth, b);
     cudaMemset(max_depth, 0, b * sizeof(float));
@@ -309,14 +308,13 @@ void rendered_depth_to_expected_depth_forward(
 
 /*[AutoHeaderGeneratorExport]*/
 void rendered_depth_to_expected_depth_backward(
-    TorchTensorView depth,  // [B, H, W, 1]
-    TorchTensorView transmittance,  // [B, H, W, 1]
-    TorchTensorView v_out_depth,  // [B, H, W, 1]
-    TorchTensorView v_depth,  // [B, H, W, 1]
-    TorchTensorView v_transmittance  // [B, H, W, 1]
+    const DeviceTensor3D<float>& depth,           // [B, H, W]
+    const DeviceTensor3D<float>& transmittance,   // [B, H, W]
+    const DeviceTensor3D<float>& v_out_depth,     // [B, H, W]
+    const DeviceTensor3D<float>& v_depth,         // [B, H, W]
+    const DeviceTensor3D<float>& v_transmittance  // [B, H, W]
 ) {
-    const auto& s = std::get<2>(depth);
-    int64_t b = s[0], h = s[1], w = s[2];
+    int64_t b = depth.size<0>(), h = depth.size<1>(), w = depth.size<2>();
 
     rendered_depth_to_expected_depth_backward_kernel<<<_LAUNCH_ARGS_2D(h*w, b, 256, 1)>>>(
         _bhw1_view(depth), _bhw1_view(transmittance),
