@@ -17,6 +17,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
+#include <memory>
+#include <optional>
 #include <tuple>
 
 namespace dmsg = spirula::i18n::msg::dataset;
@@ -38,20 +41,23 @@ int cam_track(const std::string& dir) {
     return end && *end == '\0' && t >= 0 ? (int)t : -1;
 }
 
+// The coefficients are in COLMAP's order, after its focal(s) and centre.
 struct ModelCoeffs {
     const char* model;
     int count;
     const char* names;
+    int colmap_id;
+    int focals;
 };
 constexpr ModelCoeffs kCoeffs[] = {
-    {"opencv", 4, "k1, k2, p1, p2"},
-    {"pinhole", 0, ""},
-    {"simple-pinhole", 0, ""},
-    {"radial", 2, "k1, k2"},
-    {"full-opencv", 8, "k1, k2, p1, p2, k3, k4, k5, k6"},
-    {"opencv-fisheye", 4, "k1, k2, k3, k4"},
-    {"thin-prism-fisheye", 8, "k1, k2, p1, p2, k3, k4, sx1, sy1"},
-    {"equirectangular", 0, ""},
+    {"opencv", 4, "k1, k2, p1, p2", 4, 2},
+    {"pinhole", 0, "", 1, 2},
+    {"simple-pinhole", 0, "", 0, 1},
+    {"radial", 2, "k1, k2", 3, 1},
+    {"full-opencv", 8, "k1, k2, p1, p2, k3, k4, k5, k6", 6, 2},
+    {"opencv-fisheye", 4, "k1, k2, k3, k4", 5, 2},
+    {"thin-prism-fisheye", 8, "k1, k2, p1, p2, k3, k4, sx1, sy1", 10, 2},
+    {"equirectangular", 0, "", -1, 0},
 };
 
 const ModelCoeffs* coeffs_of(const std::string& model) {
@@ -122,6 +128,19 @@ int lens_coefficient_count(const std::string& model) {
 const char* lens_coefficient_names(const std::string& model) {
     const ModelCoeffs* c = coeffs_of(model);
     return c ? c->names : "";
+}
+
+bool lens_colmap_camera(const std::string& model, double focal, double cx, double cy,
+                        const std::vector<double>& coeffs, int& id, std::vector<double>& params) {
+    const ModelCoeffs* c = coeffs_of(model);
+    if (!c || c->colmap_id < 0) return false;
+    id = c->colmap_id;
+    params.assign((size_t)c->focals, focal);
+    params.push_back(cx);
+    params.push_back(cy);
+    for (int i = 0; i < c->count; i++)
+        params.push_back(i < (int)coeffs.size() ? coeffs[(size_t)i] : 0.0);
+    return true;
 }
 
 std::string PhotoGroup::key() const {
@@ -566,6 +585,27 @@ bool fit_factory_lens(const std::string& path, int track, const std::string& mod
     (void)model;
 #endif
     return false;
+}
+
+FactoryLookup factory_lookup_now() {
+    auto fits = std::make_shared<std::map<std::string, std::optional<FactoryFit>>>();
+    return [fits](const PrepInput& in, const LensRow& r) -> const FactoryFit* {
+        const bool packed = !in.is_video && in.packed_lenses >= 2 && r.track >= 0;
+        const bool photo = !packed && !in.is_video && !r.group.first.empty();
+        if (!photo && !packed && (r.track < 0 || !in.is_video)) return nullptr;
+        const std::string path = photo ? r.group.first : packed ? first_packed_photo(in.path) : in.path;
+        if (path.empty()) return nullptr;
+        const int track = photo ? kPhotoTrack : r.track;
+        const std::string key = path + '\n' + std::to_string(track) + '\n' + r.model;
+        auto it = fits->find(key);
+        if (it == fits->end()) {
+            FactoryFit f;
+            it = fits->emplace(key, fit_factory_lens(path, track, r.model, f)
+                                        ? std::optional<FactoryFit>(f)
+                                        : std::nullopt).first;
+        }
+        return it->second ? &*it->second : nullptr;
+    };
 }
 
 const FactoryFit* FactoryLensProbe::get(const std::string& path, int track,

@@ -19,6 +19,7 @@
 #include "app/GeometryDataset.h"
 #include "app/GeometryWarp.h"
 #include "data/CameraMath.h"
+#include "data/DatasetParser.h"
 #include "app/GeometryModel.h"
 #include "nn/Device.h"
 #include "nn/core/Log.h"
@@ -27,6 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 
 namespace dmsg = spirula::i18n::msg::dataset;
 namespace lmsg = spirula::i18n::msg::log;
@@ -68,33 +70,102 @@ std::string lens_label(const std::string& lens) {
     return lens;
 }
 
-// The lens the screen names, as a camera. Distortion is left at zero -- it is
-// not known before the reconstruction, and what the preview needs it for is
-// the FIELD OF VIEW, which is what decides the split into faces.
-app::GeometryCamera lens_camera(const std::string& lens, float focal_factor,
-                                int w, int h) {
+// The lens a frame was taken through: the deepest folder holding it, then the
+// photo group of its size (either way round), then a Mapping-table row.
+const PreviewLens& frame_lens(const std::vector<PreviewLens>& lenses,
+                              const std::string& folder, int w, int h) {
+    size_t best = 0;
+    long best_score = -1;
+    for (size_t i = 0; i < lenses.size(); i++) {
+        const PreviewLens& l = lenses[i];
+        const size_t n = l.folder.size();
+        const bool holds = n == 0 || folder == l.folder ||
+                           (folder.size() > n && folder.compare(0, n, l.folder) == 0 && folder[n] == '/');
+        if (!holds) continue;
+        const bool sized = (l.width == w && l.height == h) || (l.width == h && l.height == w);
+        const long score = (long)n * 4 + (sized ? 2 : 0) + (l.has_start ? 1 : 0);
+        if (score > best_score) {
+            best = i;
+            best_score = score;
+        }
+    }
+    return lenses[best];
+}
+
+// A frame's lens as the screen describes it, the Mapping table's starting values
+// included. `known` comes back false when the focal length had to be guessed.
+app::GeometryCamera lens_camera(const PreviewLens& l, int w, int h, bool& known) {
     app::GeometryCamera cam;
     cam.width = w;
     cam.height = h;
     cam.cx = 0.5f * (float)w;
     cam.cy = 0.5f * (float)h;
     cam.distortion = (int)CameraDistortionType::None;
-    if (lens == "equirectangular") {
+    known = true;
+    if (l.model == "equirectangular") {
         cam.model = (int)CameraModelType::EQUIRECTANGULAR;
         cam.fx = cam.fy = (float)(w / 6.28318530718);
-    } else if (sfm_model_is_fisheye(lens)) {
-        cam.model = (int)CameraModelType::FISHEYE;
+        return cam;
+    }
+    const LensResolved& s = l.start;
+    // A value stated for frames of another size scales with them; a photo is
+    // read as stored, so its focal may be stated for the frame turned.
+    double focal = 0.0;
+    if (l.has_start && s.focal.error.empty() && s.focal_px > 0) {
+        const int rl = std::max(s.focal_ref_w, s.focal_ref_h);
+        const int rs = std::min(s.focal_ref_w, s.focal_ref_h);
+        const double by = rl > 0 ? (double)std::max(w, h) / rl : 1.0;
+        if (rl <= 0 || std::fabs((double)std::min(w, h) / rs - by) <= 0.005 * by)
+            focal = s.focal_px * by;
+    }
+    if (!(focal > 0) && l.focal_factor > 0) focal = (double)l.focal_factor * w;
+    if (!(focal > 0)) {
+        known = false;
         // An equidistant circle filling the short side over 180 degrees, which
         // is what an uncalibrated fisheye usually is.
-        cam.fx = cam.fy = focal_factor > 0.0f
-                              ? focal_factor * (float)w
-                              : (float)(std::min(w, h) / 3.14159265358979);
-    } else {
-        cam.model = (int)CameraModelType::PINHOLE;
-        cam.fx = cam.fy = focal_factor > 0.0f ? focal_factor * (float)w
-                                              : 1.2f * (float)std::max(w, h);
+        focal = sfm_model_is_fisheye(l.model) ? std::min(w, h) / 3.14159265358979
+                                              : 1.2 * std::max(w, h);
     }
+    double cx = 0.5 * w, cy = 0.5 * h;
+    if (l.has_start && s.centre.error.empty()) {
+        const double bx = s.centre_ref_w > 0 ? (double)w / s.centre_ref_w : 1.0;
+        const double bh = s.centre_ref_h > 0 ? (double)h / s.centre_ref_h : 1.0;
+        if (std::fabs(bx - bh) <= 0.005 * bx) {
+            cx += s.dx * bx;
+            cy += s.dy * bx;
+        }
+    }
+    std::vector<double> coeffs;
+    if (l.has_start && s.distortion.error.empty()) coeffs = s.coeffs;
+    int id = 0;
+    std::vector<double> params;
+    PreviewIntrins pi;
+    if (lens_colmap_camera(l.model, focal, cx, cy, coeffs, id, params) &&
+        colmap_preview_intrins(id, w, h, params, pi)) {
+        cam.model = pi.model;
+        cam.distortion = pi.distortion;
+        cam.fx = pi.fx;
+        cam.fy = pi.fy;
+        cam.cx = pi.cx;
+        cam.cy = pi.cy;
+        std::copy(pi.dist.begin(), pi.dist.end(), std::begin(cam.dist));
+        return cam;
+    }
+    cam.model = (int)(sfm_model_is_fisheye(l.model) ? CameraModelType::FISHEYE : CameraModelType::PINHOLE);
+    cam.fx = cam.fy = (float)focal;
     return cam;
+}
+
+// The folder a frame's lens is named by: a lens of a video or packed photo, else
+// the photo's own folder under the input.
+std::string frame_folder(const PreviewSource& src, const PreviewFrame& frame) {
+    if (src.is_video || src.look.packed_lenses >= 2) {
+        const std::vector<std::string> folders = preview_folders(src);
+        return folders.empty() ? std::string() : folders.front();
+    }
+    std::string rel = std::filesystem::path(frame.path).parent_path()
+                          .lexically_relative(src.input).generic_string();
+    return rel == "." ? std::string() : rel;
 }
 
 // One camera of a parsed dataset, as GeometryWarp takes it. Same fields
@@ -159,6 +230,8 @@ struct GeometryPanel::Job {
     // the frame list the panel offers.
     std::vector<app::GeometryCamera> cams;
     int64_t dataset_images = 0;
+    // Otherwise the lenses the screen names.
+    std::vector<PreviewLens> lenses;
 #endif
 };
 
@@ -170,8 +243,7 @@ GeometryPanel::~GeometryPanel() {
 }
 
 void GeometryPanel::open(const PreviewSource& src, const std::string& dataset,
-                         const std::string& image_dir, const std::string& lens,
-                         float focal_factor) {
+                         const std::string& image_dir, PreviewLenses lenses) {
     // A job still running belongs to the old input; only the weights survive.
     _cancel = true;
     if (_worker.joinable()) _worker.join();
@@ -183,6 +255,7 @@ void GeometryPanel::open(const PreviewSource& src, const std::string& dataset,
 #ifdef SS_TOOL_GEOMETRY
         _job->cams.clear();
         _job->dataset_images = 0;
+        _job->lenses.clear();
 #endif
     }
     _src = src;
@@ -192,8 +265,7 @@ void GeometryPanel::open(const PreviewSource& src, const std::string& dataset,
     _src.photos_as_stored = true;
     _dataset = dataset;
     _image_dir = image_dir;
-    _lens = lens;
-    _focal_factor = focal_factor;
+    _lenses = std::move(lenses);
     _frame_idx = 0;
     _frame_dirty = true;
     _needs_run = true;
@@ -241,8 +313,7 @@ void GeometryPanel::start_job(const GeometryJob& settings) {
     const PreviewSource src = _src;
     const std::string dataset = _dataset;
     const std::string image_dir = _image_dir.empty() ? "images" : _image_dir;
-    const std::string lens = _lens;
-    const float focal_factor = _focal_factor;
+    const PreviewLenses lenses = _lenses;
     const bool frame_dirty = _frame_dirty;
     _frame_dirty = false;
 
@@ -253,8 +324,8 @@ void GeometryPanel::start_job(const GeometryJob& settings) {
         _status = dmsg::preview_working.get();
     }
 
-    _worker = std::thread([this, settings, src, dataset, image_dir, lens,
-                           focal_factor, idx, frame_dirty] {
+    _worker = std::thread([this, settings, src, dataset, image_dir, lenses, idx,
+                           frame_dirty] {
         // Every failure below leaves through `return set_error(...)`, so the
         // flag cannot be cleared at the end of the function.
         struct BusyGuard {
@@ -273,8 +344,8 @@ void GeometryPanel::start_job(const GeometryJob& settings) {
         };
 
 #ifndef SS_TOOL_GEOMETRY
-        (void)settings; (void)src; (void)dataset; (void)image_dir; (void)lens;
-        (void)focal_factor; (void)idx; (void)frame_dirty; (void)set_status;
+        (void)settings; (void)src; (void)dataset; (void)image_dir; (void)lenses;
+        (void)idx; (void)frame_dirty; (void)set_status;
         set_error(lmsg::err_no_geometry_module.get());
 #else
         try {
@@ -321,8 +392,8 @@ void GeometryPanel::start_job(const GeometryJob& settings) {
                     std::vector<std::string> all;
                     collect_preview_frames(j.src, src.is_video ? 8 : 12, frames,
                                            all, _cancel);
-                    note = spirula::i18n::format(dmsg::geom_preview_assumed_lens,
-                                                 {lens_label(lens)});
+                    if (lenses) j.lenses = lenses();
+                    if (j.lenses.empty()) j.lenses.push_back(PreviewLens{});
                 }
                 if (_cancel.load()) return;
                 j.listed = true;
@@ -360,11 +431,22 @@ void GeometryPanel::start_job(const GeometryJob& settings) {
                 Rgb img;
                 std::string err;
                 PreviewSource load_src = j.src;
-                // A dataset frame is a file on disk whatever the input was.
-                if (!frame.path.empty()) load_src.is_video = false;
+                // A dataset frame is a file the run wrote, the input's unwrap
+                // or lens cut already in it.
+                if (have_cam) {
+                    load_src.is_video = false;
+                    load_src.look = app::FrameLook{};
+                }
                 if (!load_preview_frame(load_src, frame, /*folder=*/0, img.w,
                                         img.h, img.px, err, _cancel)) {
                     if (_cancel.load()) return;
+                    {
+                        // Not left beside the error as if they were this frame's.
+                        std::lock_guard<std::mutex> lk(_mu);
+                        for (auto& s : _shot) s.reset();
+                        _shot_dirty = true;
+                    }
+                    j.frame_key.clear();
                     return set_error(err);
                 }
                 j.frame = std::move(img);
@@ -377,8 +459,24 @@ void GeometryPanel::start_job(const GeometryJob& settings) {
                 _shot_dirty = true;
             }
             if (_cancel.load()) return;
-            if (!have_cam)
-                cam = lens_camera(lens, focal_factor, j.frame.w, j.frame.h);
+            // Without a reconstruction the lens on screen stands in, which a
+            // model reading frames as the lens took them does not need.
+            const bool native = app::geometry_reads_distorted_frames(settings.model) &&
+                                settings.split != 1;
+            if (!have_cam) {
+                const std::string folder = frame_folder(j.src, frame);
+                const PreviewLens& l = frame_lens(j.lenses, folder, j.frame.w, j.frame.h);
+                bool known = true;
+                cam = lens_camera(l, j.frame.w, j.frame.h, known);
+                const std::string note =
+                    native && cam.model != (int)CameraModelType::EQUIRECTANGULAR
+                        ? std::string(dmsg::geom_preview_native.get())
+                        : spirula::i18n::format(known ? dmsg::geom_preview_assumed_lens
+                                                      : dmsg::geom_preview_guessed_lens,
+                                                {lens_label(l.model)});
+                std::lock_guard<std::mutex> lk(_mu);
+                _source_note = note;
+            }
 
             // ---- the model ----
             // Before the warp: which input sizes round-trip is a property of
@@ -419,7 +517,7 @@ void GeometryPanel::start_job(const GeometryJob& settings) {
             app::GeometryWarp warp;
             const app::FaceRes res =
                 settings.face_res == 1 ? app::FaceRes::Source : app::FaceRes::Output;
-            if (app::geometry_reads_distorted_frames(settings.model) && settings.split != 1)
+            if (native)
                 warp.planNative(cam, ow, oh, patch, settings.max_size, res,
                                 app::GeometryModel::minFacePixels());
             else
@@ -537,7 +635,11 @@ void GeometryPanel::upload_preview() {
         }
     }
     for (int i = 0; i < 3; i++) {
-        if (px[i].empty()) continue;
+        // A cleared picture leaves the pane empty, not showing the last one.
+        if (px[i].empty()) {
+            _tex_w[i] = 0;
+            continue;
+        }
         if (!_tex[i]) glGenTextures(1, &_tex[i]);
         glBindTexture(GL_TEXTURE_2D, _tex[i]);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);

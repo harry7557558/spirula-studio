@@ -14,9 +14,11 @@
 
 #include "app/gui/GeometryRunner.h"
 #include "app/gui/GlLoader.h"
+#include "app/gui/LensTable.h"
 #include "app/gui/PreviewFrames.h"
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -24,6 +26,20 @@
 #include <vector>
 
 namespace gui {
+
+// One lens of the input, as the screen describes it before anything is
+// reconstructed: its model and, where the Mapping table has a row, the
+// intrinsics the run starts from.
+struct PreviewLens {
+    std::string folder;          // under the input, or a lens folder ("cam0"); "" for all
+    int width = 0, height = 0;   // a photo group's frame size; 0 for any
+    std::string model;           // kSfmCameraModels
+    float focal_factor = 0.0f;   // of the frame width; 0 for none
+    bool has_start = false;
+    LensResolved start;
+};
+// Called on the panel's worker: a factory calibration is a file read and a fit.
+using PreviewLenses = std::function<std::vector<PreviewLens>()>;
 
 class GeometryPanel {
 public:
@@ -38,8 +54,7 @@ public:
     // CAMERAS are the only way a preview can be exact. `image_dir` is where
     // its images are -- not under it, for photos read where they lie.
     void open(const PreviewSource& src, const std::string& dataset,
-              const std::string& image_dir, const std::string& lens,
-              float focal_factor);
+              const std::string& image_dir, PreviewLenses lenses);
     bool is_open() const { return _open; }
     void close();
 
@@ -57,10 +72,9 @@ private:
     bool _open = false;
     PreviewSource _src;
     std::string _dataset, _image_dir;
-    // The lens the screen names for this input, for the frames that have no
+    // The lenses the screen names for this input, for frames that have no
     // camera of their own yet.
-    std::string _lens;
-    float _focal_factor = 0.0f;
+    PreviewLenses _lenses;
 
     int  _frame_idx = 0;
     bool _frame_dirty = true;

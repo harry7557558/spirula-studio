@@ -657,8 +657,8 @@ private:
     // Every option back to what a freshly picked input would have given it.
     // The inputs, the output folder and the mask prompt are not options.
     void reset_recon_options();
-    // What one input's images are fitted with, resolved down the row list.
-    void source_lens(size_t input, std::string& model, float& focal) const;
+    // What one input's lenses are fitted with and start from, for the geometry preview.
+    PreviewLenses preview_lenses(size_t input);
     // What the output folder holds, at 1 Hz rather than per frame: the answer
     // now costs a directory scan (a Metashape export is found by extension).
     const WorkspaceState& workspace_state();

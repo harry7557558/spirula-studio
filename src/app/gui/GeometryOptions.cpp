@@ -11,7 +11,11 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <filesystem>
+#include <map>
+#include <utility>
 
+namespace fs = std::filesystem;
 namespace i18n = spirula::i18n;
 namespace dmsg = spirula::i18n::msg::dataset;
 namespace gmsg = spirula::i18n::msg::geometry;
@@ -70,12 +74,74 @@ void GuiApp::open_geometry_preview() {
         _sources.empty() ? 0
                          : std::min((size_t)_mask_preview_input,
                                     _sources.size() - 1);
-    std::string lens = _sfm_job.camera_model;
-    float focal = 0.0f;
-    if (!_sources.empty()) source_lens(idx, lens, focal);
     _geometry_panel.open(preview_source(idx), _workspace,
                          planned_image_dir(_sources, _workspace, _photo_import),
-                         lens, focal);
+                         preview_lenses(idx));
+}
+
+// A lens per camera group, plus one per Mapping-table row with the values the
+// run starts from. A 360 file unwrapped into views has no rows: its views are exact.
+PreviewLenses GuiApp::preview_lenses(size_t input) {
+    std::vector<PreviewLens> lenses;
+    const std::vector<CameraGroup> groups = camera_groups(_sources);
+    const std::vector<std::string> models =
+        camera_group_models(_sources, groups, _sfm_job.camera_model);
+    for (size_t i = 0; i < groups.size(); i++) {
+        if (groups[i].input != input) continue;
+        PreviewLens l;
+        if (groups[i].sub >= 0) l.folder = _sources[input].subcameras[(size_t)groups[i].sub].rel;
+        l.model = models[i];
+        l.focal_factor = group_focal(_sources, groups[i]);
+        lenses.push_back(std::move(l));
+    }
+    if (lenses.empty()) {
+        PreviewLens l;
+        l.model = _sfm_job.camera_model;
+        lenses.push_back(std::move(l));
+    }
+    // Frame sizes come from a cache only this thread may touch.
+    std::vector<LensRow> rows = lens_table_rows();
+    std::map<std::pair<size_t, int>, std::pair<int, int>> sizes;
+    for (const LensRow& r : rows) {
+        const PrepInput& in = _sources[r.input];
+        int w = 0, h = 0;
+        if (r.sub < 0) input_pixel_size(in.path, in.is_video, w, h);
+        else input_pixel_size((fs::path(in.path) / in.subcameras[(size_t)r.sub].rel).string(), false, w, h);
+        sizes[{r.input, r.sub}] = {w, h};
+    }
+    return [sources = _sources, rows = std::move(rows), sizes = std::move(sizes),
+            first = first_lens_prior(_sfm_job), input, lenses = std::move(lenses)] {
+        const LensFrameSize size = [&](const LensRow& r, int& w, int& h) {
+            const auto it = sizes.find({r.input, r.sub});
+            w = it == sizes.end() ? 0 : it->second.first;
+            h = it == sizes.end() ? 0 : it->second.second;
+            return w > 0 && h > 0;
+        };
+        std::vector<PreviewLens> out = lenses;
+        if (input >= sources.size()) return out;
+        const std::vector<LensResolved> res =
+            resolve_lens_rows(rows, sources, first, factory_lookup_now(), size);
+        const PrepInput& in = sources[input];
+        for (size_t k = 0; k < rows.size(); k++) {
+            const LensRow& r = rows[k];
+            if (r.input != input) continue;
+            PreviewLens l;
+            const std::string sub = r.sub >= 0 ? in.subcameras[(size_t)r.sub].rel : std::string();
+            if (!r.lens.empty() && r.lens[0] == '@')   // a photo group, under its folder
+                l.folder = sub.empty() || r.group.dir.empty() ? sub + r.group.dir : sub + "/" + r.group.dir;
+            else
+                l.folder = r.lens.empty() ? sub : r.lens;
+            if (r.split) {
+                l.width = r.group.width;
+                l.height = r.group.height;
+            }
+            l.model = r.model;
+            l.has_start = true;
+            l.start = res[k];
+            out.push_back(std::move(l));
+        }
+        return out;
+    };
 }
 
 void GuiApp::draw_geometry_options() {

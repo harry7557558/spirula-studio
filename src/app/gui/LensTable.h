@@ -80,6 +80,9 @@ const LensPrior& lens_prior(const std::vector<PrepInput>& inputs, const LensRow&
 // "" for none. -1 for a model the panel does not offer.
 int lens_coefficient_count(const std::string& model);
 const char* lens_coefficient_names(const std::string& model);
+// A model and a row's values as a COLMAP camera; false for a panorama.
+bool lens_colmap_camera(const std::string& model, double focal, double cx, double cy,
+                        const std::vector<double>& coeffs, int& id, std::vector<double>& params);
 
 // A factory calibration fitted to one camera model, in pixels of its frame.
 struct FactoryFit {
@@ -125,6 +128,8 @@ struct LensResolved {
 };
 
 using FactoryLookup = std::function<const FactoryFit*(const PrepInput&, const LensRow&)>;
+// fit_factory_lens on the calling thread, each file, track and model once.
+FactoryLookup factory_lookup_now();
 // The size of a row's frames, for a focal given as a fraction of their width.
 using LensFrameSize = std::function<bool(const LensRow&, int& w, int& h)>;
 

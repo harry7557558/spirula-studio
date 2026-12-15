@@ -567,24 +567,7 @@ void SfmRunner::append_lens_rows(const SfmJob& job, const PrepResult& prep, sfm:
     };
     const std::vector<LensRow> rows =
         lens_rows(job.prep.inputs, job.prep.pano, job.camera_model, photos, job.camera_mode == 2);
-    std::map<std::string, std::optional<FactoryFit>> fits;
-    const FactoryLookup factory = [&](const PrepInput& in, const LensRow& r) -> const FactoryFit* {
-        const bool packed = !in.is_video && in.packed_lenses >= 2 && r.track >= 0;
-        const bool photo = !packed && !in.is_video && !r.group.first.empty();
-        if (!photo && !packed && (r.track < 0 || !in.is_video)) return nullptr;
-        const std::string path = photo ? r.group.first : packed ? first_packed_photo(in.path) : in.path;
-        if (path.empty()) return nullptr;
-        const int track = photo ? kPhotoTrack : r.track;
-        const std::string key = path + '\n' + std::to_string(track) + '\n' + r.model;
-        auto it = fits.find(key);
-        if (it == fits.end()) {
-            FactoryFit f;
-            it = fits.emplace(key, fit_factory_lens(path, track, r.model, f)
-                                       ? std::optional<FactoryFit>(f)
-                                       : std::nullopt).first;
-        }
-        return it->second ? &*it->second : nullptr;
-    };
+    const FactoryLookup factory = factory_lookup_now();
     auto dir_of = [&](const LensRow& r) {
         return (r.prefix.empty() ? fs::path(prep.image_dir) : fs::path(prep.image_dir) / r.prefix)
             .string();
