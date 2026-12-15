@@ -186,7 +186,8 @@ std::tuple<
 
     const uint64_t p_screen = (uint64_t)ellipse.data;
     const bool exact = footprint.means != nullptr;
-    if (exact && !p_screen)
+    // A view that sees no splat has zero-size rows, which may have no buffer.
+    if (exact && !p_screen && total_count > 0)
         throw std::runtime_error("tile intersect: exact footprints read the opacity from the screen rows");
     const vkk::CamDistSpec cam = exact
         ? vkk::cam_dist_spec(footprint.camera_model, footprint.distortion, true)
