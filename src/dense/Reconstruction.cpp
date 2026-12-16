@@ -1201,6 +1201,11 @@ PreviewCheckpoint Reconstruction::checkpoint() {
 ReconstructionStatistics Reconstruction::finish(const std::string& path, const ParsedDataset& dataset, const DenseProgress& progress) {
     if (impl_->finished) throw std::runtime_error("dense reconstruction is already finished");
     impl_->finished = true;
+    // Windows requires the pair log to be closed before cache cleanup.
+    if (impl_->pair_log.is_open()) {
+        impl_->pair_log.close();
+        if (!impl_->pair_log) throw std::runtime_error("cannot close dense pair log " + quoted_path(impl_->kept_dir / "pairs.log") + ": " + io_error_text());
+    }
     impl_->surfaces(progress);
     impl_->fuse(path, dataset, progress);
     return impl_->stats;

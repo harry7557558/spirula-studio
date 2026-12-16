@@ -3,6 +3,7 @@
 // thread count, the memory budget nor where tiles are sorted changes a byte of the PLY or a counter.
 #include "dense/Reconstruction.h"
 #include "core/CameraModel.h"
+#include "core/OwnedDirectory.h"
 
 #include <chrono>
 #include <cstdio>
@@ -178,6 +179,16 @@ int main() {
             scene.run(base, config, torn, scene.pairs.size() * 6 / 10);
             { std::ofstream log(torn / "pairs.log", std::ios::binary | std::ios::app); log.write("torn", 4); }
             same(reference, scene.run(base, config, torn), "a torn pair log changed the cloud");
+
+            const auto cache = fs::canonical(base) / "cache";
+            Reconstruction reconstruction((cache / "work").string(), scene.views, config);
+            reconstruction.keep_references((cache / "kept").string());
+            auto remaining = scene.counts();
+            scene.feed(reconstruction, 0, scene.pairs.size(), remaining, true, nullptr);
+            reconstruction.finish((base / "cloud.ply").string(), scene.dataset);
+            require(fs::exists(cache / "kept" / "pairs.log"), "the cache cleanup test needs a pair log");
+            spirula::remove_owned_directory(cache, cache.parent_path(), "cache");
+            require(!fs::exists(cache), "the cache should be removable after finish");
         }
         fs::remove_all(root);
         std::printf("PASS interrupted, damaged and fully kept runs publish the uninterrupted cloud at any thread count and budget\n");
