@@ -3275,6 +3275,21 @@ SS_MSG(gamut_adobergb_help,
     RU("Для фотографий, экспортированных именно в Adobe RGB."),
     TR("Özellikle Adobe RGB ile dışa aktarılmış fotoğraflar için."));
 
+SS_MSG(gamut_prophotorgb_help,
+    EN("Use for sources with ProPhoto RGB primaries (D50 white)."),
+    JA("ProPhoto RGBの原色（D50白色点）を持つ入力に使います。"),
+    ZH_HANS("用于采用 ProPhoto RGB 原色（D50 白点）的源文件。"),
+    ZH_HANT("用於採用 ProPhoto RGB 原色（D50 白點）的來源。"),
+    KO("ProPhoto RGB 원색(D50 백색점)을 쓰는 원본에 사용하세요."),
+    DE("Für Quellen mit ProPhoto-RGB-Primärfarben (D50-Weißpunkt)."),
+    FR("Pour les sources aux primaires ProPhoto RGB (point blanc D50)."),
+    ES("Para fuentes con primarias ProPhoto RGB (blanco D50)."),
+    PT("Para fontes com primárias ProPhoto RGB (ponto de branco D50)."),
+    IT("Per sorgenti con primarie ProPhoto RGB (punto di bianco D50)."),
+    NL("Voor bronnen met ProPhoto RGB-primairen (D50-witpunt)."),
+    RU("Для источников с первичными цветами ProPhoto RGB (белая точка D50)."),
+    TR("ProPhoto RGB ana renklerini (D50 beyaz noktası) kullanan kaynaklar için."));
+
 SS_MSG(gamut_dcip3_help,
     EN("Use for sources in the theatrical DCI-P3 space, with the cinema white point."),
     JA("映画用の白色点を持つDCI-P3の入力に使います。"),

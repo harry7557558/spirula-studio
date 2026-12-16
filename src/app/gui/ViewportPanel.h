@@ -36,9 +36,9 @@ inline constexpr int kNumViewerPrimitives = 4;
 // Color gamuts the render can be converted FROM, in combo order. "" is
 // Rec.709 (no conversion); the rest are gamut_to_rec709's names, which are
 // standard identifiers rather than translatable words.
-inline const char* kViewerGamuts[] = {"", "DCI-P3", "Rec.2020", "AdobeRGB",
-                                      "ACEScg", "ACES2065-1"};
-inline constexpr int kNumViewerGamuts = 6;
+inline constexpr const char* kViewerGamuts[] = {"", "Rec.2020", "AdobeRGB",
+    "ProPhotoRGB", "DCI-P3", "ACEScg", "ACES2065-1"};
+inline constexpr int kNumViewerGamuts = sizeof(kViewerGamuts) / sizeof(kViewerGamuts[0]);
 
 // Output transfers, in combo order and in colorspace::Transfer order. Like
 // the gamuts these are the identifiers --*-color-transfer takes.

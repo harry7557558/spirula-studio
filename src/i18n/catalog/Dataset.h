@@ -255,6 +255,12 @@ SS_MSG(gamut_adobergb,
     PT("Adobe RGB"), IT("Adobe RGB"), NL("Adobe RGB"), RU("Adobe RGB"),
     TR("Adobe RGB"));
 
+SS_MSG(gamut_prophotorgb,
+    EN("ProPhoto RGB"), JA("ProPhoto RGB"), ZH_HANS("ProPhoto RGB"),
+    ZH_HANT("ProPhoto RGB"), KO("ProPhoto RGB"), DE("ProPhoto RGB"),
+    FR("ProPhoto RGB"), ES("ProPhoto RGB"), PT("ProPhoto RGB"),
+    IT("ProPhoto RGB"), NL("ProPhoto RGB"), RU("ProPhoto RGB"), TR("ProPhoto RGB"));
+
 SS_MSG(gamut_dcip3,
     EN("DCI-P3"), JA("DCI-P3"), ZH_HANS("DCI-P3"), ZH_HANT("DCI-P3"), KO("DCI-P3"),
     DE("DCI-P3"), FR("DCI-P3"), ES("DCI-P3"), PT("DCI-P3"), IT("DCI-P3"),

@@ -41,8 +41,13 @@ export async function checkImportColor(page, origin, linear = gaussianGlb('lin_r
   }
   const first = await load('linear.glb', linear);
   const gamut = page.locator('#gamut');
-  await gamut.selectOption('DCI-P3');
+  const gamuts = await gamut.locator('option').evaluateAll(options => options.map(option => option.value));
+  const proPhoto = gamuts.indexOf('ProPhotoRGB');
+  assert.ok(proPhoto > 0);
+  assert.deepEqual(gamuts.slice(proPhoto - 1, proPhoto + 2), ['AdobeRGB', 'ProPhotoRGB', 'DCI-P3']);
+  await gamut.selectOption('ProPhotoRGB');
   const manualGamut = await page.evaluate(() => Array.from(window.__viewer.opts.gamut));
+  assert.ok(Math.abs(manualGamut[0] - 2.03437) < 1e-5, 'ProPhoto RGB activates its Rec.709 matrix');
   const second = await load('srgb.glb', srgb);
   const toggle = page.locator('#linear + .track');
   const ply = Buffer.from(await fixture('plain.ply', 'default').arrayBuffer());
@@ -53,7 +58,7 @@ export async function checkImportColor(page, origin, linear = gaussianGlb('lin_r
     }
     const untagged = await load(`manual-${setting}.ply`, ply);
     assert.deepEqual([untagged.checked, untagged.linear, untagged.gamut, untagged.gamutMatrix],
-      [setting, setting, 'DCI-P3', manualGamut], 'untagged import restores manual color controls');
+      [setting, setting, 'ProPhotoRGB', manualGamut], 'untagged import restores manual color controls');
   }
   await toggle.click();
   await page.evaluate(async () => {

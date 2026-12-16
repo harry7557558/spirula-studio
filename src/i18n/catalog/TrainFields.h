@@ -23,6 +23,7 @@
 // counted by tools/check_i18n.sh. Translating one is a matter of turning it
 // into SS_MSG with the thirteen tags.
 
+#include "i18n/catalog/Dataset.h"
 #include "i18n/BeginCatalog.h"
 
 #include <cstddef>

@@ -352,7 +352,7 @@ struct SfmConfig {
       0, 0, "", mask_segment_only)                                                                 \
     /* ---- colour ---- */                                                                         \
     F(image_gamut, "image-gamut", CMD_AUTO | CMD_EXTRACT, Tier::Advanced, "colour", 0, 0,          \
-      "Rec.709|ACES2065-1|ACEScg|Rec.2020|AdobeRGB|DCI-P3", image_gamut)                           \
+      "Rec.709|ACES2065-1|ACEScg|Rec.2020|AdobeRGB|ProPhotoRGB|DCI-P3", image_gamut)                 \
     F(image_is_linear, "image-linear", CMD_AUTO | CMD_EXTRACT, Tier::Advanced, "colour", 0, 0, "", \
       image_linear)                                                                                \
     F(image_exposure, "image-exposure", CMD_AUTO | CMD_EXTRACT, Tier::Advanced, "colour", 0, 0,    \

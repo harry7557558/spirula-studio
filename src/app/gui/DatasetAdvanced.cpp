@@ -140,6 +140,7 @@ void GuiApp::draw_color_space_options(bool with_point_color) {
                  {dmsg::gamut_acescg, smsg::gamut_acescg_help},
                  {dmsg::gamut_rec2020, smsg::gamut_rec2020_help},
                  {dmsg::gamut_adobergb, smsg::gamut_adobergb_help},
+                 {dmsg::gamut_prophotorgb, smsg::gamut_prophotorgb_help},
                  {dmsg::gamut_dcip3, smsg::gamut_dcip3_help}});
             if (gamut_changed) color.gamut = gamut == 0 ? "" : colorspace::kGamuts[gamut - 1];
 
@@ -206,6 +207,7 @@ void GuiApp::draw_color_space_options(bool with_point_color) {
          {dmsg::gamut_acescg, smsg::gamut_acescg_help},
          {dmsg::gamut_rec2020, smsg::gamut_rec2020_help},
          {dmsg::gamut_adobergb, smsg::gamut_adobergb_help},
+         {dmsg::gamut_prophotorgb, smsg::gamut_prophotorgb_help},
          {dmsg::gamut_dcip3, smsg::gamut_dcip3_help}}, gamut_preview.c_str()))
         point.gamut = gamut == 0 ? "" : colorspace::kGamuts[gamut - 1];
 

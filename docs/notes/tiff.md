@@ -52,9 +52,9 @@ Photoshop write for RGB working spaces. Two facts come out of it:
 
 - **Gamut.** The colorants are compared, within 0.003, against each gamut in
   `core/ColorSpace.h` Bradford-adapted to the ICC's D50 white (and, for older
-  profiles that skip the adaptation, unadapted). An unmatched set -- Display
-  P3, ProPhoto -- leaves `gamut_known` false and falls back to Rec.709, as an
-  EXR's unknown chromaticities do.
+  profiles that skip the adaptation, unadapted). This includes ProPhoto RGB.
+  An unmatched set such as Display P3 leaves `gamut_known` false and falls
+  back to Rec.709, as an EXR's unknown chromaticities do.
 - **Linearity.** The curves (`curv` table or gamma, `para` types 0-4) are
   linear when each is within 0.01 of the identity at 0.05 ... 0.95.
 

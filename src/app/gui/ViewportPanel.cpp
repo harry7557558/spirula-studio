@@ -11,6 +11,7 @@
 #include "app/TrainerCore.h"
 #include "app/gui/Ui.h"
 
+#include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/TrainFields.h"
 #include "app/gui/GlLoader.h"   // GL types + 1.1 entry points
@@ -2010,10 +2011,13 @@ void ViewportPanel::draw_scene_options() {
         if (ui::SliderInt(msg::viewport_sh_degree, &_sh_degree, 0, _sh_degree_max)) _dirty = true;
         ui::help_on_hover(msg::viewport_sh_degree_help);
     }
-    // Gamut names are standards ("DCI-P3"); only the "none" row is a word.
     const char* gamuts[kNumViewerGamuts];
     gamuts[0] = msg::viewport_gamut_none.get();
-    for (int i = 1; i < kNumViewerGamuts; i++) gamuts[i] = kViewerGamuts[i];
+    for (int i = 1; i < kNumViewerGamuts; i++) {
+        const char* gamut = kViewerGamuts[i];
+        gamuts[i] = std::strcmp(gamut, "ProPhotoRGB") == 0
+            ? spirula::i18n::msg::dataset::gamut_prophotorgb.get() : gamut;
+    }
     auto apply = [&] {
         if (_apply_color_space)
             _apply_color_space(kViewerGamuts[_gamut_idx], _transfer_idx, _linear_color);

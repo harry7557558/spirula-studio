@@ -50,7 +50,7 @@ plain C++17 with no CUDA dependency (see `csrc/CameraModel.h`).
     transform projection; fragments evaluate the 3D Gaussian along per-pixel
     rays, "eval3d"). 3DGS/Mip use analytic projection Jacobians with the
     conventional out-of-bounds Jacobian clipping.
-  - **Color gamut** (Rec.709 / DCI-P3 / Rec.2020 / AdobeRGB / ACEScg /
+  - **Color gamut** (Rec.709 / Rec.2020 / AdobeRGB / ProPhoto RGB / DCI-P3 / ACEScg /
     ACES2065-1) and a **linear-color** toggle, matching the training pipeline's
     `rgb_to_srgb` conventions.
   - Spherical harmonics up to degree 4, spherical-beta lobes (`sb_params_*`,
