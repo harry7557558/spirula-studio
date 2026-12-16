@@ -400,7 +400,7 @@ bool Masker::init(const MaskOptions& o, std::string& error) {
             return std::make_unique<sam::Tracker>(impl_->session, vp);
         };
         // Grounding DINO detects every frame afresh, so text needs no tracker.
-        if (o.detector.empty())
+        if (o.track_text && o.detector.empty())
             for (const std::string& p : impl_->pos) impl_->trackers.push_back(make(p));
         // Clicked objects get their own tracker with no text, so the detector
         // never invents a second instance of something the user pointed at.
@@ -532,7 +532,7 @@ bool Masker::infer(const nn::Image& image, MaskStage& stage, int64_t frame_id,
                 prompts.push_back(std::move(cp));
             }
         };
-        if (!s.opts.video) add(s.pos);
+        if (s.trackers.empty()) add(s.pos);
         positive_count = prompts.size();
         add(s.neg);
         negative_count = prompts.size() - positive_count;
@@ -543,11 +543,12 @@ bool Masker::infer(const nn::Image& image, MaskStage& stage, int64_t frame_id,
         }
     }
 
-    if (s.subject_mode || s.class_mode) {
-        // Neither needs a tracker or a second pass.
-    } else if (s.opts.video) {
+    for (size_t i = 0; i < positive_count; ++i)
+        Impl::append(all, phrase_results[i]);
+    if (!s.subject_mode && !s.class_mode && s.opts.video) {
         for (auto& t : s.trackers) {
             sam::Result r = t->trackEncoded();
+            if (!s.session.lastError().empty()) return failed();
             Impl::append(all, r);
         }
         if (s.visual) {
@@ -555,6 +556,7 @@ bool Masker::infer(const nn::Image& image, MaskStage& stage, int64_t frame_id,
             // frame the tracker has just finished, and on an empty tracker this
             // is a no-op anyway.
             sam::Result r = s.visual->trackEncoded();
+            if (!s.session.lastError().empty()) return failed();
             Impl::append(all, r);
 
             // Everything drawn at or before this frame that has not been used
@@ -587,9 +589,7 @@ bool Masker::infer(const nn::Image& image, MaskStage& stage, int64_t frame_id,
                 Impl::append(all, seeded);
             }
         }
-    } else {
-        for (size_t i = 0; i < positive_count; ++i)
-            Impl::append(all, phrase_results[i]);
+    } else if (!s.subject_mode && !s.class_mode && !s.opts.seeds.empty()) {
         // Without a memory bank a click means nothing on any frame but its own,
         // so only the seeds drawn on this one are used -- one segmentation per
         // object, unioned, never one prompt holding everybody's clicks.

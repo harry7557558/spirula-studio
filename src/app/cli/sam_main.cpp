@@ -101,7 +101,7 @@ void usage() {
     std::fprintf(stderr, "\n");
 
     line("track --model <file> --frames <dir> [options]");
-    help_row("--text <phrase>", H::trk_text);
+    help_row("--text <phrase>", H::xh_text);
     help_row("--neg-text <phrase>", H::trk_neg_text);
     help_row("--feature-text <phrase>", H::trk_feature_text);
     help_row("--point x,y", H::trk_point);
@@ -207,7 +207,7 @@ struct Options {
     int max_frames = 0;
     int img_size = 0;
     int detect_every = 1, memory_frames = 0, max_size = 1600;
-    std::string mask_mode = "video";
+    std::string mask_mode;
 
     // The frames' colour space; they convert to sRGB before the model sees them.
     std::string image_gamut;
@@ -413,7 +413,8 @@ sam::MaskOptions mask_options(const Options& o) {
     mo.threshold = o.threshold;
     mo.nms = o.nms;
     mo.dilate_ratio = o.dilate_ratio;
-    mo.video = o.mask_mode != "image";
+    mo.track_text = o.mask_mode == "video";
+    mo.video = mo.track_text || (o.mask_mode.empty() && !o.seeds.empty());
     mo.detect_every = o.detect_every;
     mo.memory_frames = o.memory_frames;
     mo.max_size = o.max_size;

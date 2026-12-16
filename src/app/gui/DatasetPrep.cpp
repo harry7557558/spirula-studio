@@ -4079,13 +4079,10 @@ bool DatasetPrep::generate_masks_builtin(const PrepJob& job, const PrepInput& in
     mo.nms = job.mask_nms;
     mo.detect_every = job.mask_detect_every;
     mo.memory_frames = job.mask_memory_frames;
-    // Photos never get a memory bank -- tracking across unrelated frames would
-    // carry one that does not apply -- and a video only when it was asked for.
-    // A click needs one either way, since it says nothing about any frame but
-    // its own.
     const std::vector<MaskClick> clicks =
         train ? clicks_for(job, in) : std::vector<MaskClick>{};
-    mo.video = (in.is_video && job.mask_memory && train) || !clicks.empty();
+    mo.track_text = in.is_video && job.mask_memory && train && mo.detector.empty();
+    mo.video = mo.track_text || !clicks.empty();
     // Packed photo previews count files before the lens split.
     mo.seeds = seeds_from_clicks(
         clicks, cameras, ids,

@@ -202,30 +202,6 @@ SS_MSG(seg_out,
 
 // ---- track ----
 
-SS_MSG(trk_text,
-    EN("detect and track matching instances; semicolon-separated for several "
-       "concepts"),
-    JA("一致するインスタンスを検出して追跡します。複数の概念はセミコロン区切り"),
-    ZH_HANS("检测并跟踪匹配到的实例；多个概念用分号分隔"),
-    ZH_HANT("偵測並追蹤匹配到的實例；多個概念用分號分隔"),
-    KO("맞아떨어지는 인스턴스를 검출해 추적합니다. 개념이 여럿이면 세미콜론으로 "
-       "나눕니다"),
-    DE("passende Instanzen erkennen und verfolgen; mehrere Begriffe durch "
-       "Semikolon getrennt"),
-    FR("détecter et suivre les instances correspondantes ; plusieurs concepts "
-       "séparés par des points-virgules"),
-    ES("detectar y seguir las instancias que coincidan; varios conceptos "
-       "separados por punto y coma"),
-    PT("detectar e rastrear as instâncias que correspondam; vários conceitos "
-       "separados por ponto e vírgula"),
-    IT("rilevare e tracciare le istanze corrispondenti; più concetti separati da "
-       "punto e virgola"),
-    NL("overeenkomende exemplaren opsporen en volgen; meerdere concepten "
-       "gescheiden door puntkomma's"),
-    RU("находить и отслеживать подходящие экземпляры; несколько понятий "
-       "разделяются точкой с запятой"),
-    TR("uyan örnekleri bul ve izle; birden çok kavram noktalı virgülle ayrılır"));
-
 SS_MSG(trk_neg_text,
     EN("concepts to KEEP even where --text matches"),
     JA("--text に一致しても残す概念"),
@@ -392,30 +368,19 @@ SS_MSG(trk_at_frame_example,
        "nesne demektir."));
 
 SS_MSG(trk_mask_mode,
-    EN("video (default) tracks instances across frames; image segments every "
-       "frame on its own"),
-    JA("video（既定）はフレームをまたいでインスタンスを追跡し、image は各フレーム"
-       "を独立に扱います"),
-    ZH_HANS("video（默认）跨帧跟踪实例；image 则把每一帧各自独立处理"),
-    ZH_HANT("video（預設）跨格追蹤實例；image 則把每一格各自獨立處理"),
-    KO("video(기본)는 프레임을 넘나들며 인스턴스를 추적하고, image 는 프레임을 각각 "
-       "따로 다룹니다"),
-    DE("video (Vorgabe) verfolgt Instanzen über die Bilder hinweg; image "
-       "behandelt jedes Bild für sich"),
-    FR("video (défaut) suit les instances d'une image à l'autre ; image traite "
-       "chaque image séparément"),
-    ES("video (por defecto) sigue las instancias de un fotograma a otro; image "
-       "trata cada fotograma por separado"),
-    PT("video (padrão) rastreia as instâncias de quadro em quadro; image trata "
-       "cada quadro à parte"),
-    IT("video (predefinito) traccia le istanze tra i fotogrammi; image tratta "
-       "ogni fotogramma a sé"),
-    NL("video (standaard) volgt exemplaren over de beelden heen; image behandelt "
-       "elk beeld apart"),
-    RU("video (по умолчанию) отслеживает экземпляры между кадрами; image "
-       "обрабатывает каждый кадр отдельно"),
-    TR("video (varsayılan) örnekleri kareler boyunca izler; image her kareyi "
-       "ayrı ele alır"));
+    EN("image masks each frame. video tracks across frames. By default, only clicks are tracked."),
+    JA("image は各フレームを処理します。video はフレーム間で追跡します。 既定ではクリックで指定した物体だけを追跡します。"),
+    ZH_HANS("image 逐帧生成遮罩。video 跨帧跟踪。 默认只跟踪点击的物体。"),
+    ZH_HANT("image 逐格產生遮罩。video 跨格追蹤。 預設只追蹤點選的物體。"),
+    KO("image는 프레임별로 마스킹합니다. video는 프레임 사이를 추적합니다. 기본적으로 클릭한 객체만 추적합니다."),
+    DE("image maskiert jedes Bild. video verfolgt Objekte über mehrere Bilder. Standardmäßig werden nur angeklickte Objekte verfolgt."),
+    FR("image masque chaque image. video suit les objets entre images. Par défaut, seuls les objets cliqués sont suivis."),
+    ES("image enmascara cada fotograma. video sigue objetos entre fotogramas. Por defecto se siguen solo los objetos marcados con clic."),
+    PT("image mascara cada quadro. video segue objetos entre quadros. Por padrão, só os objetos clicados são seguidos."),
+    IT("image maschera ogni fotogramma. video segue gli oggetti tra fotogrammi. Per impostazione predefinita si seguono solo gli oggetti cliccati."),
+    NL("image maskeert elk beeld. video volgt objecten tussen beelden. Standaard worden alleen aangeklikte objecten gevolgd."),
+    RU("image маскирует каждый кадр. video отслеживает объекты между кадрами. По умолчанию отслеживаются только отмеченные щелчком объекты."),
+    TR("image her kareyi maskeler. video nesneleri kareler boyunca izler. Varsayılan olarak yalnızca tıklanan nesneler izlenir."));
 
 SS_MSG(trk_detect_every,
     EN("run the detector every n frames; the memory bank carries tracks in "
@@ -1444,30 +1409,19 @@ SS_MSG(xh_neg_text,
     TR("maskeden çıkarılacak ifadeler"));
 
 SS_MSG(xh_mask_mode,
-    EN("video (default) tracks instances across frames; image treats every "
-       "written frame independently"),
-    JA("video（既定）はフレームをまたいでインスタンスを追跡し、image は書き出す"
-       "各フレームを独立に扱います"),
-    ZH_HANS("video（默认）跨帧跟踪实例；image 则把写出的每一帧各自独立处理"),
-    ZH_HANT("video（預設）跨格追蹤實例；image 則把寫出的每一格各自獨立處理"),
-    KO("video(기본)는 프레임을 넘나들며 인스턴스를 추적하고, image 는 쓰는 프레임을 "
-       "각각 따로 다룹니다"),
-    DE("video (Vorgabe) verfolgt Instanzen über die Bilder hinweg; image "
-       "behandelt jedes geschriebene Bild für sich"),
-    FR("video (défaut) suit les instances d'une image à l'autre ; image traite "
-       "chaque image écrite séparément"),
-    ES("video (por defecto) sigue las instancias de un fotograma a otro; image "
-       "trata cada fotograma escrito por separado"),
-    PT("video (padrão) rastreia as instâncias de quadro em quadro; image trata "
-       "cada quadro escrito à parte"),
-    IT("video (predefinito) traccia le istanze tra i fotogrammi; image tratta "
-       "ogni fotogramma scritto a sé"),
-    NL("video (standaard) volgt exemplaren over de beelden heen; image behandelt "
-       "elk geschreven beeld apart"),
-    RU("video (по умолчанию) отслеживает экземпляры между кадрами; image "
-       "обрабатывает каждый записанный кадр отдельно"),
-    TR("video (varsayılan) örnekleri kareler boyunca izler; image yazılan her "
-       "kareyi ayrı ele alır"));
+    EN("image (default) masks each frame. video tracks across frames."),
+    JA("image（既定）は各フレームを処理します。video はフレーム間で追跡します。"),
+    ZH_HANS("image（默认）逐帧生成遮罩。video 跨帧跟踪。"),
+    ZH_HANT("image（預設）逐格產生遮罩。video 跨格追蹤。"),
+    KO("image(기본)는 프레임별로 마스킹합니다. video는 프레임 사이를 추적합니다."),
+    DE("image (Vorgabe) maskiert jedes Bild. video verfolgt Objekte über mehrere Bilder."),
+    FR("image (défaut) masque chaque image. video suit les objets entre images."),
+    ES("image (por defecto) enmascara cada fotograma. video sigue objetos entre fotogramas."),
+    PT("image (padrão) mascara cada quadro. video segue objetos entre quadros."),
+    IT("image (predefinito) maschera ogni fotogramma. video segue gli oggetti tra fotogrammi."),
+    NL("image (standaard) maskeert elk beeld. video volgt objecten tussen beelden."),
+    RU("image (по умолчанию) маскирует каждый кадр. video отслеживает объекты между кадрами."),
+    TR("image (varsayılan) her kareyi maskeler. video nesneleri kareler boyunca izler."));
 
 SS_MSG(xh_mask_keep,
     EN("background (default): the prompt names distractors and everything else "

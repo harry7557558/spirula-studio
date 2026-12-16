@@ -272,7 +272,7 @@ struct Options {
 
     std::string model, text, neg_text, device, detector;
     float  detector_threshold = 0.3f;   // sam::MaskOptions, same default
-    std::string mask_mode = "video";
+    std::string mask_mode = "image";
     std::optional<bool> keep_subject;   // unset: BiRefNet keeps, SAM removes
     int    detect_every = 1, memory_frames = 0, max_size = 1600;
     float  threshold = 0.5f, nms = 0.1f;
@@ -573,7 +573,7 @@ int sam_cli_extract(int argc, char** argv) {
         job.mask.device = o.device;
         job.mask.text = o.text;
         job.mask.neg_text = o.neg_text;
-        job.mask.video = o.mask_mode != "image";
+        job.mask.video = o.mask_mode == "video";
         job.mask.keep_prompted = o.keep_subject.value_or(
             birefnet::find_model_source(o.model) || birefnet::is_checkpoint(o.model));
         job.mask.detector = o.detector;

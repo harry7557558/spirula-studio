@@ -771,29 +771,25 @@ void GuiApp::draw_masking_options(const MaskingPanel& p) {
             draw_margin_slider(_mask.dilate_ratio, _mask.shrink_ratio, keep_subject, px(220.0f),
                                /*inline_label=*/true);
 
-            // The rest is the memory bank, which photos never get.
-            bool any_video = false;
-            for (const PrepInput& s : inputs) any_video = any_video || s.is_video;
-            if (any_video) {
-                // A clicked object means nothing on any frame but its own without
-                // the bank, so it forces the option on and the box shows what will
-                // run.
-                const bool forced = !_mask.clicks.empty();
-                bool memory = _mask_memory || forced;
-                ImGui::BeginDisabled(forced);
-                if (ui::Checkbox(dmsg::mask_memory, &memory)) _mask_memory = memory;
-                ImGui::EndDisabled();
-                ui::help_on_hover_disabled(dmsg::mask_memory_help);
+            const bool any_video = std::any_of(inputs.begin(), inputs.end(),
+                [](const PrepInput& in) { return in.is_video; });
+            const bool can_track_text = any_video && text && !grounded;
+            if (can_track_text) {
+                ui::Checkbox(dmsg::mask_memory, &_mask_memory);
+                ui::help_on_hover(dmsg::mask_memory_help);
 
                 ImGui::Indent();
-                ImGui::BeginDisabled(!memory);
-                // Grounding DINO searches every frame; only clicks are tracked.
-                if (!grounded) {
-                    ImGui::SetNextItemWidth(px(200.0f));
-                    if (ui::InputInt(dmsg::mask_detect_every, &_mask_detect_every))
-                        _mask_detect_every = std::clamp(_mask_detect_every, 1, 1000);
-                    ui::help_on_hover_disabled(dmsg::mask_detect_every_help);
-                }
+                ImGui::BeginDisabled(!_mask_memory);
+                ImGui::SetNextItemWidth(px(200.0f));
+                if (ui::InputInt(dmsg::mask_detect_every, &_mask_detect_every))
+                    _mask_detect_every = std::clamp(_mask_detect_every, 1, 1000);
+                ui::help_on_hover_disabled(dmsg::mask_detect_every_help);
+                ImGui::EndDisabled();
+                ImGui::Unindent();
+            }
+            if (can_track_text || !_mask.clicks.empty()) {
+                ImGui::Indent();
+                ImGui::BeginDisabled(!(can_track_text && _mask_memory) && _mask.clicks.empty());
                 ImGui::SetNextItemWidth(px(200.0f));
                 if (ui::InputInt(dmsg::mask_memory_frames, &_mask_memory_frames))
                     _mask_memory_frames = std::clamp(_mask_memory_frames, 0, 7);

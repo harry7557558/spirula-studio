@@ -61,7 +61,8 @@ struct MaskOptions {
     // checkpoint, and usable alongside text on a SAM 3 one.
     std::vector<SeedPrompt> seeds;
 
-    bool  video = true;           // track across frames vs. segment each alone
+    bool  video = false;          // carry tracking state across frames
+    bool  track_text = true;      // in video mode, track text prompts as well as clicks
     bool  keep_prompted = false;  // white = the prompted objects
     // Move each connected component's boundary by this share of its own bounding-box
     // mean side before the union. SIGNED: positive grows the region, covering

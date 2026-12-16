@@ -366,9 +366,9 @@ SAM 3**, and one of its four sizes is the right default for tracking a clicked
 object through a video — Small unless the mask needs thin structure, where
 Large earns its 1.8×), `--memory-frames`, the number of frames, and
 `--mask-mode image`, which
-drops the tracker head for 20%. That last one is **not** the default: the
-memory bank is what carries an instance through a frame the detector misses,
-and losing an object for one frame of a reconstruction costs more than the 20%.
+drops the tracker head for 20%. Text prompts use image mode by default.
+Use `--mask-mode video` to carry detections through brief gaps. In `sam track`,
+click prompts use tracking by default so they can propagate across frames.
 `--img-size` is the biggest lever of all on SAM 2 — 512 instead of 1024 takes
 Hiera-T to 64 ms of model time, since memory attention is quadratic in the
 token grid — and is not available for SAM 3, whose rotary tables ship sized for
@@ -377,7 +377,7 @@ a 72×72 grid.
 Two things that are **not** true, both checked because they were reported:
 
 - Masking during extraction is not slower than masking frames already on disk.
-  Over the same frames with SAM 3 q4_0: `track` 1520 ms, `extract --mask-mode
+  Over the same frames with SAM 3 q4_0: `track --mask-mode video` 1520 ms, `extract --mask-mode
   video` 1542, `extract --mask-mode image` 1240. Decoding the video is 1% of a
   frame.
 - Tracking a video is not slower than segmenting the frames as stills *because*

@@ -374,6 +374,7 @@ std::string plan_key_label(const std::string& key) {
         {"pano_size", &dmsg::pano360_size}, {"mask_max_size", &dmsg::mask_max_size},
         {"mask_nms", &dmsg::mask_nms}, {"mask_detect_every", &dmsg::mask_detect_every},
         {"mask_memory_frames", &dmsg::mask_memory_frames},
+        {"mask_text_tracking", &dmsg::mask_memory},
         {"mask_prompt", &dmsg::mask_what_to_remove},
         {"mask_negative_prompt", &dmsg::mask_but_keep},
         {"feature_prompt", &dmsg::mask_features_only},

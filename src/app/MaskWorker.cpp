@@ -62,7 +62,8 @@ std::string mask_worker_recipe(const sam::MaskOptions& o, const std::string& gam
         .field("model_stamp", model_stamp).field("detector_stamp", detector_stamp)
         .field("detector_threshold", o.detector_threshold).field("text", o.text)
         .field("neg_text", o.neg_text).field("feature_text", o.feature_text)
-        .field("video", o.video).field("keep_prompted", o.keep_prompted)
+        .field("video", o.video).field("track_text", o.track_text)
+        .field("keep_prompted", o.keep_prompted)
         .field("dilate_ratio", o.dilate_ratio).field("threshold", o.threshold)
         .field("nms", o.nms).field("detect_every", o.detect_every)
         .field("memory_frames", o.memory_frames).field("max_size", o.max_size)
@@ -110,6 +111,7 @@ int mask_worker_main(const std::string& device) {
                 o.neg_text = required(config, "neg_text").as_string();
                 o.feature_text = required(config, "feature_text").as_string();
                 o.video = temporal;
+                o.track_text = required(config, "track_text").as_bool();
                 o.keep_prompted = required(config, "keep_prompted").as_bool();
                 o.dilate_ratio = (float)required(config, "dilate_ratio").as_double();
                 o.threshold = (float)required(config, "threshold").as_double();

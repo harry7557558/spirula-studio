@@ -919,8 +919,13 @@ StepFields masks_fields(const PrepJob& job) {
             add(f, "mask_detect_every", "", num(job.mask_detect_every));
             add(f, "mask_memory_frames", "", num(job.mask_memory_frames));
         }
-        if (!job.mask_clicks.empty())
+        if (!job.mask_clicks.empty()) {
             add(f, "mask_clicks", "", clicks_digest(job.mask_clicks));
+            if (!job.mask_prompt.empty() && job.mask_detector_path.empty() &&
+                (!job.mask_memory || std::any_of(job.inputs.begin(), job.inputs.end(),
+                                                [](const PrepInput& in) { return !in.is_video; })))
+                add(f, "mask_text_tracking", "", "off");
+        }
     }
     if (feature) add(f, "feature_prompt", "", job.mask_feature_prompt);
     return f;

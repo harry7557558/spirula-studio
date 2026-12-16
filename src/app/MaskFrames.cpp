@@ -66,20 +66,30 @@ bool finish_mask(const MaskFramesSinks& sinks, size_t index, const sfm::ExifTran
     return true;
 }
 
-// Frames read and prepared ahead of the model, one thread each: a 17 MP JPEG
-// decodes in ~150 ms, a small model's pass takes ~60. Capped by what a frame
-// holds while in flight: the decoded image, its masks and the model's input.
-size_t read_ahead(const MaskFramesJob& job) {
+struct MaskPipelineSize {
+    size_t readers;
+    int writers;
+};
+
+MaskPipelineSize mask_pipeline_size(const MaskFramesJob& job) {
     int width = 0, height = 0;
     const uint64_t pixels = probe_size(job.frames.front().source, width, height)
                                 ? (uint64_t)width * height
                                 : 4096ull * 4096;
+    const auto host = spirula::hostMemory();
+    const uint64_t budget = std::min(host.available, host.commit) / 4;
     const uint64_t frame = pixels * 8 + (64ull << 20);
-    // Two more are in flight past these: one in the model, one finishing.
-    const uint64_t budget = spirula::availableRamBytes() / 4;
-    const uint64_t fits = budget / frame > 2 ? budget / frame - 2 : 1;
-    const uint64_t threads = std::clamp(spirula::hardware_threads() / 2, 1u, 4u);
-    return (size_t)std::clamp<uint64_t>(fits, 1, threads);
+    // Per writer: three queued masks, one active mask and PNG scratch.
+    const uint64_t writer = pixels * 8 + (8ull << 20);
+    const int thread_limit = (int)std::clamp(spirula::hardware_threads() / 2, 1u, 4u);
+    // Reserve one frame each for inference and finishing, plus one reader.
+    const uint64_t writer_budget = budget > 3 * frame ? budget - 3 * frame : 0;
+    const int writers = (int)std::clamp<uint64_t>(writer_budget / writer, 1, thread_limit);
+    const uint64_t writer_bytes = writers * writer;
+    const uint64_t frames = budget > writer_bytes ? (budget - writer_bytes) / frame : 0;
+    const size_t readers = (size_t)std::clamp<uint64_t>(frames > 2 ? frames - 2 : 1,
+                                                       1, thread_limit);
+    return {readers, writers};
 }
 
 // Three stages, so the device never waits on the host: decoding and the
@@ -91,9 +101,8 @@ bool run_in_process(const MaskFramesJob& job, const MaskFramesSinks& sinks,
     sam::Masker masker;
     if (!masker.init(job.mask, error)) return false;
 
-    // Encoding a 1080p mask costs about a third of what the model costs to
-    // produce it, and none of it needs the GPU.
-    WriterPool writers;
+    const auto sizing = mask_pipeline_size(job);
+    WriterPool writers(sizing.writers);
     colorspace::Exposure exposure;
     colorspace::parse_exposure(job.exposure, exposure);
     struct Read {
@@ -154,11 +163,10 @@ bool run_in_process(const MaskFramesJob& job, const MaskFramesSinks& sinks,
         }
     };
 
-    const size_t ahead = read_ahead(job);
     std::deque<std::future<Read>> reading;
     size_t next = 0;
     auto top_up = [&] {
-        while (next < job.frames.size() && reading.size() < ahead)
+        while (next < job.frames.size() && reading.size() < sizing.readers)
             reading.push_back(std::async(std::launch::async, read, next++));
     };
     // One frame finishing at a time, in order, so `done` and the writes keep it.

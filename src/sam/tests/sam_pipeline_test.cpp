@@ -75,6 +75,7 @@ struct Config {
     int mem_layers = 1;
     int maskmem = 3;
     int max_ptrs = 4;
+    bool occluded = false;
 
     // ---- SAM 2 (Hiera) variant ----
     // `patch` doubles as the stride of the backbone's primary feature level, so
@@ -586,9 +587,17 @@ void emit_tracker_tensors(ModelWriter& w, const Config& c) {
     }
     for (int j = 0; j < 3; ++j) {
         const int o = (j == 2) ? 1 : D;
-        w.tensor("sam_dec.pred_obj_score_head.layers." + std::to_string(j) + ".weight",
-                 {o, D});
-        w.tensor("sam_dec.pred_obj_score_head.layers." + std::to_string(j) + ".bias", {o});
+        const std::string head = "sam_dec.pred_obj_score_head.layers." + std::to_string(j);
+        if (c.occluded && j == 2) {
+            const std::vector<float> weights((size_t)D, 0.0f);
+            const float bias = -1.0f;
+            w.tensor(head + ".weight", {o, D}, sam::FileDType::F32,
+                     weights.data(), weights.size() * sizeof(float));
+            w.tensor(head + ".bias", {o}, sam::FileDType::F32, &bias, sizeof(bias));
+        } else {
+            w.tensor(head + ".weight", {o, D});
+            w.tensor(head + ".bias", {o});
+        }
     }
 
     // ---- memory encoder ----
@@ -1282,6 +1291,35 @@ int main(int argc, char** argv) {
         check(tracker.refineInstance(id, {{70.0f, 55.0f}}, {}), "refineInstance");
     }
 
+    {
+        sam::MaskOptions options;
+        options.model = path;
+        options.text = "a cat";
+        options.threshold = 0.0f;
+        options.video = true;
+        options.track_text = false;
+        options.detect_every = 100;
+        sam::SeedPrompt seed;
+        seed.frame = 1;
+        seed.prompt.pos_points.push_back({80.0f, 60.0f});
+        options.seeds.push_back(seed);
+        sam::Masker masker;
+        std::string error;
+        sam::Mask mask;
+        sam::Result text_only, combined;
+        const bool ok = masker.init(options, error) &&
+                        masker.run(img, mask, &text_only, 0) &&
+                        masker.run(img, mask, nullptr, 1) &&
+                        masker.run(img, mask, &combined, 2);
+        check(ok && !text_only.detections.empty() &&
+                    combined.detections.size() == text_only.detections.size() + 1 &&
+                    std::equal(text_only.detections.begin(), text_only.detections.end(),
+                               combined.detections.begin(), [](const auto& a, const auto& b) {
+                        return a.score == b.score && a.mask.data == b.mask.data;
+                    }),
+              "text is detected on each frame alongside a propagated click");
+    }
+
     std::printf("\nVRAM\n%s", session.vramReport().c_str());
     session.unload();
     const auto allocations = nn::vk::VramPool::get().breakdown();
@@ -1293,6 +1331,47 @@ int main(int argc, char** argv) {
     check(!session.imageEncoded() && unloaded_vram.find("backbone") == std::string::npos &&
               unloaded_vram.find("neck.trk") == std::string::npos,
           "unload clears the encoded frame and releases its VRAM");
+
+    {
+        Config occluded = cfg;
+        occluded.occluded = true;
+        const std::string model = "synthetic_sam3_occluded.ggml";
+        sam::ModelParams params = mp;
+        params.model_path = model;
+        if (write_model(model, occluded) && session.loadModel(params)) {
+            sam::VideoParams vp;
+            vp.text_prompt = "a cat";
+            vp.score_threshold = 0.0f;
+            vp.hotstart_delay = 0;
+            vp.max_keep_alive = 1;
+            vp.detect_every = 4;
+            {
+                sam::Tracker tracker(session, vp);
+                const auto detected = tracker.trackFrame(img);
+                const auto brief = tracker.trackFrame(img);
+                const auto expired = tracker.trackFrame(img);
+                check(session.lastError().empty() && !detected.detections.empty() &&
+                          !brief.detections.empty() && expired.detections.empty(),
+                      "undetected, occluded text tracks expire after the grace period");
+            }
+            {
+                vp.text_prompt.clear();
+                sam::Tracker tracker(session, vp);
+                sam::VisualPrompt point;
+                point.pos_points.push_back({80.0f, 60.0f});
+                tracker.trackFrame(img);
+                const int id = tracker.addInstance(point);
+                tracker.trackFrame(img);
+                tracker.trackFrame(img);
+                check(id > 0 && tracker.refineInstance(id, {{70.0f, 55.0f}}, {}),
+                      "an occluded clicked instance remains available for correction");
+            }
+            session.unload();
+        } else {
+            check(false, "load synthetic occluded model");
+        }
+        std::remove(model.c_str());
+    }
 
     // Random weights make whether "sky" matches anything noise, so what is
     // checked is the shape of the answer, not its content.
