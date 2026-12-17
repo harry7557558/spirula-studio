@@ -2,6 +2,9 @@
 
 #include "app/gui/TelemetryProbe.h"
 
+#include "app/BagSelect.h"
+#include "data/rosbag/BagScan.h"
+
 #include "data/ImageDiscovery.h"
 
 #ifdef SS_TOOL_SFM
@@ -63,6 +66,27 @@ TelemetryInfo probe(const std::string& path, bool is_video) {
 }
 
 }  // namespace
+
+TelemetryInfo bag_sensors(const spirula::rosbag::BagScan* scan, const app::BagSelect& select) {
+    namespace rb = spirula::rosbag;
+    TelemetryInfo out;
+    out.video = true;
+    if (!scan) return out;
+    out.done = true;
+    rb::Choice c;
+    std::string error;
+    if (!rb::choose(*scan, select.topics, select.imu, select.gps, false, c, error)) return out;
+    if (c.imu >= 0) {
+        const rb::TopicScan& t = scan->topics[(size_t)c.imu];
+        out.gyro = t.has_gyro;
+        out.accel = t.has_accel;
+        out.attitude = t.has_orientation || t.role == rb::Role::Odometry || t.role == rb::Role::Pose;
+    }
+    out.gps = c.gps >= 0;
+    for (int k : c.topics) out.lenses += select.calibration && scan->topics[(size_t)k].calib.valid;
+    if (out.any()) out.carrier = "ROS bag";
+    return out;
+}
 
 TelemetryProbe::~TelemetryProbe() {
     {

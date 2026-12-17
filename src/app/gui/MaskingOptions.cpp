@@ -472,6 +472,12 @@ PreviewSource GuiApp::preview_source_for(const PrepInput& in, const std::string&
         src.look.eac = in.pano360;
         src.look.views = app::pano360_views(in.pano360, pano);
     }
+    // A bag's frames are read where extraction wrote them, as a folder's photos.
+    if (in.is_bag) {
+        src.input = (fs::path(_workspace) / "images" / in.subdir).string();
+        src.is_video = false;
+        src.tracks = 1;
+    }
     return src;
 }
 

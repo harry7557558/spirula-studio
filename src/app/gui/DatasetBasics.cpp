@@ -4,6 +4,7 @@
 
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/Ui.h"
+#include "data/rosbag/BagScan.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/SfmOptions.h"
 
@@ -29,6 +30,14 @@ namespace gui {
 // ---------------------------------------------------------------------------
 
 namespace {
+
+// A bag's camera folders when it writes several, which then take a row each.
+std::vector<std::string> bag_lens_rows(const PrepInput& in) {
+    std::vector<std::string> f = bag_folders(in);
+    if (f.size() < 2) f.clear();
+    return f;
+}
+std::string join_rel(const std::string& a, const std::string& b) { return a.empty() ? b : a + "/" + b; }
 
 // Two paragraphs rather than one message, because only the second one changes
 // with the selection. `inherited` names the model too, for a row reading "same
@@ -138,11 +147,14 @@ void GuiApp::draw_dataset_basics() {
     // Lens model, spelled per engine under one set of labels. The built-in
     // engine takes one lens per camera folder (draw_source_cameras) when there
     // are several, per-image cameras included; COLMAP takes one for the run.
-    bool any_subcameras = false;
-    for (const PrepInput& s : _sources)
+    bool any_subcameras = false, bag_lenses = false;
+    for (const PrepInput& s : _sources) {
         any_subcameras = any_subcameras || !s.subcameras.empty();
+        bag_lenses = bag_lenses || bag_folders(s).size() >= 2;
+    }
+    // A bag's cameras are a camera each whatever the sharing (effective_camera_mode).
     const bool per_input_lens =
-        builtin && _sfm_job.camera_mode != 0 && (_sources.size() > 1 || any_subcameras);
+        builtin && ((_sfm_job.camera_mode != 0 && (_sources.size() > 1 || any_subcameras)) || bag_lenses);
     if (!per_input_lens) {
         ImGui::SetNextItemWidth(px(kFieldW));
         if (builtin) {
@@ -587,6 +599,8 @@ void GuiApp::draw_source_cameras() {
         if (p.filename().empty()) p = p.parent_path();   // trailing separator
         names[i] = groups[i].rel.empty() ? p.filename().string() : groups[i].rel;
         col = std::max(col, ImGui::CalcTextSize(names[i].c_str()).x + px(24.0f));
+        for (const std::string& f : bag_lens_rows(_sources[groups[i].input]))
+            col = std::max(col, ImGui::CalcTextSize(join_rel(groups[i].rel, f).c_str()).x + px(24.0f));
     }
     col = std::min(col, px(420.0f));
 
@@ -601,73 +615,105 @@ void GuiApp::draw_source_cameras() {
     bool edited = false;
     for (size_t i = 0; i < groups.size(); i++) {
         const CameraGroup& g = groups[i];
-        const PrepInput& in = _sources[g.input];
+        PrepInput& in = _sources[g.input];
         const std::string dir =
             g.sub < 0 ? in.path
                       : (fs::path(in.path) /
                          in.subcameras[(size_t)g.sub].rel).string();
-        // The row's own prefix as its ID, so adding or dropping an input does
-        // not carry an open picker or a half-typed focal onto another row.
-        ImGui::PushID(g.rel.c_str());
-        ui::TextRaw(names[i]);
-        if (ImGui::IsItemHovered()) ui::SetTooltipRaw(dir);
-        // A name too long for the column takes the row and leaves the controls
-        // on the next one, rather than being drawn through them.
-        if (ImGui::CalcTextSize(names[i].c_str()).x + px(8.0f) < col)
-            ImGui::SameLine(col);
-        ImGui::SetNextItemWidth(px(kFieldW));
-        std::string& stored = group_model(_sources, g);
-        int idx = stored.empty() ? -1 : 0;
-        for (int m = 0; m < kNumSfmCameraModels; m++)
-            if (stored == kSfmCameraModels[m]) idx = m;
-        // Only a row of its own kind can be followed (normalize_source_lenses).
-        const bool inherit =
-            i > 0 && _sources[groups[i - 1].input].pano360.valid() == in.pano360.valid();
-        if (sfm_lens_combo("##lens", &idx, inherit)) {
-            stored = idx < 0 ? std::string() : kSfmCameraModels[idx];
-            edited = true;
-        }
-        int shown = 0;
-        for (int m = 0; m < kNumSfmCameraModels; m++)
-            if (models[i] == kSfmCameraModels[m]) shown = m;
-        lens_tooltip(*helps[(size_t)shown],
-                     idx < 0 ? labels[(size_t)shown] : nullptr);
-        // "This input's lenses" only means something for an input with
-        // several: a lone photo folder or a one-lens video has none to rig.
-        const bool multi = g.sub >= 0 || lens_dirs(_sfm_job.prep, in).size() >= 2;
-        int& rig = group_rig(_sources, g);
-        // A lens switched off can come back, and the rig with it.
-        if (!multi && rig == kRigOwn && in.active_lens < 0) rig = kRigNone;
-        {
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(px(150.0f));
-            std::vector<const char*> items = {ui::detail::label(dmsg::rig_none)};
-            std::vector<int> ids = {kRigNone};
-            if (multi) {
-                items.push_back(ui::detail::label(dmsg::rig_own));
-                ids.push_back(kRigOwn);
+        // A bag that mixes cameras has a row for each; its first is the input's.
+        const std::vector<std::string> bag = bag_lens_rows(in);
+        for (size_t k = 0; k < std::max<size_t>(bag.size(), 1); k++) {
+            const std::string name = bag.empty() ? names[i] : join_rel(g.rel, bag[k]);
+            // The row's own prefix as its ID, so adding or dropping an input does
+            // not carry an open picker or a half-typed focal onto another row.
+            ImGui::PushID(bag.empty() ? g.rel.c_str() : name.c_str());
+            ui::TextRaw(name);
+            if (ImGui::IsItemHovered()) {
+                const spirula::rosbag::TopicScan* t = bag.empty() ? nullptr : bag_camera_topic(in, bag[k]);
+                ui::SetTooltipRaw(t ? dir + "\n" + t->topic : dir);
             }
-            for (int l = 0; l < letters; l++) {
-                items.push_back(letter_names[(size_t)l].c_str());
-                ids.push_back(kRigFirstShared + l);
-            }
-            int idx = (int)(std::find(ids.begin(), ids.end(), rig) - ids.begin());
-            if (idx >= (int)ids.size()) idx = 0;
-            if (ui::BeginComboRaw("##rig", items[(size_t)idx])) {
-                for (size_t j = 0; j < items.size(); ++j) {
-                    if (ui::SelectableRaw(items[j], (int)j == idx)) rig = ids[j];
-                    ui::help_on_hover(ids[j] == kRigNone ? smsg::rig_none_help
-                                      : ids[j] == kRigOwn ? smsg::rig_own_help
-                                                          : smsg::rig_shared_help);
-                    if ((int)j == idx) ImGui::SetItemDefaultFocus();
+            // A name too long for the column takes the row and leaves the controls
+            // on the next one, rather than being drawn through them.
+            if (ImGui::CalcTextSize(name.c_str()).x + px(8.0f) < col)
+                ImGui::SameLine(col);
+            ImGui::SetNextItemWidth(px(kFieldW));
+            if (k > 0) {
+                // An empty choice follows the camera above, as a row does.
+                const auto it = in.bag.models.find(bag[k]);
+                const std::string stored = it == in.bag.models.end() ? std::string() : it->second;
+                const std::string model = bag_folder_lens(in, bag[k], models[i]);
+                int idx = -1, shown = 0;
+                for (int m = 0; m < kNumSfmCameraModels; m++) {
+                    if (stored == kSfmCameraModels[m]) idx = m;
+                    if (model == kSfmCameraModels[m]) shown = m;
                 }
-                ImGui::EndCombo();
-            } else {
-                ui::help_on_hover(dmsg::rig_help);
+                if (sfm_lens_combo("##lens", &idx, true)) {
+                    in.bag.models[bag[k]] = idx < 0 ? std::string() : kSfmCameraModels[idx];
+                    edited = true;
+                }
+                lens_tooltip(*helps[(size_t)shown], idx < 0 ? labels[(size_t)shown] : nullptr);
+                // A panorama is a whole 2:1 frame, as for any other input.
+                if (model == "equirectangular" && bag_camera_topic(in, bag[k])) {
+                    const spirula::rosbag::TopicScan& t = *bag_camera_topic(in, bag[k]);
+                    if (t.height > 0 && std::fabs((double)t.width / t.height - 2.0) > 0.02)
+                        ui::TextColoredWrapped(kWarn, dmsg::lens_warn_not_2to1, {t.width, t.height});
+                }
+                ImGui::PopID();
+                continue;
             }
+            std::string& stored = group_model(_sources, g);
+            int idx = stored.empty() ? -1 : 0;
+            for (int m = 0; m < kNumSfmCameraModels; m++)
+                if (stored == kSfmCameraModels[m]) idx = m;
+            // Only a row of its own kind can be followed (normalize_source_lenses).
+            const bool inherit =
+                i > 0 && _sources[groups[i - 1].input].pano360.valid() == in.pano360.valid();
+            if (sfm_lens_combo("##lens", &idx, inherit)) {
+                stored = idx < 0 ? std::string() : kSfmCameraModels[idx];
+                edited = true;
+            }
+            int shown = 0;
+            for (int m = 0; m < kNumSfmCameraModels; m++)
+                if (models[i] == kSfmCameraModels[m]) shown = m;
+            lens_tooltip(*helps[(size_t)shown],
+                         idx < 0 ? labels[(size_t)shown] : nullptr);
+            // "This input's lenses" only means something for an input with
+            // several: a lone photo folder or a one-lens video has none to rig.
+            const bool multi = g.sub >= 0 || lens_dirs(_sfm_job.prep, in).size() >= 2;
+            int& rig = group_rig(_sources, g);
+            // A lens switched off can come back, and the rig with it.
+            if (!multi && rig == kRigOwn && in.active_lens < 0) rig = kRigNone;
+            {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(px(150.0f));
+                std::vector<const char*> items = {ui::detail::label(dmsg::rig_none)};
+                std::vector<int> ids = {kRigNone};
+                if (multi) {
+                    items.push_back(ui::detail::label(dmsg::rig_own));
+                    ids.push_back(kRigOwn);
+                }
+                for (int l = 0; l < letters; l++) {
+                    items.push_back(letter_names[(size_t)l].c_str());
+                    ids.push_back(kRigFirstShared + l);
+                }
+                int idx = (int)(std::find(ids.begin(), ids.end(), rig) - ids.begin());
+                if (idx >= (int)ids.size()) idx = 0;
+                if (ui::BeginComboRaw("##rig", items[(size_t)idx])) {
+                    for (size_t j = 0; j < items.size(); ++j) {
+                        if (ui::SelectableRaw(items[j], (int)j == idx)) rig = ids[j];
+                        ui::help_on_hover(ids[j] == kRigNone ? smsg::rig_none_help
+                                          : ids[j] == kRigOwn ? smsg::rig_own_help
+                                                              : smsg::rig_shared_help);
+                        if ((int)j == idx) ImGui::SetItemDefaultFocus();
+                    }
+                    ImGui::EndCombo();
+                } else {
+                    ui::help_on_hover(dmsg::rig_help);
+                }
+            }
+            draw_lens_warning(dir, in.is_video, models[i], /*builtin=*/true);
+            ImGui::PopID();
         }
-        draw_lens_warning(dir, in.is_video, models[i], /*builtin=*/true);
-        ImGui::PopID();
     }
     draw_rig_kinds(groups, names);
     if (groups.size() >= 2) {

@@ -209,6 +209,31 @@ void probe_video_summary(const PreviewSource& src, VideoSummary& f,
     f.done = true;
 }
 
+// Pictures of one height in rows, as many rows as make them largest.
+struct Grid {
+    int cols = 1, rows = 1;
+    float h = 0;   // each picture's height
+};
+Grid fit_grid(const std::vector<float>& aspect, ImVec2 box, float gap) {
+    const int n = std::max(1, (int)aspect.size());
+    Grid best;
+    for (int rows = 1; rows <= n; rows++) {
+        const int cols = (n + rows - 1) / rows;
+        if ((rows - 1) * cols >= n) continue;   // a row left empty
+        float h = (box.y - gap * (float)(rows - 1)) / (float)rows;
+        for (int r = 0; r < rows; r++) {
+            float w = 0;
+            int k = 0;
+            for (int i = r * cols; i < std::min(n, (r + 1) * cols); i++, k++)
+                w += (size_t)i < aspect.size() ? aspect[(size_t)i] : 1.0f;
+            if (w > 0) h = std::min(h, (box.x - gap * (float)(k - 1)) / w);
+        }
+        if (h > best.h) best = {cols, rows, h};
+    }
+    best.h = std::max(1.0f, best.h);
+    return best;
+}
+
 }  // namespace
 
 
@@ -364,6 +389,14 @@ long long VideoBrowser::index_at(double seconds) const {
     return std::clamp((long long)std::floor(seconds * _ui_facts.fps + 1e-6), 0LL, last);
 }
 
+std::vector<float> VideoBrowser::picture_aspects(int n) const {
+    std::vector<float> out((size_t)std::max(1, n), 1.0f);
+    for (size_t k = 0; k < out.size() && k < _ui_facts.pictures.size(); k++)
+        if (_ui_facts.pictures[k].second > 0)
+            out[k] = (float)_ui_facts.pictures[k].first / (float)_ui_facts.pictures[k].second;
+    return out;
+}
+
 int VideoBrowser::streams(bool stitched) const {
     if (stitched && _pano.valid()) return faces() ? (int)_tiles.size() : 1;
     return std::max(1, (int)_ui_facts.pictures.size());
@@ -384,6 +417,7 @@ void VideoBrowser::set_playhead(double seconds) {
 }
 
 bool VideoBrowser::can_play() const {
+    if (_src.reader) return _ui_facts.done && _ui_facts.error.empty() && _ui_facts.frames > 1;
 #ifdef SS_HAVE_VIDEO
     return _src.builtin_decode && _gate->allowed.load() && !_gpu_failed.load() &&
            !_gpu_lost.load() && _ui_facts.done && _ui_facts.error.empty() &&
@@ -475,6 +509,20 @@ VideoBrowser::Decoded VideoBrowser::decode_gpu(const PreviewSource& s, const Wan
 
 VideoBrowser::Decoded VideoBrowser::decode(const PreviewSource& base, const Want& w,
                                            bool keyframe, Frame& out, std::string& error) {
+    if (base.reader) {
+        out = Frame{};
+        out.index = w.index;
+        out.side = w.side;
+        for (int k = 0; k < (int)base.reader->sizes.size(); k++) {
+            if (_cancel.load()) return Decoded::Aborted;
+            PreviewPixels p;
+            if (!base.reader->read(w.index, k, p, error)) return Decoded::Failed;
+            Picture pic;
+            make_picture(p.rgb.data(), p.w, p.h, nullptr, w.side, pic);
+            out.pics.push_back(std::move(pic));
+        }
+        return Decoded::Ok;
+    }
     std::unique_lock<std::mutex> hold;
     PreviewSource s = gated(base, *_gate, hold);
     if (!s.device_error.empty()) {
@@ -548,7 +596,15 @@ void VideoBrowser::work() {
         gen = _generation;
     }
     VideoSummary f;
-    probe_video_summary(src, f, _cancel);
+    if (src.reader) {
+        f.done = true;
+        f.seconds = src.reader->seconds;
+        f.fps = src.reader->fps;
+        f.frames = src.reader->frames;
+        f.sizes = src.reader->sizes;
+    } else {
+        probe_video_summary(src, f, _cancel);
+    }
     f.pictures = f.sizes;
     if (src.look.packed_lenses >= 2 && !f.sizes.empty()) {
         int lw = 0, lh = 0;
@@ -750,6 +806,7 @@ VideoBrowser::Result VideoBrowser::draw(float height, double& clip_start, double
                                         bool locked, float kept_fps, int* active_lens) {
     Result r;
     if (_key.empty()) return r;
+    const float y0 = ImGui::GetCursorPosY();
     set_paused(false);
     start();
     {
@@ -803,10 +860,11 @@ VideoBrowser::Result VideoBrowser::draw(float height, double& clip_start, double
     }
 
     const float line = ImGui::GetTextLineHeightWithSpacing();
+    // What sits under the picture as the last frame measured it; a guess first.
     const float strip_h = px(56.0f) + line;
     const float controls_h = ImGui::GetFrameHeightWithSpacing() * 2.0f + line;
-    const float frame_h = std::max(px(80.0f), height - strip_h - controls_h -
-                                                  (ImGui::GetCursorPosY() - ImGui::GetCursorStartPos().y));
+    const float below_h = _below_h > 0.0f ? _below_h : strip_h + controls_h;
+    const float frame_h = std::max(px(80.0f), height - below_h - (ImGui::GetCursorPosY() - y0));
     const ImVec2 box(ImGui::GetContentRegionAvail().x, frame_h);
 
     // Keys while the pointer is over the video or it has the focus: play, a
@@ -842,6 +900,12 @@ VideoBrowser::Result VideoBrowser::draw(float height, double& clip_start, double
     }
 
     draw_frame(box, active_lens);
+    const float under_y = ImGui::GetCursorPosY();
+    struct Below {
+        float& h;
+        float y;
+        ~Below() { h = ImGui::GetCursorPosY() - y; }
+    } below{_below_h, under_y};
     if (draw_timeline(box.x, clip_start, clip_end, locked)) r.clip_changed = true;
 
     // What to decode next. On the GPU every move of the playhead is a frame
@@ -851,14 +915,16 @@ VideoBrowser::Result VideoBrowser::draw(float height, double& clip_start, double
     const bool live = _playing || _drag != 0;
     // The stitched picture is one, whatever views it is made of.
     const bool one = _stitched && _pano.valid();
-    const int n_streams = one ? 1 : streams(false);
     const float fb = ImGui::GetIO().DisplayFramebufferScale.x;
-    const float slot_w = (box.x / (float)n_streams) * std::max(fb, 1.0f);
-    const float slot_h = box.y * std::max(fb, 1.0f);
-    const int shown = (int)std::ceil(std::max(slot_w, one ? std::min(slot_w, slot_h * _grid_aspect)
-                                                          : std::min(slot_w, slot_h)) /
-                                     128.0f) *
-                      128;
+    float slot_w = box.x * std::max(fb, 1.0f), slot_h = box.y * std::max(fb, 1.0f);
+    if (!one) {
+        // Each picture's place in the grid draw_frame lays them out in.
+        const std::vector<float> aspect = picture_aspects(streams(false));
+        const Grid g = fit_grid(aspect, box, px(4.0f));
+        slot_h = g.h * std::max(fb, 1.0f);
+        slot_w = slot_h * *std::max_element(aspect.begin(), aspect.end());
+    }
+    const int shown = (int)std::ceil((one ? slot_w : std::max(slot_w, slot_h)) / 128.0f) * 128;
     Want want;
     want.index = index_at(_playhead);
     want.stitched = _stitched && _pano.valid();
@@ -1013,47 +1079,56 @@ void VideoBrowser::draw_frame(const ImVec2& box, const int* active_lens) {
             else dl->AddRectFilled(lo, hi, IM_COL32(32, 33, 38, 255));
         }
     } else {
-        // Every stream in its own slot at one height, as a rig's frames are one
-        // instant -- sized from the file before any of them arrives, so a stream
-        // that is late leaves its place empty instead of moving the others.
-        std::vector<float> aspect((size_t)n, 1.0f);
-        for (int k = 0; k < n; k++) {
+        // Every stream in its own slot of one grid, sized from the file before
+        // any arrives, so a late stream leaves its place empty instead of
+        // moving the others.
+        std::vector<float> aspect = picture_aspects(n);
+        for (int k = 0; k < n; k++)
             if (tex[(size_t)k]) aspect[(size_t)k] = (float)tex[(size_t)k]->w / (float)tex[(size_t)k]->h;
             else if (stitched) aspect[(size_t)k] = 2.0f;
-            else if ((size_t)k < _ui_facts.pictures.size() && _ui_facts.pictures[(size_t)k].second > 0)
-                aspect[(size_t)k] = (float)_ui_facts.pictures[(size_t)k].first /
-                                    (float)_ui_facts.pictures[(size_t)k].second;
-        }
-        const float total = std::accumulate(aspect.begin(), aspect.end(), 0.0f);
         const float gap = px(4.0f);
-        const float s = std::max(1.0f, std::min((box.x - gap * (float)(n - 1)) / total, box.y));
-        float x = at.x + (box.x - (s * total + gap * (float)(n - 1))) * 0.5f;
-        const float y = at.y + (box.y - s) * 0.5f;
-        for (int k = 0; k < n; k++) {
-            const float w = s * aspect[(size_t)k];
-            const ImVec2 lo(x, y), hi(x + w, y + s);
-            if (tex[(size_t)k]) dl->AddImage(tex[(size_t)k]->id(), lo, hi);
-            else dl->AddRectFilled(lo, hi, IM_COL32(32, 33, 38, 255));
-            if (active_lens && n == 2 && !_pano.valid()) {
-                const bool enabled = (*active_lens < 0 || *active_lens == k);
-                if (!enabled) {
-                    dl->AddRectFilled(lo, hi, IM_COL32(8, 8, 12, 180));
-                    const char* dis_text = pmsg::camera_disabled.get();
-                    const ImVec2 dts = ImGui::CalcTextSize(dis_text);
-                    dl->AddText(ImVec2(lo.x + (w - dts.x) * 0.5f, lo.y + (s - dts.y) * 0.5f),
-                                IM_COL32(220, 220, 220, 180), dis_text);
+        const Grid g = fit_grid(aspect, box, gap);
+        const float s = g.h;
+        float y = at.y + (box.y - (s * (float)g.rows + gap * (float)(g.rows - 1))) * 0.5f;
+        const std::vector<std::string>* names = _src.reader ? &_src.reader->labels : nullptr;
+        for (int r = 0; r < g.rows; r++, y += s + gap) {
+            const int k0 = r * g.cols, k1 = std::min(n, k0 + g.cols);
+            float row_w = gap * (float)(k1 - k0 - 1);
+            for (int k = k0; k < k1; k++) row_w += s * aspect[(size_t)k];
+            float x = at.x + (box.x - row_w) * 0.5f;
+            for (int k = k0; k < k1; k++) {
+                const float w = s * aspect[(size_t)k];
+                const ImVec2 lo(x, y), hi(x + w, y + s);
+                if (tex[(size_t)k]) dl->AddImage(tex[(size_t)k]->id(), lo, hi);
+                else dl->AddRectFilled(lo, hi, IM_COL32(32, 33, 38, 255));
+                bool enabled = true;
+                if (active_lens && n == 2 && !_pano.valid()) {
+                    enabled = (*active_lens < 0 || *active_lens == k);
+                    if (!enabled) {
+                        dl->AddRectFilled(lo, hi, IM_COL32(8, 8, 12, 180));
+                        const char* dis_text = pmsg::camera_disabled.get();
+                        const ImVec2 dts = ImGui::CalcTextSize(dis_text);
+                        dl->AddText(ImVec2(lo.x + (w - dts.x) * 0.5f, lo.y + (s - dts.y) * 0.5f),
+                                    IM_COL32(220, 220, 220, 180), dis_text);
+                    }
                 }
-                const std::string cam_lbl = "cam" + std::to_string(k);
-                const char* clabel = cam_lbl.c_str();
-                const ImVec2 cts = ImGui::CalcTextSize(clabel);
-                const ImVec2 cpad(px(5.0f), px(2.0f));
-                const ImVec2 clo(hi.x - cts.x - 2 * cpad.x - px(6.0f), lo.y + px(6.0f));
-                const ImVec2 chi(hi.x - px(6.0f), lo.y + px(6.0f) + cts.y + 2 * cpad.y);
-                dl->AddRectFilled(clo, chi, enabled ? IM_COL32(0, 0, 0, 150) : IM_COL32(40, 20, 20, 180), px(3.0f));
-                dl->AddText(ImVec2(clo.x + cpad.x, clo.y + cpad.y),
-                            enabled ? IM_COL32(235, 235, 235, 255) : IM_COL32(180, 180, 180, 180), clabel);
+                // The picture's name: a bag topic's folder, a two-lens file's camN.
+                std::string name;
+                if (names && (size_t)k < names->size()) name = (*names)[(size_t)k];
+                else if (active_lens && n == 2 && !_pano.valid()) name = "cam" + std::to_string(k);
+                if (!name.empty()) {
+                    const ImVec2 cts = ImGui::CalcTextSize(name.c_str());
+                    const ImVec2 cpad(px(5.0f), px(2.0f));
+                    const ImVec2 clo(hi.x - cts.x - 2 * cpad.x - px(6.0f), lo.y + px(6.0f));
+                    const ImVec2 chi(hi.x - px(6.0f), lo.y + px(6.0f) + cts.y + 2 * cpad.y);
+                    dl->AddRectFilled(clo, chi, enabled ? IM_COL32(0, 0, 0, 150) : IM_COL32(40, 20, 20, 180),
+                                      px(3.0f));
+                    dl->AddText(ImVec2(clo.x + cpad.x, clo.y + cpad.y),
+                                enabled ? IM_COL32(235, 235, 235, 255) : IM_COL32(180, 180, 180, 180),
+                                name.c_str());
+                }
+                x += w + gap;
             }
-            x += w + gap;
         }
     }
 

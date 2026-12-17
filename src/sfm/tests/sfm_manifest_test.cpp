@@ -3,6 +3,7 @@
 // Two things have to hold for a file people edit by hand: what YAML says is
 // what the config gets, and the same capture written as JSON says the same
 // thing -- so a Python script and a text editor are interchangeable.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -104,7 +105,10 @@ static int cmdManifestTest(int, char**) {
                "  - prefix: cam0\n"
                "    model: opencv-fisheye\n"
                "    focal: 350.5\n"
+               "    from: factory\n"
                "    distortion: [0.1, -0.02]\n"
+               "  - prefix: cam1\n"
+               "    factory: false\n"
                "captures:\n"
                "  - prefix: cam0\n"
                "    telemetry: clip.insv\n"
@@ -136,9 +140,21 @@ static int cmdManifestTest(int, char**) {
     check(m.image_dir == "pics", "image_dir is kept as the file spells it");
     check(m.base_dir == dir, "and the manifest's own directory with it");
     check(m.camera_mode == "single", "camera_mode");
-    check(m.cameras.size() == 2, "two camera groups");
-    check(m.cameras[1].prefix == "cam0" && m.cameras[1].distortion.size() == 2,
+    check(m.cameras.size() == 3, "three camera groups");
+    check(m.cameras[1].prefix == "cam0" && m.cameras[1].distortion.size() == 2 && m.cameras[1].factory,
           "the group's lens and distortion");
+    {
+        SfmConfig fc;
+        std::string fdir;
+        check(!m.cameras[2].factory && manifest_apply(m, fc, {}, fdir).empty() &&
+                  std::any_of(fc.camera.overrides.begin(), fc.camera.overrides.end(),
+                              [](const CameraOverride& o) { return o.prefix == "cam1" && o.no_factory; }),
+              "a lens whose factory calibration is switched off");
+        check(m.cameras[1].from_factory && !m.cameras[0].from_factory &&
+                  std::any_of(fc.camera.overrides.begin(), fc.camera.overrides.end(),
+                              [](const CameraOverride& o) { return o.prefix == "cam0" && o.from == FocalFrom::Factory; }),
+              "a focal said to be the file's calibration, for the log");
+    }
 
     // The same capture as JSON is the same manifest.
     const std::string jsn = dir + "/m.json";
@@ -180,7 +196,7 @@ static int cmdManifestTest(int, char**) {
           "a relative image_dir resolves against the manifest");
     check(cfg.camera_model == "opencv", "the dataset-wide entry sets --camera-model");
     check(cfg.focal == 800, "and the dataset-wide focal");
-    check(cfg.camera.overrides.size() == 1 && cfg.camera.overrides[0].prefix == "cam0",
+    check(cfg.camera.overrides.size() == 2 && cfg.camera.overrides[0].prefix == "cam0",
           "a prefixed entry becomes an override");
     check(cfg.camera.overrides[0].has_focal && cfg.camera.overrides[0].focal == 350.5,
           "with its focal");

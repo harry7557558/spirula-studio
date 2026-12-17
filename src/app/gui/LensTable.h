@@ -128,6 +128,9 @@ struct LensResolved {
     double factory_max_px = 0;
     // The file states a calibration this model cannot hold: its refit's worst error.
     double factory_misfit_px = 0;
+    bool has_factory = false;   // the file states a calibration for this row
+    bool factory_off = false;   // ... and it is switched off by hand
+    bool factory_used = false;  // ... or it fits the model and starts the row
 };
 
 struct PreviewLens {
@@ -225,6 +228,8 @@ private:
 class FactoryLensProbe {
 public:
     const FactoryFit* get(const std::string& path, int track, const std::string& model);
+    // A bag topic's CameraInfo, by its folder (bag_folder_topic).
+    const FactoryFit* get_bag(const PrepInput& in, const std::string& folder, const std::string& model);
 
 private:
     BackgroundCache<FactoryFit> _cache;

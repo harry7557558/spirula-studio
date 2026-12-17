@@ -382,6 +382,7 @@ void write_lens_prior(JsonWriter& w, const LensPrior& p) {
     if (!p.distortion.empty()) w.field("distortion", p.distortion);
     if (!p.centre.empty()) w.field("centre", p.centre);
     if (p.exact >= 0) w.field("exact", p.exact != 0);
+    if (p.factory == 0) w.field("factory", false);
     w.end();
 }
 
@@ -392,6 +393,8 @@ LensPrior read_lens_prior(const JsonValue& v) {
     p.centre = text(v, "centre");
     if (const JsonValue* e = v.find("exact"); e && e->type == JsonValue::Type::Bool)
         p.exact = e->b ? 1 : 0;
+    if (const JsonValue* e = v.find("factory"); e && e->type == JsonValue::Type::Bool && !e->b)
+        p.factory = 0;
     return p;
 }
 
@@ -468,6 +471,20 @@ std::string encode_record_inputs(RecordInputView in, const std::string& workspac
         w.object();
         w.field("path", spirula::relative_to_dir(s.path, workspace));
         w.field("is_video", s.is_video);
+        if (s.is_bag) {
+            w.key("bag").object();
+            w.key("topics").array();
+            for (const std::string& t : s.bag.topics) w.value(t);
+            w.end();
+            w.field("imu", s.bag.imu).field("gps", s.bag.gps);
+            w.field("calibration", s.bag.calibration).field("rig", s.bag.rig);
+            if (!s.bag.models.empty()) {
+                w.key("models").object();
+                for (const auto& [folder, model] : s.bag.models) w.field(folder.c_str(), model);
+                w.end();
+            }
+            w.end();
+        }
         w.field("subdir", s.subdir);
         w.field("fps", s.fps);
         if (s.clipped()) {
@@ -559,6 +576,19 @@ RecordInputs decode_record_inputs(const JsonValue& v,
             s.path = spirula::resolve_from_dir(text(r, "path"), workspace,
                                               /*fallback_sibling_filename=*/true);
             s.is_video = r.find("is_video") && r.find("is_video")->as_bool();
+            if (const JsonValue* bag = r.find("bag"); bag && bag->is_object()) {
+                s.is_bag = s.is_video = true;
+                if (const JsonValue* topics = bag->find("topics"); topics && topics->is_array())
+                    for (const JsonValue& t : topics->arr)
+                        if (t.type == JsonValue::Type::String) s.bag.topics.push_back(t.str);
+                s.bag.imu = bag->find("imu") ? text(*bag, "imu") : std::string("auto");
+                s.bag.gps = bag->find("gps") ? text(*bag, "gps") : std::string("auto");
+                s.bag.calibration = !bag->find("calibration") || bag->find("calibration")->as_bool();
+                s.bag.rig = !bag->find("rig") || bag->find("rig")->as_bool();
+                if (const JsonValue* models = bag->find("models"); models && models->is_object())
+                    for (const auto& [folder, model] : models->obj)
+                        if (model.type == JsonValue::Type::String) s.bag.models[folder] = model.str;
+            }
             s.subdir = text(r, "subdir");
             s.fps = (float)r.get_double("fps", 0.0);
             s.clip_start = r.get_double("clip_start", 0.0);

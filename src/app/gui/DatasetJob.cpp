@@ -138,6 +138,7 @@ void GuiApp::sync_dataset_jobs() {
         for (size_t k = 0; k < rows.size(); k++) {
             if (seen[rows[k].input]) continue;
             seen[rows[k].input] = true;
+            prep.inputs[rows[k].input].track_factory = !res[k].factory_off;
             if (!res[k].focal.error.empty() || res[k].focal_ref_w > 0) continue;
             prep.inputs[rows[k].input].track_focal_px = (float)res[k].focal_px;
             prep.inputs[rows[k].input].track_focal_exact = res[k].exact;

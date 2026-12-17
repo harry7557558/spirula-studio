@@ -144,6 +144,10 @@ list(APPEND SS_TOOL_SOURCES
      ${SS_SRC}/app/DepthPng.cpp)
 list(APPEND SS_TOOL_DEFS SS_TOOL_E57=1)
 
+# ---- what a ROS bag holds: host only, both backends ----
+list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/rosbag_main.cpp)
+list(APPEND SS_TOOL_DEFS SS_TOOL_ROSBAG=1)
+
 # ---- fiducial marker tool: detect, align, crop ----
 list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/marker_main.cpp)
 list(APPEND SS_TOOL_DEFS SS_TOOL_MARKER=1)
@@ -186,6 +190,7 @@ if(SS_BUILD_SAM)
          ${SS_SRC}/app/cli/sam_main.cpp
          ${SS_SRC}/app/cli/sam_extract.cpp
          ${SS_SRC}/app/FrameExtract.cpp
+         ${SS_SRC}/app/BagDecode.cpp
          ${SS_SRC}/app/FrameDecodeFfmpeg.cpp
          ${SS_SRC}/app/FfmpegVideo.cpp
          ${SS_SRC}/app/Pano360Probe.cpp)
@@ -456,6 +461,7 @@ if(SS_SEPARATE_TOOLS)
                      ${SS_SRC}/app/FrameLook.cpp ${SS_SRC}/app/FrameMotion.cpp
                      ${SS_SRC}/app/FrameSharpness.cpp ${SS_SRC}/app/Pano360.cpp
                      ${SS_SRC}/app/cli/sam_extract.cpp ${SS_SRC}/app/FrameExtract.cpp
+                     ${SS_SRC}/app/BagDecode.cpp
                      ${SS_SRC}/app/FrameDecodeFfmpeg.cpp ${SS_SRC}/app/FfmpegVideo.cpp
                      ${SS_SRC}/app/Pano360Probe.cpp)
         set(_sam_lib ss_mask_worker ss_sam ss_blur ss_license)
@@ -482,6 +488,8 @@ foreach(test_src ${SS_CORE_TESTS})
     ss_configure_app(${test_name})
 endforeach()
 
+add_test(NAME rosbag_test COMMAND rosbag_test)
+set_tests_properties(rosbag_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 add_test(NAME security_colmap_binary_extent COMMAND security_colmap_binary_extent)
 set_tests_properties(security_colmap_binary_extent PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
 
@@ -940,6 +948,7 @@ if(SS_BUILD_GUI)
             ${SS_DATASET_PREP_TEST_SOURCES}
             ${SS_SRC}/app/AppPaths.cpp
             ${SS_SRC}/app/FrameExtract.cpp
+            ${SS_SRC}/app/BagDecode.cpp
             ${SS_SRC}/app/FrameDecodeFfmpeg.cpp)
         ss_configure_app(dataset_prep_streaming_test)
         target_compile_definitions(dataset_prep_streaming_test PRIVATE

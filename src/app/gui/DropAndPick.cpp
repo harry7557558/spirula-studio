@@ -107,7 +107,7 @@ std::vector<std::string> GuiApp::raw_inputs(const std::vector<std::string>& path
     for (const std::string& path : paths) {
         const fs::path p(path);
         if (fs::is_directory(p, ec)) {
-            if (folder_has_images(path)) sources.push_back(path);
+            if (is_bag_path(path) || folder_has_images(path)) sources.push_back(path);
             else log(i18n::format(dmsg::log_drop_no_images, {path}));
         } else if (fs::is_regular_file(p, ec)) {
             if (is_video_path(path)) sources.push_back(path);
@@ -130,7 +130,7 @@ void GuiApp::handle_drop(const std::vector<std::string>& paths) {
         else rest.push_back(p);
     }
     const bool raw_beside = std::any_of(rest.begin(), rest.end(), [&](const std::string& p) {
-        return fs::is_directory(p, ec) ? folder_has_images(p) : is_video_path(p);
+        return fs::is_directory(p, ec) ? is_bag_path(p) || folder_has_images(p) : is_video_path(p);
     });
     if (_screen == Screen::NewDataset || raw_beside || !scans.empty())
         scans.insert(scans.end(), clouds.begin(), clouds.end());
@@ -220,7 +220,8 @@ void GuiApp::handle_drop(const std::vector<std::string>& paths) {
             if (fs::is_directory(p, ec) && looks_like_model(p)) models.push_back(p);
             else if (fs::is_directory(p, ec) && folder_looks_like_dataset(p))
                 datasets.push_back(p);
-            else if (fs::is_directory(p, ec) && folder_has_images(p)) raw.push_back(p);
+            else if (fs::is_directory(p, ec) && (is_bag_path(p) || folder_has_images(p)))
+                raw.push_back(p);
             else if (fs::is_regular_file(p, ec) && is_video_path(p)) raw.push_back(p);
             else if (fs::is_regular_file(p, ec) &&
                      std::find(kViewableExtensions.begin(), kViewableExtensions.end(),

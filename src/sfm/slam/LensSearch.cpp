@@ -104,14 +104,14 @@ int fitRotation(const std::vector<Vec3>& a, const std::vector<Vec3>& b, double t
     return count(R, &mask);
 }
 
-LensSearch::LensSearch(int width, int height, double max_error_px)
+LensSearch::LensSearch(int width, int height, double max_error_px, bool fisheye_only)
     : width_(width), height_(height), max_error_px_(max_error_px) {
     const double half = 0.5 * std::max(width, height);
     // r = f tan(a theta) / a: rectilinear at a = 1, stereographic at a half,
     // equidistant as a goes to 0. Kannala-Brandt's series carries all three.
     for (double a : {1.0, 0.5, 0.0})
         for (double fov_deg : {50.0, 60.0, 70.0, 82.0, 95.0, 110.0, 125.0, 145.0, 170.0}) {
-            if (a == 1.0 && fov_deg > 125.0) continue;
+            if (a == 1.0 && (fov_deg > 125.0 || fisheye_only)) continue;
             if (a == 0.0 && fov_deg < 95.0) continue;
             const double th = 0.5 * fov_deg * kDeg;
             const double g = a > 0 ? std::tan(a * th) / a : th;

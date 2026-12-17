@@ -116,6 +116,9 @@ struct Tracker::Impl {
     TrackRig rig;
     TrackerOptions opt;
     const SensorTimeline* imu = nullptr;
+    // Tracked as images alone: no sensor, or only an attitude (odometry) with
+    // no accelerometer -- a rotation prior once calibrated, nothing for where.
+    bool alone = true;
     Trajectory traj;
     TrackerStats stats;
     std::vector<std::vector<Vec3>> chunk_points;
@@ -654,7 +657,7 @@ struct Tracker::Impl {
     void groupMaps(size_t upto) {
         map_runs.clear();
         posed_runs.clear();
-        if (imu) return;
+        if (!alone) return;
         const int id = (int)traj.chunks.size() - 1;
         const TrackedFrame* prev = nullptr;
         for (size_t s = chunk_first; s <= upto && s < traj.frames.size(); s++) {
@@ -717,7 +720,7 @@ struct Tracker::Impl {
     // off by x1.14 over 51 restarts with a reference, the depth's guess x1.6.
     void evenPieces(size_t upto) {
         even_scale = 1;
-        if (imu || map_runs.empty()) return;
+        if (!alone || map_runs.empty()) return;
         const int id = (int)traj.chunks.size() - 1;
         const size_t np = (size_t)pieces + 1;
         // The usual speed of each whole map, for one too short to say at its ends.
@@ -910,7 +913,7 @@ struct Tracker::Impl {
     // The chunk's path laid again from its steps, each scaled by what the
     // slips and the pace say, and every point with the keyframe that made it.
     void layEvened(size_t upto) {
-        if (imu) return;
+        if (!alone) return;
         const int id = (int)traj.chunks.size() - 1;
         std::vector<size_t> at;
         for (size_t s = chunk_first; s <= upto && s < traj.frames.size(); s++)
@@ -969,7 +972,7 @@ struct Tracker::Impl {
     // blind stretches is given up where another held for longer: its frames
     // are the reconstruction's to place, as the blind ones are.
     void dropShortChunks() {
-        if (imu || traj.chunks.size() < 2 || traj.frames.size() < 2) return;
+        if (!alone || traj.chunks.size() < 2 || traj.frames.size() < 2) return;
         const double dt = (traj.frames.back().t - traj.frames.front().t) / (double)(traj.frames.size() - 1);
         std::vector<size_t> posed(traj.chunks.size(), 0);
         for (const TrackedFrame& fr : traj.frames)
@@ -1022,8 +1025,8 @@ struct Tracker::Impl {
     // lost. Those groupMaps() left in one group are written as one chunk,
     // their maps numbered from 0; a group of its own is a chunk of its own.
     void splitAtGaps(size_t upto) {
-        if (!imu && !map_runs.empty()) trustOf(0, map_runs.size() - 1, traj.chunks.back());
-        if (imu || pieces == 0 || map_runs.size() < 2) return;
+        if (alone && !map_runs.empty()) trustOf(0, map_runs.size() - 1, traj.chunks.back());
+        if (!alone || pieces == 0 || map_runs.size() < 2) return;
         const int id = (int)traj.chunks.size() - 1;
         const std::vector<MapRun>& runs = map_runs;
         const std::vector<PosedRun>& posed = posed_runs;
@@ -1394,7 +1397,7 @@ struct Tracker::Impl {
         const BundleFrame A = kfs.back().pose;
         if (have_gyro) {
             R_init = mul(delta, R_init);
-        } else if (!imu) {
+        } else if (alone) {
             Mat3 R;
             if (feats.size() >= 20 && turnSinceKeyframe(R)) {
                 last_delta = mul(R, transpose(R_init));
@@ -1410,7 +1413,7 @@ struct Tracker::Impl {
         }
         pose.R = mul(R_init, A.R);
         fr.R = pose.R;
-        if (!imu) {
+        if (alone) {
             fr.c = pose.c;
             if (turn_misses == 0) {
                 fr.status = FrameStatus::Bridged;
@@ -1423,7 +1426,7 @@ struct Tracker::Impl {
         }
         if (feats.size() < std::max<size_t>(40, kf_features * 2 / 5)) {
             // The last keyframe's view is gone before anything was built on it.
-            if (!imu && turn_misses == 0) {
+            if (alone && turn_misses == 0) {
                 turnKeyframe();
             } else if (!seeking) {
                 const BundleFrame at = pose;
@@ -1461,14 +1464,14 @@ struct Tracker::Impl {
         };
         // Images alone: four inlier radii of it at least, as wide as this
         // frame's are. Under that a smeared pan passes for a camera that moved.
-        const double want = imu ? opt.init_parallax_deg * kDeg
+        const double want = !alone ? opt.init_parallax_deg * kDeg
                                 : std::max(opt.init_parallax_deg * kDeg, 4 * errRad());
         // Without a rotation the raw flow bounds the parallax from above.
         if (parallax(have_gyro ? R_init : mat3Identity(), nullptr) < (have_gyro ? want : 0.7 * want))
             return;
         if (!have_gyro && frames_since_kf % 2) return;
         // A turn that explains the flow leaves nothing to start from.
-        if (!imu && turn_misses == 0 && parallax(R_init, nullptr) < 0.5 * want) return;
+        if (alone && turn_misses == 0 && parallax(R_init, nullptr) < 0.5 * want) return;
 
         Pose rel;
         std::vector<char> mask;
@@ -1510,7 +1513,7 @@ struct Tracker::Impl {
             if (!g.has_pose || g.num_inliers < 30) return;
             rel = g.pose;
             mask = spread(g.inlier_mask);
-            if (imu) R_init = rel.R;
+            if (!alone) R_init = rel.R;
         }
         if (parallax(rel.R, &mask) < want) return;
 
@@ -1738,7 +1741,7 @@ struct Tracker::Impl {
                                    [](const Feature& f) { return f.strikes >= 3; }),
                     feats.end());
         last_delta = mul(bf.R, transpose(pose.R));
-        if (!imu && slot() > 0) {
+        if (alone && slot() > 0) {
             if (piece_run.size() <= (size_t)piece) piece_run.resize((size_t)piece + 1);
             PieceRun& run = piece_run[(size_t)piece];
             const TrackedFrame& before = traj.frames[slot() - 1];
@@ -1753,7 +1756,7 @@ struct Tracker::Impl {
         frames_since_kf++;
         setFramePose(FrameStatus::Tracked, inliers);
         last_posed = slot();
-        if (!imu && inliers >= 2 * opt.min_inliers) {
+        if (alone && inliers >= 2 * opt.min_inliers) {
             if (recent_depth.size() < 15) recent_depth.push_back(frame().depth);
             else recent_depth[recent_at++ % 15] = frame().depth;
             good.pyr = cur_pyr;
@@ -1818,7 +1821,7 @@ struct Tracker::Impl {
             setFramePose(FrameStatus::Bridged, 0);
             return;
         }
-        if (!imu) {
+        if (alone) {
             // Images alone: the chunk stays open for as long as they say how it turned.
             state = State::Seeking;
             seek_began = slot();
@@ -2485,7 +2488,8 @@ struct Tracker::Impl {
             obs = obs0;
             double from = 1.0;
             for (double sc : scales) {
-                if (!shapeFits(w, h, f0 * sc, shape)) break;
+                // A fisheye from a long guess fits only further down the chain.
+                if (!shapeFits(w, h, f0 * sc, shape)) continue;
                 // A long lens's profile is flat towards longer still, and the
                 // noise would walk it there: lenses are likelier near 0.8 of
                 // the frame, by 12 % of the cost at e times that either way.
@@ -2497,6 +2501,7 @@ struct Tracker::Impl {
             }
         };
         for (double shape : {1.0, 0.5, 0.0}) {
+            if (shape == 1.0 && rig.lens[0].fisheye) continue;
             const bool wide = lens_fit.looks == 0 || shape == lens_fit.shape;
             if (wide) {
                 chain(shape, {1.0, 1.25, 1.6, 2.0});
@@ -2593,6 +2598,16 @@ struct Tracker::Impl {
             kfs[k].pose.c = now.c;
         }
         pose = kfs.back().pose;
+        // Rotations measured under the old lens skew the gyro fit: keep only
+        // the window's, as just re-solved.
+        if (!gyro_ok) {
+            calib_pairs.clear();
+            for (size_t k = (size_t)k0 + 1; k < kfs.size(); k++)
+                for (size_t back = 1; back <= 2 && back <= k - (size_t)k0; back++)
+                    calib_pairs.push_back({kfs[k - back].t, kfs[k].t,
+                                           mul(kfs[k - back].pose.R, transpose(kfs[k].pose.R))});
+            calib_next = 60;
+        }
         setLens(cam, shape);
         tell(TrackEvent::Rewrite);
     }
@@ -2606,7 +2621,7 @@ struct Tracker::Impl {
 
     void initLensSearch(double error_px) {
         const TrackLens& l = rig.lens[0];
-        lens_search = std::make_unique<LensSearch>(l.cam.width, l.cam.height, error_px);
+        lens_search = std::make_unique<LensSearch>(l.cam.width, l.cam.height, error_px, l.fisheye);
         lens_guessed = true;
         lens_settled = false;
     }
@@ -2632,7 +2647,9 @@ struct Tracker::Impl {
         const double side = std::max(l.cam.width, l.cam.height);
         if (!found || r.camera.focal() < 0.2 * side || r.camera.focal() > 2.5 * side) {
             r = LensResult();
-            r.camera = shapedCamera(l.cam.width, l.cam.height, 0.9 * side, 1.0);
+            r.camera = l.fisheye ? shapedCamera(l.cam.width, l.cam.height, 0.4 * side, 0.0)
+                                 : shapedCamera(l.cam.width, l.cam.height, 0.9 * side, 1.0);
+            r.half_fov = shapedHalfFov(r.camera, l.fisheye ? 0.0 : 1.0);
         }
         l.cam = r.camera;
         l.half_fov = r.half_fov;
@@ -2791,7 +2808,8 @@ Tracker::Tracker(TrackRig rig, const TrackerOptions& options, const SensorTimeli
         impl_->calm_flow = options.calm_flow_px;
     }
     impl_->thin_parallax = 0.2 * options.keyframe_parallax_deg * kDeg;
-    if (!imu) {
+    impl_->alone = !imu || (!imu->hasGyro() && !imu->canPreintegrate());
+    if (impl_->alone) {
         impl_->opt.init_parallax_deg = options.plain_init_parallax_deg;
         impl_->opt.min_triangulation_deg = options.plain_min_triangulation_deg;
         impl_->opt.min_inliers = options.plain_min_inliers;
@@ -2804,9 +2822,9 @@ Tracker::Tracker(TrackRig rig, const TrackerOptions& options, const SensorTimeli
     if (const char* e = spirula::env("SLAM_INIT_DEG")) impl_->opt.init_parallax_deg = std::atof(e);
     if (const char* e = spirula::env("SLAM_ERR_PX")) impl_->opt.max_error_px = std::atof(e);
     impl_->imu = imu;
-    impl_->keep_past = !imu;
-    impl_->reuse_points = !imu && !spirula::env("SLAM_NO_REUSE");
-    impl_->follow_keyframes = !imu;
+    impl_->keep_past = impl_->alone;
+    impl_->reuse_points = impl_->alone && !spirula::env("SLAM_NO_REUSE");
+    impl_->follow_keyframes = impl_->alone;
     impl_->sigma = impl_->rig.pixelAngle();
     impl_->traj.full_sphere = impl_->rig.full_sphere;
     if (impl_->rig.lens.size() == 1 && !impl_->rig.lens[0].calibrated) {

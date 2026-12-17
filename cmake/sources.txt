@@ -37,6 +37,7 @@ src/engine/*.cpp
 src/checkpoint/*.cpp
 src/data/*.cpp
 src/data/parsers/*.cpp
+src/data/rosbag/*.cpp
 src/app/webviewer/*.cpp
 src/app/TrainerCore.cpp
 src/app/ModelExport.cpp
@@ -61,6 +62,7 @@ src/engine/*.cpp
 src/checkpoint/*.cpp
 src/data/*.cpp
 src/data/parsers/*.cpp
+src/data/rosbag/*.cpp
 src/app/webviewer/*.cpp
 src/app/TrainerCore.cpp
 src/app/ModelExport.cpp

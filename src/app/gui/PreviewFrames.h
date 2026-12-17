@@ -19,6 +19,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gui {
@@ -30,6 +31,18 @@ struct PreviewFrame {
     std::string path;       // empty for a video: decoded on demand
     long long   index = 0;
     float       position = 0.0f;   // 0..1 through the capture, or its clip
+};
+
+struct PreviewPixels;
+
+// Frames a caller reads itself instead of a video decoder (a ROS bag's
+// cameras): how many, at what rate, and picture `k` of frame `index` as RGB.
+struct PreviewReader {
+    double seconds = 0.0, fps = 0.0;
+    long long frames = 0;
+    std::vector<std::pair<int, int>> sizes;   // one per picture shown side by side
+    std::vector<std::string> labels;          // ... and its name, drawn on it
+    std::function<bool(long long index, int k, PreviewPixels& out, std::string& error)> read;
 };
 
 // How an input is read, how long it is, and what the run makes of it. One
@@ -68,6 +81,8 @@ struct PreviewSource {
     // For a panel whose frames come with a camera: the camera describes the
     // stored pixels, and turning them would leave the two disagreeing.
     bool photos_as_stored = false;
+
+    std::shared_ptr<const PreviewReader> reader;   // set: read through it, not decoded
 };
 
 // Whether a preview may decode on the inference device now, and the lock a

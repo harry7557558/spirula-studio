@@ -69,6 +69,7 @@ public:
         _q_plus.clear(); _q_minus.clear(); _gps.clear();
         _P = mat3Identity();
         _up_declared = false;
+        _sense_stated = t.attitude_sense != 0;
         _gyro_rate = c.gyro.rate_hz;
         _accel_rate = c.accel.rate_hz;
         for (const TelemetryVec& v : t.gyro) _gyro.push_back({v.t, {v.x, v.y, v.z}});
@@ -152,7 +153,7 @@ public:
     bool hasUp() const { return !_accel.empty() || _up_declared; }
     // No accelerometer settled which way the attitude maps, so `sign` -1
     // conjugates it: a hypothesis map/ImuExtrinsic.h tests like the gyro's.
-    bool attitudeSenseOpen() const { return _use_att && _accel.empty(); }
+    bool attitudeSenseOpen() const { return _use_att && _accel.empty() && !_sense_stated; }
     // 20 Hz admits a camera writing one accelerometer reading per frame (the
     // DJI's 30 Hz); the position integral over a 0.1-1 s pair still has
     // samples to work with, and the fit's own sigma says when it does not.
@@ -282,6 +283,7 @@ private:
     double _gyro_rate = 0, _accel_rate = 0;
     bool _use_gyro = false, _use_att = false, _gps_usable = false;
     bool _up_declared = false;
+    bool _sense_stated = false;   // the carrier said which way the attitude maps
 
     // What the double integral cannot recover: a per-frame accelerometer
     // aliases the vibration a 1 kHz stream resolves and integrates away. The

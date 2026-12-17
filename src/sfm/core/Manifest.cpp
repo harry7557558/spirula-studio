@@ -119,6 +119,14 @@ Manifest manifest_read(const std::string& path) {
                 if (v->type != JsonValue::Type::Bool) bad(path, "exact: expected true or false");
                 mc.exact = v->b;
             }
+            if (const JsonValue* v = c.find("factory")) {
+                if (v->type != JsonValue::Type::Bool) bad(path, "factory: expected true or false");
+                mc.factory = v->b;
+            }
+            if (const JsonValue* v = c.find("from")) {
+                if (str_of(*v, path, "from") != "factory") bad(path, "from: expected factory");
+                mc.from_factory = true;
+            }
             if (const JsonValue* v = c.find("focal")) {
                 if (v->type != JsonValue::Type::Number) bad(path, "focal: expected a number");
                 mc.focal = v->num;
@@ -353,6 +361,8 @@ std::string manifest_write(const Manifest& m, bool json) {
             if (!c.model.empty()) e.obj.emplace_back("model", text(c.model));
             if (c.focal > 0) e.obj.emplace_back("focal", number(c.focal));
             if (c.exact) e.obj.emplace_back("exact", boolean(true));
+            if (!c.factory) e.obj.emplace_back("factory", boolean(false));
+            if (c.from_factory) e.obj.emplace_back("from", text("factory"));
             if (!c.distortion.empty()) {
                 JsonValue d;
                 d.type = JsonValue::Type::Array;
@@ -506,6 +516,7 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
                 cfg.camera.cy = c.principal_point[1];
             }
             if (c.exact) cfg.camera.exact = true;
+            if (!c.factory) cfg.camera.no_factory = true;
             continue;
         }
         CameraOverride o;
@@ -532,6 +543,8 @@ std::string manifest_apply(const Manifest& m, SfmConfig& cfg,
             o.cy = c.principal_point[1];
         }
         o.exact = c.exact;
+        o.no_factory = !c.factory;
+        if (c.from_factory) o.from = FocalFrom::Factory;
         o.has_size = c.size[0] > 0;
         o.width = c.size[0];
         o.height = c.size[1];

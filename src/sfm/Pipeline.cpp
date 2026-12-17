@@ -229,6 +229,7 @@ static void logLensPlan(const LensPlan& p) {
                                          (long long)p.lens.width, (long long)p.lens.height});
             break;
         case LensUse::NoImages: why = M::lens_skip_images.get(); break;
+        case LensUse::Off: why = M::lens_skip_off.get(); break;
         case LensUse::Used: break;
     }
     L::out(Tag::Run, M::lens_calib_skipped, {p.prefix, lens, p.source, why});
@@ -245,6 +246,7 @@ static void logPhotoLensPlan(const PhotoLensPlan& p) {
         return;
     }
     const std::string why = p.use == LensUse::Override      ? M::lens_skip_override.get()
+                            : p.use == LensUse::Off         ? M::lens_skip_off.get()
                             : p.use == LensUse::DatasetWide ? M::lens_skip_dataset.get()
                                                             : spirula::i18n::format(M::lens_skip_model, {model});
     L::out(Tag::Match, M::lens_calib_skipped, {cam, p.lens.lens, p.image, why});
@@ -377,6 +379,7 @@ void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tra
         CameraOverride fresh;
         fresh.prefix = tf.prefix;
         CameraOverride& o = exact ? *exact : fresh;
+        o.from = FocalFrom::Track;
         if (lens.model == CamModel::OpenCVFisheye) {
             o.has_model = true;
             o.model = CamModel::OpenCVFisheye;
@@ -1769,6 +1772,23 @@ void resolveImageNames(std::vector<Reconstruction>& models, const std::string& i
         }
 }
 
+static const spirula::i18n::Msg& focalSource(const CameraSetup& cs, uint32_t id) {
+    const auto it = cs.focal_from.find(id);
+    if (cs.held.count(id))
+        return it != cs.focal_from.end() && it->second == FocalFrom::Factory ? M::focal_factory_held : M::focal_exact;
+    if (cs.focal_measured.count(id)) return M::focal_measured;
+    if (!cs.focal_known.count(id)) return cs.focal_given.count(id) ? M::focal_given : M::focal_guessed;
+    switch (it == cs.focal_from.end() ? FocalFrom::Unrecorded : it->second) {
+        case FocalFrom::Exif: return M::focal_exif;
+        case FocalFrom::Factory: return M::focal_factory;
+        case FocalFrom::Track: return M::focal_track;
+        case FocalFrom::Given: return M::focal_given;
+        case FocalFrom::Panorama: return M::focal_panorama;
+        case FocalFrom::Unrecorded: break;
+    }
+    return M::focal_known;
+}
+
 // Report the grouping decision, one line per camera. Worth printing in full:
 // a wrong --camera-mode is otherwise invisible until the intrinsics come out
 // strange, and a mixed-model capture is exactly where it goes wrong.
@@ -1799,10 +1819,7 @@ void printCameraSetup(Tag tag, const CameraSetup& cs,
         L::err(tag, M::match_camera_line,
                {(long long)kv.first, (long long)counts[kv.first], (long long)c.width,
                 (long long)c.height, camInfo(c.model).cli_name, c.focal(),
-                (cs.held.count(kv.first)          ? M::focal_exact
-                 : cs.focal_known.count(kv.first) ? M::focal_prior
-                 : cs.focal_given.count(kv.first) ? M::focal_given
-                                                  : M::focal_guessed).get()});
+                focalSource(cs, kv.first).get()});
     }
 }
 

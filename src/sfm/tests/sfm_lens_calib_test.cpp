@@ -220,6 +220,8 @@ static void test_precedence() {
               "plan: each lens folder gets its own factory calibration");
         check(s.focal_known.count(s.ids[0]) && s.focal_known.count(s.ids[1]),
               "plan: a factory focal is known, not searched for");
+        check(s.focal_from.at(s.ids[0]) == FocalFrom::Factory && s.focal_from.at(s.ids[1]) == FocalFrom::Factory,
+              "plan: a factory focal is logged as one, not as EXIF");
         check(stageSignature(cfg, CMD_MATCH) != sig, "plan: the factory calibration is in the match signature");
     }
     {
@@ -230,6 +232,25 @@ static void test_precedence() {
         check(ps[0].use == LensUse::Override && ps[1].use == LensUse::Used &&
                   s.cameras.at(s.ids[0]).fx == 800 && colmap(s, 1) == ps[1].fit.params,
               "plan: a CLI focal for one lens wins over its factory calibration");
+        check(s.focal_from.at(s.ids[0]) == FocalFrom::Given, "plan: a CLI focal is logged as given");
+    }
+    {
+        SfmConfig cfg = config();
+        CameraOverride off;
+        off.prefix = "cam0";
+        off.no_factory = true;
+        cfg.camera.overrides.push_back(off);
+        auto ps = plans();
+        applyLensPlans(cfg.camera, ps);
+        const CameraSetup s = cameras(cfg);
+        check(ps[0].use == LensUse::Off && ps[1].use == LensUse::Used && colmap(s, 1) == ps[1].fit.params &&
+                  !s.focal_known.count(s.ids[0]),
+              "plan: a lens switched off starts unknown, the other keeps its calibration");
+        SfmConfig all = config();
+        all.camera.no_factory = true;
+        auto pa = plans();
+        applyLensPlans(all.camera, pa);
+        check(pa[0].use == LensUse::Off && pa[1].use == LensUse::Off, "plan: switched off dataset-wide");
     }
     {
         SfmConfig cfg = config({"focal:1222.3"});

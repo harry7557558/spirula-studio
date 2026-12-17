@@ -31,6 +31,8 @@ struct ManifestCamera {
     std::vector<double> params;      // complete COLMAP order, in source-image pixels
     std::vector<double> principal_point;   // cx, cy in pixels; empty = the centre
     bool exact = false;              // what is given is measured: held in every solve
+    bool factory = true;             // false: the file's lens calibration is not its start
+    bool from_factory = false;       // what is given is that calibration, as read (for the log)
     // Only the images under `prefix` that also match, where given: a frame
     // size, an EXIF camera ("Make-Model", "" for none), an EXIF focal range in
     // pixels ([0, 0] for none). CameraOverride::admits.

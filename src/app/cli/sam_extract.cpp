@@ -16,6 +16,7 @@
 #include "app/SphereLenses.h"
 #include "app/LogLuts.h"
 #include "app/Tools.h"
+#include "data/rosbag/RosBag.h"
 #include "i18n/catalog/Cli.h"
 #include "i18n/catalog/Data.h"
 #include "i18n/catalog/SamHelp.h"
@@ -26,6 +27,7 @@
 #ifdef SS_TOOL_SFM
 #include "app/FrameTrack.h"
 #include "core/Env.h"
+#include "sfm/core/Camera.h"
 #include "sfm/core/Telemetry.h"
 #endif
 
@@ -189,6 +191,15 @@ void usage() {
     help_row("    --decoder <d>", H::xh_decoder);
     help_row("    --ffmpeg <exe>", H::xh_ffmpeg);
 
+    std::fprintf(stderr, "\n%s\n", H::xh_bag_section.get());
+    help_row("    --topics <t,...>", H::xh_bag_topics);
+    help_row("    --imu-topic <t>", H::xh_bag_imu);
+    help_row("    --gps-topic <t>", H::xh_bag_gps);
+    help_row("    --no-bag-calibration", H::xh_bag_no_calibration);
+    help_row("    --no-bag-rig", H::xh_bag_no_rig);
+    help_row("    --sensor-dir <dir>", H::xh_bag_sensor_dir);
+    help_row("    --topic-model <t=model,...>", H::xh_bag_topic_model);
+
     std::fprintf(stderr, "\n%s\n", H::xh_360_section.get());
     help_row("    --360 <mode>", H::xh_360);
     help_row("    --360-layout <l>", H::xh_360_layout);
@@ -264,6 +275,7 @@ struct Options {
     int    threads = 0;
     app::FrameDecoder decoder = app::FrameDecoder::Auto;
     std::string ffmpeg = "ffmpeg";
+    app::BagSelect bag;
 
     std::string pano_mode = "faces";
     bool pano_mode_given = false;   // a dual fisheye is stitched only when asked
@@ -321,6 +333,43 @@ bool parse_args(int argc, char** argv, Options& o) {
         else if (a == "--adaptive") o.adaptive = true;
         else if (a == "--adaptive-range")
             o.adaptive_range = std::strtof(next("--adaptive-range"), nullptr);
+        else if (a == "--topics") {
+            o.bag.topics.clear();
+            std::string list = next("--topics"), cur;
+            for (char ch : list + ",") {
+                if (ch != ',') cur += ch;
+                else if (!cur.empty()) o.bag.topics.push_back(cur), cur.clear();
+            }
+        }
+        else if (a == "--imu-topic") o.bag.imu = next("--imu-topic");
+        else if (a == "--gps-topic") o.bag.gps = next("--gps-topic");
+        else if (a == "--no-bag-calibration") o.bag.calibration = false;
+        else if (a == "--no-bag-rig") o.bag.rig = false;
+        else if (a == "--sensor-dir") o.bag.sensor_dir = next("--sensor-dir");
+        else if (a == "--topic-model") {
+            std::string list = next("--topic-model"), cur;
+            for (char ch : list + ",") {
+                if (ch != ',') {
+                    cur += ch;
+                    continue;
+                }
+                if (cur.empty()) continue;
+                const size_t eq = cur.rfind('=');
+                bool known = eq != std::string::npos && eq > 0;
+#ifdef SS_TOOL_SFM
+                sfm::CamModel m;
+                known = known && sfm::parseCamModelName(cur.substr(eq + 1), m);
+#endif
+                if (!known) {
+                    std::fprintf(stderr, "%s\n",
+                                 spirula::i18n::format(spirula::i18n::msg::cli::sam_unexpected_argument,
+                                                       {"--topic-model " + cur}).c_str());
+                    return false;
+                }
+                o.bag.models[cur.substr(0, eq)] = cur.substr(eq + 1);
+                cur.clear();
+            }
+        }
         else if (a == "--slam") o.slam = true;
         else if (a == "--lenses") o.lenses = std::atoi(next("--lenses"));
         else if (a == "--slam-overlap")
@@ -464,9 +513,15 @@ int sam_cli_extract(int argc, char** argv) {
     if (o.profile) set_env("SS_PROFILE", "1");
 
     const fs::path input(o.input);
-    const fs::path base = o.out_dir.empty()
-                              ? (input.parent_path() / input.stem() / "images")
-                              : fs::path(o.out_dir);
+    const bool is_bag = spirula::rosbag::Bag::probe(o.input);
+    // A rosbag2 folder is not written into: the frames go beside it.
+    std::error_code dir_ec;
+    const fs::path named = fs::is_directory(input, dir_ec) && input.filename().empty()
+                               ? input.parent_path() : input;
+    const fs::path stem = fs::is_directory(named, dir_ec)
+                              ? named.parent_path() / (named.filename().string() + "-frames")
+                              : named.parent_path() / named.stem();
+    const fs::path base = o.out_dir.empty() ? stem / "images" : fs::path(o.out_dir);
 
     app::FrameExtractJob job;
     job.input = o.input;
@@ -516,9 +571,10 @@ int sam_cli_extract(int argc, char** argv) {
     job.decoder = o.decoder;
     job.ffmpeg_exe = o.ffmpeg;
     job.write_overlay = o.overlay;
+    job.bag = o.bag;
     // A 360 file is recognised by its packing, not by its name, and only then
     // is there anything for --360 to select.
-    if (o.pano_mode != "off") {
+    if (o.pano_mode != "off" && !is_bag) {
         const std::atomic<bool> never{false};
         app::Pano360BuiltinGate builtin;
         if (o.decoder != app::FrameDecoder::Ffmpeg)

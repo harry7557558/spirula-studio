@@ -6,6 +6,7 @@
 #include "app/gui/ColmapRunner.h"
 #include "app/gui/DatasetPlan.h"
 #include "app/gui/SfmRunner.h"
+#include "data/rosbag/BagScan.h"
 #include "data/Json.h"
 #include "sfm/core/Resume.h"
 #include "dense/Artifact.h"
@@ -16,6 +17,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 
 namespace fs = std::filesystem;
@@ -235,6 +237,25 @@ int main() {
                "a detected LUT is part of the frames, named as it is");
     }
 
+    {
+        // Masks that came to nothing (a border found nowhere) are made all the same.
+        const fs::path none_ws = fs::temp_directory_path() / "spirula_dataset_plan_none";
+        SfmJob j = made;
+        j.prep.workspace = none_ws.string();
+        build(none_ws, j);
+        fs::remove_all(none_ws / "masks");
+        expect(plan(j)[Step::Masks].act == Act::Run, "masks gone from disk are made again");
+        StepRecorder again(none_ws.string(), read_dataset_record(none_ws.string()));
+        again.begin_masks(j.prep);
+        again.finish(Step::Masks);
+        again.begin(Step::Model, model_fields(j));
+        again.finish(Step::Model);
+        const DatasetPlan p = plan(j);
+        expect(p[Step::Masks].act == Act::Reuse && p[Step::Model].act == Act::Reuse,
+               "masks that wrote nothing are kept, and the model on them");
+        fs::remove_all(none_ws);
+    }
+
     // ---- the fields --------------------------------------------------------
     {
         SfmJob a = made, b = made;
@@ -253,6 +274,29 @@ int main() {
         b.prep.mask_prompt = "person; car";
         expect(frames_fields(a.prep) == frames_fields(b.prep),
                "a mask prompt is not part of the frames");
+        {
+            SfmJob t = made;
+            t.prep.track_camera = true;
+            t.prep.inputs[0].path = "/captures/phone.mp4";
+            t.prep.inputs[0].video_tracks = 1;
+            t.prep.inputs[0].camera_model = "opencv";
+            SfmJob fish = t, off = t;
+            fish.prep.inputs[0].camera_model = "opencv-fisheye";
+            off.prep.inputs[0].track_factory = false;
+            expect(!(frames_fields(t.prep) == frames_fields(fish.prep)) &&
+                       !(frames_fields(t.prep) == frames_fields(off.prep)),
+                   "a tracked video's lens model and factory switch are part of its frames");
+            SfmJob pin = t, prism = t;
+            pin.prep.inputs[0].camera_model = "pinhole";
+            prism.prep.inputs[0].camera_model = "thin-prism-fisheye";
+            expect(!(frames_fields(t.prep) == frames_fields(pin.prep)) &&
+                       !(frames_fields(fish.prep) == frames_fields(prism.prep)),
+                   "... whichever model it changes to");
+            SfmJob untracked = made, untracked_fish = made;
+            untracked_fish.prep.inputs[0].camera_model = "opencv";
+            expect(frames_fields(untracked.prep) == frames_fields(untracked_fish.prep),
+                   "... but an untracked video's frames do not depend on it");
+        }
         {
             // A MAX 2 at 8K read with one lens or two: other frames, whichever said so.
             SfmJob cube = made, one = made;
@@ -1831,6 +1875,16 @@ int main() {
         b.max_px = 8.5;
         r = resolve(f, same);
         expect(r[0].exact && r[1].exact, "... however loosely this model holds it");
+        f.init_factory = false;
+        r = resolve(f, same);
+        expect(r[0].has_factory && r[0].factory_off && !r[0].focal.factory && !(r[0].focal_px > 0) &&
+                   !r[0].exact && r[1].factory_used && r[1].focal_px == 1010.0,
+               "a lens whose factory calibration is off starts unknown; the next keeps its own");
+        const StepFields fon = model_fields(f);
+        f.prep.inputs[0].lens_priors["cam1"].factory = 0;
+        r = resolve(f, same);
+        expect(r[1].factory_off && !(model_fields(f) == fon), "... and a later row's switch is its own");
+        f.init_factory = true;
 
         // A photo folder the run splits: a row per group, its EXIF focal automatic.
         SfmJob ph = video_job(ws);
@@ -1959,6 +2013,93 @@ int main() {
 
         fs::remove_all(ext);
         fs::remove_all(ext_masks);
+    }
+
+    {
+        // A bag of four kinds of camera: each folder's model, and one a row chose.
+        namespace rb = spirula::rosbag;
+        auto scan = std::make_shared<rb::BagScan>();
+        auto cam = [&](const std::string& topic, int w, int h, int64_t shift) {
+            rb::TopicScan t;
+            t.topic = topic;
+            t.role = rb::Role::Camera;
+            t.width = w;
+            t.height = h;
+            for (int64_t k = 0; k < 20; k++) t.stamps.push_back(k * 100000000 + shift);
+            scan->topics.push_back(t);
+            return &scan->topics.back();
+        };
+        cam("/fisheye_left/image_raw", 800, 800, 0);
+        rb::TopicScan* front = cam("/front_camera/image_raw", 960, 720, 31000000);
+        front->calib.valid = true;
+        front->calib.model = "PINHOLE";
+        front->calib.params = {480, 480, 480, 360};
+        cam("/theta/image_raw", 1920, 960, 57000000);
+        cam("/usb_cam/image_raw", 640, 480, 83000000);
+        SfmJob j = made;
+        PrepInput& in = j.prep.inputs[0];
+        in = PrepInput{};
+        in.path = "mixed.bag";
+        in.is_bag = in.is_video = true;
+        in.bag.rig = false;
+        in.bag_scan = scan;
+        in.camera_model = bag_lens_model(in);
+        bag_start_lenses(in);
+        expect(bag_folders(in) == std::vector<std::string>{"fisheye_left", "front_camera", "theta", "usb_cam"} &&
+                   in.camera_model == "opencv-fisheye" &&
+                   bag_folder_lenses(in, in.camera_model) ==
+                       std::vector<std::string>{"opencv-fisheye", "pinhole", "equirectangular", "opencv"},
+               "a bag's cameras each start as their own model; one stating nothing is a plain lens");
+        j.prep.track_camera = true;
+        auto tracked = [&](const std::string& folder) {
+            for (const StepField& f : frames_fields(j.prep))
+                if (f.key == "track_model" && f.scope.find(folder) != std::string::npos) return f.value;
+            return std::string();
+        };
+        const StepFields frames = frames_fields(j.prep);
+        in.bag.models["usb_cam"] = "opencv-fisheye";
+        expect(bag_folder_lens(in, "usb_cam", in.camera_model) == "opencv-fisheye" &&
+                   tracked("usb_cam") == "opencv-fisheye" &&
+                   tracked("theta") == "equirectangular" && tracked("front_camera") == "pinhole" &&
+                   !(frames == frames_fields(j.prep)),
+               "a bag camera's chosen model is its own, and a tracked one's change re-extracts frames");
+        const auto saved = encode_record_inputs({j.prep.inputs, {}}, ws.string());
+        DatasetRecord rec;
+        rec.inputs = json_parse(saved);
+        SfmJob back = j;
+        back.prep.inputs[0].bag.models.clear();
+        restore_record_inputs(rec, back.prep, back.camera_model);
+        expect(back.prep.inputs[0].bag.models == in.bag.models, "a bag camera's chosen model is kept in the record");
+
+        // "Same as above" within the bag, and for the row below it.
+        in.bag.models["front_camera"] = "";
+        in.bag.models["usb_cam"] = "";
+        expect(bag_folder_lenses(in, "opencv-fisheye") ==
+                   std::vector<std::string>{"opencv-fisheye", "opencv-fisheye", "equirectangular", "equirectangular"},
+               "a bag camera left as the one above follows it");
+        in.camera_model = "pinhole";
+        expect(bag_folder_lens(in, "front_camera", in.camera_model) == "pinhole" && tracked("front_camera") == "pinhole",
+               "and follows a change to the bag's own row");
+        PrepInput clip;
+        clip.path = "after.mp4";
+        clip.is_video = true;
+        clip.subdir = "after";
+        j.prep.inputs.push_back(clip);
+        j.prep.inputs[0].subdir = "bag";
+        j.prep.lens_model = j.camera_model = "pinhole";
+        const std::vector<CameraGroup> rows = camera_groups(j.prep.inputs);
+        auto clip_track = [&] {
+            for (const StepField& f : frames_fields(j.prep))
+                if ((f.key == "track_model" || f.key == "track_lens") && f.scope.find("after") != std::string::npos)
+                    return f.value;
+            return std::string();
+        };
+        expect(camera_group_models(j.prep.inputs, rows, "pinhole").back() == "equirectangular" &&
+                   input_lens(j.prep, j.prep.inputs[1]) == "equirectangular" && clip_track() == "equirectangular",
+               "the row below a bag follows its last camera, in the track too");
+        j.prep.inputs[0].bag.models["usb_cam"] = "opencv-fisheye";
+        expect(input_lens(j.prep, j.prep.inputs[1]) == "opencv-fisheye" && clip_track() == "opencv-fisheye",
+               "whatever that camera is fitted with");
     }
     fs::remove_all(ws);
     std::printf(g_failures ? "\nFAILED: %d\n" : "\nall passed\n", g_failures);

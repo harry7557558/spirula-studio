@@ -3,7 +3,8 @@
 // content rather than by extension: a GoPro `gpmd` track (GPMF), the Insta360
 // trailer after the MP4, a DJI `djmd` track (protobuf, field numbers per
 // proto; an Xtra 360 names it `xtmd`), a CAMM track, a Kandao `kvar` box, or
-// a DJI drone's .SRT subtitles (core/DjiSrt.h), also read beside a video.
+// a DJI drone's .SRT subtitles (core/DjiSrt.h), also read beside a video, or
+// a sensor log (core/SensorLog.h) a ROS bag's camera topic was given.
 //
 // map/SensorGauge.h consumes it through core/SensorTimeline.h;
 // `sfm_telemetry_test FILE` prints what a file carries. Only the sample
@@ -57,7 +58,7 @@ struct TelemetryExposure {
     bool has_ev = false;
 };
 
-enum class TelemetryCarrier { None, Gpmf, Insta360, DjiDvtm, Camm, Kandao, DjiSrt };
+enum class TelemetryCarrier { None, Gpmf, Insta360, DjiDvtm, Camm, Kandao, DjiSrt, SensorLog };
 const char* telemetry_carrier_name(TelemetryCarrier c);
 // The same as one lowercase word, for files a program reads: "gpmf", "dji", ...
 const char* telemetry_carrier_token(TelemetryCarrier c);
@@ -86,6 +87,9 @@ struct Telemetry {
     // Up in the frame the attitude maps sensor vectors into, when the carrier
     // says so; zero when it does not. Only read with no accelerometer.
     double attitude_world_up[3] = {0, 0, 0};
+    // The attitude's sense where the carrier states it: +1 it maps sensor
+    // vectors into the world, -1 the reverse; 0 for the accelerometer to tell.
+    int attitude_sense = 0;
     std::vector<TelemetryGps> gps;
     size_t gps_zero = 0;   // samples at 0, 0 -- a receiver with no fix -- dropped on read
     std::vector<TelemetryExposure> exposure;  // not sensor data: empty() ignores it

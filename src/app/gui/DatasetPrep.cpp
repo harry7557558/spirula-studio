@@ -8,6 +8,7 @@
 #include "app/CubeLut.h"
 #include "app/FfmpegVideo.h"
 #include "app/LidarDataset.h"
+#include "data/rosbag/BagScan.h"
 #include "app/gui/DatasetRecord.h"
 #include "dense/Artifact.h"
 #include "app/gui/mask/MaskLayer.h"
@@ -16,6 +17,7 @@
 #include "i18n/catalog/Data.h"
 #include "i18n/catalog/Log.h"
 #include "i18n/catalog/MaskEdit.h"
+#include "i18n/catalog/Rosbag.h"
 
 #include "app/gui/FrameSelect.h"
 #include "app/gui/HeifPhoto.h"
@@ -103,6 +105,7 @@ struct FileClose {
 const char* const kVideoExtensions[kNumVideoExtensions] = {
     ".mp4", ".mov", ".mkv", ".webm", ".m4v", ".insv", ".osv", ".avi",
     ".mts", ".m2ts", ".360", ".ts", ".wmv", ".lrv", ".prx", ".xtv", ".lrf", ".xrf",
+    ".bag", ".mcap", ".db3",
 };
 
 bool is_image_file(const fs::path& p) {
@@ -755,6 +758,137 @@ bool is_video_path(const std::string& path) {
     return false;
 }
 
+bool is_bag_path(const std::string& path) {
+    if (image_discovery::is_hidden(path)) return false;
+    std::error_code ec;
+    if (fs::is_directory(path, ec)) return spirula::rosbag::Bag::probe(path);
+    const std::string e = lower_ext(path);
+    return e == ".bag" || e == ".mcap" || e == ".db3";
+}
+
+std::vector<std::string> bag_folders(const PrepInput& in) {
+    spirula::rosbag::Choice c;
+    std::string error;
+    // Without the rig: the folders do not depend on it, and grouping is not cheap.
+    if (!in.is_bag || !in.bag_scan ||
+        !spirula::rosbag::choose(*in.bag_scan, in.bag.topics, "none", "none", false, c, error))
+        return {};
+    return c.folders;
+}
+
+const spirula::rosbag::TopicScan* bag_folder_topic(const PrepInput& in, const std::string& folder) {
+    spirula::rosbag::Choice c;
+    std::string error;
+    if (!in.is_bag || !in.bag.calibration || !in.bag_scan ||
+        !spirula::rosbag::choose(*in.bag_scan, in.bag.topics, "none", "none", false, c, error))
+        return nullptr;
+    for (size_t k = 0; k < c.folders.size(); k++) {
+        const spirula::rosbag::TopicScan& t = in.bag_scan->topics[(size_t)c.topics[k]];
+        if ((folder.empty() || c.folders[k] == folder) && t.calib.valid) return &t;
+    }
+    return nullptr;
+}
+
+const spirula::rosbag::TopicScan* bag_camera_topic(const PrepInput& in, const std::string& folder) {
+    spirula::rosbag::Choice c;
+    std::string error;
+    if (!in.is_bag || !in.bag_scan ||
+        !spirula::rosbag::choose(*in.bag_scan, in.bag.topics, "none", "none", false, c, error))
+        return nullptr;
+    for (size_t k = 0; k < c.folders.size(); k++)
+        if (c.folders[k] == folder) return &in.bag_scan->topics[(size_t)c.topics[k]];
+    return nullptr;
+}
+
+// The model topic `folder` ("" the first) states, by CameraInfo or by its name.
+static std::string bag_topic_model(const PrepInput& in, const std::string& folder) {
+    spirula::rosbag::Choice c;
+    std::string error;
+    if (!in.is_bag || !in.bag_scan ||
+        !spirula::rosbag::choose(*in.bag_scan, in.bag.topics, "none", "none", false, c, error))
+        return {};
+    for (size_t k = 0; k < c.folders.size(); k++)
+        if (folder.empty() || c.folders[k] == folder)
+            return spirula::rosbag::topic_lens_model(in.bag_scan->topics[(size_t)c.topics[k]], in.bag.calibration);
+    return {};
+}
+
+std::string bag_lens_model(const PrepInput& in) { return bag_topic_model(in, ""); }
+
+std::vector<std::string> bag_folder_lenses(const PrepInput& in, const std::string& own) {
+    const std::vector<std::string> folders = bag_folders(in);
+    std::vector<std::string> out;
+    std::string above = own;
+    for (size_t k = 0; k < folders.size(); k++) {
+        const auto it = k > 0 ? in.bag.models.find(folders[k]) : in.bag.models.end();
+        if (it != in.bag.models.end() && !it->second.empty()) above = it->second;
+        out.push_back(above);
+    }
+    return out;
+}
+
+std::string bag_folder_lens(const PrepInput& in, const std::string& folder, const std::string& own) {
+    const std::vector<std::string> folders = bag_folders(in);
+    const std::vector<std::string> lenses = bag_folder_lenses(in, own);
+    for (size_t k = 0; k < folders.size(); k++)
+        if (folders[k] == folder) return lenses[k];
+    return own;
+}
+
+void bag_start_lenses(PrepInput& in) {
+    const std::vector<std::string> folders = bag_folders(in);
+    bool stated = !bag_lens_model(in).empty();
+    for (size_t k = 1; k < folders.size(); k++) {
+        const std::string m = bag_topic_model(in, folders[k]);
+        if (!in.bag.models.count(folders[k]))
+            in.bag.models[folders[k]] = !m.empty() ? m : stated ? "opencv" : "";
+        stated = stated || !m.empty();
+    }
+}
+
+void bag_keep_lenses(PrepInput& in, const app::BagSelect& before, const std::string& own) {
+    PrepInput was = in;
+    was.bag = before;
+    const std::vector<std::string> folders = bag_folders(was);
+    const std::vector<std::string> lenses = bag_folder_lenses(was, own);
+    for (size_t k = 0; k < folders.size(); k++) in.bag.models[folders[k]] = lenses[k];
+    bag_start_lenses(in);
+}
+
+bool bag_has_rig(const PrepInput& in) {
+    spirula::rosbag::Choice c;
+    std::string error;
+    if (!in.is_bag || !in.bag_scan ||
+        !spirula::rosbag::choose(*in.bag_scan, in.bag.topics, "none", "none", false, c, error))
+        return false;
+    std::map<int, int> members;
+    for (int t : c.topics) {
+        const int g = in.bag_scan->topics[(size_t)t].sync_group;
+        if (g >= 0 && ++members[g] >= 2) return true;
+    }
+    return false;
+}
+
+std::vector<std::vector<std::string>> bag_rigs(const PrepInput& in) {
+    spirula::rosbag::Choice c;
+    std::string error;
+    std::vector<std::vector<std::string>> out;
+    if (!in.is_bag || !in.bag.rig || !in.bag_scan ||
+        !spirula::rosbag::choose(*in.bag_scan, in.bag.topics, "none", "none", true, c, error))
+        return out;
+    for (const std::vector<int>& g : c.groups) {
+        if (g.size() < 2) continue;
+        out.emplace_back();
+        for (int t : g)
+            out.back().push_back(c.folders[(size_t)(std::find(c.topics.begin(), c.topics.end(), t) - c.topics.begin())]);
+    }
+    return out;
+}
+
+std::string bag_sensor_dir(const std::string& workspace, const PrepInput& in) {
+    return (fs::path(workspace) / "sensors" / (in.subdir.empty() ? std::string("images") : in.subdir)).string();
+}
+
 bool is_dual_fisheye_path(const std::string& path) {
     const std::string e = lower_ext(path);
     return e == ".insv" || e == ".osv" || e == ".xtv";
@@ -947,6 +1081,8 @@ int probe_video_tracks(const std::string& ffmpeg_exe, const std::string& path,
 }
 
 std::vector<std::string> lens_dirs(const app::Pano360Options& pano, const PrepInput& in) {
+    // A bag's topics are its lenses, each in its folder however many there are.
+    if (in.is_bag) return bag_folders(in);
     std::vector<std::string> out;
     // One lens of the file keeps its own folder, so what is keyed by it -- the
     // file's lens calibration (sfm/core/LensCalibration.h), a drawn area, a
@@ -1138,8 +1274,21 @@ std::vector<std::string> camera_group_models(const std::vector<PrepInput>& input
         const std::string& m = group_model(inputs, g);
         if (!m.empty()) above = m;
         out.push_back(above);
+        const PrepInput& in = inputs[g.input];
+        if (in.is_bag && g.sub < 0) {
+            const std::vector<std::string> bag = bag_folder_lenses(in, above);
+            if (!bag.empty()) above = bag.back();
+        }
     }
     return out;
+}
+
+std::string input_lens(const std::vector<PrepInput>& inputs, size_t at, const std::string& fallback) {
+    const std::vector<CameraGroup> groups = camera_groups(inputs);
+    const std::vector<std::string> models = camera_group_models(inputs, groups, fallback);
+    for (size_t i = 0; i < groups.size(); i++)
+        if (groups[i].input == at) return models[i];
+    return fallback;
 }
 
 // A camera .xml next to a point-cloud .ply, or a .psx project, which is what
@@ -1415,7 +1564,14 @@ static bool list_frame_sources(const PrepJob& job, const PrepInput& in, SourceFi
     }
     ec.clear();
     if (transferred) out.files = *transferred;
-    else if (in.is_video) out.files.push_back({out.root, out.root, {}});
+    else if (in.is_bag && fs::is_directory(out.root, ec)) {
+        // A rosbag2 folder: its metadata and its storage files.
+        for (fs::directory_iterator it(out.root, ec), end; !ec && it != end; it.increment(ec))
+            if (it->is_regular_file(ec)) out.files.push_back({it->path(), it->path(), {}});
+        if (ec || out.files.empty()) return false;
+        std::sort(out.files.begin(), out.files.end(),
+                  [](const SourceFile& a, const SourceFile& b) { return a.name < b.name; });
+    } else if (in.is_video) out.files.push_back({out.root, out.root, {}});
     else {
         const fs::path workspace = fs::absolute(job.workspace, ec).lexically_normal();
         if (ec) return false;
@@ -1545,6 +1701,19 @@ static bool probe_frame_source(const PrepJob& job, const PrepInput& in,
                                 const std::atomic<bool>& cancel,
                                 std::string& error) {
     std::string probe_error;
+    if (in.is_bag) {
+        // The first camera written times the frames: what its scan found.
+        spirula::rosbag::Choice c;
+        if (!in.bag_scan) {
+            error = spirula::i18n::format(spirula::i18n::msg::rosbag::gui_not_read, {in.path});
+            return false;
+        }
+        if (!spirula::rosbag::choose(*in.bag_scan, in.bag.topics, "none", "none", false, c, error))
+            return false;
+        const spirula::rosbag::TopicScan& t = in.bag_scan->topics[(size_t)c.topics[0]];
+        out = {t.frame_rate_hz(), (int64_t)t.stamps.size(), (int)c.topics.size()};
+        return true;
+    }
 #ifdef SS_HAVE_VIDEO
     if (!job.force_external_decode) {
         video::VideoProbe probe;
@@ -1818,8 +1987,10 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
             const PrepInput& in = job.inputs[i];
             Prepared& p = per[i];
 #ifdef SS_BUILD_SAM
-            if (in.is_video && !extracted[i] && i + 1 < job.inputs.size() &&
-                job.inputs[i + 1].is_video && spirula::hardware_threads() >= 2 &&
+            // A bag decodes on every core itself: it runs alone.
+            if (in.is_video && !in.is_bag && !extracted[i] && i + 1 < job.inputs.size() &&
+                job.inputs[i + 1].is_video && !job.inputs[i + 1].is_bag &&
+                spirula::hardware_threads() >= 2 &&
                 separate_frame_dirs(per[i].images, per[i + 1].images)) {
                 std::mutex progress_mu;
                 int64_t written[2] = {}, standing[2] = {};
@@ -2275,6 +2446,7 @@ bool DatasetPrep::extract_video(const PrepJob& job, const PrepInput& in,
                 out.per_folder_cameras = true;
                 if (!in.pano360.valid()) out.lens_folders = true;
             }
+            if (in.is_bag && bag_folders(in).size() > 1) out.per_folder_cameras = out.lens_folders = true;
             auto capture = std::find_if(
                 job.recorded_captures.begin(), job.recorded_captures.end(),
                 [&](const PrepCapture& c) {
@@ -2296,6 +2468,10 @@ bool DatasetPrep::extract_video(const PrepJob& job, const PrepInput& in,
     out.captures.push_back(video_capture(job, in, true));
     return split_packed_frames(in, images, out, error);
 #else
+    if (in.is_bag) {
+        error = spirula::i18n::msg::rosbag::gui_no_extract.get();
+        return false;
+    }
     const bool ok = in.pano360.valid() && input_pano(job, in).mode != app::Pano360Mode::Off
                         ? extract_360_ffmpeg(job, in, images, out, error)
                         : extract_video_ffmpeg(job, in, images, out, error);
@@ -2329,10 +2505,11 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
     fx.keep = window > 1 ? (fx.slam ? window : std::min(window, fx.skip)) : 0;
     fx.slam_overlap = job.track_overlap;
     fx.slam_lens.focal = in.focal_factor;
-    const std::string& lens = in.camera_model.empty() ? job.lens_model : in.camera_model;
+    const std::string lens = input_lens(job, in);
     fx.slam_lens.fisheye = stated_fisheye(lens);
     fx.slam_lens.equirect = lens == "equirectangular" && !in.pano360.valid();
     fx.slam_lens.exact = in.lens_exact && in.focal_factor > 0;
+    fx.slam_lens.factory = in.track_factory;
     if (!(in.focal_factor > 0) && in.track_focal_px > 0) {
         fx.slam_lens.focal_px = in.track_focal_px;
         fx.slam_lens.exact = in.track_focal_exact;
@@ -2341,6 +2518,13 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
     if (fx.slam) fx.slam_drawn = in.stencil;
     fx.track_lenses = cut_lenses(in);
     fx.track_file = track_file(job.workspace, in.subdir);
+    if (in.is_bag) {
+        fx.bag = in.bag;
+        fx.bag.sensor_dir = bag_sensor_dir(job.workspace, in);
+        // Every camera's model as the reconstruction gets it, for the track of each group.
+        fx.bag.models.clear();
+        for (const std::string& f : bag_folders(in)) fx.bag.models[f] = bag_folder_lens(in, f, lens);
+    }
     fx.adaptive = job.adaptive_fps && !every && !fx.slam;
     fx.adaptive_range = job.adaptive_range;
     const app::PickRule rule = pick_rule(job);
@@ -2371,11 +2555,12 @@ bool DatasetPrep::plan_group(const PrepJob& job, size_t at, std::string& error) 
     return true;
 #else
     if (!job.adaptive_fps || job.track_camera || _plans.size() != job.inputs.size()) return true;
-    if (_planned[at] || every_frame(job, job.inputs[at])) return true;
+    // A bag spaces each of its rigs by its own motion (app::extract_bag).
+    if (_planned[at] || every_frame(job, job.inputs[at]) || job.inputs[at].is_bag) return true;
     const size_t g = fps_group(job.inputs, at);
     std::vector<size_t> rows;
     for (size_t i = 0; i < job.inputs.size(); i++)
-        if (job.inputs[i].is_video && fps_group(job.inputs, i) == g)
+        if (job.inputs[i].is_video && !job.inputs[i].is_bag && fps_group(job.inputs, i) == g)
             rows.push_back(i);
 
     // Probed first, so the bar covers the group from its first frame instead of
@@ -2494,7 +2679,7 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
     int64_t plan_images = 0;
     std::unique_ptr<WritePace> pace;
     const int64_t clip = clip_length(in, source.fps > 1.0 ? source.fps : 30.0, source.frames);
-    const int passes = fx.views.empty() && !fx.sync_tracks && kept_track(in) < 0 &&
+    const int passes = fx.views.empty() && !fx.sync_tracks && !in.is_bag && kept_track(in) < 0 &&
                                cut_lenses(in) < 2 ? std::max(1, source.tracks) : 1;
     sinks.progress = [&](int64_t written, int64_t decoded) {
         int64_t at = -1;
@@ -4052,7 +4237,8 @@ bool DatasetPrep::generate_masks_builtin(const PrepJob& job, const PrepInput& in
         for (const PrepCapture& c : job.recorded_captures)
             if (c.subdir == in.subdir && same_path(c.path, in.path)) capture = c;
     std::vector<int64_t> ids;
-    const bool by_stem = in.is_video && capture.source_indices() &&
+    // A bag's frames are previewed from disk, its clicks counted in file order.
+    const bool by_stem = in.is_video && !in.is_bag && capture.source_indices() &&
                          frame_ids_from_stems(files, ids);
     if (!by_stem) {
         ids.resize(files.size());
@@ -4089,7 +4275,7 @@ bool DatasetPrep::generate_masks_builtin(const PrepJob& job, const PrepInput& in
     // Packed photo previews count files before the lens split.
     mo.seeds = seeds_from_clicks(
         clicks, cameras, ids,
-        /*exact=*/(!in.is_video && in.packed_lenses < 2) || by_stem);
+        /*exact=*/(!in.is_video && in.packed_lenses < 2) || by_stem || in.is_bag);
 
     const bool isolated = !job.inference_devices.empty();
     // Nothing named for training still writes masks/ when there is a stencil

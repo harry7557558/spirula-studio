@@ -362,6 +362,12 @@ match database carries the flag to `map`. `--exact-intrinsics` says the same
 of the dataset-wide `--focal`, `--distortion` or parameters. A wrong value
 held bends the model, and nothing will say so.
 
+`factory: false` on a manifest camera keeps the files' own lens calibration
+(a video's, a sensor log's `lens` lines, a DJI photo's XMP) from starting it:
+the log says "switched off for it" (`LensUse::Off`), and the camera starts
+from what else it is given, its EXIF or a camera track. It says nothing of the
+lens, so it neither splits nor merges groups; with prefix `""` it covers all.
+
 A manifest camera can also name one group of a folder rather than all of it:
 `size: WxH` (to 2%), `exif_camera: "Make-Model"` (as the `[match]` camera list
 spells it; `""` for photos with none) and `exif_focal: [low, high]` (EXIF
@@ -395,7 +401,9 @@ them its own. Under `folder` and `image` every named prefix stays apart.
 Spirula Studio writes its "Starting intrinsics" table (Advanced > Mapping) as
 one manifest camera per lens folder, or per group of a photo folder the run
 will split (with the selectors above): focal, distortion in the model's order,
-principal point and `exact`. A box left empty takes the file's factory
+principal point and `exact`. A row whose file states a calibration has a
+Factory switch; off, it is written as `factory: false` and the camera track
+leaves the file's calibration alone too. A box left empty takes the file's factory
 calibration (below) refitted to the row's model -- the fisheye models by the
 same refit `spirula sfm` uses, the pinhole family by `data/DistortionFit`, a
 DJI photo's by `lensParams` -- with Exact ticked whatever the refit's error

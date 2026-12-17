@@ -124,6 +124,10 @@ void GuiApp::reset_recon_options() {
         s.camera_model = default_lens(s);
         s.focal_factor = 0.0f;
         s.lens_exact = false;
+        // A bag's cameras go back to what their topics state.
+        s.bag.models.clear();
+        if (const std::string m = bag_lens_model(s); !m.empty()) s.camera_model = m;
+        bag_start_lenses(s);
         for (SubCamera& sc : s.subcameras) {
             sc.camera_model = s.camera_model;
             sc.focal_factor = 0.0f;
@@ -350,7 +354,9 @@ std::string plan_key_label(const std::string& key) {
         {"mapper", &dmsg::mapper_schedule}, {"loop_closure", &dmsg::loop_closure},
         {"overlap", &dmsg::sequential_overlap}, {"focal_px", &dmsg::lens_col_focal},
         {"focal_exact", &dmsg::focal_exact}, {"distortion", &dmsg::lens_col_distortion},
-        {"centre", &dmsg::lens_col_centre},
+        {"centre", &dmsg::lens_col_centre}, {"track_model", &dmsg::camera_lens},
+        {"track_lens", &dmsg::lens_col_focal}, {"track_factory", &dmsg::lens_col_factory},
+        {"factory", &dmsg::lens_col_factory},
         {"distortion_refine", &dmsg::sfm_distortion_refinement},
         {"final_free_rig", &dmsg::sfm_final_free_rig},
         {"max_features", &dmsg::max_features_auto},

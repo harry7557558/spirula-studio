@@ -12,6 +12,7 @@
 #include "app/gui/Ui.h"
 #include "data/PointCloudFile.h"
 #include "data/SparseEdit.h"
+#include "data/rosbag/BagScan.h"
 #include "external/stb_image.h"
 #include "i18n/catalog/SourcePreview.h"
 #include "sfm/core/Exif.h"
@@ -255,6 +256,9 @@ std::string SourcePreview::reload_key(const PreviewInput& in) const {
                     std::to_string(in.src.image_is_linear.has_value());
     // A video draws both lenses whichever is kept; a photo shows the one kept.
     if (in.kind == PreviewInput::Kind::Photos) k += '\n' + std::to_string(in.src.lens);
+    // A bag is shown again once read; its choice of topics is not a new preview.
+    if (in.kind == PreviewInput::Kind::Bag)
+        k += '\n' + std::to_string((uintptr_t)in.bag_scan.get()) + '\n' + in.bag_error;
     // The layout and what it is unwrapped into too: a MAX 2's layout can
     // change once its frames have been read, or by the user's choice.
     if (in.pano.valid())
@@ -278,6 +282,12 @@ void SourcePreview::clear() {
     _key.clear();
     _tab_chosen = false;
     _sensors_asked = false;
+    _bag_camera = -1;
+    _bag_frames_key.clear();
+    _bag_choice_key = "\n";   // matches no choice
+    _bag_chosen.clear();
+    _bag_groups.clear();
+    _bag_report.clear();
 }
 
 void SourcePreview::destroy_gl() {
@@ -324,6 +334,8 @@ void SourcePreview::show(const PreviewInput& in) {
     _in.lut = in.lut;
     _in.tracking = in.tracking;
     _in.file_lenses = in.file_lenses;
+    _in.bag_select = in.bag_select;
+    _in.bag_progress = in.bag_progress;
     if (key == _key) return;
     const PreviewInput::Kind was = _in.kind;
     // The same video seen another way keeps its place.
@@ -334,8 +346,9 @@ void SourcePreview::show(const PreviewInput& in) {
     if (!_tab_chosen || was != in.kind)
         _tab = in.kind == PreviewInput::Kind::Video  ? Tab::Frames
                : in.kind == PreviewInput::Kind::Scan ? Tab::Cloud
+               : in.kind == PreviewInput::Kind::Bag  ? Tab::Frames
                                                       : Tab::Photos;
-    if (in.kind == PreviewInput::Kind::None) return;
+    if (in.kind == PreviewInput::Kind::None || in.kind == PreviewInput::Kind::Bag) return;
     if (in.kind == PreviewInput::Kind::Video) {
         _video.set(key, in.src, in.pano, in.pano_orient, at);
         _sensors.load_video(key, in.path);
@@ -493,9 +506,49 @@ void SourcePreview::start_listing() {
 }
 
 SourcePreview::Result SourcePreview::draw(float height, double* clip_start, double* clip_end,
-                                           int* active_lens) {
+                                           int* active_lens, app::BagSelect* bag) {
     Result r;
     if (!active()) return r;
+    if (_in.kind == PreviewInput::Kind::Bag) {
+        const float y0 = ImGui::GetCursorPosY();
+        draw_header();
+        bag_tick();
+        _video.tick();
+        const std::shared_ptr<const SensorData> sd = _sensors.data();
+        // What it shows first, then its sensors, then what to take from it.
+        std::vector<std::pair<Tab, const spirula::i18n::Msg*>> tabs;
+        if (_in.bag_scan && !_in.bag_scan->cameras().empty()) tabs.push_back({Tab::Frames, &pmsg::tab_frames});
+        if (sd && sd->error.empty() && SensorView::reads_video() && (sd->has_gps || sd->has_imu))
+            tabs.push_back({Tab::Sensors, &pmsg::tab_sensors});
+        tabs.push_back({Tab::Details, &pmsg::tab_details});
+        if (!_tab_chosen || std::none_of(tabs.begin(), tabs.end(), [&](const auto& t) { return t.first == _tab; }))
+            _tab = tabs.front().first;
+        for (size_t i = 0; i < tabs.size(); i++) {
+            if (i) ImGui::SameLine();
+            if (ui::RadioButton(*tabs[i].second, _tab == tabs[i].first)) {
+                _tab = tabs[i].first;
+                _tab_chosen = true;
+            }
+        }
+        const float h = std::max(px(80.0f), height - (ImGui::GetCursorPosY() - y0));
+        if (_tab == Tab::Frames) {
+            const VideoBrowser::Result v = draw_bag_frames(h, clip_start, clip_end);
+            r.clip_changed = v.clip_changed && clip_start;
+        } else if (_tab == Tab::Sensors) {
+            // The playhead walks the track while the camera shown is the one it is timed by.
+            const bool on = _bag_on_sensor_clock;
+            const SensorView::Result sv = _sensors.draw(h, on ? _video.playhead() : -1.0,
+                                                        on && clip_start ? *clip_start : 0.0,
+                                                        on && clip_end ? *clip_end : 0.0);
+            if (sv.seek >= 0.0 && on) _video.set_playhead(sv.seek);
+        } else {
+            ImGui::BeginChild("##bag", ImVec2(0, h));
+            r.bag_changed = draw_topics(bag);
+            draw_bag_details();
+            ImGui::EndChild();
+        }
+        return r;
+    }
     r.gpu_lost = _video.take_gpu_lost(r.lost_detail);
     {
         std::lock_guard<std::mutex> lk(_mu);
@@ -615,6 +668,9 @@ void SourcePreview::draw_header() {
     if (ImGui::IsItemHovered()) ui::SetTooltipRaw(_in.path);
     const std::shared_ptr<Listing> L = _shown;
     switch (_in.kind) {
+        case PreviewInput::Kind::Bag:
+            draw_bag_header();
+            break;
         case PreviewInput::Kind::Video: {
             const VideoSummary f = _video.facts();
             if (!f.done || !f.error.empty()) break;

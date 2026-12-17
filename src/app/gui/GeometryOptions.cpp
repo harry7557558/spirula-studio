@@ -92,7 +92,13 @@ PreviewLenses GuiApp::preview_lenses(size_t input) {
         if (groups[i].sub >= 0) l.folder = _sources[input].subcameras[(size_t)groups[i].sub].rel;
         l.model = models[i];
         l.focal_factor = group_focal(_sources, groups[i]);
-        lenses.push_back(std::move(l));
+        lenses.push_back(l);
+        // A bag's cameras, a panorama among them (which has no Mapping row).
+        for (const std::string& f : bag_folders(_sources[input])) {
+            l.folder = f;
+            l.model = bag_folder_lens(_sources[input], f, models[i]);
+            lenses.push_back(l);
+        }
     }
     if (lenses.empty()) {
         PreviewLens l;

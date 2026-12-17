@@ -142,6 +142,7 @@ struct SfmReconSettings {
     // the inputs. 0 / empty are its automatic values.
     float init_focal_px = 0.0f;       // px
     bool init_focal_exact = false;    // ... and measured: held, not refined
+    bool init_factory = true;         // the file's lens calibration, where it has one
     // Starting distortion, "k1,k2,..." in the lens model's own order, or "^".
     std::string init_distortion;
     // Principal point offset from the frame's centre, "dx,dy" px.
@@ -238,6 +239,7 @@ inline LensPrior first_lens_prior(const SfmReconSettings& s) {
     p.distortion = s.init_distortion;
     p.centre = s.init_centre;
     p.exact = s.init_focal_exact ? 1 : -1;
+    p.factory = s.init_factory ? -1 : 0;
     return p;
 }
 
@@ -377,6 +379,7 @@ private:
     sfm::Manifest build_manifest(const SfmJob& job, const PrepResult& prep);
     void append_lens_rows(const SfmJob& job, const PrepResult& prep, sfm::Manifest& man);
     static std::vector<sfm::SequenceDef> build_sequences(const SfmJob& job);
+    void append_bag_captures(const SfmJob& job, const PrepInput& in, sfm::Manifest& man);
     static std::vector<sfm::RigDef> build_rigs(const PrepJob& prep,
                                                const PrepResult* res = nullptr);
 #endif

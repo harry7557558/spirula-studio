@@ -126,6 +126,8 @@ private:
                        Frame& out, std::string& error);
     long long index_at(double seconds) const;
     int streams(bool stitched) const;
+    // Each picture's width over height as the file states it, 1 where unknown.
+    std::vector<float> picture_aspects(int n) const;
     bool faces() const { return !_tiles.empty(); }
     void take_frames();
     // `active_lens` dims the lens a two-lens file is not extracting.
@@ -143,6 +145,7 @@ private:
     };
     std::vector<Tile> _tiles;
     float _grid_aspect = 2.0f;      // the stitched picture's width over height
+    float _below_h = 0.0f;          // the strip and controls, as last drawn
     float _grid_per_side = 1.0f;    // its long edge over a view's side
 
     std::shared_ptr<DecodeGate> _gate = std::make_shared<DecodeGate>();

@@ -25,6 +25,7 @@ struct TrackLens {
     // A person gave them: nothing is searched for, and `exact` ones are not
     // refined either.
     bool stated = false, exact = false;
+    bool fisheye = false;          // said to be a fisheye: only those shapes are searched
     double half_fov = 0;           // radians from the axis the picture is read to
 
     Vec3 bearing(const Pt& p) const { return mul(R, cam.bearing({(double)p.x, (double)p.y})); }

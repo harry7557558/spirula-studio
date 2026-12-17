@@ -37,7 +37,7 @@ struct LensResult {
 
 class LensSearch {
 public:
-    LensSearch(int width, int height, double max_error_px);
+    LensSearch(int width, int height, double max_error_px, bool fisheye_only = false);
 
     // One frame's live tracks, by a number that names the track for as long
     // as it lives. True once enough has been seen to decide.

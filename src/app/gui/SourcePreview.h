@@ -6,6 +6,7 @@
 // dataset is a cloud to fly around, and whatever carries a GPS or an IMU has
 // it drawn where a wrong reading is plain to see. docs/notes/source-preview.md.
 
+#include "app/BagSelect.h"
 #include "app/Pano360.h"
 #include "app/gui/PhotoBrowser.h"
 #include "app/gui/PreviewFrames.h"
@@ -24,10 +25,15 @@
 #include <thread>
 #include <vector>
 
+namespace spirula::rosbag {
+class Bag;
+struct BagScan;
+}  // namespace spirula::rosbag
+
 namespace gui {
 
 struct PreviewInput {
-    enum class Kind { None, Video, Photos, Scan };
+    enum class Kind { None, Video, Photos, Scan, Bag };
     Kind kind = Kind::None;
     std::string path;
     // How frames are read, as the run reads them (GuiApp::preview_source).
@@ -41,6 +47,13 @@ struct PreviewInput {
     std::string lut;                   // the LUT its frames go through, for Details
     bool tracking = false;             // the run follows the camera through it
     int file_lenses = -1;              // lenses the file calibrates; -1 not read yet
+    // A ROS bag: the open file and what reading it found (null until then, or
+    // `bag_error`), and what the dataset takes from it.
+    std::shared_ptr<const spirula::rosbag::Bag> bag;
+    std::shared_ptr<const spirula::rosbag::BagScan> bag_scan;
+    std::string bag_error;
+    double bag_progress = 0.0;
+    app::BagSelect bag_select;
 };
 
 class SourcePreview {
@@ -78,9 +91,12 @@ public:
         bool use_ffmpeg = false;
         bool gpu_lost = false;     // as VideoBrowser::Result
         std::string lost_detail;
+        bool bag_changed = false;  // the Topics tab changed what the bag writes
     };
-    // `clip_*` point at the selected video's clip, null for anything else.
-    Result draw(float height, double* clip_start, double* clip_end, int* active_lens = nullptr);
+    // `clip_*` point at the selected video's clip, null for anything else;
+    // `bag` at a bag's choice of topics, null where it may not change.
+    Result draw(float height, double* clip_start, double* clip_end, int* active_lens = nullptr,
+                app::BagSelect* bag = nullptr);
     void destroy_gl();
 
 private:
@@ -93,6 +109,13 @@ private:
     void draw_details();
     void draw_cloud(float height);
     void draw_photo_info(size_t i);
+    // A bag's (SourcePreviewBag.cpp): its topics to pick from, its frames by
+    // camera, its sensors and its report.
+    void bag_tick();
+    bool draw_topics(app::BagSelect* bag);
+    VideoBrowser::Result draw_bag_frames(float height, double* clip_start, double* clip_end);
+    void draw_bag_details();
+    void draw_bag_header();
     std::string reload_key(const PreviewInput& in) const;
 
     PreviewInput _in;
@@ -119,6 +142,17 @@ private:
     // The opened photo's EXIF, read once rather than every frame it is shown.
     std::string _info_path;
     sfm::ExifData _info_exif;
+    // The bag's camera shown in Frames, and what the selection groups into.
+    int _bag_camera = -1;
+    std::string _bag_frames_key, _bag_choice_key = "\n";
+    bool _bag_on_sensor_clock = false;
+    // A chosen topic's folder, an unchosen one's topic name.
+    std::string bag_folder_of(int topic) const;   // the camera shown is the one the sensors are timed by
+    std::vector<int> _bag_chosen;
+    std::vector<std::string> _bag_chosen_folders;   // per chosen topic
+    std::vector<std::vector<int>> _bag_groups;
+    std::string _bag_choice_error;
+    std::string _bag_report;   // rosbag::scan_report, once per scan
 };
 
 }  // namespace gui

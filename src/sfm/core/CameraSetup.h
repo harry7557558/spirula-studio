@@ -53,6 +53,10 @@ inline bool parseCameraMode(const std::string& v, CameraMode& out) {
     return true;
 }
 
+// Where a group's known focal came from, for the log. The values are the
+// matches.bin prior byte (2 there is exact); Unrecorded is an older file's 1.
+enum class FocalFrom : uint8_t { Unrecorded = 1, Exif = 3, Factory = 4, Track = 5, Given = 6, Panorama = 7 };
+
 // A per-group setting. `prefix` matches an image name (the relative path under
 // the image/feature directory) by path prefix: "cam0" matches cam0/00017 and
 // cam0/sub/x, and nothing else. An empty prefix is the dataset-wide default.
@@ -72,6 +76,11 @@ struct CameraOverride {
     double cx = 0, cy = 0;
     // What was given is the lens, measured: no solve moves it.
     bool exact = false;
+    // The file's own lens calibration (LensCalibration.h) is not its start.
+    bool no_factory = false;
+    // Who set its focal or params: a person, or the file's calibration or the
+    // camera track filling the folder in (applyLensPlans, applyTrackLenses).
+    FocalFrom from = FocalFrom::Given;
     // Only images that also match these, where set: a frame size (to 2%), an
     // EXIF camera ("Make-Model", "" for none) and an EXIF focal range in pixels
     // (0 to 0 for none). How the GUI's lens table names one group of a folder.
@@ -193,6 +202,8 @@ struct CameraSetupOptions {
     bool has_pp = false;
     double cx = 0, cy = 0;
     std::vector<CameraOverride> overrides;
+    // No file's lens calibration is a start, where no override gives one.
+    bool no_factory = false;
     // Use the focal length EXIF recorded (features.bin v3) when no explicit
     // --focal covers the group. On by default: it is a measurement of the lens
     // that took the picture, and the alternative is a guess that is 85% long on
@@ -246,6 +257,7 @@ struct CameraSetup {
     //                  into focal_given, so the mapper still builds its probe
     //                  model and lets bundle adjustment refine the value.
     std::set<uint32_t> focal_measured;
+    std::map<uint32_t, FocalFrom> focal_from;   // of each focal_known one
     std::map<uint32_t, std::string> labels;     // id -> the key it grouped on
     size_t exif_focal_images = 0;               // images that carried an EXIF focal
     size_t exif_camera_images = 0;              // images that carried an EXIF identity
@@ -538,10 +550,12 @@ inline CameraSetup buildCameras(const std::vector<ImageEntry>& images,
         const CamModel model = ovr && ovr->has_model ? ovr->model : opt.model;
         double focal = 0;
         bool known = false, given = false;
+        FocalFrom from = FocalFrom::Given;
         if (ovr && ovr->has_focal) {
             focal = ovr->focal;
             given = true;
             known = !ovr->prefix.empty();  // see CameraSetup::focal_given
+            from = ovr->from;
         } else if (opt.exif_focal && exif_focals.count(id)) {
             // The median over the group: a zoom lens left on one setting still
             // records a couple of neighbouring focal lengths, and one odd frame
@@ -550,6 +564,7 @@ inline CameraSetup buildCameras(const std::vector<ImageEntry>& images,
             std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
             focal = v[v.size() / 2];
             given = known = true;
+            from = FocalFrom::Exif;
         } else if (opt.focal > 0) {
             focal = opt.focal;   // dataset-wide: given, not known
             given = true;
@@ -563,6 +578,7 @@ inline CameraSetup buildCameras(const std::vector<ImageEntry>& images,
             else if (opt.focal > 0 && !(ovr && !ovr->params.empty()))
                 out.cameras[id].setFocal(opt.focal);
             given = known = true;
+            from = ovr && (!ovr->params.empty() || ovr->has_focal) ? ovr->from : FocalFrom::Given;
         }
         if (ovr && ovr->has_extra) setExtraParams(out.cameras[id], ovr->extra);
         else if (!opt.extra.empty() && !(ovr && !ovr->params.empty()))
@@ -580,7 +596,10 @@ inline CameraSetup buildCameras(const std::vector<ImageEntry>& images,
         // calibration, exactly, so it counts as known however the run was
         // invoked. That is what keeps both focal searches (the two-view one
         // here and the mapper's trial reconstructions) off it (D49).
-        if (out.cameras[id].isSpherical()) given = known = true;
+        if (out.cameras[id].isSpherical()) {
+            given = known = true;
+            from = FocalFrom::Panorama;
+        }
         // The group's measurement scale (Camera::pixel_scale). The median, for
         // the same reason as the focal: one odd frame must not move the group.
         std::vector<double>& ps = px_scales[id];
@@ -593,7 +612,10 @@ inline CameraSetup buildCameras(const std::vector<ImageEntry>& images,
             out.held.insert(id);
         }
         if (given) out.focal_given.insert(id);
-        if (known) out.focal_known.insert(id);
+        if (known) {
+            out.focal_known.insert(id);
+            out.focal_from[id] = from;
+        }
     }
     return out;
 }
@@ -612,7 +634,11 @@ inline void storeCameraSetup(MatchesDatabase& db, const CameraSetup& cs) {
     db.focal_measured.clear();
     for (const auto& kv : cs.cameras) {
         db.cameras.push_back(kv.second);
-        db.focal_prior.push_back(cs.held.count(kv.first) ? 2 : cs.focal_known.count(kv.first) ? 1 : 0);
+        const auto from = cs.focal_from.find(kv.first);
+        const FocalFrom f = from == cs.focal_from.end() ? FocalFrom::Unrecorded : from->second;
+        db.focal_prior.push_back(cs.held.count(kv.first)         ? 2
+                                 : cs.focal_known.count(kv.first) ? (uint8_t)f
+                                                                  : 0);
         db.focal_measured.push_back(cs.focal_measured.count(kv.first) ? 1 : 0);
     }
     db.camera_ids = cs.ids;
@@ -642,6 +668,7 @@ inline bool loadCameraSetup(const MatchesDatabase& db, CameraSetup& cs) {
         const Camera def = Camera::defaultFor(cam.id, cam.width, cam.height, 0, cam.model);
         if (prior || std::fabs(cam.focal() - def.focal()) > 1e-6) cs.focal_given.insert(cam.id);
         if (prior) cs.focal_known.insert(cam.id);
+        if (prior && db.focal_prior[i] != 2) cs.focal_from[cam.id] = (FocalFrom)db.focal_prior[i];
     }
     return true;
 }

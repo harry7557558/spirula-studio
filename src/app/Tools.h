@@ -60,6 +60,7 @@ constexpr const char* kToolRender = "render";
 constexpr const char* kToolEncode = "encode";
 constexpr const char* kToolE57 = "e57";
 constexpr const char* kToolLidar = "lidar";
+constexpr const char* kToolRosbag = "rosbag";
 constexpr const char* kToolPartition = "partition";
 constexpr const char* kToolMarker = "marker";
 constexpr const char* kToolExport = "export";
@@ -93,6 +94,9 @@ int spirula_render_main(int argc, char** argv);
 #ifdef SS_TOOL_E57
 int spirula_e57_main(int argc, char** argv);
 int spirula_lidar_main(int argc, char** argv);
+#endif
+#ifdef SS_TOOL_ROSBAG
+int spirula_rosbag_main(int argc, char** argv);
 #endif
 #ifdef SS_TOOL_ENCODE
 int spirula_encode_main(int argc, char** argv);

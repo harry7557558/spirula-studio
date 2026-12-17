@@ -196,6 +196,21 @@ SS_MSG(lens_skip_override,
     RU("приоритет у заданной для него настройки камеры"),
     TR("onun için verilen kamera ayarı önceliklidir"));
 
+SS_MSG(lens_skip_off,
+    EN("switched off for it"),
+    JA("このカメラではオフにされています"),
+    ZH_HANS("已为它关闭"),
+    ZH_HANT("已為它關閉"),
+    KO("이 카메라에서는 꺼져 있습니다"),
+    DE("dafür ausgeschaltet"),
+    FR("désactivée pour lui"),
+    ES("desactivada para él"),
+    PT("desligada para ela"),
+    IT("disattivata per esso"),
+    NL("daarvoor uitgeschakeld"),
+    RU("отключена для него"),
+    TR("onun için kapatıldı"));
+
 SS_MSG(lens_skip_dataset,
     EN("a dataset-wide focal, distortion or calibration wins"),
     JA("データセット全体の焦点距離、歪み、キャリブレーションが優先されます"),
@@ -870,11 +885,53 @@ SS_MSG(focal_exact,
     IT("indicata come esatta, fissa"), NL("als exact opgegeven, vast"), RU("задан как точный, зафиксирован"),
     TR("kesin olarak verildi, sabit"));
 
-SS_MSG(focal_prior,
+SS_MSG(focal_exif,
     EN("from EXIF"), JA("EXIFより"),  ZH_HANS("来自 EXIF"), ZH_HANT("來自 EXIF"),
     KO("EXIF에서"),  DE("aus EXIF"), FR("depuis EXIF"), ES("desde EXIF"),
     PT("do EXIF"),   IT("da EXIF"),  NL("uit EXIF"),   RU("из EXIF"),
     TR("EXIF'ten"));
+
+SS_MSG(focal_factory,
+    EN("factory calibration"), JA("工場キャリブレーション"), ZH_HANS("出厂标定"),
+    ZH_HANT("出廠校正"), KO("공장 캘리브레이션"), DE("Werkskalibrierung"),
+    FR("calibrage d'usine"), ES("calibración de fábrica"), PT("calibração de fábrica"),
+    IT("calibrazione di fabbrica"), NL("fabriekskalibratie"), RU("заводская калибровка"),
+    TR("fabrika kalibrasyonu"));
+
+SS_MSG(focal_factory_held,
+    EN("factory calibration, held"), JA("工場キャリブレーション、固定"), ZH_HANS("出厂标定，保持不变"),
+    ZH_HANT("出廠校正，保持不變"), KO("공장 캘리브레이션, 고정"), DE("Werkskalibrierung, fest"),
+    FR("calibrage d'usine, figé"), ES("calibración de fábrica, fija"), PT("calibração de fábrica, fixa"),
+    IT("calibrazione di fabbrica, fissa"), NL("fabriekskalibratie, vast"), RU("заводская калибровка, зафиксирована"),
+    TR("fabrika kalibrasyonu, sabit"));
+
+SS_MSG(focal_track,
+    EN("from the camera track"), JA("カメラトラッキングより"), ZH_HANS("来自相机跟踪"),
+    ZH_HANT("來自相機追蹤"), KO("카메라 추적에서"), DE("aus der Kameraverfolgung"),
+    FR("du suivi de caméra"), ES("del seguimiento de cámara"), PT("do rastreamento da câmera"),
+    IT("dal tracciamento della camera"), NL("uit het cameraspoor"), RU("из трекинга камеры"),
+    TR("kamera takibinden"));
+
+SS_MSG(focal_measured,
+    EN("measured on the matches"), JA("マッチから計測"), ZH_HANS("由匹配测得"),
+    ZH_HANT("由匹配測得"), KO("매칭에서 측정"), DE("an den Zuordnungen gemessen"),
+    FR("mesurée sur les appariements"), ES("medida en las correspondencias"),
+    PT("medida nas correspondências"), IT("misurata sulle corrispondenze"),
+    NL("gemeten op de overeenkomsten"), RU("измерено по сопоставлениям"),
+    TR("eşleşmelerden ölçüldü"));
+
+SS_MSG(focal_panorama,
+    EN("set by the panorama size"), JA("パノラマのサイズで決定"), ZH_HANS("由全景图尺寸决定"),
+    ZH_HANT("由全景圖尺寸決定"), KO("파노라마 크기로 결정"), DE("durch die Panoramagröße bestimmt"),
+    FR("fixée par la taille du panorama"), ES("fijada por el tamaño del panorama"),
+    PT("definida pelo tamanho do panorama"), IT("fissata dalla dimensione del panorama"),
+    NL("bepaald door de panoramagrootte"), RU("задано размером панорамы"),
+    TR("panorama boyutuyla belirlendi"));
+
+SS_MSG(focal_known,
+    EN("known"), JA("既知"), ZH_HANS("已知"), ZH_HANT("已知"), KO("알려짐"),
+    DE("bekannt"), FR("connue"), ES("conocida"), PT("conhecida"), IT("nota"),
+    NL("bekend"), RU("известно"), TR("biliniyor"));
 
 SS_MSG(match_camera_mode_switched,
     EN("Distinct frame sizes: {0} over {1} images -- this is a photo collection "
