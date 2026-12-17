@@ -11648,6 +11648,21 @@ SS_MSG(shortcut_back,
     RU("Вернуться на предыдущий экран"),
     TR("Önceki ekrana dön"));
 
+SS_MSG(key_ctrl,
+    EN("Ctrl"),
+    JA("Ctrl"),
+    ZH_HANS("Ctrl"),
+    ZH_HANT("Ctrl"),
+    KO("Ctrl"),
+    DE("Strg"),
+    FR("Ctrl"),
+    ES("Ctrl"),
+    PT("Ctrl"),
+    IT("Ctrl"),
+    NL("Ctrl"),
+    RU("Ctrl"),
+    TR("Ctrl"));
+
 SS_MSG(key_space,
     EN("Space"),
     JA("スペース"),

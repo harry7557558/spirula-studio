@@ -40,5 +40,7 @@ private:
 
 // "⇧⌘O" on macOS, "Ctrl+Shift+O" elsewhere.
 std::string chord_label(ImGuiKeyChord chord);
+// ImGui's Ctrl alone, for a sentence: "⌘" on macOS, "Ctrl" elsewhere.
+std::string ctrl_key_label();
 
 }  // namespace gui

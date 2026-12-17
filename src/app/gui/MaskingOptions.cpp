@@ -2,6 +2,7 @@
 
 #include "app/gui/GuiApp.h"
 
+#include "app/gui/CommandPalette.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/MaskPrompt.h"
 #include "app/gui/ProgressView.h"
@@ -307,7 +308,7 @@ void GuiApp::draw_stencil_rows(const MaskingPanel& p) {
                 if (ui::SliderFloatRaw("##shrink", &pct, -10.0f, 30.0f, "%.1f%%",
                                        ImGuiSliderFlags_AlwaysClamp))
                     set_row_shrink(owners, rows, r, pct / 100.0f);
-                ui::help_on_hover(dmsg::stencil_shrink_help);
+                ui::help_on_hover(dmsg::stencil_shrink_help, {ctrl_key_label()});
             }
         }
 
