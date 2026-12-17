@@ -21,7 +21,8 @@ only changes which ground truth the loss reads.
 bilateral grid and PPISP in the GUI's basic options; the `synthetic` preset
 sets it to `off`. The GUI's compare view shows the
 ground truth through the warp, as the loss reads it, while its "Calibration
-warp" box is ticked and "Original file" is not.
+warp" box is ticked and "Original file" is not. Where the loss would take the
+render (off the edge, or wholly inside the mask), it shows the unwarped photo.
 
 ## Model
 

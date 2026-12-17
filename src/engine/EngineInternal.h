@@ -277,7 +277,8 @@ void _ensure_ppisp_optim_state();
 void _engine_calib_warp_before_loss(int step, bool tiles_skipped);
 void _engine_calib_warp_after_loss(const DeviceTensor3D<float3>& v_render_rgb);
 void _engine_calib_warp_restore_gt();
-// The compare view's: gt.rgb as the loss would read it for the installed view.
+// The compare view's: gt.rgb as the loss reads it, but the unwarped photo, not
+// the render, where the warp has no sample.
 void _engine_calib_warp_preview();
 // eval_align on one device view (gt [1,H,W,3] any format, mask bit 0 or null);
 // `out` may alias `est`. Its pyramid and tables, _engine_calib_align_scratch

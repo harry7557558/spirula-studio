@@ -161,9 +161,9 @@ static void* _warped_gt_buffer() {
 }
 
 // Point gt.rgb, and the depth, normal and mask beside it, at the ground truth
-// warped through the installed cameras' rows;
-// _engine_calib_warp_restore_gt() points it back. False when it cannot apply.
-static bool _swap_in_warped_gt(bool tiles_skipped) {
+// warped through the installed cameras' rows; false when it cannot apply. A
+// pixel with no sample takes the render (no loss) or, for display, the unwarped GT.
+static bool _swap_in_warped_gt(bool tiles_skipped, bool fill_from_render) {
     auto& cw = engine().calib_warp;
     if (!_warped_gt_applies()) return false;
     const int64_t C = engine().camera.num, H = engine().camera.height,
@@ -171,9 +171,9 @@ static bool _swap_in_warped_gt(bool tiles_skipped) {
     const BufferView<4> gt = engine().gt.rgb;
     void* out = _warped_gt_buffer();
     const BufferView<4> out_tv(out, 2, {C, H, W, 3});
-    calib_warp_gt_forward(gt, render_view(), depth_map(), ts_map(), cw.params,
-                          engine().camera.intrins, engine().bilagrid_cur_cam_indices, cw.grid_n,
-                          cw.D, out_tv, mask_map());
+    calib_warp_gt_forward(gt, fill_from_render ? render_view() : gt, depth_map(), ts_map(),
+                          cw.params, engine().camera.intrins, engine().bilagrid_cur_cam_indices,
+                          cw.grid_n, cw.D, out_tv, mask_map());
     cw.src_gt = gt;
     engine().gt.rgb = out_tv;
     cw.src_depth = engine().gt.depth;
@@ -205,12 +205,12 @@ void _engine_calib_warp_before_loss(int step, bool tiles_skipped) {
     }();
     if (log_every > 0 && step % log_every == 0) log_stats(step);
     StepTimingScope timing(StepPart::Calibration, StepScale::Pixels);
-    cw.active_this_step = _swap_in_warped_gt(tiles_skipped);
+    cw.active_this_step = _swap_in_warped_gt(tiles_skipped, true);
 }
 
 void _engine_calib_warp_preview() {
     // A preview stays swapped: the next step installs its own ground truth.
-    if (_swap_in_warped_gt(false)) engine().calib_warp.swapped = false;
+    if (_swap_in_warped_gt(false, false)) engine().calib_warp.swapped = false;
 }
 
 void _engine_calib_warp_after_loss(const DeviceTensor3D<float3>& v_render_rgb) {
