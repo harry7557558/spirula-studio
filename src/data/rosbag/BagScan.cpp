@@ -694,12 +694,19 @@ sfm::Telemetry bag_telemetry(const BagScan& s, int camera, int imu, int gps,
             if (it.has_orientation) out.orientation.push_back({t, x.q[3], x.q[0], x.q[1], x.q[2]});
         }
         // Odometry or a pose in the IMU's place: its orientation, the child
-        // frame's in a z-up (REP 103) world, as an attitude with no gyro.
+        // frame's in a z-up (REP 103) world, as an attitude with no gyro, and
+        // its position (metres, REP 103) where it moves.
         const bool attitude = it.role == Role::Odometry || it.role == Role::Pose;
+        double moved = 0;
         for (const PoseSample& x : it.poses) {
             const double t = (double)(x.ns + shift_ns - t0) * 1e-9;
-            if (attitude && in_span(t)) out.orientation.push_back({t, x.q[3], x.q[0], x.q[1], x.q[2]});
+            if (!attitude || !in_span(t)) continue;
+            out.orientation.push_back({t, x.q[3], x.q[0], x.q[1], x.q[2]});
+            out.position.push_back({t, x.p[0], x.p[1], x.p[2]});
+            const sfm::TelemetryVec& a = out.position.front();
+            moved = std::max(moved, std::hypot(x.p[0] - a.x, x.p[1] - a.y, x.p[2] - a.z));
         }
+        if (moved < 0.01) out.position.clear();
         if (attitude) {
             out.attitude_sense = 1;
             out.attitude_world_up[2] = 1;
@@ -716,7 +723,8 @@ sfm::Telemetry bag_telemetry(const BagScan& s, int camera, int imu, int gps,
                 notes->push_back(format(rmsg::note_imu_cover,
                                         {it.topic, cam.topic, (long long)std::lround(100 * std::max(0.0, cover))}));
         }
-        out.notes.push_back((attitude ? "attitude from " : "IMU ") + it.topic + (it.imu_in_g ? " (g scaled to m/s^2)" : ""));
+        const char* what = !attitude ? "IMU " : out.position.empty() ? "attitude from " : "attitude and position from ";
+        out.notes.push_back(what + it.topic + (it.imu_in_g ? " (g scaled to m/s^2)" : ""));
         if (shift != 0) out.notes.push_back("IMU clock moved by " + num(shift, 3) + " s via record time");
     }
     if (gps >= 0 && gps < (int)s.topics.size()) {

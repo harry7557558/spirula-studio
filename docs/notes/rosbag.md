@@ -89,6 +89,21 @@ where the camera went, so it tracks as with images alone (seeking, map
 restarts) and takes the turns once calibrated. Tracked as an IMU, that
 recording fell from 2 stretches to 12.
 
+Its positions are written too (`o` lines, metres in the attitude's world)
+where they move, and give the reconstruction a scale where nothing better
+does: an accelerometer, GPS, a metric camera track and `--metric-positions`
+all outrank them, because a real-time track drifts and slips. The ratio of
+odometry to model steps is taken over each registered frame and the next one
+0.5-3 s later (skipping steps under 0.3 m, where a lens's lever arm would
+show), and the mean of its logarithm within 3 MADs of the median is the
+scale. One similarity fit would not do: on three T265 walks in one dome
+model it left 1-2 m RMS on the two long ones, and their 10 s windows read
+up to 3x small where the T265 dropped to medium confidence (covariance 0.1
+in place of 0.01). The step ratio kept 297 of 333 intervals (10% spread
+between them), and each walk then agreed with the model to 0.98-1.03, with
+the cameras 1.2-1.5 m above the ground plane. A dataset extracted before
+the positions were written has none: extract it again.
+
 ## Which cameras are a rig
 
 A camera is in a rig with a reference camera -- of the topics chosen, the first

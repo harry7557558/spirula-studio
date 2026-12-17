@@ -90,6 +90,7 @@ struct Telemetry {
     // The attitude's sense where the carrier states it: +1 it maps sensor
     // vectors into the world, -1 the reverse; 0 for the accelerometer to tell.
     int attitude_sense = 0;
+    std::vector<TelemetryVec> position;   // metres, in the attitude's world: an odometry's
     std::vector<TelemetryGps> gps;
     size_t gps_zero = 0;   // samples at 0, 0 -- a receiver with no fix -- dropped on read
     std::vector<TelemetryExposure> exposure;  // not sensor data: empty() ignores it

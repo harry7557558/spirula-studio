@@ -732,6 +732,12 @@ closed form and refines them together in one robust Levenberg-Marquardt solve:
   alongside is the check: 9.82 m/s² within 0.3° of up on a 118 s X5 walk;
 - **scale, heading and place** from the GPS log, interpolated at each frame
   and fitted exactly as `--metric-gps horizontal` fits EXIF.
+- **scale**, last of all, from an odometry's positions (a ROS bag's
+  odometry or pose topic standing in for an IMU): only where neither the
+  accelerometer nor the GPS gave one, as a real-time track drifts and slips.
+  It is the robust mean ratio of odometry to model steps over 0.5-3 s
+  (`gauge.txt` `scale odometry`); a camera track's metres or a
+  `--metric-positions` file still replaces it.
 
 What is missing or degenerate is refused by its own uncertainty rather than
 by a rule: a camera that only pans gets up and no scale, a stale phone fix

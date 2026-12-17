@@ -440,6 +440,7 @@ const spirula::i18n::Msg& noScaleReason(SensorNoScale r) {
         case SensorNoScale::NotAsked: return M::sensor_no_scale_not_asked;
         case SensorNoScale::ImuWeak: return M::sensor_no_scale_imu_weak;
         case SensorNoScale::GpsRefused: return M::sensor_no_scale_gps_refused;
+        case SensorNoScale::OdomWeak: return M::sensor_no_scale_odom_weak;
         case SensorNoScale::Disagree: return M::sensor_no_scale_disagree;
         case SensorNoScale::NoSource:
         case SensorNoScale::None: break;
@@ -519,6 +520,17 @@ void reportSensorGauge(size_t i, const SensorGaugeResult& r,
         L::out(Tag::Orient, M::sensor_gps_track_altitude,
                {caps[(size_t)track]->cap.path, L::num(r.gps.track_vertical_offsets[k], 3)});
     }
+    if (r.odom_tried) {
+        if (r.scale_from_odom)
+            L::out(Tag::Orient, M::sensor_scale_odom,
+                   {model, L::num(r.scale_odom, 6), L::num(100.0 * r.scale_odom_sigma, 2),
+                    (long long)r.odom_inliers, (long long)r.odom_intervals,
+                    L::num(100.0 * r.odom_spread, 1)});
+        else
+            L::err(Tag::Orient, M::sensor_scale_odom_weak,
+                   {model, (long long)r.odom_inliers, (long long)r.odom_intervals,
+                    L::num(100.0 * r.odom_spread, 1)});
+    }
     if (r.disagree)
         L::warn(Tag::Orient, M::sensor_disagree, {model, L::num(r.scale_imu, 6), L::num(r.scale_gps, 6)});
     if (!r.applied) return;
@@ -529,6 +541,7 @@ void reportSensorGauge(size_t i, const SensorGaugeResult& r,
     }
     const spirula::i18n::Msg& src = r.scale_from_imu && r.scale_from_gps ? M::sensor_src_both
                                     : r.scale_from_imu                    ? M::sensor_src_imu
+                                    : r.scale_from_odom                   ? M::sensor_src_odom
                                                                           : M::sensor_src_gps;
     L::out(Tag::Orient, M::sensor_done,
            {model, src.get(), L::num(r.T.scale, 6), L::num(100.0 * r.scale_sigma, 2),
@@ -895,6 +908,7 @@ bool fixGauge(std::vector<Reconstruction>& models, const SfmConfig& cfg,
                     gauge[i].metric = true;
                     gauge[i].scale = r.scale_from_imu && r.scale_from_gps ? "imu+gps"
                                      : r.scale_from_imu                   ? "imu"
+                                     : r.scale_from_odom                  ? "odometry"
                                                                          : "gps";
                     gauge[i].scale_sigma = r.scale_sigma;
                     if (r.place_from_gps) gauge[i].origin = r.origin;
@@ -991,8 +1005,8 @@ bool fixGauge(std::vector<Reconstruction>& models, const SfmConfig& cfg,
     };
     for (size_t i = 0; i < models.size() && readable && (gps || file); i++) {
         // A metric sensor frame settles the model; a second reference over it
-        // could only disagree with the one already applied.
-        if (gauge[i].metric) continue;
+        // could only disagree with the one already applied. Odometry is outranked.
+        if (gauge[i].metric && gauge[i].scale != "odometry") continue;
         MetricRef ref;
         if (file) {
             const MetricPairCounts pc = pairMetricRef(models[i], positions, ref);
@@ -1019,7 +1033,9 @@ bool fixGauge(std::vector<Reconstruction>& models, const SfmConfig& cfg,
             if (keepMapped(i)) continue;
             // A video's frames carry no EXIF fix; their GPS is the log the sensors fitted.
             const MetricFit& why = !file && fit.n == 0 && log_fit[i].n > 0 ? log_fit[i] : fit;
-            L::warn(Tag::Orient, M::metric_failed, {(long long)i, metricReason(why)});
+            const bool odom = gauge[i].metric && gauge[i].scale == "odometry";
+            L::warn(Tag::Orient, odom ? M::metric_failed_odometry : M::metric_failed,
+                    {(long long)i, metricReason(why)});
             continue;
         }
         applySim3(models[i], composeSim3(fit.T, pre));

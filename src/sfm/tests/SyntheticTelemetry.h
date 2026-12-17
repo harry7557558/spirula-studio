@@ -38,6 +38,10 @@ struct Scenario {
     bool no_accel = false;
     bool z_down_world = false;
     bool declare_up = false;
+    // An odometry's positions at 200 Hz in the attitude's world, off by
+    // `odometry_scale`, and at 0.4x for that fraction of every 20 s (a slip).
+    bool odometry = false;
+    double odometry_scale = 1.0, odometry_slip = 0;
     unsigned seed = 7;
     // A lift: from lift_at the walk stands still for lift_time seconds while
     // the floor rises lift_height metres. No height, no lift.
@@ -153,6 +157,22 @@ inline Telemetry synthesize(const Scenario& sc, const Mat3& R_ci) {
         t.accel.push_back({tv, am.x, am.y, am.z});
     }
     if (sc.declare_up) t.attitude_world_up[2] = sc.z_down_world ? -1.0 : 1.0;
+    if (sc.odometry) {
+        const Mat3 F = sc.z_down_world ? Mat3{1, 0, 0, 0, -1, 0, 0, 0, -1} : mat3Identity();
+        Mat3 R;
+        Vec3 prev, o;
+        poseAt(sc, -0.5, R, prev);
+        o = prev * sc.odometry_scale;
+        for (double ti = -0.5; ti <= sc.duration + 0.5; ti += 0.005) {
+            Vec3 p;
+            poseAt(sc, ti, R, p);
+            const bool slip = std::fmod(ti + 0.5, 20.0) < 20.0 * sc.odometry_slip;
+            o = o + (p - prev) * (sc.odometry_scale * (slip ? 0.4 : 1.0));
+            prev = p;
+            const Vec3 w = mul(F, o) + Vec3{N(rng), N(rng), N(rng)} * 0.01;
+            t.position.push_back({ti + sc.clock_offset, w.x, w.y, w.z});
+        }
+    }
     if (sc.gps) {
         const double lat0 = 43.66, lon0 = -79.39;
         const double Re = 6378137.0;

@@ -1,7 +1,7 @@
 #pragma once
 // Time-indexed queries over one video's telemetry: the IMU rotation between
 // two instants, the up direction at an instant, a pre-integration over an
-// interval, a GPS position at an instant. Every query takes video time
+// interval, a GPS or odometry position at an instant. Every query takes video time
 // (seconds from the first frame) and adds `time_offset` to reach the IMU
 // clock. Gyro and attitude are interchangeable rotation sources, so a DJI
 // file with no raw gyro answers the same questions as an Insta360.
@@ -66,7 +66,7 @@ public:
     bool init(const Telemetry& t, const TelemetryCheck& c, std::string& error) {
         using namespace timeline_detail;
         _gyro.clear(); _accel.clear(); _att.clear();
-        _q_plus.clear(); _q_minus.clear(); _gps.clear();
+        _q_plus.clear(); _q_minus.clear(); _gps.clear(); _pos.clear();
         _P = mat3Identity();
         _up_declared = false;
         _sense_stated = t.attitude_sense != 0;
@@ -74,9 +74,11 @@ public:
         _accel_rate = c.accel.rate_hz;
         for (const TelemetryVec& v : t.gyro) _gyro.push_back({v.t, {v.x, v.y, v.z}});
         for (const TelemetryVec& v : t.accel) _accel.push_back({v.t, {v.x, v.y, v.z}});
+        for (const TelemetryVec& v : t.position) _pos.push_back({v.t, {v.x, v.y, v.z}});
         auto by_t = [](const Stamped& a, const Stamped& b) { return a.t < b.t; };
         std::stable_sort(_gyro.begin(), _gyro.end(), by_t);
         std::stable_sort(_accel.begin(), _accel.end(), by_t);
+        std::stable_sort(_pos.begin(), _pos.end(), by_t);
 
         if (t.orientation_axes.size() == 3) {
             _P = {0, 0, 0, 0, 0, 0, 0, 0, 0};
@@ -161,6 +163,7 @@ public:
         return hasRotation() && _accel_rate >= 20 && _accel.size() >= 2;
     }
     bool hasGps() const { return _gps_usable; }
+    bool hasPositions() const { return _pos.size() >= 2; }
     double imuFirst() const { return _use_gyro ? _gyro.front().t : _use_att ? _att.front().t : 0; }
     double imuLast() const { return _use_gyro ? _gyro.back().t : _use_att ? _att.back().t : 0; }
     bool coversImu(double t) const {
@@ -265,6 +268,18 @@ public:
         return true;
     }
 
+    // An odometry's position at video time t, in metres. False beyond its
+    // samples or across a gap over `max_gap` seconds.
+    bool positionAt(double t, Vec3& out, double max_gap = 0.25) const {
+        const double ti = t + time_offset;
+        auto it = std::lower_bound(_pos.begin(), _pos.end(), ti,
+                                   [](const Stamped& s, double x) { return s.t < x; });
+        if (it == _pos.end()) return false;
+        if (it->t == ti) { out = it->v; return true; }
+        if (it == _pos.begin() || it->t - (it - 1)->t > max_gap) return false;
+        return interpolate(_pos, ti, out);
+    }
+
 private:
     struct Stamped {
         double t;
@@ -274,7 +289,7 @@ private:
         double t;
         Quat q;
     };
-    std::vector<Stamped> _gyro, _accel;
+    std::vector<Stamped> _gyro, _accel, _pos;
     std::vector<StampedQuat> _att;
     mutable std::vector<Quat> _q_plus, _q_minus;   // cumulative gyro orientation per sample
     std::vector<TelemetryGps> _gps;

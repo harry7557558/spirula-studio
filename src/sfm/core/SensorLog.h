@@ -6,6 +6,7 @@
 //   spirula-sensors 1
 //   camera /cam0/image_raw      fps 20      f 0.05 (a frame, in stem order)
 //   g t x y z (rad/s)   a t x y z (m/s^2)   q t w x y z   p t unix lat lon alt
+//   o t x y z (an odometry's position in metres, in q's world)
 //   attitude 1 (q maps sensor into world; -1 the reverse)   up 0 0 1 (in that world)
 //   lens -1 opencv W H fx fy cx cy k1 k2 k3 k4 k5 p1 p2 d1 d2 d3
 //

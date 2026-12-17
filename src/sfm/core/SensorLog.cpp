@@ -92,6 +92,9 @@ bool sensor_log_read(const char* text, size_t n, Telemetry& out,
         } else if (key == "q") {
             ok = l.nums(v, 5);
             if (ok) out.orientation.push_back({v[0], v[1], v[2], v[3], v[4]});
+        } else if (key == "o") {
+            ok = l.nums(v, 4);
+            if (ok) out.position.push_back({v[0], v[1], v[2], v[3]});
         } else if (key == "p") {
             ok = l.nums(v, 7);
             if (ok) {
@@ -154,7 +157,9 @@ bool sensor_log_read(const char* text, size_t n, Telemetry& out,
 
 std::string sensor_log_text(const Telemetry& t, const std::vector<LensCalibration>& lenses) {
     std::string o = "spirula-sensors 1\n";
-    o.reserve(64 * (t.frame_times.size() + t.gyro.size() + t.accel.size() + t.orientation.size()) + 1024);
+    o.reserve(64 * (t.frame_times.size() + t.gyro.size() + t.accel.size() + t.orientation.size() +
+                    t.position.size()) +
+              1024);
     if (!t.camera.empty()) o += "camera " + t.camera + "\n";
     if (t.video_fps > 0) put(o, "fps %.9g\n", t.video_fps);
     if (t.video_duration > 0) put(o, "duration %.9g\n", t.video_duration);
@@ -171,6 +176,7 @@ std::string sensor_log_text(const Telemetry& t, const std::vector<LensCalibratio
     for (const TelemetryVec& v : t.gyro) put(o, "g %.6f %.7g %.7g %.7g\n", v.t, v.x, v.y, v.z);
     for (const TelemetryVec& v : t.accel) put(o, "a %.6f %.7g %.7g %.7g\n", v.t, v.x, v.y, v.z);
     for (const TelemetryQuat& q : t.orientation) put(o, "q %.6f %.7g %.7g %.7g %.7g\n", q.t, q.w, q.x, q.y, q.z);
+    for (const TelemetryVec& v : t.position) put(o, "o %.6f %.4f %.4f %.4f\n", v.t, v.x, v.y, v.z);
     for (const TelemetryGps& g : t.gps)
         put(o, "p %.6f %.6f %.9f %.9f %.4f %d %d\n", g.t, g.unix_time, g.lat, g.lon, g.alt, g.has_alt ? 1 : 0,
             g.fix ? 1 : 0);

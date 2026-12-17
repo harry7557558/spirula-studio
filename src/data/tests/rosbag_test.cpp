@@ -653,13 +653,14 @@ void check_name_and_attitude() {
         const double a = 0.5 * k * 3.14159265358979 / 180.0;   // a degree a pose, about z
         p.q[2] = std::sin(a * 0.5);
         p.q[3] = std::cos(a * 0.5);
+        p.p[0] = 0.02 * k;
         odom.poses.push_back(p);
     }
     rb::TopicScan still = odom;
     still.topic = "/pose";
     still.role = rb::Role::Pose;
     still.timing.rate_hz = 400;
-    for (rb::PoseSample& p : still.poses) p.q[2] = 0, p.q[3] = 1;
+    for (rb::PoseSample& p : still.poses) p.q[2] = 0, p.q[3] = 1, p.p[0] = 0;
     s.topics = {still, odom};
     check(rb::default_imu(s) == 1, "no IMU: the odometry that turns");
     check(rb::imu_role(s, 0) && rb::imu_role(s, 1), "odometry and poses may stand in for an IMU");
@@ -670,6 +671,19 @@ void check_name_and_attitude() {
     imu.timing.rate_hz = 100;
     s.topics.push_back(imu);
     check(rb::default_imu(s) == 2, "an IMU before odometry");
+
+    rb::TopicScan cam;
+    cam.topic = "/fisheye1/image_raw";
+    cam.role = rb::Role::Camera;
+    cam.timing.rate_hz = 30;
+    for (int k = 0; k < 4; k++) cam.stamps.push_back(k * 33000000LL);
+    s.topics.push_back(cam);
+    const sfm::Telemetry moving = rb::bag_telemetry(s, 3, 1, -1);
+    check(moving.orientation.size() == 20 && moving.position.size() == 20 &&
+              std::fabs(moving.position[19].x - 0.38) < 1e-9 && moving.attitude_sense == 1,
+          "odometry: attitude and positions");
+    const sfm::Telemetry fixed = rb::bag_telemetry(s, 3, 0, -1);
+    check(fixed.orientation.size() == 20 && fixed.position.empty(), "a pose that never moves: no positions");
 }
 
 int main() {

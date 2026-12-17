@@ -100,12 +100,16 @@ int run(int, char**) {
     odo.orientation = {{0.0, 1, 0, 0, 0}, {0.01, 0.9999, 0.01, 0, 0}};
     odo.attitude_sense = 1;
     odo.attitude_world_up[2] = 1;
+    odo.position = {{0.0, 1.5, -2.25, 1234567.1234}, {0.01, 1.5, -2.0, 1234567.5}};
     const std::string odo_text = sfm::sensor_log_text(odo, {});
     sfm::Telemetry odo_back;
     check(sfm::sensor_log_read(odo_text.data(), odo_text.size(), odo_back, nullptr, err) &&
               odo_back.attitude_sense == 1 && odo_back.attitude_world_up[0] == 0 &&
               odo_back.attitude_world_up[2] == 1 && odo_back.orientation.size() == 2,
           "attitude sense and world up");
+    check(odo_back.position.size() == 2 && odo_back.position[1].y == -2.0 &&
+              close_to(odo_back.position[0].z, 1234567.1234, 1e-3),
+          "odometry positions");
     const sfm::TelemetryCheck oc = sfm::telemetry_check(odo_back);
     check(oc.attitude_is_sensor_to_world && oc.imu_usable, "a stated sense and up need no accelerometer");
 

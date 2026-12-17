@@ -1545,7 +1545,8 @@ starting lens, an uncalibrated topic named as a fisheye (`fisheye`,
 camera keeps its own model, so a bag of fisheye, pinhole and 360 cameras
 reconstructs as one scene; in the GUI each has a row under **Camera / lens**.
 With no IMU, an odometry topic's orientation stands in for one (a T265's
-`/odom/sample`).
+`/odom/sample`), and its positions give the metric scale where nothing else
+does.
 
 | flag | |
 |---|---|
