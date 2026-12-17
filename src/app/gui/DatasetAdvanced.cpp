@@ -682,6 +682,7 @@ std::vector<LensRow> GuiApp::lens_table_rows() {
 std::vector<LensResolved> GuiApp::resolve_lens_table(const std::vector<LensRow>& rows) {
     // Only a file that states a calibration is worth a fit.
     const FactoryLookup factory = [this](const PrepInput& in, const LensRow& r) -> const FactoryFit* {
+        if (in.is_bag) return _factory_lenses.get_bag(in, r.lens, r.model);
         if (!in.is_video && in.packed_lenses >= 2 && r.track >= 0) {
             auto it = _packed_first.find(in.path);
             if (it == _packed_first.end()) it = _packed_first.emplace(in.path, first_packed_photo(in.path)).first;
@@ -777,21 +778,27 @@ void GuiApp::draw_lens_table() {
         name_w = std::max(name_w, ImGui::CalcTextSize(shown[k].c_str()).x);
     }
 
+    // The factory switch only where some file states a calibration.
+    const bool factory_col =
+        std::any_of(res.begin(), res.end(), [](const LensResolved& r) { return r.has_factory; });
+    const int cols = factory_col ? 6 : 5;
     const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoSavedSettings;
-    if (!ImGui::BeginTable("##lens_table", 5, flags)) return;
+    if (!ImGui::BeginTable("##lens_table", cols, flags)) return;
     ui::TableSetupColumn(dmsg::lens_col_lens, ImGuiTableColumnFlags_WidthFixed, name_w);
+    if (factory_col) ui::TableSetupColumn(dmsg::lens_col_factory, ImGuiTableColumnFlags_WidthFixed);
     ui::TableSetupColumn(dmsg::lens_col_focal, ImGuiTableColumnFlags_WidthFixed, px(kFocalW));
     ui::TableSetupColumn(dmsg::focal_exact, ImGuiTableColumnFlags_WidthFixed);
     ui::TableSetupColumn(dmsg::lens_col_distortion, ImGuiTableColumnFlags_WidthStretch);
     ui::TableSetupColumn(dmsg::lens_col_centre, ImGuiTableColumnFlags_WidthFixed, px(kCentreW));
     ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
-    static const Msg* const kHelp[] = {&dmsg::lens_table_help, &dmsg::lens_col_focal_help,
-                                       &dmsg::focal_exact_help, &dmsg::lens_col_distortion_help,
-                                       &dmsg::lens_col_centre_help};
-    for (int c = 0; c < 5; c++) {
+    std::vector<const Msg*> helps = {&dmsg::lens_table_help, &dmsg::lens_col_focal_help,
+                                     &dmsg::focal_exact_help, &dmsg::lens_col_distortion_help,
+                                     &dmsg::lens_col_centre_help};
+    if (factory_col) helps.insert(helps.begin() + 1, &dmsg::lens_col_factory_help);
+    for (int c = 0; c < cols; c++) {
         if (!ImGui::TableSetColumnIndex(c)) continue;
         ImGui::TableHeader(ImGui::TableGetColumnName(c));
-        ui::help_on_hover(*kHelp[c]);
+        ui::help_on_hover(*helps[(size_t)c]);
     }
 
     // A box's tooltip: its value when the box is too narrow for it, what the
@@ -811,6 +818,7 @@ void GuiApp::draw_lens_table() {
             t += "\n\n" + (cell.shown == "^"         ? std::string(dmsg::lens_auto_above.get())
                             : cell.factory            ? i18n::format(dmsg::lens_auto_factory, {worst})
                             : cell.exif               ? std::string(dmsg::lens_auto_exif.get())
+                            : r.factory_off           ? std::string(dmsg::lens_auto_factory_off.get())
                             : r.factory_misfit_px > 0 ? i18n::format(dmsg::lens_auto_misfit, {worst})
                                                       : std::string(dmsg::lens_auto_none.get()));
         if (cell.factory && r.factory_max_px > kFactoryLoosePx)
@@ -875,6 +883,16 @@ void GuiApp::draw_lens_table() {
             ui::SetTooltipRaw(t);
         }
 
+        if (factory_col) {
+            ImGui::TableNextColumn();
+            bool on = !r.factory_off;
+            if (r.has_factory && ui::CheckboxRaw("##factory", &on)) {
+                if (k > 0) lens_prior(_sources, row).factory = on ? -1 : 0;
+                else _sfm_job.init_factory = on;
+            }
+            if (r.has_factory) ui::help_on_hover(dmsg::lens_col_factory_help);
+        }
+
         ImGui::TableNextColumn();
         std::string text;
         if (box("##focal", r.focal, text)) {
@@ -908,7 +926,10 @@ void GuiApp::draw_lens_table() {
             }
         }
         ImGui::EndDisabled();
-        ui::help_on_hover_disabled(dmsg::focal_exact_help);
+        if (r.focal_px > 0) ui::help_on_hover(dmsg::focal_exact_help);
+        else ui::help_on_hover_raw((std::string(dmsg::focal_exact_help.get()) + "\n\n" +
+                                    dmsg::focal_exact_needs_focal.get()).c_str(),
+                                   ImGuiHoveredFlags_AllowWhenDisabled);
 
         ImGui::TableNextColumn();
         if (box("##distortion", r.distortion, text))

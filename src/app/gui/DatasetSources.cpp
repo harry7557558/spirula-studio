@@ -6,9 +6,11 @@
 #include "app/LogLuts.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/Ui.h"
+#include "data/rosbag/BagScan.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Gui.h"
 #include "i18n/catalog/Lidar.h"
+#include "i18n/catalog/Rosbag.h"
 #include "i18n/catalog/SourcePreview.h"
 
 #include "imgui.h"
@@ -24,6 +26,7 @@ namespace i18n = spirula::i18n;
 namespace msg = spirula::i18n::msg::gui;
 namespace dmsg = spirula::i18n::msg::dataset;
 namespace ldmsg = spirula::i18n::msg::lidar;
+namespace rmsg = spirula::i18n::msg::rosbag;
 namespace svmsg = spirula::i18n::msg::preview;
 using spirula::i18n::Msg;
 
@@ -102,6 +105,41 @@ void GuiApp::mark_source_metadata_dirty() {
         }
     }
 }
+void GuiApp::adopt_bag_scan(PrepInput& s, std::shared_ptr<const spirula::rosbag::BagScan> scan) {
+    s.bag_scan = std::move(scan);
+    const bool first = s.video_tracks == 0;
+    s.video_tracks = (int)bag_folders(s).size();
+    spirula::rosbag::Choice c;
+    std::string error;
+    if (s.bag_scan && spirula::rosbag::choose(*s.bag_scan, s.bag.topics, "none", "none", false, c, error)) {
+        const spirula::rosbag::TopicScan& t = s.bag_scan->topics[(size_t)c.topics[0]];
+        if (t.width > 0 && t.height > 0) _input_size[s.path] = {t.width, t.height};
+    }
+    // Cameras triggered together start as a rig of their own, once; the lens
+    // as the CameraInfo (or the name) states it, unless one was chosen, and a
+    // fisheye with its lens border masked, as a 360 file's.
+    const bool chosen = !s.bag.models.empty();
+    bag_start_lenses(s);
+    if (!first) return;
+    if (bag_has_rig(s)) s.rig = kRigOwn;
+    const std::string model = bag_lens_model(s);
+    if (!model.empty() && !chosen && (s.camera_model.empty() || s.camera_model == default_lens(s)))
+        s.camera_model = model;
+    // Only the fisheyes of a bag that mixes lenses have their border cut.
+    const std::vector<std::string> folders = bag_folders(s);
+    const std::vector<std::string> lenses =
+        bag_folder_lenses(s, input_lens(_sources, (size_t)(&s - _sources.data()), _sfm_job.camera_model));
+    std::vector<std::string> fisheyes;
+    for (size_t k = 0; k < folders.size(); k++)
+        if (stated_fisheye(lenses[k])) fisheyes.push_back(folders[k]);
+    if (fisheyes.empty()) return;
+    _border_enable = true;
+    if (!s.stencil.empty()) return;
+    if (fisheyes.size() == folders.size()) s.stencil.detect_border = true;
+    else
+        for (const std::string& f : fisheyes) s.stencil.cameras[f].detect_border = true;
+}
+
 void GuiApp::pump_source_probes() {
     if (native_work_busy()) return;
     bool pending = false;
@@ -110,6 +148,15 @@ void GuiApp::pump_source_probes() {
         PrepInput& s = _sources[i];
         if (s.path.empty()) continue;
         const std::string path = s.path;
+        if (s.is_bag) {
+            const BagProbeInfo b = _bag_probe.get(path);
+            if (!b.done) pending = true;
+            else if (b.scan != s.bag_scan) {
+                adopt_bag_scan(s, b.scan);
+                pano_changed = true;
+            }
+            continue;
+        }
         const SourceProbeInfo info = _source_probe.get(path, _ffmpeg_exe, s.is_video);
         if (!info.done) {
             pending = true;
@@ -378,10 +425,10 @@ void photo_import_combo(PhotoImport* mode, bool no_in_place) {
 void GuiApp::draw_sensor_toggles(PrepInput& s) {
     std::error_code ec;
     if (s.path.empty() ||
-        (s.is_video ? !fs::is_regular_file(s.path, ec)
-                    : !fs::is_directory(s.path, ec)))
+        (s.is_bag ? !fs::exists(s.path, ec) : s.is_video ? !fs::is_regular_file(s.path, ec)
+                                                         : !fs::is_directory(s.path, ec)))
         return;
-    const TelemetryInfo t = _telemetry.get(s.path, s.is_video);
+    const TelemetryInfo t = s.is_bag ? bag_sensors(s.bag_scan.get(), s.bag) : _telemetry.get(s.path, s.is_video);
     if (!t.done) {
         ImGui::SameLine();
         ui::TextDisabled(dmsg::sensors_reading);
@@ -597,16 +644,32 @@ void GuiApp::draw_dataset_source() {
         // order in every language.
         const bool masked = !s.mask_dir.empty();
         if (_sources.size() > 1) {
-            const Msg& row = s.is_video
-                ? (masked ? dmsg::row_video_masks_to : dmsg::row_video_to)
+            const Msg& row = s.is_bag ? rmsg::row_bag_to
+                : s.is_video ? (masked ? dmsg::row_video_masks_to : dmsg::row_video_to)
                 : (masked ? dmsg::row_photos_masks_to : dmsg::row_photos_to);
             ui::TextDisabled(row, {s.subdir});
         } else {
-            ui::Text(s.is_video
+            ui::Text(s.is_bag ? rmsg::kind_bag
+                     : s.is_video
                          ? (masked ? dmsg::kind_video_file_masks
                                    : dmsg::kind_video_file)
                          : (masked ? dmsg::kind_photo_folder_masks
                                    : dmsg::kind_photo_folder));
+        }
+        if (s.is_bag) {
+            const BagProbeInfo b = _bag_probe.get(s.path);
+            ImGui::SameLine();
+            if (!b.done) {
+                ui::TextDisabled(rmsg::gui_reading, {(long long)std::lround(100.0 * b.progress)});
+            } else if (!b.error.empty()) {
+                ui::TextColored(kErr, rmsg::gui_unreadable);
+                if (ImGui::IsItemHovered()) ui::SetTooltipRaw(b.error);
+            } else if (bag_folders(s).empty()) {
+                ui::TextColored(kErr, rmsg::gui_no_cameras);
+            } else {
+                ui::TextDisabled(rmsg::gui_cameras, {(long long)bag_folders(s).size()});
+                ui::help_on_hover(rmsg::gui_cameras_help);
+            }
         }
         if (masked && ImGui::IsItemHovered())
             ui::SetTooltip(dmsg::existing_masks_tooltip, {s.mask_dir});
@@ -755,11 +818,19 @@ void GuiApp::draw_dataset_source() {
             ui::TextDisabled(dmsg::unfinished_run_detected);
         }
     }
+    // Frames made with the same settings are kept, the camera track with them.
+    if (prior.frames && !frames_in_dataset(_sfm_job.prep)) {
+        ui::Checkbox(dmsg::extract_again, &_redo_frames);
+        ui::help_on_hover(dmsg::extract_again_help);
+    }
     // A finished dataset in the output folder is reused unless its settings
     // differ, so a capture somebody else reconstructed can be given masks,
     // depth and normals. draw_dataset_plan lists what a run will do with it.
     if (prior.model) {
-        ui::Checkbox(dmsg::reconstruct_again, &_redo_model);
+        bool again = _redo_model || _redo_frames;
+        ImGui::BeginDisabled(_redo_frames);
+        if (ui::Checkbox(dmsg::reconstruct_again, &again)) _redo_model = again;
+        ImGui::EndDisabled();
         ui::help_on_hover(dmsg::reconstruct_again_help);
     }
 }

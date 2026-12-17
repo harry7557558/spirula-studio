@@ -5,6 +5,7 @@
 // SS_BUILD_SAM uses FrameExtract with native decode or software ffmpeg; builds
 // without it use disk candidates and fixed-area stencils.
 
+#include "app/BagSelect.h"
 #include "app/FfmpegVideo.h"
 #include "app/FrameClip.h"
 #include "app/FrameLook.h"
@@ -24,10 +25,16 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <vector>
+
+namespace spirula::rosbag {
+struct BagScan;
+struct TopicScan;
+}  // namespace spirula::rosbag
 
 namespace gui {
 
@@ -63,9 +70,10 @@ struct LensPrior {
     std::string distortion;   // the model's coefficients, "k1,k2,..."
     std::string centre;       // principal point offset from the centre, "dx,dy" px
     int exact = -1;           // -1 automatic, else 0 / 1
+    int factory = -1;         // -1 the file's calibration where it has one, 0 not
     bool operator==(const LensPrior& o) const {
         return focal == o.focal && distortion == o.distortion && centre == o.centre &&
-               exact == o.exact;
+               exact == o.exact && factory == o.factory;
     }
     bool empty() const { return *this == LensPrior{}; }
 };
@@ -216,6 +224,12 @@ struct PrepInput {
     // The laser scan these photographs came out of (LidarStep.h), "" for
     // anything else. Their drawn areas are the scan's, PrepJob::scan_stencils.
     std::string scan;
+    // A ROS bag, a file or a rosbag2 folder: a video whose camera topics are
+    // its lenses, a folder each (bag_folders). `is_video` is set too.
+    bool is_bag = false;
+    app::BagSelect bag;
+    // Not saved: what reading it found (BagProbe), null until then.
+    std::shared_ptr<const spirula::rosbag::BagScan> bag_scan;
     // Starting intrinsics by lens folder (lens_dirs, "" for a single lens), for
     // the Mapping table's rows after its first.
     std::map<std::string, LensPrior> lens_priors;
@@ -223,6 +237,8 @@ struct PrepInput {
     // camera track starts from (GuiApp::sync_dataset_jobs). 0 = none given.
     float track_focal_px = 0.0f;
     bool track_focal_exact = false;
+    // ... and false where the file states a calibration that row does not use.
+    bool track_factory = true;
 };
 
 // The unwrap `in` is read with: the job's, with this file's own mode and
@@ -293,12 +309,14 @@ inline float group_focal(const std::vector<PrepInput>& in, const CameraGroup& g)
     return f > 0 ? f : in[g.input].focal_factor;
 }
 
-// The model each row is actually fitted with. An EMPTY model means "the same
-// as the row above" -- a dozen clips off one camera are one decision -- and the
-// first row, having none above it, falls back to `fallback`.
+// The model each row is fitted with. EMPTY is "the same as the row above" -- a
+// dozen clips off one camera are one decision -- the first's being `fallback`;
+// a bag's later cameras are rows below its own (bag_folder_lenses).
 std::vector<std::string> camera_group_models(const std::vector<PrepInput>& inputs,
                                              const std::vector<CameraGroup>& groups,
                                              const std::string& fallback);
+// ... input `at`'s own row's.
+std::string input_lens(const std::vector<PrepInput>& inputs, size_t at, const std::string& fallback);
 
 // What a folder of photos does on its way into the dataset. Only `InPlace`
 // leaves it pointing at a folder outside itself, saved in the dataset record.
@@ -532,6 +550,10 @@ inline std::string input_lut(const PrepJob& job, const PrepInput& in) {
     return input_lut(job.inputs, input_index(job, in));
 }
 
+inline std::string input_lens(const PrepJob& job, const PrepInput& in) {
+    return input_lens(job.inputs, input_index(job, in), job.lens_model);
+}
+
 // The rule PrepJob's settings make (app/FramePick.h). Similar frames are one
 // of its settings: nothing is left out unless skip_blurry is on.
 inline app::PickRule pick_rule(const PrepJob& job) {
@@ -652,11 +674,40 @@ const Backends& backends();
 
 // Video container extensions the GUI offers, in the file dialog and for
 // drag-and-drop. Sized here so a range-for over it works from another TU.
-inline constexpr int kNumVideoExtensions = 18;
+inline constexpr int kNumVideoExtensions = 21;
 extern const char* const kVideoExtensions[kNumVideoExtensions];
 
 // Does this path name one of them? (Extension only; the file need not exist.)
 bool is_video_path(const std::string& path);
+// A ROS bag: a .bag, .mcap or .db3 by its name, or a rosbag2 folder.
+bool is_bag_path(const std::string& path);
+// The folders a bag input's camera topics go to, in order; none before its scan.
+std::vector<std::string> bag_folders(const PrepInput& in);
+// The topic a bag's folder comes from when its CameraInfo is used (the first
+// calibrated one for ""), else nullptr.
+const spirula::rosbag::TopicScan* bag_folder_topic(const PrepInput& in, const std::string& folder);
+// The camera topic a bag's folder comes from, nullptr for none.
+const spirula::rosbag::TopicScan* bag_camera_topic(const PrepInput& in, const std::string& folder);
+// The first camera's model, by its CameraInfo or its name (rosbag::topic_lens_model),
+// which the input's lens starts as; "" when neither says.
+std::string bag_lens_model(const PrepInput& in);
+// The model each camera folder is fitted with, in bag_folders order: the first
+// is the input's row, `own`; a later one its BagSelect::models entry, an empty
+// one being "same as above".
+std::vector<std::string> bag_folder_lenses(const PrepInput& in, const std::string& own);
+std::string bag_folder_lens(const PrepInput& in, const std::string& folder, const std::string& own);
+// Gives each later camera with no entry yet what its topic states, else "same
+// as above", or opencv below one that states a model.
+void bag_start_lenses(PrepInput& in);
+// After the cameras it writes changed from `before`, each keeps its lens.
+void bag_keep_lenses(PrepInput& in, const app::BagSelect& before, const std::string& own);
+// Whether any two of the cameras it writes were triggered together.
+bool bag_has_rig(const PrepInput& in);
+// Its rigs as their folders, when it makes any (app::BagSelect::rig).
+std::vector<std::vector<std::string>> bag_rigs(const PrepInput& in);
+// Where its sensor logs and manifest.yaml go: <ws>/sensors/<subdir or images>.
+std::string bag_sensor_dir(const std::string& workspace, const PrepInput& in);
+
 // A dual-fisheye file (Insta360 .insv, DJI .osv, Xtra .xtv): two video tracks,
 // one per lens, and a lens the default camera model does not fit.
 bool is_dual_fisheye_path(const std::string& path);

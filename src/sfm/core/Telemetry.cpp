@@ -8,6 +8,7 @@
 
 #include "core/KandaoBox.h"
 #include "sfm/core/DjiSrt.h"
+#include "sfm/core/SensorLog.h"
 #include "sfm/geometry/LinAlg.h"
 
 #include <algorithm>
@@ -34,6 +35,7 @@ const char* telemetry_carrier_name(TelemetryCarrier c) {
         case TelemetryCarrier::Camm:     return "CAMM track";
         case TelemetryCarrier::Kandao:   return "Kandao kvar box";
         case TelemetryCarrier::DjiSrt:   return "DJI SRT subtitles";
+        case TelemetryCarrier::SensorLog: return "sensor log";
         default:                         return "none";
     }
 }
@@ -46,6 +48,7 @@ const char* telemetry_carrier_token(TelemetryCarrier c) {
         case TelemetryCarrier::Camm:     return "camm";
         case TelemetryCarrier::Kandao:   return "kandao";
         case TelemetryCarrier::DjiSrt:   return "dji-srt";
+        case TelemetryCarrier::SensorLog: return "sensor-log";
         default:                         return "none";
     }
 }
@@ -1609,6 +1612,14 @@ bool read_carrier(const Source& src, Telemetry& out, std::string& error,
         const TelemetryRead read = [&](uint64_t off, void* dst, size_t n) { return src.read(off, dst, n); };
         return srt_read(src.size(), read, out, error);
     }
+    if (head_n && sensor_log_detect(head, head_n)) {
+        std::vector<uint8_t> text;
+        if (!src.readVec(0, (size_t)src.size(), text)) {
+            error = "cannot read the sensor log";
+            return false;
+        }
+        return sensor_log_read((const char*)text.data(), text.size(), out, nullptr, error);
+    }
     Movie mv;
     bool is_mp4 = false;
     const bool have_movie = read_movie(src, mv, is_mp4, error);
@@ -2398,6 +2409,17 @@ std::vector<LensCalibration> kandao_track_lenses(const Source& src, const Movie&
 }
 
 std::vector<LensCalibration> lenses_of(const Source& src) {
+    uint8_t head[32];
+    const size_t head_n = (size_t)std::min<uint64_t>(sizeof head, src.size());
+    if (head_n && src.read(0, head, head_n) && sensor_log_detect(head, head_n)) {
+        std::vector<uint8_t> text;
+        Telemetry t;
+        std::vector<LensCalibration> lenses;
+        std::string err;
+        if (src.readVec(0, (size_t)src.size(), text))
+            sensor_log_read((const char*)text.data(), text.size(), t, &lenses, err);
+        return lenses;
+    }
     Movie mv;
     bool is_mp4 = false;
     std::string error;
@@ -2614,6 +2636,7 @@ TelemetryCheck telemetry_check(const Telemetry& t) {
                     c.warnings.push_back(fmt("accel rotated by the attitude is not a fixed world vector (%.1f deg spread either sense)", c.accel_in_world_spread_deg));
             }
         }
+        if (t.attitude_sense != 0) c.attitude_is_sensor_to_world = t.attitude_sense > 0;
     }
     if (!t.gravity.empty() && !t.accel.empty()) {
         std::vector<double> ang;
@@ -2683,6 +2706,13 @@ TelemetryCheck telemetry_check(const Telemetry& t) {
                    std::fabs(c.accel_norm_median - kG) <= 0.2 * kG &&
                    c.accel.non_monotonic == 0 && c.accel.non_finite == 0 &&
                    (dur <= 0 || (c.accel.t_first <= 1.0 && c.accel.t_last >= dur - 1.0));
+    // An attitude that states its sense and its world's up (odometry) gives
+    // the turns and the up an accelerometer would have.
+    const double* up = t.attitude_world_up;
+    if (!c.imu_usable && t.attitude_sense != 0 && (up[0] != 0 || up[1] != 0 || up[2] != 0))
+        c.imu_usable = c.orientation.count > 1 && c.orientation.non_monotonic == 0 &&
+                       c.orientation.non_finite == 0 && c.orientation_norm_err <= 0.01 &&
+                       (dur <= 0 || (c.orientation.t_first <= 1.0 && c.orientation.t_last >= dur - 1.0));
     // One outage in a long walk is not a stale log: 74 s of no update inside
     // an 18-minute campus walk still left 1.6 km of usable path.
     const double hold_limit = std::max(30.0, 0.2 * dur);

@@ -208,6 +208,21 @@ PreviewInput GuiApp::source_preview_input() const {
     if (i < 0) return in;
     const PrepInput& s = _sources[(size_t)i];
     std::error_code ec;
+    if (s.is_bag) {
+        if (s.path.empty() || !fs::exists(s.path, ec)) return in;
+        const BagProbeInfo b = _bag_probe.get(s.path);
+        in.kind = PreviewInput::Kind::Bag;
+        in.path = s.path;
+        in.bag = b.bag;
+        in.bag_scan = b.scan;
+        in.bag_error = b.error;
+        in.bag_progress = b.progress;
+        in.bag_select = s.bag;
+        in.kept_fps = _sfm_job.prep.track_camera ? -1.0f : input_fps(_sources, _sfm_job.prep.video_fps, (size_t)i);
+        in.tracking = _sfm_job.prep.track_camera;
+        in.clip_locked = dataset_busy();
+        return in;
+    }
     if (s.path.empty() || (s.is_video ? !fs::is_regular_file(s.path, ec)
                                       : !fs::is_directory(s.path, ec)))
         return in;
@@ -289,7 +304,7 @@ void GuiApp::draw_source_preview(float height) {
     if (!_native_device_frozen && !_source_gpu_asked && !native_work_busy()) {
         const int i = selected_source();
         if (selected_scan() < 0 && i >= 0 && _sources[(size_t)i].is_video &&
-            preview_source((size_t)i).builtin_decode) {
+            !_sources[(size_t)i].is_bag && preview_source((size_t)i).builtin_decode) {
             _source_gpu_asked = true;
             if (freeze_native_device()) update_source_preview_gpu();
         }
@@ -313,16 +328,27 @@ void GuiApp::draw_source_preview(float height) {
     _source_view.set_mask_preview_open(_segment.is_open());
     const int i = selected_source();
     PrepInput* sel = i >= 0 ? &_sources[(size_t)i] : nullptr;
-    PrepInput* video = sel && sel->is_video ? sel : nullptr;
+    PrepInput* video = sel && sel->is_video && !sel->is_bag ? sel : nullptr;
+    // What a bag writes is settled once its frames are being made.
+    PrepInput* bag = sel && sel->is_bag && !dataset_busy() ? sel : nullptr;
     // A photo folder has lenses to pick from only in a packed .insp's frames.
     PrepInput* lenses =
         video || (sel && sel->packed_lenses == 2 && sel->subcameras.empty()) ? sel : nullptr;
+    PrepInput* clip = video ? video : sel && sel->is_bag ? sel : nullptr;
     ImGui::BeginChild("##sourcepreview", ImVec2(0, h));
+    const app::BagSelect bag_before = bag ? bag->bag : app::BagSelect{};
     const SourcePreview::Result r =
-        _source_view.draw(ImGui::GetContentRegionAvail().y, video ? &video->clip_start : nullptr,
-                          video ? &video->clip_end : nullptr,
-                          lenses ? &lenses->active_lens : nullptr);
+        _source_view.draw(ImGui::GetContentRegionAvail().y, clip ? &clip->clip_start : nullptr,
+                          clip ? &clip->clip_end : nullptr,
+                          lenses ? &lenses->active_lens : nullptr, bag ? &bag->bag : nullptr);
     ImGui::EndChild();
+    if (r.bag_changed && bag) {
+        if (_segment.is_open() || _geometry_panel.is_open()) close_native_previews();
+        // Each camera keeps its lens, whichever topic is now first.
+        bag_keep_lenses(*bag, bag_before, input_lens(_sources, (size_t)i, _sfm_job.camera_model));
+        adopt_bag_scan(*bag, bag->bag_scan);
+        refresh_sources();
+    }
     if (_segment.is_open() && _mask_preview_scan < 0 &&
         selected_source() == _mask_preview_input && _source_view.take_selection_changed()) {
         if (const std::optional<PreviewFrame> f = _source_view.selected_frame())
@@ -366,12 +392,12 @@ void GuiApp::draw_source_preview(float height) {
             });
         }
     }
-    if (r.clip_changed && video) {
+    if (r.clip_changed && clip) {
         // Frames offered by an open mask preview, and clicks drawn on them,
         // were placed in the old clip.
         if (_segment.is_open() || _geometry_panel.is_open()) close_native_previews();
-        if (drop_clicks(*video, [](const MaskClick&) { return true; }))
-            log(i18n::format(svmsg::log_clicks_dropped_clip, {video->path}));
+        if (drop_clicks(*clip, [](const MaskClick&) { return true; }))
+            log(i18n::format(svmsg::log_clicks_dropped_clip, {clip->path}));
     }
 }
 

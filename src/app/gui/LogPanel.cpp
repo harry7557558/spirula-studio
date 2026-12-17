@@ -116,6 +116,7 @@ void GuiApp::write_run_settings(std::ofstream& f) {
     line("mapper", std::to_string(j.mapper));
     line("init_focal_px", cfg_str(j.init_focal_px));
     if (j.init_focal_exact) line("init_focal_exact", "true");
+    if (!j.init_factory) line("init_factory", "false");
     if (!j.init_distortion.empty()) line("init_distortion", j.init_distortion);
     if (!j.init_centre.empty()) line("init_centre", j.init_centre);
     line("distortion_refine", std::to_string(j.distortion_refine));

@@ -11,6 +11,7 @@
 // written every `skip` -- and files are named by source frame index whichever
 // decoder ran.
 
+#include "app/BagSelect.h"
 #include "app/FrameClip.h"
 #include "app/FrameLook.h"
 #include "app/FrameMask.h"
@@ -102,6 +103,9 @@ struct FrameExtractJob : FrameLook {
     // of them. Empty lets the run measure and plan its own.
     std::vector<int64_t> plan;
 
+    BagSelect bag;
+    float bag_fps = 0.0f;          // target rate per group; 0 uses skip
+
     // Masking. Empty model = no masks.
     sam::MaskOptions mask;
     bool  write_overlay = false;   // debug overlays next to the masks
@@ -125,6 +129,7 @@ struct FrameExtractStats {
     int    tracks = 1;
     int    encoder_threads = 0;
     int    write_failures = 0;
+    std::string manifest;            // a bag's manifest.yaml (app/BagDecode.h); "" otherwise
 };
 
 struct FrameExtractSinks {

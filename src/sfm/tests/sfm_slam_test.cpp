@@ -1360,15 +1360,19 @@ static void testAlongSequence() {
     CameraSetup cs;
     cs.cameras[1] = Camera::defaultFor(1, 640, 480, 500, CamModel::Radial);
     cs.cameras[2] = Camera::defaultFor(2, 640, 480, 420, CamModel::Radial);
-    cs.focal_given = cs.focal_known = {1, 2};
+    cs.cameras[3] = Camera::defaultFor(3, 640, 480, 450, CamModel::Radial);
+    cs.focal_given = cs.focal_known = {1, 2, 3};
     cs.held = {2};
-    cs.ids = {1, 2};
+    cs.focal_from[1] = FocalFrom::Track;
+    cs.ids = {1, 2, 3};
     MatchesDatabase mdb;
-    mdb.images.resize(2);
+    mdb.images.resize(3);
     storeCameraSetup(mdb, cs);
     CameraSetup back;
     check(loadCameraSetup(mdb, back) && back.held == cs.held && back.focal_known == cs.focal_known,
           "a camera given as exact is still held after the match database");
+    check(back.focal_from.at(1) == FocalFrom::Track && back.focal_from.at(3) == FocalFrom::Unrecorded,
+          "where a focal came from survives the match database");
 }
 
 // A video cut out of a longer recording keeps the whole sensor log: where it

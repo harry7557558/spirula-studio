@@ -55,12 +55,14 @@ endfunction()
 # ss_collect_sources(<out_var>) -- everything the CUDA `csrc` lib compiles.
 function(ss_collect_sources out_var)
     _ss_expand_section(cuda result)
-    set(${out_var} ${result} PARENT_SCOPE)
+    _ss_expand_section(rosbag rosbag)
+    set(${out_var} ${result} ${rosbag} PARENT_SCOPE)
 endfunction()
 
 # ss_collect_portable_sources(<out_var>) -- the CUDA-free subset compiled as
 # csrc_portable by the Vulkan build.
 function(ss_collect_portable_sources out_var)
     _ss_expand_section(portable result)
-    set(${out_var} ${result} PARENT_SCOPE)
+    _ss_expand_section(rosbag rosbag)
+    set(${out_var} ${result} ${rosbag} PARENT_SCOPE)
 endfunction()

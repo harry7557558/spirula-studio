@@ -144,6 +144,10 @@ list(APPEND SS_TOOL_SOURCES
      ${SS_SRC}/app/DepthPng.cpp)
 list(APPEND SS_TOOL_DEFS SS_TOOL_E57=1)
 
+# ---- what a ROS bag holds: host only, both backends ----
+list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/rosbag_main.cpp)
+list(APPEND SS_TOOL_DEFS SS_TOOL_ROSBAG=1)
+
 # ---- fiducial marker tool: detect, align, crop ----
 list(APPEND SS_TOOL_SOURCES ${SS_SRC}/app/cli/marker_main.cpp)
 list(APPEND SS_TOOL_DEFS SS_TOOL_MARKER=1)
@@ -186,6 +190,7 @@ if(SS_BUILD_SAM)
          ${SS_SRC}/app/cli/sam_main.cpp
          ${SS_SRC}/app/cli/sam_extract.cpp
          ${SS_SRC}/app/FrameExtract.cpp
+         ${SS_SRC}/app/BagDecode.cpp
          ${SS_SRC}/app/FrameDecodeFfmpeg.cpp
          ${SS_SRC}/app/FfmpegVideo.cpp
          ${SS_SRC}/app/Pano360Probe.cpp)
@@ -448,6 +453,7 @@ if(SS_SEPARATE_TOOLS)
             "SS_TOOL_SFM=1" "ss_sfm;ss_inference_worker")
     endif()
     if(SS_BUILD_SAM)
+        _ss_expand_section(rosbag _rosbag_src)
         set(_sam_src ${SS_SRC}/app/cli/sam_main.cpp ${SS_SRC}/app/CubeLut.cpp
                      ${SS_SRC}/app/LogLuts.cpp
                      ${SS_SRC}/app/FrameMask.cpp
@@ -456,8 +462,9 @@ if(SS_SEPARATE_TOOLS)
                      ${SS_SRC}/app/FrameLook.cpp ${SS_SRC}/app/FrameMotion.cpp
                      ${SS_SRC}/app/FrameSharpness.cpp ${SS_SRC}/app/Pano360.cpp
                      ${SS_SRC}/app/cli/sam_extract.cpp ${SS_SRC}/app/FrameExtract.cpp
+                     ${SS_SRC}/app/BagDecode.cpp
                      ${SS_SRC}/app/FrameDecodeFfmpeg.cpp ${SS_SRC}/app/FfmpegVideo.cpp
-                     ${SS_SRC}/app/Pano360Probe.cpp)
+                     ${SS_SRC}/app/Pano360Probe.cpp ${_rosbag_src})
         set(_sam_lib ss_mask_worker ss_sam ss_blur ss_license)
         if(SS_ENABLE_PATENTED)
             list(APPEND _sam_src ${SS_SRC}/app/FrameDecodeVulkan.cpp)
@@ -482,6 +489,8 @@ foreach(test_src ${SS_CORE_TESTS})
     ss_configure_app(${test_name})
 endforeach()
 
+add_test(NAME rosbag_test COMMAND rosbag_test)
+set_tests_properties(rosbag_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 add_test(NAME security_colmap_binary_extent COMMAND security_colmap_binary_extent)
 set_tests_properties(security_colmap_binary_extent PROPERTIES LABELS "cpu;headless" TIMEOUT 15)
 
@@ -940,6 +949,7 @@ if(SS_BUILD_GUI)
             ${SS_DATASET_PREP_TEST_SOURCES}
             ${SS_SRC}/app/AppPaths.cpp
             ${SS_SRC}/app/FrameExtract.cpp
+            ${SS_SRC}/app/BagDecode.cpp
             ${SS_SRC}/app/FrameDecodeFfmpeg.cpp)
         ss_configure_app(dataset_prep_streaming_test)
         target_compile_definitions(dataset_prep_streaming_test PRIVATE
@@ -947,6 +957,9 @@ if(SS_BUILD_GUI)
         target_link_libraries(dataset_prep_streaming_test PRIVATE ss_mask_worker ss_sam ss_blur)
         add_test(NAME dataset_mask_resume_complete_test COMMAND dataset_prep_streaming_test --complete-only)
         set_tests_properties(dataset_mask_resume_complete_test PROPERTIES LABELS "cpu;headless" TIMEOUT 30)
+        add_test(NAME dataset_rosbag_extract_test COMMAND dataset_prep_streaming_test --rosbag-only)
+        set_tests_properties(dataset_rosbag_extract_test PROPERTIES
+            LABELS "vulkan;headless" TIMEOUT 60 SKIP_RETURN_CODE 77)
         if(SS_ENABLE_PATENTED)
             target_sources(dataset_prep_streaming_test PRIVATE
                 ${SS_SRC}/app/FrameDecodeVulkan.cpp)

@@ -1335,7 +1335,13 @@ A focal given by hand is where that starts (`--slam-focal <px>`, with
 `--slam-fisheye`; in the GUI the input's lens model and the focal of its
 first row under Advanced > Mapping > "Starting intrinsics"), and
 is held as given with `--slam-lens-exact` (the GUI's "Exact" beside it),
-which the reconstruction then holds too. Areas drawn as never scene (the
+which the reconstruction then holds too. A fisheye said without a focal
+(`--slam-fisheye` alone, or a fisheye lens model in the GUI) has the pass
+search fisheyes only. That table's Factory switch, on a row whose file
+states a calibration, sets the file's calibration aside for the track and
+the reconstruction both. The frames are extracted again when the lens
+model, the focal or that switch changes, since the track goes with them;
+"Extract frames again" beside "Reconstruct again" forces it. Areas drawn as never scene (the
 fixed areas of an input, `--slam-mask` with shapes as `sam mask --shape`
 spells them or a saved `.svg`) are not followed either, nor the camera body
 a DJI `.OSV` or Xtra `.XTV` outlines. Such a video is followed across a
@@ -1522,6 +1528,38 @@ built-in decoder. The same rule sorts a folder of photographs (camera folders
 holding the same file names are a rig, judged and moved whole), and a finished
 dataset can be sorted again by a tighter rule without reconstructing it:
 docs/notes/dataset-rerun.md.
+
+## ROS bags
+
+A ROS 1 `.bag`, an `.mcap` or a rosbag2 folder is an input like a video:
+`spirula rosbag <bag>` lists its topics, rates, clocks and what is wrong with
+their stamps, and `spirula sam extract <bag>` writes each camera topic to its
+own folder under `images/`, with every frame option a video has. The IMU and
+GNSS go into one sensor log per topic under `sensors/`, beside a
+`manifest.yaml` for `spirula sfm --manifest`: the reconstruction and the
+camera tracker read them as they read a video's. Cameras triggered together
+share their frame names and become a rig; a CameraInfo becomes the topic's
+starting lens, an uncalibrated topic named as a fisheye (`fisheye`,
+`t265`) starts as OPENCV_FISHEYE, and a 2:1 one named as a panorama
+(`equirect`, `panorama`, `360`, `theta`) as an equirectangular panorama. Each
+camera keeps its own model, so a bag of fisheye, pinhole and 360 cameras
+reconstructs as one scene; in the GUI each has a row under **Camera / lens**.
+With no IMU, an odometry topic's orientation stands in for one (a T265's
+`/odom/sample`), and its positions give the metric scale where nothing else
+does.
+
+| flag | |
+|---|---|
+| `--topics /a,/b` | the camera topics written (default: every one that is not a drawn overlay) |
+| `--imu-topic T` / `--gps-topic T` | a topic (odometry or a pose too), `auto` or `none` |
+| `--no-bag-calibration` | ignore CameraInfo |
+| `--no-bag-rig` | cameras triggered together stay separate cameras |
+| `--sensor-dir D` | where the sensor logs and manifest go |
+| `--topic-model T=M,...` | a camera's lens model by topic or folder (`pano=equirectangular`), for its track and the manifest |
+
+LiDAR topics are listed and not used yet. Masking during extraction is not
+offered for a bag; mask the extracted frames. The timing rules, the rig test
+and the calibration conversion are in docs/notes/rosbag.md.
 
 ## E57 laser scans
 

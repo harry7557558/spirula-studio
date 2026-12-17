@@ -10,6 +10,7 @@
 #include "app/gui/SfmRunner.h"
 #include "core/ColorSpace.h"
 #include "data/Yaml.h"
+#include "data/rosbag/BagScan.h"
 #include "i18n/catalog/Log.h"
 
 #include <algorithm>
@@ -181,6 +182,11 @@ void add_lenses(StepFields& f, const PrepJob& p, const std::string& camera_model
                     model = models[(size_t)best];
                 focal = group_focal(p.inputs, g);
             }
+            // A bag's cameras each have a row (SfmRunner::append_bag_captures).
+            if (in.is_bag) {
+                const size_t cut = in.subdir.empty() ? 0 : in.subdir.size() + 1;
+                model = bag_folder_lens(in, leaf.substr(std::min(leaf.size(), cut)), model);
+            }
             add(f, "lens", scope_of(leaf), model);
             if (focal > 0) add(f, "focal", scope_of(leaf), num(focal));
             // Listed only when on, so a record from before it compares equal.
@@ -204,6 +210,16 @@ void add_rigs(StepFields& f, const PrepJob& p) {
     for (const PrepInput& in : p.inputs) {
         std::vector<std::string> own;
         bool own_dual = false;
+        if (in.is_bag) {
+            // Only the cameras triggered together: the rest are not a rig.
+            if (in.rig == kRigOwn)
+                for (const std::vector<std::string>& g : bag_rigs(in)) {
+                    std::vector<std::string> members;
+                    for (const std::string& m : g) members.push_back(join(in.subdir, m));
+                    add(f, "rig", joined(members), "bag");
+                }
+            continue;
+        }
         if (in.subcameras.empty()) {
             std::vector<std::string> lenses;
             for (const std::string& l : lens_dirs(p, in)) lenses.push_back(join(in.subdir, l));
@@ -287,7 +303,7 @@ ModelPart field_part(const std::string& key) {
         "lens",        "focal",        "focal_exact", "camera_mode", "matcher",
         "pairs",       "overlap",      "loop_closure", "focal_px",
         "distortion",  "sequence",     "rig",          "scan_views",
-        "imu",         "gps",          "track_use",
+        "imu",         "gps",          "track_use",    "factory",
     };
     static const char* const mapping[] = {
         "mapper",         "distortion_refine", "final_per_image_intrinsics",
@@ -455,7 +471,7 @@ void plan_parts(DatasetPlan& p, const PlanJob& job, const WorkspaceState& ws,
             set(ma, Act::Reuse);
         }
         if (ma.lock == Lock::None && changed(ma, {"lens", "focal", "focal_exact", "camera_mode", "focal_px",
-                                                  "distortion", "scan_views"}))
+                                                  "distortion", "scan_views", "factory"}))
             ma.lock = Lock::Lens;
         choose(ModelPart::Matching, ma);
 
@@ -779,7 +795,7 @@ StepFields frames_fields(const PrepJob& job) {
             add(f, "own_motion_budget", scope, "on");
         // A lens given by hand is what the camera is followed through; listed
         // only when it is, so a record from before that compares equal.
-        const std::string& lens = in.camera_model.empty() ? job.lens_model : in.camera_model;
+        const std::string lens = input_lens(job, in);
         if (job.track_camera && !every && in.focal_factor > 0)
             add(f, "track_lens", scope,
                 num(in.focal_factor) + (stated_fisheye(lens) ? " fisheye" : "") +
@@ -790,6 +806,22 @@ StepFields frames_fields(const PrepJob& job) {
                     (in.track_focal_exact ? " exact" : ""));
         else if (job.track_camera && !every && lens == "equirectangular" && !in.pano360.valid())
             add(f, "track_lens", scope, "equirectangular");
+        // Any other lens model is another track; listed off the default only,
+        // so a record from before that kept it compares equal.
+        if (job.track_camera && !every && !in.pano360.valid() && lens != "opencv" && lens != "equirectangular")
+            add(f, "track_model", scope, lens);
+        if (job.track_camera && !every && !in.track_factory) add(f, "track_factory", scope, "off");
+        // A bag's later groups are followed through their first camera, in its own model.
+        if (job.track_camera && !every && in.is_bag) {
+            std::set<std::string> member;
+            for (const std::vector<std::string>& g : bag_rigs(in)) member.insert(g.begin() + 1, g.end());
+            const std::vector<std::string> folders = bag_folders(in);
+            for (size_t k = 1; k < folders.size(); k++) {
+                const std::string m = bag_folder_lens(in, folders[k], lens);
+                if (!member.count(folders[k]) && m != "opencv")
+                    add(f, "track_model", scope_of(join(in.subdir, folders[k])), m);
+            }
+        }
         // So are the areas drawn as never scene, which it is not followed through.
         if (job.track_camera && !every && !in.pano360.valid()) {
             std::string drawn;
@@ -805,6 +837,30 @@ StepFields frames_fields(const PrepJob& job) {
         if (in.clipped())
             add(f, "clip", scope,
                 num(in.clip_start) + "-" + (in.clip_end > 0.0 ? num(in.clip_end) : "end"));
+        // What a bag writes: its cameras, the sensor logs beside them, its rigs' frame names.
+        if (in.is_bag) {
+            std::string topics;
+            for (const std::string& t : in.bag.topics) topics += (topics.empty() ? "" : ",") + t;
+            add(f, "bag_topics", scope, topics.empty() ? std::string("suggested") : topics);
+            add(f, "bag_sensors", scope, in.bag.imu + " " + in.bag.gps + (in.bag.calibration ? " calibrated" : ""));
+            if (!in.bag.rig) add(f, "bag_rig", scope, "off");
+            const float fps = input_fps(job, in);
+            spirula::rosbag::Choice c;
+            std::string error;
+            if (fps > 0 && in.bag_scan &&
+                spirula::rosbag::choose(*in.bag_scan, in.bag.topics, "none", "none", in.bag.rig, c, error)) {
+                const auto rate = [&](int t) { return in.bag_scan->topics[(size_t)t].frame_rate_hz(); };
+                const double first = rate(c.topics.front());
+                const int previous = app::frame_skip(fps, first > 1.0 ? first : 30.0);
+                for (const auto& group : c.groups) {
+                    const int skip = app::frame_skip(fps, rate(group.front()));
+                    if (skip == previous) continue;
+                    const auto lead = std::find(c.topics.begin(), c.topics.end(), group.front());
+                    const size_t k = (size_t)(lead - c.topics.begin());
+                    add(f, "bag_stride", scope_of(join(in.subdir, c.folders[k])), num(skip));
+                }
+            }
+        }
         // The colours are baked into the frames, so another LUT is other frames.
         if (const std::string lut = input_lut(job, in); !lut.empty())
             add(f, "lut", scope, app::is_builtin_lut(lut) ? lut : norm_path(lut));
@@ -954,6 +1010,7 @@ StepFields model_fields(const SfmJob& job) {
     if (job.init_focal_px > 0 && job.init_focal_exact) add(f, "focal_exact", "", "on");
     if (!job.init_distortion.empty()) add(f, "distortion", "", job.init_distortion);
     if (!job.init_centre.empty()) add(f, "centre", "", job.init_centre);
+    if (!job.init_factory) add(f, "factory", "", "off");
     const std::vector<LensRow> lenses = lens_rows(p, job.camera_model);
     for (size_t k = 1; k < lenses.size(); k++) {
         const LensPrior& prior = lens_prior(p.inputs, lenses[k]);
@@ -962,6 +1019,7 @@ StepFields model_fields(const SfmJob& job) {
         if (prior.exact >= 0) add(f, "focal_exact", scope, onoff(prior.exact != 0));
         if (!prior.distortion.empty()) add(f, "distortion", scope, prior.distortion);
         if (!prior.centre.empty()) add(f, "centre", scope, prior.centre);
+        if (prior.factory == 0) add(f, "factory", scope, "off");
     }
     // A photo folder's groups are rows only once it has been read, so their
     // boxes are listed by the key they are kept under (PhotoGroup::key).
@@ -973,6 +1031,7 @@ StepFields model_fields(const SfmJob& job) {
             if (prior.exact >= 0) add(f, "focal_exact", scope, onoff(prior.exact != 0));
             if (!prior.distortion.empty()) add(f, "distortion", scope, prior.distortion);
             if (!prior.centre.empty()) add(f, "centre", scope, prior.centre);
+            if (prior.factory == 0) add(f, "factory", scope, "off");
         }
     add(f, "distortion_refine", "", num(job.distortion_refine));
     add(f, "final_per_image_intrinsics", "", onoff(job.final_per_image_intrinsics));
@@ -1302,7 +1361,8 @@ DatasetPlan plan_dataset(const PlanJob& job, const WorkspaceState& ws,
         // prompt still has something to fold in, which may be over the input's
         // own folder: its record is what says it was done.
         const bool features = job.prep.mask_enable && !job.prep.mask_feature_prompt.empty();
-        const bool have = masks_adopted ? (!features || ws.masks || rm.present) : ws.masks;
+        const bool none = rm.complete && std::count(rm.made.begin(), rm.made.end(), kMadeNoMasks) > 0;
+        const bool have = masks_adopted ? (!features || ws.masks || rm.present) : ws.masks || none;
         if (!have) {
             set(mk, Act::Run);
         } else if (!rm.present) {
@@ -1514,6 +1574,7 @@ void restore_record_inputs(const DatasetRecord& rec, PrepJob& job,
                 rows[i].pano_follows = rates.rows[i].pano_follows;
                 rows[i].stitch = rates.rows[i].stitch;
                 rows[i].pano_size = rates.rows[i].pano_size;
+                if (rates.rows[i].is_bag) rows[i].bag = rates.rows[i].bag;
                 if (rows[i].pano360_fit.any()) rows[i].pano360 = input_layout(job.pano, rows[i]);
             }
         if (same_mask_rows) {
@@ -1719,6 +1780,11 @@ void StepRecorder::note(Step s, const std::string& made) {
 void StepRecorder::finish(Step s, std::vector<PrepCapture> captures) {
     StepRecord& r = _open[(int)s];
     if (!r.present) return;
+    // probe_workspace's test: no folder, or an empty one.
+    std::error_code ec;
+    const fs::path masks = fs::path(_ws) / "masks";
+    if (s == Step::Masks && !(fs::is_directory(masks, ec) && !fs::is_empty(masks, ec)))
+        r.made.push_back(kMadeNoMasks);
     r.complete = true;
     r.captures = std::move(captures);
     write_step_record(_ws, s, r);

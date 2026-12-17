@@ -5,7 +5,9 @@
 #include "app/gui/Subprocess.h"
 #include "i18n/catalog/Data.h"
 #include "nn/Device.h"
+#include "core/BufferedFile.h"
 #include "core/Sha256.h"
+#include "data/rosbag/BagScan.h"
 #include "external/stb_image_write.h"
 
 #include <algorithm>
@@ -156,6 +158,120 @@ constexpr int photo_height = 96;
 
 void require(bool ok, const std::string& what) {
     if (!ok) throw std::runtime_error(what);
+}
+
+void write_camera_bag(const fs::path& path) {
+    spirula::BufferedOutputFile out(path, std::ios::binary);
+    const char magic[] = "\x89MCAP0\r\n";
+    out.write(magic, 8);
+    using Bytes = std::vector<uint8_t>;
+    auto put = [](Bytes& b, uint64_t v, int n) {
+        for (int i = 0; i < n; ++i) b.push_back((uint8_t)(v >> (8 * i)));
+    };
+    auto str = [&](Bytes& b, const std::string& s) {
+        put(b, s.size(), 4);
+        b.insert(b.end(), s.begin(), s.end());
+    };
+    auto record = [&](uint8_t op, const Bytes& body, const Bytes& pixels = {}) {
+        Bytes header{op};
+        put(header, body.size() + pixels.size(), 8);
+        out.write((const char*)header.data(), header.size());
+        out.write((const char*)body.data(), body.size());
+        if (!pixels.empty()) out.write((const char*)pixels.data(), pixels.size());
+    };
+    Bytes header;
+    str(header, "ros1");
+    str(header, "dataset_prep_streaming_test");
+    record(1, header);
+    Bytes schema{1, 0};
+    str(schema, "sensor_msgs/Image");
+    str(schema, "ros1msg");
+    put(schema, 0, 4);
+    record(3, schema);
+    for (uint8_t id = 1; id <= 3; ++id) {
+        const std::string camera = id == 1 ? "left" : id == 2 ? "right" : "fast";
+        Bytes channel{id, 0, 1, 0};
+        str(channel, "/" + camera + "/image_raw");
+        str(channel, "ros1");
+        put(channel, 0, 4);
+        record(4, channel);
+        const int fps = id == 3 ? 60 : 30;
+        // The left camera is written first and padded past the pending budget.
+        const uint32_t stride = id == 1 ? 65536 : 32;
+        Bytes pixels(stride * 32, 117);
+        for (int i = 0; i < (id == 3 ? 144 : 72); ++i) {
+            const uint64_t stamp = 1000000000ULL + (uint64_t)i * 1000000000 / fps;
+            const uint64_t recorded = stamp + id * 4000000000ULL;
+            Bytes message{id, 0};
+            put(message, i, 4);
+            put(message, recorded, 8);
+            put(message, stamp, 8);
+            put(message, i, 4);
+            put(message, stamp / 1000000000, 4);
+            put(message, stamp % 1000000000, 4);
+            str(message, camera);
+            put(message, 32, 4);
+            put(message, 32, 4);
+            str(message, "mono8");
+            put(message, 0, 1);
+            put(message, stride, 4);
+            put(message, pixels.size(), 4);
+            record(5, message, pixels);
+        }
+    }
+    record(0x0f, Bytes(4));
+    out.write(magic, 8);
+    out.close();
+    require((bool)out, "write camera bag fixture");
+}
+
+int bag_extract_test() {
+    const auto devices = nn::list_devices();
+    if (std::none_of(devices.begin(), devices.end(), [](const auto& d) { return d.usable; })) {
+        std::puts("SKIP: no usable Vulkan device");
+        return 77;
+    }
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("spirula-rosbag-extract-" + std::to_string(nonce));
+    if (!fs::create_directory(root)) return 1;
+    try {
+        const auto path = root / "capture.mcap";
+        write_camera_bag(path);
+        namespace rb = spirula::rosbag;
+        rb::Bag bag;
+        auto scan = std::make_shared<rb::BagScan>();
+        std::string error;
+        if (!bag.open(path.string(), error) || !rb::scan_bag(bag, *scan, error))
+            throw std::runtime_error(error);
+
+        gui::PrepJob job;
+        job.workspace = (root / "dataset").string();
+        job.video_fps = 15;
+        job.sharp_window = 1;
+        auto& in = job.inputs.emplace_back();
+        in.path = path.string();
+        in.is_bag = in.is_video = true;
+        in.bag_scan = scan;
+        const auto rigs = gui::bag_rigs(in);
+        require(rigs == std::vector<std::vector<std::string>>{{"left", "right"}},
+                "fixture groups the delayed stereo pair");
+        std::atomic<bool> cancel{false};
+        gui::RunProgress progress;
+        gui::DatasetPrep prep(&progress, {}, cancel);
+        gui::PrepResult result;
+        if (!prep.run(job, result, error)) throw std::runtime_error(error);
+        const auto images = fs::path(job.workspace) / "images";
+        for (const char* camera : {"left", "right", "fast"})
+            check(gui::DatasetPrep::count_images((images / camera).string()) == 36,
+                  std::string(camera) + " writes 36 frames at 15 FPS");
+        check(fs::exists(images / "left/00070.jpg") && fs::exists(images / "right/00070.jpg") &&
+                  fs::exists(images / "fast/00140.jpg"),
+              "indexed recovery and mixed frame rates preserve the intended frame stems");
+    } catch (const std::exception& e) {
+        check(false, e.what());
+    }
+    fs::remove_all(root);
+    return failures == 0 ? 0 : 1;
 }
 
 std::string frame_name(int frame) {
@@ -377,10 +493,11 @@ int main(int argc, char** argv) {
         nn::shutdown();
         return rc;
     }
+    if (argc == 2 && std::string(argv[1]) == "--rosbag-only") return bag_extract_test();
     if (argc == 2 && std::string(argv[1]) == "--complete-only") return mask_test(true, nullptr, nullptr);
     if (argc == 4 && std::string(argv[1]) == "--mask-resume") return mask_test(false, argv[2], argv[3]);
     if (argc != 1) {
-        std::fprintf(stderr, "Usage: dataset_prep_streaming_test [--complete-only | --mask-resume <SAM3-model> <uuid:...>]\n");
+        std::fprintf(stderr, "Usage: dataset_prep_streaming_test [--rosbag-only | --complete-only | --mask-resume <SAM3-model> <uuid:...>]\n");
         return 2;
     }
     if (!gui::command_exists("ffmpeg")) {

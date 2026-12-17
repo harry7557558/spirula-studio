@@ -14,6 +14,7 @@
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Lidar.h"
 #include "i18n/catalog/Log.h"
+#include "i18n/catalog/Rosbag.h"
 
 #include "app/AppPaths.h"
 #include "app/gui/Subprocess.h"
@@ -274,6 +275,7 @@ void SfmRunner::take_reconstruction(SfmJob& job) {
     for (size_t i = 0; i < job.prep.inputs.size() &&
                        i < _live.prep.inputs.size(); i++) {
         job.prep.inputs[i].camera_model = _live.prep.inputs[i].camera_model;
+        job.prep.inputs[i].bag.models = _live.prep.inputs[i].bag.models;
         job.prep.inputs[i].focal_factor = _live.prep.inputs[i].focal_factor;
         job.prep.inputs[i].lens_exact = _live.prep.inputs[i].lens_exact;
         job.prep.inputs[i].lens_priors = _live.prep.inputs[i].lens_priors;
@@ -526,6 +528,13 @@ sfm::Manifest SfmRunner::build_manifest(const SfmJob& job, const PrepResult& pre
     }
     append_lens_rows(job, prep, man);
     for (const PrepCapture& pc : prep.captures) {
+        const PrepInput* bag = nullptr;
+        for (const PrepInput& in : job.prep.inputs)
+            if (in.is_bag && in.path == pc.path && in.subdir == pc.subdir) bag = &in;
+        if (bag) {
+            append_bag_captures(job, *bag, man);
+            continue;
+        }
         sfm::ManifestCapture c;
         c.prefix = pc.subdir;
         c.telemetry = spirula::relative_to_dir(pc.path, ws);
@@ -551,6 +560,71 @@ sfm::Manifest SfmRunner::build_manifest(const SfmJob& job, const PrepResult& pre
     man.rigs = build_rigs(job.prep, &prep);
     man.sequences = build_sequences(job);
     return man;
+}
+
+namespace {
+
+// What extraction wrote beside a bag's sensor logs (app::extract_bag), its
+// paths made the workspace's and its folders images/'s.
+bool read_bag_manifest(const std::string& ws, const PrepInput& in, sfm::Manifest& out) {
+    const fs::path path = fs::path(bag_sensor_dir(ws, in)) / "manifest.yaml";
+    std::error_code ec;
+    if (!fs::exists(path, ec)) return false;
+    try {
+        out = sfm::manifest_read(path.string());
+    } catch (const std::exception&) {
+        return false;
+    }
+    auto under = [&](const std::string& p) {
+        return p.empty() ? p : spirula::relative_to_dir((fs::path(out.base_dir) / p).lexically_normal().string(), ws);
+    };
+    auto join = [&](const std::string& p) { return in.subdir.empty() ? p : p.empty() ? in.subdir : in.subdir + "/" + p; };
+    for (sfm::ManifestCapture& c : out.captures) {
+        c.prefix = join(c.prefix);
+        c.telemetry = under(c.telemetry);
+        c.track = under(c.track);
+    }
+    for (sfm::ManifestCamera& c : out.cameras) c.prefix = join(c.prefix);
+    for (sfm::RigDef& d : out.rigs) {
+        d.name = join(d.name);
+        for (sfm::RigMemberDef& m : d.members) m.prefix = join(m.prefix);
+    }
+    return true;
+}
+
+}  // namespace
+
+// A bag's capture is a capture per topic folder, each timed and calibrated by
+// its sensor log; the row's switches say which halves are read.
+void SfmRunner::append_bag_captures(const SfmJob& job, const PrepInput& in, sfm::Manifest& man) {
+    sfm::Manifest bag;
+    if (!read_bag_manifest(job.prep.workspace, in, bag)) {
+        log(fmt(spirula::i18n::msg::rosbag::gui_no_manifest, {bag_sensor_dir(job.prep.workspace, in)}));
+        return;
+    }
+    // A camera of another model than the row's, which the rest are fitted with,
+    // is a camera of its own (bag_folder_lenses).
+    const std::string own = input_lens(job.prep.inputs, input_index(job.prep, in), job.camera_model);
+    const std::vector<std::string> folders = bag_folders(in);
+    const std::vector<std::string> lenses = bag_folder_lenses(in, own);
+    for (size_t k = 0; k < folders.size(); k++) {
+        if (lenses[k] == own) continue;
+        sfm::ManifestCamera c;
+        c.prefix = in.subdir.empty() ? folders[k] : in.subdir + "/" + folders[k];
+        c.model = lenses[k];
+        auto same = std::find_if(man.cameras.begin(), man.cameras.end(), [&](const sfm::ManifestCamera& m) {
+            return m.prefix == c.prefix && !m.selects();
+        });
+        if (same == man.cameras.end()) man.cameras.push_back(std::move(c));
+        else same->model = c.model;
+    }
+    for (sfm::ManifestCapture& c : bag.captures) {
+        c.imu = c.imu && in.use_imu;
+        c.gps = c.gps && in.use_gps;
+        c.lens = c.lens && in.bag.calibration;
+        if (!job.prep.track_camera) c.track.clear();
+        man.captures.push_back(std::move(c));
+    }
 }
 
 // The Mapping table's rows as manifest cameras. Pixels are of the frames as
@@ -615,6 +689,7 @@ void SfmRunner::append_lens_rows(const SfmJob& job, const PrepResult& prep, sfm:
             scale(r.focal_ref_w, r.focal_ref_h, by)) {
             c.focal = r.focal_px * by;
             c.exact = r.exact;
+            c.from_factory = r.focal.factory;
             if (sized) {
                 char buf[32];
                 std::snprintf(buf, sizeof buf, "%g", c.focal);
@@ -631,7 +706,8 @@ void SfmRunner::append_lens_rows(const SfmJob& job, const PrepResult& prep, sfm:
             log(fmt(lmsg::sfm_lens_factory, {name, row.model, r.factory_max_px}));
         else if (r.factory_misfit_px > 0)
             log(fmt(lmsg::sfm_lens_misfit, {name, row.model, r.factory_misfit_px}));
-        if (c.focal <= 0 && c.distortion.empty() && c.principal_point.empty()) continue;
+        c.factory = !r.factory_off;
+        if (c.focal <= 0 && c.distortion.empty() && c.principal_point.empty() && c.factory) continue;
         auto same = std::find_if(man.cameras.begin(), man.cameras.end(), [&](const sfm::ManifestCamera& m) {
             return m.prefix == c.prefix && !m.selects() && !c.selects();
         });
@@ -641,8 +717,10 @@ void SfmRunner::append_lens_rows(const SfmJob& job, const PrepResult& prep, sfm:
         }
         same->focal = c.focal;
         same->exact = c.exact;
+        same->from_factory = c.from_factory;
         same->distortion = c.distortion;
         same->principal_point = c.principal_point;
+        same->factory = c.factory;
     }
 }
 
@@ -723,9 +801,29 @@ std::vector<sfm::RigDef> SfmRunner::build_rigs(const PrepJob& prep, const PrepRe
         if (!in.subcameras.empty()) continue;
         lenses[i] = lens_dirs(prep, in);
     }
-    // "This input's lenses": one rig per input.
+    // "This input's lenses": one rig per input. A bag's are its cameras
+    // triggered together, placed by its tf where extraction found them.
     for (size_t i = 0; i < prep.inputs.size(); i++) {
         const PrepInput& in = prep.inputs[i];
+        if (in.is_bag) {
+            sfm::Manifest bag;
+            if (in.rig != kRigOwn || !in.bag.rig) continue;
+            if (res && read_bag_manifest(prep.workspace, in, bag)) {
+                out.insert(out.end(), bag.rigs.begin(), bag.rigs.end());
+                continue;
+            }
+            for (const std::vector<std::string>& g : bag_rigs(in)) {
+                sfm::RigDef d;
+                d.name = join(in.subdir, g[0]);
+                for (const std::string& m : g) {
+                    sfm::RigMemberDef md;
+                    md.prefix = join(in.subdir, m);
+                    d.members.push_back(md);
+                }
+                out.push_back(std::move(d));
+            }
+            continue;
+        }
         std::vector<std::string> members;
         if (in.subcameras.empty()) {
             if (in.rig == kRigOwn) members = lenses[i];

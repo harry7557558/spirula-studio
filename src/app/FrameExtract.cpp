@@ -5,6 +5,7 @@
 // exactly once, whichever decoder and front end drive it.
 
 #include "app/FrameExtract.h"
+#include "app/BagDecode.h"
 #include "app/CubeLut.h"
 
 #include "app/FrameDecode.h"
@@ -18,6 +19,7 @@
 #include "core/HardwareThreads.h"
 #include "i18n/catalog/Data.h"
 #include "i18n/catalog/Log.h"
+#include "i18n/catalog/Rosbag.h"
 #include "nn/core/Log.h"
 #include "nn/Device.h"
 #include "nn/io/Image.h"
@@ -33,6 +35,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <string>
 #include <thread>
 #include <vector>
@@ -205,14 +208,14 @@ bool decode_grey(const FrameExtractJob& job, const FrameExtractSinks& sinks, Dec
 
 // Pass one of an adaptive run: the view change along ONE track, measured as
 // the frames arrive (app/FrameMotion.h).
-bool measure_motion(const FrameExtractJob& job, const FrameExtractSinks& sinks,
-                    Decoder& d, int track, int tracks, MotionPlanInput& out,
-                    FrameExtractStats& t, std::string& error) {
+using GreyRun = std::function<bool(const std::vector<int>& tracks, const GreyPlan& plan,
+                                   const GreySink& on_frame, int64_t& last, std::string& error)>;
+
+// `counted`: the decoder states the source's frame count, which then stands.
+bool measure_motion_by(const FrameExtractJob& job, const FrameExtractSinks& sinks,
+                       const GreyRun& run, bool counted, int track, int tracks,
+                       MotionPlanInput& out, FrameExtractStats& t, std::string& error) {
     if (cancelled(sinks, error)) return false;
-    if (track < 0 || track >= (int)d.sizes.size()) {
-        error = "no video track " + std::to_string(track) + " in " + job.input;
-        return false;
-    }
     const double t_start = nn::now_ms();
     MotionOptions mo;
     std::unique_ptr<MotionTracker> tracker;
@@ -251,7 +254,7 @@ bool measure_motion(const FrameExtractJob& job, const FrameExtractSinks& sinks,
         },
         3);
     int64_t last = -1;
-    const bool ok = decode_grey(job, sinks, d, {track}, plan, queue.sink(), last, error);
+    const bool ok = run({track}, plan, queue.sink(), last, error);
     queue.finish();
     if (!ok) return false;
     if (!tracker) {
@@ -265,7 +268,7 @@ bool measure_motion(const FrameExtractJob& job, const FrameExtractSinks& sinks,
     // The container's count where it states one; a clip's end stops an ffmpeg
     // decode short of the whole video's.
     const FrameSpan& span = source.span;
-    if (d.builtin) out.frames = source.frames > 0 ? source.frames : last + 1;
+    if (counted) out.frames = source.frames > 0 ? source.frames : last + 1;
     else out.frames = span.end >= 0 ? std::max<int64_t>(span.end, source.frames) : last + 1;
     if (span.first > 0 || span.end >= 0) out.span = span.length(out.frames);
     out.skip = job.skip;
@@ -276,6 +279,20 @@ bool measure_motion(const FrameExtractJob& job, const FrameExtractSinks& sinks,
     out.out_fov = mo.out_fov;
     t.plan = nn::now_ms() - t_start;
     return true;
+}
+
+bool measure_motion(const FrameExtractJob& job, const FrameExtractSinks& sinks,
+                    Decoder& d, int track, int tracks, MotionPlanInput& out,
+                    FrameExtractStats& t, std::string& error) {
+    if (track < 0 || track >= (int)d.sizes.size()) {
+        error = "no video track " + std::to_string(track) + " in " + job.input;
+        return false;
+    }
+    const GreyRun run = [&](const std::vector<int>& tr, const GreyPlan& plan,
+                            const GreySink& on_frame, int64_t& last, std::string& err) {
+        return decode_grey(job, sinks, d, tr, plan, on_frame, last, err);
+    };
+    return measure_motion_by(job, sinks, run, d.builtin, track, tracks, out, t, error);
 }
 
 // The tracks' chosen instants, from whichever decoder `d` is.
@@ -387,7 +404,7 @@ void say_track_use(const FrameExtractSinks& sinks, const TrackScan& scan,
     if (!tr.lens_from_file || metric == 0) {
         log_line(sinks, spirula::i18n::format(lmsg::track_poses_unscaled, {(long long)posed}));
     } else {
-        stats.track_metric = metric;
+        stats.track_metric += metric;
         log_line(sinks, spirula::i18n::format(lmsg::track_poses,
                                               {(long long)metric, (long long)posed}));
     }
@@ -395,9 +412,10 @@ void say_track_use(const FrameExtractSinks& sinks, const TrackScan& scan,
 
 // The frames a tracked video keeps, and its track on disk. `keep` is the
 // sharpness window, settled here when the caller left it to the spacing.
+using FollowCamera = std::function<bool(TrackScan& out, std::string& error)>;
 bool plan_from_track(FrameExtractJob& job, bool keep_given, const FrameExtractSinks& sinks,
-                     Decoder& d, std::vector<int64_t>& plan, FrameExtractStats& stats,
-                     std::string& error) {
+                     const FollowCamera& follow, const std::string& file,
+                     std::vector<int64_t>& plan, FrameExtractStats& stats, std::string& error) {
     TrackScan scan;
     if (sinks.tracking) {
         TrackLivePlanRule rule;
@@ -406,11 +424,11 @@ bool plan_from_track(FrameExtractJob& job, bool keep_given, const FrameExtractSi
         rule.fallback = job.slam_fallback;
         sinks.tracking->setPlanRule(rule);
     }
-    if (!track_with(job, sinks, d, scan, error)) return false;
+    if (!follow(scan, error)) return false;
     const sfm::slam::Trajectory& tr = scan.trajectory;
-    stats.track = scan.seconds * 1000.0;
-    stats.tracked = scan.stats.tracked;
-    stats.track_chunks = (int)tr.chunks.size();
+    stats.track += scan.seconds * 1000.0;
+    stats.tracked += scan.stats.tracked;
+    stats.track_chunks += (int)tr.chunks.size();
     const double fps = scan.fps > 1.0 ? scan.fps : 30.0;
     if (!keep_given) job.keep = std::max(1, (int)std::lround(0.1 * fps));
     const int64_t min_gap = std::max<int64_t>(std::max(job.keep, 1), (int64_t)std::ceil(fps / 10.0));
@@ -432,12 +450,11 @@ bool plan_from_track(FrameExtractJob& job, bool keep_given, const FrameExtractSi
                         {(long long)scan.stats.tracked, (long long)scan.stats.frames,
                          (long long)tr.chunks.size(), std::round(scan.seconds * 10.0) / 10.0}));
     say_track_use(sinks, scan, stats);
-    const std::string file = track_file_for(job);
     std::error_code ec;
     fs::create_directories(fs::path(file).parent_path(), ec);
     if (!sfm::slam::writeTrajectory(file, tr))
         log_line(sinks, spirula::i18n::format(lmsg::track_unwritable, {file}));
-    stats.planned = (int64_t)plan.size();
+    stats.planned += (int64_t)plan.size();
     if (sinks.tracking) sinks.tracking->setPlan(plan, true);
     report_plan(sinks, plan, scan.frames, fps, /*tracked=*/true);
     // The plan names the frame the picture moved least in; the sharpness
@@ -623,6 +640,182 @@ bool extract_synced(const FrameExtractJob& o, const FrameExtractSinks& sinks,
     return decode(tracks, true, on_frame);
 }
 
+// A bag's camera topics, a folder each, group by group (app/BagDecode.h),
+// with the sensor logs and manifest the reconstruction reads them by.
+bool extract_bag(FrameExtractJob& job, bool keep_given, const FrameExtractSinks& sinks_in,
+                 FrameExtractStats& stats, std::string& error) {
+    namespace rb = spirula::rosbag;
+    namespace rmsg = spirula::i18n::msg::rosbag;
+    using spirula::i18n::format;
+    if (job.pano() || job.packed_lenses >= 2 || job.track_lenses >= 2) {
+        error = rmsg::err_bag_look.get();
+        return false;
+    }
+    if (!job.mask.model.empty()) {
+        error = rmsg::err_bag_mask.get();
+        return false;
+    }
+    auto bag = std::make_shared<rb::Bag>();
+    if (!bag->open(job.input, error)) return false;
+    log_line(sinks_in, format(rmsg::scanning, {job.input}));
+    auto scan = std::make_shared<rb::BagScan>();
+    rb::ScanOptions so;
+    so.cancel = sinks_in.cancel;
+    if (!rb::scan_bag(*bag, *scan, error, so)) return false;
+    for (const std::string& n : scan->notes) log_line(sinks_in, n);
+    BagLayout layout;
+    if (!bag_layout(bag, scan, job.bag, layout, error)) return false;
+    const std::string sensor_dir = bag_sensor_dir(job);
+    if (!write_bag_sensors(layout, job, sensor_dir, error)) return false;
+    for (const std::string& n : layout.notes) log_line(sinks_in, n);
+    if (layout.imu >= 0)
+        log_line(sinks_in, format(rmsg::imu_used, {scan->topics[(size_t)layout.imu].topic}));
+    if (layout.gps >= 0)
+        log_line(sinks_in, format(rmsg::gps_used, {scan->topics[(size_t)layout.gps].topic}));
+    if (!job.lut.empty()) {
+        std::shared_ptr<const CubeLut> lut = cube_lut_cached(job.lut, error);
+        if (!lut) return false;
+        log_line(sinks_in, format(lmsg::video_lut_applied, {lut_display_name(job.lut)}));
+    }
+
+    FrameExtractSinks sinks = sinks_in;
+    stats.encoder_threads = (int)bag_writer_threads(layout, job);
+    WriterPool pool(stats.encoder_threads);
+    const bool jpeg = job.quality >= 0 && job.quality <= 100;
+    const fs::path base(job.image_dir);
+    stats.tracks = 0;
+    for (const BagTracks& g : layout.groups) stats.tracks += (int)g.topics.size();
+    if (!job.skipped_dir.empty() && stats.tracks == 1) {
+        fs::create_directories(job.skipped_dir);
+        sinks.judged = [&](const FramePick& p, const nn::Image& im) {
+            if (p.verdict != PickVerdict::Kept) {
+                char stem[64];
+                std::snprintf(stem, sizeof(stem), "%05lld", (long long)p.index);
+                WriteJob w;
+                w.image = im;
+                w.path = (fs::path(job.skipped_dir) / (std::string(stem) + (jpeg ? ".jpg" : ".png"))).string();
+                w.quality = job.quality;
+                pool.submit(std::move(w));
+            }
+            if (sinks_in.judged) sinks_in.judged(p, im);
+        };
+    }
+
+    const double t_start = nn::now_ms();
+    std::vector<std::string> track_files(layout.groups.size());
+    bool ok = true;
+    for (size_t gi = 0; gi < layout.groups.size() && ok; gi++) {
+        const BagTracks& g = layout.groups[gi];
+        FrameExtractJob gj = job;
+        if (gj.bag_fps > 0) {
+            gj.skip = frame_skip(gj.bag_fps, g.fps);
+            gj.slam_fallback = gj.skip;
+            if (!keep_given) gj.keep = (int)(0.5 * gj.skip + 0.5);
+            if (!gj.slam) gj.keep = std::min(gj.keep, gj.skip);
+        }
+        std::vector<fs::path> dirs;
+        std::string names;
+        for (size_t k = 0; k < g.topics.size(); k++) {
+            dirs.push_back(base / g.folders[k]);
+            fs::create_directories(dirs.back());
+            const rb::TopicScan& t = scan->topics[(size_t)g.topics[k]];
+            log_line(sinks, format(rmsg::topic_folder, {t.topic, dirs.back().string()}));
+            if (job.bag.calibration && t.calib.valid && job.rotate % 360 != 0)
+                log_line(sinks, format(rmsg::calib_turned, {t.topic}));
+            names += (k ? ", " : "") + g.folders[k];
+        }
+        if (g.topics.size() > 1) log_line(sinks, format(rmsg::rig_frames, {names}));
+        // A group's camera is followed in the model given for it, else in what
+        // its CameraInfo or name says; a shape stated for the job is the first's.
+        const rb::TopicScan& lead = scan->topics[(size_t)g.topics[0]];
+        std::string model = job.bag.model_for(lead.topic, g.folders[0]);
+        if (gi > 0) gj.slam_lens = StatedLens{};
+        if (model.empty() && !gj.slam_lens.fisheye && !gj.slam_lens.equirect)
+            model = rb::topic_lens_model(lead, job.bag.calibration);
+        if (!model.empty()) {
+            gj.slam_lens.fisheye = model.find("fisheye") != std::string::npos;
+            gj.slam_lens.equirect = model == "equirectangular";
+        }
+        const GreyRun grey = [&](const std::vector<int>& tr, const GreyPlan& plan,
+                                 const GreySink& on_frame, int64_t& last, std::string& err) {
+            return decode_grey_bag(gj, sinks, g, tr, plan, on_frame, last, err);
+        };
+        // A plan the caller made is one video's: it stands for a bag of one camera alone.
+        std::vector<int64_t> plan = layout.groups.size() == 1 ? job.plan : std::vector<int64_t>{};
+        if (job.slam && plan.empty()) {
+#ifdef SS_TOOL_SFM
+            const fs::path one(track_file_for(job));
+            track_files[gi] = layout.groups.size() == 1
+                                  ? one.string()
+                                  : (one.parent_path() / (one.stem().string() + "_" + g.folders[0] + ".track")).string();
+            const FollowCamera follow = [&](TrackScan& scan_out, std::string& err) {
+                FrameLook look = gj;
+                look.packed_lenses = 0;
+                // A panorama is followed as the sphere, as a 360 video is.
+                const auto [w, h] = g.sizes[0];
+                if (gj.slam_lens.equirect && look.rotate % 360 == 0 && w == 2 * h)
+                    pano360_place(Pano360Packing::Sphere, w, h, {}, look.eac);
+                const std::string telemetry = g.sensors.empty() || g.sensors[0].empty() ? job.input : g.sensors[0];
+                return track_camera(telemetry, {g.sizes[0]}, 0, look, gj.slam_lens, grey, scan_out, err,
+                                    sinks.tracking);
+            };
+            if (!plan_from_track(gj, keep_given, sinks, follow, track_files[gi], plan, stats, error))
+                return false;
+#else
+            (void)keep_given;
+            error = "this build cannot follow the camera (it has no SfM library)";
+            return false;
+#endif
+        } else if (job.adaptive && plan.empty()) {
+            MotionPlanInput mi;
+            if (!measure_motion_by(gj, sinks, grey, true, 0, 1, mi, stats, error)) return false;
+            std::vector<std::vector<int64_t>> got = plan_by_motion({mi}, job.adaptive_range);
+            if (!got.empty()) plan = std::move(got[0]);
+            if (plan.empty()) {
+                error = "the capture is too short to space frames by motion";
+                return false;
+            }
+            report_plan(sinks, plan, mi.frames, mi.fps);
+        }
+        std::vector<int> all(g.topics.size());
+        std::iota(all.begin(), all.end(), 0);
+        auto on_frame = [&](std::vector<nn::Image>& imgs, int64_t index, std::string&) {
+            char stem[64];
+            std::snprintf(stem, sizeof(stem), "%05lld", (long long)index);
+            for (size_t k = 0; k < imgs.size(); k++) {
+                if (imgs[k].empty()) continue;
+                WriteJob w;
+                w.path = (dirs[k] / (std::string(stem) + (jpeg ? ".jpg" : ".png"))).string();
+                if (sinks.preview && imgs[k].channels == 3)
+                    sinks.preview(imgs[k].data.data(), imgs[k].width, imgs[k].height, w.path);
+                w.quality = job.quality;
+                w.image = std::move(imgs[k]);
+                const double t0 = nn::now_ms();
+                pool.submit(std::move(w));
+                stats.submit += nn::now_ms() - t0;
+                ++stats.written;
+            }
+            return true;
+        };
+        ok = decode_lockstep_bag(gj, sinks, g, all, true, plan, stats, error, on_frame);
+    }
+
+    const double t_drain = nn::now_ms();
+    pool.finish();
+    stats.drain = nn::now_ms() - t_drain;
+    stats.total = nn::now_ms() - t_start;
+    stats.encode_cpu = pool.busyMs();
+    stats.write_failures = pool.failures();
+    if (!ok) return false;
+    if (stats.blurry > 0)
+        log_line(sinks, format(lmsg::blurry_skipped, {(long long)stats.blurry}));
+    if (stats.similar > 0)
+        log_line(sinks, format(lmsg::similar_skipped, {(long long)stats.similar}));
+    if (!write_bag_manifest(layout, job, sensor_dir, track_files, stats.manifest, error)) return false;
+    if (!stats.manifest.empty()) log_line(sinks, format(rmsg::manifest_written, {stats.manifest}));
+    return true;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -654,6 +847,8 @@ bool extract_frames(const FrameExtractJob& job_in, const FrameExtractSinks& sink
     // consumed it.
     job.device = nn::configured_device_selector();
     job.mask.device = job.device;
+    if (spirula::rosbag::Bag::probe(job.input))
+        return extract_bag(job, keep_given, sinks, stats, error);
 
     Decoder dec;
     if (!pick_decoder(job, sinks, dec, error)) return false;
@@ -763,7 +958,12 @@ bool extract_frames(const FrameExtractJob& job_in, const FrameExtractSinks& sink
     std::vector<int64_t> plan = job.plan;
     if (job.slam && plan.empty()) {
 #ifdef SS_TOOL_SFM
-        if (!plan_from_track(job, keep_given, sinks, dec, plan, stats, error)) return false;
+        const FollowCamera follow = [&](TrackScan& scan, std::string& err) {
+            return track_with(job, sinks, dec, scan, err);
+        };
+        if (!plan_from_track(job, keep_given, sinks, follow, track_file_for(job), plan, stats,
+                             error))
+            return false;
         if (!dec.builtin) job.rotate = ffmpeg_rotate;
 #else
         (void)keep_given;

@@ -229,6 +229,7 @@ static void logLensPlan(const LensPlan& p) {
                                          (long long)p.lens.width, (long long)p.lens.height});
             break;
         case LensUse::NoImages: why = M::lens_skip_images.get(); break;
+        case LensUse::Off: why = M::lens_skip_off.get(); break;
         case LensUse::Used: break;
     }
     L::out(Tag::Run, M::lens_calib_skipped, {p.prefix, lens, p.source, why});
@@ -245,6 +246,7 @@ static void logPhotoLensPlan(const PhotoLensPlan& p) {
         return;
     }
     const std::string why = p.use == LensUse::Override      ? M::lens_skip_override.get()
+                            : p.use == LensUse::Off         ? M::lens_skip_off.get()
                             : p.use == LensUse::DatasetWide ? M::lens_skip_dataset.get()
                                                             : spirula::i18n::format(M::lens_skip_model, {model});
     L::out(Tag::Match, M::lens_calib_skipped, {cam, p.lens.lens, p.image, why});
@@ -377,6 +379,7 @@ void applyTrackLenses(CameraSetupOptions& cam, const std::vector<TrackFile>& tra
         CameraOverride fresh;
         fresh.prefix = tf.prefix;
         CameraOverride& o = exact ? *exact : fresh;
+        o.from = FocalFrom::Track;
         if (lens.model == CamModel::OpenCVFisheye) {
             o.has_model = true;
             o.model = CamModel::OpenCVFisheye;
@@ -437,6 +440,7 @@ const spirula::i18n::Msg& noScaleReason(SensorNoScale r) {
         case SensorNoScale::NotAsked: return M::sensor_no_scale_not_asked;
         case SensorNoScale::ImuWeak: return M::sensor_no_scale_imu_weak;
         case SensorNoScale::GpsRefused: return M::sensor_no_scale_gps_refused;
+        case SensorNoScale::OdomWeak: return M::sensor_no_scale_odom_weak;
         case SensorNoScale::Disagree: return M::sensor_no_scale_disagree;
         case SensorNoScale::NoSource:
         case SensorNoScale::None: break;
@@ -516,6 +520,17 @@ void reportSensorGauge(size_t i, const SensorGaugeResult& r,
         L::out(Tag::Orient, M::sensor_gps_track_altitude,
                {caps[(size_t)track]->cap.path, L::num(r.gps.track_vertical_offsets[k], 3)});
     }
+    if (r.odom_tried) {
+        if (r.scale_from_odom)
+            L::out(Tag::Orient, M::sensor_scale_odom,
+                   {model, L::num(r.scale_odom, 6), L::num(100.0 * r.scale_odom_sigma, 2),
+                    (long long)r.odom_inliers, (long long)r.odom_intervals,
+                    L::num(100.0 * r.odom_spread, 1)});
+        else
+            L::err(Tag::Orient, M::sensor_scale_odom_weak,
+                   {model, (long long)r.odom_inliers, (long long)r.odom_intervals,
+                    L::num(100.0 * r.odom_spread, 1)});
+    }
     if (r.disagree)
         L::warn(Tag::Orient, M::sensor_disagree, {model, L::num(r.scale_imu, 6), L::num(r.scale_gps, 6)});
     if (!r.applied) return;
@@ -526,6 +541,7 @@ void reportSensorGauge(size_t i, const SensorGaugeResult& r,
     }
     const spirula::i18n::Msg& src = r.scale_from_imu && r.scale_from_gps ? M::sensor_src_both
                                     : r.scale_from_imu                    ? M::sensor_src_imu
+                                    : r.scale_from_odom                   ? M::sensor_src_odom
                                                                           : M::sensor_src_gps;
     L::out(Tag::Orient, M::sensor_done,
            {model, src.get(), L::num(r.T.scale, 6), L::num(100.0 * r.scale_sigma, 2),
@@ -892,6 +908,7 @@ bool fixGauge(std::vector<Reconstruction>& models, const SfmConfig& cfg,
                     gauge[i].metric = true;
                     gauge[i].scale = r.scale_from_imu && r.scale_from_gps ? "imu+gps"
                                      : r.scale_from_imu                   ? "imu"
+                                     : r.scale_from_odom                  ? "odometry"
                                                                          : "gps";
                     gauge[i].scale_sigma = r.scale_sigma;
                     if (r.place_from_gps) gauge[i].origin = r.origin;
@@ -988,8 +1005,8 @@ bool fixGauge(std::vector<Reconstruction>& models, const SfmConfig& cfg,
     };
     for (size_t i = 0; i < models.size() && readable && (gps || file); i++) {
         // A metric sensor frame settles the model; a second reference over it
-        // could only disagree with the one already applied.
-        if (gauge[i].metric) continue;
+        // could only disagree with the one already applied. Odometry is outranked.
+        if (gauge[i].metric && gauge[i].scale != "odometry") continue;
         MetricRef ref;
         if (file) {
             const MetricPairCounts pc = pairMetricRef(models[i], positions, ref);
@@ -1016,7 +1033,9 @@ bool fixGauge(std::vector<Reconstruction>& models, const SfmConfig& cfg,
             if (keepMapped(i)) continue;
             // A video's frames carry no EXIF fix; their GPS is the log the sensors fitted.
             const MetricFit& why = !file && fit.n == 0 && log_fit[i].n > 0 ? log_fit[i] : fit;
-            L::warn(Tag::Orient, M::metric_failed, {(long long)i, metricReason(why)});
+            const bool odom = gauge[i].metric && gauge[i].scale == "odometry";
+            L::warn(Tag::Orient, odom ? M::metric_failed_odometry : M::metric_failed,
+                    {(long long)i, metricReason(why)});
             continue;
         }
         applySim3(models[i], composeSim3(fit.T, pre));
@@ -1769,6 +1788,23 @@ void resolveImageNames(std::vector<Reconstruction>& models, const std::string& i
         }
 }
 
+static const spirula::i18n::Msg& focalSource(const CameraSetup& cs, uint32_t id) {
+    const auto it = cs.focal_from.find(id);
+    if (cs.held.count(id))
+        return it != cs.focal_from.end() && it->second == FocalFrom::Factory ? M::focal_factory_held : M::focal_exact;
+    if (cs.focal_measured.count(id)) return M::focal_measured;
+    if (!cs.focal_known.count(id)) return cs.focal_given.count(id) ? M::focal_given : M::focal_guessed;
+    switch (it == cs.focal_from.end() ? FocalFrom::Unrecorded : it->second) {
+        case FocalFrom::Exif: return M::focal_exif;
+        case FocalFrom::Factory: return M::focal_factory;
+        case FocalFrom::Track: return M::focal_track;
+        case FocalFrom::Given: return M::focal_given;
+        case FocalFrom::Panorama: return M::focal_panorama;
+        case FocalFrom::Unrecorded: break;
+    }
+    return M::focal_known;
+}
+
 // Report the grouping decision, one line per camera. Worth printing in full:
 // a wrong --camera-mode is otherwise invisible until the intrinsics come out
 // strange, and a mixed-model capture is exactly where it goes wrong.
@@ -1799,10 +1835,7 @@ void printCameraSetup(Tag tag, const CameraSetup& cs,
         L::err(tag, M::match_camera_line,
                {(long long)kv.first, (long long)counts[kv.first], (long long)c.width,
                 (long long)c.height, camInfo(c.model).cli_name, c.focal(),
-                (cs.held.count(kv.first)          ? M::focal_exact
-                 : cs.focal_known.count(kv.first) ? M::focal_prior
-                 : cs.focal_given.count(kv.first) ? M::focal_given
-                                                  : M::focal_guessed).get()});
+                focalSource(cs, kv.first).get()});
     }
 }
 

@@ -50,6 +50,7 @@ struct StatedLens {
     bool fisheye = false;
     bool equirect = false;      // each frame is a whole 2:1 panorama, followed as the sphere
     bool exact = false;
+    bool factory = true;        // the file's own lens calibration and focal may be the start
     bool said() const { return focal > 0 || focal_px > 0; }
 };
 

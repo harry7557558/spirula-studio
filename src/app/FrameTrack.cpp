@@ -835,7 +835,9 @@ bool track_camera(const std::string& video, const std::vector<std::pair<int, int
         timeline.rotationBetween(0.0, 0.1, warm, 1.0);
         timeline.rotationBetween(0.0, 0.1, warm, -1.0);
     }
-    std::vector<sfm::LensCalibration> lenses = sfm::video_lenses(video);
+    std::vector<sfm::LensCalibration> lenses;
+    if (stated.factory) lenses = sfm::video_lenses(video);
+    else tel.lens_focal = 0;
     const size_t want_lenses =
         pic.shape == TrackShape::Packed ? (size_t)look.packed_lenses : track_sizes.size();
     if (lenses.size() != want_lenses) lenses.clear();
@@ -894,6 +896,7 @@ bool track_camera(const std::string& video, const std::vector<std::pair<int, int
                 // gyro fit that sits on its threshold.
                 rig = sfm::slam::rigGuessed(pic.lens, (said > 0 ? said : tel.lens_focal) *
                                                           pic.lens[0].first / lens_w);
+                if (rig.lens.size() == 1) rig.lens[0].fisheye = stated.fisheye;
                 if (said > 0 && rig.lens.size() == 1) {
                     sfm::slam::TrackLens& l = rig.lens[0];
                     l.cam = sfm::Camera::defaultFor(0, l.cam.width, l.cam.height, said * to_grey,

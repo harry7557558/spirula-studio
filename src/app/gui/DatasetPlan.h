@@ -27,6 +27,8 @@ inline constexpr int kNumModelParts = 4;
 // finished under the record's fields.
 inline constexpr const char* kMadeFeatures = "features";
 inline constexpr const char* kMadeMatches = "matches";
+// ... of the masks step: it finished and had nothing to write (a border found nowhere).
+inline constexpr const char* kMadeNoMasks = "none";
 
 // A stage kept although the plan would make it again, or made again although
 // it would be kept. Honoured only where StepPlan::lock allows.

@@ -222,6 +222,7 @@ void GuiApp::shutdown() {
     reset_dataset_preview();
     close_source_preview();
     _source_probe.stop();
+    _bag_probe.stop();
     _download.cancel();
     _geom_download.cancel();
     _feat_download.cancel();

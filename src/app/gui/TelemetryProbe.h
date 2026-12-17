@@ -16,6 +16,13 @@
 #include <thread>
 #include <utility>
 
+namespace spirula::rosbag {
+struct BagScan;
+}  // namespace spirula::rosbag
+namespace app {
+struct BagSelect;
+}  // namespace app
+
 namespace gui {
 
 struct TelemetryInfo {
@@ -33,6 +40,9 @@ struct TelemetryInfo {
         return gyro || accel || attitude || gps || with_gps || with_attitude;
     }
 };
+
+// A ROS bag's, from its scan and the topics chosen; not done before the scan.
+TelemetryInfo bag_sensors(const spirula::rosbag::BagScan* scan, const app::BagSelect& select);
 
 class TelemetryProbe {
 public:

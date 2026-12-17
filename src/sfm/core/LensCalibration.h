@@ -274,7 +274,7 @@ inline bool lensParamsToRays(const LensCalibration& l, CamModel model, const std
     return std::isfinite(out.max_px);
 }
 
-enum class LensUse { Used, Override, DatasetWide, Model, Size, NoImages };
+enum class LensUse { Used, Override, DatasetWide, Model, Size, NoImages, Off };
 
 struct LensPlan {
     std::string prefix;          // the lens's folder under the image directory
@@ -291,18 +291,21 @@ struct LensPlan {
 // a factory override for the folder would outrank it by prefix length.
 inline void applyLensPlans(CameraSetupOptions& cam, std::vector<LensPlan>& plans) {
     for (LensPlan& p : plans) {
-        bool given = false;
+        bool given = false, off = cam.no_factory;
         CameraOverride* exact = nullptr;
         const CameraOverride* model_from = nullptr;
         for (CameraOverride& o : cam.overrides) {
             if (!detail::cameraPrefixMatches(p.prefix + "/", o.prefix)) continue;
             if (o.has_focal || o.has_extra || !o.params.empty()) given = true;
+            off = off || o.no_factory;
             if (o.has_model && (!model_from || o.prefix.size() > model_from->prefix.size())) model_from = &o;
             if (o.prefix == p.prefix && !exact) exact = &o;
         }
         p.model = model_from ? model_from->model : cam.model;
         if (given)
             p.use = LensUse::Override;
+        else if (off)
+            p.use = LensUse::Off;
         else if (cam.focal > 0 || !cam.extra.empty() || !cam.params.empty())
             p.use = LensUse::DatasetWide;
         else if (p.width <= 0 || p.height <= 0)
@@ -318,6 +321,7 @@ inline void applyLensPlans(CameraSetupOptions& cam, std::vector<LensPlan>& plans
             exact->has_model = true;
             exact->model = p.model;
             exact->params = p.fit.params;
+            exact->from = FocalFrom::Factory;
             continue;
         }
         CameraOverride o;
@@ -325,6 +329,7 @@ inline void applyLensPlans(CameraSetupOptions& cam, std::vector<LensPlan>& plans
         o.has_model = true;
         o.model = p.model;
         o.params = p.fit.params;
+        o.from = FocalFrom::Factory;
         cam.overrides.push_back(o);
     }
 }
@@ -341,8 +346,9 @@ inline std::vector<LensPlan> collectLensPlans(const std::vector<TelemetryInput>&
         if (!in.lens) continue;
         for (const LensCalibration& l : read(in.path)) {
             LensPlan p;
+            // Track -1: a lens the capture states for its own folder (core/SensorLog.h).
             const std::string cam = "cam" + std::to_string(l.track);
-            p.prefix = in.prefix.empty() ? cam : in.prefix + "/" + cam;
+            p.prefix = l.track < 0 ? in.prefix : in.prefix.empty() ? cam : in.prefix + "/" + cam;
             p.source = in.path;
             p.lens = l;
             std::error_code ec;
@@ -447,6 +453,8 @@ inline std::vector<PhotoLensPlan> applyPhotoLenses(
         const CameraOverride* o = detail::cameraOverrideFor(images[i].name, feats[i], opt.overrides);
         if (o && (o->has_focal || o->has_extra || !o->params.empty()))
             p.use = LensUse::Override;
+        else if ((o && o->no_factory) || opt.no_factory)
+            p.use = LensUse::Off;
         else if (opt.focal > 0 || !opt.extra.empty() || !opt.params.empty())
             p.use = LensUse::DatasetWide;
         else if (!lensParams(p.lens, p.model, p.fit))
@@ -457,6 +465,7 @@ inline std::vector<PhotoLensPlan> applyPhotoLenses(
             cam.pixel_scale = scale;
             cs.focal_given.insert(id);
             cs.focal_known.insert(id);
+            cs.focal_from[id] = FocalFrom::Factory;
             if (opt.exact || (o && o->exact)) cs.held.insert(id);
         }
         out.push_back(std::move(p));

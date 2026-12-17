@@ -264,6 +264,65 @@ int cmdSensorGaugeTest(int, char**) {
         check(!rr.r.up_from_imu && rr.r.groups[0].fit.reason == ExtrinsicFail::NoStream,
               "T8b no vertical declared, no up");
     }
+    // ---- T9: a T265 -- an odometry's attitude and positions, nothing else ----
+    {
+        Scenario sc;
+        sc.gps = false;
+        sc.attitude_only = true;
+        sc.no_accel = true;
+        sc.declare_up = true;
+        sc.odometry = true;
+        RunResult rr = runScenario(sc);
+        const SensorGaugeResult& r = rr.r;
+        std::printf("T9 odometry: applied=%d metric=%d up=%.3f deg scale_err=%.4f sigma=%.2f%% "
+                    "intervals=%d/%d spread=%.2f%%\n", r.applied, r.metric, rr.up_err_deg, rr.scale_err,
+                    100 * r.scale_odom_sigma, r.odom_inliers, r.odom_intervals, 100 * r.odom_spread);
+        check(r.applied && r.metric && r.scale_from_odom && !r.scale_from_imu, "T9 metric from odometry");
+        check(std::fabs(rr.scale_err) < 0.01, "T9 scale within 1%");
+        check(r.up_from_imu && rr.up_err_deg < 0.5, "T9 up from the attitude");
+        check(r.scale_sigma > 0, "T9 scale uncertainty reported");
+    }
+    // ---- T9b: an accelerometer outranks an odometry 30% off -------------------
+    {
+        Scenario sc;
+        sc.gps = false;
+        sc.odometry = true;
+        sc.odometry_scale = 1.3;
+        RunResult rr = runScenario(sc);
+        const SensorGaugeResult& r = rr.r;
+        std::printf("T9b imu + odometry: scale_err=%.4f odom_tried=%d\n", rr.scale_err, r.odom_tried);
+        check(r.metric && r.scale_from_imu && !r.scale_from_odom && !r.odom_tried, "T9b IMU over odometry");
+        check(std::fabs(rr.scale_err) < 0.02, "T9b scale within 2%");
+    }
+    // ---- T9c: an odometry that slips a quarter of the time -------------------
+    {
+        Scenario sc;
+        sc.gps = false;
+        sc.attitude_only = true;
+        sc.no_accel = true;
+        sc.declare_up = true;
+        sc.odometry = true;
+        sc.odometry_slip = 0.25;
+        RunResult rr = runScenario(sc);
+        const SensorGaugeResult& r = rr.r;
+        std::printf("T9c slipping odometry: scale_err=%.4f intervals=%d/%d\n", rr.scale_err,
+                    r.odom_inliers, r.odom_intervals);
+        check(r.metric && r.scale_from_odom, "T9c metric from a slipping odometry");
+        check(std::fabs(rr.scale_err) < 0.02, "T9c scale within 2%");
+    }
+    // ---- T9d: an odometry that never moves gives up, no scale -----------------
+    {
+        Scenario sc;
+        sc.gps = false;
+        sc.motion = 0;
+        sc.attitude_only = true;
+        sc.no_accel = true;
+        sc.declare_up = true;
+        sc.odometry = true;
+        RunResult rr = runScenario(sc);
+        check(rr.r.applied && !rr.r.metric && rr.r.no_scale == SensorNoScale::OdomWeak,
+              "T9d still odometry, no scale");
+    }
     std::printf("%s\n", fails ? "FAIL" : "PASS");
     return fails ? 1 : 0;
 }

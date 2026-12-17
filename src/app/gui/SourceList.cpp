@@ -2,6 +2,8 @@
 
 #include "data/ImageDiscovery.h"
 #include "app/gui/SourceList.h"
+
+#include "data/rosbag/BagScan.h"
 #include "app/LogLuts.h"
 #include "app/gui/RigGuess.h"
 
@@ -132,7 +134,9 @@ PrepInput make_source(const std::string& path, bool use_found_masks) {
     std::error_code ec;
     PrepInput s;
     s.path = path;
-    s.is_video = !fs::is_directory(path, ec) && is_video_path(path);
+    s.is_bag = is_bag_path(path);
+    if (s.is_bag && fs::path(path).filename().empty()) s.path = fs::path(path).parent_path().string();
+    s.is_video = s.is_bag || (!fs::is_directory(path, ec) && is_video_path(path));
     // Resolved on the path the user picked, so the row shows the folder that
     // will actually be indexed rather than one that merely contains it.
     if (!s.is_video) {
@@ -153,10 +157,25 @@ void probe_sources(std::vector<PrepInput>& sources,
                    const std::string& ffmpeg_exe,
                    const app::Pano360BuiltinGate& builtin) {
     static const std::atomic<bool> never{false};
+    // A bag is read through once here, as the dataset screen reads it.
+    for (PrepInput& s : sources) {
+        if (!s.is_bag || s.bag_scan) continue;
+        auto bag = std::make_shared<spirula::rosbag::Bag>();
+        auto scan = std::make_shared<spirula::rosbag::BagScan>();
+        std::string error;
+        if (!bag->open(s.path, error) || !spirula::rosbag::scan_bag(*bag, *scan, error)) continue;
+        s.bag_scan = scan;
+        s.video_tracks = (int)bag_folders(s).size();
+        if (bag_has_rig(s)) s.rig = kRigOwn;
+        const std::string model = bag_lens_model(s);
+        if (!model.empty() && s.bag.models.empty() && (s.camera_model.empty() || s.camera_model == default_lens(s)))
+            s.camera_model = model;
+        bag_start_lenses(s);
+    }
     // What a .360 actually holds: the extraction plan and the lens both follow
     // from the packing, not from the extension.
     for (PrepInput& s : sources) {
-        if (!s.is_video || s.pano360_fit.any() || !may_be_360(s.path)) continue;
+        if (!s.is_video || s.is_bag || s.pano360_fit.any() || !may_be_360(s.path)) continue;
         const Pano360Probe p = probe_pano360(ffmpeg_exe, s.path, never, builtin);
         s.pano360_fit = p.fit;
         // A back lens found repeating the front starts switched off.
@@ -167,18 +186,19 @@ void probe_sources(std::vector<PrepInput>& sources,
     // A file with several lenses starts as a rig of its own; the row can
     // still say otherwise.
     for (PrepInput& s : sources) {
-        if (!s.is_video || s.video_tracks > 0) continue;
+        if (!s.is_video || s.is_bag || s.video_tracks > 0) continue;
         s.video_tracks = std::max(1, probe_video_tracks(ffmpeg_exe, s.path, never));
         if (s.pano360.valid() || s.video_tracks >= 2) s.rig = kRigOwn;
     }
     for (PrepInput& s : sources) {
         int w = 0, h = 0;
-        if (!s.is_video || s.packed_lenses != 0) continue;
+        if (!s.is_video || s.is_bag || s.packed_lenses != 0) continue;
         const bool kandao = s.video_tracks == 1 && app::kandao_recording(s.path);
         if ((kandao || is_packed_lens_path(s.path)) && source_pixel_size(s, ffmpeg_exe, w, h))
             set_packed_lenses(s, w, h, kandao && app::kandao_unstitched(s.path, w, h));
     }
     for (PrepInput& s : sources) {
+        if (s.is_bag) continue;
         if (s.is_video) s.lut_detected = app::detect_log_lut(s.path);
         else s.detected_color = probe_photo_color(s.path, never);
     }
@@ -464,9 +484,15 @@ bool pano_read_unfit(const std::vector<PrepInput>& sources, const app::Pano360Op
 
 bool any_fisheye_or_pano_lens(const std::vector<PrepInput>& sources,
                               const std::string& fallback) {
-    for (const std::string& m :
-         camera_group_models(sources, camera_groups(sources), fallback))
-        if (sfm_model_is_fisheye(m) || m == "equirectangular") return true;
+    const std::vector<CameraGroup> groups = camera_groups(sources);
+    const std::vector<std::string> models = camera_group_models(sources, groups, fallback);
+    auto wide = [](const std::string& m) { return sfm_model_is_fisheye(m) || m == "equirectangular"; };
+    for (size_t i = 0; i < groups.size(); i++) {
+        if (wide(models[i])) return true;
+        const PrepInput& in = sources[groups[i].input];
+        for (const std::string& f : in.is_bag ? bag_folders(in) : std::vector<std::string>())
+            if (wide(bag_folder_lens(in, f, models[i]))) return true;
+    }
     return false;
 }
 
@@ -477,7 +503,15 @@ bool source_pixel_size(const PrepInput& s, const std::string& ffmpeg_exe,
     w = h = 0;
     std::error_code ec;
     if (s.path.empty()) return false;
-    if (s.is_video) {
+    if (s.is_bag) {
+        // The first camera written, as published.
+        spirula::rosbag::Choice c;
+        std::string error;
+        if (!s.bag_scan || !spirula::rosbag::choose(*s.bag_scan, s.bag.topics, "none", "none", false, c, error))
+            return false;
+        w = s.bag_scan->topics[(size_t)c.topics[0]].width;
+        h = s.bag_scan->topics[(size_t)c.topics[0]].height;
+    } else if (s.is_video) {
         if (!fs::is_regular_file(s.path, ec)) return false;
         VideoFacts f;
         if (!ffmpeg_probe_video(ffmpeg_exe, s.path, f, never)) return false;
@@ -505,10 +539,18 @@ bool sources_look_equirect(const std::vector<PrepInput>& sources,
 
 void normalize_source_lenses(std::vector<PrepInput>& sources,
                              std::string& camera_model) {
+    // A bag's first camera is the input's row, whichever topic is first now.
+    for (PrepInput& s : sources) {
+        const std::vector<std::string> folders = bag_folders(s);
+        const auto it = folders.empty() ? s.bag.models.end() : s.bag.models.find(folders[0]);
+        if (it == s.bag.models.end()) continue;
+        if (!it->second.empty()) s.camera_model = it->second;
+        s.bag.models.erase(it);
+    }
     const std::vector<CameraGroup> groups = camera_groups(sources);
     if (groups.empty()) return;
     std::string above;
-    bool above_views = false;
+    bool above_views = false, above_known = true;
     for (size_t i = 0; i < groups.size(); i++) {
         std::string& m = group_model(sources, groups[i]);
         const PrepInput& in = sources[groups[i].input];
@@ -522,11 +564,23 @@ void normalize_source_lenses(std::vector<PrepInput>& sources,
             // A 360 file's views take their lens from its unwrap (apply_pano_lens),
             // so a flat input never follows one, nor one a flat input.
             if (m.empty()) m = views ? above : default_lens(in);
-        } else if (m == above) {
+        } else if (m == above && above_known) {
             m.clear();
         }
         if (!m.empty()) above = m;
         above_views = views;
+        // A bag not read yet ends in cameras whose lenses nobody knows.
+        above_known = !in.is_bag || in.bag_scan;
+        // A bag's later cameras are rows below its own, as for the rows themselves.
+        PrepInput& bag = sources[groups[i].input];
+        const std::vector<std::string> folders = bag.is_bag && groups[i].sub < 0 ? bag_folders(bag)
+                                                                                 : std::vector<std::string>();
+        for (size_t k = 1; k < folders.size(); k++) {
+            const auto it = bag.bag.models.find(folders[k]);
+            if (it == bag.bag.models.end()) continue;
+            if (it->second == above) it->second.clear();
+            if (!it->second.empty()) above = it->second;
+        }
     }
     // A group whose images are the whole capture carries no prefix, so nothing
     // names it on the command line -- the dataset-wide --camera-model is what
@@ -564,6 +618,7 @@ void apply_lens_to_sources(std::vector<PrepInput>& sources, SfmJob& sfm,
     for (PrepInput& s : sources) {
         s.camera_model = model;
         for (SubCamera& sc : s.subcameras) sc.camera_model.clear();
+        for (auto& [folder, m] : s.bag.models) m.clear();
     }
     normalize_source_lenses(sources, sfm.camera_model);
 }

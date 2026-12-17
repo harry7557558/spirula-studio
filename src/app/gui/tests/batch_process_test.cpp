@@ -4,6 +4,7 @@
 #include "app/gui/SourceList.h"
 #include "app/gui/TrainPreset.h"
 #include "data/Json.h"
+#include "data/rosbag/BagScan.h"
 #include "app/AppPaths.h"
 #include "core/SourcePath.h"
 #include "i18n/catalog/Gui.h"
@@ -14,6 +15,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <set>
 
 namespace fs = std::filesystem;
@@ -420,6 +422,68 @@ static void output_outside_camera_folder(const fs::path& root) {
     SS_CHECK(fs::path(gui::default_workspace({elsewhere})) == root / "clips" / "walk_dataset");
 }
 
+// A bag's cameras are rows below its own: one set to the lens above follows
+// it, each keeps its lens when another topic is switched off and on, and the
+// row below the bag follows its last camera.
+static void bag_rows_follow() {
+    using namespace gui;
+    namespace rb = spirula::rosbag;
+    auto scan = std::make_shared<rb::BagScan>();
+    auto cam = [&](const std::string& topic, int w, int h, int64_t shift) {
+        rb::TopicScan t;
+        t.topic = topic;
+        t.role = rb::Role::Camera;
+        t.width = w;
+        t.height = h;
+        for (int64_t k = 0; k < 20; k++) t.stamps.push_back(k * 100000000 + shift);
+        scan->topics.push_back(t);
+    };
+    cam("/fisheye_left/image_raw", 800, 800, 0);
+    cam("/front_camera/image_raw", 960, 720, 31000000);
+    cam("/theta/image_raw", 1920, 960, 57000000);
+    PrepInput bag;
+    bag.path = "/captures/mixed.bag";
+    bag.subdir = "a";
+    bag.is_bag = bag.is_video = true;
+    bag.bag.rig = false;
+    bag.camera_model = "opencv";
+    PrepInput clip;
+    clip.path = "/captures/clip.mp4";
+    clip.subdir = "b";
+    clip.is_video = true;
+    clip.camera_model = "opencv";
+    std::vector<PrepInput> sources = {bag, clip};
+    SfmJob sfm;
+    // Not read yet, the bag's last camera may be anything.
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[1].camera_model == "opencv");
+    sources[0].bag_scan = scan;
+    sources[0].camera_model = bag_lens_model(sources[0]);
+    bag_start_lenses(sources[0]);
+    sources[1].camera_model = "equirectangular";
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[0].camera_model == "opencv-fisheye" && sources[0].bag.models.at("front_camera") == "opencv" &&
+             sources[0].bag.models.at("theta") == "equirectangular" && sources[1].camera_model.empty());
+    sources[0].bag.models["front_camera"] = "opencv-fisheye";
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[0].bag.models.at("front_camera").empty());
+    sources[0].bag.models["front_camera"] = "pinhole";
+    const app::BagSelect all = sources[0].bag;
+    sources[0].bag.topics = {"/front_camera/image_raw", "/theta/image_raw"};
+    bag_keep_lenses(sources[0], all, "opencv-fisheye");
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[0].camera_model == "pinhole" &&
+             bag_folder_lenses(sources[0], "pinhole") == std::vector<std::string>({"pinhole", "equirectangular"}));
+    const app::BagSelect two = sources[0].bag;
+    sources[0].bag.topics.clear();
+    bag_keep_lenses(sources[0], two, "pinhole");
+    normalize_source_lenses(sources, sfm.camera_model);
+    SS_CHECK(sources[0].camera_model == "opencv-fisheye" &&
+             bag_folder_lenses(sources[0], "opencv-fisheye") ==
+                 std::vector<std::string>({"opencv-fisheye", "pinhole", "equirectangular"}));
+    SS_CHECK(camera_group_models(sources, camera_groups(sources), sfm.camera_model).back() == "equirectangular");
+}
+
 int main() {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path root = fs::temp_directory_path() /
@@ -438,6 +502,7 @@ int main() {
     running_task_forecast();
     per_input_unwrap();
     flat_row_under_360();
+    bag_rows_follow();
     mixed_360_rows();
     output_outside_camera_folder(root);
     fs::remove_all(root);

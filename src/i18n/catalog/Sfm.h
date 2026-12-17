@@ -196,6 +196,21 @@ SS_MSG(lens_skip_override,
     RU("приоритет у заданной для него настройки камеры"),
     TR("onun için verilen kamera ayarı önceliklidir"));
 
+SS_MSG(lens_skip_off,
+    EN("switched off for it"),
+    JA("このカメラではオフにされています"),
+    ZH_HANS("已为它关闭"),
+    ZH_HANT("已為它關閉"),
+    KO("이 카메라에서는 꺼져 있습니다"),
+    DE("dafür ausgeschaltet"),
+    FR("désactivée pour lui"),
+    ES("desactivada para él"),
+    PT("desligada para ela"),
+    IT("disattivata per esso"),
+    NL("daarvoor uitgeschakeld"),
+    RU("отключена для него"),
+    TR("onun için kapatıldı"));
+
 SS_MSG(lens_skip_dataset,
     EN("a dataset-wide focal, distortion or calibration wins"),
     JA("データセット全体の焦点距離、歪み、キャリブレーションが優先されます"),
@@ -870,11 +885,53 @@ SS_MSG(focal_exact,
     IT("indicata come esatta, fissa"), NL("als exact opgegeven, vast"), RU("задан как точный, зафиксирован"),
     TR("kesin olarak verildi, sabit"));
 
-SS_MSG(focal_prior,
+SS_MSG(focal_exif,
     EN("from EXIF"), JA("EXIFより"),  ZH_HANS("来自 EXIF"), ZH_HANT("來自 EXIF"),
     KO("EXIF에서"),  DE("aus EXIF"), FR("depuis EXIF"), ES("desde EXIF"),
     PT("do EXIF"),   IT("da EXIF"),  NL("uit EXIF"),   RU("из EXIF"),
     TR("EXIF'ten"));
+
+SS_MSG(focal_factory,
+    EN("factory calibration"), JA("工場キャリブレーション"), ZH_HANS("出厂标定"),
+    ZH_HANT("出廠校正"), KO("공장 캘리브레이션"), DE("Werkskalibrierung"),
+    FR("calibrage d'usine"), ES("calibración de fábrica"), PT("calibração de fábrica"),
+    IT("calibrazione di fabbrica"), NL("fabriekskalibratie"), RU("заводская калибровка"),
+    TR("fabrika kalibrasyonu"));
+
+SS_MSG(focal_factory_held,
+    EN("factory calibration, held"), JA("工場キャリブレーション、固定"), ZH_HANS("出厂标定，保持不变"),
+    ZH_HANT("出廠校正，保持不變"), KO("공장 캘리브레이션, 고정"), DE("Werkskalibrierung, fest"),
+    FR("calibrage d'usine, figé"), ES("calibración de fábrica, fija"), PT("calibração de fábrica, fixa"),
+    IT("calibrazione di fabbrica, fissa"), NL("fabriekskalibratie, vast"), RU("заводская калибровка, зафиксирована"),
+    TR("fabrika kalibrasyonu, sabit"));
+
+SS_MSG(focal_track,
+    EN("from the camera track"), JA("カメラトラッキングより"), ZH_HANS("来自相机跟踪"),
+    ZH_HANT("來自相機追蹤"), KO("카메라 추적에서"), DE("aus der Kameraverfolgung"),
+    FR("du suivi de caméra"), ES("del seguimiento de cámara"), PT("do rastreamento da câmera"),
+    IT("dal tracciamento della camera"), NL("uit het cameraspoor"), RU("из трекинга камеры"),
+    TR("kamera takibinden"));
+
+SS_MSG(focal_measured,
+    EN("measured on the matches"), JA("マッチから計測"), ZH_HANS("由匹配测得"),
+    ZH_HANT("由匹配測得"), KO("매칭에서 측정"), DE("an den Zuordnungen gemessen"),
+    FR("mesurée sur les appariements"), ES("medida en las correspondencias"),
+    PT("medida nas correspondências"), IT("misurata sulle corrispondenze"),
+    NL("gemeten op de overeenkomsten"), RU("измерено по сопоставлениям"),
+    TR("eşleşmelerden ölçüldü"));
+
+SS_MSG(focal_panorama,
+    EN("set by the panorama size"), JA("パノラマのサイズで決定"), ZH_HANS("由全景图尺寸决定"),
+    ZH_HANT("由全景圖尺寸決定"), KO("파노라마 크기로 결정"), DE("durch die Panoramagröße bestimmt"),
+    FR("fixée par la taille du panorama"), ES("fijada por el tamaño del panorama"),
+    PT("definida pelo tamanho do panorama"), IT("fissata dalla dimensione del panorama"),
+    NL("bepaald door de panoramagrootte"), RU("задано размером панорамы"),
+    TR("panorama boyutuyla belirlendi"));
+
+SS_MSG(focal_known,
+    EN("known"), JA("既知"), ZH_HANS("已知"), ZH_HANT("已知"), KO("알려짐"),
+    DE("bekannt"), FR("connue"), ES("conocida"), PT("conhecida"), IT("nota"),
+    NL("bekend"), RU("известно"), TR("biliniyor"));
 
 SS_MSG(match_camera_mode_switched,
     EN("Distinct frame sizes: {0} over {1} images -- this is a photo collection "
@@ -3020,6 +3077,21 @@ SS_MSG(metric_failed,
        "системе -- {1}"),
     TR("Model {0}: metrik çerçeve UYGULANMADI, normalize çerçevede yazıldı -- {1}"));
 
+SS_MSG(metric_failed_odometry,
+    EN("Model {0}: metric frame NOT applied, the odometry's scale is kept -- {1}"),
+    JA("モデル {0}: メートル座標系は適用せず、オドメトリの縮尺のままにしました -- {1}"),
+    ZH_HANS("模型 {0}: 未应用米制坐标系，保留里程计的缩放 -- {1}"),
+    ZH_HANT("模型 {0}: 未套用公尺座標系，保留里程計的縮放 -- {1}"),
+    KO("모델 {0}: 미터 좌표계를 적용하지 않고 오도메트리 축척을 유지했습니다 -- {1}"),
+    DE("Modell {0}: metrischer Rahmen NICHT angewandt, der Odometrie-Maßstab bleibt -- {1}"),
+    FR("Modèle {0} : repère métrique NON appliqué, l'échelle de l'odométrie est gardée -- {1}"),
+    ES("Modelo {0}: marco métrico NO aplicado, se mantiene la escala de la odometría -- {1}"),
+    PT("Modelo {0}: referencial métrico NÃO aplicado, mantém-se a escala da odometria -- {1}"),
+    IT("Modello {0}: sistema metrico NON applicato, resta la scala dell'odometria -- {1}"),
+    NL("Model {0}: metrisch stelsel NIET toegepast, de odometrieschaal blijft -- {1}"),
+    RU("Модель {0}: метрическая система НЕ применена, оставлен масштаб по одометрии -- {1}"),
+    TR("Model {0}: metrik çerçeve UYGULANMADI, odometri ölçeği korundu -- {1}"));
+
 SS_MSG(metric_mapped,
     EN("Model {0}: metric frame kept from the GPS factors the reconstruction was solved with "
        "-- scale {1}, radius {2} m"),
@@ -3844,6 +3916,56 @@ SS_MSG(sensor_scale_gps_failed,
     RU("Модель {0}: журнал GPS непригоден для масштаба -- {1}"),
     TR("Model {0}: GPS kaydı ölçek için kullanılamaz -- {1}"));
 
+SS_MSG(sensor_scale_odom,
+    EN("Model {0}: odometry scale {1} (uncertainty {2}%) from {3} of {4} intervals, which "
+       "spread {5}%"),
+    JA("モデル {0}: オドメトリによる縮尺 {1} (不確かさ {2}%)、{4} 区間中 {3} 区間。ばらつき {5}%"),
+    ZH_HANS("模型 {0}: 里程计缩放 {1} (不确定度 {2}%)，取 {4} 段中的 {3} 段; 离散 {5}%"),
+    ZH_HANT("模型 {0}: 里程計縮放 {1} (不確定度 {2}%)，取 {4} 段中的 {3} 段; 離散 {5}%"),
+    KO("모델 {0}: 오도메트리 축척 {1} (불확실도 {2}%), {4} 개 구간 중 {3} 개. 편차 {5}%"),
+    DE("Modell {0}: Odometrie-Maßstab {1} (Unsicherheit {2}%) aus {3} von {4} Intervallen, "
+       "Streuung {5}%"),
+    FR("Modèle {0} : échelle de l'odométrie {1} (incertitude {2}%) sur {3} de {4} intervalles, "
+       "dispersion {5}%"),
+    ES("Modelo {0}: escala de la odometría {1} (incertidumbre {2}%) en {3} de {4} intervalos, "
+       "dispersión {5}%"),
+    PT("Modelo {0}: escala da odometria {1} (incerteza {2}%) em {3} de {4} intervalos, "
+       "dispersão {5}%"),
+    IT("Modello {0}: scala dell'odometria {1} (incertezza {2}%) su {3} di {4} intervalli, "
+       "dispersione {5}%"),
+    NL("Model {0}: odometrieschaal {1} (onzekerheid {2}%) uit {3} van {4} intervallen, "
+       "spreiding {5}%"),
+    RU("Модель {0}: масштаб по одометрии {1} (неопределённость {2}%) по {3} из {4} интервалов, "
+       "разброс {5}%"),
+    TR("Model {0}: odometri ölçeği {1} (belirsizlik %{2}), {4} aralığın {3} tanesinden, "
+       "dağılım %{5}"));
+
+SS_MSG(sensor_scale_odom_weak,
+    EN("Model {0}: odometry scale not usable ({1} of {2} intervals kept, which spread {3}%): "
+       "the odometry slipped, or the camera moved too little"),
+    JA("モデル {0}: オドメトリによる縮尺は使えません ({2} 区間中 {1} 区間、ばらつき {3}%)。"
+       "オドメトリがずれたか、カメラの動きが小さすぎます"),
+    ZH_HANS("模型 {0}: 里程计缩放不可用 (取 {2} 段中的 {1} 段，离散 {3}%): 里程计跑偏了，或相机动得太少"),
+    ZH_HANT("模型 {0}: 里程計縮放不可用 (取 {2} 段中的 {1} 段，離散 {3}%): 里程計跑偏了，或相機動得太少"),
+    KO("모델 {0}: 오도메트리 축척을 쓸 수 없습니다 ({2} 개 구간 중 {1} 개, 편차 {3}%). "
+       "오도메트리가 어긋났거나 카메라가 너무 적게 움직였습니다"),
+    DE("Modell {0}: Odometrie-Maßstab nicht brauchbar ({1} von {2} Intervallen, Streuung {3}%): "
+       "die Odometrie ist verrutscht oder die Kamera bewegte sich zu wenig"),
+    FR("Modèle {0} : échelle de l'odométrie inutilisable ({1} de {2} intervalles, dispersion "
+       "{3}%) : l'odométrie a dérivé, ou la caméra a trop peu bougé"),
+    ES("Modelo {0}: escala de la odometría no utilizable ({1} de {2} intervalos, dispersión "
+       "{3}%): la odometría derivó, o la cámara se movió demasiado poco"),
+    PT("Modelo {0}: escala da odometria não utilizável ({1} de {2} intervalos, dispersão {3}%): "
+       "a odometria derivou, ou a câmera moveu-se pouco"),
+    IT("Modello {0}: scala dell'odometria non utilizzabile ({1} di {2} intervalli, dispersione "
+       "{3}%): l'odometria è slittata, o la camera si è mossa troppo poco"),
+    NL("Model {0}: odometrieschaal onbruikbaar ({1} van {2} intervallen, spreiding {3}%): de "
+       "odometrie gleed weg, of de camera bewoog te weinig"),
+    RU("Модель {0}: масштаб по одометрии непригоден ({1} из {2} интервалов, разброс {3}%): "
+       "одометрия сбилась или камера двигалась слишком мало"),
+    TR("Model {0}: odometri ölçeği kullanılamaz ({2} aralıktan {1} tanesi, dağılım %{3}): "
+       "odometri kaydı ya da kamera çok az hareket etti"));
+
 SS_MSG(sensor_disagree,
     EN("Model {0}: accelerometer scale {1} and GPS scale {2} disagree; keeping the more certain one"),
     JA("モデル {0}: 加速度計の縮尺 {1} と GPS の縮尺 {2} が食い違います。確かなほうを採用します"),
@@ -3878,6 +4000,11 @@ SS_MSG(sensor_src_both,
     FR("l'IMU et le journal GPS"), ES("la IMU y el registro GPS"), PT("a IMU e o registo GPS"),
     IT("l'IMU e il log GPS"), NL("de IMU en de GPS-log"), RU("IMU и журнала GPS"),
     TR("IMU ve GPS kaydı"));
+
+SS_MSG(sensor_src_odom,
+    EN("the odometry"), JA("オドメトリ"), ZH_HANS("里程计"), ZH_HANT("里程計"), KO("오도메트리"),
+    DE("der Odometrie"), FR("l'odométrie"), ES("la odometría"), PT("a odometria"),
+    IT("l'odometria"), NL("de odometrie"), RU("одометрии"), TR("odometri"));
 
 SS_MSG(sensor_done,
     EN("Model {0}: sensor frame from {1} -- scale {2}, uncertainty {3}%, tilt uncertainty {4} deg"),
@@ -3955,6 +4082,16 @@ SS_MSG(sensor_no_scale_gps_refused,
     FR("l'ajustement GPS a été refusé"), ES("el ajuste GPS fue rechazado"),
     PT("o ajuste GPS foi recusado"), IT("la stima GPS è stata rifiutata"),
     NL("de GPS-fit is geweigerd"), RU("подгонка по GPS отклонена"), TR("GPS uyumu reddedildi"));
+
+SS_MSG(sensor_no_scale_odom_weak,
+    EN("the odometry scale is too uncertain"), JA("オドメトリの縮尺が不確かすぎます"),
+    ZH_HANS("里程计缩放太不确定"), ZH_HANT("里程計縮放太不確定"),
+    KO("오도메트리 축척이 너무 불확실합니다"), DE("der Odometrie-Maßstab ist zu unsicher"),
+    FR("l'échelle de l'odométrie est trop incertaine"),
+    ES("la escala de la odometría es demasiado incierta"),
+    PT("a escala da odometria é demasiado incerta"), IT("la scala dell'odometria è troppo incerta"),
+    NL("de odometrieschaal is te onzeker"), RU("масштаб по одометрии слишком неопределён"),
+    TR("odometri ölçeği fazla belirsiz"));
 
 SS_MSG(sensor_no_scale_disagree,
     EN("the scale sources disagree"), JA("縮尺の情報源が食い違います"), ZH_HANS("缩放来源不一致"),

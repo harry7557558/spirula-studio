@@ -74,3 +74,6 @@ src/external/*.c
 src/external/zstd/*.c
 src/external/apriltag/*.c
 src/external/apriltag/common/*.c
+
+[rosbag]
+src/data/rosbag/*.cpp

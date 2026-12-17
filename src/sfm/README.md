@@ -362,6 +362,12 @@ match database carries the flag to `map`. `--exact-intrinsics` says the same
 of the dataset-wide `--focal`, `--distortion` or parameters. A wrong value
 held bends the model, and nothing will say so.
 
+`factory: false` on a manifest camera keeps the files' own lens calibration
+(a video's, a sensor log's `lens` lines, a DJI photo's XMP) from starting it:
+the log says "switched off for it" (`LensUse::Off`), and the camera starts
+from what else it is given, its EXIF or a camera track. It says nothing of the
+lens, so it neither splits nor merges groups; with prefix `""` it covers all.
+
 A manifest camera can also name one group of a folder rather than all of it:
 `size: WxH` (to 2%), `exif_camera: "Make-Model"` (as the `[match]` camera list
 spells it; `""` for photos with none) and `exif_focal: [low, high]` (EXIF
@@ -395,7 +401,9 @@ them its own. Under `folder` and `image` every named prefix stays apart.
 Spirula Studio writes its "Starting intrinsics" table (Advanced > Mapping) as
 one manifest camera per lens folder, or per group of a photo folder the run
 will split (with the selectors above): focal, distortion in the model's order,
-principal point and `exact`. A box left empty takes the file's factory
+principal point and `exact`. A row whose file states a calibration has a
+Factory switch; off, it is written as `factory: false` and the camera track
+leaves the file's calibration alone too. A box left empty takes the file's factory
 calibration (below) refitted to the row's model -- the fisheye models by the
 same refit `spirula sfm` uses, the pinhole family by `data/DistortionFit`, a
 DJI photo's by `lensParams` -- with Exact ticked whatever the refit's error
@@ -724,6 +732,12 @@ closed form and refines them together in one robust Levenberg-Marquardt solve:
   alongside is the check: 9.82 m/s² within 0.3° of up on a 118 s X5 walk;
 - **scale, heading and place** from the GPS log, interpolated at each frame
   and fitted exactly as `--metric-gps horizontal` fits EXIF.
+- **scale**, last of all, from an odometry's positions (a ROS bag's
+  odometry or pose topic standing in for an IMU): only where neither the
+  accelerometer nor the GPS gave one, as a real-time track drifts and slips.
+  It is the robust mean ratio of odometry to model steps over 0.5-3 s
+  (`gauge.txt` `scale odometry`); a camera track's metres or a
+  `--metric-positions` file still replaces it.
 
 What is missing or degenerate is refused by its own uncertainty rather than
 by a rule: a camera that only pans gets up and no scale, a stale phone fix

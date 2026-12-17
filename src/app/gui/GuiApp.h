@@ -42,6 +42,7 @@
 #include "app/gui/mask/MaskSession.h"
 #include "app/gui/SfmOptions.h"
 #include "app/gui/SourceList.h"
+#include "app/gui/BagProbe.h"
 #include "app/gui/SourceProbe.h"
 #include "app/gui/SourcePreview.h"
 #include "app/gui/StencilRows.h"
@@ -833,6 +834,8 @@ private:
     // images go into, and the default workspace.
     void refresh_sources();
     void pump_source_probes();
+    // A bag's scan into its row: its lens count, frame size and first rig.
+    void adopt_bag_scan(PrepInput& s, std::shared_ptr<const spirula::rosbag::BagScan> scan);
     void mark_source_metadata_dirty();
     void rescan_found_masks();
     // Did any input arrive with masks of its own?
@@ -1162,6 +1165,7 @@ private:
     // Video headers are read off the UI thread; the results are applied in
     // pump_source_probes().
     SourceProbe _source_probe;
+    mutable BagProbe _bag_probe;   // a ROS bag's scan, kept for the session; asking queues it
     bool _source_probes_ready = true;
     // The rate box's text per row, kept while it is being typed into: what is
     // in the model is a number or nothing, and the box shows a caret for the

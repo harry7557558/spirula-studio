@@ -406,16 +406,10 @@ void add_vectors(SensorData& d, SensorSeries::Kind kind, const std::vector<sfm::
     if (s.rate_hz <= 0.0) s.rate_hz = median_rate(s.t);
 }
 
-std::shared_ptr<SensorData> read_video(const std::string& path) {
+std::shared_ptr<SensorData> read_telemetry(const sfm::Telemetry& t) {
     auto d = std::make_shared<SensorData>();
     d->video = true;
     d->done = true;
-    sfm::Telemetry t;
-    std::string error;
-    if (!sfm::telemetry_read(path, t, error)) {
-        d->error = error;
-        return d;
-    }
     const sfm::TelemetryCheck c = sfm::telemetry_check(t);
     d->duration = t.video_duration;
     if (t.carrier != sfm::TelemetryCarrier::None)
@@ -556,6 +550,17 @@ std::shared_ptr<SensorData> read_video(const std::string& path) {
     for (SensorSeries& s : d->series) set_gap(s);
     return d;
 }
+
+std::shared_ptr<SensorData> read_video(const std::string& path) {
+    sfm::Telemetry t;
+    std::string error;
+    if (sfm::telemetry_read(path, t, error)) return read_telemetry(t);
+    auto d = std::make_shared<SensorData>();
+    d->video = true;
+    d->done = true;
+    d->error = error;
+    return d;
+}
 #endif
 
 // Photos far from where the rest were taken: a sign dropped, a fix left over
@@ -628,6 +633,34 @@ void SensorView::load_video(const std::string& key, const std::string& path) {
     });
 #else
     (void)path;
+    auto d = std::make_shared<SensorData>();
+    d->video = true;
+    d->done = true;
+    _data = std::move(d);
+#endif
+}
+
+void SensorView::load_telemetry(const std::string& key, TelemetryMaker make) {
+    if (key == _key) return;
+    clear();
+    _key = key;
+#ifdef SS_TOOL_SFM
+    _worker = std::thread([this, make] {
+        sfm::Telemetry t;
+        std::string error;
+        std::shared_ptr<SensorData> d;
+        if (make(t, error)) {
+            d = read_telemetry(t);
+        } else {
+            d = std::make_shared<SensorData>();
+            d->video = d->done = true;
+            d->error = error;
+        }
+        std::lock_guard<std::mutex> lk(_mu);
+        if (!_cancel.load()) _data = std::move(d);
+    });
+#else
+    (void)make;
     auto d = std::make_shared<SensorData>();
     d->video = true;
     d->done = true;

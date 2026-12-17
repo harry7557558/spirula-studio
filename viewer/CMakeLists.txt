@@ -130,11 +130,11 @@ add_custom_command(TARGET ssv_wasm POST_BUILD
 # neither page pays for the other's code.
 # ---------------------------------------------------------------------------
 add_executable(ssv_telemetry src/telemetry_bridge.cpp "${SS_SRC}/sfm/core/Telemetry.cpp"
-  "${SS_SRC}/sfm/core/DjiSrt.cpp")
+  "${SS_SRC}/sfm/core/DjiSrt.cpp" "${SS_SRC}/sfm/core/SensorLog.cpp")
 target_include_directories(ssv_telemetry PRIVATE "${SS_SRC}")
 target_compile_definitions(ssv_telemetry PRIVATE SS_SOURCE_ROOT="${SS_ROOT}")
 set_source_files_properties(src/telemetry_bridge.cpp "${SS_SRC}/sfm/core/Telemetry.cpp"
-  "${SS_SRC}/sfm/core/DjiSrt.cpp" PROPERTIES COMPILE_OPTIONS "-O3;-fno-exceptions;-fno-rtti")
+  "${SS_SRC}/sfm/core/DjiSrt.cpp" "${SS_SRC}/sfm/core/SensorLog.cpp" PROPERTIES COMPILE_OPTIONS "-O3;-fno-exceptions;-fno-rtti")
 
 # No filesystem and no exceptions: the parser is fed bytes through a callback
 # the worker answers from a File slice, so a multi-GB capture never lands in
