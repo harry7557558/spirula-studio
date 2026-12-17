@@ -622,7 +622,7 @@ int main(int argc, char** argv) {
         for (int64_t i = 0; i < n; i++) inside[(size_t)i] = c.ds.points.xyz[(size_t)i * 3] < 20.0;
         const fs::path dir = fs::temp_directory_path() / "spirula_region_masks_test";
         const std::vector<std::string> files =
-            write_region_masks(c.ds, c.ds.points.xyz.data(), n, inside.data(), dir.string(), false);
+            write_region_masks(c.ds, c.ds.points.xyz.data(), n, inside.data(), dir.string(), false, false);
         auto kept_in = [&](const std::vector<std::string>& set, int cam) {
             int w = 0, h = 0, ch = 0;
             stbi_uc* img = stbi_load(set[(size_t)cam].c_str(), &w, &h, &ch, 1);
@@ -646,7 +646,7 @@ int main(int argc, char** argv) {
         box.half[2] = 0.2;
         RegionMaskStats boxed_stats;
         const std::vector<std::string> boxed = write_region_masks(
-            c.ds, c.ds.points.xyz.data(), n, inside.data(), (dir / "boxed").string(), false, &boxed_stats, &box);
+            c.ds, c.ds.points.xyz.data(), n, inside.data(), (dir / "boxed").string(), false, false, &boxed_stats, &box);
         // The strip is 300 of the 500 px across, plus a 12 px margin a side.
         const double k5 = kept_in(boxed, 5);
         check(k5 > 0.6 && k5 < 0.75, "region masks: a camera over the inside keeps the region and a margin, not "
@@ -679,7 +679,7 @@ int main(int argc, char** argv) {
                     in.push_back(wide.ds.points.xyz[(size_t)i * 3] < 20.0);
                 }
                 std::vector<std::string> bytes;
-                for (const auto& file : write_region_masks(wide.ds, xyz.data(), count, in.data(), (dir / name).string(), false, nullptr, &box)) {
+                for (const auto& file : write_region_masks(wide.ds, xyz.data(), count, in.data(), (dir / name).string(), false, false, nullptr, &box)) {
                     std::ifstream input(file, std::ios::binary);
                     bytes.emplace_back(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
                 }
@@ -718,10 +718,10 @@ int main(int argc, char** argv) {
             // One call with the fixture's inputs unless told otherwise; true when it reused a kept set.
             auto masks = [&](std::vector<std::string>* out, RegionMaskStats* share, const ParsedDataset& ds, const double* points,
                              const uint8_t* labels, bool flip, const Region* region, const Sim3& frame,
-                             const std::string& root) {
+                             const std::string& root, bool segment_and_ignore = false) {
                 bool reused = false;
                 auto files = cached_region_masks(ds, points, n, labels, (dir / ("kept-" + std::to_string(calls++))).string(),
-                                                 flip, root, share, region, frame, &reused);
+                                                 flip, segment_and_ignore, root, share, region, frame, &reused);
                 if (out) *out = std::move(files);
                 return reused;
             };
@@ -803,6 +803,45 @@ int main(int argc, char** argv) {
             check(!mask_reused && !hole_reused && bytes_of(with_mask)[5] == bytes_of(first)[5] &&
                       bytes_of(with_hole)[5] != bytes_of(first)[5],
                   "kept region masks: an existing mask counts by its content");
+
+            const uint8_t bands[] = {0, 1, 127, 128, 250, 251, 255};
+            constexpr int n_bands = sizeof bands;
+            check(stbi_write_png(user_mask.string().c_str(), 1, n_bands, 1, bands, 1) != 0,
+                  "region masks: write grayscale mask fixture");
+            masked.mask_filenames[35] = user_mask.string();
+            for (bool flip : {false, true}) {
+                for (bool tri_state : {false, true}) {
+                    std::vector<std::string> merged, copy;
+                    check(!masks(&merged, nullptr, masked, xyz, inside.data(), flip, &box, {}, cache.string(), tri_state) &&
+                              masks(&copy, nullptr, masked, xyz, inside.data(), flip, &box, {}, cache.string(), tri_state) &&
+                              bytes_of(merged) == bytes_of(copy),
+                          "kept region masks: each mask mode and polarity computes and reuses its own set");
+                    const uint8_t binary[] = {0, 255, 255, 255, 255, 255, 255};
+                    const uint8_t ternary[] = {0, 0, 0, 128, 128, 255, 255};
+                    const uint8_t* expected = tri_state ? ternary : binary;
+                    bool matches = true;
+                    for (int cam : {5, 35}) {
+                        int w = 0, h = 0, ch = 0, rw = 0, rh = 0;
+                        stbi_uc* img = stbi_load(merged[cam].c_str(), &w, &h, &ch, 1);
+                        stbi_uc* roi = stbi_load(boxed[cam].c_str(), &rw, &rh, &ch, 1);
+                        if (img && roi && w == rw && h == rh) {
+                            for (int y = 0; y < h; ++y)
+                                for (int x = 0; x < w; ++x) {
+                                    const size_t i = (size_t)y * w + x;
+                                    const uint8_t v = flip && img[i] != 128 ? 255 - img[i] : img[i];
+                                    const uint8_t user = expected[y * n_bands / h];
+                                    const uint8_t kept = flip && user != 128 ? 255 - user : user;
+                                    matches &= v == (roi[i] ? kept : 0);
+                                }
+                        } else {
+                            matches = false;
+                        }
+                        stbi_image_free(img);
+                        stbi_image_free(roi);
+                    }
+                    check(matches, "region masks: intersect all mask classes with the ROI in loader polarity");
+                }
+            }
 
             // The last few sets stay; the one just used is among them.
             for (int k = 1; k <= 12; k++) {

@@ -371,9 +371,11 @@ matches the full model.
    neighbours, keeps what nothing covers if its ray meets the region at all
    (the sky past a bounded region does not, unless a skybox is trained:
    then it is the skybox's only supervision), widens what is inside by a margin
-   so the seam stays supervised, ANDs any existing mask, and writes the
-   result under `<run>/roi_masks/` (`write_region_masks`). On Dataset A a
-   third of the pixels drop out. A frame that shows none of the region keeps
+   so the seam stays supervised, intersects with any existing mask, and writes the
+   result under `<run>/roi_masks/` (`write_region_masks`). In `segment_and_ignore`
+   mode, pixels inside the ROI retain their segment class, including with
+   `flip_mask`. On Dataset A a third of the pixels drop out.
+   A frame that shows none of the region keeps
    no pixel: its steps train nothing and report a PSNR of 0, so the trainer
    warns with how many there are.
    The masks cost a projection per seed point in view per image, so the
@@ -381,7 +383,7 @@ matches the full model.
    (`<cache>/roi-masks/<key>/`, `cached_region_masks`) and copies a set into
    the run folder when its key matches. The key is a SHA-256 of what
    `write_region_masks` reads: each frame's pose and camera, every seed point
-   and its label, the region's occupancy grid and frame, the mask polarity
+   and its label, the region's occupancy grid and frame, the mask mode and polarity
    and the bytes of any existing mask, with a revision number to raise when
    the masks themselves change. A set is a folder renamed into place with a
    manifest of its files' sizes, the share of pixels left out and the count of

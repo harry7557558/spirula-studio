@@ -189,7 +189,7 @@ struct RegionMaskStats {
 // `region` (`to_region` into its frame), plus a margin, ANDed with its mask.
 std::vector<std::string> write_region_masks(const ParsedDataset& ds, const double* xyz, int64_t n,
                                             const uint8_t* point_inside,
-                                            const std::string& dir, bool flip_existing,
+                                            const std::string& dir, bool flip_existing, bool segment_and_ignore,
                                             RegionMaskStats* stats = nullptr,
                                             const Region* region = nullptr, const Sim3& to_region = {});
 
@@ -198,7 +198,7 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
 // sets are kept. "" computes every time, and a cache that cannot be used only costs the reuse.
 std::vector<std::string> cached_region_masks(const ParsedDataset& ds, const double* xyz, int64_t n,
                                              const uint8_t* point_inside, const std::string& dir,
-                                             bool flip_existing, const std::string& cache_root,
+                                             bool flip_existing, bool segment_and_ignore, const std::string& cache_root,
                                              RegionMaskStats* stats = nullptr, const Region* region = nullptr,
                                              const Sim3& to_region = {}, bool* reused = nullptr);
 

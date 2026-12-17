@@ -11,6 +11,7 @@
 #include "data/Json.h"
 #include "data/JsonWrite.h"
 #include "data/Knn.h"
+#include "data/MaskClasses.h"
 #include "data/VoronoiPartition.h"
 #include "external/stb_image.h"
 #include "external/stb_image_write.h"
@@ -1392,7 +1393,7 @@ constexpr int kHullCells = 64;
 
 std::vector<std::string> write_region_masks(const ParsedDataset& ds, const double* xyz, int64_t n_pts,
                                             const uint8_t* point_inside,
-                                            const std::string& dir, bool flip_existing,
+                                            const std::string& dir, bool flip_existing, bool segment_and_ignore,
                                             RegionMaskStats* stats, const Region* region,
                                             const Sim3& to_region) {
     constexpr int kScale = 4;
@@ -1589,9 +1590,12 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
             if (stbi_uc* img = stbi_load(ds.mask_filenames[(size_t)i].c_str(), &w, &h, &ch, 1)) {
                 for (int y = 0; y < gh; y++)
                     for (int x = 0; x < gw; x++) {
+                        uint8_t& pixel = keep[(size_t)y * gw + x];
+                        if (pixel == 0) continue;
                         const int sx = std::min(w - 1, x * w / gw), sy = std::min(h - 1, y * h / gh);
-                        const bool user = (img[(size_t)sy * w + sx] != 0) != flip_existing;
-                        if (!user) keep[(size_t)y * gw + x] = 0;
+                        const uint8_t user_class = decode_mask_byte(img[(size_t)sy * w + sx], segment_and_ignore);
+                        if (user_class == 2) pixel = 128;
+                        else if ((user_class == 1) == flip_existing) pixel = 0;
                     }
                 stbi_image_free(img);
             }
@@ -1601,9 +1605,10 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
         masked += (double)dropped;
         total += (double)keep.size();
         empty += dropped == (int64_t)keep.size();
-        // Written in the loader's polarity: it flips every mask when asked to.
+        // Encode in the loader's polarity, which leaves segments fixed.
         if (flip_existing)
-            for (uint8_t& k : keep) k = (uint8_t)(255 - k);
+            for (uint8_t& k : keep)
+                if (k != 128) k = (uint8_t)(255 - k);
         char name[32];
         std::snprintf(name, sizeof name, "%06lld.png", (long long)i);
         out[(size_t)i] = (fs::path(dir) / name).string();
@@ -1619,7 +1624,7 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
 namespace {
 
 // Part of every key: raise it when write_region_masks would give other masks for the same inputs.
-constexpr int kRegionMaskRevision = 1;
+constexpr int kRegionMaskRevision = 2;
 constexpr size_t kRegionMaskSets = 8;
 constexpr const char* kRegionMaskManifest = "masks.json";
 
@@ -1637,12 +1642,13 @@ bool hex_name(const std::string& name) {
 // arrays, and the region's occupancy grid rather than its description, so two spellings of the
 // same input share a key and a region kind that carries its data elsewhere cannot go stale.
 std::string region_mask_key(const ParsedDataset& ds, const double* xyz, int64_t n_pts, const uint8_t* point_inside,
-                            bool flip_existing, const RegionHull& hull, const Sim3& to_region) {
+                            bool flip_existing, bool segment_and_ignore, const RegionHull& hull, const Sim3& to_region) {
     Sha256 sha;
     auto bytes = [&](const void* p, size_t n) { sha.update(static_cast<const uint8_t*>(p), n); };
     auto number = [&](int64_t v) { bytes(&v, sizeof v); };
     bytes("spirula region masks", 20);
     number(kRegionMaskRevision); number(ds.num_cameras); number(n_pts); number(flip_existing);
+    number(segment_and_ignore);
     for (int64_t i = 0; i < ds.num_cameras; i++) {
         const FrameView f = frame_view(ds, i);
         bytes(f.R, sizeof f.R); bytes(f.t, sizeof f.t);
@@ -1769,14 +1775,14 @@ void keep_region_masks(const fs::path& cache_root, const std::string& key, const
 
 std::vector<std::string> cached_region_masks(const ParsedDataset& ds, const double* xyz, int64_t n_pts,
                                              const uint8_t* point_inside, const std::string& dir,
-                                             bool flip_existing, const std::string& cache_root,
+                                             bool flip_existing, bool segment_and_ignore, const std::string& cache_root,
                                              RegionMaskStats* stats, const Region* region, const Sim3& to_region,
                                              bool* reused) {
     if (reused) *reused = false;
     if (cache_root.empty())
-        return write_region_masks(ds, xyz, n_pts, point_inside, dir, flip_existing, stats, region, to_region);
+        return write_region_masks(ds, xyz, n_pts, point_inside, dir, flip_existing, segment_and_ignore, stats, region, to_region);
     const RegionHull hull = region ? RegionHull(*region, kHullCells) : RegionHull();
-    const std::string key = region_mask_key(ds, xyz, n_pts, point_inside, flip_existing, hull, to_region);
+    const std::string key = region_mask_key(ds, xyz, n_pts, point_inside, flip_existing, segment_and_ignore, hull, to_region);
     const fs::path root = fs::path(cache_root);
     std::vector<std::string> out((size_t)ds.num_cameras);
     if (reuse_region_masks(root / key, key, ds.num_cameras, dir, out, stats)) {
@@ -1784,7 +1790,7 @@ std::vector<std::string> cached_region_masks(const ParsedDataset& ds, const doub
         return out;
     }
     RegionMaskStats written;
-    out = write_region_masks(ds, xyz, n_pts, point_inside, dir, flip_existing, &written, region, to_region);
+    out = write_region_masks(ds, xyz, n_pts, point_inside, dir, flip_existing, segment_and_ignore, &written, region, to_region);
     if (stats) *stats = written;
     keep_region_masks(root, key, out, written);
     return out;

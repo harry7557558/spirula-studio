@@ -10,6 +10,7 @@
 #include "core/TiffImage.h"
 #include "data/DownscaleCache.h"
 #include "data/ImageProbe.h"
+#include "data/MaskClasses.h"
 #include "data/ResolutionSchedule.h"
 #include "data/SourceCamera.h"
 #include "i18n/catalog/Data.h"
@@ -542,11 +543,8 @@ void decode_mask_into(const std::string& path,
     if (!img) throw std::runtime_error(decode_failure(path));
 
     // Map raw pixels to class codes before resizing: 0=ignore, 1=keep, 2=segment.
-    for (size_t i = 0; i < (size_t)w * h; ++i) {
-        uint8_t v = img[i];
-        img[i] = segment_and_ignore ? (v >= 251 ? 1 : (v >= 128 ? 2 : 0))
-                                    : (uint8_t)(v != 0);
-    }
+    for (size_t i = 0; i < (size_t)w * h; ++i)
+        img[i] = spirula::decode_mask_byte(img[i], segment_and_ignore);
 
     const stbi_uc* src = img;
     std::vector<stbi_uc> turned;

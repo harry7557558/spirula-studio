@@ -1294,7 +1294,7 @@ bool TrainerSession::apply_region_masks(ParsedDataset& d, bool own_masks,
     // Rays past the region are mostly sky, the only pixels a skybox learns from.
     const Region* cut = cfg.background_mode == "skybox" ? nullptr : roi.get();
     d.mask_filenames = cached_region_masks(d, xyz.data(), (int64_t)inside.size(), inside.data(),
-                                           dir.string(), cfg.flip_mask, roi_mask_cache,
+                                           dir.string(), cfg.flip_mask, train_mask_is_segment_and_ignore(cfg), roi_mask_cache,
                                            &stats, cut, to_region, &reused);
     char pct[16];
     std::snprintf(pct, sizeof pct, "%.0f", 100.0 * stats.masked_share);
