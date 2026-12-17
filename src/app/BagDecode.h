@@ -41,6 +41,8 @@ bool bag_layout(const std::shared_ptr<spirula::rosbag::Bag>& bag,
                 const std::shared_ptr<const spirula::rosbag::BagScan>& scan,
                 const BagSelect& select, BagLayout& out, std::string& error);
 
+unsigned bag_writer_threads(const BagLayout& layout, const FrameExtractJob& job);
+
 // Where a job's sensor logs and manifest.yaml go.
 std::string bag_sensor_dir(const FrameExtractJob& job);
 

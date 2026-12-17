@@ -10,6 +10,11 @@
 
 namespace app {
 
+inline int frame_skip(float fps, double src_fps) {
+    if (!(fps > 0.0f)) return 1;
+    return std::max(1, (int)std::lround(src_fps / std::max(fps, 0.01f)));
+}
+
 // Source frames [first, end); `end` < 0 runs to the end of the stream.
 // Frame i is shown at i / fps.
 struct FrameSpan {

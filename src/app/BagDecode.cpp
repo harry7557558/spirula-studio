@@ -7,6 +7,7 @@
 #include "app/FrameSharpness.h"
 #include "core/AtomicFile.h"
 #include "core/HardwareThreads.h"
+#include "core/HostMemory.h"
 #include "data/rosbag/RosImage.h"
 #include "i18n/catalog/Rosbag.h"
 #include "nn/core/Log.h"
@@ -86,20 +87,62 @@ private:
     bool quit_ = false;
 };
 
-unsigned decode_threads() { return std::max(1u, spirula::hardware_threads() > 2 ? spirula::hardware_threads() - 1 : 1u); }
-
 // One stem's messages, one per track that has a frame there.
 struct Slot {
     std::vector<std::vector<uint8_t>> bytes;
     std::vector<uint8_t> have;
+    size_t cost = 0;
     int got = 0;
 };
+
+size_t bag_available_bytes() {
+    const auto mem = spirula::hostMemory();
+    if (mem.available && mem.commit) return std::min(mem.available, mem.commit);
+    return std::max(mem.available, mem.commit);
+}
+
+size_t pending_budget() {
+    constexpr size_t MiB = size_t{1} << 20;
+    const size_t available = bag_available_bytes();
+    return available ? std::min(64 * MiB, available / 16) : 16 * MiB;
+}
+
+unsigned stage_threads(double bytes_per_worker, unsigned limit) {
+    constexpr size_t MiB = size_t{1} << 20;
+    const size_t available = bag_available_bytes();
+    const size_t budget = available ? std::min(256 * MiB, available / 8) : 64 * MiB;
+    return (unsigned)std::clamp(budget / std::max(bytes_per_worker, (double)MiB), 1.0, (double)limit);
+}
+
+unsigned read_threads(const rb::Bag& bag) {
+    if (bag.info().format == rb::Format::Sqlite || bag.info().compression == "none") return 1;
+    return std::max(1u, spirula::hardware_threads() / 4);
+}
+
+unsigned decode_cpu_threads(const BagTracks& b) {
+    const bool encoded = std::any_of(b.topics.begin(), b.topics.end(), [&](int topic) {
+        const auto conn = b.scan->topics[(size_t)topic].conn;
+        return b.bag->connections()[conn].type != "sensor_msgs/msg/Image";
+    });
+    return std::max(1u, spirula::hardware_threads() / (encoded ? 3 : 8));
+}
+
+unsigned decode_threads(const BagTracks& b, const std::vector<int>& tracks, double scale) {
+    double bytes = 0;
+    for (int track : tracks) {
+        const auto [w, h] = b.sizes[(size_t)track];
+        // Input samples, RGB, conversion scratch and an extra ordered result.
+        bytes += (double)w * h * (16 + 6 * scale * scale);
+    }
+    return stage_threads(bytes, decode_cpu_threads(b));
+}
 
 // Walks a group's messages in record order and hands each stem's bytes over
 // once every track that has a frame there has sent it.
 class StemFeed {
 public:
-    StemFeed(const BagTracks& b, const std::vector<int>& tracks) : b_(b), tracks_(tracks) {
+    StemFeed(const BagTracks& b, const std::vector<int>& tracks, size_t budget)
+        : b_(b), tracks_(tracks), budget_(budget) {
         const size_t n = tracks.size();
         ordinal_.assign(n, 0);
         kept_.assign(n, 0);
@@ -116,21 +159,26 @@ public:
     }
     int need(int64_t stem) const { return stem >= 0 && stem < (int64_t)need_.size() ? need_[(size_t)stem] : 0; }
 
-    // The stem a message is, -1 when it is not used; `wanted(stem)` says
-    // whether its bytes are kept.
-    int64_t take(const rb::Message& m, const std::function<bool(int64_t)>& wanted) {
+    void take(const rb::Message& m, const std::function<bool(int64_t)>& wanted) {
         auto it = conn_to_track_.find(m.conn);
-        if (it == conn_to_track_.end()) return -1;
+        if (it == conn_to_track_.end()) return;
         const size_t k = (size_t)it->second;
         const rb::TopicScan& t = b_.scan->topics[(size_t)b_.topics[(size_t)tracks_[k]]];
         const rb::Connection& c = b_.bag->connections()[m.conn];
-        if (!rb::frame_message(c, m.data, m.size)) return -1;   // as the scan counted
+        if (!rb::frame_message(c, m.data, m.size)) return;   // as the scan counted
         const uint64_t ord = ordinal_[k]++;
-        if (ord >= t.keep.size() || !t.keep[ord]) return -1;
+        if (ord >= t.keep.size() || !t.keep[ord]) return;
         const uint64_t j = kept_[k]++;
         const std::vector<int64_t>& map = b_.stem_of[(size_t)tracks_[k]];
         const int64_t stem = j < map.size() ? map[j] : -1;
-        if (stem < 0 || !wanted(stem)) return stem;
+        if (stem < 0 || !wanted(stem)) return;
+        const auto it_pending = pending_.find(stem);
+        const bool fresh = it_pending == pending_.end();
+        const size_t overhead = fresh ? sizeof(Slot) + 64 + tracks_.size() * (sizeof(std::vector<uint8_t>) + 1) : 0;
+        if (overhead > budget_ - pending_bytes_ || m.size > budget_ - pending_bytes_ - overhead) {
+            overflow_ = true;
+            return;
+        }
         Slot& s = pending_[stem];
         if (s.bytes.empty()) {
             s.bytes.resize(tracks_.size());
@@ -140,19 +188,21 @@ public:
             s.bytes[k].assign(m.data, m.data + m.size);
             s.have[k] = 1;
             s.got++;
+            s.cost += overhead + m.size;
+            pending_bytes_ += overhead + m.size;
         }
-        return stem;
     }
-    bool ready(int64_t stem, bool eof) const {
+    bool ready(int64_t stem) const {
         auto it = pending_.find(stem);
         const int got = it == pending_.end() ? 0 : it->second.got;
-        return eof || got >= need(stem);
+        return got >= need(stem);
     }
     Slot pop(int64_t stem) {
         Slot s;
         auto it = pending_.find(stem);
         if (it != pending_.end()) {
             s = std::move(it->second);
+            pending_bytes_ -= s.cost;
             pending_.erase(it);
         }
         if (s.bytes.empty()) {
@@ -161,9 +211,7 @@ public:
         }
         return s;
     }
-    void drop_before(int64_t stem) {
-        while (!pending_.empty() && pending_.begin()->first < stem) pending_.erase(pending_.begin());
-    }
+    bool overflowed() const { return overflow_; }
 
 private:
     const BagTracks& b_;
@@ -172,7 +220,71 @@ private:
     std::vector<uint64_t> ordinal_, kept_;
     std::vector<int> need_;
     std::map<int64_t, Slot> pending_;
+    size_t budget_, pending_bytes_ = 0;
+    bool overflow_ = false;
 };
+
+bool read_slots(const BagTracks& b, const std::vector<int>& tracks, int64_t first, int64_t end,
+                const std::function<bool(int64_t)>& wanted, const std::atomic<bool>* cancel,
+                const std::function<bool(int64_t, Slot)>& submit, std::string& error) {
+    if (first >= end) return true;
+    bool stop = false;
+    int64_t next = first;
+    {
+        StemFeed feed(b, tracks, pending_budget());
+        rb::ReadOptions ro;
+        ro.threads = read_threads(*b.bag);
+        ro.cancel = cancel;
+        if (!b.bag->read(feed.want(), [&](const rb::Message& m) {
+                feed.take(m, [&](int64_t s) { return s >= next && s < end && wanted(s); });
+                if (feed.overflowed()) return false;
+                while (next < end && !stop) {
+                    if (wanted(next) && feed.need(next) > 0) {
+                        if (!feed.ready(next)) break;
+                        stop = !submit(next, feed.pop(next));
+                    }
+                    ++next;
+                }
+                return !stop && next < end;
+            }, error, ro))
+            return false;
+        if (stop || next == end) return true;
+    }
+
+    // A camera may be far ahead in storage order. Retrieve the tail by frame
+    // reference once the pending queue cannot hold that lead.
+    std::vector<std::vector<const rb::MessageRef*>> by_stem(tracks.size());
+    for (size_t k = 0; k < tracks.size(); ++k) {
+        const size_t track = (size_t)tracks[k];
+        const auto& refs = b.scan->topics[(size_t)b.topics[track]].refs;
+        const auto& stems = b.stem_of[track];
+        by_stem[k].resize((size_t)(end - next));
+        for (size_t i = 0; i < stems.size() && i < refs.size(); ++i)
+            if (stems[i] >= next && stems[i] < end)
+                by_stem[k][(size_t)(stems[i] - next)] = &refs[i];
+    }
+    rb::FetchCache cache(pending_budget());
+    for (int64_t stem = next; stem < end; ++stem) {
+        if (cancel && cancel->load()) {
+            error = "cancelled";
+            return false;
+        }
+        if (!wanted(stem)) continue;
+        Slot slot;
+        slot.bytes.resize(tracks.size());
+        slot.have.resize(tracks.size());
+        for (size_t k = 0; k < tracks.size(); ++k) {
+            const auto* ref = by_stem[k][(size_t)(stem - next)];
+            if (!ref) continue;
+            if (!b.bag->fetch(*ref, slot.bytes[k], error, &cache)) return false;
+            slot.cost += slot.bytes[k].size();
+            slot.have[k] = 1;
+            ++slot.got;
+        }
+        if (slot.got && !submit(stem, std::move(slot))) break;
+    }
+    return true;
+}
 
 // A 16-bit topic's shift, settled once on its first frame, whichever thread
 // decodes that.
@@ -299,6 +411,24 @@ bool bag_layout(const std::shared_ptr<rb::Bag>& bag, const std::shared_ptr<const
         out.groups.push_back(std::move(b));
     }
     return true;
+}
+
+unsigned bag_writer_threads(const BagLayout& layout, const FrameExtractJob& job) {
+    const double scale = job.scale > 0 ? job.scale : 1.0;
+    double pixels = 0;
+    unsigned reserved = 1;
+    for (const BagTracks& group : layout.groups) {
+        const unsigned reader = read_threads(*group.bag);
+        const unsigned reading = reader > 1 ? reader + 1 : 1;
+        reserved = std::max(reserved, reading + decode_cpu_threads(group));
+        for (const auto& [w, h] : group.sizes)
+            pixels = std::max(pixels, (double)w * h * scale * scale);
+    }
+    const unsigned cores = spirula::hardware_threads();
+    const unsigned limit = job.threads > 0 ? (unsigned)spirula::limit_threads(job.threads)
+                                           : cores > reserved ? cores - reserved : 1u;
+    // Three queued RGB images, one active, and image encoder scratch.
+    return stage_threads(16 * pixels, limit);
 }
 
 bool bag_written_lens(const FrameExtractJob& job, const rb::TopicScan& t, sfm::LensCalibration& out) {
@@ -462,54 +592,22 @@ bool decode_lockstep_bag(const FrameExtractJob& o, const FrameExtractSinks& sink
     for (size_t k = 0; k < n; k++)
         conn[k] = &b.bag->connections()[b.scan->topics[(size_t)b.topics[(size_t)tracks[k]]].conn];
 
-    StemFeed feed(b, tracks);
-    Pool pool(decode_threads());
-    std::deque<std::future<Decoded>> queue;
-    int64_t next = span.first;
+    Pool pool(decode_threads(b, tracks, convert && o.scale > 0 ? o.scale : 1.0));
+    std::deque<std::pair<size_t, std::future<Decoded>>> queue;
+    size_t queued_bytes = 0;
+    const size_t budget = pending_budget();
     std::vector<nn::Image> best;
     double best_score = -1;
     int64_t best_index = -1;
     bool held = false, stop = false;
     int written = 0;
-    const size_t limit = pool.size() * 2 + 2;
-    auto wanted = [&](int64_t s) { return s >= next && s < stop_at && cand[(size_t)s]; };
-
-    auto submit = [&](bool eof) {
-        while (!stop && next < stop_at) {
-            if (!cand[(size_t)next] || feed.need(next) == 0) {
-                next++;
-                continue;
-            }
-            if (!feed.ready(next, eof)) break;
-            auto slot = std::make_shared<Slot>(feed.pop(next));
-            const int64_t stem = next++;
-            queue.push_back(pool.run<Decoded>([&, slot, stem] {
-                Decoded d;
-                d.stem = stem;
-                d.imgs.resize(n);
-                d.have = slot->have;
-                for (size_t k = 0; k < n; k++) {
-                    if (!slot->have[k]) continue;
-                    std::string err;
-                    if (!decode_one(*conn[k], slot->bytes[k], d16[k], d.imgs[k], err)) {
-                        d.err = err;
-                        d.imgs[k] = nn::Image();
-                        continue;
-                    }
-                    if (convert) look_apply(o, lut.get(), d.imgs[k]);
-                    if (keep != 0)
-                        d.score += sharpness_score(d.imgs[k].data.data(), d.imgs[k].width, d.imgs[k].height);
-                }
-                return d;
-            }));
-        }
-        feed.drop_before(next);
-    };
+    const size_t limit = pool.size();
     auto consume = [&](bool all) {
         while (!queue.empty() && !stop &&
-               (all || queue.size() > limit ||
-                queue.front().wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
-            Decoded d = queue.front().get();
+               (all || queue.size() > limit || queued_bytes > budget ||
+                queue.front().second.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
+            Decoded d = queue.front().second.get();
+            queued_bytes -= queue.front().first;
             queue.pop_front();
             if (!d.err.empty()) log_line(sinks, "frame " + std::to_string(d.stem) + ": " + d.err);
             // Whatever was published at the instant read, or nothing of it written.
@@ -549,22 +647,35 @@ bool decode_lockstep_bag(const FrameExtractJob& o, const FrameExtractSinks& sink
         }
     };
 
-    rb::ReadOptions ro;
-    ro.cancel = sinks.cancel;
+    auto submit = [&](int64_t stem, Slot frames) {
+        auto slot = std::make_shared<Slot>(std::move(frames));
+        queued_bytes += slot->cost;
+        queue.emplace_back(slot->cost, pool.run<Decoded>([&, slot, stem] {
+            Decoded d;
+            d.stem = stem;
+            d.imgs.resize(n);
+            d.have = slot->have;
+            for (size_t k = 0; k < n; k++) {
+                if (!slot->have[k]) continue;
+                std::string err;
+                if (!decode_one(*conn[k], slot->bytes[k], d16[k], d.imgs[k], err)) {
+                    d.err = err;
+                    d.imgs[k] = nn::Image();
+                    continue;
+                }
+                if (convert) look_apply(o, lut.get(), d.imgs[k]);
+                if (keep != 0)
+                    d.score += sharpness_score(d.imgs[k].data.data(), d.imgs[k].width, d.imgs[k].height);
+            }
+            return d;
+        }));
+        consume(false);
+        return !stop;
+    };
     const double t0 = nn::now_ms();
-    std::string read_error;
-    const bool ok = b.bag->read(feed.want(), [&](const rb::Message& m) {
-        if (feed.take(m, wanted) >= next) {
-            submit(false);
-            consume(false);
-        }
-        return !stop && next < stop_at;
-    }, read_error, ro);
-    if (!ok) {
-        error = read_error;
+    if (!read_slots(b, tracks, span.first, std::min(stop_at, span.end >= 0 ? span.end : b.frames),
+                    [&](int64_t stem) { return cand[(size_t)stem]; }, sinks.cancel, submit, error))
         return false;
-    }
-    submit(true);
     consume(true);
     t.decode += nn::now_ms() - t0;
     if (sinks.cancel && sinks.cancel->load()) {
@@ -595,51 +706,19 @@ bool decode_grey_bag(const FrameExtractJob& o, const FrameExtractSinks& sinks, c
     std::vector<const rb::Connection*> conn(n);
     for (size_t k = 0; k < n; k++)
         conn[k] = &b.bag->connections()[b.scan->topics[(size_t)b.topics[(size_t)tracks[k]]].conn];
-    StemFeed feed(b, tracks);
-    Pool pool(decode_threads());
-    std::deque<std::future<GreyInstant>> queue;
-    int64_t next = src.span.first, delivered = 0;
+    Pool pool(decode_threads(b, tracks, 1.0));
+    std::deque<std::pair<size_t, std::future<GreyInstant>>> queue;
+    size_t queued_bytes = 0;
+    const size_t budget = pending_budget();
+    int64_t delivered = 0;
     bool stop = false;
-    const size_t limit = pool.size() * 2 + 2;
-    auto take = [&](int64_t i) { return i % stride == 0 && !src.span.past(i); };
-
-    auto submit = [&](bool eof) {
-        while (!stop && next < b.frames && !src.span.past(next)) {
-            if (!take(next) || feed.need(next) == 0) {
-                next++;
-                continue;
-            }
-            if (!feed.ready(next, eof)) break;
-            auto slot = std::make_shared<Slot>(feed.pop(next));
-            const int64_t stem = next++;
-            const bool coloured = colour && delivered++ % fmt.rgb_every == 0;
-            queue.push_back(pool.run<GreyInstant>([&, slot, stem, coloured] {
-                GreyInstant at;
-                at.index = stem;
-                at.grey.resize(n);
-                if (coloured) at.rgb.resize(n);
-                for (size_t k = 0; k < n; k++) {
-                    nn::Image im;
-                    std::string err;
-                    if (!slot->have[k] || !decode_one(*conn[k], slot->bytes[k], d16[k], im, err)) continue;
-                    const int gw = fmt.sizes[k].first, gh = fmt.sizes[k].second;
-                    at.grey[k].resize((size_t)gw * gh);
-                    luma_box(im.data.data(), im.width, im.height, gw, gh, at.grey[k].data());
-                    if (coloured) {
-                        const double sc = std::min(1.0 / 3.0, (double)fmt.rgb_side / std::max(1, std::max(im.width, im.height)));
-                        at.rgb[k] = nn::resize_image(im, std::max(1, (int)(im.width * sc)), std::max(1, (int)(im.height * sc)));
-                    }
-                }
-                return at;
-            }));
-        }
-        feed.drop_before(next);
-    };
+    const size_t limit = pool.size();
     auto consume = [&](bool all) {
         while (!queue.empty() && !stop &&
-               (all || queue.size() > limit ||
-                queue.front().wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
-            GreyInstant at = queue.front().get();
+               (all || queue.size() > limit || queued_bytes > budget ||
+                queue.front().second.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
+            GreyInstant at = queue.front().second.get();
+            queued_bytes -= queue.front().first;
             queue.pop_front();
             bool whole = true;
             for (const std::vector<uint8_t>& g : at.grey) whole = whole && !g.empty();
@@ -649,22 +728,36 @@ bool decode_grey_bag(const FrameExtractJob& o, const FrameExtractSinks& sinks, c
             if (!on_frame(at)) stop = true;
         }
     };
-    rb::ReadOptions ro;
-    ro.cancel = sinks.cancel;
-    std::string read_error;
-    const bool ok = b.bag->read(feed.want(), [&](const rb::Message& m) {
-        const int64_t stem = feed.take(m, [&](int64_t s) { return s >= next && take(s); });
-        if (stem >= next) {
-            submit(false);
-            consume(false);
-        }
+
+    auto submit = [&](int64_t stem, Slot frames) {
+        auto slot = std::make_shared<Slot>(std::move(frames));
+        const bool coloured = colour && delivered++ % fmt.rgb_every == 0;
+        queued_bytes += slot->cost;
+        queue.emplace_back(slot->cost, pool.run<GreyInstant>([&, slot, stem, coloured] {
+            GreyInstant at;
+            at.index = stem;
+            at.grey.resize(n);
+            if (coloured) at.rgb.resize(n);
+            for (size_t k = 0; k < n; k++) {
+                nn::Image im;
+                std::string err;
+                if (!slot->have[k] || !decode_one(*conn[k], slot->bytes[k], d16[k], im, err)) continue;
+                const int gw = fmt.sizes[k].first, gh = fmt.sizes[k].second;
+                at.grey[k].resize((size_t)gw * gh);
+                luma_box(im.data.data(), im.width, im.height, gw, gh, at.grey[k].data());
+                if (coloured) {
+                    const double sc = std::min(1.0 / 3.0, (double)fmt.rgb_side / std::max(1, std::max(im.width, im.height)));
+                    at.rgb[k] = nn::resize_image(im, std::max(1, (int)(im.width * sc)), std::max(1, (int)(im.height * sc)));
+                }
+            }
+            return at;
+        }));
+        consume(false);
         return !stop;
-    }, read_error, ro);
-    if (!ok) {
-        error = read_error;
+    };
+    if (!read_slots(b, tracks, src.span.first, src.span.end >= 0 ? std::min(b.frames, src.span.end) : b.frames,
+                    [&](int64_t stem) { return stem % stride == 0; }, sinks.cancel, submit, error))
         return false;
-    }
-    submit(true);
     consume(true);
     if (sinks.cancel && sinks.cancel->load()) {
         error = "cancelled";

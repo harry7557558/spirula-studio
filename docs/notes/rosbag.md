@@ -152,8 +152,10 @@ its camera model where it is calibrated, and the rigs.
 
 The frame selection is a video's: one in `skip` frames, the sharpest of a
 window, `--adaptive` and `--slam` plans over the group's first camera. The
-pictures are decoded on every core but one, in record order. A group's
-timeline (`--start`/`--end`, a rate in frames per second) is its first
+pictures are read in storage order until the pending frames reach their
+memory budget. Extraction then reads the remaining frames by index, reusing
+recent decompressed chunks. The GUI converts its requested FPS to a stride
+for each group separately. A group's timeline (`--start`/`--end`) is its first
 camera's frame index over its average rate, frames over the time they span:
 the median interval runs 13% slow on nuScenes' 12 Hz cameras.
 

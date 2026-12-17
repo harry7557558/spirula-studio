@@ -1,6 +1,7 @@
 #include "data/rosbag/RosBag.h"
 
 #include "core/HardwareThreads.h"
+#include "core/HostMemory.h"
 #include "data/Yaml.h"
 #include "data/rosbag/Decompress.h"
 #include "data/rosbag/Sqlite.h"
@@ -152,9 +153,21 @@ struct Block {
     bool ok = true;
 };
 
+unsigned chunk_workers(unsigned threads, size_t largest) {
+    if (largest == 0) return 1;
+    constexpr size_t MiB = size_t{1} << 20;
+    const auto mem = hostMemory();
+    const size_t available = mem.commit ? std::min(mem.available, mem.commit) : mem.available;
+    const size_t budget = available ? std::min(256 * MiB, available / 8) : 64 * MiB;
+    // Two slots per worker, the current visitor, and codec scratch.
+    const size_t count = (budget / std::max(largest, 4 * MiB)) / 3;
+    return (unsigned)std::clamp<size_t>(count, 1, threads);
+}
+
 bool ordered(size_t n, unsigned threads, const std::function<void(size_t, Block&)>& work,
              const std::function<bool(size_t, Block&)>& visit, const std::atomic<bool>* cancel,
              std::string& error) {
+    threads = (unsigned)std::min<size_t>(threads, n);
     if (threads <= 1 || n <= 1) {
         for (size_t i = 0; i < n; i++) {
             if (cancel && cancel->load()) {
@@ -387,6 +400,61 @@ Rosbag2Meta read_metadata(const fs::path& yaml) {
     return m;
 }
 
+struct BagFiles {
+    fs::path input, metadata;
+    std::vector<fs::path> storage;
+    Rosbag2Meta meta;
+    bool joined = false;
+};
+
+bool resolve_files(const std::string& path, BagFiles& out, std::string& error) {
+    std::error_code ec;
+    out.input = fs::path(path);
+    if (out.input.filename() == "metadata.yaml") {
+        out.input = out.input.parent_path();
+        if (out.input.empty()) out.input = ".";
+    }
+    const fs::path& p = out.input;
+    if (fs::is_directory(p, ec)) {
+        out.metadata = p / "metadata.yaml";
+        out.meta = read_metadata(out.metadata);
+        if (!out.meta.ok) {
+            error = format(rmsg::no_metadata, {p.string()});
+            return false;
+        }
+        for (const std::string& f : out.meta.files) out.storage.push_back(p / f);
+        if (out.storage.empty()) {
+            for (fs::directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec)) {
+                const std::string ext = lower(it->path().extension().string());
+                if (ext == ".db3" || ext == ".mcap") out.storage.push_back(it->path());
+            }
+            if (ec) {
+                error = p.string() + ": " + ec.message();
+                return false;
+            }
+            std::sort(out.storage.begin(), out.storage.end());
+        }
+    } else {
+        const fs::path metadata = p.parent_path() / "metadata.yaml";
+        Rosbag2Meta beside = read_metadata(metadata);
+        const bool listed = std::any_of(beside.files.begin(), beside.files.end(), [&](const std::string& f) {
+            return fs::path(f).filename() == p.filename();
+        });
+        if (listed) {
+            out.metadata = metadata;
+            out.meta = std::move(beside);
+        }
+        out.joined = listed && out.meta.files.size() > 1;
+        if (out.joined)
+            for (const std::string& f : out.meta.files) out.storage.push_back(p.parent_path() / f);
+        else
+            out.storage.push_back(p);
+    }
+    if (!out.storage.empty()) return true;
+    error = p.string() + ": no bag files";
+    return false;
+}
+
 }  // namespace
 
 bool Bag::probe(const std::string& path) {
@@ -404,53 +472,35 @@ bool Bag::probe(const std::string& path) {
     return ext == ".db3" && starts((const uint8_t*)head, n, "SQLite format 3", 16);
 }
 
+bool Bag::source_files(const std::string& path, std::vector<std::string>& files, std::string& error) {
+    files.clear();
+    BagFiles sources;
+    if (!resolve_files(path, sources, error)) return false;
+    if (!sources.metadata.empty()) files.push_back(sources.metadata.string());
+    for (const fs::path& f : sources.storage) {
+        files.push_back(f.string());
+        if (lower(f.extension().string()) != ".db3") continue;
+        const std::string wal = f.string() + "-wal";
+        std::error_code ec;
+        if (fs::is_regular_file(wal, ec)) files.push_back(wal);
+    }
+    return true;
+}
+
 bool Bag::open(const std::string& path_in, std::string& error) {
     path_ = path_in;
     info_ = BagInfo();
     conns_.clear();
     impl_ = std::make_unique<Impl>();
     Impl& I = *impl_;
-    std::error_code ec;
 
-    // Which files: a rosbag2 folder lists them; a lone file may sit in one.
-    fs::path p(path_in);
-    if (p.filename() == "metadata.yaml") p = p.parent_path();
-    Rosbag2Meta meta;
-    std::vector<fs::path> files;
-    if (fs::is_directory(p, ec)) {
-        meta = read_metadata(p / "metadata.yaml");
-        if (!meta.ok) {
-            error = format(rmsg::no_metadata, {p.string()});
-            return false;
-        }
-        for (const std::string& f : meta.files) files.push_back(p / f);
-        if (files.empty()) {
-            for (fs::directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec)) {
-                const std::string ext = lower(it->path().extension().string());
-                if (ext == ".db3" || ext == ".mcap") files.push_back(it->path());
-            }
-            std::sort(files.begin(), files.end());
-        }
-        info_.rosbag2 = true;
-    } else {
-        const Rosbag2Meta beside = read_metadata(p.parent_path() / "metadata.yaml");
-        bool listed = false;
-        for (const std::string& f : beside.files) listed = listed || fs::path(f).filename() == p.filename();
-        if (listed && beside.files.size() > 1) {
-            meta = beside;
-            for (const std::string& f : meta.files) files.push_back(p.parent_path() / f);
-            info_.notes.push_back(format(rmsg::joined_files, {(long long)meta.files.size()}));
-            info_.rosbag2 = true;
-        } else {
-            if (listed) meta = beside;
-            files.push_back(p);
-            info_.rosbag2 = listed;
-        }
-    }
-    if (files.empty()) {
-        error = p.string() + ": no bag files";
-        return false;
-    }
+    BagFiles sources;
+    if (!resolve_files(path_in, sources, error)) return false;
+    const Rosbag2Meta& meta = sources.meta;
+    const fs::path& p = sources.input;
+    info_.rosbag2 = !sources.metadata.empty();
+    if (sources.joined)
+        info_.notes.push_back(format(rmsg::joined_files, {(long long)sources.storage.size()}));
     if (meta.compression_mode == "FILE" || meta.compression_mode == "file") {
         error = format(rmsg::file_compressed, {p.string()});
         return false;
@@ -459,7 +509,7 @@ bool Bag::open(const std::string& path_in, std::string& error) {
     if (I.message_zstd) I.codecs.insert(meta.compression_format);
     info_.ros_distro = meta.distro;
 
-    for (const fs::path& f : files) {
+    for (const fs::path& f : sources.storage) {
         auto m = std::make_unique<MappedFile>();
         const std::string e = m->open(f.string());
         if (!e.empty()) {
@@ -823,7 +873,8 @@ bool Bag::open(const std::string& path_in, std::string& error) {
 bool Bag::read(const std::vector<bool>& want, const std::function<bool(const Message&)>& fn,
                std::string& error, const ReadOptions& opt) {
     Impl& I = *impl_;
-    const unsigned threads = opt.threads ? opt.threads : std::max(1u, spirula::hardware_threads());
+    const unsigned cores = std::max(1u, spirula::hardware_threads());
+    const unsigned threads = opt.threads ? std::min(opt.threads, cores) : cores;
     auto wanted = [&](uint32_t c) { return want.empty() || (c < want.size() && want[c]); };
     const bool counting = want.empty();
     if (counting)
@@ -846,13 +897,18 @@ bool Bag::read(const std::vector<bool>& want, const std::function<bool(const Mes
         const uint8_t* b = I.maps[0]->data();
         const uint8_t* end = b + I.maps[0]->size();
         std::vector<size_t> todo;
+        size_t largest = 0;
         for (size_t i = 0; i < I.chunks.size(); i++) {
             bool any = false;
             for (uint32_t c : I.chunks[i].conns) any = any || wanted(c);
-            if (any) todo.push_back(i);
+            if (!any) continue;
+            todo.push_back(i);
+            const auto& chunk = I.chunks[i];
+            if (!chunk.codec.empty() && chunk.codec != "none")
+                largest = std::max(largest, (size_t)chunk.size);
         }
         const bool ok = ordered(
-            todo.size(), threads,
+            todo.size(), chunk_workers(threads, largest),
             [&](size_t k, Block& blk) {
                 const Impl::Ros1Chunk& c = I.chunks[todo[k]];
                 const uint8_t* r = b + c.pos;
@@ -911,6 +967,7 @@ bool Bag::read(const std::vector<bool>& want, const std::function<bool(const Mes
                 uint64_t len;
             };
             std::vector<Task> tasks;
+            size_t largest = 0;
             Cursor c{b + 8, b + mf.data_end};
             while (c.ok && c.p < c.end) {
                 const uint64_t at = (uint64_t)(c.p - b);
@@ -927,6 +984,8 @@ bool Bag::read(const std::vector<bool>& want, const std::function<bool(const Mes
                             any = any || (ci != mf.chan.end() && wanted(ci->second));
                         }
                     if (!any) continue;
+                    if (len >= 32 && le32(body + 28) != 0)
+                        largest = std::max(largest, (size_t)std::min<uint64_t>(le64(body + 16), SIZE_MAX));
                 }
                 if (op == 0x05 || op == 0x06) tasks.push_back({at, op, body, len});
             }
@@ -948,7 +1007,7 @@ bool Bag::read(const std::vector<bool>& want, const std::function<bool(const Mes
                 return visit(m);
             };
             const bool ok = ordered(
-                tasks.size(), threads,
+                tasks.size(), chunk_workers(threads, largest),
                 [&](size_t k, Block& blk) {
                     const Task& t = tasks[k];
                     if (t.op != 0x06) return;
@@ -1041,7 +1100,8 @@ bool Bag::read(const std::vector<bool>& want, const std::function<bool(const Mes
     return true;
 }
 
-bool Bag::fetch(const MessageRef& ref, std::vector<uint8_t>& out, std::string& error) const {
+bool Bag::fetch(const MessageRef& ref, std::vector<uint8_t>& out, std::string& error,
+                FetchCache* cache) const {
     const Impl& I = *impl_;
     out.clear();
     if (ref.file >= I.maps.size()) {
@@ -1051,31 +1111,60 @@ bool Bag::fetch(const MessageRef& ref, std::vector<uint8_t>& out, std::string& e
     const uint8_t* b = I.maps[ref.file]->data();
     const size_t n = I.maps[ref.file]->size();
     auto slice = [&](const uint8_t* data, size_t size) {
-        if (ref.offset + ref.size > size) {
+        if (ref.offset > size || ref.size > size - ref.offset) {
             error = "message outside its chunk";
             return false;
         }
         out.assign(data + ref.offset, data + ref.offset + ref.size);
         return true;
     };
+    auto unpack = [&](const std::string& codec, const uint8_t* data, size_t size, size_t expected) {
+        std::vector<uint8_t> scratch;
+        auto evict = [&](size_t needed) {
+            while (!cache->chunks_.empty() &&
+                   (needed > cache->limit_ - cache->used_ || cache->chunks_.size() >= 8)) {
+                cache->used_ -= cache->chunks_.back().bytes.capacity();
+                cache->chunks_.pop_back();
+            }
+        };
+        if (cache) {
+            for (auto it = cache->chunks_.begin(); it != cache->chunks_.end(); ++it)
+                if (it->file == ref.file && it->block == ref.block) {
+                    cache->chunks_.splice(cache->chunks_.begin(), cache->chunks_, it);
+                    return slice(it->bytes.data(), it->bytes.size());
+                }
+            evict(expected);
+        }
+        if (!decompress(codec, data, size, scratch, expected, error)) return false;
+        if (cache && scratch.capacity() <= cache->limit_) {
+            evict(scratch.capacity());
+            cache->used_ += scratch.capacity();
+            cache->chunks_.push_front({ref.file, ref.block, std::move(scratch)});
+            const auto& bytes = cache->chunks_.front().bytes;
+            return slice(bytes.data(), bytes.size());
+        }
+        return slice(scratch.data(), scratch.size());
+    };
     if (info_.format == Format::Ros1) {
+        if (ref.block >= n) {
+            error = "no chunk at " + std::to_string(ref.block);
+            return false;
+        }
         const uint8_t* r = b + ref.block;
         Ros1Header h;
         const uint8_t* data = nullptr;
         uint32_t dn = 0;
-        if (ref.block >= n || !ros1_record(r, b + n, h, data, dn) || h.op() != 0x05) {
+        if (!ros1_record(r, b + n, h, data, dn) || h.op() != 0x05) {
             error = "no chunk at " + std::to_string(ref.block);
             return false;
         }
         const std::string codec = h.str("compression");
         if (codec.empty() || codec == "none") return slice(data, dn);
-        std::vector<uint8_t> buf;
-        if (!decompress(codec, data, dn, buf, (size_t)h.u("size"), error)) return false;
-        return slice(buf.data(), buf.size());
+        return unpack(codec, data, dn, (size_t)h.u("size"));
     }
     if (info_.format == Format::Mcap) {
         if (ref.block == 0) return slice(b, n);
-        if (ref.block + 9 > n || b[ref.block] != 0x06) {
+        if (ref.block > n || n - ref.block < 9 || b[ref.block] != 0x06) {
             error = "no chunk at " + std::to_string(ref.block);
             return false;
         }
@@ -1092,9 +1181,7 @@ bool Bag::fetch(const MessageRef& ref, std::vector<uint8_t>& out, std::string& e
             return false;
         }
         if (codec.empty()) return slice(recs, (size_t)rlen);
-        std::vector<uint8_t> buf;
-        if (!decompress(codec, recs, (size_t)rlen, buf, (size_t)usize, error)) return false;
-        return slice(buf.data(), buf.size());
+        return unpack(codec, recs, (size_t)rlen, (size_t)usize);
     }
     const SqliteFile& db = *I.dbs[ref.file];
     const SqliteFile::Table* msgs = db.table("messages");

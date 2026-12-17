@@ -679,8 +679,7 @@ bool extract_bag(FrameExtractJob& job, bool keep_given, const FrameExtractSinks&
     }
 
     FrameExtractSinks sinks = sinks_in;
-    stats.encoder_threads = job.threads > 0 ? spirula::limit_threads(job.threads)
-                                            : std::max(1, (int)spirula::hardware_threads() - 1);
+    stats.encoder_threads = (int)bag_writer_threads(layout, job);
     WriterPool pool(stats.encoder_threads);
     const bool jpeg = job.quality >= 0 && job.quality <= 100;
     const fs::path base(job.image_dir);
@@ -708,6 +707,12 @@ bool extract_bag(FrameExtractJob& job, bool keep_given, const FrameExtractSinks&
     for (size_t gi = 0; gi < layout.groups.size() && ok; gi++) {
         const BagTracks& g = layout.groups[gi];
         FrameExtractJob gj = job;
+        if (gj.bag_fps > 0) {
+            gj.skip = frame_skip(gj.bag_fps, g.fps);
+            gj.slam_fallback = gj.skip;
+            if (!keep_given) gj.keep = (int)(0.5 * gj.skip + 0.5);
+            if (!gj.slam) gj.keep = std::min(gj.keep, gj.skip);
+        }
         std::vector<fs::path> dirs;
         std::string names;
         for (size_t k = 0; k < g.topics.size(); k++) {

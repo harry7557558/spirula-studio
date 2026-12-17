@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <list>
 #include <memory>
 #include <string>
 #include <vector>
@@ -52,6 +53,21 @@ struct Message {
     MessageRef ref;
 };
 
+class FetchCache {
+public:
+    explicit FetchCache(size_t limit) : limit_(limit) {}
+
+private:
+    struct Chunk {
+        uint32_t file;
+        uint64_t block;
+        std::vector<uint8_t> bytes;
+    };
+    std::list<Chunk> chunks_;
+    size_t limit_, used_ = 0;
+    friend class Bag;
+};
+
 struct BagInfo {
     Format format = Format::Ros1;
     bool rosbag2 = false;             // a rosbag2 recording, whatever its storage
@@ -82,6 +98,8 @@ public:
     // Whether `path` is a bag by its content (or a rosbag2 folder): cheap.
     static bool probe(const std::string& path);
 
+    static bool source_files(const std::string& path, std::vector<std::string>& files,
+                             std::string& error);
     bool open(const std::string& path, std::string& error);
     const BagInfo& info() const { return info_; }
     const std::vector<Connection>& connections() const { return conns_; }
@@ -93,7 +111,8 @@ public:
     bool read(const std::vector<bool>& want, const std::function<bool(const Message&)>& fn,
               std::string& error, const ReadOptions& opt = {});
     // One message's bytes again, by what read() said of it.
-    bool fetch(const MessageRef& ref, std::vector<uint8_t>& out, std::string& error) const;
+    bool fetch(const MessageRef& ref, std::vector<uint8_t>& out, std::string& error,
+               FetchCache* cache = nullptr) const;
 
     struct Impl;
 

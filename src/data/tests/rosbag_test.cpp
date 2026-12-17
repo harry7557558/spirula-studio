@@ -512,6 +512,14 @@ void check_scan(const std::string& label, const std::string& path, size_t expect
               rb::decode_rgb8(bag.connections()[L.conn], bytes.data(), bytes.size(), rgb, nullptr, err) &&
               rgb.width == 64 && rgb.rgb.size() == 64 * 48 * 3 && rgb.rgb[0] == 10,
           label + ": a frame fetched again and decoded");
+    if (L.refs.size() == 40) {
+        const auto expected = bytes;
+        rb::FetchCache cache(16 << 20);
+        check(bag.fetch(L.refs[5], bytes, err, &cache) && bytes == expected &&
+                  bag.fetch(L.refs[6], bytes, err, &cache) &&
+                  bag.fetch(L.refs[5], bytes, err, &cache) && bytes == expected,
+              label + ": indexed extraction reuses a chunk without changing frame bytes");
+    }
 }
 
 void check_not_bags(const fs::path& dir) {

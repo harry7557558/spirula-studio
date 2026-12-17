@@ -10,6 +10,7 @@
 #include "app/gui/SfmRunner.h"
 #include "core/ColorSpace.h"
 #include "data/Yaml.h"
+#include "data/rosbag/BagScan.h"
 #include "i18n/catalog/Log.h"
 
 #include <algorithm>
@@ -843,6 +844,22 @@ StepFields frames_fields(const PrepJob& job) {
             add(f, "bag_topics", scope, topics.empty() ? std::string("suggested") : topics);
             add(f, "bag_sensors", scope, in.bag.imu + " " + in.bag.gps + (in.bag.calibration ? " calibrated" : ""));
             if (!in.bag.rig) add(f, "bag_rig", scope, "off");
+            const float fps = input_fps(job, in);
+            spirula::rosbag::Choice c;
+            std::string error;
+            if (fps > 0 && in.bag_scan &&
+                spirula::rosbag::choose(*in.bag_scan, in.bag.topics, "none", "none", in.bag.rig, c, error)) {
+                const auto rate = [&](int t) { return in.bag_scan->topics[(size_t)t].frame_rate_hz(); };
+                const double first = rate(c.topics.front());
+                const int previous = app::frame_skip(fps, first > 1.0 ? first : 30.0);
+                for (const auto& group : c.groups) {
+                    const int skip = app::frame_skip(fps, rate(group.front()));
+                    if (skip == previous) continue;
+                    const auto lead = std::find(c.topics.begin(), c.topics.end(), group.front());
+                    const size_t k = (size_t)(lead - c.topics.begin());
+                    add(f, "bag_stride", scope_of(join(in.subdir, c.folders[k])), num(skip));
+                }
+            }
         }
         // The colours are baked into the frames, so another LUT is other frames.
         if (const std::string lut = input_lut(job, in); !lut.empty())

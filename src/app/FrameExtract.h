@@ -104,6 +104,7 @@ struct FrameExtractJob : FrameLook {
     std::vector<int64_t> plan;
 
     BagSelect bag;
+    float bag_fps = 0.0f;          // target rate per group; 0 uses skip
 
     // Masking. Empty model = no masks.
     sam::MaskOptions mask;

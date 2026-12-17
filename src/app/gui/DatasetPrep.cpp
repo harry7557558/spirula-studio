@@ -708,12 +708,7 @@ private:
     Clock::time_point _last;
 };
 
-// One frame is written every this many source frames, from the kept frame rate
-// this input asked for and what the container says it holds.
-int frame_skip(float fps, double src_fps) {
-    if (!(fps > 0.0f)) return 1;
-    return std::max(1, (int)std::lround(src_fps / std::max(fps, 0.01f)));
-}
+using app::frame_skip;
 
 // How many of a video's frames its clip holds.
 int64_t clip_length(const PrepInput& in, double src_fps, int64_t src_frames) {
@@ -1564,13 +1559,11 @@ static bool list_frame_sources(const PrepJob& job, const PrepInput& in, SourceFi
     }
     ec.clear();
     if (transferred) out.files = *transferred;
-    else if (in.is_bag && fs::is_directory(out.root, ec)) {
-        // A rosbag2 folder: its metadata and its storage files.
-        for (fs::directory_iterator it(out.root, ec), end; !ec && it != end; it.increment(ec))
-            if (it->is_regular_file(ec)) out.files.push_back({it->path(), it->path(), {}});
-        if (ec || out.files.empty()) return false;
-        std::sort(out.files.begin(), out.files.end(),
-                  [](const SourceFile& a, const SourceFile& b) { return a.name < b.name; });
+    else if (in.is_bag) {
+        std::vector<std::string> files;
+        std::string error;
+        if (!spirula::rosbag::Bag::source_files(out.root.string(), files, error)) return false;
+        for (const std::string& file : files) out.files.push_back({file, file, {}});
     } else if (in.is_video) out.files.push_back({out.root, out.root, {}});
     else {
         const fs::path workspace = fs::absolute(job.workspace, ec).lexically_normal();
@@ -1756,6 +1749,20 @@ int64_t DatasetPrep::estimate_frames(const PrepJob& job, const PrepInput& in,
                           : in.active_lens >= 0 ? 1
                                                 : std::max(cut_lenses(in), 0);
 #ifdef SS_BUILD_SAM
+    if (in.is_bag && in.bag_scan) {
+        spirula::rosbag::Choice choice;
+        std::string error;
+        if (!spirula::rosbag::choose(*in.bag_scan, in.bag.topics, "none", "none", in.bag.rig, choice, error))
+            return 0;
+        int64_t total = 0;
+        for (const auto& group : choice.groups) {
+            const auto& lead = in.bag_scan->topics[(size_t)group.front()];
+            const double fps = lead.frame_rate_hz();
+            total += expected_frames(job, input_fps(job, in), fps,
+                                     clip_length(in, fps, (int64_t)lead.stamps.size()), (int)group.size());
+        }
+        return total;
+    }
     FrameSourceInfo source;
     std::string error;
     if (probe_frame_source(job, in, source, _cancel, error)) {
@@ -2502,7 +2509,7 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
     fx.slam = job.track_camera && !every;
     // Tracked, the rate spaces nothing: it is what an untracked stretch falls
     // back to, and the sharpness window is its own.
-    fx.keep = window > 1 ? (fx.slam ? window : std::min(window, fx.skip)) : 0;
+    fx.keep = window > 1 ? (fx.slam || in.is_bag ? window : std::min(window, fx.skip)) : 0;
     fx.slam_overlap = job.track_overlap;
     fx.slam_lens.focal = in.focal_factor;
     const std::string lens = input_lens(job, in);
@@ -2520,6 +2527,7 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
     fx.track_file = track_file(job.workspace, in.subdir);
     if (in.is_bag) {
         fx.bag = in.bag;
+        fx.bag_fps = every ? 0.0f : input_fps(job, in);
         fx.bag.sensor_dir = bag_sensor_dir(job.workspace, in);
         // Every camera's model as the reconstruction gets it, for the track of each group.
         fx.bag.models.clear();

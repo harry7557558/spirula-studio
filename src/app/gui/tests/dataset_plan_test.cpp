@@ -505,6 +505,32 @@ int main() {
         fs::remove(source);
     }
     {
+        const fs::path source = ws.string() + "_split_bag";
+        fs::create_directories(source);
+        std::ofstream(source / "metadata.yaml")
+            << "rosbag2_bagfile_information:\n  relative_file_paths: [first.db3, second.db3]\n";
+        touch(source / "first.db3");
+        touch(source / "second.db3");
+        SfmJob j = video_job(ws);
+        PrepInput& in = j.prep.inputs[0];
+        in.is_bag = true;
+        in.path = (source / "first.db3").string();
+        auto identity = [&] { return frame_source_identity(j.prep, in); };
+        const std::string original = identity();
+        std::ofstream(source / "second.db3", std::ios::app) << "more frames";
+        const std::string changed = identity();
+        expect(!original.empty() && !changed.empty() && changed != original,
+               "a sibling segment changes the frame identity of a selected bag file");
+        std::ofstream(source / "second.db3-wal") << "more rows";
+        expect(identity() != changed, "a sibling WAL changes the bag's frame identity");
+        in.path = source.string();
+        const std::string folder = identity();
+        std::ofstream(source / "unrelated.txt") << "notes";
+        expect(!folder.empty() && identity() == folder,
+               "a file outside the rosbag inventory is ignored");
+        fs::remove_all(source);
+    }
+    {
         SfmJob scans = made;
         scans.lidar.clouds = {"/scan.e57"};
         scans.lidar.scanner_only = true;
@@ -2057,6 +2083,12 @@ int main() {
             return std::string();
         };
         const StepFields frames = frames_fields(j.prep);
+        for (int64_t& stamp : scan->topics.back().stamps) stamp /= 2;
+        const StepFields mixed_rate = frames_fields(j.prep);
+        expect(std::any_of(mixed_rate.begin(), mixed_rate.end(),
+                          [](const StepField& f) { return f.key == "bag_stride" && f.scope == "usb_cam"; }),
+               "a faster bag group invalidates frames from the shared-stride extractor");
+        for (int64_t& stamp : scan->topics.back().stamps) stamp *= 2;
         in.bag.models["usb_cam"] = "opencv-fisheye";
         expect(bag_folder_lens(in, "usb_cam", in.camera_model) == "opencv-fisheye" &&
                    tracked("usb_cam") == "opencv-fisheye" &&
