@@ -86,6 +86,14 @@ std::string chord_label(ImGuiKeyChord chord) {
 #endif
 }
 
+std::string ctrl_key_label() {
+#ifdef __APPLE__
+    return "\xE2\x8C\x98";   // ⌘
+#else
+    return msg::key_ctrl.get();
+#endif
+}
+
 void CommandPalette::draw(const std::vector<PaletteEntry>& all) {
     const char* id = "##palette";
     const bool opening = _want_open;

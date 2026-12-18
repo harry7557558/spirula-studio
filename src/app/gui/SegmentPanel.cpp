@@ -3,6 +3,7 @@
 #include "app/gui/SegmentPanel.h"
 #include "i18n/catalog/Log.h"
 
+#include "app/gui/CommandPalette.h"
 #include "app/gui/Layout.h"
 #include "app/gui/MaskPrompt.h"
 #include "app/gui/MaskTint.h"
@@ -1964,7 +1965,7 @@ void SegmentPanel::draw_stencil(app::FrameStencil& s, bool& edited) {
             edited = true;
         }
         if (ImGui::IsItemActivated()) _history.push(before);
-        ui::help_on_hover(dmsg::stencil_shrink_help);
+        ui::help_on_hover(dmsg::stencil_shrink_help, {ctrl_key_label()});
         if (_detecting.load())
             ui::TextDisabled(dmsg::stencil_looking);
         else if (_detect_asked && !_border.found)
