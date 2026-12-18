@@ -8,6 +8,7 @@
 
 #include "app/gui/mask/PathOverlay.h"
 
+#include "app/gui/CommandPalette.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/Layout.h"
 #include "app/gui/MaskPrompt.h"
@@ -269,10 +270,10 @@ void MaskSession::draw_toolbar() {
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ui::RadioButton(msg::mode_add, !_subtract)) _subtract = false;
-    ui::help_on_hover(msg::mode_help);
+    ui::help_on_hover(msg::mode_help, {ctrl_key_label()});
     ImGui::SameLine();
     if (ui::RadioButton(msg::mode_subtract, _subtract)) _subtract = true;
-    ui::help_on_hover(msg::mode_help);
+    ui::help_on_hover(msg::mode_help, {ctrl_key_label()});
 
     // On this row rather than a third one: a third row comes out of what
     // draw_canvas has to share between canvas and strip, raising the window
@@ -803,15 +804,16 @@ void MaskSession::draw_status() {
                  {(int)std::lround(radius())});
         ImGui::SameLine();
         ui::Text(msg::status_commit, {one_decimal(_last_commit_ms)});
-        ui::TextDisabledWrapped(erasing() != _subtract ? msg::hint_eraser : msg::hint_buttons);
+        ui::TextDisabledWrapped(erasing() != _subtract ? msg::hint_eraser : msg::hint_buttons,
+                                {ctrl_key_label()});
     }
     if (path_mode()) {
-        ui::TextDisabledWrapped(msg::hint_path);
+        ui::TextDisabledWrapped(msg::hint_path, {ctrl_key_label()});
         ui::Text(msg::path_anchors, {_path.anchor_count()});
         if (!_path.snapping()) ui::TextDisabledWrapped(msg::path_straight);
     }
     if (pen_mode()) {
-        ui::TextDisabledWrapped(msg::hint_pen);
+        ui::TextDisabledWrapped(msg::hint_pen, {ctrl_key_label()});
         ui::Text(msg::pen_anchors, {_pen.anchor_count()});
     }
     ui::TextDisabledWrapped(msg::hint_view);
@@ -855,7 +857,7 @@ void MaskSession::draw_sam_status() {
         _sam_margin_moved = false;
         sam_margin_changed();
     }
-    ui::TextDisabledWrapped(msg::sam_hint);
+    ui::TextDisabledWrapped(msg::sam_hint, {ctrl_key_label()});
     draw_sam_objects();
     draw_sam_text();
     const float y0 = ImGui::GetCursorPosY();

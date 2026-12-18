@@ -438,6 +438,9 @@ inline void help_on_hover(const Msg& m) { help_on_hover_raw(m.get()); }
 inline void help_on_hover_disabled(const Msg& m) {
     help_on_hover_raw(m.get(), ImGuiHoveredFlags_AllowWhenDisabled);
 }
+inline void help_on_hover_disabled(const Msg& m, std::initializer_list<Arg> a) {
+    help_on_hover_raw(format(m, a).c_str(), ImGuiHoveredFlags_AllowWhenDisabled);
+}
 inline void help_on_hover(const Msg& m, std::initializer_list<Arg> a) {
     help_on_hover_raw(format(m, a).c_str());
 }

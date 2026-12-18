@@ -4,6 +4,7 @@
 #include "app/gui/edit/EditSession.h"
 #include "i18n/catalog/Dense.h"
 
+#include "app/gui/CommandPalette.h"
 #include "app/gui/NavCamera.h"
 #include "app/gui/ProgressView.h"
 #include "app/gui/Ui.h"
@@ -43,7 +44,7 @@ enum class Act {
 
 struct ActRow {
     Act act;
-    const char* key;
+    const char* key;   // null for a Ctrl chord: act_button spells it
     ImGuiKey imgui_key;
     bool shift, ctrl, alt;
 };
@@ -58,19 +59,19 @@ const ActRow kActs[] = {
     {Act::Delete,    "X",      ImGuiKey_X,     false, false, false},
     {Act::Isolate,   "Shift+X",ImGuiKey_X,     true,  false, false},
     {Act::Restore,   "Alt+X",  ImGuiKey_X,     false, false, true},
-    {Act::Undo,      "Ctrl+Z", ImGuiKey_Z,     false, true,  false},
-    {Act::Redo,      "Ctrl+Y", ImGuiKey_Y,     false, true,  false},
+    {Act::Undo,      nullptr,  ImGuiKey_Z,     false, true,  false},
+    {Act::Redo,      nullptr,  ImGuiKey_Y,     false, true,  false},
     {Act::Replace,   "1",      ImGuiKey_1,     false, false, false},
     {Act::Add,       "2",      ImGuiKey_2,     false, false, false},
     {Act::Subtract,  "3",      ImGuiKey_3,     false, false, false},
     {Act::Intersect, "4",      ImGuiKey_4,     false, false, false},
     // Aliases: what someone arriving from another editor reaches for. Later
     // than the primaries, so the key printed on a button is still the first.
-    {Act::All,       "Ctrl+A", ImGuiKey_A,     false, true,  false},
-    {Act::None,      "Ctrl+D", ImGuiKey_D,     false, true,  false},
-    {Act::Invert,    "Ctrl+I", ImGuiKey_I,     false, true,  false},
+    {Act::All,       nullptr,  ImGuiKey_A,     false, true,  false},
+    {Act::None,      nullptr,  ImGuiKey_D,     false, true,  false},
+    {Act::Invert,    nullptr,  ImGuiKey_I,     false, true,  false},
     {Act::Delete,    "Del",    ImGuiKey_Delete,false, false, false},
-    {Act::Redo,      "Ctrl+Shift+Z", ImGuiKey_Z, true, true, false},
+    {Act::Redo,      nullptr,  ImGuiKey_Z,     true,  true,  false},
 };
 
 const ActRow& act_row(Act a) {
@@ -95,7 +96,11 @@ bool key_button(const Msg& m, float w, const char* key, bool on = false) {
 }
 
 bool act_button(Act a, const Msg& m, float w) {
-    return key_button(m, w, act_row(a).key);
+    const ActRow& r = act_row(a);
+    if (r.key) return key_button(m, w, r.key);
+    const ImGuiKeyChord mods = ImGuiMod_Ctrl | (r.shift ? ImGuiMod_Shift : 0) |
+                               (r.alt ? ImGuiMod_Alt : 0);
+    return key_button(m, w, chord_label(mods | r.imgui_key).c_str());
 }
 
 // A checkbox whose change goes through the history. The widget writes a
@@ -313,7 +318,8 @@ void EditSession::draw_status() {
     }
     if (_xform.active()) {
         ui::TextDisabled(_xform.kind() == XformKind::Scale ? xmsg::hint_op_scale
-                                                           : xmsg::hint_op);
+                                                           : xmsg::hint_op,
+                         {ctrl_key_label()});
         return;
     }
     if (_dist_scale.active()) {
@@ -330,7 +336,7 @@ void EditSession::draw_status() {
                                                  : xmsg::hint_pick_origin);
         return;
     }
-    ui::TextDisabled(_tool.hint());
+    ui::TextDisabled(_tool.hint(), {ctrl_key_label()});
     if (_tool.owns_pointer()) {
         ImGui::SameLine();
         ui::TextDisabled(msg::hint_nav_with_tool);
@@ -409,7 +415,7 @@ void EditSession::draw_panel() {
                     _tool.set_id(row.id);
                     _pick = Pick::None;
                 }
-                ui::help_on_hover(tool_hint(row.id));
+                ui::help_on_hover(tool_hint(row.id), {ctrl_key_label()});
                 if (++col == kPerRow) col = 0;
             }
         }
@@ -458,7 +464,7 @@ void EditSession::draw_panel() {
                 ImGui::SameLine(0.0f, st.ItemInnerSpacing.x);
                 ui::TextDisabledRaw(key);
             }
-            ui::help_on_hover(msg::combine_help);
+            ui::help_on_hover(msg::combine_help, {ctrl_key_label()});
         }
 
         option_box(*this, msg::opt_front_only, &_opt.front_only);
@@ -506,7 +512,7 @@ void EditSession::draw_panel() {
                                    _tool.id() == ToolId::Eyedropper))
                         _tool.set_id(_tool.id() == ToolId::Eyedropper
                                          ? ToolId::Navigate : ToolId::Eyedropper);
-                    ui::help_on_hover(tool_hint(k.id));
+                    ui::help_on_hover(tool_hint(k.id), {ctrl_key_label()});
                     draw_colour_section(full);
                 }
             }
@@ -604,7 +610,7 @@ void EditSession::draw_panel() {
     const SaveTarget& target = targets[(size_t)_save_target];
     const std::string home = d.default_save_path(_save_target);
     ImGui::BeginDisabled(home.empty());
-    if (key_button(msg::save_over, half, "Ctrl+S")) {
+    if (key_button(msg::save_over, half, chord_label(ImGuiMod_Ctrl | ImGuiKey_S).c_str())) {
         _ask_overwrite = true;
         _train_after_save = false;
     }
@@ -863,7 +869,7 @@ void EditSession::draw_transform_tab(float full) {
     // ---- letting the model say where its floor is ----
     ui::SeparatorText(xmsg::sec_align);
     if (ui::Button(xmsg::auto_align, ImVec2(full, 0))) auto_align();
-    ui::help_on_hover(xmsg::auto_align_help);
+    ui::help_on_hover(xmsg::auto_align_help, {ctrl_key_label()});
     auto pick_button = [&](Pick what, const Msg& name, const Msg& help, float w) {
         if (key_button(name, w, nullptr, _pick == what)) {
             _pick = _pick == what ? Pick::None : what;

@@ -4,6 +4,7 @@
 
 #include "app/CubeLut.h"
 #include "app/FramePick.h"
+#include "app/gui/CommandPalette.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/ProgressView.h"
 #include "app/gui/Subprocess.h"
@@ -903,7 +904,7 @@ void GuiApp::draw_dataset_preview(float height) {
     const int tab = draw_view_tabs(names, avail, order, 9, implied, _preview_tab);
     if (tab == 3) ui::help_on_hover(dmsg::matrix_help_edit, {dmsg::matrix_help.get()});
     if (tab == 6) ui::help_on_hover(dmsg::frame_spacing_help);
-    if (tab == 7) ui::help_on_hover(dmsg::sharpness_view_help);
+    if (tab == 7) ui::help_on_hover(dmsg::sharpness_view_help, {ctrl_key_label()});
 
     // In a column of its own the height is the column's; otherwise a splitter,
     // as the log has -- what any of these views is worth depends entirely on

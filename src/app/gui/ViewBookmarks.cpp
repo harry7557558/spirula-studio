@@ -3,6 +3,7 @@
 #include "app/gui/ViewBookmarks.h"
 
 #include "app/TrainerCore.h"
+#include "app/gui/CommandPalette.h"
 #include "app/gui/Ui.h"
 #include "app/gui/ViewportPanel.h"
 #include "data/Json.h"
@@ -380,10 +381,10 @@ void ViewportPanel::draw_view_buttons() {
         ViewBookmark& b = _views->slot[(size_t)i];
         ImGui::SameLine();
         ImGui::PushID(i);
-        char face[4], go[16], put[16];
+        char face[4], go[16];
         std::snprintf(face, sizeof face, "%d", i + 1);
         std::snprintf(go, sizeof go, "Shift+%d", i + 1);
-        std::snprintf(put, sizeof put, "Ctrl+%d", i + 1);
+        const std::string put = chord_label(ImGuiMod_Ctrl | ImGuiKey(ImGuiKey_1 + i));
         if (!b.set) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.4f);
         const bool hit = ui::ButtonRaw(face, ImVec2(fh, 0));
         if (!b.set) ImGui::PopStyleVar();
@@ -405,7 +406,7 @@ void ViewportPanel::draw_view_buttons() {
             else save_view(i);
         }
         if (ImGui::BeginPopupContextItem("##viewmenu")) {
-            if (ui::MenuItem(msg::view_save_here, put)) save_view(i);
+            if (ui::MenuItem(msg::view_save_here, put.c_str())) save_view(i);
             if (ui::MenuItem(msg::view_rename, nullptr, false, b.set)) rename = i;
             if (ui::MenuItem(msg::view_clear, nullptr, false, b.set)) {
                 b = ViewBookmark();

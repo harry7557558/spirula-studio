@@ -2,6 +2,7 @@
 
 #include "app/gui/RoiEditor.h"
 
+#include "app/gui/CommandPalette.h"
 #include "app/gui/Layout.h"
 #include "app/gui/Ui.h"
 #include "app/webviewer/RegionOverlay.h"
@@ -1771,14 +1772,15 @@ void RoiEditor::draw_viewport_overlay(const ViewportOverlay& v) {
                                      : _mode == Mode::Resize ? rmsg::hint_resize
                                                              : rmsg::hint_rotate;
     if (_editable) {
+        const std::string text = spirula::i18n::format(hint, {ctrl_key_label()});
         const float wrap = std::max(px(120.0f), v.w - px(20.0f));
-        const ImVec2 size = ImGui::CalcTextSize(hint.get(), nullptr, false, wrap);
+        const ImVec2 size = ImGui::CalcTextSize(text.c_str(), nullptr, false, wrap);
         const ImVec2 p0(v.x + px(8.0f), v.y + v.h - size.y - px(12.0f));
         dl->AddRectFilled(ImVec2(p0.x - px(5), p0.y - px(4)),
                           ImVec2(p0.x + size.x + px(5), p0.y + size.y + px(4)),
                           IM_COL32(0, 0, 0, 150), px(4.0f));
         dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), p0, IM_COL32(235, 235, 235, 255),
-                    hint.get(), nullptr, wrap);
+                    text.c_str(), nullptr, wrap);
     }
 }
 

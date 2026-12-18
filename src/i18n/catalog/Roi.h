@@ -701,41 +701,41 @@ SS_MSG(hint_move,
        "kaldırır, Esc seçimi bırakır."));
 
 SS_MSG(hint_resize,
-    EN("Drag a side's handle to stretch the shape evenly along that axis, or a corner handle to scale all of it about its middle. Ctrl scales in tenths."),
-    JA("面のハンドルをドラッグするとその軸に沿って両側へ均等に伸縮し、角のハンドルをドラッグすると中心を基準に全体を拡大縮小します。Ctrl で 0.1 倍刻み。"),
-    ZH_HANS("拖动面上的手柄，沿该轴向两侧均匀伸缩；拖动角上的手柄，以中心为基准整体缩放。按住 Ctrl 以 0.1 倍为步长。"),
-    ZH_HANT("拖動面上的控點，沿該軸向兩側均勻伸縮；拖動角上的控點，以中心為基準整體縮放。按住 Ctrl 以 0.1 倍為步長。"),
-    KO("면의 핸들을 끌면 그 축을 따라 양쪽으로 고르게 늘어나고, 모서리 핸들을 끌면 가운데를 기준으로 전체 크기가 바뀝니다.\nCtrl을 누르면 0.1배씩 바뀝니다."),
-    DE("Seitengriff: gleichmäßig entlang einer Achse strecken. Eckgriff: die ganze Form um ihre Mitte skalieren. Ctrl: Zehntelschritte."),
-    FR("Poignée latérale : étire selon l’axe. Poignée de coin : redimensionne tout autour du centre. Ctrl : pas d’un dixième."),
-    ES("Arrastra el tirador de un lado para estirar la forma por igual a lo largo de ese eje, o uno de esquina para escalarla entera alrededor de su centro. Ctrl escala en décimas."),
-    PT("Arraste a pega de um lado para esticar a forma por igual ao longo desse eixo, ou uma pega de canto para a redimensionar inteira em torno do seu centro. Ctrl escala em décimas."),
-    IT("Maniglia laterale: allunga lungo l’asse. Maniglia d’angolo: scala tutto attorno al centro. Ctrl: passi di un decimo."),
-    NL("Sleep de greep van een zijde om de vorm gelijkmatig langs die as uit te rekken, of een hoekgreep om hem in zijn geheel om zijn midden te schalen. Ctrl schaalt in tienden."),
-    RU("Тащите маркер стороны, чтобы равномерно растянуть фигуру вдоль этой оси, или угловой маркер, чтобы масштабировать её целиком относительно середины. Ctrl — шагами по десятой."),
-    TR("Kenar tutamacı: eksende eşit germe. Köşe tutamacı: tüm şekli merkezi etrafında ölçekleme. Ctrl: onda birlik adımlar."));
+    EN("Drag a side's handle to stretch the shape evenly along that axis, or a corner handle to scale all of it about its middle. {0} scales in tenths."),
+    JA("面のハンドルをドラッグするとその軸に沿って両側へ均等に伸縮し、角のハンドルをドラッグすると中心を基準に全体を拡大縮小します。{0} で 0.1 倍刻み。"),
+    ZH_HANS("拖动面上的手柄，沿该轴向两侧均匀伸缩；拖动角上的手柄，以中心为基准整体缩放。按住 {0} 以 0.1 倍为步长。"),
+    ZH_HANT("拖動面上的控點，沿該軸向兩側均勻伸縮；拖動角上的控點，以中心為基準整體縮放。按住 {0} 以 0.1 倍為步長。"),
+    KO("면의 핸들을 끌면 그 축을 따라 양쪽으로 고르게 늘어나고, 모서리 핸들을 끌면 가운데를 기준으로 전체 크기가 바뀝니다.\n{0}을 누르면 0.1배씩 바뀝니다."),
+    DE("Seitengriff: gleichmäßig entlang einer Achse strecken. Eckgriff: die ganze Form um ihre Mitte skalieren. {0}: Zehntelschritte."),
+    FR("Poignée latérale : étire selon l’axe. Poignée de coin : redimensionne tout autour du centre. {0} : pas d’un dixième."),
+    ES("Arrastra el tirador de un lado para estirar la forma por igual a lo largo de ese eje, o uno de esquina para escalarla entera alrededor de su centro. {0} escala en décimas."),
+    PT("Arraste a pega de um lado para esticar a forma por igual ao longo desse eixo, ou uma pega de canto para a redimensionar inteira em torno do seu centro. {0} escala em décimas."),
+    IT("Maniglia laterale: allunga lungo l’asse. Maniglia d’angolo: scala tutto attorno al centro. {0}: passi di un decimo."),
+    NL("Sleep de greep van een zijde om de vorm gelijkmatig langs die as uit te rekken, of een hoekgreep om hem in zijn geheel om zijn midden te schalen. {0} schaalt in tienden."),
+    RU("Тащите маркер стороны, чтобы равномерно растянуть фигуру вдоль этой оси, или угловой маркер, чтобы масштабировать её целиком относительно середины. {0} — шагами по десятой."),
+    TR("Kenar tutamacı: eksende eşit germe. Köşe tutamacı: tüm şekli merkezi etrafında ölçekleme. {0}: onda birlik adımlar."));
 
 SS_MSG(hint_rotate,
-    EN("Drag a ring to turn the shape about that axis. Ctrl turns in 15-degree steps."),
-    JA("リングをドラッグすると、その軸のまわりに図形が回ります。Ctrl で 15 度刻み。"),
-    ZH_HANS("拖动圆环可绕该轴转动形状。按住 Ctrl 以 15 度为步长。"),
-    ZH_HANT("拖動圓環可繞該軸轉動形狀。按住 Ctrl 以 15 度為步長。"),
-    KO("고리를 끌면 그 축을 중심으로 도형이 돕니다. Ctrl을 누르면 15도씩 돕니다."),
-    DE("Einen Ring ziehen, um die Form um diese Achse zu drehen. Strg dreht in "
+    EN("Drag a ring to turn the shape about that axis. {0} turns in 15-degree steps."),
+    JA("リングをドラッグすると、その軸のまわりに図形が回ります。{0} で 15 度刻み。"),
+    ZH_HANS("拖动圆环可绕该轴转动形状。按住 {0} 以 15 度为步长。"),
+    ZH_HANT("拖動圓環可繞該軸轉動形狀。按住 {0} 以 15 度為步長。"),
+    KO("고리를 끌면 그 축을 중심으로 도형이 돕니다. {0}을 누르면 15도씩 돕니다."),
+    DE("Einen Ring ziehen, um die Form um diese Achse zu drehen. {0} dreht in "
        "15-Grad-Schritten."),
-    FR("Tirez un anneau pour tourner la forme autour de cet axe. Ctrl tourne par pas "
+    FR("Tirez un anneau pour tourner la forme autour de cet axe. {0} tourne par pas "
        "de 15 degrés."),
-    ES("Arrastra un anillo para girar la forma sobre ese eje. Ctrl gira en pasos de 15 "
+    ES("Arrastra un anillo para girar la forma sobre ese eje. {0} gira en pasos de 15 "
        "grados."),
-    PT("Arraste um anel para rodar a forma em torno desse eixo. Ctrl roda em passos de "
+    PT("Arraste um anel para rodar a forma em torno desse eixo. {0} roda em passos de "
        "15 graus."),
-    IT("Trascina un anello per ruotare la forma attorno a quell'asse. Ctrl ruota a "
+    IT("Trascina un anello per ruotare la forma attorno a quell'asse. {0} ruota a "
        "passi di 15 gradi."),
-    NL("Sleep een ring om de vorm om die as te draaien. Ctrl draait in stappen van 15 "
+    NL("Sleep een ring om de vorm om die as te draaien. {0} draait in stappen van 15 "
        "graden."),
-    RU("Тащите кольцо, чтобы повернуть фигуру вокруг этой оси. Ctrl поворачивает "
+    RU("Тащите кольцо, чтобы повернуть фигуру вокруг этой оси. {0} поворачивает "
        "шагами по 15 градусов."),
-    TR("Şekli o eksen etrafında döndürmek için bir halkayı sürükleyin. Ctrl 15 "
+    TR("Şekli o eksen etrafında döndürmek için bir halkayı sürükleyin. {0} 15 "
        "derecelik adımlarla döndürür."));
 
 SS_MSG(hint_draw,

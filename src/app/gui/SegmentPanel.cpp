@@ -1621,14 +1621,14 @@ void SegmentPanel::draw_tools(MaskSettings& settings, app::FrameStencil& stencil
     };
     if (ui::KeyButton(dmsg::stencil_tool_select, w, "V", _draw == DrawTool::Select))
         pick(DrawTool::Select, ToolId::Navigate);
-    ui::help_on_hover(dmsg::stencil_tool_select_help);
+    ui::help_on_hover(dmsg::stencil_tool_select_help, {ctrl_key_label()});
     ImGui::SameLine();
     // G, as the mask editor's click tool.
     ImGui::BeginDisabled(!clicks_ok());
     if (ui::KeyButton(dmsg::stencil_tool_points, w, "G", _draw == DrawTool::Points))
         pick(DrawTool::Points, ToolId::Navigate);
     ImGui::EndDisabled();
-    ui::help_on_hover_disabled(dmsg::stencil_tool_points_help);
+    ui::help_on_hover_disabled(dmsg::stencil_tool_points_help, {ctrl_key_label()});
     // The pen takes the polygon's place and its P: clicked, it draws one.
     for (int i = (int)ToolId::Box; i <= (int)ToolId::Brush; i++) {
         const ToolRow& row = tool_table()[i];
@@ -1636,7 +1636,7 @@ void SegmentPanel::draw_tools(MaskSettings& settings, app::FrameStencil& stencil
         if (row.id == ToolId::Polygon) {
             if (ui::KeyButton(mmsg::tool_pen, w, "P", _draw == DrawTool::Pen))
                 pick(DrawTool::Pen, ToolId::Navigate);
-            ui::help_on_hover(dmsg::stencil_tool_pen_help);
+            ui::help_on_hover(dmsg::stencil_tool_pen_help, {ctrl_key_label()});
             continue;
         }
         if (ui::KeyButton(tool_label(row.id), w, row.key,
@@ -1649,13 +1649,13 @@ void SegmentPanel::draw_tools(MaskSettings& settings, app::FrameStencil& stencil
     ImGui::SameLine();
     if (ui::KeyButton(mmsg::tool_path, w, "I", _draw == DrawTool::Path))
         pick(DrawTool::Path, ToolId::Navigate);
-    ui::help_on_hover(dmsg::stencil_add_path_help);
+    ui::help_on_hover(dmsg::stencil_add_path_help, {ctrl_key_label()});
 
     if (ui::RadioButton(mmsg::mode_add, !_subtract)) _subtract = false;
-    ui::help_on_hover(mmsg::mode_help);
+    ui::help_on_hover(mmsg::mode_help, {ctrl_key_label()});
     ImGui::SameLine();
     if (ui::RadioButton(mmsg::mode_subtract, _subtract)) _subtract = true;
-    ui::help_on_hover(mmsg::mode_help);
+    ui::help_on_hover(mmsg::mode_help, {ctrl_key_label()});
     ImGui::SameLine();
     ImGui::BeginDisabled(!_history.can_undo());
     if (ui::Button(mmsg::undo)) undo_step(settings, stencil, false, edited);
@@ -1999,7 +1999,7 @@ void SegmentPanel::draw_stencil(app::FrameStencil& s, bool& edited) {
 
     ImGui::Spacing();
     ui::Text(dmsg::stencil_shapes);
-    ui::help_on_hover(dmsg::stencil_shapes_help);
+    ui::help_on_hover(dmsg::stencil_shapes_help, {ctrl_key_label()});
     draw_saved_areas(s);
 
     std::vector<app::MaskShape>& shapes = scope(s).mask.shapes;
