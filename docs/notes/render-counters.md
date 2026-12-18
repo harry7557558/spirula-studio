@@ -35,6 +35,7 @@ child. The Vulkan copies of the bit layout are in `visit.slang`.
 | `densify_min_split_opacity` | 0 (off) | a splat under this opacity is not drawn as a split source; growth stops short of its quota when too few sources pass |
 | `min_renders_per_refine` | 0 | images per step raised until a splat at `render_quantile` of views is rendered this often between refine steps, up to `max_train_batch_size` |
 | `view_sampling` | uniform | `deficit` draws images by how under-rendered the splats they last contributed to are (`view_deficit_power`, `view_deficit_max_ratio`) |
+| `image_weights` | none | images matching a pattern are drawn this many times as often, e.g. `photos/*=2, video/*=0.5`; multiplies the deficit weight |
 
 `reg_rendered_only` leaves the regularizer formulas alone; it zeroes their
 gradient for a splat with no photometric gradient this step. The Adam moments
@@ -64,6 +65,24 @@ because contribution is read off the screen opacity gradient.
 frusta (`estimate_views_per_point`, no occlusion), so a building full of rooms
 over-counts and the rule stays close to the plain steps-per-pass rule there.
 It only ever raises the batch size.
+
+## Image weights
+
+A capture that mixes a coarse wide source (360 video) with sharp close photos
+needs the first for coverage and loses detail to it where both look.
+`image_weights` shifts the steps between them without a second copy of the
+images. Patterns match the path under the image folder, `*` crossing folders;
+the first match counts, and a pattern no image matches is an error
+(`data/ImageWeights.h`).
+
+Sources usually differ in size and so land in different resolution groups. The
+weights therefore hold across groups: a group gets the sum of its images'
+weights over the mean weight as its share of the pass, whose length stays the
+image count. Within a group the deficit weight still applies on top.
+
+An image at a low weight skips passes, so splats only it shows would look
+unrendered and be relocated. `dead_after_epochs` is stretched by the passes
+until the least drawn image is expected again (mean weight over least weight).
 
 ## Log line
 
