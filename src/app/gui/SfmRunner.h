@@ -141,7 +141,7 @@ struct SfmReconSettings {
     // The Mapping table's first row (LensTable.h); later rows are kept on
     // the inputs. 0 / empty are its automatic values.
     float init_focal_px = 0.0f;       // px
-    bool init_focal_exact = false;    // ... and measured: held, not refined
+    int init_focal_exact = -1;        // 1 held, 0 refined, -1 automatic (LensPrior::exact)
     bool init_factory = true;         // the file's lens calibration, where it has one
     // Starting distortion, "k1,k2,..." in the lens model's own order, or "^".
     std::string init_distortion;
@@ -238,7 +238,7 @@ inline LensPrior first_lens_prior(const SfmReconSettings& s) {
     }
     p.distortion = s.init_distortion;
     p.centre = s.init_centre;
-    p.exact = s.init_focal_exact ? 1 : -1;
+    p.exact = s.init_focal_exact;
     p.factory = s.init_factory ? -1 : 0;
     return p;
 }

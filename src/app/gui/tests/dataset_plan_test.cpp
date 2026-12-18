@@ -1851,7 +1851,7 @@ int main() {
         j.prep.inputs[0].lens_priors["cam1"].focal = "0";
         r = resolve(j);
         expect(r[1].focal_px == 0.0 && !r[1].focal.automatic, "a typed 0 stops following");
-        j.init_focal_exact = true;
+        j.init_focal_exact = 1;
         j.prep.inputs[0].lens_priors["cam1"].focal = "^";
         r = resolve(j);
         expect(r[0].exact && r[1].exact, "a copied focal copies Exact");
@@ -1901,6 +1901,13 @@ int main() {
         b.max_px = 8.5;
         r = resolve(f, same);
         expect(r[0].exact && r[1].exact, "... however loosely this model holds it");
+        SfmJob un = f;
+        un.init_focal_exact = 0;
+        r = resolve(un, same);
+        expect(!r[0].exact && r[0].auto_exact && r[0].focal.factory && r[0].focal_px == 1000.0 &&
+                   r[1].exact,
+               "the first row's Exact unticks like any other, its focal still the factory's");
+        expect(!(model_fields(un) == model_fields(f)), "... which is a change to the model");
         f.init_factory = false;
         r = resolve(f, same);
         expect(r[0].has_factory && r[0].factory_off && !r[0].focal.factory && !(r[0].focal_px > 0) &&

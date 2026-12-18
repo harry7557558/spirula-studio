@@ -519,11 +519,11 @@ std::vector<LensResolved> resolve_lens_rows(const std::vector<LensRow>& rows,
             r.factory_max_px = fac->max_px;
 
         // ---- exact: a held lens needs a focal to hold ----
-        if (p.exact >= 0) r.exact = p.exact != 0;
-        else if (focal_inherited) r.exact = above->exact;
-        else if (r.focal.factory) r.exact = true;
-        else if (focal_legacy) r.exact = in.lens_exact;
-        if (!(r.focal_px > 0)) r.exact = false;
+        if (focal_inherited) r.auto_exact = above->exact;
+        else if (r.focal.factory) r.auto_exact = true;
+        else if (focal_legacy) r.auto_exact = in.lens_exact;
+        r.exact = p.exact >= 0 ? p.exact != 0 : r.auto_exact;
+        if (!(r.focal_px > 0)) r.exact = r.auto_exact = false;
     }
     return out;
 }

@@ -583,7 +583,7 @@ void apply_legacy_recon(const std::vector<std::string>& a, const std::string& im
     job.distortion_refine = 0;
     job.final_per_image_intrinsics = job.final_free_rig = false;
     job.init_focal_px = 0.0f;
-    job.init_focal_exact = false;
+    job.init_focal_exact = -1;
     job.init_distortion.clear();
     job.options.clear();
     job.image_gamut.clear();
@@ -608,7 +608,7 @@ void apply_legacy_recon(const std::vector<std::string>& a, const std::string& im
         else if (flag == "--overlap") job.overlap = (int)to_float(take());
         else if (flag == "--no-loop-closure") job.loop_closure = false;
         else if (flag == "--focal") job.init_focal_px = to_float(take());
-        else if (flag == "--exact-intrinsics") job.init_focal_exact = true;
+        else if (flag == "--exact-intrinsics") job.init_focal_exact = 1;
         else if (flag == "--distortion") job.init_distortion = take();
         else if (flag == "--no-refine-extra-params")
             job.distortion_refine = std::max(job.distortion_refine, 1);
@@ -1007,7 +1007,7 @@ StepFields model_fields(const SfmJob& job) {
     // The lens table as typed: its first row is the job's, unscoped as it was
     // when it was the only one; what is automatic follows from the rest.
     if (job.init_focal_px > 0) add(f, "focal_px", "", num(job.init_focal_px));
-    if (job.init_focal_px > 0 && job.init_focal_exact) add(f, "focal_exact", "", "on");
+    if (job.init_focal_exact >= 0) add(f, "focal_exact", "", onoff(job.init_focal_exact != 0));
     if (!job.init_distortion.empty()) add(f, "distortion", "", job.init_distortion);
     if (!job.init_centre.empty()) add(f, "centre", "", job.init_centre);
     if (!job.init_factory) add(f, "factory", "", "off");

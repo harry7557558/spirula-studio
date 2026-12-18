@@ -158,6 +158,7 @@ static void test_dataset_preset() {
     s.sfm.overlap = 25;
     s.sfm.loop_closure = false;
     s.sfm.init_focal_px = 1500.0f;
+    s.sfm.init_focal_exact = 0;
     s.sfm.init_distortion = "0.1,0.02";
     s.sfm.distortion_refine = 2;
     s.sfm.final_per_image_intrinsics = true;
@@ -287,6 +288,7 @@ static void test_dataset_preset() {
     CHECK_EQ(b.sfm.overlap, s.sfm.overlap);
     CHECK_EQ(b.sfm.loop_closure, s.sfm.loop_closure);
     CHECK_EQ(b.sfm.init_focal_px, s.sfm.init_focal_px);
+    CHECK_EQ(b.sfm.init_focal_exact, s.sfm.init_focal_exact);
     CHECK_EQ(b.sfm.init_distortion, s.sfm.init_distortion);
     CHECK_EQ(b.sfm.distortion_refine, s.sfm.distortion_refine);
     CHECK_EQ(b.sfm.final_per_image_intrinsics, s.sfm.final_per_image_intrinsics);
@@ -403,6 +405,12 @@ static void test_retired_keys() {
     CHECK_EQ(s.sfm.pairs, gui::kPairsPrefilter);
     CHECK_EQ(s.sfm.options.count("aliked-max-features"), (size_t)1);
     CHECK_EQ(s.sfm.options.count("max-image-size"), (size_t)0);
+
+    // Exact was on or automatic; every file wrote false for automatic.
+    gui::read_dataset_settings_json(json_parse("{\"sfm_init_focal_exact\": false}"), s);
+    CHECK_EQ(s.sfm.init_focal_exact, -1);
+    gui::read_dataset_settings_json(json_parse("{\"sfm_init_focal_exact\": true}"), s);
+    CHECK_EQ(s.sfm.init_focal_exact, 1);
 
     // The frame cap every file carried while it was on by default is off.
     CHECK_EQ(s.sfm.prep.max_frames, 0);

@@ -117,6 +117,7 @@ struct LensCell {
 struct LensResolved {
     LensCell focal, distortion, centre;
     bool exact = false;
+    bool auto_exact = false;    // what `exact` is until the box is clicked
     // The values, after "^" and the automatic ones; zero where none is given.
     double focal_px = 0;
     std::vector<double> coeffs;

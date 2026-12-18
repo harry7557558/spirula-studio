@@ -918,12 +918,10 @@ void GuiApp::draw_lens_table() {
         bool exact = r.exact;
         ImGui::BeginDisabled(!(r.focal_px > 0));
         if (ui::CheckboxRaw("##exact", &exact)) {
-            if (k > 0) {
-                lens_prior(_sources, row).exact = exact ? 1 : 0;
-            } else {
-                _sfm_job.init_focal_exact = exact;
-                if (!exact) in.lens_exact = false;
-            }
+            // Back at its default is automatic again, and no change to the plan.
+            (k > 0 ? lens_prior(_sources, row).exact : _sfm_job.init_focal_exact) =
+                exact == r.auto_exact ? -1 : exact ? 1 : 0;
+            if (k == 0 && !exact) in.lens_exact = false;
         }
         ImGui::EndDisabled();
         if (r.focal_px > 0) ui::help_on_hover(dmsg::focal_exact_help);

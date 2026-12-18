@@ -122,7 +122,7 @@ namespace {
     X("sfm_overlap",                sfm.overlap)                              \
     X("sfm_loop_closure",           sfm.loop_closure)                         \
     X("sfm_init_focal_px",          sfm.init_focal_px)                        \
-    X("sfm_init_focal_exact",       sfm.init_focal_exact)                     \
+    X("sfm_init_exact",             sfm.init_focal_exact)                     \
     X("sfm_init_factory",           sfm.init_factory)                         \
     X("sfm_init_distortion",        sfm.init_distortion)                      \
     X("sfm_init_centre",            sfm.init_centre)                          \
@@ -180,6 +180,9 @@ void read_retired_settings(const JsonValue& fields, DatasetSettings& s) {
     if (const JsonValue* v = fields.find("sfm_data_type")) s.videos_in_order = v->as_int() == 1;
     // The frame cap every file carried before it was off by default.
     if (s.sfm.prep.max_frames == kRetiredMaxFrames) s.sfm.prep.max_frames = 0;
+    // Off was also what an untouched box wrote, so only a tick carries over.
+    if (const JsonValue* v = fields.find("sfm_init_focal_exact"); v && v->as_bool())
+        s.sfm.init_focal_exact = 1;
     const std::pair<const char*, const char*> counts[] = {
         {"sfm_max_features", sfm_feature_count_flag(s.sfm.features)},
         {"sfm_max_image_size", "max-image-size"},
@@ -345,6 +348,7 @@ void sanitize_dataset_settings(DatasetSettings& s) {
     clamp_index(j.track_use, kSfmTrackUse);
     sanitize_sfm_options(j.options);
     j.init_focal_px = std::max(0.0f, j.init_focal_px);
+    clamp_to(j.init_focal_exact, -1, 1);
     clamp_choice(j.camera_model, kSfmCameraModels, kNumSfmCameraModels);
     // LightGlue only means something with a learned frontend, and the CLI
     // refuses the combination rather than quietly ignoring it.
