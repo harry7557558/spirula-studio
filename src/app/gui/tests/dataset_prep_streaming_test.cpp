@@ -153,6 +153,48 @@ void parallel_extract(const fs::path& video, const fs::path& root, bool blur = f
     run("adaptive");
 }
 
+void synced_rig_extract(const fs::path& a, const fs::path& b, const fs::path& root) {
+    auto run_mode = [&](const char* name, bool adaptive) {
+        gui::PrepJob job;
+        job.workspace = (root / name).string();
+        job.resume = false;
+        job.force_external_decode = true;
+        job.video_fps = 10;
+        job.sharp_window = 3;
+        job.adaptive_fps = adaptive;
+        job.sync_tracks = true;
+        for (size_t k = 0; k < 2; k++) {
+            gui::PrepInput in;
+            in.path = (k == 0 ? a : b).string();
+            in.subdir = k == 0 ? "cam0" : "cam1";
+            in.is_video = true;
+            in.video_tracks = 1;
+            in.rig = gui::kRigFirstShared;
+            in.rig_dual_fisheye = true;
+            in.lut = gui::kLutNone;
+            job.inputs.push_back(in);
+        }
+        gui::RunProgress progress;
+        std::atomic<bool> cancel{false};
+        gui::DatasetPrep prep(&progress, {}, cancel);
+        gui::PrepResult out;
+        std::string error;
+        check(prep.run(job, out, error), std::string(name) + ": " + error);
+        auto stems = [&](const char* dir) {
+            std::vector<std::string> names;
+            for (const auto& entry : fs::directory_iterator(root / name / "images" / dir))
+                if (entry.is_regular_file()) names.push_back(entry.path().filename().string());
+            std::sort(names.begin(), names.end());
+            return names;
+        };
+        const std::vector<std::string> s0 = stems("cam0"), s1 = stems("cam1");
+        check(!s0.empty() && s0 == s1,
+              std::string(name) + ": synced rig videos keep matching frame filenames");
+    };
+    run_mode("fixed_window", false);
+    run_mode("adaptive_window", true);
+}
+
 constexpr int photo_width = 128;
 constexpr int photo_height = 96;
 
@@ -527,6 +569,15 @@ int main(int argc, char** argv) {
         one_packed_lens(video, root / "one_lens");
         parallel_extract(video, root);
         parallel_extract(video, root / "blur", true);
+        const fs::path alt_video = root / "frames_alt.mkv";
+        std::string alt_out;
+        const int rc_alt = gui::run_process(
+            {"ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+             "-i", "testsrc=size=256x256:rate=30", "-frames:v", "60",
+             "-c:v", "ffv1", alt_video.string()},
+            "", [&](const std::string& line) { alt_out += line + "\n"; }, cancel);
+        check(rc_alt == 0, "create second synthetic video for rig sync test: " + alt_out);
+        if (rc_alt == 0) synced_rig_extract(video, alt_video, root / "synced_rig");
     }
     fs::remove_all(root);
     return failures == 0 ? 0 : 1;

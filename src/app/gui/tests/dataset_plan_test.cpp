@@ -2140,6 +2140,56 @@ int main() {
         expect(input_lens(j.prep, j.prep.inputs[1]) == "opencv-fisheye" && clip_track() == "opencv-fisheye",
                "whatever that camera is fitted with");
     }
+
+    {
+        // Two single-track .insv videos sharing a rig: synced_video_rigs and frames_fields invalidation.
+        PrepJob j;
+        j.video_fps = 2.0f;
+        j.sharp_window = 3;
+        for (const char* name : {"VID_00", "VID_10"}) {
+            PrepInput v;
+            v.path = std::string("/captures/") + name + ".insv";
+            v.subdir = name;
+            v.is_video = true;
+            v.video_tracks = 1;
+            v.rig = kRigNone;
+            v.camera_model = "thin-prism-fisheye";
+            j.inputs.push_back(v);
+        }
+        expect(synced_video_rigs(j).empty(), "unrigged split videos form no synced video rig");
+        const StepFields unsynced = frames_fields(j);
+
+        j.inputs[0].rig = j.inputs[1].rig = kRigFirstShared;
+        const std::vector<SyncedVideoRig> synced = synced_video_rigs(j);
+        expect(synced.size() == 1 && synced[0].inputs == std::vector<size_t>({0, 1}),
+               "two split videos on Rig A form a synced video rig");
+        const StepFields rigged = frames_fields(j);
+        expect(!(rigged == unsynced),
+               "assigning split videos to one rig invalidates previously unsynced frames");
+        j.sync_tracks = false;
+        expect(!(frames_fields(j) == rigged),
+               "toggling sync_tracks on a shared video rig invalidates frames");
+        j.sync_tracks = true;
+
+        j.inputs[1].fps = 4.0f;
+        expect(synced_video_rigs(j).empty(), "mismatched fps disables cross-video rig sync");
+        j.inputs[1].fps = -1.0f;
+        j.inputs[1].clip_start = 1.5;
+        expect(synced_video_rigs(j).empty(), "mismatched clip_start disables cross-video rig sync");
+
+        // Sequential 2-track takes on a shared rig keep per-file rigs and are excluded.
+        PrepJob takes;
+        takes.video_fps = 2.0f;
+        for (const char* name : {"take1.insv", "take2.insv"}) {
+            PrepInput v = insv();
+            v.path = std::string("/captures/") + name;
+            v.subdir = name;
+            v.rig = kRigFirstShared;
+            takes.inputs.push_back(v);
+        }
+        expect(synced_video_rigs(takes).empty(),
+               "sequential 2-track takes on one rig are not cross-file synced pairs");
+    }
     fs::remove_all(ws);
     std::printf(g_failures ? "\nFAILED: %d\n" : "\nall passed\n", g_failures);
     return g_failures ? 1 : 0;
