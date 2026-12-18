@@ -514,6 +514,21 @@ static void bag_rows_follow() {
     SS_CHECK(camera_group_models(sources, camera_groups(sources), sfm.camera_model).back() == "equirectangular");
 }
 
+static void packed_insv_detected() {
+    gui::PrepInput s = gui::make_source("/captures/VID_4k.insv", false);
+    s.video_tracks = 1;
+    s.pano360_fit.fisheye.packing = app::Pano360Packing::Fisheye;
+    s.pano360_fit.fisheye.lenses = 2;
+    s.pano360_fit.fisheye.packed = true;
+    SS_CHECK(gui::has_packed_fisheye(s));
+    gui::set_packed_lenses(s, 3840, 1920, gui::has_packed_fisheye(s));
+    SS_CHECK(s.packed_lenses == 2 && s.rig == gui::kRigOwn &&
+             s.camera_model == "thin-prism-fisheye");
+
+    s.video_tracks = 2;
+    SS_CHECK(!gui::has_packed_fisheye(s));
+}
+
 int main() {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path root = fs::temp_directory_path() /
@@ -536,6 +551,7 @@ int main() {
     mixed_360_rows();
     output_outside_camera_folder(root);
     capture_sessions(root);
+    packed_insv_detected();
     fs::remove_all(root);
     std::printf("batch_process_test: %d failures\n", failures);
     return failures ? 1 : 0;

@@ -1316,6 +1316,74 @@ std::string input_lens(const std::vector<PrepInput>& inputs, size_t at, const st
     return fallback;
 }
 
+SharedRigVideoSync shared_rig_video_sync(const std::vector<PrepInput>& inputs,
+                                         const PrepJob& settings, int rig_id) {
+    SharedRigVideoSync out;
+    if (rig_id < kRigFirstShared) return out;
+    struct Part {
+        size_t input = 0;
+        std::vector<std::string> dirs;
+    };
+    std::vector<Part> parts;
+    for (size_t i = 0; i < inputs.size(); i++) {
+        const PrepInput& in = inputs[i];
+        std::vector<std::string> dirs;
+        if (in.subcameras.empty()) {
+            if (in.rig == rig_id) {
+                dirs = lens_dirs(settings.pano, in);
+                if (dirs.empty()) dirs.push_back("");
+            }
+        } else {
+            for (const SubCamera& sc : in.subcameras)
+                if (sc.rig == rig_id) dirs.push_back(sc.rel);
+        }
+        if (!dirs.empty()) parts.push_back({i, std::move(dirs)});
+    }
+    // Sequential takes from the same multi-lens file pair frames within each file.
+    bool same = parts.size() > 1 && parts[0].dirs.size() > 1;
+    for (const Part& p : parts) same = same && p.dirs == parts[0].dirs;
+    if (same) return out;
+
+    std::vector<size_t> videos;
+    for (const Part& p : parts)
+        if (inputs[p.input].is_video && !inputs[p.input].is_bag)
+            videos.push_back(p.input);
+    if (videos.size() < 2) return out;
+
+    bool all_every = true;
+    const float fps0 = std::max(0.0f, input_fps(inputs, settings.video_fps, videos[0]));
+    for (size_t idx : videos) {
+        const float fps = std::max(0.0f, input_fps(inputs, settings.video_fps, idx));
+        const bool every = !settings.track_camera && !(fps > 0.0f);
+        all_every = all_every && every;
+        if ((fps0 > 0.0f) != (fps > 0.0f) || std::fabs(fps - fps0) > 1e-4f)
+            out.mismatched_fps = true;
+    }
+    if (!all_every &&
+        (settings.sharp_window > 1 || settings.track_camera || settings.adaptive_fps))
+        out.per_file_selection = true;
+    return out;
+}
+
+void maybe_default_dual_fisheye(std::vector<PrepInput>& sources,
+                                const std::vector<CameraGroup>& groups,
+                                const PrepJob& prep, int rig_id) {
+    if (rig_id < kRigFirstShared) return;
+    std::vector<size_t> rows;
+    for (size_t i = 0; i < groups.size(); i++) {
+        if (group_rig(sources, groups[i]) != rig_id) continue;
+        const PrepInput& in = sources[groups[i].input];
+        if (groups[i].sub >= 0 || !in.is_video || in.is_bag ||
+            in.active_lens >= 0 || in.pano360.valid() ||
+            in.packed_lenses >= 2 || !is_dual_fisheye_path(in.path) ||
+            lens_dirs(prep, in).size() > 1)
+            return;
+        rows.push_back(i);
+    }
+    if (rows.size() != 2) return;
+    for (size_t r : rows) group_rig_dual_fisheye(sources, groups[r]) = true;
+}
+
 // A camera .xml next to a point-cloud .ply, or a .psx project, which is what
 // MetashapeParser probes for.
 static bool metashape_export_here(const fs::path& p) {
@@ -2020,6 +2088,12 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
                 return false;
         std::vector<bool> extracted(job.inputs.size(), false);
 #endif
+        if (job.make_frames) {
+            for (int letter = 0; letter < kRigShared; letter++)
+                if (shared_rig_video_sync(job.inputs, job, kRigFirstShared + letter).any())
+                    log(fmt(lmsg::warn_rig_video_unsynced, {rig_letter(letter)}),
+                        /*detail=*/false);
+        }
         for (size_t i = 0; i < job.inputs.size(); i++) {
             const PrepInput& in = job.inputs[i];
             Prepared& p = per[i];
@@ -2798,10 +2872,13 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
             FilmFrame f;
             f.name = under_root(fs::path(path), root).generic_string();
             f.image_path = path;
+            const std::string dir = fs::path(path).parent_path().generic_string();
             // Registered whether or not its picture is wanted: the reel's
             // slider covers every frame, and the ones nobody watched go by are
             // read back from disk.
-            _films.frames->add(f, _films.frames->wants() ? rgb : nullptr, w, h);
+            _films.frames->add(
+                f, _films.frames->wants(0.12, dir.empty() ? "." : dir) ? rgb : nullptr,
+                w, h);
         };
     }
 
