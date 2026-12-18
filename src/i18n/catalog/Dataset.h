@@ -13059,6 +13059,36 @@ SS_MSG(matrix_zoom_out,
     RU("Уменьшить"),
     TR("Uzaklaştır"));
 
+SS_MSG(rig_video_sync_warn,
+    EN("Rig {0}: separate videos pick frames on their own; filenames match only at fixed fps with sharpness window 1."),
+    JA("リグ {0}: 別々の動画は独自にフレームを選びます。ファイル名を揃えるには固定 fps とシャープネス窓 1 にしてください。"),
+    ZH_HANS("相机组 {0}：独立视频各自选帧；只有在固定帧率且清晰度窗口为 1 时文件名才会匹配。"),
+    ZH_HANT("相機組 {0}：獨立影片各自選格；只有在固定幀率且清晰度視窗為 1 時檔名才會相符。"),
+    KO("리그 {0}: 별도 영상은 각자 프레임을 고릅니다. 파일 이름이 맞으려면 고정 fps 와 선명도 창 1 이 필요합니다."),
+    DE("Rig {0}: getrennte Videos wählen Bilder einzeln; Dateinamen passen nur bei fester fps und Schärfefenster 1."),
+    FR("Rig {0} : des vidéos séparées choisissent leurs images ; les noms coïncident seulement à fps fixe et fenêtre 1."),
+    ES("Rig {0}: los vídeos separados eligen fotogramas aparte; los nombres coinciden solo a fps fijo y ventana 1."),
+    PT("Rig {0}: vídeos separados escolhem quadros à parte; os nomes combinam só em fps fixo com janela 1."),
+    IT("Rig {0}: video separati scelgono fotogrammi da soli; i nomi combaciano solo a fps fisso e finestra 1."),
+    NL("Rig {0}: aparte video's kiezen zelf beelden; bestandsnamen komen alleen overeen bij vaste fps en venster 1."),
+    RU("Риг {0}: разные видео сами выбирают кадры; имена совпадут лишь при фикс. fps и окне резкости 1."),
+    TR("Düzenek {0}: ayrı videolar kareleri tek tek seçer; adlar yalnızca sabit fps ve netlik penceresi 1 ile eşleşir."));
+
+SS_MSG(rig_video_sync_fix,
+    EN("Set fixed fps (window 1)"),
+    JA("固定 fps にする (窓 1)"),
+    ZH_HANS("设为固定帧率（窗口 1）"),
+    ZH_HANT("設為固定幀率（視窗 1）"),
+    KO("고정 fps 설정 (창 1)"),
+    DE("Feste fps setzen (Fenster 1)"),
+    FR("Passer à fps fixe (fenêtre 1)"),
+    ES("Usar fps fijo (ventana 1)"),
+    PT("Usar fps fixo (janela 1)"),
+    IT("Imposta fps fisso (finestra 1)"),
+    NL("Zet vaste fps (venster 1)"),
+    RU("Задать фикс. fps (окно 1)"),
+    TR("Sabit fps ayarla (pencere 1)"));
+
 }  // namespace dataset
 }  // namespace msg
 }  // namespace i18n

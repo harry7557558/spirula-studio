@@ -192,9 +192,10 @@ void GuiApp::pump_source_probes() {
             if (s.pano360.valid() || s.video_tracks >= 2) s.rig = kRigOwn;
         }
         const int packed = s.packed_lenses;
-        set_packed_lenses(s, info.width, info.height, info.unstitched);
+        const bool detected_packed = info.unstitched || has_packed_fisheye(s);
+        set_packed_lenses(s, info.width, info.height, detected_packed);
         pano_changed = pano_changed || packed != s.packed_lenses;
-        if (info.unstitched && packed != s.packed_lenses) {
+        if (detected_packed && packed != s.packed_lenses) {
             // What add_sources does for a fisheye file it knows by its name.
             _border_enable = true;
             if (s.stencil.empty()) s.stencil.detect_border = true;

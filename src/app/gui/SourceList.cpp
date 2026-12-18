@@ -134,9 +134,10 @@ void set_packed_lenses(PrepInput& s, int width, int height, bool unstitched) {
     if (named) {
         s.packed_lenses = lenses;
     } else if (lenses >= 2) {
-        // Not known by its name, so make_source gave it a flat lens.
+        // Not known by its name, so make_source gave it a flat lens unless
+        // its extension already carried a fisheye default.
         s.packed_lenses = lenses;
-        s.camera_model = default_lens(s);
+        if (s.camera_model.empty()) s.camera_model = default_lens(s);
     }
     if (s.packed_lenses >= 2) s.rig = kRigOwn;
 }
@@ -206,8 +207,11 @@ void probe_sources(std::vector<PrepInput>& sources,
         int w = 0, h = 0;
         if (!s.is_video || s.is_bag || s.packed_lenses != 0) continue;
         const bool kandao = s.video_tracks == 1 && app::kandao_recording(s.path);
-        if ((kandao || is_packed_lens_path(s.path)) && source_pixel_size(s, ffmpeg_exe, w, h))
-            set_packed_lenses(s, w, h, kandao && app::kandao_unstitched(s.path, w, h));
+        const bool packed_fisheye = has_packed_fisheye(s);
+        if ((kandao || packed_fisheye || is_packed_lens_path(s.path)) &&
+            source_pixel_size(s, ffmpeg_exe, w, h))
+            set_packed_lenses(s, w, h,
+                              packed_fisheye || (kandao && app::kandao_unstitched(s.path, w, h)));
     }
     for (PrepInput& s : sources) {
         if (s.is_bag) continue;

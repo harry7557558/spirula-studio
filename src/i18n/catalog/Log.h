@@ -4853,6 +4853,21 @@ SS_MSG(finish_cmd_busy,
     RU("Команда завершения уже выполняется; эта не запущена."),
     TR("Bitiş komutu zaten çalışıyor; bu çalıştırılmadı."));
 
+SS_MSG(warn_rig_video_unsynced,
+    EN("warning: rig {0} spans separate videos with per-file selection; use sharpness window 1 at fixed fps so frames pair"),
+    JA("警告: リグ {0} の別動画がそれぞれフレームを選んでいます。一致させるには固定 fps でシャープネス窓 1 にしてください"),
+    ZH_HANS("警告：相机组 {0} 跨越各自选帧的多个视频；请使用固定帧率和清晰度窗口 1 使帧名配对"),
+    ZH_HANT("警告：相機組 {0} 跨越多個各自選格的影片；請使用固定幀率與清晰度視窗 1 以配對幀名"),
+    KO("경고: 리그 {0}의 여러 영상이 각자 프레임을 고릅니다. 짝을 맞추려면 고정 fps 에 선명도 창 1 을 쓰세요"),
+    DE("Warnung: Rig {0} nutzt getrennte Videos mit eigener Auswahl; feste fps und Schärfefenster 1 wählen zum Paaren"),
+    FR("avertissement : le rig {0} mêle des vidéos à choix séparé ; utilisez fps fixe et fenêtre 1 pour appairer"),
+    ES("aviso: el rig {0} usa vídeos con selección propia; usa fps fijo y ventana 1 para emparejar"),
+    PT("aviso: o rig {0} usa vídeos com seleção própria; use fps fixo e janela 1 para parear"),
+    IT("avviso: il rig {0} usa video con scelta propria; usa fps fisso e finestra 1 per accoppiare"),
+    NL("waarschuwing: rig {0} heeft aparte video's met eigen selectie; gebruik vaste fps en venster 1 om te paren"),
+    RU("предупреждение: риг {0} охватывает видео с раздельным выбором; для пар используйте фикс. fps и окно 1"),
+    TR("uyarı: düzenek {0} ayrı seçilen videoları içerir; eşleşme için sabit fps ve pencere 1 kullanın"));
+
 }  // namespace log
 }  // namespace msg
 }  // namespace i18n

@@ -33,6 +33,7 @@
 #include <fstream>
 #include <string>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -1154,8 +1155,33 @@ void test_hidden_dotfiles_ignored() {
           "group_frames_by_camera ignores hidden dotfiles and hidden folders");
 }
 
+void test_film_reel_alternates_streams() {
+    gui::FilmReel reel;
+    // Zero interval: concurrent streams take turns instead of one stalling the rest.
+    check(reel.wants(0.0, "cam0") && reel.wants(0.0, "cam1") &&
+              reel.wants(0.0, "cam0") && reel.wants(0.0, "cam1"),
+          "FilmReel alternates preview frames across cam0 and cam1");
+    reel.clear();
+
+    // Non-zero interval: cam0 takes instant 0 while cam1 registers for the next beat.
+    check(reel.wants(0.005, "cam0"), "first stream claims initial preview slot");
+    check(!reel.wants(10.0, "cam1"), "second stream throttled inside interval");
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    check(!reel.wants(0.005, "cam0"), "cam0 yields after interval when cam1 is behind");
+    check(reel.wants(0.005, "cam1"), "cam1 claims yielded preview slot");
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    check(reel.wants(0.005, "cam0"), "turn returns to cam0 on next interval");
+
+    // Once cam1 stops arriving, cam0 retires it and continues updating.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    check(!reel.wants(0.005, "cam0"), "cam0 yields once while expecting cam1");
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    check(reel.wants(0.005, "cam0"), "cam0 resumes once silent stream retires");
+}
+
 int main() {
     test_hidden_dotfiles_ignored();
+    test_film_reel_alternates_streams();
     test_photo_folder_sequences();
     test_geometry_reel_outputs();
     test_mask_output_ownership();
