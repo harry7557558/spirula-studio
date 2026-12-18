@@ -153,29 +153,30 @@ bool trackOne(const Pyramid& a, const Pyramid& b, Pt from, Pt& d, const KltOptio
 
 }  // namespace
 
+bool trackPoint(const Pyramid& a, const Pyramid& b, Pt from, Pt& to, const KltOptions& opt) {
+    Pt d{to.x - from.x, to.y - from.y};
+    if (!trackOne(a, b, from, d, opt)) return false;
+    const Pt landed{from.x + d.x, from.y + d.y};
+    if (opt.max_round_trip > 0) {
+        Pt back{-d.x, -d.y};
+        if (!trackOne(b, a, landed, back, opt)) return false;
+        const float ex = d.x + back.x, ey = d.y + back.y;
+        if (ex * ex + ey * ey > opt.max_round_trip * opt.max_round_trip) return false;
+    }
+    to = landed;
+    return true;
+}
+
 void trackPoints(const Pyramid& a, const Pyramid& b, const std::vector<Pt>& from,
                  std::vector<Pt>& to, std::vector<uint8_t>& ok, const KltOptions& opt) {
     const size_t n = from.size();
     to.resize(n, Pt{});
     ok.assign(n, 0);
     if (n == 0 || a.empty() || b.empty()) return;
-    const int grain = 32;
-    const int tasks = (int)((n + grain - 1) / grain);
+    const int tasks = (int)((n + kTrackGrain - 1) / kTrackGrain);
     bacpu::Pool::get().run(tasks, [&](int task, int) {
-        const size_t lo = (size_t)task * grain, hi = std::min(n, lo + grain);
-        for (size_t i = lo; i < hi; i++) {
-            Pt d{to[i].x - from[i].x, to[i].y - from[i].y};
-            if (!trackOne(a, b, from[i], d, opt)) continue;
-            const Pt landed{from[i].x + d.x, from[i].y + d.y};
-            if (opt.max_round_trip > 0) {
-                Pt back{-d.x, -d.y};
-                if (!trackOne(b, a, landed, back, opt)) continue;
-                const float ex = d.x + back.x, ey = d.y + back.y;
-                if (ex * ex + ey * ey > opt.max_round_trip * opt.max_round_trip) continue;
-            }
-            to[i] = landed;
-            ok[i] = 1;
-        }
+        const size_t lo = (size_t)task * kTrackGrain, hi = std::min(n, lo + kTrackGrain);
+        for (size_t i = lo; i < hi; i++) ok[i] = trackPoint(a, b, from[i], to[i], opt) ? 1 : 0;
     });
 }
 

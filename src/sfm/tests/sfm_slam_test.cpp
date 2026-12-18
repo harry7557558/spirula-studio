@@ -266,6 +266,36 @@ static void testBundle() {
     check(std::fabs(res.focal_scale * 1.15 - 1.0) < 0.02,
           "a focal 15 % long is scaled back to within 2 % (" + std::to_string(res.focal_scale) + ")");
 
+    // One thread or the whole pool: the same bits, whatever the solve is asked for.
+    std::vector<uint8_t> some_held(truth.points.size(), 0);
+    for (size_t p = 0; p < some_held.size(); p += 7) some_held[p] = 1;
+    for (const bool focal : {false, true}) {
+        LocalBundleOptions to;
+        to.max_iterations = 8;
+        to.held = &some_held;
+        to.refine_focal = focal;
+        to.camera = &wrong;
+        Scene one_thread, pooled;
+        perturbed(one_thread, 0.03, 9);
+        pooled = one_thread;
+        to.threads = 1;
+        const LocalBundleResult a = solveLocalBundle(one_thread.frames, one_thread.points, focal ? wobs : obs, {pr}, to);
+        to.threads = 0;
+        const LocalBundleResult b = solveLocalBundle(pooled.frames, pooled.points, focal ? wobs : obs, {pr}, to);
+        bool same = a.ok && b.ok && a.iterations == b.iterations && a.cost_before == b.cost_before &&
+                    a.cost_after == b.cost_after && a.focal_scale == b.focal_scale && a.error == b.error;
+        for (size_t f = 0; f < truth.frames.size(); f++) {
+            const Vec3 &p = one_thread.frames[f].c, &q = pooled.frames[f].c;
+            same = same && one_thread.frames[f].R == pooled.frames[f].R && p.x == q.x && p.y == q.y && p.z == q.z;
+        }
+        for (size_t i = 0; i < truth.points.size(); i++) {
+            const Vec3 &p = one_thread.points[i], &q = pooled.points[i];
+            same = same && p.x == q.x && p.y == q.y && p.z == q.z;
+        }
+        check(same && a.cost_after < a.cost_before,
+              std::string("the pool gives one thread's answer to the bit") + (focal ? ", focal refined" : ""));
+    }
+
     // One pose against the fixed points.
     BundleFrame one = truth.frames[5];
     one.R = mul(so3Exp(Vec3{0.01, -0.02, 0.01}), one.R);

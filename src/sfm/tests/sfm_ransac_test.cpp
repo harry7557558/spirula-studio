@@ -8,6 +8,7 @@
 
 #include "sfm/core/Camera.h"
 #include "sfm/core/Matches.h"
+#include "sfm/geometry/KnownRotation.h"
 #include "sfm/geometry/TwoView.h"
 
 using namespace sfm;
@@ -77,6 +78,60 @@ static void checkTransferScoring() {
     }
     check(parity && inliers > 0 && outliers > 0,
           "clipped angular transfer preserves MSAC, backward rays and nonfinite rejection");
+}
+
+// Trials scored ahead on the pool are judged in their order: the same model,
+// mask, score and trial count as one thread's, however soon the search ends.
+static void checkPooledTrials() {
+    std::mt19937 rng(91);
+    std::normal_distribution<double> g(0, 1);
+    std::uniform_real_distribution<double> u(0, 1);
+    bool known = true, report = true;
+    int most = 0, few = 0, shortest = 1 << 30, longest = 0;
+    const Pose truth{angleAxisToRotation({0.1, -0.3, 0.2}), {0.4, -0.2, 0.7}};
+    for (double share : {1.0, 0.85, 0.5, 0.25, 0.08, 0.0})
+        for (int n : {4, 30, 400})
+            for (unsigned seed = 0; seed < 4; seed++) {
+                std::vector<Vec3> X, b;
+                for (int i = 0; i < n; i++) {
+                    X.push_back({3 * g(rng), 3 * g(rng), 8 + 2 * g(rng)});
+                    const Vec3 at = mul(truth.R, X.back()) + truth.t, off{g(rng), g(rng), g(rng)};
+                    b.push_back((u(rng) < share ? at.normalized() + off * 1e-3 : off).normalized());
+                }
+                auto same = [](const PnPResult& p, const PnPResult& q) {
+                    return p.success == q.success && p.num_inliers == q.num_inliers &&
+                           p.inlier_mask == q.inlier_mask && p.pose.R == q.pose.R &&
+                           p.pose.t.x == q.pose.t.x && p.pose.t.y == q.pose.t.y && p.pose.t.z == q.pose.t.z;
+                };
+                const PnPResult one = ransacPnPKnownRotation(X, b, truth.R, 500, 2, seed, 300);
+                known &= same(one, ransacPnPKnownRotation(X, b, truth.R, 500, 2, seed, 300, 8));
+                most += one.num_inliers * 4 > n * 3;
+                few += one.num_inliers * 10 < n;
+
+                // A line through the origin by its slope: ties in count are common.
+                std::vector<double> y;
+                for (int i = 0; i < n; i++) y.push_back(u(rng) < share ? 2.0 * (i + 1) + 0.3 * g(rng) : 9 * n * u(rng));
+                const auto fit = [&](const std::vector<int>& s) {
+                    return std::vector<double>{y[s[0]] / (s[0] + 1), y[s[1]] / (s[1] + 1)};
+                };
+                const auto res = [&](double m, int i) { return (y[i] - m * (i + 1)) * (y[i] - m * (i + 1)); };
+                RansacOptions o;
+                o.max_error = 1;
+                o.seed = seed;
+                o.max_num_trials = 700;
+                o.workers = 1;
+                const RansacReport<double> p = loransac<double>(n, 2, fit, fit, res, o);
+                o.workers = 8;
+                const RansacReport<double> q = loransac<double>(n, 2, fit, fit, res, o);
+                report &= p.model == q.model && p.inlier_mask == q.inlier_mask && p.num_inliers == q.num_inliers &&
+                          p.score == q.score && p.success == q.success && p.trials == q.trials;
+                shortest = std::min(shortest, p.trials);
+                longest = std::max(longest, p.trials);
+            }
+    check(known && most > 0 && few > 0,
+          "pooled PnP with the rotation known is one thread's to the bit, on good matches and on noise");
+    check(report && shortest == 100 && longest == 700,
+          "pooled trials stop where one thread's do, at the fewest and at the budget");
 }
 
 static void checkRansac() {
@@ -267,6 +322,7 @@ int main(int argc, char** argv) {
     if (!bench) {
         checkTransferScoring();
         checkRansac();
+        checkPooledTrials();
         checkDifficultPair();
     }
     checkCameras(bench);

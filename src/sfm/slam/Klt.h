@@ -38,6 +38,11 @@ struct KltOptions {
 void trackPoints(const Pyramid& a, const Pyramid& b, const std::vector<Pt>& from,
                  std::vector<Pt>& to, std::vector<uint8_t>& ok, const KltOptions& opt);
 
+// One of them, on the calling thread; false, and `to` still the guess, when lost.
+bool trackPoint(const Pyramid& a, const Pyramid& b, Pt from, Pt& to, const KltOptions& opt);
+// Points a pool task takes: one costs a few microseconds, some several times that.
+constexpr int kTrackGrain = 8;
+
 // Where picture `a` sits in `b`, as one shift in level-0 pixels (a point at p
 // in `a` is near p + shift in `b`), searched on the coarsest level over 40 %
 // of the frame either way and refined to two pixels. False when none matches.

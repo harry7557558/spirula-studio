@@ -10,6 +10,7 @@
 #include "sfm/slam/Slips.h"
 
 #include "core/Env.h"
+#include "sfm/ba/CpuParallel.h"
 #include "sfm/core/Pose.h"
 #include "sfm/core/SensorTimeline.h"
 #include "sfm/geometry/AbsolutePose.h"
@@ -1193,38 +1194,31 @@ struct Tracker::Impl {
 
     // `delta` is rig now <- rig a frame ago, as well as it is known.
     void trackFeatures(const Mat3& delta) {
-        KltOptions ko;
-        std::vector<Pt> from, to;
-        std::vector<uint8_t> ok;
-        std::vector<size_t> idx;
+        const KltOptions ko;
         std::vector<uint8_t> keep(feats.size(), 0);
+        std::vector<double> moved(feats.size());
+        // Guess, follow and unproject a feature in one go, every lens's together.
+        const int tasks = ((int)feats.size() + kTrackGrain - 1) / kTrackGrain;
+        bacpu::Pool::get().run(tasks, [&](int task, int) {
+            const size_t lo = (size_t)task * kTrackGrain, hi = std::min(feats.size(), lo + kTrackGrain);
+            for (size_t i = lo; i < hi; i++) {
+                Feature& f = feats[i];
+                const TrackLens& l = rig.lens[f.lens];
+                Pt to;
+                if (!l.project(mul(delta, f.b), to)) to = f.px;
+                if (!trackPoint(prev_pyr[f.lens], cur_pyr[f.lens], f.px, to, ko)) continue;
+                const int x = (int)std::lround(to.x), y = (int)std::lround(to.y);
+                if (x < 0 || y < 0 || x >= l.cam.width || y >= l.cam.height) continue;
+                if (!l.mask.empty() && !l.mask[(size_t)y * l.cam.width + x]) continue;
+                moved[i] = std::hypot(to.x - f.px.x, to.y - f.px.y);
+                f.px = to;
+                f.b = l.bearing(to);
+                keep[i] = 1;
+            }
+        });
         std::vector<double> flow;
-        for (size_t lens = 0; lens < rig.lens.size(); lens++) {
-            const TrackLens& l = rig.lens[lens];
-            from.clear();
-            to.clear();
-            idx.clear();
-            for (size_t i = 0; i < feats.size(); i++) {
-                if (feats[i].lens != lens) continue;
-                idx.push_back(i);
-                from.push_back(feats[i].px);
-                Pt guess;
-                to.push_back(l.project(mul(delta, feats[i].b), guess) ? guess : feats[i].px);
-            }
-            trackPoints(prev_pyr[lens], cur_pyr[lens], from, to, ok, ko);
-            const int w = l.cam.width, h = l.cam.height;
-            for (size_t k = 0; k < idx.size(); k++) {
-                if (!ok[k]) continue;
-                const int x = (int)std::lround(to[k].x), y = (int)std::lround(to[k].y);
-                if (x < 0 || y < 0 || x >= w || y >= h) continue;
-                if (!l.mask.empty() && !l.mask[(size_t)y * w + x]) continue;
-                Feature& f = feats[idx[k]];
-                flow.push_back(std::hypot(to[k].x - f.px.x, to[k].y - f.px.y));
-                f.px = to[k];
-                f.b = l.bearing(to[k]);
-                keep[idx[k]] = 1;
-            }
-        }
+        for (size_t i = 0; i < feats.size(); i++)
+            if (keep[i]) flow.push_back(moved[i]);
         if (flow.size() >= 8) frame().flow = (float)medianOf(flow);
         size_t out = 0;
         for (size_t i = 0; i < feats.size(); i++)
@@ -1693,7 +1687,9 @@ struct Tracker::Impl {
         if ((int)Xs.size() >= opt.min_inliers) {
             const unsigned seed = (unsigned)frame().index;
             if (have_gyro)
-                pr = ransacPnPKnownRotation(Xs, bs, R_pred, focal(), 1.5 * opt.max_error_px, seed, 300);
+                pr = ransacPnPKnownRotation(Xs, bs, R_pred, focal(), 1.5 * opt.max_error_px, seed, 300,
+                                            bacpu::Pool::get().width());
+            // On this thread: most of it is refits, and pooled trials made it slower.
             if (!pr.success || pr.num_inliers < opt.min_inliers)
                 pr = ransacPnP(Xs, bs, focal(), opt.max_error_px * slack, seed, 500);
         }
