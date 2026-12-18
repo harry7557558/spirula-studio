@@ -6,16 +6,24 @@
 // PLY files written here read back with their colours and scanner stations.
 
 #include "app/LidarAlign.h"
+#include "app/LidarDataset.h"
 #include "app/ScanDepth.h"
+#include "core/BufferedFile.h"
+#include "core/FileLock.h"
+#include "core/FileStamp.h"
 #include "data/PointCloudFile.h"
+#include "external/stb_image_write.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -66,6 +74,209 @@ std::vector<Vec3> room() {
 }
 
 template <class T> void put(std::ofstream& f, T v) { f.write((const char*)&v, sizeof v); }
+
+void close_fixture(std::ofstream& f) {
+    f.close();
+    if (!f) throw std::runtime_error("could not write lidar fixture");
+}
+
+void write_fixture_model(const fs::path& model, double shift = 0) {
+    fs::create_directories(model);
+    {
+        spirula::BufferedOutputFile f(model / "cameras.bin", std::ios::binary);
+        put<uint64_t>(f, 1);
+        put<uint32_t>(f, 10);
+        put<int32_t>(f, 1);  // COLMAP PINHOLE
+        put<uint64_t>(f, 32);
+        put<uint64_t>(f, 32);
+        for (int i = 0; i < 4; i++) put<double>(f, 16);
+        close_fixture(f);
+    }
+    {
+        spirula::BufferedOutputFile f(model / "images.bin", std::ios::binary);
+        put<uint64_t>(f, 3);
+        for (uint32_t i = 0; i < 3; i++) {
+            put<uint32_t>(f, 10 + i);
+            for (double v : {1.0, 0.0, 0.0, 0.0, -4.0 - 0.5 * i - shift, -4.0, -1.0})
+                put<double>(f, v);
+            put<uint32_t>(f, 10);
+            const std::string name = std::to_string(i) + ".png";
+            f.write(name.c_str(), (std::streamsize)name.size() + 1);
+            put<uint64_t>(f, 1);
+            put<double>(f, 20.0 - 4.0 * i);
+            put<double>(f, 16);
+            put<uint64_t>(f, 10);
+        }
+        close_fixture(f);
+    }
+    {
+        spirula::BufferedOutputFile f(model / "points3D.bin", std::ios::binary);
+        put<uint64_t>(f, 1);
+        put<uint64_t>(f, 10);
+        for (double v : {4.5 + shift, 4.0, 3.0}) put<double>(f, v);
+        for (int i = 0; i < 3; i++) put<uint8_t>(f, 128);
+        put<double>(f, 0);
+        put<uint64_t>(f, 3);
+        for (uint32_t i = 0; i < 3; i++) {
+            put<uint32_t>(f, 10 + i);
+            put<uint32_t>(f, 0);
+        }
+        close_fixture(f);
+    }
+}
+
+std::map<fs::path, std::string> snapshot(const fs::path& dir) {
+    std::map<fs::path, std::string> files;
+    for (const auto& entry : fs::recursive_directory_iterator(dir)) {
+        if (!entry.is_regular_file()) continue;
+        std::ifstream f(entry.path(), std::ios::binary);
+        std::string bytes((size_t)entry.file_size(), '\0');
+        f.read(bytes.data(), (std::streamsize)bytes.size());
+        if (!f) throw std::runtime_error("cannot read " + entry.path().string());
+        files.emplace(entry.path().lexically_relative(dir), std::move(bytes));
+    }
+    return files;
+}
+
+void check_publish(const fs::path& dir, const std::vector<Vec3>& scan) {
+    using namespace app::lidar;
+    const fs::path ds = dir / "ds";
+    const fs::path model = "sparse/0", backup = "sparse_unaligned";
+    const fs::path scan_file = dir / "room.ply";
+    {
+        spirula::BufferedOutputFile f(scan_file, std::ios::binary);
+        constexpr size_t stride = 11;
+        f << "ply\nformat binary_little_endian 1.0\nelement vertex "
+          << (scan.size() + stride - 1) / stride
+          << "\nproperty double x\nproperty double y\nproperty double z\nend_header\n";
+        for (size_t i = 0; i < scan.size(); i += stride) {
+            put<double>(f, scan[i].x);
+            put<double>(f, scan[i].y);
+            put<double>(f, scan[i].z);
+        }
+        close_fixture(f);
+    }
+    write_fixture_model(ds / model);
+    fs::create_directories(ds / "images");
+    const unsigned char gray[32 * 32] = {};
+    for (int i = 0; i < 3; i++) {
+        const fs::path p = ds / "images" / (std::to_string(i) + ".png");
+        if (!stbi_write_png(p.string().c_str(), 32, 32, 1, gray, 32))
+            throw std::runtime_error("cannot write " + p.string());
+    }
+    DatasetOptions opt;
+    opt.dataset = ds.string();
+    opt.clouds = {scan_file.string()};
+    opt.mode = AlignMode::Keep;
+    opt.depth_maps = false;
+    opt.seed_points = 128;
+    const auto log = [](const std::string&) {};
+    const auto original = snapshot(ds / model);
+    const DatasetResult first = write_lidar_dataset(opt, log);
+    const auto kept = snapshot(ds / backup);
+    const auto aligned = snapshot(ds / model);
+    const fs::path marker = model / kAlignedMarker;
+    const JsonValue marker_json = json_parse_file((ds / marker).string());
+    check(first.images == 3 && first.seed_points > 0 && snapshot(ds / backup / "0") == original &&
+              marker_json.find("model") && !marker_json.find("images_bin") &&
+              !marker_json.find("images_bin_stamp"),
+          "publish 1: original backed up and output marked by hash");
+
+    const auto touch = [&](const fs::path& root) {
+        const fs::path p = root / model / "images.bin";
+        fs::last_write_time(p, fs::last_write_time(p) + std::chrono::hours(1));
+    };
+    const auto copy = [&](const char* name) {
+        const fs::path root = dir / name;
+        fs::copy(ds, root, fs::copy_options::recursive);
+        return root;
+    };
+    const auto unchanged = [&](const fs::path& root) {
+        return snapshot(root / backup) == kept && snapshot(root / model) == aligned &&
+               !fs::exists(root / "sparse_unaligned.1");
+    };
+
+    const fs::path forced = copy("forced"), copied = copy("ds2"), replaced = copy("replaced"),
+                   legacy = copy("legacy"), edited = copy("edited"), extra = copy("extra"),
+                   busy = copy("busy");
+    touch(ds);
+    write_lidar_dataset(opt, log);
+    check(unchanged(ds), "publish 2: touch reuses the aligned model and preserves the original");
+
+    touch(forced);
+    opt.dataset = forced.string();
+    opt.overwrite = true;
+    const DatasetResult redo = write_lidar_dataset(opt, log);
+    check(snapshot(forced / backup) == kept && redo.sfm_points == first.sfm_points &&
+              redo.aligned == first.aligned && !fs::exists(forced / "sparse_unaligned.1"),
+          "publish 3: overwrite after touch realigns the original");
+
+    touch(copied);
+    opt.dataset = copied.string();
+    opt.overwrite = false;
+    write_lidar_dataset(opt, log);
+    check(unchanged(copied), "publish 4: a copied dataset still reuses the aligned model after touch");
+
+    opt.dataset = replaced.string();
+    write_fixture_model(replaced / model, 0.125);
+    const auto new_original = snapshot(replaced / model);
+    write_lidar_dataset(opt, log);
+    check(fs::exists(replaced / "sparse_unaligned.1") &&
+              snapshot(replaced / "sparse_unaligned.1") == kept &&
+              snapshot(replaced / backup / "0") == new_original,
+          "publish 5: a new reconstruction keeps both originals");
+
+    opt.dataset = legacy.string();
+    {
+        std::ofstream f(legacy / marker);
+        f << "{\"images_bin_stamp\":\"" << spirula::size_time_stamp(legacy / model / "images.bin")
+          << "\"}";
+        close_fixture(f);
+    }
+    touch(legacy);
+    const auto before = snapshot(legacy);
+    bool refused = false;
+    try {
+        write_lidar_dataset(opt, log);
+    } catch (const std::runtime_error& e) {
+        const std::string what = e.what();
+        refused = what.find("lidar_alignment.json") != std::string::npos &&
+                  what.find("sparse_unaligned") != std::string::npos;
+    }
+    check(refused && snapshot(legacy) == before, "publish 6: ambiguous legacy stamp leaves files alone");
+
+    opt.dataset = edited.string();
+    write_fixture_model(dir / "edited_src", 0.125);
+    fs::copy_file(dir / "edited_src" / "points3D.bin", edited / model / "points3D.bin",
+                  fs::copy_options::overwrite_existing);
+    const auto edited_model = snapshot(edited / model);
+    write_lidar_dataset(opt, log);
+    check(snapshot(edited / "sparse_unaligned.1") == kept &&
+              snapshot(edited / backup / "0") == edited_model,
+          "publish 7: a model changed beside an unchanged images.bin is kept as an original");
+
+    opt.dataset = extra.string();
+    write_fixture_model(extra / "sparse" / "1", 0.125);
+    const auto added = snapshot(extra / "sparse" / "1");
+    write_lidar_dataset(opt, log);
+    check(snapshot(extra / "sparse_unaligned.1") == kept && snapshot(extra / backup / "1") == added &&
+              !fs::exists(extra / "sparse" / "1") && fs::exists(extra / marker),
+          "publish 8: an aligned sparse/0 beside a new model is replaced");
+
+    opt.dataset = busy.string();
+    opt.overwrite = true;
+    const auto idle = snapshot(busy);
+    bool blocked = false;
+    {
+        const spirula::FileLock held(busy / "sparse.lidar_lock");
+        try {
+            write_lidar_dataset(opt, log);
+        } catch (const spirula::FileLock::Busy&) {
+            blocked = true;
+        }
+    }
+    check(blocked && snapshot(busy) == idle, "publish 9: a locked dataset is left alone");
+}
 
 }  // namespace
 
@@ -276,8 +487,12 @@ int main() {
     }
 
     // ---- LAS and PLY ----
-    const fs::path dir = fs::temp_directory_path() / "lidar_align_test";
-    fs::create_directories(dir);
+    const fs::path temp = fs::temp_directory_path();
+    fs::path dir;
+    for (unsigned i = 0; ; i++) {
+        dir = temp / ("lidar_align_test." + std::to_string(i));
+        if (fs::create_directory(dir)) break;
+    }
     {
         // Format 2 (RGB), colours written as 8-bit values in 16-bit fields.
         const fs::path p = dir / "a.las";
@@ -335,6 +550,11 @@ int main() {
         check(pts.size() == 2 && pts[1].xyz[0] == 2.5 && pts[1].rgb[2] == 3 &&
                   r.info().stations.size() == 2 && r.info().stations[1].origin[0] == 5,
               "PLY: points, colours and both scanner stations");
+    }
+    try {
+        check_publish(dir, scan);
+    } catch (const std::exception& e) {
+        check(false, std::string("publish fixture: ") + e.what());
     }
     fs::remove_all(dir);
     std::printf("%s\n", g_failures ? "FAILED" : "all passed");

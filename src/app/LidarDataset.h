@@ -55,9 +55,9 @@ struct DatasetResult {
     bool cancelled = false;
 };
 
-// In place: the reconstruction it starts from is kept at sparse_unaligned/,
-// which a second run reads again; nothing changes until the result is ready.
-// Throws on what it cannot read.
+// Numbered input models are kept in sparse_unaligned/; older ones move to sparse_unaligned.N.
+// The model is swapped in once complete. Depth and normal maps are written in place
+// and may be incomplete after cancellation.
 DatasetResult write_lidar_dataset(const DatasetOptions& opt,
                                   const std::function<void(const std::string&)>& log,
                                   const std::atomic<bool>* cancel = nullptr);
