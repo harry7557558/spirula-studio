@@ -514,6 +514,26 @@ static void bag_rows_follow() {
     SS_CHECK(camera_group_models(sources, camera_groups(sources), sfm.camera_model).back() == "equirectangular");
 }
 
+static void split_insv_rigs_guessed() {
+    std::vector<gui::PrepInput> sources;
+    auto push = [&](const std::string& p, int tracks) {
+        gui::PrepInput in = gui::make_source(p, false);
+        in.video_tracks = tracks;
+        if (tracks >= 2) in.rig = gui::kRigOwn;
+        sources.push_back(std::move(in));
+    };
+    push("/sd/VID_20261201_120000_00_001.insv", 1);
+    push("/sd/VID_20261201_120000_10_001.insv", 1);
+    push("/sd/VID_20261201_120000_00_002.insv", 1);
+    push("/sd/VID_20261201_120500_combined.insv", 2);
+    gui::guess_source_rigs(sources, false);
+    SS_CHECK(sources[0].rig == gui::kRigFirstShared &&
+             sources[1].rig == gui::kRigFirstShared &&
+             sources[0].rig_dual_fisheye && sources[1].rig_dual_fisheye);
+    SS_CHECK(sources[2].rig == gui::kRigNone && !sources[2].rig_dual_fisheye);
+    SS_CHECK(sources[3].rig == gui::kRigOwn);
+}
+
 int main() {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path root = fs::temp_directory_path() /
@@ -536,6 +556,7 @@ int main() {
     mixed_360_rows();
     output_outside_camera_folder(root);
     capture_sessions(root);
+    split_insv_rigs_guessed();
     fs::remove_all(root);
     std::printf("batch_process_test: %d failures\n", failures);
     return failures ? 1 : 0;

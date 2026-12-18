@@ -911,7 +911,19 @@ StepFields frames_fields(const PrepJob& job) {
         }
     }
     rule();
+    const std::vector<SyncedVideoRig> synced_rigs = synced_video_rigs(job);
+    multi = multi || !synced_rigs.empty();
     if (multi) add(f, "sync_tracks", "", onoff(job.sync_tracks));
+    if (job.sync_tracks) {
+        for (const SyncedVideoRig& rig : synced_rigs) {
+            std::string members;
+            for (size_t idx : rig.inputs) {
+                if (!members.empty()) members += ",";
+                members += scope_of(job.inputs[idx].subdir);
+            }
+            add(f, "rig_sync", rig_letter(rig.rig_id - kRigFirstShared), members);
+        }
+    }
     if (pano) {
         add(f, "pano_mode", "", num((int)job.pano.mode));
         add(f, "pano_size", "", num(pano_size));

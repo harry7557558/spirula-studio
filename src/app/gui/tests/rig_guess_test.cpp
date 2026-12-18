@@ -98,5 +98,37 @@ int main() {
         std::vector<RigCandidate> f = {{"unit1", stamps}, {"unit2", stamps}};
         check(same(gui::guess_rigs(f), {0, 0}), "shared timestamps are a rig");
     }
+    // Split dual-fisheye video files in one directory pair by lens slot.
+    {
+        check(same(gui::guess_video_rigs({
+                       "/sd/VID_20261201_120000_00_001.insv",
+                       "/sd/VID_20261201_120000_10_001.insv"}),
+                   {0, 0}),
+              "paired 5.7k .insv files become a rig");
+        check(same(gui::guess_video_rigs({
+                       "/sd/VID_20261201_120000_00_001.insv",
+                       "/sd/VID_20261201_120000_10_001.insv",
+                       "/sd/VID_20261201_120500_00_002.insv",
+                       "/sd/VID_20261201_120500_10_002.insv"}),
+                   {0, 0, 1, 1}),
+              "two split .insv walks become two rigs");
+        check(same(gui::guess_video_rigs({
+                       "/sd/VID_20261201_120000_00_001.insv",
+                       "/sd/VID_20261201_120000_00_002.insv"}),
+                   {-1, -1}),
+              "sequential takes on the same lens do not pair");
+        check(same(gui::guess_video_rigs({"/sd/walk_1.insv", "/sd/walk_2.insv"}), {-1, -1}),
+              "plain trailing indices on videos do not pair");
+        check(same(gui::guess_video_rigs({
+                       "/sd/walk_cam0.insv", "/sd/walk_cam1.insv",
+                       "/other/walk_front.insv", "/other/walk_back.insv"}),
+                   {0, 0, 1, 1}),
+              "explicit camera/direction lens names on videos pair");
+        check(same(gui::guess_video_rigs({
+                       "/a/VID_20261201_120000_00_001.insv",
+                       "/b/VID_20261201_120000_10_001.insv"}),
+                   {-1, -1}),
+              "split videos in separate folders do not pair blindly");
+    }
     return g_failures == 0 ? 0 : 1;
 }

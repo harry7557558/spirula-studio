@@ -1144,6 +1144,17 @@ with its second lens off: 12/12 frames masked and registered at 1.00 px. Twenty
 X5 `.insp` photos: as panoramas 20/20 at 1.06 px; as the first lens's five
 views, 100/100 at 0.44 px.
 
+When a camera splits front and back lenses across two single-track files in the
+same directory (such as Insta360 X3 5.7K `VID_*_00_*.insv` and
+`VID_*_10_*.insv`), `guess_source_rigs` pairs matching lens slots onto one shared
+`dual-fisheye` rig (`rig_dual_fisheye`), and the streaming extractor carries the
+leader video's selected source frame indices across to the companion video
+(`Synchronize lenses` on) so sharpness windows, adaptive FPS, and camera tracking
+yield matching filenames for `dual-fisheye` rig pairing. Single-file two-track
+`.insv` captures handle both lenses inside one rig automatically and can either
+unwrap to `Cubemap` (`Stitch`) or reconstruct directly as raw dual-fisheye images
+(which is the required mode when working with two separate `.insv` files).
+
 ## Training after dataset creation
 
 On the GUI's New Dataset screen, enable **Start training after dataset creation**
