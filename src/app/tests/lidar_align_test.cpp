@@ -276,6 +276,16 @@ void check_publish(const fs::path& dir, const std::vector<Vec3>& scan) {
         }
     }
     check(blocked && snapshot(busy) == idle, "publish 9: a locked dataset is left alone");
+
+    opt.dataset = (dir / "missing").string();
+    opt.overwrite = false;
+    bool no_model = false;
+    try {
+        write_lidar_dataset(opt, log);
+    } catch (const std::runtime_error&) {
+        no_model = true;
+    }
+    check(no_model && !fs::exists(dir / "missing"), "publish 10: a missing dataset is not created");
 }
 
 }  // namespace
