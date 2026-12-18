@@ -294,7 +294,7 @@ private:
                 rep.fit.reason = ExtrinsicFail::NoStream;
                 continue;
             }
-            rep.fit = calibrateImuExtrinsic(fr, *tl, _mean_up_w);
+            rep.fit = calibrateImuExtrinsic(fr, *tl);
             if (!rep.fit.ok) continue;
             _X[g] = rep.fit.R_ci;
             _group_ok[g] = true;

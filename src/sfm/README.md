@@ -712,7 +712,7 @@ algebra (D74).
 `--telemetry VIDEO` fixes the same gauge from the **video's own sensors**,
 which is the default whenever the GUI extracted the frames from a file that
 carries them (Insta360 `.insv`, GoPro `.360`/`.mp4`, DJI `.OSV`, Xtra `.XTV`, CAMM, a
-QooCam 3 Ultra `.mp4`): its
+QooCam 3 Ultra `.mp4`, a phone video beside an Android app's sensor logs): its
 manifest lists one `captures:` entry per video, and the frame stems carry the
 source frame index, which is how a frame gets its time on the sensor clock.
 `map/SensorGauge.h` treats every reading as a factor on one small state (a

@@ -136,6 +136,23 @@ inline Mat3 solveNullSpace(const std::vector<Constraint>& cs, double& lam0, doub
 
 }  // namespace extrinsic_detail
 
+// X or -X: whichever puts the up votes on the image's up (-y) when the frames
+// stand within 60 deg of upright or upside down on average, else a right-handed
+// IMU's (proper, or improper for a gyro that fit integrated negated).
+inline Mat3 settleExtrinsicSign(const Mat3& X, const std::vector<UpVote>& up, const SensorTimeline& tl,
+                                double sign) {
+    double upright = 0;
+    int n = 0;
+    for (const UpVote& u : up)
+        if (u.ok) {
+            upright -= mul(X, u.up).y;
+            n++;
+        }
+    if (n > 0 && std::fabs(upright) >= 0.5 * n) return upright > 0 ? X : mat3Scale(X, -1.0);
+    const bool proper = (!tl.hasGyro() && tl.hasRotation()) || sign > 0;   // an attitude's -1 is its conjugate
+    return (det3(X) > 0) == proper ? X : mat3Scale(X, -1.0);
+}
+
 // A relative camera rotation between two instants: A = R(t0) R(t1)^T over
 // world -> camera rotations, from a model's poses or from a verified pair.
 struct RotationPairObs {
@@ -156,10 +173,10 @@ inline std::vector<RotationPairObs> consecutiveRotationPairs(const std::vector<S
 
 // The hand-eye problem over `rot`, plus gravity pairs from the `frames` that
 // carry up votes and poses (empty before mapping, when only two-view
-// rotations exist). `mean_up_w` settles the sign the constraints leave open.
+// rotations exist). settleExtrinsicSign picks between X and -X.
 inline ExtrinsicFit calibrateImuExtrinsicFrom(const std::vector<RotationPairObs>& rot,
                                               const std::vector<SensorFrame>& frames,
-                                              const SensorTimeline& tl, const Vec3& mean_up_w) {
+                                              const SensorTimeline& tl) {
     using namespace extrinsic_detail;
     ExtrinsicFit best;
     best.frames = (int)frames.size();
@@ -272,13 +289,7 @@ inline ExtrinsicFit calibrateImuExtrinsicFrom(const std::vector<RotationPairObs>
         f.gyro_sign = sign;
         f.gap = lam1 / std::max(lam0, 1e-12 * trace);
         f.degenerate = f.gap < 3.0;
-        // The sign: votes through X must agree with the cameras' mean up.
-        // Rotation pairs alone cannot tell X from -X; that is left for a
-        // caller with poses (SensorPriors.h settles it per model).
-        double agree = 0;
-        for (size_t k = 0; k < frames.size(); k++)
-            if (up[k].ok) agree += mul(transpose(frames[k].R), mul(X, up[k].up)).dot(mean_up_w);
-        if (agree < 0) X = mat3Scale(X, -1.0);
+        X = settleExtrinsicSign(X, up, tl, sign);
         f.R_ci = X;
         f.mirrored = det3(X) < 0;
         // Per-axis uncertainty of X Exp(d) from the weighted residual curvature.
@@ -314,14 +325,14 @@ inline ExtrinsicFit calibrateImuExtrinsicFrom(const std::vector<RotationPairObs>
 
 // `frames` is one group, time-sorted, with up votes filled in.
 inline ExtrinsicFit calibrateImuExtrinsic(const std::vector<SensorFrame>& frames,
-                                          const SensorTimeline& tl, const Vec3& mean_up_w) {
+                                          const SensorTimeline& tl) {
     if (frames.size() < 3) {
         ExtrinsicFit f;
         f.frames = (int)frames.size();
         f.reason = ExtrinsicFail::Frames;
         return f;
     }
-    return calibrateImuExtrinsicFrom(consecutiveRotationPairs(frames), frames, tl, mean_up_w);
+    return calibrateImuExtrinsicFrom(consecutiveRotationPairs(frames), frames, tl);
 }
 
 // The IMU clock offset against the video, by matching the rotation ANGLE

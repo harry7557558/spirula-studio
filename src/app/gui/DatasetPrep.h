@@ -879,6 +879,12 @@ inline constexpr size_t kMaxCameraFolders = 64;
 bool folder_has_images(const std::string& dir);
 // ... and a HEIC photo, on the same terms.
 bool folder_has_heif(const std::string& dir);
+// The videos an Android capture app's session folder stands for (VideoIMUCapture,
+// AI Capture), or a photo-less folder of sessions; none for any other path.
+std::vector<std::string> capture_session_videos(const std::string& path);
+// The session folder such a video sits in, with how many videos it holds; empty
+// and 0 for any other video.
+std::string capture_session_of(const std::string& video, size_t* videos = nullptr);
 
 // The photo extensions an input folder is indexed for.
 bool is_image_file(const std::filesystem::path& p);

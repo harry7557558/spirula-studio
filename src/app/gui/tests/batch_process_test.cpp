@@ -422,6 +422,36 @@ static void output_outside_camera_folder(const fs::path& root) {
     SS_CHECK(fs::path(gui::default_workspace({elsewhere})) == root / "clips" / "walk_dataset");
 }
 
+// An Android capture session folder is its video, named after the folder; a
+// folder of sessions is all their videos, and a folder of photos stays one.
+static void capture_sessions(const fs::path& root) {
+    const auto touch = [](const fs::path& p) { std::ofstream(p) << "x"; };
+    const fs::path apps = root / "phone", vic = apps / "rec_a", ai = apps / "rec_b";
+    fs::create_directories(vic);
+    fs::create_directories(ai);
+    touch(vic / "video_recording.mp4");
+    touch(vic / "video_meta.pb3");
+    touch(vic / "unrelated.mp4");
+    touch(ai / "camera_0.mp4");
+    touch(ai / "camera_0_frames.csv");
+    touch(ai / "sensors.csv");
+    touch(apps / "unrelated.mp4");
+    SS_CHECK(gui::capture_session_videos(vic.string()) == std::vector<std::string>{(vic / "video_recording.mp4").string()});
+    SS_CHECK(gui::capture_session_videos(apps.string()) ==
+             std::vector<std::string>({(vic / "video_recording.mp4").string(), (ai / "camera_0.mp4").string()}));
+    SS_CHECK(gui::capture_session_videos((vic / "video_recording.mp4").string()).empty());
+
+    std::vector<gui::PrepInput> one = {gui::make_source((ai / "camera_0.mp4").string(), true)};
+    SS_CHECK(fs::path(gui::default_workspace(one)) == apps / "rec_b_dataset");
+    std::vector<gui::PrepInput> both = {gui::make_source((vic / "video_recording.mp4").string(), true), one[0]};
+    gui::assign_source_subdirs(both);
+    SS_CHECK(both[0].subdir == "rec_a" && both[1].subdir == "rec_b");
+    SS_CHECK(fs::path(gui::default_workspace(both)) == apps / "phone_dataset");
+
+    touch(apps / "still.jpg");
+    SS_CHECK(gui::capture_session_videos(apps.string()).empty());
+}
+
 // A bag's cameras are rows below its own: one set to the lens above follows
 // it, each keeps its lens when another topic is switched off and on, and the
 // row below the bag follows its last camera.
@@ -505,6 +535,7 @@ int main() {
     bag_rows_follow();
     mixed_360_rows();
     output_outside_camera_folder(root);
+    capture_sessions(root);
     fs::remove_all(root);
     std::printf("batch_process_test: %d failures\n", failures);
     return failures ? 1 : 0;

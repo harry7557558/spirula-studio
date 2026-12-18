@@ -7,7 +7,9 @@
 #include "sfm/core/Telemetry.h"
 
 #include "core/KandaoBox.h"
+#include "sfm/core/AndroidCapture.h"
 #include "sfm/core/DjiSrt.h"
+#include "sfm/core/Protobuf.h"
 #include "sfm/core/SensorLog.h"
 #include "sfm/geometry/LinAlg.h"
 
@@ -36,6 +38,9 @@ const char* telemetry_carrier_name(TelemetryCarrier c) {
         case TelemetryCarrier::Kandao:   return "Kandao kvar box";
         case TelemetryCarrier::DjiSrt:   return "DJI SRT subtitles";
         case TelemetryCarrier::SensorLog: return "sensor log";
+        case TelemetryCarrier::OpenCameraSensors: return "OpenCamera Sensors logs";
+        case TelemetryCarrier::VideoImuCapture: return "VideoIMUCapture protobuf";
+        case TelemetryCarrier::AiCapture: return "AI Capture logs";
         default:                         return "none";
     }
 }
@@ -49,6 +54,9 @@ const char* telemetry_carrier_token(TelemetryCarrier c) {
         case TelemetryCarrier::Kandao:   return "kandao";
         case TelemetryCarrier::DjiSrt:   return "dji-srt";
         case TelemetryCarrier::SensorLog: return "sensor-log";
+        case TelemetryCarrier::OpenCameraSensors: return "opencamera-sensors";
+        case TelemetryCarrier::VideoImuCapture: return "videoimucapture";
+        case TelemetryCarrier::AiCapture: return "ai-capture";
         default:                         return "none";
     }
 }
@@ -194,6 +202,7 @@ struct Sample {
     uint64_t offset = 0;
     uint32_t size = 0;
     double t = 0;   // seconds, decode order
+    double cto = 0; // presentation minus decode time, seconds
 };
 
 struct Track {
@@ -326,6 +335,18 @@ bool parse_trak(const uint8_t* data, size_t size, Track& tk) {
                 tk.samples[k].t = tk.timescale ? (double)dts / tk.timescale : 0.0;
                 dts += delta;
             }
+        }
+    }
+    if (find_box(stbl.payload, stbl.payload_size, fourcc("ctts"), b) && b.payload_size >= 8 && tk.timescale) {
+        const uint32_t count = be32(b.payload + 4);
+        if (b.payload_size < 8 + 8ull * count) return false;
+        const bool is_signed = b.payload[0] == 1;
+        size_t k = 0;
+        for (uint32_t i = 0; i < count && k < tk.samples.size(); i++) {
+            const uint32_t n = be32(b.payload + 8 + 8 * i);
+            const uint32_t v = be32(b.payload + 12 + 8 * i);
+            const double off = (is_signed ? (double)(int32_t)v : (double)v) / tk.timescale;
+            for (uint32_t j = 0; j < n && k < tk.samples.size(); j++, k++) tk.samples[k].cto = off;
         }
     }
     return true;
@@ -853,76 +874,6 @@ bool read_camm(const Source& src, const Track& tk, Telemetry& out, std::string& 
     out.notes.push_back("CAMM: type 6 'dop' is the horizontal accuracy in metres; orientation is the "
                         "angle-axis record as written");
     return true;
-}
-
-// ================
-// Protobuf wire format (DJI and Insta360 metadata)
-// ================
-
-struct PbField {
-    uint32_t number = 0;
-    uint32_t wire = 0;
-    uint64_t varint = 0;
-    const uint8_t* data = nullptr;  // wire 2
-    size_t len = 0;
-    double f32() const { return wire == 5 && len >= 4 ? (double)lef32(data) : 0.0; }
-    double f64() const { return wire == 1 && len >= 8 ? lef64(data) : 0.0; }
-};
-
-bool pb_varint(const uint8_t*& p, const uint8_t* end, uint64_t& v) {
-    v = 0;
-    for (int shift = 0; shift < 64 && p < end; shift += 7) {
-        const uint8_t b = *p++;
-        v |= (uint64_t)(b & 0x7f) << shift;
-        if (!(b & 0x80)) return true;
-    }
-    return false;
-}
-
-// Calls `fn` for each field; false when the bytes are not a message.
-bool pb_each(const uint8_t* p, size_t n, const std::function<void(const PbField&)>& fn) {
-    const uint8_t* end = p + n;
-    while (p < end) {
-        uint64_t tag;
-        if (!pb_varint(p, end, tag)) return false;
-        PbField f;
-        f.number = (uint32_t)(tag >> 3);
-        f.wire = (uint32_t)(tag & 7);
-        if (f.number == 0) return false;
-        switch (f.wire) {
-            case 0: if (!pb_varint(p, end, f.varint)) return false; break;
-            case 1: if (end - p < 8) return false; f.data = p; f.len = 8; p += 8; break;
-            case 5: if (end - p < 4) return false; f.data = p; f.len = 4; p += 4; break;
-            case 2: {
-                uint64_t len;
-                if (!pb_varint(p, end, len) || len > (uint64_t)(end - p)) return false;
-                f.data = p; f.len = (size_t)len; p += len;
-                break;
-            }
-            default: return false;
-        }
-        fn(f);
-    }
-    return true;
-}
-
-const PbField* pb_find(const std::vector<PbField>& fs, uint32_t number) {
-    for (const PbField& f : fs) if (f.number == number) return &f;
-    return nullptr;
-}
-
-std::vector<PbField> pb_fields(const uint8_t* p, size_t n) {
-    std::vector<PbField> out;
-    if (!pb_each(p, n, [&](const PbField& f) { out.push_back(f); })) out.clear();
-    return out;
-}
-
-std::vector<PbField> pb_sub(const PbField* f) {
-    return f && f->wire == 2 ? pb_fields(f->data, f->len) : std::vector<PbField>{};
-}
-
-std::string pb_string(const PbField* f) {
-    return f && f->wire == 2 ? std::string((const char*)f->data, f->len) : std::string();
 }
 
 // ================
@@ -1822,6 +1773,26 @@ static void read_srt_sidecar(const std::string& video, Telemetry& out) {
     }
 }
 
+// The first video track's frames, for logs an app wrote beside the file.
+static VideoFrames video_frames_of(const Source& src) {
+    VideoFrames out;
+    Movie mv;
+    bool is_mp4 = false;
+    std::string error;
+    if (!read_movie(src, mv, is_mp4, error)) return out;
+    for (const Track& tk : mv.tracks) {
+        if (tk.handler != fourcc("vide") || tk.samples.empty()) continue;
+        for (const Sample& s : tk.samples) out.pts.push_back(s.t + s.cto);
+        std::sort(out.pts.begin(), out.pts.end());
+        const double first = out.pts.front();
+        for (double& t : out.pts) t -= first;
+        out.width = tk.width;
+        out.height = tk.height;
+        break;
+    }
+    return out;
+}
+
 bool telemetry_read(const std::string& path, Telemetry& out, std::string& error) {
     FileSource src;
     if (!src.open(path)) { error = "cannot open '" + path + "'"; return false; }
@@ -1830,6 +1801,7 @@ bool telemetry_read(const std::string& path, Telemetry& out, std::string& error)
     const bool ok = !original_path.empty() && original.open(original_path)
                         ? read_any(src, out, error, &original, std::filesystem::path(original_path).filename().string())
                         : read_any(src, out, error);
+    if (ok && out.empty()) android_capture_read(path, [&] { return video_frames_of(src); }, out);
     if (ok) read_srt_sidecar(path, out);
     return ok;
 }

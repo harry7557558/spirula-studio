@@ -44,6 +44,10 @@ on. Skip it if you know what a gyro bias is.
   video**: position, both altitudes and the exposure, no IMU. Five dialects
   since 2016; the reader takes the file when the video has no GPS of its own
   (section 2.7).
+- **A phone video carries no IMU, but three Android capture apps log one
+  beside it** on the same clock as the frames: OpenCamera Sensors,
+  VideoIMUCapture and AI Capture, the last with GPS and per-frame exposure
+  (section 2.8).
 - The three makers put the sensor axes in three different frames, and GoPro
   puts two of its own streams in different frames from a third. None of them
   documents the rotation from the IMU to the lens. That rotation is the one
@@ -424,7 +428,8 @@ cameras. No file from either was read here.
 `telemetry_read` picks the carrier by content, never by extension: SubRip
 text (a DJI drone's `.SRT`, section 2.7), else the
 Insta360 magic at the end of the file, else an MP4 whose sample table has a
-`gpmd`, `camm` or `djmd` entry, else a top-level `kvar` box. CAMM (Google's camera-motion track, what a
+`gpmd`, `camm` or `djmd` entry, else a top-level `kvar` box; by path, a
+video with none of these takes an Android app's logs beside it (section 2.8). CAMM (Google's camera-motion track, what a
 phone app such as Insta360's own or Google's Street View writes) is
 implemented from the spec and covered by the synthetic test, but no file here
 uses it. Every reading comes out in SI units with a time in seconds from the
@@ -543,6 +548,94 @@ sample stamps every cue 00:00:00 and yields one instant. References:
 [SRT_FORMATS.md](https://github.com/CallMarcus/dji-drone-metadata-embedder/blob/32e37d5c8a55c199a250536ddde6f0907af545e9/docs/SRT_FORMATS.md)
 and `samples/`. Its own table puts longitude second in old `GPS(...)` lines;
 the real Phantom and Mavic Pro files say otherwise.
+
+### 2.8 Android capture apps: the logs beside a phone video
+
+Added 2026-12-17 (`src/sfm/core/AndroidCapture.h`). A phone's own camera app
+writes no IMU into its video, so research and capture apps log the sensors to
+files beside it. `telemetry_read(path)` reads three of them for a video whose
+container has no telemetry of its own, so SfM's `--telemetry`, the GUI's
+Sensors tab, frame extraction and the SLAM pass all take them. All three stamp
+samples and frames on the one boot clock (`elapsedRealtimeNanos`, which Camera2
+also uses for `SENSOR_TIMESTAMP`), so every frame is timed exactly.
+
+| app | beside the video | IMU | per frame | GPS |
+|---|---|---|---|---|
+| OpenCamera Sensors | a `<stamp>/` folder beside `VID_<stamp>.mp4` holding `VID_<stamp>{gyro,accel,magnetic}.csv` (`x,y,z,t_ns`) and `VID_<stamp>_imu_timestamps.csv` | the calibrated Android sensors, at the rate set in the app | a stamp | none read (one fix in the MP4's `©xyz`) |
+| VideoIMUCapture | `video_meta.pb3` beside `video_recording.mp4`: `VideoCaptureData` messages, concatenated (the app's `protobuf/recording.proto`) | uncalibrated gyro and accelerometer with the phone's drift and bias estimates; the reader subtracts them | stamp, exposure, ISO, readout, focal | none |
+| AI Capture | `camera_0.mp4`, `camera_0_frames.csv`, `camera_0_captures.csv`, `sensors.csv`, `location.csv`, `capture_info.json`, `capture_results.json` | whichever sensors the session turned on, all in `sensors.csv` | stamp; from the capture result: exposure, ISO, aperture, rolling-shutter skew, crop, factory intrinsics | `location.csv`: fused fixes at 1 Hz with their accuracy |
+
+What holds:
+
+- Frames are paired with the MP4's own samples, not with i / fps:
+  - OpenCamera Sensors writes 1 to 3 more stamps than the video has frames,
+    all at the start. The reader picks the shift under which the stamps keep
+    the video's frame spacing; each frame's jitter is what identifies it.
+  - VideoIMUCapture numbers a record by the sample the encoder wrote it as;
+    the MP4 has a frame or two without a record at either end.
+  - AI Capture's `frames.csv` has one row per sample, stamped on
+    `System.nanoTime`. `capture_results.json`'s `clock.meanDifferenceNanos`
+    moves it onto the sensors' clock to about 1 us. If the clocks differ and
+    the offset is missing or fails to align the logs, the reader skips the sidecars.
+  - OpenCamera Sensors and VideoIMUCapture need frame stamps within 2 ms of
+    the video timing, allowing up to two missing matches or 5% of the clip,
+    whichever is greater. A pairing with remaining outliers adds a note.
+- AI Capture's `Sensor` column is a run id. `capture_info.json` names each
+  run under `sensor.captureConfig.sensors` (`LSM6DSO Gyroscope@4#1`), with the
+  Android sensor type after the `@`. The reader takes:
+  - the calibrated gyro (type 4), else the uncalibrated one less its drift
+    (16); the same for the accelerometer (1, else 35) and the magnetometer
+    (2, else 14);
+  - the game rotation vector (15), else the rotation vector (11), as a
+    sensor-to-world attitude in a z-up world;
+  - nothing else: gravity, linear acceleration, the old orientation sensor
+    and screen orientation are derived from the others or say nothing new.
+- Every log is in the phone's axes: x right, y up, z out of the screen in
+  the portrait the phone is built for. The rotation into the lens is fitted
+  from the reconstruction (section 5.1), as for every carrier. AI Capture
+  stores a portrait video landscape with no rotation tag, which changes only
+  that rotation.
+- Exposure is shutter and ISO per frame (for AI Capture,
+  `SENSOR_SENSITIVITY` times `CONTROL_POST_RAW_SENSITIVITY_BOOST` / 100, plus
+  the aperture). Frame extraction writes it as EXIF, as it does for any
+  carrier.
+- Focal: VideoIMUCapture's intrinsics are already in video pixels. AI
+  Capture's `LENS_INTRINSIC_CALIBRATION` is on the active array, so the
+  reader scales it by how the video crops `SCALER_CROP_REGION` (3000 px on a
+  4000x3000 array is 1440 px in 1920x1080). Its principal point and
+  distortion were zero on the phone tried, so only the focal is used.
+- Not read: OpenCamera Sensors' `_recsync_*` stamps and its JPEG every 60th
+  frame; VideoIMUCapture's OIS samples and focus; AI Capture's focus
+  distance and `camera_0_requests.csv`. A plain OpenCamera MP4 holds only the
+  one `©xyz` location.
+- The telemetry page (section 2.6) reads each file on its own, so it shows
+  none of these.
+- In the GUI, a VideoIMUCapture or AI Capture session folder dropped or
+  picked stands for its video (`sfm/core/AndroidSession.h`), named after the
+  folder; so does a folder of sessions with no photos in it.
+- A note says when optical or electronic stabilisation was on: the picture
+  then turns less than the phone does.
+
+**Checked on a Samsung S21 FE** (Android 12, LSM6DSO), the same walk around a
+statue with each app, 30-35 s per clip. Frame times agree with a separate
+derivation from the raw files to 1 us. The frames found for OpenCamera
+Sensors' extra stamps (1 to 3) and VideoIMUCapture's numbering are the ones
+the stamps' jitter picks. For every 10th frame at half size
+(`sfm auto --quality medium --sequence . --telemetry VIDEO`):
+
+| clip | registered | IMU clock | gyro pairs | scale: accelerometer / GPS |
+|---|---|---|---|---|
+| OpenCamera Sensors, 408 Hz | 99/99, 0.34 px | 16.6 ms | 0.20 deg | 1.005 (2.5 %) / - |
+| VideoIMUCapture, 102 Hz | 99/99, 0.35 px | -6.1 ms | 0.20 deg | 1.227 (2.1 %) / - |
+| AI Capture, 204 Hz, OIS off | 93/93, 0.36 px | 2.6 ms | 0.20 deg | 1.332 (2.0 %) / 1.273 (8.0 %) |
+| AI Capture, 204 Hz, OIS on | 103/103, 0.69 px | not found | 1.30 deg | 3.822 (4.4 %) / 3.721 (5.8 %) |
+
+The scales are in each model's own units, so only the two on one row compare;
+they agree within their uncertainty. AI Capture's frames stand sideways, which
+the sign rule in section 5.6 has to allow for. With OIS on, the camera's rotation
+between frames matches the integrated gyro to 0.35 deg RMS, against 0.04 to
+0.05 deg for the other clips: the lens moves against the shake, and the clock
+fit finds no offset.
 
 ## 3. Background: what the sensors measure
 
@@ -815,10 +908,18 @@ passes, because they share the calibration and the same unknowns:
   null vector of the stacked system, projected onto the orthogonal matrices,
   is the answer. Two things the note above got wrong: the constraints cannot
   tell `X` from `-X`, so handedness is not observable from them alone (the
-  sign is settled by the cameras' mean up axis, then by the sign of the
+  sign is settled by the images' up axis, then by the sign of the
   accelerometer scale, which must be positive); and a left-handed sensor frame
   needs the gyro integrated with the opposite sign, so the two signs are run
-  as hypotheses and compared on the gyro pairs' residual in degrees. The IMU
+  as hypotheses and compared on the gyro pairs' residual in degrees. The
+  images' up settles it only when the frames stand within 60 deg of upright
+  or upside down on average. Frames held sideways (a phone's portrait video
+  stored landscape) or a lens looking straight down leave that up horizontal,
+  and the old rule then picked a side at random: half the time a mirrored `X`
+  with up turned over, which a camera that only pans carried into the
+  finished model. Such frames take the IMU's handedness instead: `X` proper
+  for a right-handed IMU, improper for a gyro that fit integrated negated
+  (`settleExtrinsicSign`). The IMU
   clock offset against the video is searched for first, on the rotation angle
   between consecutive frames, which is invariant to `X`.
 - `map/SensorGauge.h` puts it together: up as the robust mean of the frames'
@@ -883,7 +984,8 @@ added the `degenerate` path.
 
 Synthetic coverage (`sfm_sensor_gauge_test`): IMU + GPS, IMU alone, a stale
 GPS with mirrored IMU axes and a 37 ms clock offset (recovered to 41 ms), a
-camera that only pans (up, no scale), a camera that never moves (declined),
+camera that only pans (up, no scale), the same with its frames held sideways
+(a proper extrinsic), a camera that never moves (declined),
 GPS alone. Scale within 0.05 percent, up within 0.35 deg, the extrinsic
 within 0.25 deg.
 

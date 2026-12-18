@@ -43,6 +43,7 @@ struct Scenario {
     bool odometry = false;
     double odometry_scale = 1.0, odometry_slip = 0;
     unsigned seed = 7;
+    double image_roll = 0;   // frames turned about the lens axis, radians: pi/2 holds them sideways
     // A lift: from lift_at the walk stands still for lift_time seconds while
     // the floor rises lift_height metres. No height, no lift.
     double lift_at = 0, lift_time = 0, lift_height = 0;
@@ -81,7 +82,7 @@ inline void poseAt(const Scenario& sc, double t_video, Mat3& R_wc, Vec3& p) {
     const Mat3 Ry = angleAxisToRotation({0, roll, 0});
     // Base: camera z = world x (forward), camera y = world -z (down), camera x = world -y.
     const Mat3 base = {0, -1, 0, 0, 0, -1, 1, 0, 0};   // columns are camera axes in world
-    R_wc = mul(mul(mul(Rz, Rx), Ry), transpose(base));
+    R_wc = mul(mul(mul(mul(Rz, Rx), Ry), transpose(base)), angleAxisToRotation({0, 0, sc.image_roll}));
     p.z += liftHeight(sc, t_video);
 }
 

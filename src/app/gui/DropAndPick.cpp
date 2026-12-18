@@ -117,8 +117,32 @@ std::vector<std::string> GuiApp::raw_inputs(const std::vector<std::string>& path
     return sources;
 }
 
-void GuiApp::handle_drop(const std::vector<std::string>& paths) {
+// Each Android capture session folder swapped for its videos, whose logs the
+// telemetry reader finds beside them; `sessions` keeps them by folder.
+static std::vector<std::string> open_sessions(const std::vector<std::string>& paths,
+                                              std::vector<std::vector<std::string>>* sessions = nullptr) {
+    std::vector<std::string> out;
+    for (const std::string& p : paths) {
+        std::vector<std::string> v = capture_session_videos(p);
+        if (v.empty()) {
+            out.push_back(p);
+            continue;
+        }
+        out.insert(out.end(), v.begin(), v.end());
+        if (sessions) sessions->push_back(std::move(v));
+    }
+    return out;
+}
+
+void GuiApp::handle_drop(const std::vector<std::string>& dropped) {
     std::error_code ec;
+    std::vector<std::vector<std::string>> sessions;
+    const std::vector<std::string> paths = open_sessions(dropped, &sessions);
+    const auto in_session = [&](const std::string& p) {
+        for (const std::vector<std::string>& v : sessions)
+            if (std::find(v.begin(), v.end(), p) != v.end()) return true;
+        return false;
+    };
     // A laser scan is an input of the dataset screen wherever it lands, and so
     // is a point-cloud PLY there or dropped with photos, videos or scans; a
     // lone one elsewhere is to be looked at.
@@ -233,12 +257,13 @@ void GuiApp::handle_drop(const std::vector<std::string>& paths) {
             for (const std::string& d : datasets) add_batch_row(d);
             for (const std::string& m : models) add_batch_mesh_row(m);
             // Videos dropped together are one capture, as they are everywhere
-            // else; folders are one each.
+            // else; folders, sessions among them, are one each.
             std::vector<std::string> clips;
             for (const std::string& r : raw) {
                 if (fs::is_directory(r, ec)) add_batch_source_row({r});
-                else clips.push_back(r);
+                else if (!in_session(r)) clips.push_back(r);
             }
+            for (const std::vector<std::string>& v : sessions) add_batch_source_row(v);
             if (!clips.empty()) add_batch_source_row(clips);
             return;
         }
@@ -437,7 +462,7 @@ void GuiApp::handle_dialog_result(const std::vector<std::string>& paths) {
             break;
         case PickAction::SourceImages:
         case PickAction::SourceVideo:
-            if (add_sources(paths, /*replace=*/_screen != Screen::NewDataset))
+            if (add_sources(open_sessions(paths), /*replace=*/_screen != Screen::NewDataset))
                 go_to(Screen::NewDataset);
             break;
         case PickAction::SourceDataset:
@@ -588,18 +613,18 @@ void GuiApp::handle_dialog_result(const std::vector<std::string>& paths) {
         case PickAction::BatchSourceVideo:
             if (!paths.empty()) {
                 if (_pick_row >= 0 && _pick_row < (int)_batch.size()) {
-                    for (const std::string& p : paths)
+                    for (const std::string& p : open_sessions(paths))
                         _batch[_pick_row].sources.push_back(p);
                     batch_edited();
                 } else {
                     // Videos picked together are one capture, which is what
                     // the dataset screen does with the same pick. A folder of
-                    // photos is a capture on its own.
+                    // photos, or a session's, is a capture on its own.
                     if (_pick == PickAction::BatchSourceVideo)
                         add_batch_source_row(paths);
                     else
                         for (const std::string& p : paths)
-                            add_batch_source_row({p});
+                            add_batch_source_row(open_sessions({p}));
                 }
             }
             _pick_row = -1;

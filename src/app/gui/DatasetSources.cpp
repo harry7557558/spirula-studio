@@ -257,10 +257,13 @@ void GuiApp::rescan_found_masks() {
     refresh_sources();
 }
 
-void GuiApp::replace_source(size_t input, const std::string& path) {
+void GuiApp::replace_source(size_t input, const std::string& picked) {
     if (input >= _sources.size() || native_work_busy()) return;
     close_native_previews();
     close_splat();
+    // A capture session folder, picked or typed, is its (first) video.
+    const std::vector<std::string> session = capture_session_videos(picked);
+    const std::string& path = session.empty() ? picked : session[0];
     _sources[input] = path.empty() ? PrepInput{}
                                    : make_source(path, _use_found_masks);
     if (input >= _source_path_edits.size())

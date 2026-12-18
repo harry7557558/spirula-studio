@@ -72,6 +72,7 @@ struct TrackSpec {
     uint32_t sample_delta;
     std::vector<Bytes> samples;
     uint32_t width = 640, height = 480;
+    std::vector<uint32_t> deltas;   // one per sample; empty: sample_delta each
 };
 
 // ftyp, mdat (every track's samples in order), moov.
@@ -102,7 +103,9 @@ static Bytes build_mp4(const std::vector<TrackSpec>& tracks, uint32_t mv_timesca
         Bytes mdhd_p;
         put_be32(mdhd_p, creation_1904); put_be32(mdhd_p, creation_1904);
         put_be32(mdhd_p, t.timescale);
-        put_be32(mdhd_p, (uint32_t)(t.samples.size() * t.sample_delta));
+        uint32_t span = (uint32_t)(t.samples.size() * t.sample_delta);
+        if (!t.deltas.empty()) { span = 0; for (uint32_t d : t.deltas) span += d; }
+        put_be32(mdhd_p, span);
         put_be16(mdhd_p, 0); put_be16(mdhd_p, 0);
         Bytes hdlr_p;
         put_be32(hdlr_p, 0); put_str(hdlr_p, t.handler);
@@ -111,7 +114,13 @@ static Bytes build_mp4(const std::vector<TrackSpec>& tracks, uint32_t mv_timesca
 
         Bytes entry_p(8, 0);
         Bytes stsd_p; put_be32(stsd_p, 1); put_raw(stsd_p, box(t.sample_type, entry_p));
-        Bytes stts_p; put_be32(stts_p, 1); put_be32(stts_p, (uint32_t)t.samples.size()); put_be32(stts_p, t.sample_delta);
+        Bytes stts_p;
+        if (t.deltas.empty()) {
+            put_be32(stts_p, 1); put_be32(stts_p, (uint32_t)t.samples.size()); put_be32(stts_p, t.sample_delta);
+        } else {
+            put_be32(stts_p, (uint32_t)t.deltas.size());
+            for (uint32_t d : t.deltas) { put_be32(stts_p, 1); put_be32(stts_p, d); }
+        }
         Bytes stsc_p; put_be32(stsc_p, 1); put_be32(stsc_p, 1); put_be32(stsc_p, (uint32_t)t.samples.size()); put_be32(stsc_p, 1);
         Bytes stsz_p; put_be32(stsz_p, 0); put_be32(stsz_p, (uint32_t)t.samples.size());
         for (const Bytes& s : t.samples) put_be32(stsz_p, (uint32_t)s.size());
@@ -1159,6 +1168,277 @@ static void test_srt_sidecar() {
     fs::remove_all(dir);
 }
 
+// ================
+// Android capture apps: logs beside a phone video
+// ================
+
+// Frame spacing in 90 kHz ticks, uneven as a phone's is: what pairs stamps with frames.
+static std::vector<uint32_t> phone_deltas(size_t n, uint32_t seed) {
+    std::vector<uint32_t> d;
+    for (size_t i = 0; i < n; i++) {
+        seed = seed * 1103515245u + 12345u;
+        d.push_back(2920 + (seed >> 16) % 9 * 20);
+    }
+    return d;
+}
+
+static Bytes phone_video(const std::vector<uint32_t>& deltas, uint32_t w, uint32_t h) {
+    TrackSpec t{"avc1", "vide", "VideoHandle", 90000, 3000, {}};
+    t.samples.assign(deltas.size(), Bytes(16, 0));
+    t.deltas = deltas;
+    t.width = w;
+    t.height = h;
+    uint64_t ticks = 0;
+    for (uint32_t d : deltas) ticks += d;
+    return build_mp4({t}, 1000, (uint32_t)(ticks / 90), 0);
+}
+
+// Video frame i's stamp on the phone's clock, `t0` the first's.
+static std::vector<int64_t> phone_stamps(const std::vector<uint32_t>& deltas, int64_t t0) {
+    std::vector<int64_t> out;
+    uint64_t ticks = 0;
+    for (uint32_t d : deltas) {
+        out.push_back(t0 + std::llround((double)ticks * 1e9 / 90000));
+        ticks += d;
+    }
+    return out;
+}
+
+static void write_text(const fs::path& p, const std::string& text) {
+    fs::create_directories(p.parent_path());
+    std::ofstream(p.string(), std::ios::binary) << text;
+}
+
+static void write_bytes(const fs::path& p, const Bytes& b) {
+    fs::create_directories(p.parent_path());
+    std::ofstream(p.string(), std::ios::binary).write((const char*)b.data(), (std::streamsize)b.size());
+}
+
+static Bytes pb_floats(uint32_t num, std::initializer_list<float> v) {
+    Bytes b;
+    for (float f : v) put_lef32(b, f);
+    return pb_bytes(num, b);
+}
+
+// A stamp folder beside VID_<stamp>.mp4, its frame stamps one past the video at each end.
+static void test_opencamera_sensors() {
+    const fs::path dir = fs::temp_directory_path() / "sfm_telemetry_ocs_test";
+    fs::remove_all(dir);
+    const std::vector<uint32_t> deltas = phone_deltas(40, 0);
+    const int64_t T = 300000000123457;
+    std::vector<int64_t> stamps = phone_stamps(deltas, T);
+    stamps.insert(stamps.begin(), T - 33333333);
+    stamps.push_back(stamps.back() + 33333333);
+    write_bytes(dir / "VID_20240101_120000.mp4", phone_video(deltas, 1920, 1080));
+    const fs::path logs = dir / "20240101_120000";
+    std::string text;
+    for (int64_t st : stamps) text += std::to_string(st) + "\n";
+    write_text(logs / "VID_20240101_120000_imu_timestamps.csv", text);
+    std::string gyro, accel;
+    for (int k = 0; k < 20; k++) {
+        const std::string ts = std::to_string(T - 50000000 + k * 2452187LL);
+        gyro += "0.1,0.2,-0.3," + ts + "\n";
+        accel += "-1.25,9.75,1.5," + ts + "\n";
+    }
+    write_text(logs / "VID_20240101_120000gyro.csv", gyro);
+    write_text(logs / "VID_20240101_120000accel.csv", accel + "0.5,9.8");
+
+    Telemetry tm;
+    std::string err;
+    check(telemetry_read((dir / "VID_20240101_120000.mp4").string(), tm, err), "ocs: read (" + err + ")");
+    check(tm.carrier == TelemetryCarrier::OpenCameraSensors && tm.gyro.size() == 20 && tm.accel.size() == 20 &&
+              tm.magnet.empty() && tm.gps.empty(),
+          "ocs: gyro and accelerometer from the stamp folder");
+    check(tm.frame_times.size() == 40 && tm.frame_times[0] == 0 &&
+              close_to(tm.frame_times[39], (double)(stamps[40] - stamps[1]) * 1e-9, 1e-9),
+          "ocs: one time per video frame, from the stamps");
+    check(has_note(tm, "video frame 0 is stamp 1", false),
+          "ocs: the extra stamps at both ends are found by the frame spacing");
+    check(close_to(tm.gyro[0].t, (double)(T - 50000000 - stamps[1]) * 1e-9, 1e-9) && close_to(tm.gyro[0].z, -0.3, 1e-12) &&
+              close_to(tm.accel[0].y, 9.75, 1e-12),
+          "ocs: samples timed from video frame 0, values as written");
+    check(has_note(tm, "1 malformed lines skipped", false), "ocs: a cut-off last line is skipped");
+
+    write_text(logs / "VID_20240101_120000_imu_timestamps.csv",
+               std::to_string(stamps[1]) + "\n" + std::to_string(stamps[2]) + "\n");
+    check(telemetry_read((dir / "VID_20240101_120000.mp4").string(), tm, err) &&
+              tm.carrier == TelemetryCarrier::None && tm.empty() && tm.frame_times.empty() &&
+              has_note(tm, "too few frame stamps match the video", false),
+          "ocs: two valid stamps cannot establish timing for forty frames");
+
+    write_bytes(dir / "VID_20240101_120100.mp4", phone_video(deltas, 1920, 1080));
+    write_text(dir / "VID_20240101_120100_imu_timestamps.csv", "");
+    check(telemetry_read((dir / "VID_20240101_120100.mp4").string(), tm, err) &&
+              tm.carrier == TelemetryCarrier::None && tm.empty() &&
+              has_note(tm, "OpenCamera Sensors logs beside the video not read", false),
+          "ocs: logs beside the video itself, unreadable, say so");
+    fs::remove_all(dir);
+}
+
+// video_meta.pb3: concatenated VideoCaptureData messages, frames numbered as the encoder wrote them.
+static Bytes vic_meta(const std::vector<int64_t>& stamps, int64_t first_number, size_t count) {
+    Bytes out;
+    put_raw(out, pb_bytes(2, cat({pb_floats(1, {500, 500, 239.5f, 319.5f, 0}), pb_v(3, 1), pb_v(4, 1), pb_v(5, 1)})));
+    put_raw(out, pb_bytes(3, cat({pb_str(1, "{Sensor name=\"G-Uncalibrated\", vendor=\"V\", type=16}"),
+                                  pb_str(3, "{Sensor name=\"A-Uncalibrated\", vendor=\"V\", type=35}"),
+                                  pb_f32(5, 100)})));
+    for (int k = 0; k < 3; k++)
+        put_raw(out, pb_bytes(4, cat({pb_v(1, (uint64_t)(stamps[0] + 10000000LL * k)),
+                                      pb_floats(2, {0.1f, 0.2f, 0.3f}), pb_floats(3, {0.01f, 0.02f, 0.03f}),
+                                      pb_floats(4, {0, 9.8f, 0}), pb_floats(5, {0, 0.1f, 0}), pb_v(6, 3),
+                                      pb_v(7, 3)})));
+    for (size_t k = 0; k < count; k++) {
+        const int64_t number = first_number + (int64_t)k;
+        put_raw(out, pb_bytes(5, cat({pb_v(1, (uint64_t)stamps[(size_t)number]),
+                                      number ? pb_v(2, (uint64_t)number) : Bytes{}, pb_v(3, 5000000),
+                                      pb_v(4, 33333333), pb_v(5, 20000000), pb_v(6, 100), pb_f32(7, 4.0f),
+                                      pb_f32(8, 501.0f)})));
+    }
+    return out;
+}
+
+static void test_videoimucapture() {
+    const fs::path dir = fs::temp_directory_path() / "sfm_telemetry_vic_test";
+    fs::remove_all(dir);
+    const std::vector<uint32_t> deltas = phone_deltas(6, 3);
+    const std::vector<int64_t> stamps = phone_stamps(deltas, 400000000654321);
+    write_bytes(dir / "a" / "video_recording.mp4", phone_video(deltas, 1080, 1440));
+    write_bytes(dir / "a" / "video_meta.pb3", vic_meta(stamps, 1, 4));
+    Telemetry tm;
+    std::string err;
+    check(telemetry_read((dir / "a" / "video_recording.mp4").string(), tm, err), "vic: read (" + err + ")");
+    check(tm.carrier == TelemetryCarrier::VideoImuCapture && tm.gyro.size() == 3 && tm.accel.size() == 3 &&
+              tm.exposure.size() == 4 && tm.frame_times.size() == 6,
+          "vic: IMU, exposure and every video frame's time");
+    check(close_to(tm.gyro[0].x, 0.09, 1e-6) && close_to(tm.gyro[0].z, 0.27, 1e-6) &&
+              close_to(tm.accel[0].y, 9.7, 1e-5) && close_to(tm.gyro[1].t - tm.gyro[0].t, 0.01, 1e-9),
+          "vic: the phone's drift and bias are taken off");
+    check(close_to(tm.exposure[0].t, tm.frame_times[1], 1e-9) &&
+              close_to(tm.frame_times[1], (double)(stamps[1] - stamps[0]) * 1e-9, 1e-9) &&
+              close_to(tm.gyro[0].t, 0, 1e-9),
+          "vic: a frame's number is its sample in the video");
+    check(close_to(tm.exposure[0].shutter, 0.005, 1e-12) && tm.exposure[0].iso == 100 &&
+              close_to(tm.frame_readout, 0.02, 1e-12) && tm.lens_focal == 500 &&
+              has_note(tm, "optical image stabilisation was on", true) &&
+              has_note(tm, "electronic video stabilisation was on", true) &&
+              has_note(tm, "G-Uncalibrated, A-Uncalibrated", false),
+          "vic: exposure, readout, the stated focal and the sensors");
+
+    // Frame 0 carries no number: proto3 leaves a zero out.
+    write_bytes(dir / "b" / "video_recording.mp4", phone_video(deltas, 1080, 1440));
+    write_bytes(dir / "b" / "video_meta.pb3", vic_meta(stamps, 0, 4));
+    check(telemetry_read((dir / "b" / "video_recording.mp4").string(), tm, err) &&
+              tm.carrier == TelemetryCarrier::VideoImuCapture && tm.exposure.size() == 4 &&
+              tm.exposure[0].t == 0 && close_to(tm.frame_times[5], (double)(stamps[5] - stamps[0]) * 1e-9, 1e-9),
+          "vic: an unnumbered first frame is frame 0; the last keeps the video's spacing");
+    write_bytes(dir / "b" / "unrelated.mp4", phone_video(deltas, 1080, 1440));
+    check(telemetry_read((dir / "b" / "unrelated.mp4").string(), tm, err) &&
+              tm.carrier == TelemetryCarrier::None && tm.empty() && tm.exposure.empty(),
+          "vic: the session metadata belongs to video_recording.mp4");
+
+    const std::vector<uint32_t> slower_deltas(6, 6000);
+    write_bytes(dir / "b" / "video_recording.mp4", phone_video(slower_deltas, 1080, 1440));
+    check(telemetry_read((dir / "b" / "video_recording.mp4").string(), tm, err) &&
+              tm.carrier == TelemetryCarrier::None && tm.empty() && tm.exposure.empty() &&
+              has_note(tm, "too few frame stamps match the video", false),
+          "vic: the expected filename still needs compatible frame timing");
+    fs::remove_all(dir);
+}
+
+static void test_ai_capture() {
+    const fs::path dir = fs::temp_directory_path() / "sfm_telemetry_aicap_test";
+    fs::remove_all(dir);
+    const std::vector<uint32_t> deltas = phone_deltas(8, 1);
+    const int64_t E = 500000000987654, diff = 350000000123456;
+    const std::vector<int64_t> stamps = phone_stamps(deltas, E);
+    write_bytes(dir / "camera_0.mp4", phone_video(deltas, 1920, 1080));
+    std::string frames = "Frame, Timestamp, Time, PTS, Bytes\n", caps =
+        "Frame, Timestamp, Time, SENSOR_ROLLING_SHUTTER_SKEW, SENSOR_EXPOSURE_TIME, SENSOR_SENSITIVITY, "
+        "CONTROL_POST_RAW_SENSITIVITY_BOOST, LENS_APERTURE, LENS_OPTICAL_STABILIZATION_MODE, SCALER_CROP_REGION, "
+        "LENS_INTRINSIC_CALIBRATION\n";
+    for (size_t i = 0; i < stamps.size(); i++) {
+        // The encoder's stamps: System.nanoTime, to the microsecond.
+        frames += std::to_string(i + 1) + ", " + std::to_string((stamps[i] - diff) / 1000 * 1000) + ", 0.0, 0, 100\n";
+        if (i == 3) continue;
+        caps += std::to_string(i + 1) + ", " + std::to_string(stamps[i]) + ", 0.0, 28284300, 2000000, 200, 150, 1.8, " + (i == 5 ? "1, " : "0, ") +
+                (i == 0 ? "[0|0|4000|3000], [3000.0|3000.0|0.0|0.0|0.0]" : ", ") + "\n";
+    }
+    write_text(dir / "camera_0_frames.csv", frames);
+    write_text(dir / "camera_0_captures.csv", caps);
+    write_text(dir / "capture_results.json",
+               "{\n  \"clock\": {\n    \"start\": {\"elapsedRealtimeNanos\": 1, \"nanoTime\": 2},\n"
+               "    \"meanDifferenceNanos\": " + std::to_string(diff) + ",\n    \"disagreementNanos\": 1850\n  }\n}\n");
+    write_text(dir / "capture_info.json",
+               "{\n  \"device\": {\"model\": \"Phone X\", \"api\": 31},\n"
+               "  \"camera\": {\"type\": \"video\\/mp4\", \"sizes\": [{\"width\": 1, \"height\": [2, 3]}], \"on\": true,"
+               " \"none\": null, \"q\": \"a \\\"b\\\" \\u00e9\"},\n"
+               "  \"sensor\": {\n    \"captureConfig\": {\n      \"sensors\": {\n"
+               "        \"LSM Accelerometer@1#1\": {\"runID\": 0, \"sampleRate\": 200},\n"
+               "        \"LSM Gyroscope-Uncalibrated@16#1\": {\"runID\": 10, \"sampleRate\": 200},\n"
+               "        \"Game Rotation Vector  Non-wakeup@15#1\": {\"runID\": 9},\n"
+               "        \"gravity  Non-wakeup@9#1\": {\"runID\": 5}\n      }\n    },\n"
+               "    \"recordingConfig\": {\"sensorFilePath\": \"sensors.csv\", \"locationFilePath\": \"location.csv\"}\n"
+               "  }\n}\n");
+    const std::string ts0 = std::to_string(E - 4000000), ts1 = std::to_string(E + 1000000);
+    write_text(dir / "sensors.csv",
+               "Sensor, Timestamp, Time, Accuracy, Value0, Value1, Value2, Value3, Value4\n"
+               "0, " + ts0 + ", 0.0, H, 0.1, 9.8, 0.2, , \n"
+               "10, " + ts0 + ", 0.0, H, 0.11, 0.22, 0.33, 0.01, 0.02, 0.03\n"
+               "9, " + ts1 + ", 0.0, H, 0.0, 0.0, 0.6, 0.8\n"
+               "5, " + ts1 + ", 0.0, H, 0.0, 9.8, 0.0, , \n");
+    write_text(dir / "location.csv",
+               "Type, Provider, Timestamp, Uncertainty, Time, Latitude, Longitude, Accuracy, Altitude, "
+               "Altitude Accuracy, Speed, Speed Accuracy, Bearing, Bearing Accuracy\n"
+               "fine, fused, " + ts0 + ", 0, 0.0, 10.00000000, 20.00000000, 7.334, 71.800, 1.651, 0.000, 0.0, 0.0, 0.0\n"
+               "fine, fused, " + ts1 + ", 0, 1.0, 10.00000270, 20.00000160, 3.0, 71.800, 1.657, 1.5, 0.3, 45.0, 10.0\n");
+
+    Telemetry tm;
+    std::string err;
+    check(telemetry_read((dir / "camera_0.mp4").string(), tm, err), "ai capture: read (" + err + ")");
+    check(tm.carrier == TelemetryCarrier::AiCapture && tm.camera == "Phone X" && tm.frame_times.size() == 8 &&
+              tm.gyro.size() == 1 && tm.accel.size() == 1 && tm.orientation.size() == 1 && tm.gravity.empty(),
+          "ai capture: the streams picked from sensors.csv by capture_info's names");
+    check(close_to(tm.gyro[0].x, 0.10, 1e-12) && close_to(tm.gyro[0].z, 0.30, 1e-12) &&
+              close_to(tm.gyro[0].t, -0.004, 2e-6) && close_to(tm.accel[0].y, 9.8, 1e-12),
+          "ai capture: uncalibrated gyro less its drift, timed from video frame 0");
+    check(close_to(tm.frame_times[7], (double)(stamps[7] - stamps[0]) * 1e-9, 1e-6),
+          "ai capture: the frames' clock moved onto the sensors'");
+    check(close_to(tm.orientation[0].w, 0.8, 1e-12) && close_to(tm.orientation[0].z, 0.6, 1e-12) &&
+              tm.attitude_sense == 1 && tm.attitude_world_up[2] == 1,
+          "ai capture: the game rotation vector as a sensor-to-world attitude");
+    check(tm.gps.size() == 2 && tm.gps[0].speed < 0 && tm.gps[0].track < 0 && tm.gps[1].speed == 1.5 &&
+              tm.gps[1].track == 45 && tm.gps[1].has_alt && close_to(tm.gps[1].t, 0.001, 2e-6) &&
+              has_note(tm, "location: fused fixes, horizontal accuracy 3.0-7.3 m", true),
+          "ai capture: location fixes, speed and bearing only where stated");
+    check(tm.exposure.size() == 7 && tm.exposure[0].iso == 300 && close_to(tm.exposure[0].shutter, 0.002, 1e-12) &&
+              tm.exposure[0].fnum == 1.8 && close_to(tm.frame_readout, 0.0282843, 1e-12) &&
+              close_to(tm.lens_focal, 1440, 1e-9) && has_note(tm, "1 of 8 frames have no capture record", true) &&
+              has_note(tm, "optical image stabilisation was on", true) &&
+              !has_note(tm, "electronic video stabilisation was on", true),
+          "ai capture: exposure, readout, the focal on the video's crop, and OIS");
+    fs::remove(dir / "capture_results.json");
+    check(telemetry_read((dir / "camera_0.mp4").string(), tm, err) &&
+              tm.carrier == TelemetryCarrier::None && tm.empty() && tm.exposure.empty() &&
+              has_note(tm, "capture_results.json is missing a usable clock offset", false),
+          "ai capture: different clocks require a usable offset");
+    fs::remove(dir / "camera_0_captures.csv");
+    fs::remove(dir / "sensors.csv");
+    check(telemetry_read((dir / "camera_0.mp4").string(), tm, err) &&
+              tm.carrier == TelemetryCarrier::None && tm.gps.empty() &&
+              has_note(tm, "capture_results.json is missing a usable clock offset", false),
+          "ai capture: the GPS clock is checked in a location-only session");
+
+    frames = "Frame, Timestamp, Time, PTS, Bytes\n";
+    for (size_t i = 0; i < stamps.size(); i++)
+        frames += std::to_string(i + 1) + ", " + std::to_string(stamps[i]) + ", 0.0, 0, 100\n";
+    write_text(dir / "camera_0_frames.csv", frames);
+    check(telemetry_read((dir / "camera_0.mp4").string(), tm, err) &&
+              tm.carrier == TelemetryCarrier::AiCapture && tm.gps.size() == 2 &&
+              close_to(tm.gps[1].t, 0.001, 1e-9),
+          "ai capture: an already shared clock needs no offset file");
+    fs::remove_all(dir);
+}
+
 // A real flight, when SS_TEST_DJI_SRT_MP4 names a video with its .SRT beside it.
 static void test_srt_flight() {
     const char* path = spirula::env("TEST_DJI_SRT_MP4");
@@ -1591,6 +1871,9 @@ static int cmdTelemetryTest(int argc, char** argv) {
     test_srt_legacy();
     test_srt_edge_cases();
     test_srt_sidecar();
+    test_opencamera_sensors();
+    test_videoimucapture();
+    test_ai_capture();
     test_srt_flight();
     test_dji_lenses();
     test_avata_lenses();

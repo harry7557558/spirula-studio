@@ -51,11 +51,23 @@ bool is_reserved_dataset_name(std::string n) {
            n == "depths" || n == "normals" || n == "colmap" || n == "outputs";
 }
 
+// The session folder of a capture app's video (VideoIMUCapture, AI Capture),
+// whose name is the capture's; the video's own is the app's. Empty otherwise.
+fs::path session_folder(const PrepInput& s, size_t* videos = nullptr) {
+    if (!s.is_video || s.is_bag) return {};
+    return fs::path(capture_session_of(s.path, videos));
+}
+
 // The sub-folder one input's frames go into, before de-duplication. It climbs
 // past a folder whose name only describes its contents, so `X/images` and
 // `Y/images` come out as `X` and `Y`, not `images` and `images_2`.
 std::string source_folder_base(const PrepInput& s) {
     fs::path p(s.path);
+    size_t videos = 0;
+    if (const fs::path session = session_folder(s, &videos); !session.empty()) {
+        // One name per session; a second camera in it adds its own.
+        return sanitize_name(session.filename().string() + (videos > 1 ? "_" + p.stem().string() : ""));
+    }
     if (s.is_video) return sanitize_name(p.stem().string());
     if (!p.empty() && p.filename().empty()) p = p.parent_path();  // trailing '/'
     for (int up = 0; up < 2 && !p.empty(); up++) {
@@ -314,7 +326,9 @@ std::string workspace_base(const std::vector<PrepInput>& sources, bool& exact) {
     std::string base;
     if (sources.size() == 1) {
         const fs::path p(sources[0].path);
-        if (sources[0].is_video) {
+        if (const fs::path session = session_folder(sources[0]); !session.empty()) {
+            base = session.string() + "_dataset";
+        } else if (sources[0].is_video) {
             base = (p.parent_path() / (p.stem().string() + "_dataset")).string();
         } else if (named_images(p) && !sources[0].heif) {
             // A dataset folder: images/ (and masks/) are already where every
@@ -331,7 +345,8 @@ std::string workspace_base(const std::vector<PrepInput>& sources, bool& exact) {
     } else {
         // Several inputs have no single name; the folder they came from is
         // the closest thing to one.
-        const fs::path dir = fs::path(sources[0].path).parent_path();
+        const fs::path session = session_folder(sources[0]);
+        const fs::path dir = session.empty() ? fs::path(sources[0].path).parent_path() : session.parent_path();
         base = (dir / (dir.filename().string() + "_dataset")).string();
     }
     // Beside a camera card's DCIM/, not in it: the camera can stop listing its

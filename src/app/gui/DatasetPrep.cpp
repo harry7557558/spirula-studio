@@ -30,6 +30,7 @@
 #include "core/ImageOrient.h"
 #include "core/Sha256.h"
 #include <utility>
+#include "sfm/core/AndroidSession.h"
 #include "sfm/core/Exif.h"
 #ifdef SS_TOOL_SFM
 #include "sfm/core/Telemetry.h"
@@ -1189,6 +1190,35 @@ bool any_image(const fs::path& p) {
 }  // namespace
 
 bool folder_has_images(const std::string& dir) { return any_image(dir); }
+
+std::vector<std::string> capture_session_videos(const std::string& path) {
+    std::error_code ec;
+    if (!fs::is_directory(path, ec)) return {};
+    std::vector<std::string> out = sfm::android_session::videos(path);
+    if (!out.empty() || any_image(path)) return out;
+    // A folder of sessions, as the apps keep them.
+    std::vector<fs::path> subs;
+    for (fs::directory_iterator it(path, ec), end; !ec && it != end && subs.size() < 256; it.increment(ec))
+        if (it->is_directory(ec) && !image_discovery::is_hidden(it->path())) subs.push_back(it->path());
+    std::sort(subs.begin(), subs.end());
+    for (const fs::path& d : subs) {
+        const std::vector<std::string> v = sfm::android_session::videos(d.string());
+        out.insert(out.end(), v.begin(), v.end());
+    }
+    return out;
+}
+
+std::string capture_session_of(const std::string& video, size_t* videos) {
+    const fs::path p(video), dir = p.parent_path();
+    const std::vector<std::string> v = sfm::android_session::videos(dir.string());
+    for (const std::string& s : v) {
+        if (fs::path(s).filename() != p.filename()) continue;
+        if (videos) *videos = v.size();
+        return dir.string();
+    }
+    if (videos) *videos = 0;
+    return {};
+}
 
 bool folder_has_heif(const std::string& dir) {
     std::error_code ec;

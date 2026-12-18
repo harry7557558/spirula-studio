@@ -156,7 +156,8 @@ the browser sees exactly what the reconstruction pipeline sees —
   Insta360 trailer that follows the MP4, a DJI `djmd` protobuf track, a Google
   **CAMM** track, a Kandao `kvar` box, a DJI drone's **`.SRT`** flight log, or
   **EXIF GPS or exposure** in a JPEG. Each file is read on its own: drop the
-  `.SRT` to see a drone's track, not just its MP4.
+  `.SRT` to see a drone's track, not just its MP4. An Android app's logs
+  beside a phone video are read only by the trainer and the GUI.
   Anything else is skipped silently, so a folder of a few thousand mixed files
   is a reasonable thing to drop.
 - **Files stay on the machine and are never buffered whole.** The scan worker

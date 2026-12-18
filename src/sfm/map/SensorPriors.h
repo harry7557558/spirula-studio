@@ -389,7 +389,7 @@ public:
                 rp.t0 += clock_[(size_t)st.capture];
                 rp.t1 += clock_[(size_t)st.capture];
             }
-            st.fit = calibrateImuExtrinsicFrom(per_group[g], {}, tl, Vec3{0, 0, 1});
+            st.fit = calibrateImuExtrinsicFrom(per_group[g], {}, tl);
             if (!st.fit.ok) continue;
             st.ok = true;
             st.from_pairs = true;
@@ -512,7 +512,7 @@ private:
         }
         stats_.frames = (int)frames.size();
         if (frames.size() < 3) return out;
-        // The cameras' mean up, which settles each group's sign.
+        // The cameras' mean up, which levels GPS when the IMU cannot.
         Vec3 mean_up{0, 0, 0};
         for (const SensorFrame& f : frames) mean_up = mean_up + mul(transpose(f.R), Vec3{0, -1, 0});
         if (mean_up.norm() > 0) mean_up = mean_up.normalized();
@@ -522,7 +522,7 @@ private:
         for (std::vector<size_t>& fi : by_group)
             std::sort(fi.begin(), fi.end(), [&](size_t a, size_t b) { return frames[a].t < frames[b].t; });
         refineClocks(frames, by_group);
-        for (size_t g = 0; g < groups_.size(); g++) refineGroup(g, frames, by_group[g], mean_up);
+        for (size_t g = 0; g < groups_.size(); g++) refineGroup(g, frames, by_group[g]);
 
         // Up votes, the consensus, and the groups' signs against it.
         for (SensorFrame& f : frames) {
@@ -530,7 +530,7 @@ private:
             if (!st.ok) continue;
             f.up = caps_[(size_t)f.capture].timeline->upAt(f.t, 0.25, st.sign);
         }
-        UpConsensus up = settleSigns(frames, by_group, mean_up);
+        UpConsensus up = settleSigns(frames, by_group);
         stats_.up_ok = up.ok;
         stats_.up_spread_deg = up.spread_deg;
         if (up.ok) out.up_w = up.up;
@@ -601,8 +601,7 @@ private:
 
     // The gravity-inclusive calibration of one group over the model's frames,
     // once it has enough of them and each time that count has doubled.
-    void refineGroup(size_t g, const std::vector<SensorFrame>& frames,
-                     const std::vector<size_t>& idx, const Vec3& mean_up) {
+    void refineGroup(size_t g, const std::vector<SensorFrame>& frames, const std::vector<size_t>& idx) {
         SensorGroupState& st = groups_[g];
         const SensorTimeline& tl = *caps_[(size_t)st.capture].timeline;
         if (!tl.hasRotation() || !tl.hasUp()) return;
@@ -612,7 +611,7 @@ private:
         for (size_t k : idx) fr.push_back(frames[k]);
         std::sort(fr.begin(), fr.end(), [](const SensorFrame& a, const SensorFrame& b) { return a.t < b.t; });
         for (SensorFrame& f : fr) f.up = tl.upAt(f.t, 0.25, st.ok ? st.sign : 1.0);
-        ExtrinsicFit fit = calibrateImuExtrinsic(fr, tl, mean_up);
+        ExtrinsicFit fit = calibrateImuExtrinsic(fr, tl);
         if (!fit.ok) {
             st.frames_at_calib = (int)idx.size();
             return;
@@ -627,21 +626,20 @@ private:
         preint_.clear();
     }
 
-    // Each group's votes must agree with the cameras' mean up, then with the
-    // consensus of every group -- a lens looking straight down has no mean up
-    // to speak of, and X and -X satisfy the hand-eye constraint alike.
+    // A group calibrated on pairs alone takes its sign from its votes as the
+    // gravity fit would (settleExtrinsicSign), then every group agrees with the
+    // consensus: X and -X satisfy the hand-eye constraint alike.
     UpConsensus settleSigns(const std::vector<SensorFrame>& frames,
-                            const std::vector<std::vector<size_t>>& by_group, const Vec3& mean_up) {
+                            const std::vector<std::vector<size_t>>& by_group) {
         auto vote = [&](const SensorFrame& f) {
             return mul(transpose(f.R), mul(groups_[(size_t)f.group].X, f.up.up));
         };
         for (size_t g = 0; g < groups_.size(); g++) {
             SensorGroupState& st = groups_[g];
             if (!st.ok || st.gravity) continue;
-            double agree = 0;
-            for (size_t k : by_group[g])
-                if (frames[k].up.ok) agree += vote(frames[k]).dot(mean_up);
-            if (agree < 0) st.X = mat3Scale(st.X, -1.0);
+            std::vector<UpVote> up;
+            for (size_t k : by_group[g]) up.push_back(frames[k].up);
+            st.X = settleExtrinsicSign(st.X, up, *caps_[(size_t)st.capture].timeline, st.sign);
         }
         UpConsensus up;
         for (int pass = 0; pass < 2; pass++) {

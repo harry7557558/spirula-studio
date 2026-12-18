@@ -323,6 +323,21 @@ int cmdSensorGaugeTest(int, char**) {
         check(rr.r.applied && !rr.r.metric && rr.r.no_scale == SensorNoScale::OdomWeak,
               "T9d still odometry, no scale");
     }
+    // ---- T10: frames held sideways, turning on the spot ------------------------
+    // Their image up says nothing about X's sign and no scale can settle it, so
+    // the IMU's handedness must: a coin toss once mirrored X and turned up over.
+    for (double roll : {M_PI / 2, -M_PI / 2}) {
+        Scenario sc;
+        sc.motion = 0;
+        sc.gps = false;
+        sc.image_roll = roll;
+        RunResult rr = runScenario(sc);
+        const SensorGaugeResult& r = rr.r;
+        std::printf("T10 sideways %+.0f deg: up=%.3f deg calib=%.3f deg mirrored=%d\n", roll * 180 / M_PI,
+                    rr.up_err_deg, rr.calib_err_deg, r.groups[0].fit.mirrored);
+        check(r.applied && rr.up_err_deg < 1.0, "T10 sideways: up within 1 deg");
+        check(!r.groups[0].fit.mirrored && rr.calib_err_deg < 1.0, "T10 sideways: proper extrinsic within 1 deg");
+    }
     std::printf("%s\n", fails ? "FAIL" : "PASS");
     return fails ? 1 : 0;
 }

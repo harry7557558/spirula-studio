@@ -1242,8 +1242,10 @@ See docs/notes/source-preview.md and docs/notes/dataset-rerun.md.
 
 Several cameras log their exposure per frame beside their IMU
 (`sfm/core/Telemetry.h`): a GoPro's `SHUT` and `ISOE`, the Insta360 trailer's
-shutter record, a DJI Avata 360's ISO and shutter, a QooCam's `EXP`, and the
-`.SRT` a DJI drone writes beside its video. Shared extraction writes the one
+shutter record, a DJI Avata 360's ISO and shutter, a QooCam's `EXP`, the
+`.SRT` a DJI drone writes beside its video, and the per-frame logs of the
+Android apps VideoIMUCapture and AI Capture
+(`docs/notes/imu-gps-for-sfm.md` section 2.8). Shared extraction writes the one
 nearest each frame into that frame's JPEG as EXIF `ExposureTime` /
 `FNumber` / `ISOSpeedRatings`, timed `index / fps` exactly as SfM times
 the frame, so the `hdr` preset's `--ppisp-exposure-from-exif` seeds PPISP from
@@ -1252,7 +1254,7 @@ orientation, no GPS (SfM reads a video's GPS from the video or its `.SRT`). It n
 the telemetry reader and shared extraction, so a build without `SS_BUILD_SFM`
 or `SS_BUILD_SAM` writes none, and a PNG frame carries none.
 
-Only a DJI drone's `.SRT` logs an aperture, and only some videos log an ISO,
+Only a DJI drone's `.SRT` and AI Capture log an aperture, and only some videos log an ISO,
 so the trainer compares images across sources only when each records shutter,
 aperture **and** ISO.
 An image missing any is compared only with its own folder's images that record

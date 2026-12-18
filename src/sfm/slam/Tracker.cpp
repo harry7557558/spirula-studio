@@ -2695,7 +2695,7 @@ struct Tracker::Impl {
             rp.t0 += to.offset;
             rp.t1 += to.offset;
         }
-        const ExtrinsicFit fit = calibrateImuExtrinsicFrom(shifted, {}, *imu, Vec3{0, 0, 0});
+        const ExtrinsicFit fit = calibrateImuExtrinsicFrom(shifted, {}, *imu);
         if (dbg_trace >= 2)
             std::fprintf(stderr, "[slam] gyro fit on %zu pairs: ok %d, degenerate %d, %.2f deg, offset %.3f s\n",
                          calib_pairs.size(), (int)fit.ok, (int)fit.degenerate, fit.sig_rot_deg, to.offset);
