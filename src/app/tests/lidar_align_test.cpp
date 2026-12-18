@@ -267,21 +267,25 @@ void check_publish(const fs::path& dir, const std::vector<Vec3>& scan) {
 
     const fs::path rollback = copy("rollback");
     fs::remove_all(rollback / model);
+    fs::create_directory(rollback / model);
     {
-        std::ofstream blocker(rollback / model);
+        std::ofstream blocker(rollback / model / "blocker");
         blocker << "not a model";
         close_fixture(blocker);
     }
     write_fixture_model(rollback / "sparse" / "1", 0.125);
     const auto before_swap = snapshot(rollback / "sparse");
     opt.dataset = rollback.string();
-    bool failed_swap = false;
+    std::string swap_error;
     try {
         write_lidar_dataset(opt, log);
     } catch (const std::runtime_error& e) {
-        failed_swap = std::string(e.what()).find("cannot write " + (rollback / model).string()) == 0;
+        swap_error = e.what();
     }
-    check(failed_swap && snapshot(rollback / "sparse") == before_swap &&
+    check(!swap_error.empty() &&
+              fs::exists(rollback / "sparse.lidar_tmp" / "0" / kAlignedMarker),
+          "publish: a blocked swap fails after staging the finished model (" + swap_error + ")");
+    check(snapshot(rollback / "sparse") == before_swap &&
               snapshot(rollback / backup) == kept && !fs::exists(rollback / "sparse_unaligned.1"),
           "publish: a blocked swap restores the new and old originals");
 
@@ -298,6 +302,16 @@ void check_publish(const fs::path& dir, const std::vector<Vec3>& scan) {
         }
     }
     check(blocked && snapshot(busy) == idle, "publish 9: a locked dataset is left alone");
+
+    opt.dataset = (dir / "missing").string();
+    opt.overwrite = false;
+    bool no_model = false;
+    try {
+        write_lidar_dataset(opt, log);
+    } catch (const std::runtime_error&) {
+        no_model = true;
+    }
+    check(no_model && !fs::exists(dir / "missing"), "publish 10: a missing dataset is not created");
 }
 
 }  // namespace

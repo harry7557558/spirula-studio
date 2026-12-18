@@ -1114,8 +1114,12 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
     bool placeable = false;
     for (const Anchor& a : anchors) placeable = placeable || (a.camera_model >= 0 && !a.rendered);
 
+    // Only scanner poses can make a run write into a folder that does not exist yet.
+    if (placeable) fs::create_directories(ds);
+    else if (!fs::is_directory(ds, ec))
+        throw std::runtime_error(format(lmsg::err_no_model, {ds.string()}));
+
     // Held to the end: two runs on one dataset would delete each other's staging.
-    fs::create_directories(ds, ec);
     const spirula::FileLock run_lock(ds / "sparse.lidar_lock");
 
     // sparse/0 is ours while its model files still have the bytes this step wrote.
