@@ -13,6 +13,7 @@
 #include "app/GreyQueue.h"
 #ifdef SS_TOOL_SFM
 #include "app/FrameTrack.h"
+#include "app/TrackFile.h"
 #endif
 #include "app/WriterPool.h"
 #include "app/gui/Subprocess.h"
@@ -455,7 +456,11 @@ bool plan_from_track(FrameExtractJob& job, bool keep_given, const FrameExtractSi
     if (!sfm::slam::writeTrajectory(file, tr))
         log_line(sinks, spirula::i18n::format(lmsg::track_unwritable, {file}));
     stats.planned += (int64_t)plan.size();
-    if (sinks.tracking) sinks.tracking->setPlan(plan, true);
+    if (sinks.tracking) {
+        // Only for looking at: a run without it loses nothing.
+        write_track_map(file, *sinks.tracking);
+        sinks.tracking->setPlan(plan, true);
+    }
     report_plan(sinks, plan, scan.frames, fps, /*tracked=*/true);
     // The plan names the frame the picture moved least in; the sharpness
     // window closes after it, so that frame sits in the window's middle.

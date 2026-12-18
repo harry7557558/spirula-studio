@@ -51,6 +51,7 @@ struct TrackLivePicture {
     int64_t frame = -1;
     int w = 0, h = 0;
     std::vector<uint8_t> jpeg;
+    std::vector<std::string> files;   // read from these where there is no `jpeg`
 };
 
 // How the frames will be kept, so a plan can be drawn before it is made.
@@ -184,20 +185,28 @@ class TrackLiveSet {
 public:
     struct Pass {
         std::string name;
+        std::string file;   // the track it writes, or was read from
         int order = 0;
         TrackLive live;
     };
     // Where input `order`'s pass reports; the caller holds it while it runs.
-    std::shared_ptr<Pass> begin(const std::string& name, int order) {
+    // Takes the place of an earlier pass of the same file.
+    std::shared_ptr<Pass> begin(const std::string& name, int order, const std::string& file) {
         std::lock_guard<std::mutex> lk(mu_);
         auto p = std::make_shared<Pass>();
         p->name = name;
+        p->file = file;
         p->order = order;
-        auto at = std::upper_bound(passes_.begin(), passes_.end(), order,
-                                   [](int o, const std::shared_ptr<Pass>& q) { return o < q->order; });
-        passes_.insert(at, p);
-        serial_++;
+        passes_.erase(std::remove_if(passes_.begin(), passes_.end(),
+                                     [&](const std::shared_ptr<Pass>& q) { return q->file == file; }),
+                      passes_.end());
+        insert(p);
         return p;
+    }
+    // A pass read back from disk.
+    void add(const std::shared_ptr<Pass>& p) {
+        std::lock_guard<std::mutex> lk(mu_);
+        insert(p);
     }
     void clear() {
         std::lock_guard<std::mutex> lk(mu_);
@@ -214,6 +223,13 @@ public:
     }
 
 private:
+    void insert(const std::shared_ptr<Pass>& p) {
+        auto at = std::upper_bound(passes_.begin(), passes_.end(), p->order,
+                                   [](int o, const std::shared_ptr<Pass>& q) { return o < q->order; });
+        passes_.insert(at, p);
+        serial_++;
+    }
+
     mutable std::mutex mu_;
     std::vector<std::shared_ptr<Pass>> passes_;
     uint64_t serial_ = 0;

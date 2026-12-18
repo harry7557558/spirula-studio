@@ -73,29 +73,29 @@ SS_MSG(pane_run,
     TR("Çalıştırma"));
 
 SS_MSG(pane_run_help,
-    EN("What the run is producing: frames, masks, features, matches and the "
-       "model."),
-    JA("実行中の処理が生成しているものです。フレーム、マスク、特徴点、マッチ、モ"
+    EN("What runs have made in the output folder: frames, masks, features, "
+       "matches and the model."),
+    JA("出力フォルダーに実行が作ったものです。フレーム、マスク、特徴点、マッチ、モ"
        "デル。"),
-    ZH_HANS("正在运行的任务产出的内容：帧、蒙版、特征点、匹配和模型。"),
-    ZH_HANT("正在執行的工作產出的內容：影格、遮罩、特徵點、匹配與模型。"),
-    KO("실행이 만들어 내는 것입니다. 프레임, 마스크, 특징점, 매칭, 모델."),
-    DE("Was der Lauf erzeugt: Bilder, Masken, Merkmale, Zuordnungen und das "
-       "Modell."),
-    FR("Ce que l'exécution produit : images, masques, points, correspondances "
-       "et le modèle."),
-    ES("Lo que está produciendo la ejecución: fotogramas, máscaras, puntos, "
-       "emparejamientos y el modelo."),
-    PT("O que a execução está produzindo: quadros, máscaras, pontos, "
-       "correspondências e o modelo."),
-    IT("Ciò che l'esecuzione sta producendo: fotogrammi, maschere, punti, "
-       "corrispondenze e il modello."),
-    NL("Wat de uitvoering maakt: beelden, maskers, kenmerken, koppelingen en "
-       "het model."),
-    RU("То, что создаёт запуск: кадры, маски, особые точки, сопоставления и "
-       "модель."),
-    TR("Çalıştırmanın ürettikleri: kareler, maskeler, öznitelikler, eşleşmeler "
-       "ve model."));
+    ZH_HANS("运行在输出文件夹中产出的内容：帧、蒙版、特征点、匹配和模型。"),
+    ZH_HANT("執行在輸出資料夾中產出的內容：影格、遮罩、特徵點、匹配與模型。"),
+    KO("실행이 출력 폴더에 만든 것입니다. 프레임, 마스크, 특징점, 매칭, 모델."),
+    DE("Was Läufe im Ausgabeordner erzeugt haben: Bilder, Masken, Merkmale, "
+       "Zuordnungen und das Modell."),
+    FR("Ce que les exécutions ont produit dans le dossier de sortie : images, "
+       "masques, points, correspondances et le modèle."),
+    ES("Lo que las ejecuciones han creado en la carpeta de salida: fotogramas, "
+       "máscaras, puntos, emparejamientos y el modelo."),
+    PT("O que as execuções criaram na pasta de saída: quadros, máscaras, "
+       "pontos, correspondências e o modelo."),
+    IT("Ciò che le esecuzioni hanno creato nella cartella di output: "
+       "fotogrammi, maschere, punti, corrispondenze e il modello."),
+    NL("Wat uitvoeringen in de uitvoermap hebben gemaakt: beelden, maskers, "
+       "kenmerken, koppelingen en het model."),
+    RU("То, что запуски создали в папке вывода: кадры, маски, особые точки, "
+       "сопоставления и модель."),
+    TR("Çalıştırmaların çıktı klasöründe ürettikleri: kareler, maskeler, "
+       "öznitelikler, eşleşmeler ve model."));
 
 SS_MSG(tab_frames,
     EN("Video"),

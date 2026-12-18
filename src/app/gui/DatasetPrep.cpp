@@ -2428,6 +2428,7 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
             if (fs::is_regular_file(fs::path(out.mask_dir) / mask_rel, mec))
                 ff.mask_path = (fs::path(out.mask_dir) / mask_rel).string();
             if (ff.mask_path.empty()) continue;
+            ff.mask_flipped = out.mask_dir_flipped;
             listed.push_back(std::move(ff));
         }
         _films.masks->relist(std::move(listed));
@@ -2744,7 +2745,7 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
     }
     std::shared_ptr<app::TrackLiveSet::Pass> pass;
     if (fx.slam && fx.plan.empty() && _films.tracks) {
-        pass = _films.tracks->begin(leaf_name(in.path), (int)row);
+        pass = _films.tracks->begin(leaf_name(in.path), (int)row, fx.track_file);
         sinks.tracking = &pass->live;
     }
     sinks.measured = [this, row](int64_t at, int64_t of, float c) {

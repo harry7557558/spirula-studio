@@ -327,3 +327,32 @@ it. Re-derived on an edit of a row after a run, it would move the output to
 `<name>_dataset_2`, and the next run would start from nothing. So while the
 inputs still name the folder (`workspace_named_by()`), it stays. A fresh session still starts a new folder
 beside an existing one; pointing the output at the old one is how to update it.
+
+## What the run pane shows
+
+The views in the right-hand column (frames, masks, features, match map, model,
+camera track, depth and normals) belong to the output folder, not to the run
+that filled them. `GuiApp::sync_run_views()` moves them when the panel settles
+on another folder, and `StoredViews` fills them from what is on disk there:
+
+| view | from |
+|---|---|
+| frames, masks | the image and mask folders the record names |
+| features | the images that have a file in `features/` |
+| match map | `matches.bin`, else `.progress/pairs.bin` |
+| model | the reconstruction, else the mapper's last snapshot in `.progress/` |
+| camera track | `tracks/*.track`, with the map points in the `.trackmap` beside each |
+| depth and normals | `normals/` and `depths/` |
+
+A folder with none of the run's own files in it shows nothing. The folders are
+listed on a worker, and pictures are read as they are looked at; the model is
+read only when its view is first opened, since a large one takes seconds.
+
+A run that keeps the frames keeps the camera track too, from this session or
+from disk, so a run cancelled at the masks and started again still has it. When
+a run ends, the views it had no need to fill are filled the same way.
+
+Not kept, and so not shown again: the motion curves, and what the blur rule
+measured (Sharpness). The features and the match map are gone as well where the
+intermediate files are not kept. A track from before `.trackmap` files shows
+its path and its frames without the points.

@@ -414,6 +414,36 @@ SS_MSG(show_run_preview_help,
     RU("Показывает извлечённые кадры, совпадения или строящуюся модель текущего этапа. Исключённые области красные: проверьте результат запроса."),
     TR("Geçerli adımın çıkarılan karelerini, eşleşmelerini veya oluşan modelini gösterir. İstemi denetlemek için dışlanan alanlar kırmızı gösterilir."));
 
+SS_MSG(preview_follow,
+    EN("Follow the run"),
+    JA("実行に追従"),
+    ZH_HANS("跟随运行进度"),
+    ZH_HANT("跟隨執行進度"),
+    KO("실행 따라가기"),
+    DE("Dem Lauf folgen"),
+    FR("Suivre l'exécution"),
+    ES("Seguir la ejecución"),
+    PT("Acompanhar a execução"),
+    IT("Segui l'esecuzione"),
+    NL("De run volgen"),
+    RU("Следить за запуском"),
+    TR("Çalışmayı izle"));
+
+SS_MSG(preview_follow_help,
+    EN("Show the view of the step that is running. Picking a view turns this off."),
+    JA("実行中の工程の表示に切り替え続けます。表示を選ぶとオフになります。"),
+    ZH_HANS("始终显示正在运行的步骤的视图。手动选择视图后会关闭。"),
+    ZH_HANT("一律顯示正在執行的步驟的檢視。手動選擇檢視後會關閉。"),
+    KO("지금 실행 중인 단계의 보기를 보여 줍니다. 보기를 직접 고르면 꺼집니다."),
+    DE("Zeigt die Ansicht des laufenden Schritts. Eine Ansicht zu wählen schaltet dies aus."),
+    FR("Affiche la vue de l'étape en cours. Choisir une vue désactive cette option."),
+    ES("Muestra la vista del paso en curso. Elegir una vista lo desactiva."),
+    PT("Mostra a vista da etapa em andamento. Escolher uma vista desativa esta opção."),
+    IT("Mostra la vista del passo in corso. Scegliere una vista disattiva l'opzione."),
+    NL("Toont de weergave van de lopende stap. Een weergave kiezen zet dit uit."),
+    RU("Показывает вид текущего этапа. Выбор вида отключает слежение."),
+    TR("Çalışan adımın görünümünü gösterir. Bir görünüm seçmek bunu kapatır."));
+
 // ---------------------------------------------------------------------------
 // What the preview panel shows: frames, the match matrix, the model
 // ---------------------------------------------------------------------------

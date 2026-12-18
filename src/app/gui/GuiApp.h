@@ -46,6 +46,7 @@
 #include "app/gui/SourceProbe.h"
 #include "app/gui/SourcePreview.h"
 #include "app/gui/StencilRows.h"
+#include "app/gui/StoredViews.h"
 #include "app/gui/LensTable.h"
 #include "app/gui/TelemetryProbe.h"
 #include "app/gui/Toasts.h"
@@ -614,13 +615,26 @@ private:
     // says", which is what the one-column layout uses.
     void draw_dataset_preview(float height);
     bool preview_has_content() const;
+    // Points the run's views at the output folder: at the run making it, or
+    // else at what is on disk there.
+    void sync_run_views();
+    void load_stored_views();
+    void show_model(LiveModel m, const std::string& key);
+    // The files the match map and its pair view read.
+    struct ViewPaths {
+        std::string images, masks, features, matches, live_matches;
+    };
+    ViewPaths view_paths();
     void poll_sfm_progress();
     void poll_dense_progress();
     // Which of the three the running step implies, or -1 for none.
     int preview_for_stage();
     // Release everything the preview holds -- GL buffers, the watcher thread,
     // the snapshot. Called when the screen is left and at shutdown.
-    void reset_dataset_preview(bool sweep = true);
+    // `keep_tracks` leaves the camera tracks to a run over the same frames.
+    void reset_dataset_preview(bool sweep = true, bool keep_tracks = false);
+    // The views alone: an open mask or geometry preview stays.
+    void clear_run_views(bool keep_tracks = false);
     // "Re-run masking only" and friends: what probe_workspace already knows,
     // as the actions it implies.
     void draw_dataset_rerun(const WorkspaceState& prior);
@@ -1094,6 +1108,18 @@ private:
     PickSheet _picks;
     PickSheetView _picks_view;
     TrackViews _track_views;   // each video's camera-tracking pass, as it runs
+    // All of these again from what runs left on disk. Below the reels and the
+    // tracks its worker writes to, so that it is destroyed first.
+    StoredViews _stored;
+    ViewPaths _stored_at;
+    bool _stored_model_asked = false;
+    std::string _stored_model_error;
+    std::string _views_ws;        // the output folder the views are of; "" for none
+    bool _views_live = false;     // ... filled by a run of this session
+    bool _views_busy = false;     // dataset_busy(), the frame before
+    std::string _views_next;      // the folder being settled on, and since when
+    double _views_next_at = 0.0;
+    std::string _run_ws;          // the folder dataset_steps() is about
     bool _picks_pictures = false;
     std::string _picks_workspace;    // the output folder _picks was measured for
     float _picks_size = 48.0f;       // a thumbnail's width, unscaled
@@ -1137,6 +1163,7 @@ private:
     // Which view the panel shows: -1 follows the running step, otherwise the
     // one the user picked and wants to keep.
     int _preview_tab = -1;
+    int _preview_shown = -1;   // the view on screen, whoever picked it
     // The last step a run was on, so a finished run keeps showing its result.
     int _preview_last_stage = -1;
     // Stages a re-run is to redo rather than reuse, set by draw_dataset_rerun

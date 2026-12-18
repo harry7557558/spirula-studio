@@ -56,9 +56,25 @@ void FilmReel::add(const FilmFrame& f, const uint8_t* rgb, int w, int h,
     append(f, std::move(pic), std::move(pts));
 }
 
-static void read_picture(const FilmFrame& f, int target, Picture& pic) {
-    if (!f.panels.empty()) load_picture_row(f.panels, target, pic);
-    else load_picture(f.image_path, f.mask_path, target, pic);
+void FilmReel::read_frame(const FilmFrame& f, int target, Picture& pic,
+                          std::vector<KeyPoint2D>& pts) {
+    // A decode that throws would be std::terminate off a worker thread.
+    // An empty picture is the path a file that is not there already takes.
+    try {
+        if (!f.panels.empty()) {
+            load_picture_row(f.panels, target, pic);
+            return;
+        }
+        if (!load_picture(f.image_path, f.mask_path, target, pic, f.mask_flipped) ||
+            f.points_path.empty())
+            return;
+        std::vector<KeyPoint2D> kp;
+        if (read_keypoints_file(f.points_path, pic.src_w, pic.src_h, kp))
+            pts = thin(kp.data(), kp.size(), pic.src_w, pic.src_h);
+    } catch (...) {
+        pic = Picture();
+        pts.clear();
+    }
 }
 
 void FilmReel::add_loaded(const FilmFrame& f) {
@@ -68,8 +84,9 @@ void FilmReel::add_loaded(const FilmFrame& f) {
         target = _target;
     }
     Picture pic;
-    read_picture(f, target, pic);
-    append(f, std::move(pic), {});
+    std::vector<KeyPoint2D> pts;
+    read_frame(f, target, pic, pts);
+    append(f, std::move(pic), std::move(pts));
 }
 
 void FilmReel::append(const FilmFrame& f, Picture&& pic,
@@ -86,12 +103,14 @@ void FilmReel::relist(std::vector<FilmFrame> frames) {
     {
         std::lock_guard<std::mutex> lk(_mu);
         target = _target;
-        follow = _follow;
+        // Holding none, the loader reads whichever is drawn first.
+        follow = _follow && _bytes > 0;
     }
     // Following shows the newest picture HELD, which in a reordered list need
     // not be the last one.
     Picture last;
-    if (follow && !frames.empty()) read_picture(frames.back(), target, last);
+    std::vector<KeyPoint2D> last_pts;
+    if (follow && !frames.empty()) read_frame(frames.back(), target, last, last_pts);
     std::unordered_map<std::string, int> at;
     for (size_t i = 0; i < frames.size(); i++) at.emplace(frames[i].image_path, (int)i);
     std::lock_guard<std::mutex> lk(_mu);
@@ -116,7 +135,7 @@ void FilmReel::relist(std::vector<FilmFrame> frames) {
     _want = -1;
     ++_relisted;
     _frames = std::move(frames);
-    if (!last.empty()) put((int)_frames.size() - 1, std::move(last), {});
+    if (!last.empty()) put((int)_frames.size() - 1, std::move(last), std::move(last_pts));
 }
 
 void FilmReel::clear() {
@@ -218,20 +237,7 @@ void FilmReel::loader_loop() {
         }
         Picture pic;
         std::vector<KeyPoint2D> pts;
-        // A decode that throws would be std::terminate off a worker thread.
-        // An empty picture is the path a file that is not there already takes.
-        try {
-            if (!f.panels.empty()) {
-                load_picture_row(f.panels, target, pic);
-            } else if (load_picture(f.image_path, f.mask_path, target, pic) &&
-                       !f.points_path.empty()) {
-                std::vector<KeyPoint2D> kp;
-                if (read_keypoints_file(f.points_path, pic.src_w, pic.src_h, kp))
-                    pts = thin(kp.data(), kp.size(), pic.src_w, pic.src_h);
-            }
-        } catch (...) {
-            pic = Picture();
-        }
+        read_frame(f, target, pic, pts);
         std::unique_lock<std::mutex> lk(_mu);
         if (listed != _relisted) continue;
         if (pic.empty()) {
@@ -252,8 +258,9 @@ void FilmReel::loader_loop() {
 // ---------------------------------------------------------------------------
 
 OutputWatch::OutputWatch(FilmReel* reel, fs::path dir, fs::path images,
-                         fs::path depths, bool fresh_only, bool atomic_outputs)
-    : _reel(reel), _atomic_outputs(atomic_outputs), _dir(std::move(dir)), _images(std::move(images)),
+                         fs::path depths, bool fresh_only, bool atomic_outputs,
+                         const std::atomic<bool>* stop)
+    : _reel(reel), _atomic_outputs(atomic_outputs), _stop(stop), _dir(std::move(dir)), _images(std::move(images)),
       _depths(std::move(depths)) {
     if (!_reel || !fresh_only) return;
     for (const std::string& f : listing()) {
@@ -267,7 +274,7 @@ std::vector<std::string> OutputWatch::listing() const {
     std::error_code ec;
     for (fs::recursive_directory_iterator
              it(_dir, fs::directory_options::skip_permission_denied, ec), end;
-         !ec && it != end; it.increment(ec)) {
+         !ec && it != end && !stopped(); it.increment(ec)) {
         if (image_discovery::skip_ignored(it)) continue;
         if (it->is_regular_file(ec)) {
             const auto extension = it->path().extension().string();
@@ -309,7 +316,7 @@ void OutputWatch::poll(bool flush) {
 // slider never leaves the first one it managed to load.
 void OutputWatch::publish(const std::vector<std::string>& batch) {
     const bool want_pixels = !batch.empty() && _reel->wants();
-    for (size_t i = 0; i < batch.size(); i++) {
+    for (size_t i = 0; i < batch.size() && !stopped(); i++) {
         _seen.insert(batch[i]);
         FilmFrame f;
         f.name = fs::path(batch[i]).filename().string();
