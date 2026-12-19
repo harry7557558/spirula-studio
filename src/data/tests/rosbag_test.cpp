@@ -14,6 +14,7 @@
 #include "core/Env.h"
 #include "external/zstd/zstd.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
