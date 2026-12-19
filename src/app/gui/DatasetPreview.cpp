@@ -202,8 +202,20 @@ bool GuiApp::run_preview_available() {
 PreviewInput GuiApp::source_preview_input() const {
     PreviewInput in;
     if (const int k = selected_scan(); k >= 0) {
+        const LidarInput& l = _lidar[(size_t)k];
         in.kind = PreviewInput::Kind::Scan;
-        in.path = _lidar[(size_t)k].path;
+        in.path = l.path;
+        if (l.bag) {
+            const BagProbeInfo b = _bag_probe.get(l.path);
+            in.kind = PreviewInput::Kind::Bag;
+            in.bag = b.bag;
+            in.bag_scan = b.scan;
+            in.bag_error = b.error;
+            in.bag_progress = b.progress;
+            in.bag_select = l.select;
+            in.tracking = true;
+            in.clip_locked = true;
+        }
         return in;
     }
     const int i = selected_source();
@@ -337,13 +349,18 @@ void GuiApp::draw_source_preview(float height) {
     PrepInput* lenses =
         video || (sel && sel->packed_lenses == 2 && sel->subcameras.empty()) ? sel : nullptr;
     PrepInput* clip = video ? video : sel && sel->is_bag ? sel : nullptr;
+    // A bag among the scans has its LiDAR and IMU to choose, and nothing else.
+    const int scan_row = selected_scan();
+    app::BagSelect* scan_bag = scan_row >= 0 && _lidar[(size_t)scan_row].bag && !dataset_busy()
+                                   ? &_lidar[(size_t)scan_row].select : nullptr;
     ImGui::BeginChild("##sourcepreview", ImVec2(0, h));
     const app::BagSelect bag_before = bag ? bag->bag : app::BagSelect{};
     const SourcePreview::Result r =
         _source_view.draw(ImGui::GetContentRegionAvail().y, clip ? &clip->clip_start : nullptr,
                           clip ? &clip->clip_end : nullptr,
-                          lenses ? &lenses->active_lens : nullptr, bag ? &bag->bag : nullptr);
+                          lenses ? &lenses->active_lens : nullptr, bag ? &bag->bag : scan_bag);
     ImGui::EndChild();
+    if (r.bag_changed && scan_bag) refresh_sources();
     if (r.bag_changed && bag) {
         if (_segment.is_open() || _geometry_panel.is_open()) close_native_previews();
         // Each camera keeps its lens, whichever topic is now first.
@@ -418,7 +435,7 @@ void GuiApp::draw_dataset_steps() {
     std::vector<RunStep> all;
     for (int i = 0; i < kNumStages; i++) {
         // Only a run with a laser scan has the step at all.
-        if ((Stage)i == Stage::Align && _lidar.empty() &&
+        if ((Stage)i == Stage::Align && !_sfm_job.lidar.enabled() &&
             dataset_steps()->stage(Stage::Align).status == StageStatus::Pending)
             continue;
         all.push_back({(Stage)i, &step_name((Stage)i)});

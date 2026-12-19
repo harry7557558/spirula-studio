@@ -155,7 +155,7 @@ void GuiApp::draw_dataset_form(float height, bool running) {
     // A laser scan gives the run its depth and normals.
     ui::BeginCard("##dscard_geometry");
     ui::CardTitle(msg::timing_part_geometry);
-    ImGui::BeginDisabled(dataset_locked(Stage::Geometry) || !_lidar.empty());
+    ImGui::BeginDisabled(dataset_locked(Stage::Geometry) || _sfm_job.lidar.enabled());
     draw_geometry_options();
     ImGui::EndDisabled();
     ui::EndCard();

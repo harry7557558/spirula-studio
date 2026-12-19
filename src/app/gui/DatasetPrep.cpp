@@ -15,6 +15,7 @@
 #include "sfm/core/Resume.h"
 
 #include "i18n/catalog/Data.h"
+#include "i18n/catalog/Lidar.h"
 #include "i18n/catalog/Log.h"
 #include "i18n/catalog/MaskEdit.h"
 #include "i18n/catalog/Rosbag.h"
@@ -2560,6 +2561,7 @@ static bool streaming_job(const PrepJob& job, const PrepInput& in,
         fx.bag = in.bag;
         fx.bag_fps = every ? 0.0f : input_fps(job, in);
         fx.bag.sensor_dir = bag_sensor_dir(job.workspace, in);
+        fx.bag.lidar_dir = (fs::path(job.workspace) / "lidar").string();
         // Every camera's model as the reconstruction gets it, for the track of each group.
         fx.bag.models.clear();
         for (const std::string& f : bag_folders(in)) fx.bag.models[f] = bag_folder_lens(in, f, lens);
@@ -2743,6 +2745,14 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
             scan.update(done, total);
         };
     }
+    // A bag's LiDAR is followed first, on the same bar.
+    sinks.ranging = [this](int pass, double done) {
+        _prog->fraction(Stage::Frames, (float)done);
+        _prog->detail(Stage::Frames,
+                      format(pass == 0 ? spirula::i18n::msg::lidar::slam_progress_follow
+                                       : spirula::i18n::msg::lidar::slam_progress_cloud,
+                             {(long long)std::llround(done * 100.0)}));
+    };
     std::shared_ptr<app::TrackLiveSet::Pass> pass;
     if (fx.slam && fx.plan.empty() && _films.tracks) {
         pass = _films.tracks->begin(leaf_name(in.path), (int)row, fx.track_file);

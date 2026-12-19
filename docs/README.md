@@ -39,6 +39,7 @@ the detail.
 | [notes/sfm-quality-experiments.md](notes/sfm-quality-experiments.md) | selected SfM defaults, ranked prototype tradeoffs, calibration/rendering results, regressions, and resource costs |
 | [notes/gpu-crashes.md](notes/gpu-crashes.md) | crashes that start outside the program: what crash.log records, the Vulkan layers turned off at startup, and a device lost while decoding video |
 | [notes/rosbag.md](notes/rosbag.md) | ROS bags: the three containers, the timing faults a recording has and what is done about each, which cameras are a rig, CameraInfo as COLMAP, what extraction writes |
+| [notes/lidar-slam.md](notes/lidar-slam.md) | a bag's raw LiDAR followed into a cloud and a track: the filter, thinning by range, clock lag and drift, loops, the camera on the rig, and placing a model or another scan by shape |
 | [notes/slam-pass.md](notes/slam-pass.md) | following the camera through a video before reconstructing: the tracker, frames kept by overlap, track-seeded mapping and how its loops are closed |
 | [notes/](notes/) | design notes for individual subsystems |
 

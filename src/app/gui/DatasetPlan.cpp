@@ -843,6 +843,8 @@ StepFields frames_fields(const PrepJob& job) {
             for (const std::string& t : in.bag.topics) topics += (topics.empty() ? "" : ",") + t;
             add(f, "bag_topics", scope, topics.empty() ? std::string("suggested") : topics);
             add(f, "bag_sensors", scope, in.bag.imu + " " + in.bag.gps + (in.bag.calibration ? " calibrated" : ""));
+            if (in.bag.lidar != "auto" || in.bag.lidar_imu != "auto")
+                add(f, "bag_lidar", scope, in.bag.lidar + " " + in.bag.lidar_imu);
             if (!in.bag.rig) add(f, "bag_rig", scope, "off");
             const float fps = input_fps(job, in);
             spirula::rosbag::Choice c;

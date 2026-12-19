@@ -17,9 +17,19 @@
 
 namespace gui {
 
+// A bag of a LiDAR and no camera, among the scans: followed into `cloud`.
+struct ScanBag {
+    std::string bag, cloud;
+    std::string lidar = "auto", imu = "auto";   // as app::BagSelect names them
+};
+
 struct LidarJob {
     std::vector<std::string> clouds;   // .e57 / .las / .ply
     std::vector<std::string> with_photos;   // those of them an E57 with photographs
+    // Those of them a bag's LiDAR leaves at the frames step (app/BagLidar.h):
+    // not there before it, and anchored by the bag's own cameras.
+    std::vector<std::string> followed;
+    std::vector<ScanBag> bags;         // followed before the frames, each into one of `followed`
     bool scan_photos = true;           // an E57's photographs join the reconstruction
     bool in_frame = false;             // the model is already in the scans' frame
     bool scanner_only = false;         // its photographs are all the images: no reconstruction
@@ -46,6 +56,11 @@ std::vector<std::string> scan_photo_subdirs(const std::vector<std::string>& clou
 bool add_scan_photo_inputs(const LidarJob& job, const std::string& workspace,
                            const std::map<std::string, app::FrameStencil>& stencils,
                            std::vector<PrepInput>& inputs, LidarPrep& out, std::string& error);
+
+// Before the frames: each of `job.bags` followed into its cloud, or that cloud
+// kept when it came from the same bag the same way (app/BagLidar.h).
+bool follow_scan_bags(const LidarJob& job, RunProgress& prog, const std::atomic<bool>& cancel,
+                      std::string& error);
 
 // One scan's photographs, where a run extracts them, to draw on before it:
 // `dir` is the folder. Anchors go to a file of their own, not the run's.

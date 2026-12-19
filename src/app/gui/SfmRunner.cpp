@@ -1075,6 +1075,7 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
         LidarPrep lidar;
         {
             std::string err;
+            if (!follow_scan_bags(job.lidar, _prog, _cancel, err)) return fail(err);
             if (!add_scan_photo_inputs(job.lidar, ws.string(), job.prep.scan_stencils,
                                        job.prep.inputs, lidar, err))
                 return fail(err);
@@ -1149,6 +1150,13 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
             workspace_lock->clear();
             std::error_code fec;
             fs::remove(ws / "matches.bin", fec);
+        }
+        // A bag's LiDAR that could not be followed left no cloud: the run goes on without.
+        for (const std::string& c : job.lidar.followed) {
+            std::error_code ec;
+            if (fs::exists(c, ec)) continue;
+            job.lidar.clouds.erase(std::remove(job.lidar.clouds.begin(), job.lidar.clouds.end(), c),
+                                   job.lidar.clouds.end());
         }
         // A scan without photographs is matched through views of it.
         if (job.lidar.enabled()) {

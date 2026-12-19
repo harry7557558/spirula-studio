@@ -12,6 +12,11 @@ struct BagSelect {
     std::vector<std::string> topics;   // empty = the scan's suggestion
     std::string imu = "auto";          // a topic, "auto" or "none"
     std::string gps = "auto";
+    // The LiDAR followed into a cloud and a track (app/BagLidar.h), and the
+    // IMU that rode with it: a topic, "auto" or "none".
+    std::string lidar = "auto";
+    std::string lidar_imu = "auto";
+    std::string lidar_dir;   // their folder; "" = lidar/ beside the image folder
     bool calibration = true;           // CameraInfo into the manifest and sensor logs
     bool rig = true;                   // cameras triggered together share stems
     // The sensor logs and manifest.yaml; empty = <image_dir>/../sensors/<image_dir's name>.
@@ -25,8 +30,9 @@ struct BagSelect {
         return it == models.end() ? std::string() : it->second;
     }
     bool operator==(const BagSelect& o) const {
-        return topics == o.topics && imu == o.imu && gps == o.gps && calibration == o.calibration &&
-               rig == o.rig && sensor_dir == o.sensor_dir && models == o.models;
+        return topics == o.topics && imu == o.imu && gps == o.gps && lidar == o.lidar &&
+               lidar_imu == o.lidar_imu && lidar_dir == o.lidar_dir && calibration == o.calibration && rig == o.rig &&
+               sensor_dir == o.sensor_dir && models == o.models;
     }
     bool operator!=(const BagSelect& o) const { return !(*this == o); }
 };

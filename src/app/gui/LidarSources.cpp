@@ -4,12 +4,17 @@
 #include "app/gui/GuiApp.h"
 
 #include "app/LidarDataset.h"
+#ifdef SS_TOOL_SFM
+#include "app/BagLidar.h"
+#endif
 #include "app/gui/Ui.h"
 #include "checkpoint/SplatFormats.h"
 #include "data/ImageDiscovery.h"
 #include "data/PointCloudFile.h"
+#include "data/rosbag/BagScan.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Lidar.h"
+#include "i18n/catalog/Rosbag.h"
 #include "mesh/MeshImport.h"
 
 #include <algorithm>
@@ -20,6 +25,7 @@
 namespace fs = std::filesystem;
 namespace dmsg = spirula::i18n::msg::dataset;
 namespace ldmsg = spirula::i18n::msg::lidar;
+namespace rmsg = spirula::i18n::msg::rosbag;
 using spirula::i18n::format;
 
 namespace gui {
@@ -90,6 +96,10 @@ bool GuiApp::read_lidar_input(const std::string& path, LidarInput& in) {
     std::error_code ec;
     in = LidarInput{};
     in.path = in.edit = fs::absolute(path, ec).string();
+    if (is_bag_path(in.path)) {
+        in.bag = true;
+        return true;
+    }
     // A trained splat reads as points too, but it holds no scanner position
     // and keeps its colour in f_dc_*: no view of it can place the photos, and
     // the Align step would fail only after the whole reconstruction.
@@ -121,6 +131,30 @@ void GuiApp::add_lidar_sources(const std::vector<std::string>& paths) {
             _lidar.push_back(std::move(in));
     }
     if (first_new < _lidar.size()) select_source(_lidar[first_new].path, true);
+    refresh_sources();
+}
+
+void GuiApp::move_scan_bags() {
+    bool moved = false;
+    for (size_t i = _sources.size(); i-- > 0;) {
+        const PrepInput& s = _sources[i];
+        if (!s.is_bag || !s.bag_scan || !s.bag_scan->cameras().empty() ||
+            spirula::rosbag::default_lidar(*s.bag_scan) < 0)
+            continue;
+        LidarInput in;
+        in.path = in.edit = s.path;
+        in.bag = true;
+        in.select = s.bag;
+        const bool selected = _source_sel == s.path && !_source_sel_scan;
+        if (std::none_of(_lidar.begin(), _lidar.end(), [&](const LidarInput& l) { return l.path == in.path; }))
+            _lidar.push_back(std::move(in));
+        if (selected) select_source(s.path, true);
+        _sources.erase(_sources.begin() + (ptrdiff_t)i);
+        _source_path_edits.erase(_source_path_edits.begin() + (ptrdiff_t)i);
+        moved = true;
+    }
+    if (!moved) return;
+    mark_source_metadata_dirty();
     refresh_sources();
 }
 
@@ -178,6 +212,20 @@ bool GuiApp::scanner_poses_offered() const {
 LidarJob GuiApp::lidar_job() const {
     LidarJob j;
     for (const LidarInput& l : _lidar) {
+        if (l.bag) {
+            if (l.select.lidar == "none") continue;
+#ifdef SS_TOOL_SFM
+            ScanBag b;
+            b.bag = l.path;
+            b.cloud = app::bag_cloud_path(l.path, (fs::path(_workspace) / "lidar").string());
+            b.lidar = l.select.lidar;
+            b.imu = l.select.lidar_imu;
+            j.clouds.push_back(b.cloud);
+            j.followed.push_back(b.cloud);
+            j.bags.push_back(std::move(b));
+#endif
+            continue;
+        }
         j.clouds.push_back(l.path);
         if (l.photos > 0) j.with_photos.push_back(l.path);
     }
@@ -209,12 +257,25 @@ void GuiApp::draw_lidar_rows(float path_w, bool one_line) {
         if (ui::IconButton(dmsg::browse, Icon::Folder, ui::Tone::Normal)) {
             _pick_lidar = (int)i;
             open_pick(PickAction::LidarSource, ldmsg::pick_scan.get(), FileDialog::Mode::File,
-                      {".e57", ".las", ".ply"});
+                      {".e57", ".las", ".ply", ".bag", ".mcap", ".db3"});
         }
         ImGui::SameLine();
         if (ui::IconButton(dmsg::remove, Icon::Trash, ui::Tone::Normal)) remove = (int)i;
         if (one_line) ImGui::SameLine();
-        ui::Text(ldmsg::scan_row, {(long long)_lidar[i].points, (long long)_lidar[i].photos});
+        if (_lidar[i].bag) {
+            const BagProbeInfo b = _bag_probe.get(_lidar[i].path);
+            const int topic = b.scan ? spirula::rosbag::default_lidar(*b.scan) : -1;
+            if (!b.done) {
+                ui::TextDisabled(rmsg::gui_reading, {(long long)std::lround(100.0 * b.progress)});
+            } else if (!b.error.empty() || topic < 0) {
+                ui::TextColored(kErr, b.error.empty() ? rmsg::gui_no_lidar : rmsg::gui_unreadable);
+                if (!b.error.empty() && ImGui::IsItemHovered()) ui::SetTooltipRaw(b.error);
+            } else {
+                ui::Text(ldmsg::scan_row_bag, {(long long)b.scan->topics[(size_t)topic].stamps.size()});
+            }
+        } else {
+            ui::Text(ldmsg::scan_row, {(long long)_lidar[i].points, (long long)_lidar[i].photos});
+        }
         _lidar_row_h[i] = ImGui::GetCursorScreenPos().y - row_y - ImGui::GetStyle().ItemSpacing.y;
         ImGui::PopID();
     }

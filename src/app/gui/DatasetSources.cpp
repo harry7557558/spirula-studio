@@ -142,6 +142,7 @@ void GuiApp::adopt_bag_scan(PrepInput& s, std::shared_ptr<const spirula::rosbag:
 
 void GuiApp::pump_source_probes() {
     if (native_work_busy()) return;
+    move_scan_bags();
     bool pending = false;
     bool pano_changed = false, lut_changed = false;
     for (size_t i = 0; i < _sources.size(); i++) {
@@ -751,7 +752,7 @@ void GuiApp::draw_dataset_source() {
     if (ui::IconTextButton(ldmsg::add_scan, Icon::Points)) {
         _pick_lidar = -1;
         open_pick(PickAction::LidarSource, ldmsg::pick_scan.get(), FileDialog::Mode::File,
-                  {".e57", ".las", ".ply"}, "", /*multi_select=*/true);
+                  {".e57", ".las", ".ply", ".bag", ".mcap", ".db3"}, "", /*multi_select=*/true);
     }
     ui::help_on_hover(ldmsg::add_scan_help);
     if (_sources.empty() && _lidar.empty()) {

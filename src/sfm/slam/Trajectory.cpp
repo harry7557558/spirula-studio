@@ -62,6 +62,12 @@ void dropChunk(Trajectory& tr, size_t c) {
         }
 }
 
+std::string lensPrefix(const Trajectory& tr, const std::string& prefix, size_t lens) {
+    if (lens >= tr.lens_folders.size()) return prefix;
+    const size_t cut = prefix.find_last_of('/');
+    return (cut == std::string::npos ? std::string() : prefix.substr(0, cut + 1)) + tr.lens_folders[lens];
+}
+
 void turnPictures(Trajectory& tr, int clockwise) {
     const int turn = ((clockwise % 360) + 360) % 360;
     if (turn % 90 != 0 || turn == 0) return;
@@ -89,16 +95,19 @@ static const int kTrackVersion = 4;
 bool writeTrajectory(const std::string& path, const Trajectory& tr) {
     FILE* f = std::fopen(path.c_str(), "w");
     if (!f) return false;
-    std::fprintf(f, "spirula-track %d\nvideo %.9g %d %d\n", kTrackVersion, tr.fps,
-                 tr.full_sphere ? 1 : 0, tr.lens_from_file ? 1 : 0);
+    std::fprintf(f, "spirula-track %d\nvideo %.9g %d %d %d\n", kTrackVersion, tr.fps,
+                 tr.full_sphere ? 1 : 0, tr.lens_from_file ? 1 : 0, tr.ranged ? 1 : 0);
     for (size_t i = 0; i < tr.lenses.size(); i++) {
         const TrackedLens& l = tr.lenses[i];
         const Quat q = rotationToQuaternion(l.R);
         std::fprintf(f, "lens %zu %.12g %.12g %.12g %.12g %.9g %.9g %.9g\n", i, q[0], q[1], q[2],
                      q[3], l.t.x, l.t.y, l.t.z);
     }
+    for (size_t i = 0; i < tr.lens_folders.size(); i++)
+        std::fprintf(f, "folder %zu %s\n", i, tr.lens_folders[i].c_str());
     for (size_t i = 0; i < tr.lens_cameras.size(); i++) {
         const Camera& c = tr.lens_cameras[i];
+        if (c.width <= 0) continue;
         double d[12];
         packColmap(c, d);
         std::fprintf(f, "camera %zu %s %d %d", i, camInfo(c.model).cli_name, c.width, c.height);
@@ -181,10 +190,16 @@ bool readTrajectory(const std::string& path, Trajectory& tr, std::string& error)
             unpackColmap(cam, p);
             tr.lens_cameras.resize(std::max(tr.lens_cameras.size(), (size_t)a + 1));
             tr.lens_cameras[(size_t)a] = cam;
-        } else if (std::sscanf(line, "video %lf %d %d", &v[0], &a, &b) == 3) {
+        } else if (std::sscanf(line, "folder %d %n", &a, &used) == 1 && used > 0 && a >= 0) {
+            std::string name(line + used);
+            while (!name.empty() && (name.back() == '\n' || name.back() == '\r')) name.pop_back();
+            tr.lens_folders.resize(std::max(tr.lens_folders.size(), (size_t)a + 1));
+            tr.lens_folders[(size_t)a] = name;
+        } else if (std::sscanf(line, "video %lf %d %d %d", &v[0], &a, &b, &c) >= 3) {
             tr.fps = v[0];
             tr.full_sphere = a != 0;
             tr.lens_from_file = b != 0;
+            tr.ranged = c != 0;
         } else if (std::sscanf(line, "lens %d %lf %lf %lf %lf %lf %lf %lf", &a, &v[0], &v[1],
                                &v[2], &v[3], &v[4], &v[5], &v[6]) == 8) {
             TrackedLens l;

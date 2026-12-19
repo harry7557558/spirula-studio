@@ -1,6 +1,7 @@
 #include "data/rosbag/BagScan.h"
 
 #include "data/rosbag/RosImage.h"
+#include "data/rosbag/RosLidar.h"
 #include "external/stb_image.h"
 #include "i18n/catalog/Rosbag.h"
 
@@ -282,6 +283,37 @@ std::vector<int> BagScan::attitudes() const {
     return out;
 }
 
+std::vector<int> BagScan::lidars() const {
+    // A SLAM's own output recorded beside its input is not a sweep to follow.
+    static const char* kProcessed[] = {"registered", "map", "deskew", "undistort", "odom",
+                                       "filtered", "radar", "aligned", "surround", "voxel"};
+    auto raw_sweeps = [&](const TopicScan& t) {
+        std::string low = t.topic;
+        for (char& ch : low) ch = (char)std::tolower((unsigned char)ch);
+        for (const char* k : kProcessed)
+            if (low.find(k) != std::string::npos) return false;
+        return true;
+    };
+    auto rate = [&](const TopicScan& t) { return (double)t.lidar_points * std::max(t.timing.rate_hz, 0.0); };
+    std::vector<int> out;
+    for (size_t i = 0; i < topics.size(); i++) {
+        const TopicScan& t = topics[i];
+        if (t.role == Role::Lidar && t.lidar_points >= 64 && t.stamps.size() >= 2) out.push_back((int)i);
+    }
+    std::stable_sort(out.begin(), out.end(), [&](int a, int b) {
+        const TopicScan& x = topics[(size_t)a];
+        const TopicScan& y = topics[(size_t)b];
+        if (raw_sweeps(x) != raw_sweeps(y)) return raw_sweeps(x);
+        return rate(x) > rate(y);
+    });
+    return out;
+}
+
+int default_lidar(const BagScan& s) {
+    const std::vector<int> l = s.lidars();
+    return l.empty() ? -1 : l[0];
+}
+
 int BagScan::topic(const std::string& name) const {
     for (size_t i = 0; i < topics.size(); i++)
         if (topics[i].topic == name) return (int)i;
@@ -323,7 +355,8 @@ bool scan_bag(Bag& bag, BagScan& out, std::string& error, const ScanOptions& opt
         t.role = classify(conns[i]);
         t.messages = conns[i].count;
         if (conns[i].serialization == Serialization::Other) continue;
-        want[i] = t.role != Role::Lidar && t.role != Role::Other && t.role != Role::Depth;
+        want[i] = t.role != Role::Other && t.role != Role::Depth &&
+                  (t.role != Role::Lidar || lidar_type(t.type));
     }
 
     std::vector<std::vector<Raw>> raw(conns.size());
@@ -339,6 +372,8 @@ bool scan_bag(Bag& bag, BagScan& out, std::string& error, const ScanOptions& opt
     std::vector<std::vector<int64_t>> gps_rec(conns.size());
     std::map<std::pair<std::string, std::string>, TfEdge> edges;
     std::vector<uint64_t> bad(conns.size(), 0);
+    std::vector<LidarLayout> layouts(conns.size());
+    std::vector<int> lidar_seen(conns.size(), 0);
 
     ReadOptions ro;
     ro.threads = opt.threads;
@@ -441,6 +476,28 @@ bool scan_bag(Bag& bag, BagScan& out, std::string& error, const ScanOptions& opt
                 gps_raw[msg.conn].push_back(s);
                 break;
             }
+            case Role::Lidar: {
+                Header h;
+                uint32_t points = 0;
+                if (!decode_lidar_head(c, msg.data, msg.size, h, points)) {
+                    bad[msg.conn]++;
+                    return true;
+                }
+                if (t.frame_id.empty()) t.frame_id = h.frame_id;
+                // The first sweeps say what the points carry: one may be empty.
+                if (lidar_seen[msg.conn] < 5 && (!t.lidar_timed || t.lidar_points == 0)) {
+                    lidar_seen[msg.conn]++;
+                    LidarSweep sw;
+                    if (decode_lidar(c, msg.data, msg.size, 0.1, layouts[msg.conn], sw)) {
+                        t.lidar_points = std::max(t.lidar_points, (uint32_t)sw.points.size());
+                        t.lidar_timed = t.lidar_timed || sw.timed;
+                        t.lidar_fields = layouts[msg.conn].fields;
+                    }
+                }
+                raw[msg.conn].push_back({h.stamp_ns, msg.log_ns});
+                refs[msg.conn].push_back(msg.ref);
+                break;
+            }
             case Role::Odometry:
             case Role::Pose: {
                 PoseMsg p;
@@ -495,7 +552,7 @@ bool scan_bag(Bag& bag, BagScan& out, std::string& error, const ScanOptions& opt
         if (raw[i].empty()) continue;
         std::vector<uint8_t> keep;
         settle(raw[i], t.timing, t.stamps, &keep);
-        if (t.role == Role::Camera || t.role == Role::Video) {
+        if (t.role == Role::Camera || t.role == Role::Video || t.role == Role::Lidar) {
             t.keep = keep;
             for (size_t k = 0; k < keep.size() && k < refs[i].size(); k++)
                 if (keep[k]) t.refs.push_back(refs[i][k]);
@@ -579,13 +636,12 @@ bool scan_bag(Bag& bag, BagScan& out, std::string& error, const ScanOptions& opt
                     kept.back().ns = t.stamps[n++];
                 }
             t.poses = std::move(kept);
-        } else if (t.role == Role::Lidar) {
-            out.notes.push_back(format(rmsg::note_lidar_todo, {t.topic}));
         }
     }
     for (size_t i = 0; i < conns.size(); i++) {
         TopicScan& t = out.topics[i];
-        if (t.role == Role::Lidar && raw[i].empty()) out.notes.push_back(format(rmsg::note_lidar_todo, {t.topic}));
+        if (t.role == Role::Lidar && t.lidar_points == 0)
+            out.notes.push_back(format(rmsg::note_lidar_unread, {t.topic}));
         if (t.role == Role::Video && !t.unreadable.empty())
             out.notes.push_back(format(rmsg::note_unreadable, {t.topic, t.unreadable}));
     }
@@ -884,7 +940,9 @@ std::string scan_report(const BagScan& s) {
                     (t.has_orientation ? " orientation" : "") + (t.imu_in_g ? " (g)" : "");
             if (!about.empty()) about.erase(0, 1);
         } else if (t.role == Role::Lidar) {
-            about = rmsg::lidar_todo.get();
+            about = t.lidar_points == 0 ? std::string(rmsg::lidar_unread.get())
+                                        : format(t.lidar_timed ? rmsg::lidar_about_timed : rmsg::lidar_about,
+                                                 {(long long)t.lidar_points});
         }
         if (!t.frame_id.empty() && t.role != Role::Other) about += (about.empty() ? "" : ", ") + std::string("frame ") + t.frame_id;
         const uint64_t n = t.timing.kept ? t.timing.kept : t.messages;

@@ -1064,11 +1064,16 @@ private:
         int64_t points = 0;           // as the header declares
         int64_t photos = 0;           // images an E57 carries with poses
         std::vector<spirula::cloud::Station> stations;
+        // A bag of a LiDAR alone: its sweeps are the scan, once followed.
+        bool bag = false;
+        app::BagSelect select;
         // Drawn areas for its photographs, apart from every input's (issue #99).
         app::FrameStencil stencil;
         std::map<std::string, StencilFollow> stencil_follow;
     };
     bool read_lidar_input(const std::string& path, LidarInput& in);
+    // The sources that turned out to be such bags, moved among the scans.
+    void move_scan_bags();
     std::vector<LidarInput> _lidar;
     int _pick_lidar = -1;             // the row a Browse... replaces; -1 adds
     bool _lidar_photos = true;        // the scans' photographs join the reconstruction

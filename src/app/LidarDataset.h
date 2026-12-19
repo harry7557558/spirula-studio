@@ -122,5 +122,8 @@ bool scans_share_frame(const std::vector<std::string>& clouds);
 
 std::vector<Anchor> read_anchors(const std::string& path);
 void write_anchors(const std::string& path, const std::vector<Anchor>& anchors);
+// Anchors that belong to one cloud and are kept beside it (a bag's cameras,
+// app/BagLidar.h): read with the dataset's own whenever the cloud is used.
+std::string cloud_anchors_path(const std::string& cloud);
 
 }  // namespace app::lidar

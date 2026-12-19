@@ -477,6 +477,7 @@ std::string encode_record_inputs(RecordInputView in, const std::string& workspac
             for (const std::string& t : s.bag.topics) w.value(t);
             w.end();
             w.field("imu", s.bag.imu).field("gps", s.bag.gps);
+            w.field("lidar", s.bag.lidar).field("lidar_imu", s.bag.lidar_imu);
             w.field("calibration", s.bag.calibration).field("rig", s.bag.rig);
             if (!s.bag.models.empty()) {
                 w.key("models").object();
@@ -583,6 +584,8 @@ RecordInputs decode_record_inputs(const JsonValue& v,
                         if (t.type == JsonValue::Type::String) s.bag.topics.push_back(t.str);
                 s.bag.imu = bag->find("imu") ? text(*bag, "imu") : std::string("auto");
                 s.bag.gps = bag->find("gps") ? text(*bag, "gps") : std::string("auto");
+                s.bag.lidar = bag->find("lidar") ? text(*bag, "lidar") : std::string("auto");
+                s.bag.lidar_imu = bag->find("lidar_imu") ? text(*bag, "lidar_imu") : std::string("auto");
                 s.bag.calibration = !bag->find("calibration") || bag->find("calibration")->as_bool();
                 s.bag.rig = !bag->find("rig") || bag->find("rig")->as_bool();
                 if (const JsonValue* models = bag->find("models"); models && models->is_object())

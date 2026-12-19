@@ -104,6 +104,23 @@ Files that are not are placed through their images, before the fit:
    frame, and the run goes on as for one scan. `lidar_alignment.json`'s
    `scans` records where each cloud went.
 
+**Without a shared picture.** A bag's raw LiDAR followed on its own
+(lidar-slam.md) leaves a cloud with a track beside it (`<name>.poses.txt`)
+and, where a camera rode with it, the anchors of that camera's pictures
+(`<name>.anchors.json`). Photographs or a video taken apart from it share no
+picture with the scan, so nothing anchors their model. Then:
+
+- A model with no anchor is placed by its shape (`fit_by_shape`,
+  `sfm/lidar/ShapeFit.h`): its points with three views or more against the
+  scan's surface, both levelled, over yaw and scale, then the ICP above.
+  `gauge.txt` narrows the scale to 15% either way when the model is metric.
+  A placement stands only when one is clearly ahead; otherwise the model is
+  dropped as before.
+- A followed cloud none of whose pictures is in any model is a frame of its
+  own. It is placed through a model both it and the first frame took (the
+  model's own fit to each), else cloud against cloud at scale 1, and then
+  settled rigidly on the first frame's surface (`settleRigid`).
+
 `sparse/0/gauge.txt` says `oriented 1`, `metric 1`.
 
 **Files.** The result is built in `sparse.lidar_tmp/` and only swapped in once
@@ -224,21 +241,19 @@ colours on insv frames line up (AC unit, pipe, brick courses).
 
 ## Not done yet
 
-- **A model with no anchor is lost**, however good. On NavVis the views at
-  the PLY's one camera registered only into the second model; the largest
-  (1046 images, 99% of it held by one similarity to the truth) was dropped.
-  A trajectory beside the cloud (`<name>.trajectory.ply`) gives views along
-  the walk; ICP from nothing does not converge (below). The check against
-  the scan also keeps 47 of NavVis's misplaced images: a chunk whose points
-  land on a surface, only the wrong one.
+- **A model with no anchor** is now placed by its shape (above), which needs
+  walls or other upright structure seen by both and fails in a place that
+  looks the same turned or shifted. On NavVis the views at the PLY's one
+  camera registered only into the second model; the largest (1046 images, 99%
+  of it held by one similarity to the truth) was dropped, and has not been
+  tried again. The check against the scan also keeps 47 of NavVis's misplaced
+  images: a chunk whose points land on a surface, only the wrong one.
 
-- **Registering clouds to each other.** A scan in a frame of its own is
-  placed only through its images in the reconstruction, to their accuracy
-  (the row above); one whose images the reconstruction did not place is left
-  out. Cloud-to-cloud ICP would refine the first and place the second:
-  `place_frames` is where its placements would come from, and the frames'
-  moves are applied in one place in `write_lidar_dataset`. The model's own
-  ICP afterwards moves the model, not the frames placed through it.
+- **Registering clouds to each other** is done for followed bag clouds only
+  (above). A static scan in a frame of its own is still placed only through
+  its images in the reconstruction, to their accuracy; one whose images the
+  reconstruction did not place is left out. The model's own ICP afterwards
+  moves the model, not the frames placed through it.
 
 - **Refinement from the scanner's poses as priors** (the popular request):
   `anchors.json` is already the per-image pose file it needs. It would be a

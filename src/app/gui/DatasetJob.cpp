@@ -7,6 +7,10 @@
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/GuiAppShared.h"
 #include "app/gui/Subprocess.h"
+#include "data/rosbag/BagScan.h"
+#ifdef SS_TOOL_SFM
+#include "app/BagLidar.h"
+#endif
 #include "dense/Artifact.h"
 #include "i18n/catalog/Dataset.h"
 
@@ -177,6 +181,17 @@ void GuiApp::sync_dataset_jobs() {
     fill_masking(prep);
     _sfm_job.prep = prep;
     _sfm_job.lidar = lidar_job();
+#ifdef SS_TOOL_SFM
+    // A bag's LiDAR becomes a scan of the run, in its frames step.
+    for (const PrepInput& in : prep.inputs) {
+        if (!in.is_bag || in.bag.lidar == "none" || !in.bag_scan) continue;
+        if (in.bag.lidar == "auto" && spirula::rosbag::default_lidar(*in.bag_scan) < 0) continue;
+        const std::string cloud =
+            app::bag_cloud_path(in.path, (std::filesystem::path(prep.workspace) / "lidar").string());
+        _sfm_job.lidar.clouds.push_back(cloud);
+        _sfm_job.lidar.followed.push_back(cloud);
+    }
+#endif
     // Only for scans whose photographs become inputs; read nowhere else.
     if (_border_enable && _sfm_job.lidar.scan_photos && !_sfm_job.lidar.in_frame)
         for (const LidarInput& l : _lidar)

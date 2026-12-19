@@ -195,6 +195,8 @@ void usage() {
     help_row("    --topics <t,...>", H::xh_bag_topics);
     help_row("    --imu-topic <t>", H::xh_bag_imu);
     help_row("    --gps-topic <t>", H::xh_bag_gps);
+    help_row("    --lidar-topic <t>", H::xh_bag_lidar);
+    help_row("    --lidar-imu-topic <t>", H::xh_bag_lidar_imu);
     help_row("    --no-bag-calibration", H::xh_bag_no_calibration);
     help_row("    --no-bag-rig", H::xh_bag_no_rig);
     help_row("    --sensor-dir <dir>", H::xh_bag_sensor_dir);
@@ -343,6 +345,8 @@ bool parse_args(int argc, char** argv, Options& o) {
         }
         else if (a == "--imu-topic") o.bag.imu = next("--imu-topic");
         else if (a == "--gps-topic") o.bag.gps = next("--gps-topic");
+        else if (a == "--lidar-topic") o.bag.lidar = next("--lidar-topic");
+        else if (a == "--lidar-imu-topic") o.bag.lidar_imu = next("--lidar-imu-topic");
         else if (a == "--no-bag-calibration") o.bag.calibration = false;
         else if (a == "--no-bag-rig") o.bag.rig = false;
         else if (a == "--sensor-dir") o.bag.sensor_dir = next("--sensor-dir");

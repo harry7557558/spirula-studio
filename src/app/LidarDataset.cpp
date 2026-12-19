@@ -18,6 +18,10 @@
 #include "external/stb_image_write.h"
 #include "i18n/Message.h"
 #include "i18n/catalog/Lidar.h"
+#ifdef SS_TOOL_SFM
+#include "app/BagLidar.h"
+#include "sfm/lidar/ShapeFit.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -494,6 +498,11 @@ std::vector<Anchor> read_anchors(const std::string& path) {
         an.centre = {t[0], t[1], t[2]};
         if (const JsonValue* sc = a.find("scan")) an.scan = sc->as_string();
         if (const JsonValue* r = a.find("rendered")) an.rendered = r->as_bool();
+        if (const JsonValue* r = a.find("rig")) {
+            an.rig = r->as_string();
+            an.time = a.get_double("time", 0.0);
+            if (const JsonValue* p = a.find("posed")) an.posed = p->as_bool();
+        }
         if (const JsonValue* c = a.find("camera")) {
             an.camera_model = (int)c->get_double("model", -1);
             an.width = (int64_t)c->get_double("width", 0);
@@ -525,6 +534,11 @@ void write_anchors(const std::string& path, const std::vector<Anchor>& anchors) 
         w.field_raw("c2w", m + "]");
         if (!a.scan.empty()) w.field("scan", a.scan);
         if (a.rendered) w.field("rendered", true);
+        if (!a.rig.empty()) {
+            w.field("rig", a.rig);
+            w.field_raw("time", json_number_exact(a.time));
+            if (a.posed) w.field("posed", true);
+        }
         if (a.camera_model >= 0) {
             w.key("camera").object();
             w.field("model", a.camera_model);
@@ -544,6 +558,12 @@ void write_anchors(const std::string& path, const std::vector<Anchor>& anchors) 
     std::ofstream f(path, std::ios::trunc);
     f << w.str();
     if (!f) throw std::runtime_error("cannot write " + path);
+}
+
+std::string cloud_anchors_path(const std::string& cloud) {
+    fs::path p(cloud);
+    p.replace_extension(".anchors.json");
+    return p.string();
 }
 
 ExtractedPhotos extract_e57_anchors(const std::string& e57_path, const std::string& images_dir,
@@ -790,17 +810,104 @@ namespace {
 
 struct ModelFit {
     bool ok = false;
+    bool shape_missed = false;        // had no anchor, and its shape placed it nowhere
     sfm::Sim3 T;                      // model -> scan frame
     AnchorFit anchors;                // when `mode` used them
     IcpStats icp;
 };
+
+// What a model's gauge.txt says of its unit: metres, and how surely.
+struct ModelUnit {
+    bool metric = false;
+    double sigma = 0;
+};
+
+ModelUnit read_model_unit(const fs::path& dir) {
+    ModelUnit u;
+    std::ifstream f(dir / "gauge.txt");
+    std::string key;
+    while (f >> key) {
+        if (key == "metric") {
+            int v = 0;
+            f >> v;
+            u.metric = v != 0;
+        } else if (key == "scale_sigma") {
+            f >> u.sigma;
+        } else {
+            std::getline(f, key);
+        }
+    }
+    return u;
+}
+
+// How a model no image anchors may still be placed: by its shape in `surface`,
+// its unit within [lo, hi] of the scan's (zeros: unknown), or where `known` has it.
+struct ShapeHelp {
+    const std::vector<Vec3>* surface = nullptr;
+    double lo = 0, hi = 0;
+    const sfm::Sim3* known = nullptr;
+};
+
+ShapeHelp shape_help(const std::vector<Vec3>& surface, const ModelUnit& unit) {
+    ShapeHelp h;
+    h.surface = &surface;
+    if (unit.metric) {
+        const double slack = 1.0 + std::min(0.5, std::max(0.15, 4.0 * unit.sigma));
+        h.lo = 1.0 / slack;
+        h.hi = slack;
+    }
+    return h;
+}
+
+std::vector<Vec3> plain_points(const std::vector<double>& xyz, size_t most) {
+    std::vector<Vec3> out;
+    const size_t n = xyz.size() / 3, stride = std::max<size_t>(1, n / most);
+    for (size_t i = 0; i < n; i += stride) out.push_back({xyz[i * 3], xyz[i * 3 + 1], xyz[i * 3 + 2]});
+    return out;
+}
+
+// A model no image anchors, placed by its shape (sfm/lidar/ShapeFit.h).
+bool fit_by_shape(const ModelGeometry& g, const ShapeHelp& help, int64_t index,
+                  const std::function<void(const std::string&)>& log, sfm::Sim3& T) {
+#ifdef SS_TOOL_SFM
+    const std::vector<Vec3>& surface = *help.surface;
+    std::vector<Vec3> points;
+    for (size_t i = 0; i < g.points.size(); i++)
+        if (g.track[i] >= 3) points.push_back(g.points[i]);
+    if (surface.empty() || points.size() < 500) return false;
+    log(format(lmsg::shape_try, {(long long)index}));
+    sfm::lidar::ShapeOptions so;
+    so.scale_lo = help.lo;
+    so.scale_hi = help.hi;
+    const sfm::lidar::ShapeFit fit = sfm::lidar::fitShape(points, surface, so);
+    if (spirula::env("LIDAR_SHAPE_LOG")) {
+        std::fprintf(stderr, "shape fit: ok %d, %d hypotheses, by walls %d, tolerance %.3f m\n", (int)fit.ok,
+                     fit.hypotheses, (int)fit.by_walls, fit.tolerance);
+        for (const sfm::lidar::ShapePlacement& p : fit.tried)
+            std::fprintf(stderr, "  score %.1f on surface %.1f%% tight %.1f%% median %.3f m scale %.4f t %.2f %.2f %.2f\n",
+                         p.score, 100 * p.on_surface, 100 * p.tight, p.median, p.T.scale, p.T.t.x, p.T.t.y, p.T.t.z);
+    }
+    if (!fit.ok) {
+        log(format(lmsg::shape_unsure, {(long long)index}));
+        return false;
+    }
+    log(format(lmsg::shape_placed, {(long long)index, fixed(100.0 * fit.tried.front().on_surface, 1),
+                                    fixed(fit.T.scale, 4)}));
+    T = fit.T;
+    return true;
+#else
+    (void)g; (void)help; (void)index; (void)log; (void)T;
+    return false;
+#endif
+}
 
 // One model into the anchors' frame: by the anchors, then the surface (Auto);
 // the surface alone from where it is (Refine); or as it is (Keep). `probe` is
 // the scan the size comes from when the anchors stand in one place.
 ModelFit fit_model(const ModelGeometry& g, const std::vector<Anchor>& anchors,
                    const AlignCloud& cloud, const ScanCloud& probe, AlignMode mode,
-                   int64_t index, const std::function<void(const std::string&)>& log) {
+                   int64_t index, const std::function<void(const std::string&)>& log,
+                   const ShapeHelp* help = nullptr) {
     ModelFit f;
     if (mode == AlignMode::Refine) {
         f.T = refine_icp(g, cloud, f.T, &f.icp);
@@ -821,6 +928,24 @@ ModelFit fit_model(const ModelGeometry& g, const std::vector<Anchor>& anchors,
     }
     f.anchors = fit_anchors(g, anchors);
     if (!f.anchors.ok) {
+        // Nothing shared with the scan but the place itself.
+        bool by_shape = false;
+        if (mode == AlignMode::Auto && help && help->known) {
+            f.T = *help->known;
+            by_shape = true;
+        } else if (mode == AlignMode::Auto && help && help->surface) {
+            by_shape = fit_by_shape(g, *help, index, log, f.T);
+            f.shape_missed = !by_shape;
+        }
+        if (by_shape) {
+            f.ok = true;
+            const sfm::Sim3 Ti = refine_icp(g, cloud, f.T, &f.icp);
+            if (f.icp.iterations > 0 && Ti.scale > 0) {
+                f.T = Ti;
+                log(format(lmsg::model_icp, {fixed(f.icp.median_m, 3), fixed(100.0 * f.icp.inlier_frac, 1)}));
+            }
+            return f;
+        }
         log(format(lmsg::model_dropped, {(long long)index}));
         return f;
     }
@@ -873,6 +998,68 @@ ModelFit fit_model(const ModelGeometry& g, const std::vector<Anchor>& anchors,
 // The dataset
 // ================
 
+namespace {
+
+// Anchors that hold the scanner's pose at a picture's time (a bag's cameras)
+// become the camera's own, by where the reconstruction put those pictures.
+void resolve_rig_anchors(std::vector<Anchor>& anchors, const std::vector<ModelGeometry>& geoms,
+                         const fs::path& beside, const std::function<void(const std::string&)>& log) {
+    std::map<std::pair<std::string, std::string>, std::vector<size_t>> rigs;
+    for (size_t i = 0; i < anchors.size(); i++)
+        if (!anchors[i].rig.empty()) rigs[{anchors[i].scan, anchors[i].rig}].push_back(i);
+    if (rigs.empty()) return;
+    std::vector<char> drop(anchors.size(), 0);
+    for (const auto& [key, list] : rigs) {
+        bool placed = false;
+#ifdef SS_TOOL_SFM
+        // A dataset that moved keeps its cloud beside its anchors.
+        std::error_code ec;
+        std::string poses_path = app::lidar_poses_path(key.first);
+        if (!fs::exists(poses_path, ec))
+            poses_path = app::lidar_poses_path((beside / fs::path(key.first).filename()).string());
+        app::LidarPoses poses;
+        std::string error;
+        if (app::read_lidar_poses(poses_path, poses, error)) {
+            const sfm::lidar::PoseAt at = [&](double t, Mat3& R, Vec3& p) { return poses.at(t, R, p); };
+            std::vector<sfm::lidar::RigView> views;
+            for (size_t i : list)
+                for (size_t mi = 0; mi < geoms.size(); mi++) {
+                    const int v = find_view(geoms[mi], anchors[i].name);
+                    if (v < 0) continue;
+                    const ModelGeometry::View& view = geoms[mi].views[(size_t)v];
+                    views.push_back({anchors[i].time, view.R, view.centre, (int)mi});
+                }
+            const sfm::lidar::RigFit fit = sfm::lidar::fitRig(at, views);
+            app::say_rig_fit(key.second.c_str(), fit, views.size());
+            if (fit.ok) {
+                placed = true;
+                for (size_t i : list)
+                    if (!sfm::lidar::rigCameraAt(at, fit, anchors[i].time, anchors[i].R, anchors[i].centre))
+                        drop[i] = 1;
+                log(format(lmsg::rig_placed, {key.second, (long long)fit.inliers, fixed(fit.turn_err_deg, 2),
+                                              fixed(fit.place_err_m, 3), fixed(fit.lag * 1e3, 1)}));
+            }
+        }
+#endif
+        if (placed) continue;
+        bool any = false;
+        for (size_t i : list) {
+            if (anchors[i].posed) any = true;
+            else drop[i] = 1;
+        }
+        log(format(any ? lmsg::rig_kept : lmsg::rig_lost, {key.second}));
+    }
+    size_t w = 0;
+    for (size_t i = 0; i < anchors.size(); i++) {
+        if (drop[i]) continue;
+        anchors[i].rig.clear();
+        anchors[w++] = anchors[i];
+    }
+    anchors.resize(w);
+}
+
+}  // namespace
+
 DatasetResult write_lidar_dataset(const DatasetOptions& opt,
                                   const std::function<void(const std::string&)>& log,
                                   const std::atomic<bool>* cancel) {
@@ -885,6 +1072,12 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
         opt.anchors.empty() ? (ds / "lidar" / "anchors.json").string() : opt.anchors;
     std::vector<Anchor> anchors;
     if (fs::exists(anchors_path, ec)) anchors = read_anchors(anchors_path);
+    for (const std::string& c : opt.clouds) {
+        const std::string own = cloud_anchors_path(c);
+        if (!fs::exists(own, ec)) continue;
+        const std::vector<Anchor> more = read_anchors(own);
+        anchors.insert(anchors.end(), more.begin(), more.end());
+    }
     if (!anchors.empty()) log(format(lmsg::anchors_read, {(long long)anchors.size()}));
     bool placeable = false;
     for (const Anchor& a : anchors) placeable = placeable || (a.camera_model >= 0 && !a.rendered);
@@ -930,12 +1123,17 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
         }
     }
     std::vector<ColModel> models;
-    for (const fs::path& d : sources) models.push_back(read_model(d));
+    std::vector<ModelUnit> units;
+    for (const fs::path& d : sources) {
+        models.push_back(read_model(d));
+        units.push_back(read_model_unit(d));
+    }
     if (models.empty() && !placeable)
         throw std::runtime_error(format(lmsg::err_no_model, {ds.string()}));
     res.models = (int)models.size();
     std::vector<ModelGeometry> geoms;
     for (const ColModel& m : models) geoms.push_back(geometry_of(m));
+    resolve_rig_anchors(anchors, geoms, fs::path(anchors_path).parent_path(), log);
 
     // ---- which frame each cloud is in ----
     // An anchor that names no cloud of this run leaves no way to tell, and
@@ -952,18 +1150,46 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
                 if (a == canon[k]) scan_of[i] = (int)k;
         }
     }
+    const bool nameless = std::find(scan_of.begin(), scan_of.end(), -1) != scan_of.end();
     bool one_frame = n_clouds <= 1 || opt.frames == ScanFrameMode::Shared ||
-                     opt.mode == AlignMode::Keep || opt.mode == AlignMode::Refine ||
-                     std::find(scan_of.begin(), scan_of.end(), -1) != scan_of.end();
+                     opt.mode == AlignMode::Keep || opt.mode == AlignMode::Refine || nameless;
     if (!one_frame && opt.frames == ScanFrameMode::Auto) one_frame = scans_share_frame(opt.clouds);
+    // A bag's cloud starts where its own recording did: with no image of a
+    // model in it, it shares no frame with any other.
+    std::vector<char> apart(n_clouds, 0);
+    bool any_apart = false;
+#ifdef SS_TOOL_SFM
+    if (n_clouds > 1 && opt.mode == AlignMode::Auto && opt.frames != ScanFrameMode::Shared && !nameless) {
+        std::vector<char> seen(n_clouds, 0);
+        for (size_t i = 0; i < anchors.size(); i++)
+            for (size_t mi = 0; mi < geoms.size() && !seen[(size_t)scan_of[i]]; mi++)
+                seen[(size_t)scan_of[i]] = find_view(geoms[mi], anchors[i].name) >= 0;
+        for (size_t k = 0; k < n_clouds; k++) {
+            apart[k] = !seen[k] && fs::exists(::app::lidar_poses_path(opt.clouds[k]), ec);
+            any_apart = any_apart || apart[k];
+        }
+    }
+#endif
+    if (any_apart) one_frame = false;
     ScanFrames groups;
     groups.frame.assign(n_clouds, 0);
     groups.count = 1;
     std::vector<std::optional<sfm::Sim3>> scan_placement(n_clouds, sfm::Sim3{});
     if (!one_frame) {
         groups = group_scan_frames(geoms, anchors, scan_of, (int)n_clouds);
-        if (groups.count == 1) log(lmsg::frames_agree.get());
+        if (groups.count == 1 && !any_apart) log(lmsg::frames_agree.get());
+        // The first of them is the reference when nothing else is.
+        bool base = false;
+        for (size_t k = 0; k < n_clouds; k++) base = base || (groups.frame[k] == 0 && !apart[k]);
+        for (size_t k = 0; k < n_clouds; k++) {
+            if (!apart[k]) continue;
+            groups.frame[k] = base ? groups.count++ : 0;
+            base = true;
+        }
     }
+    // Models the frames step already placed by their shape, in frame 0.
+    std::vector<std::optional<sfm::Sim3>> shaped(models.size());
+    std::vector<char> unshaped(models.size(), 0);
 
     // ---- one pass over the clouds ----
     // One reader open at a time: each keeps its file open (Windows allows 512
@@ -1030,6 +1256,7 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
         std::vector<double> f_xyz;
         std::vector<uint8_t> f_rgb;
         subset(kAlignDraw, f_xyz, f_rgb, 0x51ED270B, &first);
+        const std::vector<Vec3> surface0 = plain_points(f_xyz, 600000);
         const ScanCloud probe0 = build_scan_cloud(f_xyz, f_rgb, 2.0);
         const AlignCloud cloud0 = make_align_cloud(f_xyz, f_rgb, kAlignTarget);
         std::vector<Anchor> anchors0;
@@ -1039,16 +1266,83 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
         const auto quiet = [](const std::string&) {};
         for (size_t mi = 0; mi < models.size(); mi++) {
             if (cancelled()) { res.cancelled = true; return res; }
-            const ModelFit f =
+            ModelFit f =
                 fit_model(geoms[mi], anchors0, cloud0, probe0, opt.mode, (int64_t)mi, quiet);
+            if (!f.ok && any_apart && !geoms[mi].views.empty()) {
+                const ShapeHelp help = shape_help(surface0, units[mi]);
+                f = fit_model(geoms[mi], anchors0, cloud0, probe0, opt.mode, (int64_t)mi, log, &help);
+                if (f.ok) shaped[mi] = f.T;
+                unshaped[mi] = f.shape_missed;
+            }
             if (f.ok) fits[mi] = f.T;
         }
-        const std::vector<FramePlacement> placed =
-            place_frames(geoms, fits, anchors, scan_of, groups);
+        std::vector<FramePlacement> placed = place_frames(geoms, fits, anchors, scan_of, groups);
+        // A frame no image reaches: by the shape a placed model shares with it,
+        // else by the shape it shares with frame 0.
+        std::vector<int> by_shape((size_t)groups.count, 0);
+        for (int f = 1; f < groups.count && any_apart; f++) {
+            if (placed[(size_t)f].placed) continue;
+            if (cancelled()) { res.cancelled = true; return res; }
+            std::vector<char> own(n_clouds, 0);
+            for (size_t k = 0; k < n_clouds; k++) own[k] = groups.frame[k] == f;
+            std::vector<double> o_xyz;
+            std::vector<uint8_t> o_rgb;
+            subset(kAlignDraw, o_xyz, o_rgb, 0x51ED270B, &own);
+            const std::vector<Vec3> part = plain_points(o_xyz, 600000);
+            const AlignCloud ac = make_align_cloud(o_xyz, o_rgb, kAlignTarget);
+            for (size_t mi = 0; mi < models.size() && !placed[(size_t)f].placed; mi++) {
+                if (!fits[mi]) continue;
+                ShapeHelp help;
+                help.surface = &part;
+                help.lo = fits[mi]->scale / 1.03;
+                help.hi = fits[mi]->scale * 1.03;
+                sfm::Sim3 Tm;
+                if (!fit_by_shape(geoms[mi], help, (int64_t)mi, log, Tm)) continue;
+                const sfm::Sim3 Ti = refine_icp(geoms[mi], ac, Tm);
+                if (Ti.scale > 0) Tm = Ti;
+                // Rigid, and exact where the model lies on this frame's cloud.
+                const std::vector<float> d = scan_distances(geoms[mi], ac, Tm, 0.25);
+                Vec3 c{0, 0, 0};
+                double n = 0;
+                for (size_t i = 0; i < d.size(); i++)
+                    if (d[i] == d[i]) { c = c + geoms[mi].points[i]; n += 1; }
+                if (n < 100) continue;
+                c = c * (1.0 / n);
+                FramePlacement& p = placed[(size_t)f];
+                p.T.scale = 1.0;
+                p.T.R = sfm::mul(fits[mi]->R, sfm::transpose(Tm.R));
+                p.T.t = sfm::transformPoint(*fits[mi], c) - sfm::mul(p.T.R, sfm::transformPoint(Tm, c));
+                p.placed = true;
+                p.model = (int)mi;
+                by_shape[(size_t)f] = 1;
+            }
+#ifdef SS_TOOL_SFM
+            if (!placed[(size_t)f].placed) {
+                sfm::lidar::ShapeOptions so;
+                so.scale_lo = so.scale_hi = 1.0;
+                so.cancel = cancel;
+                const sfm::lidar::ShapeFit fit = sfm::lidar::fitShape(part, surface0, so);
+                if (fit.ok) {
+                    placed[(size_t)f].T = fit.T;
+                    placed[(size_t)f].T.scale = 1.0;
+                    placed[(size_t)f].placed = true;
+                    by_shape[(size_t)f] = 2;
+                }
+            }
+            // Where the two clouds overlap, their own surfaces say it best.
+            if (placed[(size_t)f].placed) sfm::lidar::settleRigid(part, surface0, 0.3, 0.15, placed[(size_t)f].T);
+#endif
+        }
         auto kept = [&](int f) { return f >= 0 && placed[(size_t)f].placed; };
         for (size_t k = 0; k < n_clouds; k++) {
             const int f = groups.frame[k];
             const std::string name = fs::path(opt.clouds[k]).filename().string();
+            if (spirula::env("LIDAR_SHAPE_LOG") && kept(f)) {
+                const sfm::Sim3& T = placed[(size_t)f].T;
+                std::fprintf(stderr, "frame %s %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g\n",
+                             name.c_str(), T.R[0], T.R[1], T.R[2], T.R[3], T.R[4], T.R[5], T.R[6], T.R[7],
+                             T.R[8], T.t.x, T.t.y, T.t.z);
+            }
             if (f == 0) {
                 log(format(lmsg::frame_reference, {name}));
             } else if (!kept(f)) {
@@ -1056,8 +1350,14 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
             } else {
                 const sfm::Sim3& T = placed[(size_t)f].T;
                 const double ang = std::acos(std::clamp((T.R[0] + T.R[4] + T.R[8] - 1.0) / 2.0, -1.0, 1.0));
-                log(format(lmsg::frame_placed, {name, (long long)placed[(size_t)f].anchors,
-                                                fixed(ang * 180.0 / kPi, 2), fixed(T.t.norm(), 3)}));
+                if (by_shape[(size_t)f] == 1)
+                    log(format(lmsg::frame_placed_model, {name, (long long)placed[(size_t)f].model,
+                                                          fixed(ang * 180.0 / kPi, 2), fixed(T.t.norm(), 3)}));
+                else if (by_shape[(size_t)f] == 2)
+                    log(format(lmsg::frame_placed_cloud, {name, fixed(ang * 180.0 / kPi, 2), fixed(T.t.norm(), 3)}));
+                else
+                    log(format(lmsg::frame_placed, {name, (long long)placed[(size_t)f].anchors,
+                                                    fixed(ang * 180.0 / kPi, 2), fixed(T.t.norm(), 3)}));
             }
         }
         // In place: a cloud's points only ever move down the arrays.
@@ -1101,6 +1401,8 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
     std::vector<double> a_xyz;
     std::vector<uint8_t> a_rgb;
     subset(kAlignDraw, a_xyz, a_rgb, 0x51ED270B);
+    // The scan as plain points, for a model that has to be placed by its shape.
+    const std::vector<Vec3> surface = plain_points(a_xyz, 600000);
     const ScanCloud probe = build_scan_cloud(a_xyz, a_rgb, 2.0);
     const AlignCloud cloud = make_align_cloud(a_xyz, a_rgb, kAlignTarget);
     log(format(lmsg::cloud_read, {(long long)serial, (long long)cloud.size(),
@@ -1112,13 +1414,19 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
     double worst_centre = 0, worst_rot = 0;
     double best_residual = 0;
     size_t largest = 0;
+    bool shape_missed = false;
     for (size_t mi = 0; mi < models.size(); mi++) {
         if (cancelled()) { res.cancelled = true; return res; }
         const ModelGeometry& g = geoms[mi];
         if (g.views.empty()) continue;
         log(format(lmsg::model_head, {(long long)mi, (long long)g.views.size(),
                                       (long long)g.points.size()}));
-        const ModelFit f = fit_model(g, anchors, cloud, probe, opt.mode, (int64_t)mi, log);
+        ShapeHelp help = shape_help(surface, units[mi]);
+        if (shaped[mi]) help.known = &*shaped[mi];
+        // A shape that fitted the first frame nowhere is not tried again.
+        if (unshaped[mi]) help.surface = nullptr;
+        const ModelFit f = fit_model(g, anchors, cloud, probe, opt.mode, (int64_t)mi, log, &help);
+        shape_missed = shape_missed || f.shape_missed || unshaped[mi];
         if (!f.ok) continue;
         if (f.anchors.ok) {
             worst_centre = std::max(worst_centre, f.anchors.centre_err_m);
@@ -1137,7 +1445,9 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
     }
     geoms.clear();
     res.aligned = (int)aligned.size();
-    if (aligned.empty() && !placeable) throw std::runtime_error(lmsg::err_none_aligned.get());
+    if (aligned.empty() && !placeable)
+        throw std::runtime_error(shape_missed && anchors.empty() ? lmsg::err_none_shaped.get()
+                                                                  : lmsg::err_none_aligned.get());
 
     // ---- one model in the scan's frame ----
     ColModel out;

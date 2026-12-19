@@ -77,7 +77,7 @@ struct TopicScan {
     std::vector<int64_t> stamps;    // kept messages in record order, corrected, ns
     // Per message that decodes, in record order: whether it is a kept one.
     std::vector<uint8_t> keep;
-    std::vector<MessageRef> refs;   // cameras: each kept frame's message
+    std::vector<MessageRef> refs;   // cameras and LiDAR: each kept message
 
     // Cameras.
     int width = 0, height = 0;
@@ -87,6 +87,12 @@ struct TopicScan {
     Calibration calib;
     int sync_group = -1;            // cameras stamped together share one
     bool suggested = true;          // false for what looks drawn on: an overlay, a debug view
+
+    // LiDAR: what its first sweeps hold. `lidar_points` 0 is a topic not read
+    // (a 2D LaserScan, a cloud with no x y z).
+    uint32_t lidar_points = 0;
+    bool lidar_timed = false;       // the points carry their own times
+    std::string lidar_fields;
 
     // Sensors.
     std::vector<ImuSample> imu;
@@ -121,6 +127,7 @@ struct BagScan {
     std::vector<int> cameras() const;   // readable camera topics
     std::vector<int> imus() const;      // IMU topics with gyro and accelerometer
     std::vector<int> attitudes() const; // odometry and pose topics whose orientation turns
+    std::vector<int> lidars() const;    // point cloud topics that read, raw sweeps first
     int topic(const std::string& name) const;   // -1 when absent
 };
 
@@ -137,6 +144,9 @@ bool scan_bag(Bag& bag, BagScan& out, std::string& error, const ScanOptions& opt
 int default_imu(const BagScan& s);
 // Whether topic `i` can take the IMU's place: an IMU, odometry or a pose.
 bool imu_role(const BagScan& s, int i);
+// The LiDAR worth following: raw sweeps (not a SLAM's registered output, not
+// radar), the most points a second; -1 for none.
+int default_lidar(const BagScan& s);
 
 // x_a = T x_b for two frames tf joins with fixed edges.
 bool tf_between(const BagScan& s, const std::string& a, const std::string& b, Transform& out);

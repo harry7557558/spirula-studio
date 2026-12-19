@@ -289,9 +289,18 @@ bool SourcePreview::draw_topics(app::BagSelect* bag) {
         if (s->topics[i].role == rb::Role::Gps && !s->topics[i].gps.empty()) first_gps = (int)i;
     if (std::any_of(s->topics.begin(), s->topics.end(), [](const rb::TopicScan& t) { return t.role == rb::Role::Gps; }))
         changed |= sensor_combo(rmsg::gui_gps, *s, rb::Role::Gps, first_gps, sel.gps);
+    // Raw sweeps are followed into a cloud the model is then placed in.
+    if (rb::default_lidar(*s) >= 0) {
+        changed |= sensor_combo(rmsg::gui_lidar, *s, rb::Role::Lidar, rb::default_lidar(*s), sel.lidar);
+        ui::help_on_hover(rmsg::gui_lidar_help);
+        if (sel.lidar != "none" && !_in.tracking && !s->cameras().empty())
+            ui::TextColoredWrapped(kWarn, rmsg::gui_lidar_untracked);
+    }
     ImGui::EndDisabled();
 
-    if (!_bag_choice_error.empty()) ui::TextColoredWrappedRaw(kErr, _bag_choice_error);
+    // No camera is no fault in a bag whose LiDAR is the scan.
+    const bool scan_only = s->cameras().empty() && rb::default_lidar(*s) >= 0 && sel.lidar != "none";
+    if (!_bag_choice_error.empty() && !scan_only) ui::TextColoredWrappedRaw(kErr, _bag_choice_error);
     if (changed && bag) *bag = sel;
     return changed && bag;
 }
@@ -381,7 +390,11 @@ void SourcePreview::draw_bag_details() {
                 if (t.has_orientation) about.push_back(rmsg::gui_has_orientation.get());
                 if (t.imu_in_g) about.push_back(rmsg::gui_accel_in_g.get());
             } else if (t.role == rb::Role::Lidar) {
-                about.push_back(rmsg::lidar_todo.get());
+                about.push_back(t.lidar_points == 0
+                                    ? std::string(rmsg::lidar_unread.get())
+                                    : spirula::i18n::format(t.lidar_timed ? rmsg::lidar_about_timed
+                                                                          : rmsg::lidar_about,
+                                                            {(long long)t.lidar_points}));
             }
             std::string text;
             for (const std::string& a : about) text += (text.empty() ? "" : ", ") + a;

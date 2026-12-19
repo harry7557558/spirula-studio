@@ -130,6 +130,8 @@ struct FrameExtractStats {
     int    encoder_threads = 0;
     int    write_failures = 0;
     std::string manifest;            // a bag's manifest.yaml (app/BagDecode.h); "" otherwise
+    std::string lidar_cloud;         // a bag's LiDAR as a cloud (app/BagLidar.h); "" none
+    int64_t lidar_posed = 0;         // frames the LiDAR's track posed
 };
 
 struct FrameExtractSinks {
@@ -159,6 +161,9 @@ struct FrameExtractSinks {
     // The camera-tracking pass as it goes (app/TrackLive.h), for a panel that
     // draws it; null where nobody is looking.
     TrackLive* tracking = nullptr;
+    // A bag's LiDAR, read before its cameras (app/BagLidar.h): 0 following
+    // its sweeps or 1 building the cloud, and the share of that done.
+    std::function<void(int, double)> ranging;
     // Polled between frames; set it to stop early. Frames already written stay.
     const std::atomic<bool>* cancel = nullptr;
 };

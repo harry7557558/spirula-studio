@@ -1559,7 +1559,10 @@ does.
 | `--sensor-dir D` | where the sensor logs and manifest go |
 | `--topic-model T=M,...` | a camera's lens model by topic or folder (`pano=equirectangular`), for its track and the manifest |
 
-LiDAR topics are listed and not used yet. Masking during extraction is not
+A bag's raw LiDAR is followed into `lidar/<bag>.ply` and its track
+(`--lidar-topic`, `--lidar-imu-topic`; `none` leaves it out), and with `--slam`
+the camera is posed by it; a bag with a LiDAR and no camera is a scan of its
+own ([notes/lidar-slam.md](notes/lidar-slam.md)). Masking during extraction is not
 offered for a bag; mask the extracted frames. The timing rules, the rig test
 and the calibration conversion are in docs/notes/rosbag.md.
 

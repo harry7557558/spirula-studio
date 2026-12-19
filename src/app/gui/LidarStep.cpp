@@ -1,6 +1,9 @@
 #include "app/gui/LidarStep.h"
 
 #include "app/LidarDataset.h"
+#ifdef SS_TOOL_SFM
+#include "app/BagLidar.h"
+#endif
 #include "data/PointCloudFile.h"
 #include "i18n/Message.h"
 #include "i18n/catalog/Lidar.h"
@@ -60,6 +63,7 @@ bool add_scan_photo_inputs(const LidarJob& job, const std::string& workspace,
         const std::vector<std::string> subs = scan_photo_subdirs(job.clouds);
         for (size_t i = 0; i < job.clouds.size(); i++) {
             const std::string& c = job.clouds[i];
+            if (std::find(job.followed.begin(), job.followed.end(), c) != job.followed.end()) continue;
             spirula::cloud::Reader r(c);
             if (!r.e57() || r.e57()->images().empty()) continue;
             const std::string& sub = subs[i];
@@ -128,9 +132,14 @@ bool render_scan_views(const LidarJob& job, const std::string& workspace,
     if (!job.enabled() || job.in_frame) return true;
     auto log = [&](const std::string& s) { prog.note(s, false); };
     try {
-        const bool shared = app::lidar::scans_share_frame(job.clouds);
-        std::vector<std::string> clouds;
+        // A bag's cloud is anchored by the bag's cameras, and is in no other's frame.
+        std::vector<std::string> given;
         for (const std::string& c : job.clouds)
+            if (std::find(job.followed.begin(), job.followed.end(), c) == job.followed.end()) given.push_back(c);
+        if (given.empty()) return true;
+        const bool shared = app::lidar::scans_share_frame(given);
+        std::vector<std::string> clouds;
+        for (const std::string& c : given)
             if (std::find(out.photographed.begin(), out.photographed.end(), c) ==
                 out.photographed.end())
                 clouds.push_back(c);
@@ -148,6 +157,38 @@ bool render_scan_views(const LidarJob& job, const std::string& workspace,
         out.sfm_args.insert(out.sfm_args.end(),
                             {"--camera-model", std::string(kViewsDir) + "=pinhole",
                              "--focal", std::string(kViewsDir) + "=" + kViewsFocal});
+    return true;
+}
+
+bool follow_scan_bags(const LidarJob& job, RunProgress& prog, const std::atomic<bool>& cancel,
+                      std::string& error) {
+    for (const ScanBag& b : job.bags) {
+#ifdef SS_TOOL_SFM
+        prog.enter(Stage::Frames, format(ldmsg::stage_follow, {fs::path(b.bag).filename().string()}));
+        app::BagLidarOptions bo;
+        if (b.lidar != "auto") bo.lidar_topic = b.lidar;
+        if (b.imu != "auto") bo.imu_topic = b.imu;
+        app::BagLidarSinks sinks;
+        sinks.log = [&](const std::string& line) { prog.note(line, false); };
+        sinks.cancel = &cancel;
+        sinks.progress = [&](int pass, double done) {
+            prog.fraction(Stage::Frames, (float)done);
+            prog.detail(Stage::Frames, format(pass == 0 ? ldmsg::slam_progress_follow : ldmsg::slam_progress_cloud,
+                                              {(long long)std::llround(done * 100.0)}));
+        };
+        std::string cloud;
+        bool reused = false;
+        if (!app::follow_bag_cloud(b.bag, fs::path(b.cloud).parent_path().string(), bo, sinks, false, cloud,
+                                   reused, error)) {
+            if (cancel.load()) error = lmsg::err_cancelled.get();
+            return false;
+        }
+        prog.note(format(reused ? ldmsg::slam_reused : ldmsg::slam_wrote, {cloud}), false);
+#else
+        error = ldmsg::slam_not_built.get();
+        return false;
+#endif
+    }
     return true;
 }
 

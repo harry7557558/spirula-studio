@@ -5,8 +5,9 @@ A robot's recording -- a ROS 1 `.bag`, an `.mcap`, or a rosbag2 folder
 GNSS and transforms as timestamped messages. `spirula rosbag <bag>` lists
 them; `spirula sam extract <bag>` and the GUI's dataset preparation turn the
 camera topics into a dataset whose frames the reconstruction and the camera
-tracker time against the IMU exactly as they time a video's. LiDAR topics are
-listed and not used yet (TODO).
+tracker time against the IMU exactly as they time a video's. A raw LiDAR
+topic is followed into a point cloud and a track, with the camera where the
+two move as one rig: [lidar-slam.md](lidar-slam.md).
 
 Code: `src/data/rosbag/` (containers, messages, the scan), `src/app/BagDecode.*`
 (extraction), `src/sfm/core/SensorLog.*` (the sensor sidecar).
