@@ -22,11 +22,11 @@
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
-#include <map>
 #include <mutex>
-#include <set>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace gui {
@@ -97,6 +97,8 @@ public:
     // follows the newest picture it HOLDS (see draw), so a producer that only
     // registers paths never advances the slider.
     void add_loaded(const FilmFrame& f);
+    // Appends `f` and asks the reel's loader thread to decode it when following.
+    void add_wanted(const FilmFrame& f);
     // Replaces the list, keeping the pictures of files still on it: for files
     // moved, split or added after they were registered.
     void relist(std::vector<FilmFrame> frames);
@@ -194,10 +196,11 @@ private:
     bool _atomic_outputs;
     const std::atomic<bool>* _stop;
     std::filesystem::path _dir, _images, _depths;
-    std::set<std::string> _seen;
-    std::map<std::string, std::filesystem::file_time_type> _before;
+    std::unordered_set<std::string> _seen;
+    std::unordered_map<std::string, std::filesystem::file_time_type> _before;
     std::vector<std::string> _ripe;
     std::chrono::steady_clock::time_point _last{};
+    mutable size_t _ext_hint = 0;
 };
 
 }  // namespace gui

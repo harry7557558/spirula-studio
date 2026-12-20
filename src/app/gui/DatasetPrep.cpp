@@ -1577,7 +1577,8 @@ struct SourceFiles {
 };
 
 static bool list_frame_sources(const PrepJob& job, const PrepInput& in, SourceFiles& out,
-                               const std::vector<SourceFile>* transferred = nullptr) {
+                               const std::vector<SourceFile>* transferred = nullptr,
+                               const std::atomic<bool>* cancel = nullptr) {
     std::error_code ec;
     out.root = fs::absolute(in.path, ec).lexically_normal();
     if (ec) return false;
@@ -1601,6 +1602,7 @@ static bool list_frame_sources(const PrepJob& job, const PrepInput& in, SourceFi
         std::vector<fs::path> found;
         for (fs::recursive_directory_iterator it(out.root, fs::directory_options::follow_directory_symlink, ec),
              end; !ec && it != end; it.increment(ec)) {
+            if (cancel && cancel->load()) return false;
             if (image_discovery::skip_ignored(it)) continue;
             if (it->is_directory(ec) && it->path().lexically_normal() == workspace) {
                 it.disable_recursion_pending();
@@ -1620,9 +1622,10 @@ static bool list_frame_sources(const PrepJob& job, const PrepInput& in, SourceFi
 // Names, sizes and modification times, not bytes: reading a multi-GB video
 // before every run took minutes on a slow drive.
 static std::string identify_source(const PrepJob& job, const PrepInput& in,
-                                   const std::vector<SourceFile>* transferred = nullptr) {
+                                   const std::vector<SourceFile>* transferred = nullptr,
+                                   const std::atomic<bool>* cancel = nullptr) {
     SourceFiles src;
-    if (!list_frame_sources(job, in, src, transferred)) return {};
+    if (!list_frame_sources(job, in, src, transferred, cancel)) return {};
     if (!src.fixed.empty()) return src.fixed;
     spirula::Sha256 identity;
     const auto append = [&](const std::string& value) {
@@ -1631,6 +1634,7 @@ static std::string identify_source(const PrepJob& job, const PrepInput& in,
         identity.update(&zero, 1);
     };
     for (const SourceFile& f : src.files) {
+        if (cancel && cancel->load()) return {};
         SourceStamp stamp;
         if (f.copied) stamp = *f.copied;
         else if (!stamp_source(f.at, stamp)) return {};
@@ -1641,8 +1645,9 @@ static std::string identify_source(const PrepJob& job, const PrepInput& in,
     return identity.hex();
 }
 
-std::string frame_source_identity(const PrepJob& job, const PrepInput& in) {
-    return identify_source(job, in);
+std::string frame_source_identity(const PrepJob& job, const PrepInput& in,
+                                  const std::atomic<bool>* cancel) {
+    return identify_source(job, in, nullptr, cancel);
 }
 
 bool snapshot_frame_sources(PrepJob& job, std::string& error) {

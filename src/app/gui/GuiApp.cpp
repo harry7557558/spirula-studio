@@ -184,6 +184,9 @@ void GuiApp::open_render_output_pick(const std::string& start, const std::string
 GuiApp::~GuiApp() = default;
 
 void GuiApp::shutdown() {
+    if (_source_id_cancel) *_source_id_cancel = true;
+    if (_source_id_job.valid()) _source_id_job.wait();
+    if (_ws_probe_job.valid()) _ws_probe_job.wait();
     if (_dense_delete.valid()) _dense_delete.wait();
     save_settings();
     if (!_batch_save.save(_batch)) {
