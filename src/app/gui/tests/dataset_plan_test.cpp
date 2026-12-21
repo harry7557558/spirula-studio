@@ -2171,17 +2171,20 @@ int main() {
         maybe_default_dual_fisheye(j.inputs, camera_groups(j.inputs), j, kRigFirstShared);
         expect(j.inputs[0].rig_dual_fisheye && j.inputs[1].rig_dual_fisheye,
                "two 1-track dual-fisheye videos on a shared rig default to dual-fisheye");
-#ifdef SS_TOOL_SFM
-        const std::vector<sfm::RigDef> rigs = SfmRunner::build_rigs(j, nullptr);
-        expect(rigs.size() == 1 && rigs[0].kind == "dual-fisheye" &&
-                   rigs[0].members.size() == 2 && rigs[0].members[0].prefix == "VID_00" &&
-                   rigs[0].members[1].prefix == "VID_10",
-               "shared rig of two 1-track videos builds a dual-fisheye rig");
-        j.inputs[0].rig_dual_fisheye = j.inputs[1].rig_dual_fisheye = false;
-        const std::vector<sfm::RigDef> free_rigs = SfmRunner::build_rigs(j, nullptr);
-        expect(free_rigs.size() == 1 && free_rigs[0].kind != "dual-fisheye",
-               "unchecking dual-fisheye leaves a free rig");
-#endif
+        PrepInput other;
+        other.path = "other.mp4";
+        other.subdir = "other";
+        other.is_video = true;
+        other.video_tracks = 1;
+        other.rig = kRigFirstShared + 1;
+        j.inputs.push_back(other);
+        const auto groups = camera_groups(j.inputs);
+        set_camera_group_rig(j.inputs, groups, groups[1], other.rig);
+        maybe_default_dual_fisheye(j.inputs, groups, j, other.rig);
+        expect(j.inputs[0].rig == kRigFirstShared && j.inputs[1].rig == other.rig &&
+                   !j.inputs[0].rig_dual_fisheye && !j.inputs[1].rig_dual_fisheye &&
+                   !j.inputs[2].rig_dual_fisheye,
+               "moving one lens clears the old geometry without applying it to the new pair");
         // Sequential takes of one 2-track file match internally, not across files.
         PrepJob takes;
         takes.video_fps = 2.0f;

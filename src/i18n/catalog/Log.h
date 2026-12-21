@@ -4854,19 +4854,34 @@ SS_MSG(finish_cmd_busy,
     TR("Bitiş komutu zaten çalışıyor; bu çalıştırılmadı."));
 
 SS_MSG(warn_rig_video_unsynced,
-    EN("warning: rig {0} spans separate videos with per-file selection; use sharpness window 1 at fixed fps so frames pair"),
-    JA("警告: リグ {0} の別動画がそれぞれフレームを選んでいます。一致させるには固定 fps でシャープネス窓 1 にしてください"),
-    ZH_HANS("警告：相机组 {0} 跨越各自选帧的多个视频；请使用固定帧率和清晰度窗口 1 使帧名配对"),
-    ZH_HANT("警告：相機組 {0} 跨越多個各自選格的影片；請使用固定幀率與清晰度視窗 1 以配對幀名"),
-    KO("경고: 리그 {0}의 여러 영상이 각자 프레임을 고릅니다. 짝을 맞추려면 고정 fps 에 선명도 창 1 을 쓰세요"),
-    DE("Warnung: Rig {0} nutzt getrennte Videos mit eigener Auswahl; feste fps und Schärfefenster 1 wählen zum Paaren"),
-    FR("avertissement : le rig {0} mêle des vidéos à choix séparé ; utilisez fps fixe et fenêtre 1 pour appairer"),
-    ES("aviso: el rig {0} usa vídeos con selección propia; usa fps fijo y ventana 1 para emparejar"),
-    PT("aviso: o rig {0} usa vídeos com seleção própria; use fps fixo e janela 1 para parear"),
-    IT("avviso: il rig {0} usa video con scelta propria; usa fps fisso e finestra 1 per accoppiare"),
-    NL("waarschuwing: rig {0} heeft aparte video's met eigen selectie; gebruik vaste fps en venster 1 om te paren"),
-    RU("предупреждение: риг {0} охватывает видео с раздельным выбором; для пар используйте фикс. fps и окно 1"),
-    TR("uyarı: düzenek {0} ayrı seçilen videoları içerir; eşleşme için sabit fps ve pencere 1 kullanın"));
+    EN("Rig {0}: use synchronized videos with matching source fps. Set fixed extraction fps and sharpness window 1."),
+    JA("リグ {0}: 撮影 fps が同じ同期済み動画を使い、抽出 fps を固定してシャープネス窓を 1 にしてください。"),
+    ZH_HANS("相机组 {0}：使用原始帧率相同的同步视频，固定提取帧率并将清晰度窗口设为 1。"),
+    ZH_HANT("相機組 {0}：使用原始幀率相同的同步影片，固定擷取幀率並將清晰度視窗設為 1。"),
+    KO("리그 {0}: 원본 fps가 같은 동기화된 영상을 쓰세요. 추출 fps를 고정하고 선명도 창을 1로 설정하세요."),
+    DE("Rig {0}: synchrone Videos mit gleicher Quellrate nutzen. Feste Entnahmerate und Schärfefenster 1 wählen."),
+    FR("Rig {0} : vidéos synchronisées à la même cadence source. Cadence d’extraction fixe et fenêtre de netteté à 1."),
+    ES("Rig {0}: usa vídeos sincronizados con la misma tasa de origen. Fija la tasa de extracción y la ventana en 1."),
+    PT("Rig {0}: use vídeos sincronizados com a mesma taxa na origem. Fixe a taxa de extração e a janela em 1."),
+    IT("Rig {0}: usa video sincronizzati con gli stessi fps all’origine. Imposta fps di estrazione fissi e finestra a 1."),
+    NL("Rig {0}: gebruik synchrone video's met gelijke bron-fps. Stel vaste extractie-fps en scherptevenster 1 in."),
+    RU("Риг {0}: нужны синхронные видео с одной частотой. Задайте фиксированную частоту отбора и окно резкости 1."),
+    TR("Düzenek {0}: kaynak fps’si aynı, eşzamanlı videolar kullanın. Çıkarma fps’sini sabitleyin, netlik penceresini 1 yapın."));
+
+SS_MSG(err_rig_video_timing,
+    EN("Frame timing differs on rig {0}. Use synchronized videos with matching source fps and settings, or split the rig."),
+    JA("リグ {0} のフレーム時刻が異なります。撮影 fps と抽出設定が同じ同期済み動画を使うか、リグを分けてください。"),
+    ZH_HANS("相机组 {0} 的帧时间不一致。请使用原始帧率和提取设置相同的同步视频，或拆分相机组。"),
+    ZH_HANT("相機組 {0} 的幀時間不一致。請使用原始幀率及擷取設定相同的同步影片，或拆分相機組。"),
+    KO("리그 {0}의 프레임 타이밍이 다릅니다. 원본 fps와 추출 설정이 같은 동기화된 영상을 쓰거나 리그를 나누세요."),
+    DE("Bildzeiten in Rig {0} weichen ab. Synchrone Videos mit gleicher Quellrate und Entnahme nutzen oder Rig teilen."),
+    FR("Rig {0} : temps d’image différents. Utilisez des vidéos synchronisées de même cadence et réglages, ou scindez le rig."),
+    ES("Rig {0}: los tiempos difieren. Usa vídeos sincronizados con la misma tasa de origen y ajustes, o separa el rig."),
+    PT("Rig {0}: os tempos dos quadros diferem. Use vídeos sincronizados com a mesma taxa e ajustes ou divida o rig."),
+    IT("Rig {0}: i tempi dei fotogrammi differiscono. Usa video sincronizzati con stessi fps e impostazioni o dividi il rig."),
+    NL("Beeldtijden wijken af in rig {0}. Gebruik synchrone video's met gelijke bron-fps en extractie of splits de rig."),
+    RU("Риг {0}: время кадров различается. Используйте синхронные видео с одной частотой и настройками или разделите риг."),
+    TR("Düzenek {0}: kare zamanları farklı. Kaynak fps ve çıkarma ayarları aynı eşzamanlı videolar kullanın ya da düzeneği bölün."));
 
 }  // namespace log
 }  // namespace msg

@@ -714,6 +714,10 @@ void GuiApp::draw_dataset_source() {
     if (remove >= 0 && !native_work_busy()) {
         close_native_previews();
         close_splat();
+        const auto groups = camera_groups(_sources);
+        for (const CameraGroup& group : groups)
+            if (group.input == (size_t)remove)
+                set_camera_group_rig(_sources, groups, group, kRigNone);
         _sources.erase(_sources.begin() + remove);
         _source_path_edits.erase(_source_path_edits.begin() + remove);
         mark_source_metadata_dirty();

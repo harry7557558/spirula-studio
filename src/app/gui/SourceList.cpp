@@ -134,10 +134,9 @@ void set_packed_lenses(PrepInput& s, int width, int height, bool unstitched) {
     if (named) {
         s.packed_lenses = lenses;
     } else if (lenses >= 2) {
-        // Not known by its name, so make_source gave it a flat lens unless
-        // its extension already carried a fisheye default.
+        const bool uses_default = s.camera_model.empty() || s.camera_model == default_lens(s);
         s.packed_lenses = lenses;
-        if (s.camera_model.empty()) s.camera_model = default_lens(s);
+        if (uses_default) s.camera_model = default_lens(s);
     }
     if (s.packed_lenses >= 2) s.rig = kRigOwn;
 }
@@ -315,9 +314,11 @@ void guess_source_rigs(std::vector<PrepInput>& sources, bool force) {
 
     const std::vector<int> rig = guess_rigs(folders);
     for (size_t k = 0; k < rows.size(); k++) {
-        int& r = group_rig(sources, groups[rows[k]]);
-        if (rig[k] >= 0 && rig[k] < kRigShared) r = kRigFirstShared + rig[k];
-        else if (force && r >= kRigFirstShared) r = kRigNone;
+        const CameraGroup& group = groups[rows[k]];
+        if (rig[k] >= 0 && rig[k] < kRigShared)
+            set_camera_group_rig(sources, groups, group, kRigFirstShared + rig[k]);
+        else if (force && group_rig(sources, group) >= kRigFirstShared)
+            set_camera_group_rig(sources, groups, group, kRigNone);
     }
 }
 
@@ -616,6 +617,35 @@ void normalize_source_fps(std::vector<PrepInput>& sources, float& video_fps) {
         s.fps = 0.0f;
         break;
     }
+}
+
+void fix_rig_video_sync(std::vector<PrepInput>& sources, PrepJob& prep, int rig_id) {
+    const auto videos = shared_rig_videos(sources, prep, rig_id);
+    if (videos.empty()) return;
+    prep.sharp_window = 1;
+    prep.track_camera = false;
+    prep.adaptive_fps = false;
+    if (!shared_rig_video_sync(sources, prep, rig_id).mismatched_fps) return;
+
+    std::vector<float> rates;
+    rates.reserve(sources.size());
+    for (size_t i = 0; i < sources.size(); ++i)
+        rates.push_back(input_fps(sources, prep.video_fps, i));
+    for (size_t i : videos) {
+        if (rates[i] <= 0.0f) continue;
+        const float target = rates[i];
+        for (size_t row : videos) rates[row] = target;
+        break;
+    }
+    float above = std::max(prep.video_fps, 0.0f);
+    for (size_t i = 0; i < sources.size(); ++i) {
+        PrepInput& in = sources[i];
+        if (std::binary_search(videos.begin(), videos.end(), i) ||
+            (in.is_video && in.fps == 0.0f && rates[i] != above))
+            in.fps = rates[i] == above ? 0.0f : rates[i] > 0.0f ? rates[i] : kFpsEveryFrame;
+        if (in.fps != 0.0f) above = std::max(in.fps, 0.0f);
+    }
+    normalize_source_fps(sources, prep.video_fps);
 }
 
 

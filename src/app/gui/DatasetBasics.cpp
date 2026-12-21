@@ -705,18 +705,11 @@ void GuiApp::draw_source_cameras() {
                 }
                 int idx = (int)(std::find(ids.begin(), ids.end(), rig) - ids.begin());
                 if (idx >= (int)ids.size()) idx = 0;
-                const int prev_rig = rig;
                 if (ui::BeginComboRaw("##rig", items[(size_t)idx])) {
                     for (size_t j = 0; j < items.size(); ++j) {
-                        if (ui::SelectableRaw(items[j], (int)j == idx)) {
-                            rig = ids[j];
-                            if (rig != prev_rig) {
-                                if (rig == kRigNone)
-                                    group_rig_dual_fisheye(_sources, g) = false;
-                                else
-                                    maybe_default_dual_fisheye(_sources, groups, _sfm_job.prep,
-                                                               rig);
-                            }
+                        if (ui::SelectableRaw(items[j], (int)j == idx) && rig != ids[j]) {
+                            set_camera_group_rig(_sources, groups, g, ids[j]);
+                            maybe_default_dual_fisheye(_sources, groups, _sfm_job.prep, rig);
                         }
                         ui::help_on_hover(ids[j] == kRigNone ? smsg::rig_none_help
                                           : ids[j] == kRigOwn ? smsg::rig_own_help
@@ -744,31 +737,6 @@ void GuiApp::draw_source_cameras() {
         normalize_source_lenses(_sources, _sfm_job.camera_model);
         normalize_source_fps(_sources, _sfm_job.prep.video_fps);
     }
-}
-
-static void fix_rig_video_sync(std::vector<PrepInput>& sources, PrepJob& prep,
-                               int rig_id) {
-    const bool fix_fps = shared_rig_video_sync(sources, prep, rig_id).mismatched_fps;
-    prep.sharp_window = 1;
-    prep.track_camera = false;
-    prep.adaptive_fps = false;
-    if (!fix_fps) return;
-    float target = -1.0f;
-    for (size_t i = 0; i < sources.size(); i++) {
-        const PrepInput& in = sources[i];
-        if (!in.is_video || in.is_bag || in.rig != rig_id) continue;
-        const float fps = input_fps(sources, prep.video_fps, i);
-        if (fps > 0.0f) {
-            target = fps;
-            break;
-        }
-    }
-    if (!(target > 0.0f)) return;
-    for (PrepInput& in : sources) {
-        if (!in.is_video || in.is_bag || in.rig != rig_id) continue;
-        in.fps = std::fabs(target - prep.video_fps) < 1e-4f ? -1.0f : target;
-    }
-    normalize_source_fps(sources, prep.video_fps);
 }
 
 // Two folders on one rig may be the two lenses of one dual-fisheye camera

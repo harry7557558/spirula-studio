@@ -288,6 +288,9 @@ inline bool& group_rig_dual_fisheye(std::vector<PrepInput>& in, const CameraGrou
     return g.sub < 0 ? in[g.input].rig_dual_fisheye
                      : in[g.input].subcameras[(size_t)g.sub].rig_dual_fisheye;
 }
+void set_camera_group_rig(std::vector<PrepInput>& inputs,
+                          const std::vector<CameraGroup>& groups,
+                          const CameraGroup& group, int rig);
 
 // Where a row's settings are stored.
 inline std::string& group_model(std::vector<PrepInput>& in, const CameraGroup& g) {
@@ -836,6 +839,8 @@ struct SharedRigVideoSync {
 };
 SharedRigVideoSync shared_rig_video_sync(const std::vector<PrepInput>& inputs,
                                          const PrepJob& settings, int rig_id);
+std::vector<size_t> shared_rig_videos(const std::vector<PrepInput>& inputs,
+                                       const PrepJob& settings, int rig_id);
 // Default rig_dual_fisheye when assigning two single-track dual-fisheye videos to a shared rig.
 void maybe_default_dual_fisheye(std::vector<PrepInput>& sources,
                                 const std::vector<CameraGroup>& groups,
