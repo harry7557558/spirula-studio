@@ -9,6 +9,8 @@
 #include <utility>
 #include <vector>
 
+#include "sfm/ba/CpuParallel.h"
+
 namespace sfm {
 
 struct RansacOptions {
@@ -19,6 +21,10 @@ struct RansacOptions {
     double min_inlier_ratio = 0.0;   // give up early if clearly below this
     unsigned seed = 0;
     int lo_iters = 10;               // local-optimization refit rounds
+    // > 1: trials are scored ahead on so many of the CPU pool's threads, for
+    // the answer one thread gives. Not from inside a pool task, nor with a
+    // minimal solver or a residual that keeps state.
+    int workers = 1;
     void (*check_interrupt)() = nullptr;
 };
 
@@ -106,6 +112,47 @@ RansacReport<Model> loransac(int n, int min_samples, const Fit& fit, const Refit
         }
     };
 
+    auto drawSample = [&](std::vector<int>& sample) {
+        sample.clear();
+        while ((int)sample.size() < min_samples) {
+            int idx = uni(rng);
+            if (std::find(sample.begin(), sample.end(), idx) == sample.end()) sample.push_back(idx);
+        }
+    };
+
+    // Trials [ahead_from, + ahead.size()), scored but not yet judged.
+    struct Scored {
+        Model model;
+        int count;
+        double score;
+    };
+    std::vector<std::vector<Scored>> ahead;
+    std::vector<std::vector<int>> samples;
+    int ahead_from = 0;
+    const bool pooled = opt.workers > 1 && !HasPrepare<Res, Model>::value;
+    auto scoreAhead = [&](int from, int max_trials) {
+        constexpr int kBatch = 64, kRun = 5;
+        const int wanted = from < opt.min_num_trials ? opt.min_num_trials - from : kBatch;
+        const int batch = std::min(wanted, max_trials - from);
+        samples.resize(batch);
+        for (std::vector<int>& s : samples) drawSample(s);
+        ahead.assign(batch, {});
+        ahead_from = from;
+        bacpu::Pool::get().run((batch + kRun - 1) / kRun, opt.workers, [&](int task, int) {
+            std::vector<char> mask;
+            // What an earlier trial of this run reached, the incumbent will have by then.
+            int need = best.num_inliers;
+            for (int k = task * kRun; k < std::min(batch, (task + 1) * kRun); k++)
+                for (const Model& m : fit(samples[k])) {
+                    int count = 0;
+                    const double score = scoreModel(m, n, thr2, res, mask, count, need);
+                    if (count < 0) continue;
+                    need = std::max(need, count);
+                    ahead[k].push_back({m, count, score});
+                }
+        });
+    };
+
     std::vector<int> lo_idx;
     auto localOptimize = [&](int rounds) {
         for (int it = 0; it < rounds; it++) {
@@ -126,13 +173,16 @@ RansacReport<Model> loransac(int n, int min_samples, const Fit& fit, const Refit
     sample.reserve(min_samples);
     for (; trial < max_trials; trial++) {
         if (opt.check_interrupt && trial % 32 == 0) opt.check_interrupt();
-        sample.clear();
-        while ((int)sample.size() < min_samples) {
-            int idx = uni(rng);
-            if (std::find(sample.begin(), sample.end(), idx) == sample.end()) sample.push_back(idx);
-        }
         const int before = best.num_inliers;
-        for (const Model& m : fit(sample)) consider(m);
+        if (pooled) {
+            if (trial == ahead_from + (int)ahead.size()) scoreAhead(trial, max_trials);
+            for (const Scored& s : ahead[trial - ahead_from])
+                if (s.count > best.num_inliers || (s.count == best.num_inliers && s.score < best.score))
+                    consider(s.model);
+        } else {
+            drawSample(sample);
+            for (const Model& m : fit(sample)) consider(m);
+        }
         // Improving the incumbent here lowers the confidence-bound trial count.
         if (opt.lo_iters > 0 && best.num_inliers > before && best.success) localOptimize(1);
 

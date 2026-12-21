@@ -374,6 +374,7 @@ void GuiApp::draw_new_dataset() {
     // What the run says about itself, read before the layout is decided:
     // whether there is anything to show is what decides whether the screen is
     // one column or two.
+    sync_run_views();
     poll_sfm_progress();
     poll_dense_progress();
     // The memory of the steps that can run out of it -- mapping and dense --
@@ -424,7 +425,7 @@ void GuiApp::draw_new_dataset() {
             _layout_dirty = true;
         }
         ImGui::BeginGroup();
-        if (running || preview_has_content()) draw_dataset_steps();
+        if (running || (_run_ws == _workspace && preview_has_content())) draw_dataset_steps();
         if (!running && !source_preview_available() && !run_preview_available()) {
             _source_view.pause();
             ImGui::BeginChild("##dsEmptyPreview", ImVec2(0, col_h));

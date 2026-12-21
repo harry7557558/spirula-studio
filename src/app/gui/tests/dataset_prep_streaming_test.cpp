@@ -4,6 +4,7 @@
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/Subprocess.h"
 #include "i18n/catalog/Data.h"
+#include "i18n/catalog/Log.h"
 #include "nn/Device.h"
 #include "core/BufferedFile.h"
 #include "core/Sha256.h"
@@ -179,7 +180,9 @@ void synced_rig_extract(const fs::path& a, const fs::path& b, const fs::path& ro
         gui::DatasetPrep prep(&progress, {}, cancel);
         gui::PrepResult out;
         std::string error;
-        check(prep.run(job, out, error), std::string(name) + ": " + error);
+        const bool ok = prep.run(job, out, error);
+        check(ok, std::string(name) + ": " + error);
+        if (!ok) return;
         auto stems = [&](const char* dir) {
             std::vector<std::string> names;
             for (const auto& entry : fs::directory_iterator(root / name / "images" / dir))
@@ -193,6 +196,46 @@ void synced_rig_extract(const fs::path& a, const fs::path& b, const fs::path& ro
     };
     run_mode("fixed_window", false);
     run_mode("adaptive_window", true);
+}
+
+void shared_rig_timing(const fs::path& video, const fs::path& root) {
+    const fs::path other = root / "other-rate.mkv";
+    const std::atomic<bool> cancel{false};
+    int rc = gui::run_process({"ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi",
+                              "-i", "testsrc2=size=256x256:rate=24", "-frames:v", "48",
+                              "-c:v", "ffv1", other.string()}, "", {}, cancel);
+    check(rc == 0, "create the 24 FPS rig member");
+    if (rc != 0) return;
+
+    gui::PrepJob job;
+    job.workspace = (root / "shared-rig").string();
+    job.resume = false;
+    job.force_external_decode = true;
+    job.sharp_window = 1;
+    job.max_frames = 4;
+    for (const char* name : {"left", "right"}) {
+        gui::PrepInput& in = job.inputs.emplace_back();
+        in.path = video.string();
+        in.subdir = name;
+        in.is_video = true;
+        in.rig = gui::kRigFirstShared;
+    }
+    job.inputs.back().path = other.string();
+    gui::RunProgress progress;
+    gui::DatasetPrep prep(&progress, {}, cancel);
+    gui::PrepResult result;
+    std::string error;
+    check(!prep.run(job, result, error) &&
+              error == spirula::i18n::format(spirula::i18n::msg::log::err_rig_video_timing, {"A"}) &&
+              !fs::exists(job.workspace),
+          "mixed source rates are rejected before extracting frames");
+
+    job.inputs.back().path = video.string();
+    error.clear();
+    const bool ok = prep.run(job, result, error);
+    const fs::path images = fs::path(job.workspace) / "images";
+    check(ok && fs::exists(images / "left/00015.jpg") && fs::exists(images / "right/00015.jpg"),
+          "matching source rates keep the same stems: " + error);
 }
 
 constexpr int photo_width = 128;
@@ -574,10 +617,11 @@ int main(int argc, char** argv) {
         const int rc_alt = gui::run_process(
             {"ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
              "-i", "testsrc=size=256x256:rate=30", "-frames:v", "60",
-             "-c:v", "ffv1", alt_video.string()},
+             "-pix_fmt", "yuv420p", "-c:v", "ffv1", alt_video.string()},
             "", [&](const std::string& line) { alt_out += line + "\n"; }, cancel);
         check(rc_alt == 0, "create second synthetic video for rig sync test: " + alt_out);
         if (rc_alt == 0) synced_rig_extract(video, alt_video, root / "synced_rig");
+        shared_rig_timing(video, root);
     }
     fs::remove_all(root);
     return failures == 0 ? 0 : 1;

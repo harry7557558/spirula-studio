@@ -1316,40 +1316,111 @@ std::string input_lens(const std::vector<PrepInput>& inputs, size_t at, const st
     return fallback;
 }
 
+void set_camera_group_rig(std::vector<PrepInput>& inputs,
+                          const std::vector<CameraGroup>& groups,
+                          const CameraGroup& group, int rig) {
+    int& current = group_rig(inputs, group);
+    if (current == rig) return;
+    for (const CameraGroup& row : groups) {
+        const int row_rig = group_rig(inputs, row);
+        if ((row_rig >= kRigFirstShared || (row_rig == kRigOwn && row.input == group.input)) &&
+            (row_rig == current || row_rig == rig))
+            group_rig_dual_fisheye(inputs, row) = false;
+    }
+    group_rig_dual_fisheye(inputs, group) = false;
+    current = rig;
+}
+
+std::vector<size_t> shared_rig_videos(const std::vector<PrepInput>& inputs,
+                                       const PrepJob& settings, int rig_id) {
+    if (rig_id < kRigFirstShared) return {};
+    struct Part {
+        size_t input = 0;
+        std::vector<std::string> dirs;
+    };
+    std::vector<Part> parts;
+    for (size_t i = 0; i < inputs.size(); i++) {
+        const PrepInput& in = inputs[i];
+        std::vector<std::string> dirs;
+        if (in.subcameras.empty()) {
+            if (in.rig == rig_id) {
+                dirs = lens_dirs(settings.pano, in);
+                if (dirs.empty()) dirs.push_back("");
+            }
+        } else {
+            for (const SubCamera& sc : in.subcameras)
+                if (sc.rig == rig_id) dirs.push_back(sc.rel);
+        }
+        if (!dirs.empty()) parts.push_back({i, std::move(dirs)});
+    }
+    // Sequential takes from the same multi-lens file pair frames within each file.
+    bool same = parts.size() > 1 && parts[0].dirs.size() > 1;
+    for (const Part& p : parts) same = same && p.dirs == parts[0].dirs;
+    if (same) return {};
+
+    std::vector<size_t> videos;
+    for (const Part& p : parts)
+        if (inputs[p.input].is_video && !inputs[p.input].is_bag)
+            videos.push_back(p.input);
+    if (videos.size() < 2) return {};
+    return videos;
+}
+
+SharedRigVideoSync shared_rig_video_sync(const std::vector<PrepInput>& inputs,
+                                         const PrepJob& settings, int rig_id) {
+    SharedRigVideoSync out;
+    const auto videos = shared_rig_videos(inputs, settings, rig_id);
+    if (videos.empty()) return out;
+
+    bool all_every = true;
+    const float fps0 = std::max(0.0f, input_fps(inputs, settings.video_fps, videos[0]));
+    for (size_t idx : videos) {
+        const float fps = std::max(0.0f, input_fps(inputs, settings.video_fps, idx));
+        const bool every = !settings.track_camera && !(fps > 0.0f);
+        all_every = all_every && every;
+        if ((fps0 > 0.0f) != (fps > 0.0f) || std::fabs(fps - fps0) > 1e-4f)
+            out.mismatched_fps = true;
+    }
+    if (!all_every &&
+        (settings.sharp_window > 1 || settings.track_camera || settings.adaptive_fps))
+        out.per_file_selection = true;
+#ifdef SS_BUILD_SAM
+    if (out.per_file_selection && settings.sync_tracks) {
+        for (const SyncedVideoRig& rig : synced_video_rigs(inputs, settings))
+            if (rig.rig_id == rig_id) out.per_file_selection = false;
+    }
+#endif
+    return out;
+}
+
+void maybe_default_dual_fisheye(std::vector<PrepInput>& sources,
+                                const std::vector<CameraGroup>& groups,
+                                const PrepJob& prep, int rig_id) {
+    if (rig_id < kRigFirstShared) return;
+    std::vector<size_t> rows;
+    for (size_t i = 0; i < groups.size(); i++) {
+        if (group_rig(sources, groups[i]) != rig_id) continue;
+        const PrepInput& in = sources[groups[i].input];
+        if (groups[i].sub >= 0 || !in.is_video || in.is_bag || in.video_tracks != 1 ||
+            in.active_lens >= 0 || in.pano360.valid() ||
+            in.packed_lenses >= 2 || !is_dual_fisheye_path(in.path) ||
+            lens_dirs(prep, in).size() > 1)
+            return;
+        rows.push_back(i);
+    }
+    if (rows.size() != 2) return;
+    for (size_t r : rows) group_rig_dual_fisheye(sources, groups[r]) = true;
+}
+
+
 std::vector<SyncedVideoRig> synced_video_rigs(const std::vector<PrepInput>& inputs,
                                               const PrepJob& settings) {
     std::vector<SyncedVideoRig> out;
     for (int rig_id = kRigFirstShared; rig_id < kRigFirstShared + kRigShared; rig_id++) {
-        struct Part {
-            size_t input = 0;
-            std::vector<std::string> dirs;
-        };
-        std::vector<Part> parts;
-        for (size_t i = 0; i < inputs.size(); i++) {
-            const PrepInput& in = inputs[i];
-            std::vector<std::string> dirs;
-            if (in.subcameras.empty()) {
-                if (in.rig == rig_id) {
-                    dirs = lens_dirs(settings.pano, in);
-                    if (dirs.empty()) dirs.push_back("");
-                }
-            } else {
-                for (const SubCamera& sc : in.subcameras)
-                    if (sc.rig == rig_id) dirs.push_back(sc.rel);
-            }
-            if (!dirs.empty()) parts.push_back({i, std::move(dirs)});
-        }
-        // Sequential takes from the same multi-lens file match internally, not across files.
-        bool same = parts.size() > 1 && parts[0].dirs.size() > 1;
-        for (const Part& p : parts) same = same && p.dirs == parts[0].dirs;
-        if (same) continue;
-
-        std::vector<size_t> videos;
-        for (const Part& p : parts) {
-            const PrepInput& in = inputs[p.input];
-            if (in.is_video && !in.is_bag && in.subcameras.empty())
-                videos.push_back(p.input);
-        }
+        std::vector<size_t> videos = shared_rig_videos(inputs, settings, rig_id);
+        if (std::any_of(videos.begin(), videos.end(),
+                        [&](size_t i) { return !inputs[i].subcameras.empty(); }))
+            continue;
         if (videos.size() < 2) continue;
 
         const float fps0 = std::max(0.0f, input_fps(inputs, settings.video_fps, videos[0]));
@@ -1833,7 +1904,6 @@ int DatasetPrep::exec(
     }, _cancel);
 }
 
-#ifdef SS_BUILD_SAM
 struct FrameSourceInfo {
     double fps = 0.0;
     int64_t frames = 0;
@@ -1879,7 +1949,52 @@ static bool probe_frame_source(const PrepJob& job, const PrepInput& in,
             : probe_error.empty() ? "no video track" : probe_error;
     return false;
 }
-#endif
+
+static bool same_path(const std::string& a, const std::string& b) {
+    std::error_code ec;
+    return fs::absolute(a, ec).lexically_normal() == fs::absolute(b, ec).lexically_normal();
+}
+
+static const PrepCapture* recorded_capture(const PrepJob& job, const PrepInput& in) {
+    for (const PrepCapture& capture : job.recorded_captures)
+        if (capture.subdir == in.subdir && same_path(capture.path, in.path))
+            return &capture;
+    return nullptr;
+}
+
+static bool check_shared_rig_timing(const PrepJob& job, const std::vector<bool>& kept_frames,
+                                    const std::atomic<bool>& cancel,
+                                    std::string& error) {
+    for (int letter = 0; letter < kRigShared; ++letter) {
+        const auto videos = shared_rig_videos(job.inputs, job, kRigFirstShared + letter);
+        double rate = 0.0, offset = 0.0;
+        for (size_t i : videos) {
+            const PrepInput& in = job.inputs[i];
+            PrepCapture capture = video_capture(job, in, kStreamingFrameExtraction);
+            if (kept_frames[i]) {
+                if (const PrepCapture* saved = recorded_capture(job, in))
+                    capture = *saved;
+            }
+            double fps = capture.fps;
+            if (!(fps > 0.0)) {
+                FrameSourceInfo source;
+                if (!probe_frame_source(job, in, source, cancel, error)) return false;
+                fps = source.fps;
+            }
+            if (!(fps > 0.0) ||
+                (rate > 0.0 && (std::fabs(rate - fps) > 1e-4 ||
+                                std::fabs(offset - capture.time_offset) > 1e-6))) {
+                error = fmt(lmsg::err_rig_video_timing, {rig_letter(letter)});
+                return false;
+            }
+            if (rate == 0.0) {
+                rate = fps;
+                offset = capture.time_offset;
+            }
+        }
+    }
+    return true;
+}
 
 int64_t DatasetPrep::estimate_frames(const PrepJob& job, const PrepInput& in,
                                      const std::string& images) {
@@ -1953,7 +2068,6 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
 #endif
     const fs::path ws = job.workspace;
     std::error_code ec;
-    fs::create_directories(ws, ec);
     if (job.inputs.empty()) {
         error = lmsg::err_nothing_to_prepare.get();
         return false;
@@ -1963,6 +2077,7 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
     for (PrepInput& in : job.inputs)
         if (!in.is_video) in.heif = folder_has_heif(in.path);
     if (job.source_identity.empty() && !snapshot_frame_sources(job, error)) return false;
+    std::vector<bool> kept_frames(job.inputs.size(), false);
     if (job.resume && !job.redo_frames) {
         const DatasetRecord record = read_dataset_record(job.workspace);
         const StepRecord& frames = record.step(Step::Frames);
@@ -1972,6 +2087,7 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
                 own_images(job, in, under((ws / "images").string(), in.subdir).string(), "")
                     .empty())
                 continue;
+            kept_frames[i] = true;
             const std::string scope = in.subdir.empty() ? "." : in.subdir;
             const bool identified = std::any_of(frames.fields.begin(), frames.fields.end(),
                 [&](const StepField& field) {
@@ -1984,6 +2100,8 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
             }
         }
     }
+    if (!check_shared_rig_timing(job, kept_frames, _cancel, error)) return false;
+    fs::create_directories(ws, ec);
 
     // Software decoding still shares GPU frame selection with native decoding.
 #ifdef SS_BUILD_SAM
@@ -2168,6 +2286,12 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
                 return false;
         std::vector<bool> extracted(job.inputs.size(), false);
 #endif
+        if (job.make_frames) {
+            for (int letter = 0; letter < kRigShared; letter++)
+                if (shared_rig_video_sync(job.inputs, job, kRigFirstShared + letter).any())
+                    log(fmt(lmsg::warn_rig_video_unsynced, {rig_letter(letter)}),
+                        /*detail=*/false);
+        }
         for (size_t i = 0; i < job.inputs.size(); i++) {
             const PrepInput& in = job.inputs[i];
             Prepared& p = per[i];
@@ -2606,6 +2730,7 @@ bool DatasetPrep::run(const PrepJob& job_in, PrepResult& out, std::string& error
             if (fs::is_regular_file(fs::path(out.mask_dir) / mask_rel, mec))
                 ff.mask_path = (fs::path(out.mask_dir) / mask_rel).string();
             if (ff.mask_path.empty()) continue;
+            ff.mask_flipped = out.mask_dir_flipped;
             listed.push_back(std::move(ff));
         }
         _films.masks->relist(std::move(listed));
@@ -2641,11 +2766,6 @@ PrepCapture video_capture(const PrepJob& job, const PrepInput& in, bool source_i
 }
 
 
-static bool same_path(const std::string& a, const std::string& b) {
-    std::error_code ec;
-    return fs::absolute(a, ec).lexically_normal() == fs::absolute(b, ec).lexically_normal();
-}
-
 bool DatasetPrep::extract_video(const PrepJob& job, const PrepInput& in,
                                 const std::string& images, PrepResult& out,
                                 std::string& error) {
@@ -2662,12 +2782,8 @@ bool DatasetPrep::extract_video(const PrepJob& job, const PrepInput& in,
                 if (!in.pano360.valid()) out.lens_folders = true;
             }
             if (in.is_bag && bag_folders(in).size() > 1) out.per_folder_cameras = out.lens_folders = true;
-            auto capture = std::find_if(
-                job.recorded_captures.begin(), job.recorded_captures.end(),
-                [&](const PrepCapture& c) {
-                    return c.subdir == in.subdir && same_path(c.path, in.path);
-                });
-            if (capture == job.recorded_captures.end()) {
+            const PrepCapture* capture = recorded_capture(job, in);
+            if (!capture) {
                 error = "Frame timing is not recorded; extract this video's frames again.";
                 return false;
             }
@@ -2934,7 +3050,7 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
     }
     std::shared_ptr<app::TrackLiveSet::Pass> pass;
     if (fx.slam && fx.plan.empty() && _films.tracks) {
-        pass = _films.tracks->begin(leaf_name(in.path), (int)row);
+        pass = _films.tracks->begin(leaf_name(in.path), (int)row, fx.track_file);
         sinks.tracking = &pass->live;
     }
     sinks.measured = [this, row](int64_t at, int64_t of, float c) {
@@ -2988,10 +3104,13 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
             FilmFrame f;
             f.name = under_root(fs::path(path), root).generic_string();
             f.image_path = path;
+            const std::string dir = fs::path(path).parent_path().generic_string();
             // Registered whether or not its picture is wanted: the reel's
             // slider covers every frame, and the ones nobody watched go by are
             // read back from disk.
-            _films.frames->add(f, _films.frames->wants() ? rgb : nullptr, w, h);
+            _films.frames->add(
+                f, _films.frames->wants(0.12, dir.empty() ? "." : dir) ? rgb : nullptr,
+                w, h);
         };
     }
 

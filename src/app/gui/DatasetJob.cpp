@@ -433,7 +433,9 @@ bool GuiApp::launch_dataset_job() {
     write_run_settings(_prep_log);
     // The preview holds a multi-gigabyte backbone; the run about to start
     // wants that VRAM for reconstruction.
-    reset_dataset_preview(effective_engine() != Engine::BuiltIn);
+    const bool keeps_frames = !makes(dataset_plan()[Step::Frames].act);
+    reset_dataset_preview(effective_engine() != Engine::BuiltIn,
+                          /*keep_tracks=*/keeps_frames && _views_ws == _workspace);
     const RunFilms films{&_film_frames, &_film_masks, &_film_geometry, &_picks, &_track_views.set()};
     // An earlier run's picks would otherwise be the only view with anything in
     // it for the first moments of this one, and the screen would open on them.
@@ -451,6 +453,10 @@ bool GuiApp::launch_dataset_job() {
     _dataset_training.pending = !_batch_active && _dataset_training.enabled;
     if (_dataset_run_builtin) _sfm.start(_sfm_job, films, std::move(mask_draft));
     else                      _colmap.start(_colmap_job, films, std::move(mask_draft));
+    _views_ws = _run_ws = _workspace;
+    _views_live = _views_busy = true;
+    // The frames are not made again, so neither is the camera's track.
+    if (keeps_frames) load_stored_views();
     // A run is what the column is for while it goes.
     _right_input = false;
     // One run each: a re-do that stayed armed would throw the same step away

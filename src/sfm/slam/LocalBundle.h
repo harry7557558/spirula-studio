@@ -1,7 +1,8 @@
 // A small host bundle adjustment for the tracker's sliding window: a few
 // rig poses, the points they share, robust angular residuals on unit
 // bearings, and optional relative-rotation priors from a gyro. Points are
-// eliminated per point and the reduced pose system is solved dense.
+// eliminated per point and the reduced pose system is solved dense. Threaded
+// on the bundle adjustment's worker pool; the answer is the same on any width.
 #pragma once
 
 #include <cstdint>
@@ -46,6 +47,7 @@ struct LocalBundleOptions {
     // Per point, non-zero where it stays where it is: a point of an older
     // part of the map, found again, that the window is to agree with.
     const std::vector<uint8_t>* held = nullptr;
+    int threads = 0;   // at most this many; 0 is all the pool has
 };
 
 struct LocalBundleResult {
@@ -62,10 +64,9 @@ LocalBundleResult solveLocalBundle(std::vector<BundleFrame>& frames, std::vector
                               const LocalBundleOptions& opt);
 
 // One pose against fixed points: the per-frame refinement after PnP. `prior`,
-// when its sigma is positive, holds the rotation near R_prior. Returns the
-// observations' errors in sigmas.
-std::vector<float> refineFramePose(BundleFrame& frame, const std::vector<Vec3>& points,
-                                   const std::vector<BundleObs>& obs, const Mat3& R_prior,
-                                   double prior_sigma, double huber = 2.0, int iterations = 6);
+// when its sigma is positive, holds the rotation near R_prior.
+void refineFramePose(BundleFrame& frame, const std::vector<Vec3>& points,
+                     const std::vector<BundleObs>& obs, const Mat3& R_prior, double prior_sigma,
+                     double huber = 2.0, int iterations = 6);
 
 }  // namespace sfm::slam

@@ -1395,7 +1395,7 @@ Night walk, 434 s of dual 1920² video (10409 frames), RTX 5070 and 8 cores:
 |---|---|
 | decode both lenses to grey, no tracking | ~12 |
 | the existing motion pass (one lens, every other frame) | 20 |
-| **tracking pass** | 81 |
+| **tracking pass** | 28 |
 | SIFT + matching + verification, 1774 kept images | 227 |
 | seeded mapping, loops closed | 75 |
 | ... the same capture mapped incrementally, 1734 images at a fixed rate | 170 |
@@ -1403,14 +1403,28 @@ Night walk, 434 s of dual 1920² video (10409 frames), RTX 5070 and 8 cores:
 (The frame plan has since moved to the nearer depth and keeps 2,654 images of
 this walk; their seeded mapping takes 107 s.)
 
-The sliding-window bundle is 70 % of the tracker's own time.
+The window's solve was 70 % of the tracker's time while it ran on one thread,
+13 ms a keyframe and 82 s for the pass. On the worker pool it is 2 ms, a third
+of the pass. It forms only the half of the reduced system the factoring
+reads, a task a frame's rows, and each row is summed in point order, so the
+track is the same to the byte on any number of threads. Solving in the
+background instead would gain little: this walk makes a keyframe every two and
+a half frames, and each solve starts from the last.
+
+A frame's features are guessed, followed and unprojected in one pooled pass,
+eight to a task. Inverting the factory lens for each was 3 s of this walk on one
+thread, and at thirty-two to a task threads sat idle. The gyro-aided pose
+scores its trials on the pool and judges them in their order, so it too is one
+thread's to the bit (267 to 161 us). The full PnP stays on one thread: three
+quarters of it is refits, each from the last one's inliers, and with its trials
+pooled it went from 193 to 208 us at best on a phone clip's 150 points.
 
 The building, three clips, 60 minutes of the same video in all (86,400
 frames), 13,114 kept images:
 
 | | minutes |
 |---|---|
-| tracking, the two 30-minute clips | 6 and 7 |
+| tracking, the two 30-minute clips, the solve on one thread | 6 and 7 |
 | SIFT | 4 |
 | matching + verification, 631,000 pairs | 49 |
 | seeding the three chunks, loops closed | 6 |

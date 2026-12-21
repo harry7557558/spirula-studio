@@ -162,7 +162,8 @@ if(SS_BUILD_SFM)
     # nothing with the training engine.
     list(APPEND SS_TOOL_SOURCES
          ${SS_SRC}/app/cli/sfm_main.cpp
-         ${SS_SRC}/app/cli/sfm_ba.cpp)
+         ${SS_SRC}/app/cli/sfm_ba.cpp
+         ${SS_SRC}/app/TrackFile.cpp)
     list(APPEND SS_TOOL_DEFS SS_TOOL_SFM=1)
     list(APPEND SS_TOOL_LIBS ss_sfm)
 endif()
@@ -939,6 +940,28 @@ if(SS_BUILD_GUI)
         ${SS_SRC}/app/Pano360.cpp
         ${SS_FILM_REEL_SOURCES})
     ss_configure_app(dataset_prep_test)
+
+    # SS_TOOL_SFM on the loader's own files alone: DatasetPrep.cpp would want
+    # the telemetry readers with it, and ss_sfm brings the video decoder.
+    add_library(stored_views_core OBJECT
+        ${SS_SRC}/app/gui/StoredViews.cpp
+        ${SS_SRC}/app/gui/SfmProgress.cpp
+        ${SS_SRC}/app/TrackFile.cpp
+        ${SS_SRC}/sfm/core/Progress.cpp
+        ${SS_SRC}/sfm/slam/Trajectory.cpp)
+    ss_configure_app(stored_views_core)
+    target_compile_definitions(stored_views_core PRIVATE SS_TOOL_SFM=1)
+    get_target_property(SS_STORED_VIEWS_TEST_SOURCES dataset_prep_test SOURCES)
+    list(REMOVE_ITEM SS_STORED_VIEWS_TEST_SOURCES
+        ${SS_SRC}/app/gui/tests/dataset_prep_test.cpp
+        ${SS_SRC}/app/gui/SfmProgress.cpp)
+    add_executable(stored_views_test
+        ${SS_SRC}/app/gui/tests/stored_views_test.cpp
+        ${SS_STORED_VIEWS_TEST_SOURCES}
+        $<TARGET_OBJECTS:stored_views_core>)
+    ss_configure_app(stored_views_test)
+    add_test(NAME stored_views_test COMMAND stored_views_test)
+    set_tests_properties(stored_views_test PROPERTIES LABELS "cpu;headless" TIMEOUT 60)
 
     if(SS_BUILD_SAM)
         get_target_property(SS_DATASET_PREP_TEST_SOURCES dataset_prep_test SOURCES)

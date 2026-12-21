@@ -3,6 +3,7 @@
 #include "app/gui/TrackView.h"
 
 #include "app/gui/Layout.h"
+#include "app/gui/Picture.h"
 #include "app/gui/Ui.h"
 #include "i18n/TimeFormat.h"
 #include "i18n/catalog/Dataset.h"
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -53,6 +55,8 @@ constexpr float kLayersW = 230.0f;
 constexpr float kNavShare = 0.45f;
 // Seconds between two rebuilds of the map while the pass runs.
 constexpr double kRebuildEvery = 0.25;
+// The long edge a kept frame is read at, its lenses together.
+constexpr int kFilePicture = 960;
 
 int64_t at_or_before(const std::vector<int64_t>& v, int64_t x) {
     auto it = std::upper_bound(v.begin(), v.end(), x);
@@ -76,7 +80,7 @@ void TrackViews::clear() {
     _live = true;
     _frame = -1;
     _tex_frame = -1;
-    _tex_pass = nullptr;
+    _tex_pass = _file_pass = nullptr;
     _view.detach();
     _built_pass = nullptr;
     _built_serial = 0;
@@ -388,11 +392,42 @@ void TrackViews::draw_layers() {
     ImGui::EndPopup();
 }
 
+// Off this thread, and one at a time: a slider dragged along the track reads
+// where it rests, not every frame it passed.
+void TrackViews::read_files(const app::TrackLivePicture& pic) {
+    if (_file_read.valid()) {
+        if (_file_read.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        const Picture got = _file_read.get();
+        if (_file_pass == _tex_pass) {
+            _tex.upload(got);
+            _tex_frame = _file_frame;
+        }
+        if (pic.frame == _tex_frame) return;
+    }
+    _file_frame = pic.frame;
+    _file_pass = _tex_pass;
+    _file_read = std::async(std::launch::async, [files = pic.files] {
+        std::vector<PicturePanel> panels;
+        for (const std::string& f : files) panels.push_back({f});
+        Picture out;
+        try {
+            load_picture_row(panels, kFilePicture, out);
+        } catch (...) {
+            out = Picture();
+        }
+        return out;
+    });
+}
+
 // In the bottom corner: the panel keeps its controls and its gizmo on top.
 void TrackViews::draw_picture(const Shown& p, ImDrawList* dl, const ImVec2& at, const ImVec2& size) {
     app::TrackLivePicture pic;
     const int64_t want = _live ? INT64_MAX : _frame;
-    if (p.pass->live.picture(want, pic) && pic.frame != _tex_frame) {
+    if (!p.pass->live.picture(want, pic) || pic.frame == _tex_frame) {
+        // The one on screen is the one wanted.
+    } else if (!pic.files.empty()) {
+        read_files(pic);
+    } else {
         int w = 0, h = 0, n = 0;
         unsigned char* rgb = stbi_load_from_memory(pic.jpeg.data(), (int)pic.jpeg.size(), &w, &h, &n, 3);
         if (rgb) {

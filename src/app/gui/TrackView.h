@@ -15,6 +15,7 @@
 
 #include <imgui.h>
 
+#include <future>
 #include <memory>
 #include <vector>
 
@@ -54,6 +55,7 @@ private:
     int pick();
     void draw_layers();
     void draw_picture(const Shown& p, ImDrawList* dl, const ImVec2& at, const ImVec2& size);
+    void read_files(const app::TrackLivePicture& pic);
     Layout lay_out(const Shown& p) const;
     V3 world(const Shown& p, const Layout& l, size_t k, const float* q) const;
     void rebuild(const Shown& p, const Layout& l);
@@ -91,6 +93,10 @@ private:
     PreviewTexture _tex;
     int64_t _tex_frame = -1;
     const void* _tex_pass = nullptr;
+    // A picture being read from files, and which one of which pass.
+    std::future<Picture> _file_read;
+    int64_t _file_frame = -1;
+    const void* _file_pass = nullptr;
 };
 
 }  // namespace gui

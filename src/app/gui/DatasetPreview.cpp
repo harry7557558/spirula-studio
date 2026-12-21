@@ -4,6 +4,7 @@
 
 #include "app/CubeLut.h"
 #include "app/FramePick.h"
+#include "app/gui/CommandPalette.h"
 #include "app/gui/DatasetPrep.h"
 #include "app/gui/ProgressView.h"
 #include "app/gui/Subprocess.h"
@@ -153,9 +154,9 @@ int draw_view_tabs(const Msg* const* names, const bool* avail, const int* order,
         first = false;
         if (ui::RadioButton(*names[i], tab == i)) {
             tab = i;
-            // Picking one pins it: following the run is the default, not the
-            // rule, and a user who opened the match map to look at a seam
-            // should not lose it the moment mapping starts.
+            // Picking one pins it until "Follow the run" is ticked again: a
+            // user who opened the match map to look at a seam should not lose
+            // it the moment mapping starts.
             pinned = i;
         }
     }
@@ -193,7 +194,8 @@ bool GuiApp::source_preview_available() const {
 }
 
 bool GuiApp::run_preview_available() {
-    return preview_has_content() || !dataset_steps()->scan().empty() ||
+    return preview_has_content() ||
+           (_run_ws == _workspace && !dataset_steps()->scan().empty()) ||
            !_dense_preview_error.empty() || _dense_live;
 }
 
@@ -716,7 +718,15 @@ int GuiApp::preview_for_stage() {
     // A finished run keeps showing what its last step was on: the model is
     // what somebody was watching when it ended, and falling back to the frames
     // would hide it behind a click nobody knows to make.
-    if (!dataset_busy()) return _preview_last_stage;
+    if (!dataset_busy()) {
+        if (_preview_last_stage >= 0) return _preview_last_stage;
+        // Read back from disk: the furthest result there.
+        if (_model_attached || _stored.has_model()) return 4;
+        if (!_matrix.empty()) return 3;
+        if (_film_features.has_frames()) return 2;
+        if (_film_masks.has_frames()) return 1;
+        return _track_views.any() ? 8 : 0;
+    }
     switch (dataset_steps()->current()) {
         // Nothing is written while the motion is being measured, so the reel
         // has nothing to show and the curves have everything.
@@ -737,11 +747,118 @@ int GuiApp::preview_for_stage() {
     return -1;
 }
 
+// A folder typed letter by letter passes through others: the views move once
+// the name has stood still and its record has reached the panel.
+void GuiApp::sync_run_views() {
+    constexpr double kSettle = 0.4;
+    const bool busy = dataset_busy();
+    // The run is over: what it found already made is still to be shown.
+    if (_views_busy && !busy) load_stored_views();
+    _views_busy = busy;
+    const double now = ImGui::GetTime();
+    if (_views_next != _workspace) {
+        _views_next = _workspace;
+        _views_next_at = now;
+    }
+    if (!busy && !_batch_active && _views_ws != _workspace && _restored_ws == _workspace &&
+        now - _views_next_at >= kSettle) {
+        clear_run_views();
+        _views_ws = _workspace;
+        load_stored_views();
+    }
+
+    PairMatrix pairs;
+    if (_stored.take_matrix(pairs, _matches_mtime)) _matrix.set(pairs);
+    LiveModel model;
+    std::string error;
+    if (_stored.take_model(model, error)) {
+        _stored_model_asked = false;
+        _stored_model_error = std::move(error);
+        if (_stored_model_error.empty() && !_model_attached)
+            show_model(std::move(model), "stored:" + _views_ws);
+    }
+}
+
+// Every view with nothing in it, from the output folder. While a run goes on
+// only the camera tracks: it lists the rest again itself as it gets there.
+void GuiApp::load_stored_views() {
+    _stored.stop();
+    const WorkspaceState& st = workspace_state();
+    if (_workspace.empty() || !(st.record || st.frames || st.features || st.model || st.geometry))
+        return;
+    std::error_code ec;
+    const fs::path ws = fs::absolute(_workspace, ec);
+    const auto in_ws = [&](const std::string& p) {
+        return p.empty() ? p : (ws / p).lexically_normal().string();
+    };
+    const RecordFolders recorded = resolve_record_folders(_ws_record, _workspace);
+    const DatasetFolders planned = workspace_folders(st);
+    StoredViewsJob job;
+    job.workspace = ws.string();
+    job.image_dir = in_ws(recorded.image_dir.empty() ? planned.image_dir : recorded.image_dir);
+    const bool masks_recorded = !recorded.mask_dir.empty();
+    job.mask_dir = in_ws(masks_recorded ? recorded.mask_dir : planned.mask_dir);
+    job.mask_flipped = masks_recorded ? recorded.mask_flipped : planned.mask_flipped;
+    _stored_at = {job.image_dir, job.mask_dir, (ws / "features").string(), (ws / "matches.bin").string(), ""};
+
+    // Frames made since without following the camera leave an older tracks/.
+    const StepRecord& frames = _ws_record.step(Step::Frames);
+    const bool tracked = !frames.present ||
+                         std::any_of(frames.fields.begin(), frames.fields.end(),
+                                     [](const StepField& f) { return f.key == "track_camera"; });
+    if (tracked) job.tracks = &_track_views.set();
+    job.captures = frames.captures;
+    // An interrupted step has its inputs and no captures yet; the form's may be another dataset's.
+    if (job.captures.empty())
+        for (const StepField& f : frames.fields)
+            if (f.key == "input")
+                job.captures.push_back({f.scope == "." ? std::string() : f.scope, f.value});
+    if (job.captures.empty() && !frames.present)
+        for (const PrepInput& in : _sources)
+            if (in.is_video) job.captures.push_back({in.subdir, in.path});
+
+    if (!dataset_busy()) {
+        // A built-in run's features and matches are still followed (poll_sfm_progress).
+        const bool polled = _views_live && _dataset_run_builtin && !_sfm.sfm_image_dir().empty();
+        if (!_film_frames.has_frames()) job.frames = &_film_frames;
+        if (!_film_masks.has_frames()) job.masks = &_film_masks;
+        if (!_film_geometry.has_frames()) job.geometry = &_film_geometry;
+        if (!polled && !_film_features.has_frames()) job.features = &_film_features;
+        job.matrix = !polled && _matrix.empty();
+        job.model = !_model_attached;
+    }
+    _stored.start(std::move(job));
+}
+
+GuiApp::ViewPaths GuiApp::view_paths() {
+    if (_views_live && _dataset_run_builtin && (dataset_busy() || !_sfm.sfm_image_dir().empty()))
+        return {_sfm.sfm_image_dir(), _sfm.sfm_mask_dir(), _sfm.features_dir(), _sfm.matches_path(),
+                _sfm.live_matches_path()};
+    return _stored_at;
+}
+
+void GuiApp::show_model(LiveModel m, const std::string& key) {
+    _live_model = std::move(m);
+    // The mapper's frame is the seed pair's, upside down as often as not:
+    // navigate about the cameras' up until the model is levelled.
+    float up[3] = {0, 0, 1};
+    if (!_live_model.ds.gauge_oriented) snapshot_up(_live_model, up);
+    _model_view.set_nav_up(up);
+    // Same key every time: the pose the user navigated to belongs to the
+    // scene, not to the snapshot, and re-framing on every one of them
+    // would make the view unusable while it is most worth watching.
+    _model_view.attach_preview_data(_live_model.ds, _live_model.post, key, /*radius=*/1.0f,
+                                    /*with_cameras=*/_live_model.ds.num_cameras > 0);
+    _model_attached = true;
+}
+
 // What the child has written about itself since the last look. Two stats and,
 // when something changed, a file of about a megabyte -- so it runs at 2 Hz
 // rather than every frame.
 void GuiApp::poll_sfm_progress() {
-    if (effective_engine() != Engine::BuiltIn) return;
+    if (_views_ws.empty()) return;
+    const bool live = _views_live && _dataset_run_builtin;
+    if (_views_live && !live && dataset_busy()) return;
     const double now = ImGui::GetTime();
     if (_sfm_polled_at > 0.0 && now - _sfm_polled_at < 0.5) return;
     _sfm_polled_at = now;
@@ -749,23 +866,28 @@ void GuiApp::poll_sfm_progress() {
     const Stage stage = dataset_steps()->current();
     const bool preparing = dataset_busy() && (stage == Stage::Frames || stage == Stage::Masks);
     // Reused features still populate the reel when a run skips extraction.
-    if (!preparing)
+    if (live && !preparing)
         _features.start(_sfm.sfm_image_dir(), _sfm.sfm_mask_dir(),
                         _sfm.features_dir(), &_film_features,
                         _sfm.thumbs_dir());
-    _pairs_view.configure(_sfm.sfm_image_dir(), _sfm.sfm_mask_dir(),
-                          _sfm.features_dir(), _sfm.matches_path(),
-                          _sfm.live_matches_path());
+    const ViewPaths at = view_paths();
+    _pairs_view.configure(at.images, at.masks, at.features, at.matches, at.live_matches);
 
+    PairMatrix pm;
+    if (!live) {
+        // Read once by the loader; again here after an edit in the match map.
+        if (_stored.matrix_settled() && read_pair_matrix_from_matches(at.matches, _matches_mtime, pm))
+            _matrix.set(pm);
+        return;
+    }
     const std::string dir = _sfm.progress_dir();
     if (dir.empty()) return;
 
-    PairMatrix pm;
     if (read_pair_matrix(dir, _pairs_mtime, pm)) _matrix.set(pm);
     // matches.bin is the whole truth and outlives the live file, which the run
     // deletes with the rest of the intermediates.
     const bool mapping = !preparing && stage != Stage::Features && stage != Stage::Matching;
-    if ((!dataset_busy() || mapping) &&
+    if ((!dataset_busy() || mapping) && _stored.matrix_settled() &&
         read_pair_matrix_from_matches(_sfm.matches_path(), _matches_mtime, pm))
         _matrix.set(pm);
 
@@ -779,14 +901,7 @@ void GuiApp::poll_sfm_progress() {
         if (_model_attached && snapshot_motion(_live_model, lm, moved))
             _model_view.move_view(moved);
     #endif
-        _live_model = std::move(lm);
-    #if 1
-        // The mapper's frame is the seed pair's, upside down as often as not:
-        // navigate about the cameras' up until the model is levelled.
-        float up[3] = {0, 0, 1};
-        if (!_live_model.ds.gauge_oriented) snapshot_up(_live_model, up);
-        _model_view.set_nav_up(up);
-    #endif
+        show_model(std::move(lm), "sfm-live");
         // The mapper's own output is a wall of per-registration detail, so the
         // default log used to go quiet for the longest step. These are the
         // model in hand, not the bar -- a seed retry starts one over.
@@ -799,23 +914,26 @@ void GuiApp::poll_sfm_progress() {
                                  (long long)_live_model.n_points}),
                    /*detail=*/false);
         }
-        // Same key every time: the pose the user navigated to belongs to the
-        // scene, not to the snapshot, and re-framing on every one of them
-        // would make the view unusable while it is most worth watching.
-        _model_view.attach_preview_data(_live_model.ds, _live_model.post,
-                                        "sfm-live", /*radius=*/1.0f,
-                                        /*with_cameras=*/true);
-        _model_attached = true;
     }
 }
 
 // Gives up the previews of a run and the files behind them. The run leaves its
 // features and matches on disk for this screen to read after it ends, so the
 // screen being done with them is where they go.
-void GuiApp::reset_dataset_preview(bool sweep) {
+void GuiApp::reset_dataset_preview(bool sweep, bool keep_tracks) {
     close_native_previews();
-    _features.stop();
+    clear_run_views(keep_tracks);
     if (sweep) _sfm.sweep_intermediates();
+}
+
+void GuiApp::clear_run_views(bool keep_tracks) {
+    _features.stop();
+    _stored.stop();
+    _stored_at = {};
+    _stored_model_asked = false;
+    _stored_model_error.clear();
+    _views_ws.clear();
+    _views_live = _views_busy = false;
     _model_view.detach();
     _model_view.destroy_gl();
     _model_attached = false;
@@ -838,8 +956,10 @@ void GuiApp::reset_dataset_preview(bool sweep) {
     _dense_polled_at = -1.0;
     _dense_refresh_seconds = 0.5;
     _dense_live = false;
-    _track_views.clear();
-    _track_views.destroy_gl();
+    if (!keep_tracks) {
+        _track_views.clear();
+        _track_views.destroy_gl();
+    }
     _preview_tab = -1;
     _preview_last_stage = -1;
 }
@@ -847,6 +967,7 @@ void GuiApp::reset_dataset_preview(bool sweep) {
 bool GuiApp::preview_has_content() const {
     return _film_frames.has_frames() || _film_masks.has_frames() ||
            _film_features.has_frames() || !_matrix.empty() || _model_attached ||
+           _stored.has_model() ||
            _film_geometry.has_frames() || (_picks.any() && _picks_workspace == _workspace) ||
            _track_views.any();
 }
@@ -860,8 +981,8 @@ void GuiApp::draw_dataset_preview(float height) {
                           nullptr, nullptr, &_film_geometry, nullptr, nullptr, nullptr};
     const bool avail[9] = {_film_frames.has_frames(), _film_masks.has_frames(),
                            _film_features.has_frames(), !_matrix.empty(),
-                           _model_attached, _film_geometry.has_frames(),
-                           !dataset_steps()->scan().empty(),
+                           _model_attached || _stored.has_model(), _film_geometry.has_frames(),
+                           _run_ws == _workspace && !dataset_steps()->scan().empty(),
                            _picks.any() && _picks_workspace == _workspace,
                            _track_views.any()};
     bool any_avail = false;
@@ -883,6 +1004,15 @@ void GuiApp::draw_dataset_preview(float height) {
     }
     ui::help_on_hover(dmsg::show_run_preview_help);
     if (!_show_preview) return;
+    if (dataset_busy()) {
+        const float need = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
+                           ImGui::CalcTextSize(dmsg::preview_follow.get()).x;
+        ImGui::SameLine();
+        if (ImGui::GetContentRegionAvail().x < need) ImGui::NewLine();
+        bool follow = _preview_tab < 0;
+        if (ui::Checkbox(dmsg::preview_follow, &follow)) _preview_tab = follow ? -1 : _preview_shown;
+        ui::help_on_hover(dmsg::preview_follow_help);
+    }
     if (!_dense_preview_error.empty()) {
         ui::TextWrapped(spirula::i18n::msg::dense::preview_paused, {_dense_preview_error});
         ui::help_on_hover(spirula::i18n::msg::dense::live_phase_help);
@@ -901,9 +1031,10 @@ void GuiApp::draw_dataset_preview(float height) {
     // is made from them.
     const int order[9] = {0, 7, 6, 8, 1, 2, 3, 4, 5};
     const int tab = draw_view_tabs(names, avail, order, 9, implied, _preview_tab);
+    _preview_shown = tab;
     if (tab == 3) ui::help_on_hover(dmsg::matrix_help_edit, {dmsg::matrix_help.get()});
     if (tab == 6) ui::help_on_hover(dmsg::frame_spacing_help);
-    if (tab == 7) ui::help_on_hover(dmsg::sharpness_view_help);
+    if (tab == 7) ui::help_on_hover(dmsg::sharpness_view_help, {ctrl_key_label()});
 
     // In a column of its own the height is the column's; otherwise a splitter,
     // as the log has -- what any of these views is worth depends entirely on
@@ -964,12 +1095,11 @@ void GuiApp::draw_dataset_preview(float height) {
             ImGui::OpenPopup("##matrixmenu");
         if (ImGui::BeginPopup("##matrixmenu")) {
             std::error_code ec;
-            const std::string matches = _sfm.matches_path();
-            const bool can = !dataset_busy() && !matches.empty() &&
-                             fs::exists(fs::u8path(matches), ec);
+            const ViewPaths at = view_paths();
+            const bool can = !dataset_busy() && !at.matches.empty() &&
+                             fs::exists(fs::u8path(at.matches), ec);
             if (ui::MenuItem(dmsg::matrix_edit_matches, nullptr, false, can)) {
-                _matrix_editor.configure(_sfm.sfm_image_dir(), _sfm.sfm_mask_dir(),
-                                         _sfm.features_dir(), matches);
+                _matrix_editor.configure(at.images, at.masks, at.features, at.matches);
                 _matrix_editor.open();
             }
             ImGui::EndPopup();
@@ -983,6 +1113,17 @@ void GuiApp::draw_dataset_preview(float height) {
             ImGui::EndChild();
         }
         ImGui::EndChild();
+        return;
+    }
+    // Read only now that it is looked at: a large model takes seconds.
+    if (!_model_attached && !_dense_live) {
+        if (!_stored_model_error.empty()) {
+            ui::TextColoredWrappedRaw(kErr, _stored_model_error);
+            return;
+        }
+        if (!_stored_model_asked) _stored.request_model();
+        _stored_model_asked = true;
+        ui::TextDisabled(svmsg::loading);
         return;
     }
     ui::Text(dmsg::model_live_counts,

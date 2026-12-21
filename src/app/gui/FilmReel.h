@@ -16,6 +16,7 @@
 #include "app/gui/Picture.h"
 #include "app/gui/SfmProgress.h"    // KeyPoint2D
 
+#include <atomic>
 #include <cstddef>
 #include <chrono>
 #include <condition_variable>
@@ -51,6 +52,7 @@ struct FilmFrame {
     std::string name;          // the caption; the image's name in the dataset
     std::string image_path;
     std::string mask_path;     // "" when there is none
+    bool mask_flipped = false; // the mask file's white is what is removed
     std::string points_path;   // feature file to overlay; "" for none
     // Set instead of the three above when the frame is a ROW -- the geometry
     // step's photograph, normal map and depth map of one frame, which are
@@ -85,7 +87,7 @@ public:
     // Is a picture wanted for the next frame? False most of the time, which
     // keeps the copy off a decode running at hundreds of frames a second. The
     // frame is registered either way, so the slider still reaches it.
-    bool wants(double min_interval_s = 0.12) const;
+    bool wants(double min_interval_s = 0.12, const std::string& stream = {}) const;
     // Appends `f`. `rgb` (w*h*3) and `mask` (w*h, Picture.h's classes) are
     // the pixels the producer already holds; without them the picture is
     // read from `f.image_path` when it is asked for.
@@ -125,6 +127,9 @@ private:
     void start_loader();
     void stop_loader();
     void loader_loop();
+    // `f`'s files as a picture and the points over it; empty when unreadable.
+    static void read_frame(const FilmFrame& f, int target, Picture& pic,
+                           std::vector<KeyPoint2D>& pts);
     // Points as fractions of the picture, thinned to kMaxOverlay.
     static std::vector<KeyPoint2D> thin(const KeyPoint2D* pts, size_t count,
                                         int w, int h);
@@ -157,8 +162,15 @@ private:
 
     // wants() is called far more often than add(); the clock lives here so a
     // caller cannot forget to rate-limit itself.
+    struct StreamTurn {
+        std::uint64_t shown = 0;
+        int waited = 0;
+    };
     mutable std::chrono::steady_clock::time_point _last{};
+    mutable std::chrono::steady_clock::time_point _yield{};
     mutable bool _ticked = false;
+    mutable std::uint64_t _show_seq = 0;
+    mutable std::map<std::string, StreamTurn> _streams;
 };
 
 // The pictures a child process writes, onto a reel as they appear. The child
@@ -167,10 +179,11 @@ class OutputWatch {
 public:
     // Rows combine a map with its photograph and optional depth map.
     // `fresh_only` skips unchanged files; `atomic_outputs` displays renamed,
-    // complete maps without waiting for another scan.
+    // complete maps at once; `stop` cuts a poll of a large folder short.
     OutputWatch(FilmReel* reel, std::filesystem::path dir,
                 std::filesystem::path images, std::filesystem::path depths,
-                bool fresh_only = false, bool atomic_outputs = false);
+                bool fresh_only = false, bool atomic_outputs = false,
+                const std::atomic<bool>* stop = nullptr);
 
     // One scan of lag before a file is shown: what appeared this tick may
     // still be half written, and a truncated PNG reads as a failure rather
@@ -182,8 +195,11 @@ private:
     void publish(const std::vector<std::string>& batch);
     std::vector<PicturePanel> row_for(const std::string& map) const;
 
+    bool stopped() const { return _stop && _stop->load(); }
+
     FilmReel* _reel;
     bool _atomic_outputs;
+    const std::atomic<bool>* _stop;
     std::filesystem::path _dir, _images, _depths;
     std::set<std::string> _seen;
     std::map<std::string, std::filesystem::file_time_type> _before;

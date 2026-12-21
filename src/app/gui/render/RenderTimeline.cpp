@@ -3,6 +3,7 @@
 
 #include "app/gui/render/RenderSession.h"
 
+#include "app/gui/CommandPalette.h"
 #include "app/gui/Layout.h"
 #include "app/gui/NavCamera.h"
 #include "app/gui/Ui.h"
@@ -393,7 +394,7 @@ void RenderSession::draw_timeline() {
         if (ui::MenuItem(msg::key_delete, "X")) delete_selected();
         ImGui::EndPopup();
     }
-    ui::help_on_hover(msg::tl_track_help);
+    ui::help_on_hover(msg::tl_track_help, {ctrl_key_label()});
 }
 
 // The camera's own view, where it can be adjusted directly. What
@@ -435,10 +436,12 @@ void RenderSession::draw_preview_pane() {
     // Through mode's caption already is the hint.
     if (_preview_mode != PreviewMode::Through)
         ui::help_on_hover(msg::pv_through_hint,
-                          {(long long)_project.output.width, (long long)_project.output.height});
+                          {(long long)_project.output.width, (long long)_project.output.height,
+                           ctrl_key_label()});
     ImGui::SetCursorScreenPos(ImVec2(a.x, b.y + ImGui::GetStyle().ItemSpacing.y));
     ui::TextDisabled(_preview_mode == PreviewMode::Through ? msg::pv_through_hint : msg::pv_caption,
-                     {(long long)_project.output.width, (long long)_project.output.height});
+                     {(long long)_project.output.width, (long long)_project.output.height,
+                      ctrl_key_label()});
     const float m = px(kSpaceS);
     _pv_drawn = ImGui::GetFrameCount();
     draw_preview_nav(a.x + m, a.y + m);

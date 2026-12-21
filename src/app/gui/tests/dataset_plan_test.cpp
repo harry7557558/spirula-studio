@@ -2142,7 +2142,7 @@ int main() {
     }
 
     {
-        // Two single-track .insv videos sharing a rig: synced_video_rigs and frames_fields invalidation.
+        // Separate lenses share frame selection and rig geometry.
         PrepJob j;
         j.video_fps = 2.0f;
         j.sharp_window = 3;
@@ -2173,10 +2173,41 @@ int main() {
 
         j.inputs[1].fps = 4.0f;
         expect(synced_video_rigs(j).empty(), "mismatched fps disables cross-video rig sync");
-        j.inputs[1].fps = -1.0f;
+        j.inputs[1].fps = 0.0f;
         j.inputs[1].clip_start = 1.5;
         expect(synced_video_rigs(j).empty(), "mismatched clip_start disables cross-video rig sync");
 
+        j.inputs[1].clip_start = 0.0;
+        j.sync_tracks = false;
+        const SharedRigVideoSync warn =
+            shared_rig_video_sync(j.inputs, j, kRigFirstShared);
+        expect(warn.per_file_selection && !warn.mismatched_fps,
+               "independent sharpness selection on a shared rig warns");
+        j.sharp_window = 1;
+        expect(!shared_rig_video_sync(j.inputs, j, kRigFirstShared).any(),
+               "setting sharpness_window = 1 at fixed fps clears sync warning");
+        j.inputs[1].fps = 4.0f;
+        expect(shared_rig_video_sync(j.inputs, j, kRigFirstShared).mismatched_fps,
+               "mismatched per-video fps on a shared rig is flagged");
+        j.inputs[1].fps = -1.0f;
+
+        maybe_default_dual_fisheye(j.inputs, camera_groups(j.inputs), j, kRigFirstShared);
+        expect(j.inputs[0].rig_dual_fisheye && j.inputs[1].rig_dual_fisheye,
+               "two 1-track dual-fisheye videos on a shared rig default to dual-fisheye");
+        PrepInput other;
+        other.path = "other.mp4";
+        other.subdir = "other";
+        other.is_video = true;
+        other.video_tracks = 1;
+        other.rig = kRigFirstShared + 1;
+        j.inputs.push_back(other);
+        const auto groups = camera_groups(j.inputs);
+        set_camera_group_rig(j.inputs, groups, groups[1], other.rig);
+        maybe_default_dual_fisheye(j.inputs, groups, j, other.rig);
+        expect(j.inputs[0].rig == kRigFirstShared && j.inputs[1].rig == other.rig &&
+                   !j.inputs[0].rig_dual_fisheye && !j.inputs[1].rig_dual_fisheye &&
+                   !j.inputs[2].rig_dual_fisheye,
+               "moving one lens clears the old geometry without applying it to the new pair");
         // Sequential 2-track takes on a shared rig keep per-file rigs and are excluded.
         PrepJob takes;
         takes.video_fps = 2.0f;
@@ -2189,6 +2220,8 @@ int main() {
         }
         expect(synced_video_rigs(takes).empty(),
                "sequential 2-track takes on one rig are not cross-file synced pairs");
+        expect(!shared_rig_video_sync(takes.inputs, takes, kRigFirstShared).any(),
+               "sequential 2-track takes on a shared rig do not false-warn");
     }
     fs::remove_all(ws);
     std::printf(g_failures ? "\nFAILED: %d\n" : "\nall passed\n", g_failures);

@@ -3,6 +3,7 @@
 
 #include "app/gui/render/RenderSession.h"
 
+#include "app/gui/CommandPalette.h"
 #include "app/gui/ProgressView.h"
 
 #include "app/gui/Subprocess.h"
@@ -1469,11 +1470,11 @@ void RenderSession::draw_effects_section(float full) {
 void RenderSession::draw_history_section(float full) {
     const float half = (full - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
     ImGui::BeginDisabled(_head <= 0);
-    if (ui::KeyButton(msg::hist_undo, half, "Ctrl+Z")) undo();
+    if (ui::KeyButton(msg::hist_undo, half, chord_label(ImGuiMod_Ctrl | ImGuiKey_Z).c_str())) undo();
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(_head + 1 >= (int)_hist.size());
-    if (ui::KeyButton(msg::hist_redo, half, "Ctrl+Y")) redo();
+    if (ui::KeyButton(msg::hist_redo, half, chord_label(ImGuiMod_Ctrl | ImGuiKey_Y).c_str())) redo();
     ImGui::EndDisabled();
     const int n = (int)_hist.size();
     const float rows = (float)std::clamp(n, 3, 8);
@@ -1502,7 +1503,7 @@ void RenderSession::draw_project_section(float full) {
     const ImGuiStyle& st = ImGui::GetStyle();
     const float third = (full - 2.0f * st.ItemSpacing.x) / 3.0f;
     const std::string dir = default_project_dir(_sources.empty() ? "" : _sources[0].path);
-    if (ui::KeyButton(msg::project_save, third, "Ctrl+S")) {
+    if (ui::KeyButton(msg::project_save, third, chord_label(ImGuiMod_Ctrl | ImGuiKey_S).c_str())) {
         if (_project_path.empty()) {
             if (_pick) _pick(Pick::SaveProject, dir, suggested_project_name());
         } else {
@@ -1535,7 +1536,7 @@ void RenderSession::draw_project_section(float full) {
     // The whole move at once, for a model turned in the editor after the
     // path was laid out.
     ui::SeparatorText(msg::sec_whole_path);
-    ui::TextDisabledWrapped(msg::whole_path_hint);
+    ui::TextDisabledWrapped(msg::whole_path_hint, {ctrl_key_label()});
     const char* axes[3] = {"X", "Y", "Z"};
     for (int a = 0; a < 3; a++) {
         ImGui::PushID(a);

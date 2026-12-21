@@ -6,6 +6,7 @@
 #include "app/gui/render/ShotFrames.h"
 
 #include "app/AppPaths.h"
+#include "app/gui/CommandPalette.h"
 #include "app/gui/Layout.h"
 #include "app/gui/Subprocess.h"
 #include "app/gui/ViewportPanel.h"
@@ -1944,7 +1945,8 @@ void RenderSession::draw_hint(const ViewportOverlay& v, bool pip) {
     }
     const float wrap = std::min(right - left - 2.0f * pad, px(kHintMaxW));
     if (wrap < px(kHintMinW) * 0.5f) return;
-    const char* text = m->get();
+    const std::string hint = spirula::i18n::format(*m, {ctrl_key_label()});
+    const char* text = hint.c_str();
     const ImVec2 ts = ImGui::CalcTextSize(text, nullptr, false, wrap);
     const ImVec2 a(left, bottom - ts.y - 2.0f * pad), b(left + ts.x + 2.0f * pad, bottom);
     // Faded under the pointer, so what it covers can still be seen and clicked.
