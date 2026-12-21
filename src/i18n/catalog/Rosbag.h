@@ -1123,6 +1123,16 @@ SS_MSG(gui_imu,
     EN("IMU"), JA("IMU"), ZH_HANS("IMU"), ZH_HANT("IMU"), KO("IMU"), DE("IMU"), FR("IMU"),
     ES("IMU"), PT("IMU"), IT("IMU"), NL("IMU"), RU("IMU"), TR("IMU"));
 
+SS_MSG(gui_camera_imu,
+    EN("Camera IMU"), JA("カメラ IMU"), ZH_HANS("相机 IMU"), ZH_HANT("相機 IMU"), KO("카메라 IMU"),
+    DE("Kamera-IMU"), FR("IMU caméra"), ES("IMU de la cámara"), PT("IMU da câmara"),
+    IT("IMU della fotocamera"), NL("Camera-IMU"), RU("IMU камеры"), TR("Kamera IMU’su"));
+
+SS_MSG(gui_lidar_imu,
+    EN("LiDAR IMU"), JA("LiDAR IMU"), ZH_HANS("LiDAR IMU"), ZH_HANT("LiDAR IMU"), KO("LiDAR IMU"),
+    DE("LiDAR-IMU"), FR("IMU LiDAR"), ES("IMU del LiDAR"), PT("IMU do LiDAR"),
+    IT("IMU del LiDAR"), NL("LiDAR-IMU"), RU("IMU лидара"), TR("LiDAR IMU’su"));
+
 SS_MSG(gui_imu_help,
     EN("Timed against the frames, for tracking and reconstruction. Automatic: the fastest IMU, else an odometry topic's orientation."),
     JA("フレームと時刻を合わせ、追跡と再構成に使います。自動では最も速い IMU、なければオドメトリの姿勢を使います。"),

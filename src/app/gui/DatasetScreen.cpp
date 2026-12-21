@@ -10,10 +10,12 @@
 #include "app/gui/MaskPrompt.h"
 #include "app/gui/SfmInProcess.h"
 #include "app/gui/Ui.h"
+#include "data/rosbag/BagScan.h"
 #include "dense/Artifact.h"
 #include "i18n/catalog/Dataset.h"
 #include "i18n/catalog/Dense.h"
 #include "i18n/catalog/Gui.h"
+#include "i18n/catalog/Lidar.h"
 #include "i18n/catalog/Weights.h"
 
 #include "imgui.h"
@@ -96,7 +98,8 @@ void GuiApp::draw_dataset_form(float height, bool running) {
     // The selector appears only when both engines are usable: a Vulkan user
     // with no COLMAP installed never learns that COLMAP exists, and a CUDA
     // user is never offered a back end this build does not have.
-    if (builtin_sfm_available() && colmap_available()) {
+    const bool cloud_only = scans_only();
+    if (!cloud_only && builtin_sfm_available() && colmap_available()) {
         ImGui::Spacing();
         int eng = _engine == Engine::BuiltIn ? 0 : 1;
         ImGui::AlignTextToFramePadding();
@@ -115,6 +118,17 @@ void GuiApp::draw_dataset_form(float height, bool running) {
     ImGui::EndDisabled();
     ui::EndCard();
 
+    if (!cloud_only) draw_dataset_reconstruction_settings(running);
+
+    ImGui::EndChild();
+
+    // Edits made above reach the running job at the step that reads them.
+    update_dataset_job();
+
+    draw_dataset_action(running, cloud_only);
+}
+
+void GuiApp::draw_dataset_reconstruction_settings(bool running) {
     ui::BeginCard("##dscard_preset");
     ui::CardTitle(msg::section_preset);
     // A batch owns these settings while it runs -- each row's come from its
@@ -193,36 +207,47 @@ void GuiApp::draw_dataset_form(float height, bool running) {
         if (effective_engine() == Engine::BuiltIn) draw_sfm_advanced(locked);
         else                                       draw_colmap_options(locked);
     }
+}
 
-    ImGui::EndChild();
-
-    // Edits made above reach the running job at the step that reads them.
-    update_dataset_job();
-
-    // ---- run / status ----
+void GuiApp::draw_dataset_action(bool running, bool cloud_only) {
     const float action_y0 = ImGui::GetCursorPosY();
     ImGui::Spacing();
-    bool input_missing = (_sources.empty() && _lidar.empty()) || _workspace.empty();
+    const bool scans_unavailable = std::any_of(_lidar.begin(), _lidar.end(), [&](const LidarInput& in) {
+        if (!in.bag) return !in.readable;
+        if (in.select.lidar == "none") return false;
+        const BagProbeInfo bag = _bag_probe.get(in.path);
+        return !in.readable || (bag.done && (!bag.scan || spirula::rosbag::default_lidar(*bag.scan) < 0));
+    });
+    const bool has_scans = std::any_of(_lidar.begin(), _lidar.end(), [](const LidarInput& in) {
+        return !in.bag || in.select.lidar != "none";
+    });
+    bool input_missing = (_sources.empty() && !has_scans) || _workspace.empty();
     for (const PrepInput& s : _sources)
         input_missing = input_missing || s.path.empty();
     const bool ready = !running && !input_missing && _source_probes_ready;
     if (!running) {
-        const bool need_mask_model = mask_model_missing();
-        const bool need_feat_model = feature_model_missing();
-        const bool need_geom_model = geometry_model_missing();
-        const bool need_dense_model = dense_model_missing();
+        const bool need_mask_model = !cloud_only && mask_model_missing();
+        const bool need_feat_model = !cloud_only && feature_model_missing();
+        const bool need_geom_model = !cloud_only && geometry_model_missing();
+        const bool need_dense_model = !cloud_only && dense_model_missing();
         const bool need_model = need_mask_model || need_feat_model || need_geom_model || need_dense_model;
-        if (ready && !scans_only()) draw_dataset_plan(dataset_plan());
+        if (ready && !cloud_only) draw_dataset_plan(dataset_plan());
         // The button names what pressing it does: a folder that already holds
         // a reconstruction is added to, not built.
         const bool adding = workspace_state().model && !_redo_model;
-        ImGui::BeginDisabled(!ready || need_model || native_work_busy() ||
+        ImGui::BeginDisabled(!ready || need_model || scans_unavailable ||
+                             (cloud_only && !builtin_sfm_available()) || native_work_busy() ||
                              _batch_active);
-        if (ui::IconTextButton(adding ? dmsg::update_dataset : dmsg::create_dataset, Icon::Play,
+        if (ui::IconTextButton(cloud_only ? dmsg::build_point_cloud
+                                        : adding ? dmsg::update_dataset : dmsg::create_dataset, Icon::Play,
                                ui::Tone::Primary, ImVec2(px(kActionButtonW), px(kActionButtonH))))
             start_dataset_job();
         ImGui::EndDisabled();
-        if (input_missing) {
+        if (scans_unavailable || (cloud_only && !builtin_sfm_available())) {
+            ImGui::SameLine();
+            ui::TextDisabled(scans_unavailable ? spirula::i18n::msg::lidar::scan_unavailable
+                                               : spirula::i18n::msg::lidar::slam_not_built);
+        } else if (input_missing) {
             ImGui::SameLine();
             ui::TextDisabled(dmsg::pick_input_first);
         } else if (!_source_probes_ready) {
@@ -270,7 +295,7 @@ void GuiApp::draw_dataset_form(float height, bool running) {
             }
         }
         if (ready) {
-            draw_dataset_rerun(workspace_state());
+            if (!cloud_only) draw_dataset_rerun(workspace_state());
             draw_dataset_reset();
         }
     } else {
@@ -317,8 +342,11 @@ void GuiApp::draw_dataset_form(float height, bool running) {
         if (effective_engine() == Engine::BuiltIn && _sfm.not_metric())
             ui::TextColoredWrapped(kWarn, dmsg::not_metric_reconstruction);
         const std::string cloud = effective_engine() == Engine::BuiltIn ? _sfm.made_cloud() : std::string();
+        const auto [placed, total] = _sfm.cloud_scans();
         if (cloud.empty())
             ui::TextColoredWrapped(kOk, dmsg::done_at, {st.dir});
+        else if (placed < total)
+            ui::TextColoredWrapped(kWarn, dmsg::cloud_partial_at, {cloud, placed, total});
         else
             ui::TextColoredWrapped(kOk, dmsg::cloud_done_at, {cloud});
     } else if (st.failed) {
@@ -373,7 +401,8 @@ void GuiApp::draw_new_dataset() {
     const bool from_video = !_sources.empty() && _sources[0].is_video;
     DatasetFolders links_to;
     const unsigned links = dataset_screen_links(links_to);
-    draw_screen_header(from_video ? &dmsg::title_from_video : &dmsg::title_from_photos,
+    draw_screen_header(scans_only() ? &dmsg::build_point_cloud :
+                       from_video ? &dmsg::title_from_video : &dmsg::title_from_photos,
                        [&] { draw_dataset_links(links_to, links); });
     ImGui::Spacing();
 

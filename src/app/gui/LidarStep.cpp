@@ -207,9 +207,10 @@ bool follow_scan_bags(const LidarJob& job, RunProgress& prog, const std::atomic<
 }
 
 bool merge_scan_clouds(const LidarJob& job, const std::string& workspace, RunProgress& prog,
-                       const std::atomic<bool>& cancel, std::string& cloud, std::string& error) {
+                       const std::atomic<bool>& cancel, std::string& cloud, int& placed, std::string& error) {
     if (job.clouds.size() == 1) {
         cloud = job.clouds[0];
+        placed = 1;
         return true;
     }
     prog.enter(Stage::Align, ldmsg::stage_merge.get());
@@ -231,6 +232,7 @@ bool merge_scan_clouds(const LidarJob& job, const std::string& workspace, RunPro
     }
     prog.mark(Stage::Align, StageStatus::Done);
     cloud = opt.out;
+    placed = r.placed;
     return true;
 }
 
@@ -245,6 +247,7 @@ bool run_lidar_step(const LidarJob& job, const std::string& dataset,
     if (!image_dir.empty()) opt.image_dir = image_dir;
     if (!job.mask_dir.empty()) opt.mask_dir = job.mask_dir;
     opt.clouds = job.clouds;
+    opt.bag_settings = job.bag_settings;
     if (job.in_frame) opt.mode = app::lidar::AlignMode::Keep;
     opt.flip_masks = job.flip_masks;
     opt.scanner_poses_only = job.scanner_poses_only;

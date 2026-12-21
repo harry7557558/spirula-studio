@@ -793,7 +793,7 @@ bool extract_bag(FrameExtractJob& job, bool keep_given, const FrameExtractSinks&
         ls.cancel = sinks_in.cancel;
         auto stopped = [&] { return sinks_in.cancel && sinks_in.cancel->load(); };
         std::string why;
-        const std::string name = fs::path(bag_cloud_path(job.input, lidar_dir.string())).stem().string();
+        const std::string name = fs::path(bag_cloud_path(job.input, lidar_dir.string(), !lidar_only)).stem().string();
         bool followed = open_bag_lidar(*bag, *scan, lo, ls, lidar_run, why);
         // Each camera is placed on the LiDAR by the recording's start, and the ones placed ride the pass.
         const bool tracked = job.slam && !lidar_only && (layout.groups.size() != 1 || job.plan.empty());

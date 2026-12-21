@@ -11,6 +11,7 @@
 #include "app/gui/CommandPalette.h"
 #include "app/gui/CommandRunner.h"
 #include "app/gui/CompareView.h"
+#include "app/gui/DatasetRecord.h"
 #include "app/gui/ExportDialog.h"
 #include "app/gui/Fonts.h"
 #include "app/gui/ConfigUI.h"
@@ -541,6 +542,7 @@ private:
     // inputs from the folder's record, and its settings once the panel
     // arrives there (draw_dataset_form).
     void open_reconstruction(const std::string& workspace);
+    bool reopen_scan_workspace(const std::string& workspace);
     // Drop what is gone from the list, at most every few seconds and never
     // on this thread.
     void probe_recent();
@@ -611,6 +613,8 @@ private:
     void continue_frame_review();
     // The form and the button that acts on it, `height` tall.
     void draw_dataset_form(float height, bool running);
+    void draw_dataset_reconstruction_settings(bool running);
+    void draw_dataset_action(bool running, bool cloud_only);
     // The frames / match map / model area, and the poll that feeds it from what
     // the running child writes. `height` of 0 means "as tall as the splitter
     // says", which is what the one-column layout uses.
@@ -1060,20 +1064,14 @@ private:
     bool _mesh_data_probe_found = false;
 
     // ---- laser scans the dataset is aligned with (LidarSources.cpp) ----
-    struct LidarInput {
-        std::string path;
+    struct LidarInput : RecordedScan {
         std::string edit;             // the path box, until it is committed
         int64_t points = 0;           // as the header declares
         int64_t photos = 0;           // images an E57 carries with poses
         std::vector<spirula::cloud::Station> stations;
-        // A bag of a LiDAR alone: its sweeps are the scan, once followed.
-        bool bag = false;
-        app::BagSelect select;
-        double clip_start = 0.0, clip_end = 0.0;   // seconds of its sweeps kept; end 0 = all
-        // Drawn areas for its photographs, apart from every input's (issue #99).
-        app::FrameStencil stencil;
-        std::map<std::string, StencilFollow> stencil_follow;
+        bool readable = true;
     };
+    std::string encode_dataset_inputs() const;
     bool read_lidar_input(const std::string& path, LidarInput& in);
     // Scans and nothing that photographed them: a run makes one cloud of them.
     bool scans_only() const;

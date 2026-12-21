@@ -34,7 +34,8 @@ struct Lean {
 
 // Submaps turned upright by `lean` where it is surer than it is small, and
 // chained again: track.closed_R / closed_p. The most taken out, radians.
-double levelTrack(Track& track, const std::vector<OdometryMap::Submap>& submaps, const Lean& lean);
+double levelTrack(Track& track, const std::vector<OdometryMap::Submap>& submaps, const Lean& lean,
+                  const std::atomic<bool>* cancel = nullptr);
 
 // Fills track.closed_R / closed_p when a place come back to was out by more
 // than the sweeps' own fit; the track is otherwise left as it is.

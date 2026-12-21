@@ -18,7 +18,9 @@
 
 #include "app/AppPaths.h"
 #include "app/gui/Subprocess.h"
+#include "core/FileStamp.h"
 #include "core/RelativePath.h"
+#include "app/LidarDataset.h"
 #ifdef SS_TOOL_SFM
 // The stage tags the child prints and the manifest it reads; a build without the
 // module has no child to run (see availability()).
@@ -241,6 +243,7 @@ void SfmRunner::start(const SfmJob& job, RunFilms films, MaskRecordDraft mask_dr
         _error.clear();
         _dataset_dir.clear();
         _made_cloud.clear();
+        _cloud_scans = {};
         _image_dir.clear();
         _mask_dir.clear();
         _progress_dir.clear();
@@ -348,6 +351,10 @@ std::string SfmRunner::dataset_dir() {
 std::string SfmRunner::made_cloud() {
     std::lock_guard<std::mutex> lk(_mu);
     return _made_cloud;
+}
+std::pair<int, int> SfmRunner::cloud_scans() {
+    std::lock_guard<std::mutex> lk(_mu);
+    return _cloud_scans;
 }
 std::string SfmRunner::image_dir() {
     std::lock_guard<std::mutex> lk(_mu);
@@ -1040,8 +1047,9 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
         if (job.prep.inputs.empty() && !scan_photos &&
             (job.lidar.clouds.size() > 1 || !job.lidar.followed.empty())) {
             std::string cloud, err;
+            int placed = 0;
             if (!follow_scan_bags(job.lidar, _prog, _cancel, err, _films.tracks)) return fail(err);
-            if (!merge_scan_clouds(job.lidar, ws.string(), _prog, _cancel, cloud, err)) return fail(err);
+            if (!merge_scan_clouds(job.lidar, ws.string(), _prog, _cancel, cloud, placed, err)) return fail(err);
             workspace_lock.reset();
             set_stage(Stage::Finishing, lmsg::stage_done.get());
             _prog.finish(StageStatus::Done);
@@ -1049,6 +1057,7 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
                 std::lock_guard<std::mutex> lk(_mu);
                 _dataset_dir = ws.string();
                 _made_cloud = cloud;
+                _cloud_scans = {placed, (int)job.lidar.clouds.size()};
             }
             _state = State::Done;
             return;
@@ -1176,10 +1185,17 @@ void SfmRunner::run(SfmJob job, MaskRecordDraft mask_draft) {
             std::error_code fec;
             fs::remove(ws / "matches.bin", fec);
         }
-        // A bag's LiDAR that could not be followed left no cloud: the run goes on without.
+        // A cloud from a camera bag belongs to the extraction that made its frames.
         for (const std::string& c : job.lidar.followed) {
+            if (std::any_of(job.lidar.bags.begin(), job.lidar.bags.end(),
+                            [&](const ScanBag& bag) { return bag.cloud == c; })) continue;
             std::error_code ec;
-            if (fs::exists(c, ec)) continue;
+            const std::string stamp = spirula::size_time_stamp(c);
+            const auto file = fs::path(c).filename().string();
+            if (!stamp.empty() && fs::exists(app::lidar::cloud_anchors_path(c), ec) &&
+                std::any_of(prep.captures.begin(), prep.captures.end(), [&](const PrepCapture& cap) {
+                    return cap.lidar_file == file && cap.lidar_stamp == stamp;
+                })) continue;
             job.lidar.clouds.erase(std::remove(job.lidar.clouds.begin(), job.lidar.clouds.end(), c),
                                    job.lidar.clouds.end());
         }

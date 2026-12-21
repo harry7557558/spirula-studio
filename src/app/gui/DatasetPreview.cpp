@@ -216,6 +216,7 @@ PreviewInput GuiApp::source_preview_input() const {
             in.bag_error = b.error;
             in.bag_progress = b.progress;
             in.bag_select = l.select;
+            in.scan_bag = true;
             in.tracking = true;
             in.kept_fps = -1.0f;
             in.clip_locked = dataset_busy();
@@ -440,6 +441,14 @@ bool GuiApp::row_select_begin(float last_h, bool selected) {
 
 void GuiApp::draw_dataset_steps() {
     std::vector<RunStep> all;
+    if (scans_only()) {
+        if (!_sfm_job.lidar.bags.empty()) all.push_back({Stage::Frames, &dmsg::view_lidar_track});
+        if (_sfm_job.lidar.clouds.size() > 1)
+            all.push_back({Stage::Align, &spirula::i18n::msg::lidar::stage_merge});
+        all.push_back({Stage::Finishing, &dmsg::step_finishing});
+        draw_run_steps(*dataset_steps(), all);
+        return;
+    }
     for (int i = 0; i < kNumStages; i++) {
         // Only a run with a laser scan has the step at all.
         if ((Stage)i == Stage::Align && !_sfm_job.lidar.enabled() &&
@@ -525,7 +534,7 @@ void GuiApp::continue_frame_review() {
     bool made[kNumSteps] = {};
     made[(int)Step::Frames] = true;
     write_record_settings(_workspace, dataset_settings_json(capture_dataset_settings()),
-                          encode_record_inputs({_sources, _mask.clicks}, _workspace), made,
+                          encode_dataset_inputs(), made,
                           RecordSettingsSource::FrameReview);
     _sfm.continue_review();
 }

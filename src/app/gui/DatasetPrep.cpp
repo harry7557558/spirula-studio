@@ -8,6 +8,7 @@
 #include "app/CubeLut.h"
 #include "app/FfmpegVideo.h"
 #include "app/LidarDataset.h"
+#include "core/FileStamp.h"
 #ifdef SS_TOOL_SFM
 #include "app/BagLidar.h"
 #endif
@@ -1436,6 +1437,7 @@ WorkspaceState probe_workspace(const std::string& workspace,
     app::lidar::AlignedWith aligned;
     st.aligned = app::lidar::read_aligned_with(workspace, aligned);
     st.aligned_clouds = aligned.clouds;
+    st.aligned_bag_settings = aligned.bag_settings;
     st.aligned_kept_frame = aligned.mode == app::lidar::AlignMode::Keep;
     return st;
 }
@@ -2507,7 +2509,6 @@ bool DatasetPrep::extract_video(const PrepJob& job, const PrepInput& in,
 
 #ifdef SS_BUILD_SAM
     if (!extract_video_streaming(job, in, images, out, error)) return false;
-    out.captures.push_back(video_capture(job, in, true));
     return split_packed_frames(in, images, out, error);
 #else
     if (in.is_bag) {
@@ -2770,7 +2771,7 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
 #ifdef SS_TOOL_SFM
         if (!follows)
             file = app::lidar_view_path(
-                app::bag_cloud_path(in.path, (fs::path(job.workspace) / "lidar").string()));
+                app::bag_cloud_path(in.path, (fs::path(job.workspace) / "lidar").string(), /*with_frames=*/true));
 #endif
         pass = _films.tracks->begin(leaf_name(in.path), (int)row, file);
         sinks.tracking = &pass->live;
@@ -2844,6 +2845,12 @@ bool DatasetPrep::extract_video_streaming(const PrepJob& job, const PrepInput& i
         error = lmsg::err_no_frames_extracted.get();
         return false;
     }
+    PrepCapture capture = video_capture(job, in, true);
+    if (!stats.lidar_cloud.empty()) {
+        capture.lidar_file = fs::path(stats.lidar_cloud).filename().string();
+        capture.lidar_stamp = spirula::size_time_stamp(stats.lidar_cloud);
+    }
+    out.captures.push_back(std::move(capture));
     return true;
 }
 #endif

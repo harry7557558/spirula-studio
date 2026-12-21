@@ -755,6 +755,32 @@ void check_lidar() {
           "lidar: the head alone");
     check(!rb::decode_lidar(c, m.data(), m.size() / 2, 0.1, layout, sweep), "lidar: a message cut short is refused");
 
+    Bytes padded;
+    ros1_header(padded, 7, 5000000000LL, "os_lidar");
+    le32(padded, 2);
+    le32(padded, 2);
+    le32(padded, 3);
+    for (int i = 0; i < 3; i++) {
+        str32(padded, fields[i].name);
+        le32(padded, fields[i].offset);
+        padded.push_back(fields[i].type);
+        le32(padded, 1);
+    }
+    padded.push_back(0);
+    le32(padded, 12);
+    le32(padded, 36);
+    le32(padded, 72);
+    for (float x : {1.0f, 2.0f, 99.0f, 3.0f, 4.0f, 99.0f}) {
+        f32(padded, x);
+        f32(padded, 1.0f);
+        f32(padded, 2.0f);
+    }
+    padded.push_back(1);
+    rb::LidarLayout organized;
+    check(rb::decode_lidar(c, padded.data(), padded.size(), 0.1, organized, sweep) &&
+              sweep.points.size() == 4 && sweep.points[2].x == 3.0f && sweep.points[3].x == 4.0f,
+          "lidar: row padding is skipped in an organized PointCloud2");
+
     rb::Connection lc = c;
     lc.type = rb::normalize_type("livox_ros_driver/CustomMsg");
     Bytes v;

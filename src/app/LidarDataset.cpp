@@ -451,8 +451,16 @@ std::string signature(const DatasetOptions& opt, const std::string& anchors_path
     for (const std::string& c : opt.clouds) {
         s += c + ":" + std::to_string(fs::file_size(c, ec)) + ":" +
              std::to_string((long long)fs::last_write_time(c, ec).time_since_epoch().count()) + ";";
+        const auto anchors = cloud_anchors_path(c);
+        if (fs::exists(anchors, ec)) {
+            s += hex(file_hash(anchors));
+#ifdef SS_TOOL_SFM
+            s += spirula::size_time_stamp(lidar_poses_path(c));
+#endif
+        }
     }
     s += "anchors:" + (fs::exists(anchors_path, ec) ? hex(file_hash(anchors_path)) : "none") + ";";
+    if (!opt.bag_settings.empty()) s += "bag_settings:" + opt.bag_settings + ";";
     s += "mode:" + std::to_string((int)opt.mode) + ";seeds:" + std::to_string(opt.seed_points) +
          (opt.all_points ? "all" : "") + ";depth:" + std::to_string(opt.depth_maps) +
          ";cap:" + std::to_string(opt.track_cap) + ";gaps:" + std::to_string(opt.sfm_points_in_gaps) +
@@ -1865,6 +1873,7 @@ DatasetResult write_lidar_dataset(const DatasetOptions& opt,
         for (const std::string& c : opt.clouds) w.value(c);
         w.end();
         w.field("mode", align_mode_name(opt.mode));
+        if (!opt.bag_settings.empty()) w.field("bag_settings", opt.bag_settings);
         w.key("scans").array();
         for (size_t k = 0; k < n_clouds; k++) {
             w.object();

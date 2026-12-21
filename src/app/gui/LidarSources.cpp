@@ -10,6 +10,7 @@
 #include "app/gui/Ui.h"
 #include "checkpoint/SplatFormats.h"
 #include "data/ImageDiscovery.h"
+#include "data/JsonWrite.h"
 #include "data/PointCloudFile.h"
 #include "data/rosbag/BagScan.h"
 #include "i18n/catalog/Dataset.h"
@@ -214,15 +215,20 @@ bool GuiApp::scanner_poses_offered() const {
 bool GuiApp::scans_only() const {
     if (!_sources.empty()) return false;
     bool bag = false;
+    size_t scans = 0;
     for (const LidarInput& l : _lidar) {
         if (l.photos > 0) return false;
+        if (l.bag && l.select.lidar == "none") continue;
+        scans++;
         bag = bag || (l.bag && l.select.lidar != "none");
     }
-    return bag || _lidar.size() > 1;
+    return bag || scans > 1;
 }
 
 LidarJob GuiApp::lidar_job() const {
     LidarJob j;
+    JsonWriter bag_settings(false);
+    bag_settings.array();
     for (const LidarInput& l : _lidar) {
         if (l.bag) {
             if (l.select.lidar == "none") continue;
@@ -234,6 +240,8 @@ LidarJob GuiApp::lidar_job() const {
             b.imu = l.select.lidar_imu;
             b.from = l.clip_start;
             b.to = l.clip_end;
+            bag_settings.array().value(b.lidar).value(b.imu)
+                .raw(json_number_exact(b.from)).raw(json_number_exact(b.to)).end();
             j.clouds.push_back(b.cloud);
             j.followed.push_back(b.cloud);
             j.bags.push_back(std::move(b));
@@ -243,6 +251,8 @@ LidarJob GuiApp::lidar_job() const {
         j.clouds.push_back(l.path);
         if (l.photos > 0) j.with_photos.push_back(l.path);
     }
+    bag_settings.end();
+    if (!j.bags.empty()) j.bag_settings = bag_settings.str();
     // With nothing else, the scans' photographs are the dataset: always used,
     // and there is no other model to be in their frame.
     j.scan_photos = _lidar_photos || _sources.empty();
@@ -276,9 +286,13 @@ void GuiApp::draw_lidar_rows(float path_w, bool one_line) {
         ImGui::SameLine();
         if (ui::IconButton(dmsg::remove, Icon::Trash, ui::Tone::Normal)) remove = (int)i;
         if (one_line) ImGui::SameLine();
-        if (_lidar[i].bag) {
+        if (!_lidar[i].readable) {
+            ui::TextColoredWrapped(kErr, ldmsg::scan_unavailable);
+        } else if (_lidar[i].bag) {
             const BagProbeInfo b = _bag_probe.get(_lidar[i].path);
-            const int topic = b.scan ? spirula::rosbag::default_lidar(*b.scan) : -1;
+            const auto& choice = _lidar[i].select.lidar;
+            const int topic = !b.scan ? -1 : choice == "auto" ? spirula::rosbag::default_lidar(*b.scan)
+                                                              : b.scan->topic(choice);
             if (!b.done) {
                 ui::TextDisabled(rmsg::gui_reading, {(long long)std::lround(100.0 * b.progress)});
             } else if (!b.error.empty() || topic < 0) {
@@ -302,7 +316,7 @@ void GuiApp::draw_lidar_rows(float path_w, bool one_line) {
 }
 
 void GuiApp::draw_lidar_options() {
-    if (_lidar.empty()) return;
+    if (_lidar.empty() || scans_only()) return;
     bool photos = false;
     for (const LidarInput& l : _lidar) photos = photos || l.photos > 0;
     if (scanner_poses_offered()) {

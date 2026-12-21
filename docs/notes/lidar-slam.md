@@ -89,6 +89,10 @@ For each sweep:
 5. **Insert** the points that are further from the map than the map's own
    spacing at their range.
 
+The exported cloud uses only sweeps with fitted poses, plus the seed sweep.
+A run with no fit after the seed or with more than half its sweeps untracked
+fails instead of writing a cloud.
+
 The map is every point kept so far, searched through `KdForest`: static
 kd-trees over consecutive runs of one growing array, merged as they fill, so
 there is no voxel size to choose and a 2 m room costs what a 300 m street
@@ -358,12 +362,13 @@ placed against each other the same way at scale 1
 
 ## 9. Files, CLI, GUI
 
-- `lidar/<bag>.ply`: x y z intensity, metres, +Z up. Its header records the
-  bag's size and time and the topics and span chosen; a rerun with the same
-  ones keeps the file ("LiDAR cloud kept from an earlier run").
-- `lidar/<bag>.poses.txt`: the LiDAR's pose fifty times a second.
-- `lidar/<bag>.anchors.json`: the bag's own pictures as anchors.
-- `lidar/<bag>.track`, `.trackmap`: the pass as the dataset screen drew it,
+- `lidar/<bag>-<source-id>.ply`: x y z intensity, metres, +Z up with an IMU.
+  The source ID distinguishes bags with the same filename. Passes made with
+  camera frames also carry a `-frames` label. A LiDAR-only rerun keeps the file
+  when the bag, topics and clip match.
+- `.poses.txt`: the LiDAR's pose fifty times a second.
+- `.anchors.json`: the bag's own pictures as anchors.
+- `.track`, `.trackmap`: the pass as the dataset screen drew it,
   when the LiDAR was followed alone (a camera that rode has its own under
   `tracks/`).
 - `spirula sam extract <bag> [--slam] [--lidar-topic T|none]
@@ -394,6 +399,9 @@ placed against each other the same way at scale 1
   depth maps on the progress bar. A "Point cloud" tab holds the scans given,
   each bag's cloud, the merged cloud, and the cameras in the scan once
   aligned.
+- The dataset record saves the scan rows, their selected sensors and clip
+  range, and the scan alignment settings. Reopening the workspace restores
+  those inputs for the next run.
 - The input's preview plays a LiDAR's sweeps as it plays a video: each sweep
   one picture, seen from above and all round by distance. In a bag with
   cameras it is one more entry of the camera list, on the first camera's
@@ -495,8 +503,6 @@ By shape, no shared picture:
   both placings start from the tracker's lens and turns. A 2 Hz camera
   walked past trees loses it for minutes at a time; the start, or the
   recording's start for a part of the bag, has so far been enough.
-- **Scans given to a run are not in the dataset's record**, so neither is
-  the part kept of a LiDAR-only bag: a reopened dataset asks for them again.
 - **The reconstruction's own gauge** wanders in its first bundle adjustment
   when two lenses are a rig with a short baseline (a seeded model came out
   1.22 times the track's size; 1.000 without the rig). The orient step puts

@@ -1544,6 +1544,12 @@ SS_MSG(merge_reused,
     RU("Объединённое облако оставлено от прошлого запуска: {0}"),
     TR("Önceki çalıştırmada birleştirilen bulut korundu: {0}"));
 
+SS_MSG(scan_unavailable,
+    EN("Scan unavailable"), JA("スキャンを読み込めません"), ZH_HANS("扫描不可用"), ZH_HANT("掃描無法使用"),
+    KO("스캔을 사용할 수 없음"), DE("Scan nicht verfügbar"), FR("Scan indisponible"),
+    ES("Escaneo no disponible"), PT("Digitalização indisponível"), IT("Scansione non disponibile"),
+    NL("Scan niet beschikbaar"), RU("Скан недоступен"), TR("Tarama kullanılamıyor"));
+
 SS_MSG(merge_left_out,
     EN("{0}: shares too little shape with the other scans to be placed; left out"),
     JA("{0}: ほかのスキャンと共通する形状が少なく配置できないため、除外"),

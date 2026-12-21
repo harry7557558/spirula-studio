@@ -758,10 +758,43 @@ void testTrackFile() {
     check(back.lenses.size() == 2 && (back.lenses[1].t - tr.lenses[1].t).norm() < 1e-6, "the second lens moved through the file");
 }
 
+void testTrackingLoss() {
+    for (const int first_lost : {1, 16}) {
+        SweepSource source = [=](const SweepSink& sink, std::string&) {
+            for (int k = 0; k < 20; k++) {
+                Sweep sweep;
+                sweep.t0 = k * 0.1;
+                sweep.span = 0.09;
+                for (int i = 0; i < 30; i++)
+                    for (int j = 0; j < 30; j++)
+                        sweep.points.push_back({k < first_lost ? 2.0f : 22.0f,
+                                                (i - 15) * 0.2f, (j - 15) * 0.2f, 1.0f, 0.0f});
+                if (!sink(sweep)) return false;
+            }
+            return true;
+        };
+        SlamResult result;
+        std::string error;
+        const bool ok = runLidarSlam(source, {}, 2.0, {}, {}, result, error);
+        if (first_lost == 1) {
+            check(!ok && !error.empty() && result.xyz.empty(), "a run cannot succeed on its seed sweep");
+        } else {
+            check(ok && result.stats.tracked == first_lost && !result.xyz.empty(),
+                  "a short tracking loss preserves the supported map");
+            for (size_t i = 0; i < result.xyz.size(); i += 3)
+                if (result.xyz[i] > 10.0f) {
+                    check(false, "the final cloud contains an untracked return");
+                    break;
+                }
+        }
+    }
+}
+
 int run(int, char**) {
     testNeighbours();
     const Recording rec = record(30.0, 3000);
     testFollow(rec);
+    testTrackingLoss();
     testMount(rec);
     testMovingStart();
     testRig();

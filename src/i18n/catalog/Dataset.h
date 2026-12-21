@@ -266,6 +266,12 @@ SS_MSG(gamut_dcip3,
     DE("DCI-P3"), FR("DCI-P3"), ES("DCI-P3"), PT("DCI-P3"), IT("DCI-P3"),
     NL("DCI-P3"), RU("DCI-P3"), TR("DCI-P3"));
 
+SS_MSG(build_point_cloud,
+    EN("Build Point Cloud"), JA("点群を作成"), ZH_HANS("生成点云"), ZH_HANT("建立點雲"),
+    KO("점군 만들기"), DE("Punktwolke erstellen"), FR("Créer un nuage de points"),
+    ES("Crear nube de puntos"), PT("Criar nuvem de pontos"), IT("Crea nuvola di punti"),
+    NL("Puntenwolk maken"), RU("Создать облако точек"), TR("Nokta bulutu oluştur"));
+
 SS_MSG(create_dataset,
     EN("Create Dataset"), JA("データセットを作成"), ZH_HANS("创建数据集"),
     ZH_HANT("建立資料集"), KO("데이터셋 만들기"), DE("Datensatz erstellen"),
@@ -1619,6 +1625,21 @@ SS_MSG(done_at,
     KO("완료: {0}"),      DE("Fertig: {0}"),  FR("Terminé : {0}"), ES("Listo: {0}"),
     PT("Pronto: {0}"),   IT("Fatto: {0}"),   NL("Klaar: {0}"),   RU("Готово: {0}"),
     TR("Bitti: {0}"));
+
+SS_MSG(cloud_partial_at,
+    EN("Point cloud saved with {1} of {2} scans: {0}"),
+    JA("{2} 件中 {1} 件のスキャンを含む点群を保存: {0}"),
+    ZH_HANS("点云已保存，包含 {2} 份扫描中的 {1} 份：{0}"),
+    ZH_HANT("點雲已儲存，共 {2} 份掃描，納入 {1} 份：{0}"),
+    KO("스캔 {2}개 중 {1}개로 점군 저장: {0}"),
+    DE("Punktwolke mit {1} von {2} Scans gespeichert: {0}"),
+    FR("Nuage enregistré avec {1} scan(s) sur {2} : {0}"),
+    ES("Nube guardada con {1} de {2} escaneos: {0}"),
+    PT("Nuvem guardada com {1} de {2} digitalizações: {0}"),
+    IT("Nuvola salvata con {1} scansioni su {2}: {0}"),
+    NL("Puntenwolk opgeslagen met {1} van {2} scans: {0}"),
+    RU("Облако сохранено, сканов {1} из {2}: {0}"),
+    TR("Nokta bulutu {2} taramanın {1} tanesiyle kaydedildi: {0}"));
 
 SS_MSG(cloud_done_at,
     EN("Point cloud ready: {0}"),

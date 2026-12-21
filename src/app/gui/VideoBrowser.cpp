@@ -384,9 +384,18 @@ VideoSummary VideoBrowser::facts() const {
 }
 
 long long VideoBrowser::index_at(double seconds) const {
+    if (_src.reader && !_src.reader->frame_times.empty()) {
+        const auto& times = _src.reader->frame_times;
+        return std::max(0LL, (long long)(std::upper_bound(times.begin(), times.end(), seconds) - times.begin()) - 1);
+    }
     if (!(_ui_facts.fps > 0.0)) return 0;
     const long long last = std::max(0LL, _ui_facts.frames - 1);
     return std::clamp((long long)std::floor(seconds * _ui_facts.fps + 1e-6), 0LL, last);
+}
+
+double VideoBrowser::frame_time(double seconds) const {
+    if (!_src.reader || _src.reader->frame_times.empty()) return seconds;
+    return _src.reader->frame_times[(size_t)index_at(seconds)];
 }
 
 std::vector<float> VideoBrowser::picture_aspects(int n) const {
@@ -884,17 +893,26 @@ VideoBrowser::Result VideoBrowser::draw(float height, double& clip_start, double
         };
         if (ImGui::Shortcut(ImGuiKey_Space, route) && can_play())
             play(!_playing, clip_start, clip_end);
-        if (ImGui::Shortcut(ImGuiKey_LeftArrow, rep)) step(-frame);
-        if (ImGui::Shortcut(ImGuiKey_RightArrow, rep)) step(frame);
+        auto step_frame = [&](int by) {
+            if (_src.reader && !_src.reader->frame_times.empty()) {
+                const auto& times = _src.reader->frame_times;
+                const auto k = std::clamp(index_at(_playhead) + by, 0LL, (long long)times.size() - 1);
+                _playing = false;
+                set_playhead(times[(size_t)k]);
+            } else step(by * frame);
+        };
+        if (ImGui::Shortcut(ImGuiKey_LeftArrow, rep)) step_frame(-1);
+        if (ImGui::Shortcut(ImGuiKey_RightArrow, rep)) step_frame(1);
         if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_LeftArrow, rep)) step(-1.0);
         if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_RightArrow, rep)) step(1.0);
         if (!locked && ImGui::Shortcut(ImGuiKey_I, route)) {
-            clip_start = _playhead;
+            clip_start = frame_time(_playhead);
             if (clip_end > 0.0 && clip_end <= clip_start) clip_end = 0.0;
             r.clip_changed = true;
         }
         if (!locked && ImGui::Shortcut(ImGuiKey_O, route)) {
-            clip_end = _playhead > clip_start ? _playhead : 0.0;
+            const double at = frame_time(_playhead);
+            clip_end = at > clip_start ? at : 0.0;
             r.clip_changed = true;
         }
     }
@@ -961,14 +979,15 @@ VideoBrowser::Result VideoBrowser::draw(float height, double& clip_start, double
     ImGui::SameLine();
     ImGui::BeginDisabled(locked);
     if (ui::Button(pmsg::clip_start_here)) {
-        clip_start = _playhead;
+        clip_start = frame_time(_playhead);
         if (clip_end > 0.0 && clip_end <= clip_start) clip_end = 0.0;
         r.clip_changed = true;
     }
     ui::help_on_hover(pmsg::clip_start_here_help);
     ImGui::SameLine();
     if (ui::Button(pmsg::clip_end_here)) {
-        clip_end = _playhead > clip_start ? _playhead : 0.0;
+        const double at = frame_time(_playhead);
+        clip_end = at > clip_start ? at : 0.0;
         r.clip_changed = true;
     }
     ui::help_on_hover(pmsg::clip_end_here_help);
@@ -1187,7 +1206,7 @@ bool VideoBrowser::draw_timeline(float width, double& clip_start, double& clip_e
         if (_drag == 1) {
             _playhead = t;
         } else if (_drag == 2) {
-            const double v = std::clamp(t, 0.0, end_t - min_gap);
+            const double v = frame_time(std::clamp(t, 0.0, std::max(0.0, end_t - min_gap)));
             changed = v != clip_start;
             clip_start = v < 0.5 * min_gap ? 0.0 : v;
             _playhead = clip_start;

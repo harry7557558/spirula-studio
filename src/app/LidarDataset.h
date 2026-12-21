@@ -35,6 +35,7 @@ struct DatasetOptions {
     std::string image_dir = "images";    // relative to `dataset`, or absolute
     std::string mask_dir = "masks";      // the same; the maps are blank where they mask
     std::vector<std::string> clouds;     // .e57 / .las / .ply
+    std::string bag_settings;            // scan-only topics and clips for the rerun plan
     ScanFrameMode frames = ScanFrameMode::Auto;
     std::string anchors;                 // "" = <dataset>/lidar/anchors.json, if there
     AlignMode mode = AlignMode::Auto;
@@ -85,6 +86,7 @@ inline const char* align_mode_name(AlignMode m) {
 // false when it has none. Whether a run reuses it is the run's to decide.
 struct AlignedWith {
     std::vector<std::string> clouds;
+    std::string bag_settings;
     AlignMode mode = AlignMode::Auto;
 };
 inline bool read_aligned_with(const std::string& dataset, AlignedWith& out) {
@@ -97,6 +99,7 @@ inline bool read_aligned_with(const std::string& dataset, AlignedWith& out) {
         const JsonValue v = json_parse_file(marker.string());
         if (const JsonValue* cs = v.find("clouds"); cs && cs->is_array())
             for (const JsonValue& c : cs->arr) out.clouds.push_back(c.as_string());
+        if (const JsonValue* settings = v.find("bag_settings")) out.bag_settings = settings->as_string();
         if (const JsonValue* m = v.find("mode"))
             for (AlignMode a : {AlignMode::Keep, AlignMode::Refine, AlignMode::Anchors})
                 if (m->as_string() == align_mode_name(a)) out.mode = a;

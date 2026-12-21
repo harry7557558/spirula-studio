@@ -517,7 +517,8 @@ SourcePreview::Result SourcePreview::draw(float height, double* clip_start, doub
         const std::shared_ptr<const SensorData> sd = _sensors.data();
         // What it shows first, then its sensors, then what to take from it.
         std::vector<std::pair<Tab, const spirula::i18n::Msg*>> tabs;
-        if (_in.bag_scan && !_in.bag_scan->cameras().empty()) tabs.push_back({Tab::Frames, &pmsg::tab_frames});
+        if (_in.bag_scan && !_in.scan_bag && !_in.bag_scan->cameras().empty())
+            tabs.push_back({Tab::Frames, &pmsg::tab_frames});
         else if (_in.bag_scan && !_in.bag_scan->lidars().empty()) tabs.push_back({Tab::Frames, &pmsg::tab_sweeps});
         if (sd && sd->error.empty() && SensorView::reads_video() && (sd->has_gps || sd->has_imu))
             tabs.push_back({Tab::Sensors, &pmsg::tab_sensors});

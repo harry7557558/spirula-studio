@@ -342,6 +342,7 @@ struct PrepCapture {
     bool lockstep = false;
     // Seconds stem 0 stands for; legacy resampling starts at the clip's start.
     double time_offset = 0;
+    std::string lidar_file{}, lidar_stamp{};  // cloud produced alongside these frames, under lidar/
     bool source_indices() const { return fps == 0.0 && time_offset == 0.0; }
 };
 
@@ -929,6 +930,7 @@ struct WorkspaceState {
     // sparse/0 aligned to laser scans by `spirula lidar`, and with what.
     bool aligned = false;
     std::vector<std::string> aligned_clouds;
+    std::string aligned_bag_settings;
     bool aligned_kept_frame = false;
     // blur_rule_text of the rule the frames are sorted by; "" for none.
     std::string sorted_rule;

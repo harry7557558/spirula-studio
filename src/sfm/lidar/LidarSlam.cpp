@@ -442,6 +442,10 @@ bool runLidarSlam(const SweepSource& source, const std::vector<ImuSample>& imu,
         st.sighted += s.sighted;
         if (s.tracked && s.matched > 0) rms.push_back(s.rms);
     }
+    if (st.tracked < 2 || st.tracked < st.sweeps - st.tracked) {
+        error = spirula::i18n::msg::lidar::slam_lost.get();
+        return false;
+    }
     if (!rms.empty()) {
         std::nth_element(rms.begin(), rms.begin() + rms.size() / 2, rms.end());
         st.rms = rms[rms.size() / 2];
@@ -468,7 +472,11 @@ bool runLidarSlam(const SweepSource& source, const std::vector<ImuSample>& imu,
     }
     st.follow_seconds = now_s() - t_run;
 
-    if (!lean.t.empty()) st.levelled = levelTrack(track, odo.map().submaps, lean);
+    if (!lean.t.empty()) st.levelled = levelTrack(track, odo.map().submaps, lean, sinks.cancel);
+    if (cancelled()) {
+        error = "cancelled";
+        return false;
+    }
 
     // ---- the places it came back to ----
     if (opt.loops) {
@@ -500,6 +508,8 @@ bool runLidarSlam(const SweepSource& source, const std::vector<ImuSample>& imu,
             const double t1 = s.t0 + s.span;
             const int k = track.sweepAt(t1);
             if (k < 0 || std::fabs(track.sweeps[(size_t)k].t1 - t1) > 1e-6) return true;
+            if (sinks.progress) sinks.progress(1, s.t0 - first_t, total_seconds);
+            if (!track.sweeps[(size_t)k].tracked) return true;
             Odometry::deskew(s, track, k, true, opt.odometry.blind, body, range, &src);
             const Mat3 R = track.sweepR((size_t)k);
             const Vec3 p = track.sweepP((size_t)k);
@@ -515,7 +525,6 @@ bool runLidarSlam(const SweepSource& source, const std::vector<ImuSample>& imu,
             }
             cloud.add(world.data(), range.data(), inten.data(), (uint32_t)n, (uint32_t)k);
             if (sinks.laid) sinks.laid(track, (size_t)k, world.data(), inten.data(), n);
-            if (sinks.progress) sinks.progress(1, s.t0 - first_t, total_seconds);
             return true;
         });
         const bool ok = source([&](Sweep& s) { return join.add(s); }, error);
@@ -524,6 +533,10 @@ bool runLidarSlam(const SweepSource& source, const std::vector<ImuSample>& imu,
             return false;
         }
         cloud.finish(opt.min_sweeps, out.xyz, out.intensity);
+        if (out.intensity.empty()) {
+            error = spirula::i18n::msg::lidar::err_no_points.get();
+            return false;
+        }
         st.cloud_points = out.intensity.size();
         st.cloud_seconds = now_s() - t_cloud;
     }

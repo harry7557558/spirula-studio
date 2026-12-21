@@ -117,7 +117,7 @@ bool decode_livox(const Connection& c, const uint8_t* data, size_t n, LidarSweep
 
 struct CloudHead {
     Header header;
-    uint32_t height = 0, width = 0, step = 0, bytes = 0;
+    uint32_t height = 0, width = 0, step = 0, row_step = 0, bytes = 0;
     bool big = false;
     const uint8_t* data = nullptr;
     Field x, y, z, intensity, ring, time;
@@ -151,7 +151,7 @@ bool cloud_head(MsgReader& r, CloudHead& h) {
     }
     h.big = r.u8() != 0;
     h.step = r.u32();
-    r.u32();   // row_step
+    h.row_step = r.u32();
     h.bytes = r.u32();
     if (!r.ok() || r.left() < h.bytes) return false;
     h.data = r.bytes(h.bytes);
@@ -172,12 +172,15 @@ bool decode_cloud(const Connection& c, const uint8_t* data, size_t n, double per
     CloudHead h;
     if (!cloud_head(r, h)) return false;
     out.header = h.header;
-    const uint64_t count = std::min<uint64_t>((uint64_t)h.height * h.width, h.bytes / h.step);
+    const uint64_t row_bytes = (uint64_t)h.width * h.step;
+    if (row_bytes > h.row_step || (uint64_t)h.height * h.row_step > h.bytes) return false;
+    const uint64_t count = (uint64_t)h.height * h.width;
     out.declared = (uint32_t)count;
     out.points.clear();
     out.points.reserve((size_t)count);
-    const int step = (int)h.step;
-    auto fits = [&](const Field& f) { return f.has() && f.offset + field_size(f.type) <= step; };
+    auto fits = [&](const Field& f) {
+        return f.has() && (uint64_t)f.offset + field_size(f.type) <= h.step;
+    };
     if (!fits(h.x) || !fits(h.y) || !fits(h.z)) return false;
     const bool has_i = fits(h.intensity), has_ring = fits(h.ring);
     const bool has_time = fits(h.time) && !(layout.settled && layout.time_unit == 0);
@@ -188,7 +191,7 @@ bool decode_cloud(const Connection& c, const uint8_t* data, size_t n, double per
     double t_lo = 1e300, t_hi = -1e300;
     const bool xyz_f32 = h.x.type == 7 && h.y.type == 7 && h.z.type == 7 && !h.big;
     for (uint64_t i = 0; i < count; i++) {
-        const uint8_t* p = h.data + i * h.step;
+        const uint8_t* p = h.data + (i / h.width) * h.row_step + (i % h.width) * h.step;
         LidarPoint q;
         if (xyz_f32) {
             std::memcpy(&q.x, p + h.x.offset, 4);

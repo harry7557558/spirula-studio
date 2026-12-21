@@ -314,6 +314,22 @@ int default_lidar(const BagScan& s) {
     return l.empty() ? -1 : l[0];
 }
 
+int default_lidar_imu(const BagScan& s, int lidar) {
+    if (lidar < 0) return -1;
+    const std::string& topic = s.topics[(size_t)lidar].topic;
+    const std::string stem = topic.substr(0, topic.rfind('/') + 1);
+    int best = -1, local = -1;
+    auto faster = [&](int a, int b) {
+        return b < 0 || s.topics[(size_t)a].timing.rate_hz > s.topics[(size_t)b].timing.rate_hz;
+    };
+    for (int i : s.imus()) {
+        if (faster(i, best)) best = i;
+        if (stem.size() > 1 && s.topics[(size_t)i].topic.compare(0, stem.size(), stem) == 0 && faster(i, local))
+            local = i;
+    }
+    return local >= 0 ? local : best;
+}
+
 int BagScan::topic(const std::string& name) const {
     for (size_t i = 0; i < topics.size(); i++)
         if (topics[i].topic == name) return (int)i;

@@ -92,14 +92,28 @@ RecordFolders resolve_record_folders(const DatasetRecord& rec,
 std::string new_step_id();
 
 // The input rows' own settings, including the clicks and areas drawn on them.
+struct RecordedScan {
+    std::string path;
+    bool bag = false;
+    app::BagSelect select;
+    double clip_start = 0.0, clip_end = 0.0;
+    app::FrameStencil stencil;
+    std::map<std::string, StencilFollow> stencil_follow;
+};
+struct RecordedScans {
+    std::vector<RecordedScan> rows;
+    bool photos = true, in_frame = false, keep_poses = true;
+};
 struct RecordInputs {
     std::vector<PrepInput> rows;
     std::vector<MaskClick> clicks;
     std::vector<bool> has_stencil;
+    std::optional<RecordedScans> scans;
 };
 struct RecordInputView {
     const std::vector<PrepInput>& rows;
     const std::vector<MaskClick>& clicks;
+    const RecordedScans* scans = nullptr;
 };
 std::string encode_record_inputs(RecordInputView in,
                                  const std::string& workspace = {});

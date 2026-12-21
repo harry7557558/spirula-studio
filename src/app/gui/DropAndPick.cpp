@@ -324,6 +324,8 @@ void GuiApp::handle_drop(const std::vector<std::string>& dropped) {
             request_open_dataset(paths[0]);
         return;
     }
+    if (paths.size() == 1 && fs::is_directory(paths[0], ec) && reopen_scan_workspace(paths[0]))
+        return;
     if (paths.size() == 1 && fs::is_regular_file(paths[0], ec) &&
         !is_video_path(paths[0])) {
         // A file from inside a dataset (transforms.json, database.db, a

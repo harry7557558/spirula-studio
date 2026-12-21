@@ -5,6 +5,8 @@
 
 #include "core/BufferedFile.h"
 #include "core/Env.h"
+#include "core/FileLock.h"
+#include "core/FileStamp.h"
 #include "data/rosbag/RosLidar.h"
 #include "i18n/Message.h"
 #include "i18n/catalog/Lidar.h"
@@ -20,6 +22,7 @@
 #include <cstring>
 #include <filesystem>
 #include <numeric>
+#include <optional>
 
 namespace fs = std::filesystem;
 namespace rb = spirula::rosbag;
@@ -56,17 +59,7 @@ bool bag_lidar_topics(const rb::BagScan& scan, const BagLidarOptions& opt, int& 
     if (opt.imu_topic == "none") return true;
     const std::vector<int> imus = scan.imus();
     if (opt.imu_topic.empty()) {
-        // The LiDAR's own IMU where the names say so, else the fastest.
-        const std::string& lt = scan.topics[(size_t)lidar].topic;
-        const std::string stem = lt.substr(0, lt.rfind('/') + 1);
-        for (int i : imus)
-            if (stem.size() > 1 && scan.topics[(size_t)i].topic.compare(0, stem.size(), stem) == 0 &&
-                (imu < 0 || scan.topics[(size_t)i].timing.rate_hz > scan.topics[(size_t)imu].timing.rate_hz))
-                imu = i;
-        if (imu < 0) {
-            const int d = rb::default_imu(scan);
-            if (std::find(imus.begin(), imus.end(), d) != imus.end()) imu = d;
-        }
+        imu = rb::default_lidar_imu(scan, lidar);
     } else {
         const int i = scan.topic(opt.imu_topic);
         if (std::find(imus.begin(), imus.end(), i) == imus.end()) {
@@ -588,6 +581,7 @@ std::string lidar_poses_path(const std::string& cloud_path) {
 namespace {
 
 const std::string kSourceTag = "comment source ";
+const std::string kCloudTag = "# cloud ";
 
 // What a cloud was made from: the bag's size and time, and the choices.
 std::string bag_source(const std::string& bag_path, const BagLidarOptions& opt) {
@@ -605,26 +599,39 @@ std::string bag_source(const std::string& bag_path, const BagLidarOptions& opt) 
         take(bag_path);
     }
     char tail[160];
-    std::snprintf(tail, sizeof tail, " %.3f %.3f %d", opt.begin_s, opt.end_s, (int)opt.loops);
-    return "2 " + std::to_string(size) + " " + std::to_string(stamp) + " [" + opt.lidar_topic + "] [" +
+    std::snprintf(tail, sizeof tail, " %.17g %.17g %d", opt.begin_s, opt.end_s, (int)opt.loops);
+    return "3 " + std::to_string(size) + " " + std::to_string(stamp) + " [" + opt.lidar_topic + "] [" +
            opt.imu_topic + "]" + tail;
 }
 
-std::string cloud_source(const std::string& cloud_path) {
-    spirula::BufferedInputFile f(cloud_path, std::ios::binary);
+std::string header_tag(const std::string& path, const std::string& tag) {
+    std::ifstream f(path, std::ios::binary);
     std::string line;
     for (int i = 0; i < 8 && f && std::getline(f, line); i++)
-        if (line.compare(0, kSourceTag.size(), kSourceTag) == 0) return line.substr(kSourceTag.size());
+        if (line.compare(0, tag.size(), tag) == 0) return line.substr(tag.size());
     return "";
 }
 
 }  // namespace
 
-std::string bag_cloud_path(const std::string& bag_path, const std::string& dir) {
-    std::string name = fs::path(bag_path).stem().string();
-    if (name.empty() || name == ".") name = fs::path(bag_path).parent_path().stem().string();
+std::string bag_cloud_path(const std::string& bag_path, const std::string& dir, bool with_frames) {
+    std::error_code ec;
+    fs::path path = fs::weakly_canonical(fs::path(bag_path), ec);
+    if (ec) path = fs::path(bag_path).lexically_normal();
+    std::string name = path.stem().u8string();
+    if (name.empty() || name == ".") name = path.parent_path().stem().u8string();
     if (name.empty() || name == ".") name = "lidar";
-    return (fs::path(dir) / (name + ".ply")).string();
+    if (name.size() > 200) {
+        size_t end = 200;
+        while ((name[end] & 0xc0) == 0x80) end--;
+        name.resize(end);
+    }
+    uint64_t hash = UINT64_C(14695981039346656037);
+    for (unsigned char c : path.generic_u8string()) hash = (hash ^ c) * UINT64_C(1099511628211);
+    char suffix[24];
+    std::snprintf(suffix, sizeof suffix, "-%016" PRIx64 ".ply", hash);
+    if (with_frames) name += "-frames";
+    return (fs::path(dir) / fs::u8path(name + suffix)).string();
 }
 
 bool follow_bag_cloud(const std::string& bag_path, const std::string& dir, const BagLidarOptions& opt,
@@ -636,7 +643,8 @@ bool follow_bag_cloud(const std::string& bag_path, const std::string& dir, const
     const std::string source = bag_source(bag_path, opt);
     std::error_code ec;
     if (!overwrite && fs::exists(cloud_path, ec) && fs::exists(lidar_poses_path(cloud_path), ec) &&
-        cloud_source(cloud_path) == source) {
+        header_tag(cloud_path, kSourceTag) == source &&
+        header_tag(lidar_poses_path(cloud_path), kCloudTag) == spirula::size_time_stamp(cloud_path)) {
         reused = true;
         return true;
     }
@@ -659,10 +667,18 @@ bool write_lidar_pass(const BagLidarPass& pass, const std::string& dir, const st
     std::error_code ec;
     fs::create_directories(dir, ec);
     const fs::path ply = fs::path(dir) / (name + ".ply");
-    cloud_path = ply.string();
+    cloud_path.clear();
+    std::optional<spirula::FileLock> lock;
+    try {
+        lock.emplace(ply.string() + ".lock");
+    } catch (const std::runtime_error&) {
+        error = format(L::slam_cannot_write, {ply.string()});
+        return false;
+    }
+    const fs::path part = ply.string() + ".part";
     const size_t n = pass.slam.intensity.size();
     {
-        spirula::BufferedOutputFile f(ply, std::ios::binary | std::ios::trunc);
+        spirula::BufferedOutputFile f(part, std::ios::binary | std::ios::trunc);
         if (!f) {
             error = format(L::slam_cannot_write, {ply.string()});
             return false;
@@ -677,8 +693,10 @@ bool write_lidar_pass(const BagLidarPass& pass, const std::string& dir, const st
                             pass.slam.intensity[i]};
             f.write((const char*)row, sizeof row);
         }
+        f.close();
         if (!f) {
             error = format(L::slam_cannot_write, {ply.string()});
+            fs::remove(part, ec);
             return false;
         }
     }
@@ -706,10 +724,12 @@ bool write_lidar_pass(const BagLidarPass& pass, const std::string& dir, const st
             f.write(row, len);
         }
     }
-    const std::string poses = lidar_poses_path(cloud_path);
-    spirula::BufferedOutputFile f(poses, std::ios::trunc);
+    const std::string poses = lidar_poses_path(ply.string());
+    const fs::path poses_part = poses + ".part";
+    spirula::BufferedOutputFile f(poses_part, std::ios::trunc);
     if (!f) {
         error = format(L::slam_cannot_write, {poses});
+        fs::remove(part, ec);
         return false;
     }
     const sfm::lidar::Track& tr = pass.slam.track;
@@ -719,6 +739,7 @@ bool write_lidar_pass(const BagLidarPass& pass, const std::string& dir, const st
                             "# ns qw qx qy qz x y z: the LiDAR in the cloud's frame\n",
                             tr.upright ? 1 : 0, tr.imu ? 1 : 0, pass.t0_ns);
     f.write(line, len);
+    f << kCloudTag << spirula::size_time_stamp(part) << '\n';
     const double step = 0.02;
     const long steps = (long)std::floor((tr.end() - tr.begin()) / step);
     for (long i = 0; i <= steps; i++) {
@@ -731,10 +752,16 @@ bool write_lidar_pass(const BagLidarPass& pass, const std::string& dir, const st
                             pass.t0_ns + (int64_t)std::llround(t * 1e9), q[0], q[1], q[2], q[3], p.x, p.y, p.z);
         f.write(line, len);
     }
-    if (!f) {
-        error = format(L::slam_cannot_write, {poses});
+    f.close();
+    if (f) fs::rename(poses_part, poses, ec);
+    if (f && !ec) fs::rename(part, ply, ec);
+    if (!f || ec) {
+        error = format(L::slam_cannot_write, {ply.string()});
+        fs::remove(part, ec);
+        fs::remove(poses_part, ec);
         return false;
     }
+    cloud_path = ply.string();
     return true;
 }
 

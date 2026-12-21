@@ -72,6 +72,7 @@ struct PlanJob {
     // The built-in engine, whose reconstruction is planned stage by stage.
     bool staged = false;
     std::vector<std::string> lidar_clouds;
+    std::string lidar_bag_settings;
     bool lidar_in_frame = false;
     DenseJob dense;
 };

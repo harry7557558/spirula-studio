@@ -255,6 +255,7 @@ Registration registerPlaces(const Place& a, const Place& b, const Mat3& R0, cons
     auto settle = [&](Mat3 R, Vec3 t, double r) {
         Fit f;
         for (int it = 0; it < 40; it++) {
+            if (opt.cancel && opt.cancel->load()) return f;
             std::vector<Sum> part((size_t)tasks);
             bacpu::Pool::get().run(tasks, [&](int task, int) {
                 Sum& s = part[(size_t)task];
@@ -373,7 +374,7 @@ Registration registerPlaces(const Place& a, const Place& b, const Mat3& R0, cons
     const Vec3 start{t0.x, t0.y, rise};
     const Registration here = judge(settle(R0, start, std::min(0.6, std::max(0.4, reach))), Vec3{0, 0, 0},
                                     std::max(0.05, 2.0 * loose));
-    if ((here.ok && !here.partial) || reach <= 0.6) return here;
+    if ((opt.cancel && opt.cancel->load()) || (here.ok && !here.partial) || reach <= 0.6) return here;
     // Further out than the planes can pull it in from, the place is looked for.
     double yaw = 0;
     Vec3 by{0, 0, 0}, along{0, 0, 0};
@@ -410,13 +411,15 @@ struct Tilt {
 // agree where they meet, loops where they were registered, and a submap ends
 // near its tilt in `tilts`. `fixed`: the first one's tilt is not to change.
 bool solveGraph(const std::vector<Vec3>& at, const std::vector<double>& length, const std::vector<Edge>& edges,
-                const std::vector<Tilt>& tilts, bool fixed, std::vector<Vec3>& turn, std::vector<Vec3>& shift) {
+                const std::vector<Tilt>& tilts, bool fixed, std::vector<Vec3>& turn, std::vector<Vec3>& shift,
+                const std::atomic<bool>* cancel) {
     constexpr int K = 6;
     const int n = (int)at.size(), N = K * n;
     turn.assign((size_t)n, Vec3{0, 0, 0});
     shift.assign((size_t)n, Vec3{0, 0, 0});
     std::vector<double> H, g;
     for (int it = 0; it < 8; it++) {
+        if (cancel && cancel->load()) return false;
         H.assign((size_t)N * N, 0.0);
         g.assign((size_t)N, 0.0);
         // r (turn, shift) with Jacobians Ja, Jb over nodes a, b, weighted by W.
@@ -504,7 +507,7 @@ bool solveGraph(const std::vector<Vec3>& at, const std::vector<double>& length, 
             H[(size_t)u * N + u] += 1e-9;
             g[(size_t)u] = -g[(size_t)u];
         }
-        if (!cholesky(N, H.data())) return false;
+        if (!cholesky(N, H.data(), cancel)) return false;
         cholSolve(N, H.data(), g.data());
         double step = 0;
         for (int s = 0; s < n; s++) {
@@ -562,7 +565,8 @@ void layOut(const Track& track, const std::vector<OdometryMap::Submap>& submaps,
 
 }  // namespace
 
-double levelTrack(Track& track, const std::vector<OdometryMap::Submap>& submaps, const Lean& lean) {
+double levelTrack(Track& track, const std::vector<OdometryMap::Submap>& submaps, const Lean& lean,
+                  const std::atomic<bool>* cancel) {
     const size_t n = submaps.size(), knots = lean.t.size();
     if (n < 2 || knots < 2 || !track.upright) return 0.0;
     // Each submap's lean: the knots' over the time it covers.
@@ -592,7 +596,7 @@ double levelTrack(Track& track, const std::vector<OdometryMap::Submap>& submaps,
     std::vector<Vec3> at, turn, shift;
     std::vector<double> length;
     layOut(track, submaps, at, length);
-    if (!solveGraph(at, length, {}, tilts, false, turn, shift)) return 0.0;
+    if (!solveGraph(at, length, {}, tilts, false, turn, shift, cancel)) return 0.0;
     return moveSweeps(track, submaps, at, turn, shift) >= 0.01 ? worst : 0.0;
 }
 
@@ -655,6 +659,7 @@ LoopStats closeLoops(Track& track, const std::vector<OdometryMap::Submap>& subma
         std::sort(cand.begin(), cand.end());
         std::vector<int> taken;
         for (const auto& [d, a] : cand) {
+            if (cancelled()) return st;
             if ((int)taken.size() >= opt.per_submap * (round + 1)) break;
             if (std::any_of(taken.begin(), taken.end(), [&](int o) { return std::abs(o - a) <= (round ? 0 : 1); })) continue;
             taken.push_back(a);
@@ -686,12 +691,12 @@ LoopStats closeLoops(Track& track, const std::vector<OdometryMap::Submap>& subma
             // track; moving it by what they differ would only add their noise to it.
             if (off.norm() < std::max(0.05, 1.5 * loose) && turned < 0.006) continue;
             out = true;
-            if (!solveGraph(at, length, edges, tilts, true, turn, shift)) return st;
+            if (!solveGraph(at, length, edges, tilts, true, turn, shift, opt.cancel)) return st;
             solved = edges.size();
         }
     }
     if (!out) return st;
-    if (solved < edges.size() && !solveGraph(at, length, edges, tilts, true, turn, shift)) return st;
+    if (solved < edges.size() && !solveGraph(at, length, edges, tilts, true, turn, shift, opt.cancel)) return st;
     st.moved = moveSweeps(track, submaps, at, turn, shift);
     return st;
 }

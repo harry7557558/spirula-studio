@@ -147,6 +147,7 @@ bool imu_role(const BagScan& s, int i);
 // The LiDAR worth following: raw sweeps (not a SLAM's registered output, not
 // radar), the most points a second; -1 for none.
 int default_lidar(const BagScan& s);
+int default_lidar_imu(const BagScan& s, int lidar);
 
 // x_a = T x_b for two frames tf joins with fixed edges.
 bool tf_between(const BagScan& s, const std::string& a, const std::string& b, Transform& out);

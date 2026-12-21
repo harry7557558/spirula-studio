@@ -491,6 +491,7 @@ void plan_parts(DatasetPlan& p, const PlanJob& job, const WorkspaceState& ws,
         set(al, Act::Run);
         al.lock = Lock::Nothing;
     } else if (ws.aligned_clouds == job.lidar_clouds &&
+               ws.aligned_bag_settings == job.lidar_bag_settings &&
                ws.aligned_kept_frame == job.lidar_in_frame) {
         set(al, Act::Reuse);
     } else {
@@ -843,8 +844,9 @@ StepFields frames_fields(const PrepJob& job) {
             for (const std::string& t : in.bag.topics) topics += (topics.empty() ? "" : ",") + t;
             add(f, "bag_topics", scope, topics.empty() ? std::string("suggested") : topics);
             add(f, "bag_sensors", scope, in.bag.imu + " " + in.bag.gps + (in.bag.calibration ? " calibrated" : ""));
-            if (in.bag.lidar != "auto" || in.bag.lidar_imu != "auto")
-                add(f, "bag_lidar", scope, in.bag.lidar + " " + in.bag.lidar_imu);
+            if (in.bag.lidar != "auto" || in.bag.lidar_imu != "auto" ||
+                (in.bag_scan && spirula::rosbag::default_lidar(*in.bag_scan) >= 0))
+                add(f, "bag_lidar", scope, in.bag.lidar + " " + in.bag.lidar_imu + " v2");
             if (!in.bag.rig) add(f, "bag_rig", scope, "off");
             const float fps = input_fps(job, in);
             spirula::rosbag::Choice c;
@@ -1189,6 +1191,7 @@ PlanJob plan_job(const SfmJob& job) {
     if (job.lidar.enabled()) p.geometry.enable = false;
     p.staged = true;
     p.lidar_clouds = job.lidar.clouds;
+    p.lidar_bag_settings = job.lidar.bag_settings;
     p.lidar_in_frame = job.lidar.in_frame;
     p.dense = job.dense;
     p.dense.config.image_colors = source_colors(p.prep);

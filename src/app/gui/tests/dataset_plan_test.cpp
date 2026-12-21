@@ -1789,7 +1789,20 @@ int main() {
         clk.x = 12.0f;
         clk.y = 34.0f;
         clk.source = old_video.string();
-        const std::string encoded = encode_record_inputs({{row}, {clk}}, old_ws.string());
+        const fs::path old_bag = old_parent / "scan.bag";
+        touch(old_bag);
+        RecordedScans scans;
+        scans.in_frame = true;
+        RecordedScan scan;
+        scan.path = old_bag.string();
+        scan.bag = true;
+        scan.select.lidar = "/points";
+        scan.select.lidar_imu = "none";
+        scan.clip_start = 4.5123456789;
+        scan.clip_end = 9.2;
+        scan.stencil_follow["front"] = {2, true};
+        scans.rows.push_back(scan);
+        const std::string encoded = encode_record_inputs({{row}, {clk}, &scans}, old_ws.string());
         const JsonValue parsed = json_parse(encoded);
         expect(parsed.find("rows")->arr[0].find("path")->as_string() == "../clip.OSV" &&
                    parsed.find("clicks")->arr[0].find("source")->as_string() == "../clip.OSV",
@@ -1807,6 +1820,13 @@ int main() {
                    dec.clicks.size() == 1 &&
                    fs::equivalent(fs::u8path(dec.clicks[0].source), moved_video),
                "moved record inputs resolve relative path to moved video");
+        expect(dec.scans && dec.scans->rows.size() == 1 && dec.scans->in_frame &&
+                   fs::equivalent(fs::u8path(dec.scans->rows[0].path), new_parent / "scan.bag") &&
+                   dec.scans->rows[0].bag && dec.scans->rows[0].select.lidar == "/points" &&
+                   dec.scans->rows[0].select.lidar_imu == "none" &&
+                   dec.scans->rows[0].clip_start == scan.clip_start && dec.scans->rows[0].clip_end == 9.2 &&
+                   dec.scans->rows[0].stencil_follow.at("front").share == 2,
+               "moved scan records keep the topic, clip and scan settings");
 
         // Legacy absolute path missing after move falls back to sibling filename.
         PrepInput legacy_row = row;

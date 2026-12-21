@@ -40,6 +40,7 @@ struct PreviewPixels;
 struct PreviewReader {
     double seconds = 0.0, fps = 0.0;
     long long frames = 0;
+    std::vector<double> frame_times;  // sorted seconds from the start, when irregular
     std::vector<std::pair<int, int>> sizes;   // one per picture shown side by side
     std::vector<std::string> labels;          // ... and its name, drawn on it
     std::function<bool(long long index, int k, PreviewPixels& out, std::string& error)> read;

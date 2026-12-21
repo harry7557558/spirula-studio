@@ -49,7 +49,7 @@ std::string sensor_label(const rb::TopicScan& t) {
 // `want` ("auto", "none" or a topic) as a combo over the topics of `role`;
 // the IMU's also offers odometry and poses that turn (BagScan::attitudes).
 bool sensor_combo(const spirula::i18n::Msg& label, const rb::BagScan& s, rb::Role role,
-                  int automatic, std::string& want) {
+                  int automatic, std::string& want, bool allow_attitude = true, bool allow_none = true) {
     const std::string auto_text =
         format(rmsg::gui_auto, {automatic >= 0 ? s.topics[(size_t)automatic].topic : std::string("-")});
     const std::string shown = want == "auto" || want.empty() ? auto_text
@@ -65,14 +65,25 @@ bool sensor_combo(const spirula::i18n::Msg& label, const rb::BagScan& s, rb::Rol
             }
         };
         option(auto_text, "auto");
-        option(rmsg::gui_none.get(), "none");
-        for (const rb::TopicScan& t : s.topics)
-            if (t.role == role) option(sensor_label(t), t.topic);
-        if (role == rb::Role::Imu)
+        if (allow_none) option(rmsg::gui_none.get(), "none");
+        if (role == rb::Role::Lidar || (role == rb::Role::Imu && !allow_attitude)) {
+            for (int i : role == rb::Role::Lidar ? s.lidars() : s.imus()) {
+                const rb::TopicScan& t = s.topics[(size_t)i];
+                option(sensor_label(t), t.topic);
+            }
+        } else {
+            for (const rb::TopicScan& t : s.topics)
+                if (t.role == role) option(sensor_label(t), t.topic);
+        }
+        if (role == rb::Role::Imu && allow_attitude)
             for (int i : s.attitudes()) option(sensor_label(s.topics[(size_t)i]), s.topics[(size_t)i].topic);
         ImGui::EndCombo();
     }
     return changed;
+}
+
+int chosen_lidar(const rb::BagScan& scan, const app::BagSelect& sel) {
+    return sel.lidar == "auto" ? rb::default_lidar(scan) : scan.topic(sel.lidar);
 }
 
 }  // namespace
@@ -81,6 +92,16 @@ void SourcePreview::bag_tick() {
     const std::shared_ptr<const rb::BagScan> scan = _in.bag_scan;
     if (!scan) return;
     const app::BagSelect sel = _in.bag_select;
+    if (_in.scan_bag) {
+        const std::vector<int> lidars = scan->lidars();
+        if (lidars.empty()) return;
+        if (std::find(lidars.begin(), lidars.end(), _bag_camera) == lidars.end()) {
+            const int chosen = chosen_lidar(*scan, sel);
+            _bag_camera = chosen >= 0 ? chosen : lidars.front();
+        }
+        bag_sweeps(_bag_camera, -1);
+        return;
+    }
     // What the selection groups into, worked out again only when it changes.
     std::string key = sel.rig ? "rig" : "";
     for (const std::string& t : sel.topics) key += '\n' + t;
@@ -215,12 +236,19 @@ void SourcePreview::bag_sweeps(int lidar, int clock) {
     reader->frames = (long long)ref.stamps.size();
     reader->fps = clock >= 0 ? ref.frame_rate_hz() : 1.0 / period;
     reader->seconds = (double)reader->frames / reader->fps;
+    if (clock < 0 && !sweeps->stamps.empty()) {
+        reader->frame_times.reserve(sweeps->stamps.size());
+        for (int64_t stamp : sweeps->stamps)
+            reader->frame_times.push_back((double)(stamp - sweeps->stamps.front()) * 1e-9);
+        reader->seconds = reader->frame_times.back() + period;
+    }
     constexpr int kWide = 1080;
     reader->sizes = {{kWide, sweeps->framing.height(kWide)}};
     char ring[32];
     std::snprintf(ring, sizeof ring, "%g", sweeps->framing.ring);
     reader->labels = {format(rmsg::gui_sweep_picture, {ring})};
-    reader->read = [scan, clock, sweeps, fetch](long long i, int, PreviewPixels& out, std::string& err) {
+    const int64_t shift = (int64_t)std::llround(rb::clock_shift_s(*scan, lidar, clock) * 1e9);
+    reader->read = [scan, clock, shift, sweeps, fetch](long long i, int, PreviewPixels& out, std::string& err) {
         std::lock_guard<std::mutex> lk(sweeps->mu);
         long long j = i;
         if (clock >= 0) {
@@ -228,8 +256,9 @@ void SourcePreview::bag_sweeps(int lidar, int clock) {
             const std::vector<int64_t>& at = scan->topics[(size_t)clock].stamps;
             if (i < 0 || (size_t)i >= at.size() || sweeps->stamps.empty()) return false;
             const std::vector<int64_t>& st = sweeps->stamps;
-            j = (long long)(std::lower_bound(st.begin(), st.end(), at[(size_t)i]) - st.begin());
-            if (j == (long long)st.size() || (j > 0 && at[(size_t)i] - st[(size_t)j - 1] < st[(size_t)j] - at[(size_t)i]))
+            const int64_t stamp = at[(size_t)i] + shift;
+            j = (long long)(std::lower_bound(st.begin(), st.end(), stamp) - st.begin());
+            if (j == (long long)st.size() || (j > 0 && stamp - st[(size_t)j - 1] < st[(size_t)j] - stamp))
                 j--;
         }
         if (!fetch(j, err)) return false;
@@ -267,124 +296,136 @@ bool SourcePreview::draw_topics(app::BagSelect* bag) {
     bool changed = false;
     ImGui::BeginDisabled(!bag);
 
-    ui::SeparatorText(rmsg::gui_section_cameras);
-    rb::Choice suggested;
-    std::string unused;
-    rb::choose(*s, {}, "none", "none", false, suggested, unused);
-    bool any_calib = false, any_sync = false;
-    constexpr ImGuiTableFlags kTable = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit |
-                                       ImGuiTableFlags_BordersInnerV;
-    if (ImGui::BeginTable("##bagcams", 6, kTable)) {
-        ui::TableSetupColumnRaw("##on");
-        ui::TableSetupColumn(rmsg::col_topic, ImGuiTableColumnFlags_WidthStretch);
-        ui::TableSetupColumn(rmsg::col_count);
-        ui::TableSetupColumn(rmsg::col_rate);
-        ui::TableSetupColumn(rmsg::gui_col_size);
-        ui::TableSetupColumn(rmsg::gui_col_lens);
-        ImGui::TableHeadersRow();
-        for (size_t i = 0; i < s->topics.size(); i++) {
-            const rb::TopicScan& t = s->topics[i];
-            if (t.role != rb::Role::Camera && t.role != rb::Role::Video) continue;
-            const bool readable = t.unreadable.empty() && !t.stamps.empty();
-            const bool on = std::find(_bag_chosen.begin(), _bag_chosen.end(), (int)i) != _bag_chosen.end();
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::PushID((int)i);
-            bool v = on;
-            // The last camera written stays: a bag of none is no input.
-            ImGui::BeginDisabled(!readable || (on && _bag_chosen.size() == 1));
-            if (ui::CheckboxRaw("##on", &v) && v != on) {
-                std::vector<int> now = _bag_chosen;
-                if (v) now.push_back((int)i);
-                else now.erase(std::find(now.begin(), now.end(), (int)i));
-                std::sort(now.begin(), now.end());
-                std::vector<int> want = suggested.topics;
-                std::sort(want.begin(), want.end());
-                sel.topics.clear();
-                if (now != want)
-                    for (int k : now) sel.topics.push_back(s->topics[(size_t)k].topic);
-                changed = true;
-            }
-            ImGui::EndDisabled();
-            ImGui::PopID();
-            ImGui::TableNextColumn();
-            if (readable) ui::TextRaw(t.topic);
-            else ui::TextDisabledRaw(t.topic);
-            if (ImGui::IsItemHovered()) {
-                if (!readable) ui::SetTooltipRaw(t.unreadable);
-                else if (!t.suggested) ui::SetTooltip(rmsg::gui_overlay_help);
-            }
-            ImGui::TableNextColumn();
-            ui::TextRaw(std::to_string(t.stamps.size()));
-            ImGui::TableNextColumn();
-            ui::TextRaw(t.timing.rate_hz > 0 ? rate_text(t.timing.rate_hz) : std::string("-"));
-            ImGui::TableNextColumn();
-            if (t.width > 0) ui::TextRaw(std::to_string(t.width) + " x " + std::to_string(t.height));
-            ImGui::TableNextColumn();
-            std::string lens = t.calib.valid ? rb::cli_model_name(t.calib.model) : std::string();
-            if (lens.empty() && !rb::topic_lens_model(t, false).empty())
-                lens = format(rmsg::gui_lens_by_name, {rb::topic_lens_model(t, false)});
-            any_calib = any_calib || (on && t.calib.valid);
-            any_sync = any_sync || (on && t.sync_group >= 0);
-            // Its rig, numbered among the rigs the choice makes.
-            int rig = 0;
-            for (const std::vector<int>& g : _bag_groups) {
-                if (g.size() < 2) continue;
-                rig++;
-                if (on && sel.rig && std::find(g.begin(), g.end(), (int)i) != g.end()) {
-                    lens += (lens.empty() ? "" : ", ") + format(rmsg::gui_rig_member, {(long long)rig});
-                    break;
+    const bool scan_only = _in.scan_bag || s->cameras().empty();
+    if (!scan_only) {
+        ui::SeparatorText(rmsg::gui_section_cameras);
+        rb::Choice suggested;
+        std::string unused;
+        rb::choose(*s, {}, "none", "none", false, suggested, unused);
+        bool any_calib = false, any_sync = false;
+        constexpr ImGuiTableFlags kTable = ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit |
+                                           ImGuiTableFlags_BordersInnerV;
+        if (ImGui::BeginTable("##bagcams", 6, kTable)) {
+            ui::TableSetupColumnRaw("##on");
+            ui::TableSetupColumn(rmsg::col_topic, ImGuiTableColumnFlags_WidthStretch);
+            ui::TableSetupColumn(rmsg::col_count);
+            ui::TableSetupColumn(rmsg::col_rate);
+            ui::TableSetupColumn(rmsg::gui_col_size);
+            ui::TableSetupColumn(rmsg::gui_col_lens);
+            ImGui::TableHeadersRow();
+            for (size_t i = 0; i < s->topics.size(); i++) {
+                const rb::TopicScan& t = s->topics[i];
+                if (t.role != rb::Role::Camera && t.role != rb::Role::Video) continue;
+                const bool readable = t.unreadable.empty() && !t.stamps.empty();
+                const bool on = std::find(_bag_chosen.begin(), _bag_chosen.end(), (int)i) != _bag_chosen.end();
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::PushID((int)i);
+                bool v = on;
+                // The last camera written stays: a bag of none is no input.
+                ImGui::BeginDisabled(!readable || (on && _bag_chosen.size() == 1));
+                if (ui::CheckboxRaw("##on", &v) && v != on) {
+                    std::vector<int> now = _bag_chosen;
+                    if (v) now.push_back((int)i);
+                    else now.erase(std::find(now.begin(), now.end(), (int)i));
+                    std::sort(now.begin(), now.end());
+                    std::vector<int> want = suggested.topics;
+                    std::sort(want.begin(), want.end());
+                    sel.topics.clear();
+                    if (now != want)
+                        for (int k : now) sel.topics.push_back(s->topics[(size_t)k].topic);
+                    changed = true;
                 }
-            }
-            if (lens.empty()) ui::TextDisabled(rmsg::gui_uncalibrated);
-            else ui::TextRaw(lens);
-            // The intrinsics as read, in COLMAP's order; or why a CameraInfo is not used.
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-                if (t.calib.valid) {
-                    std::string k = t.calib.model + ":";
-                    char b[32];
-                    for (double v : t.calib.params) {
-                        std::snprintf(b, sizeof b, " %.6g", v);
-                        k += b;
+                ImGui::EndDisabled();
+                ImGui::PopID();
+                ImGui::TableNextColumn();
+                if (readable) ui::TextRaw(t.topic);
+                else ui::TextDisabledRaw(t.topic);
+                if (ImGui::IsItemHovered()) {
+                    if (!readable) ui::SetTooltipRaw(t.unreadable);
+                    else if (!t.suggested) ui::SetTooltip(rmsg::gui_overlay_help);
+                }
+                ImGui::TableNextColumn();
+                ui::TextRaw(std::to_string(t.stamps.size()));
+                ImGui::TableNextColumn();
+                ui::TextRaw(t.timing.rate_hz > 0 ? rate_text(t.timing.rate_hz) : std::string("-"));
+                ImGui::TableNextColumn();
+                if (t.width > 0) ui::TextRaw(std::to_string(t.width) + " x " + std::to_string(t.height));
+                ImGui::TableNextColumn();
+                std::string lens = t.calib.valid ? rb::cli_model_name(t.calib.model) : std::string();
+                if (lens.empty() && !rb::topic_lens_model(t, false).empty())
+                    lens = format(rmsg::gui_lens_by_name, {rb::topic_lens_model(t, false)});
+                any_calib = any_calib || (on && t.calib.valid);
+                any_sync = any_sync || (on && t.sync_group >= 0);
+                // Its rig, numbered among the rigs the choice makes.
+                int rig = 0;
+                for (const std::vector<int>& g : _bag_groups) {
+                    if (g.size() < 2) continue;
+                    rig++;
+                    if (on && sel.rig && std::find(g.begin(), g.end(), (int)i) != g.end()) {
+                        lens += (lens.empty() ? "" : ", ") + format(rmsg::gui_rig_member, {(long long)rig});
+                        break;
                     }
-                    ui::SetTooltipRaw(k);
-                } else if (!t.calib.problem.empty()) {
-                    ui::SetTooltipRaw(t.calib.problem);
+                }
+                if (lens.empty()) ui::TextDisabled(rmsg::gui_uncalibrated);
+                else ui::TextRaw(lens);
+                // The intrinsics as read, in COLMAP's order; or why a CameraInfo is not used.
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                    if (t.calib.valid) {
+                        std::string k = t.calib.model + ":";
+                        char b[32];
+                        for (double v : t.calib.params) {
+                            std::snprintf(b, sizeof b, " %.6g", v);
+                            k += b;
+                        }
+                        ui::SetTooltipRaw(k);
+                    } else if (!t.calib.problem.empty()) {
+                        ui::SetTooltipRaw(t.calib.problem);
+                    }
                 }
             }
+            ImGui::EndTable();
         }
-        ImGui::EndTable();
-    }
 
-    // Only what the cameras written have to offer.
-    if (any_calib) {
-        changed |= ui::Checkbox(rmsg::gui_use_calibration, &sel.calibration);
-        ui::help_on_hover(rmsg::gui_use_calibration_help);
-    }
-    if (any_sync) {
-        changed |= ui::Checkbox(rmsg::gui_rig, &sel.rig);
-        ui::help_on_hover(rmsg::gui_rig_help);
+        // Only what the cameras written have to offer.
+        if (any_calib) {
+            changed |= ui::Checkbox(rmsg::gui_use_calibration, &sel.calibration);
+            ui::help_on_hover(rmsg::gui_use_calibration_help);
+        }
+        if (any_sync) {
+            changed |= ui::Checkbox(rmsg::gui_rig, &sel.rig);
+            ui::help_on_hover(rmsg::gui_rig_help);
+        }
     }
 
     ui::SeparatorText(rmsg::gui_section_sensors);
-    changed |= sensor_combo(rmsg::gui_imu, *s, rb::Role::Imu, rb::default_imu(*s), sel.imu);
-    ui::help_on_hover(rmsg::gui_imu_help);
-    int first_gps = -1;
-    for (size_t i = 0; i < s->topics.size() && first_gps < 0; i++)
-        if (s->topics[i].role == rb::Role::Gps && !s->topics[i].gps.empty()) first_gps = (int)i;
-    if (std::any_of(s->topics.begin(), s->topics.end(), [](const rb::TopicScan& t) { return t.role == rb::Role::Gps; }))
-        changed |= sensor_combo(rmsg::gui_gps, *s, rb::Role::Gps, first_gps, sel.gps);
+    if (!scan_only) {
+        changed |= sensor_combo(rb::default_lidar(*s) >= 0 ? rmsg::gui_camera_imu : rmsg::gui_imu,
+                                *s, rb::Role::Imu, rb::default_imu(*s), sel.imu);
+        ui::help_on_hover(rmsg::gui_imu_help);
+        int first_gps = -1;
+        for (size_t i = 0; i < s->topics.size() && first_gps < 0; i++)
+            if (s->topics[i].role == rb::Role::Gps && !s->topics[i].gps.empty()) first_gps = (int)i;
+        if (std::any_of(s->topics.begin(), s->topics.end(), [](const rb::TopicScan& t) { return t.role == rb::Role::Gps; }))
+            changed |= sensor_combo(rmsg::gui_gps, *s, rb::Role::Gps, first_gps, sel.gps);
+    }
     // Raw sweeps are followed into a cloud the model is then placed in.
     if (rb::default_lidar(*s) >= 0) {
-        changed |= sensor_combo(rmsg::gui_lidar, *s, rb::Role::Lidar, rb::default_lidar(*s), sel.lidar);
+        const bool lidar_changed = sensor_combo(rmsg::gui_lidar, *s, rb::Role::Lidar, rb::default_lidar(*s), sel.lidar,
+                                               /*allow_attitude=*/false, /*allow_none=*/!scan_only);
+        changed |= lidar_changed;
         ui::help_on_hover(rmsg::gui_lidar_help);
-        if (sel.lidar != "none" && !_in.tracking && !s->cameras().empty())
+        const int lidar = chosen_lidar(*s, sel);
+        if (lidar_changed && scan_only) _bag_camera = lidar;
+        if (lidar >= 0)
+            changed |= sensor_combo(rmsg::gui_lidar_imu, *s, rb::Role::Imu,
+                                    rb::default_lidar_imu(*s, lidar), sel.lidar_imu, /*allow_attitude=*/false);
+        if (lidar >= 0 && !_in.tracking && !scan_only)
             ui::TextColoredWrapped(kWarn, rmsg::gui_lidar_untracked);
     }
     ImGui::EndDisabled();
 
     // No camera is no fault in a bag whose LiDAR is the scan.
-    const bool scan_only = s->cameras().empty() && rb::default_lidar(*s) >= 0 && sel.lidar != "none";
     if (!_bag_choice_error.empty() && !scan_only) ui::TextColoredWrappedRaw(kErr, _bag_choice_error);
     if (changed && bag) *bag = sel;
     return changed && bag;
@@ -396,9 +437,12 @@ VideoBrowser::Result SourcePreview::draw_bag_frames(float height, double* clip_s
     const float y0 = ImGui::GetCursorPosY();
     // One entry a picture group as written -- a rig's cameras side by side,
     // named by their folders -- then each camera not written, alone.
-    std::vector<std::vector<int>> entries = _bag_groups;
-    for (int c : s->cameras())
-        if (std::find(_bag_chosen.begin(), _bag_chosen.end(), c) == _bag_chosen.end()) entries.push_back({c});
+    std::vector<std::vector<int>> entries;
+    if (!_in.scan_bag) {
+        entries = _bag_groups;
+        for (int c : s->cameras())
+            if (std::find(_bag_chosen.begin(), _bag_chosen.end(), c) == _bag_chosen.end()) entries.push_back({c});
+    }
     for (int l : s->lidars()) entries.push_back({l});
     auto name = [&](const std::vector<int>& g) {
         if (s->topics[(size_t)g[0]].role == rb::Role::Lidar)
@@ -412,7 +456,7 @@ VideoBrowser::Result SourcePreview::draw_bag_frames(float height, double* clip_s
     for (const std::vector<int>& g : entries)
         if (std::find(g.begin(), g.end(), _bag_camera) != g.end()) current = name(g);
     // A bag of one LiDAR and no camera has nothing to choose between.
-    const bool sweeps_only = s->cameras().empty();
+    const bool sweeps_only = _in.scan_bag || s->cameras().empty();
     if (!(sweeps_only && entries.size() == 1)) ImGui::SetNextItemWidth(px(kFormFieldMaxW));
     if (!(sweeps_only && entries.size() == 1) &&
         ui::BeginCombo(sweeps_only ? rmsg::gui_lidar : rmsg::gui_camera, current.c_str())) {
@@ -430,7 +474,9 @@ VideoBrowser::Result SourcePreview::draw_bag_frames(float height, double* clip_s
     double unused_start = 0.0, unused_end = 0.0;
     return _video.draw(std::max(px(80.0f), height - (ImGui::GetCursorPosY() - y0)),
                        clip_start ? *clip_start : unused_start, clip_end ? *clip_end : unused_end,
-                       _in.clip_locked || !clip_start, _in.kept_fps);
+                       _in.clip_locked || !clip_start ||
+                           (sweeps_only && _bag_camera != chosen_lidar(*s, _in.bag_select)),
+                       _in.kept_fps);
 }
 
 // What reading the bag found, as tables: every topic, the clocks, the fixed

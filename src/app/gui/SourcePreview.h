@@ -54,6 +54,7 @@ struct PreviewInput {
     std::string bag_error;
     double bag_progress = 0.0;
     app::BagSelect bag_select;
+    bool scan_bag = false;
 };
 
 class SourcePreview {

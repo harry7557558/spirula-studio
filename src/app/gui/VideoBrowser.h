@@ -125,6 +125,7 @@ private:
     Decoded decode_gpu(const PreviewSource& s, const Want& w, bool keyframe, int pictures,
                        Frame& out, std::string& error);
     long long index_at(double seconds) const;
+    double frame_time(double seconds) const;
     int streams(bool stitched) const;
     // Each picture's width over height as the file states it, 1 where unknown.
     std::vector<float> picture_aspects(int n) const;

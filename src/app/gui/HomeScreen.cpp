@@ -508,6 +508,15 @@ void GuiApp::open_recent(RecentItem it) {
     }
 }
 
+bool GuiApp::reopen_scan_workspace(const std::string& workspace) {
+    const DatasetRecord record = read_dataset_record(workspace);
+    const JsonValue* scans = record.inputs.find("scans");
+    const JsonValue* rows = scans ? scans->find("rows") : nullptr;
+    if (!rows || !rows->is_array() || rows->arr.empty()) return false;
+    open_reconstruction(workspace);
+    return true;
+}
+
 void GuiApp::open_reconstruction(const std::string& workspace) {
     if (recent_blocked({RecentKind::Reconstruction, workspace})) return;
     if (dataset_busy()) {
@@ -516,17 +525,19 @@ void GuiApp::open_reconstruction(const std::string& workspace) {
     }
     std::error_code ec;
     std::vector<std::string> inputs;
-    for (const PrepInput& in :
-         decode_record_inputs(read_dataset_record(workspace).inputs, workspace).rows)
+    const RecordInputs saved = decode_record_inputs(read_dataset_record(workspace).inputs, workspace);
+    for (const PrepInput& in : saved.rows)
         if (!in.path.empty() && fs::exists(fs::u8path(in.path), ec)) inputs.push_back(in.path);
     forget_redo_requests();
     clear_lidar_sources();
     if (!inputs.empty()) {
         add_sources(inputs, /*replace=*/true);
         _workspace = workspace;
-    } else if (folder_looks_like_dataset(workspace)) {
+    } else if ((!saved.scans || saved.scans->rows.empty() || !saved.rows.empty()) &&
+               folder_looks_like_dataset(workspace)) {
         // Its inputs are gone, but what they made is a dataset: add to it.
-        add_existing_dataset(workspace);
+        if (saved.scans && !saved.scans->rows.empty()) add_dataset_folder(workspace);
+        else add_existing_dataset(workspace);
     } else {
         close_native_previews();
         close_splat();

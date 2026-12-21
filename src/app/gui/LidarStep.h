@@ -31,6 +31,7 @@ struct LidarJob {
     // not there before it, and anchored by the bag's own cameras.
     std::vector<std::string> followed;
     std::vector<ScanBag> bags;         // followed before the frames, each into one of `followed`
+    std::string bag_settings;
     bool scan_photos = true;           // an E57's photographs join the reconstruction
     bool in_frame = false;             // the model is already in the scans' frame
     bool scanner_only = false;         // its photographs are all the images: no reconstruction
@@ -67,7 +68,7 @@ bool follow_scan_bags(const LidarJob& job, RunProgress& prog, const std::atomic<
 // A run of scans and nothing else: `job.clouds` placed against each other and
 // written as one under <workspace>/lidar, or the one there is. `cloud` is it.
 bool merge_scan_clouds(const LidarJob& job, const std::string& workspace, RunProgress& prog,
-                       const std::atomic<bool>& cancel, std::string& cloud, std::string& error);
+                       const std::atomic<bool>& cancel, std::string& cloud, int& placed, std::string& error);
 
 // One scan's photographs, where a run extracts them, to draw on before it:
 // `dir` is the folder. Anchors go to a file of their own, not the run's.

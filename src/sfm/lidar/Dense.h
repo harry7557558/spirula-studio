@@ -1,14 +1,16 @@
 // Small dense symmetric solves for the LiDAR code: row-major, n by n.
 #pragma once
 
+#include <atomic>
 #include <cmath>
 #include <vector>
 
 namespace sfm::lidar {
 
 // Lower Cholesky factor in place; false when A is not positive definite.
-inline bool cholesky(int n, double* A) {
+inline bool cholesky(int n, double* A, const std::atomic<bool>* cancel = nullptr) {
     for (int j = 0; j < n; j++) {
+        if (cancel && cancel->load()) return false;
         double d = A[j * n + j];
         for (int k = 0; k < j; k++) d -= A[j * n + k] * A[j * n + k];
         if (!(d > 0)) return false;

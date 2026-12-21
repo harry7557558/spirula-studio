@@ -145,6 +145,8 @@ StepRecord decode_step(const JsonValue& v) {
             pc.path = text(c, "path");
             pc.fps = c.get_double("fps", 0.0);
             pc.time_offset = c.get_double("time_offset", 0.0);
+            pc.lidar_file = text(c, "lidar_file");
+            pc.lidar_stamp = text(c, "lidar_stamp");
             pc.lockstep = c.find("lockstep") && c.find("lockstep")->as_bool();
             if (!pc.path.empty()) r.captures.push_back(std::move(pc));
         }
@@ -179,6 +181,10 @@ JsonValue encode_step(const StepRecord& r) {
             set(c, "path", str(pc.path));
             set(c, "fps", num(pc.fps));
             if (pc.time_offset != 0.0) set(c, "time_offset", num(pc.time_offset));
+            if (!pc.lidar_file.empty()) {
+                set(c, "lidar_file", str(pc.lidar_file));
+                set(c, "lidar_stamp", str(pc.lidar_stamp));
+            }
             set(c, "lockstep", boolean(pc.lockstep));
             captures.arr.push_back(std::move(c));
         }
@@ -554,6 +560,26 @@ std::string encode_record_inputs(RecordInputView in, const std::string& workspac
     w.end();
     w.key("clicks");
     write_clicks(w, in.clicks, workspace);
+    if (in.scans) {
+        w.key("scans").object().field("photos", in.scans->photos)
+            .field("in_frame", in.scans->in_frame).field("keep_poses", in.scans->keep_poses);
+        w.key("rows").array();
+        for (const RecordedScan& scan : in.scans->rows) {
+            w.object().field("path", spirula::relative_to_dir(scan.path, workspace));
+            if (scan.bag)
+                w.field("lidar", scan.select.lidar).field("lidar_imu", scan.select.lidar_imu)
+                    .field_raw("clip_start", json_number_exact(scan.clip_start))
+                    .field_raw("clip_end", json_number_exact(scan.clip_end));
+            w.key("stencil");
+            write_stencil(w, scan.stencil);
+            w.key("stencil_follow").object();
+            for (const auto& [camera, follow] : scan.stencil_follow)
+                w.key(camera.c_str()).object().field("areas", follow.areas)
+                    .field("share", follow.share).end();
+            w.end().end();
+        }
+        w.end().end();
+    }
     w.end();
     return w.str();
 }
@@ -571,6 +597,33 @@ JsonValue mask_record_inputs(const std::string& draft, const PrepJob& job,
 RecordInputs decode_record_inputs(const JsonValue& v,
                                   const std::string& workspace) {
     RecordInputs out;
+    if (const JsonValue* scans = v.find("scans"); scans && scans->is_object()) {
+        RecordedScans& saved = out.scans.emplace();
+        saved.photos = !scans->find("photos") || scans->find("photos")->as_bool();
+        saved.in_frame = scans->find("in_frame") && scans->find("in_frame")->as_bool();
+        saved.keep_poses = !scans->find("keep_poses") || scans->find("keep_poses")->as_bool();
+        if (const JsonValue* rows = scans->find("rows"); rows && rows->is_array())
+            for (const JsonValue& r : rows->arr) {
+                RecordedScan scan;
+                scan.path = spirula::resolve_from_dir(text(r, "path"), workspace,
+                                                      /*fallback_sibling_filename=*/true);
+                if (scan.path.empty()) continue;
+                scan.bag = r.find("lidar") != nullptr;
+                if (scan.bag) {
+                    scan.select.lidar = text(r, "lidar");
+                    if (r.find("lidar_imu")) scan.select.lidar_imu = text(r, "lidar_imu");
+                    scan.clip_start = r.get_double("clip_start", 0.0);
+                    scan.clip_end = r.get_double("clip_end", 0.0);
+                }
+                if (const JsonValue* stencil = r.find("stencil"); stencil && stencil->is_object())
+                    scan.stencil = read_stencil(*stencil);
+                if (const JsonValue* follows = r.find("stencil_follow"); follows && follows->is_object())
+                    for (const auto& [camera, f] : follows->obj)
+                        if (const JsonValue* areas = f.find("areas"))
+                            scan.stencil_follow[camera] = {(int)f.get_double("share", 0.0), areas->as_bool()};
+                saved.rows.push_back(std::move(scan));
+            }
+    }
     if (const JsonValue* rows = v.find("rows"); rows && rows->is_array())
         for (const JsonValue& r : rows->arr) {
             PrepInput s;

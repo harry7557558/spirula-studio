@@ -145,7 +145,7 @@ std::string lidar_view_path(const std::string& cloud_path);
 bool write_lidar_view(const std::string& cloud_path, const BagLidarPass& pass, const TrackLive& live);
 
 // Where follow_bag_cloud leaves a bag's cloud under `dir`.
-std::string bag_cloud_path(const std::string& bag_path, const std::string& dir);
+std::string bag_cloud_path(const std::string& bag_path, const std::string& dir, bool with_frames = false);
 
 // A whole bag's LiDAR as a cloud: opened, read, followed and written, or the
 // file already there when it came from this bag with these choices (`reused`).
