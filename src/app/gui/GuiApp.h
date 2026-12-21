@@ -67,6 +67,7 @@
 #include <functional>
 #include <future>
 #include <map>
+#include <memory>
 #include <set>
 #include <optional>
 #include <string>
@@ -648,8 +649,10 @@ private:
     // destroys work: it is what makes a cancelled run resumable.
     void draw_drop_intermediate_modal();
     // What pressing the button will reuse and redo (DatasetPlan.h), from the
-    // panel as it stands; the runner asks the same question of the same job.
-    const DatasetPlan& dataset_plan();
+    // panel as it stands; `exact` forces a fresh source inventory check.
+    const DatasetPlan& dataset_plan(bool exact = false);
+    std::vector<std::string> dataset_source_identities(const PrepJob& prep,
+                                                       const WorkspaceState& ws, bool exact);
     void draw_dataset_plan(const DatasetPlan& plan);
     bool draw_plan_rows(const DatasetPlan& plan, bool interactive);
     // A rebuild nobody asked for -- the frames or the reconstruction differ
@@ -1598,6 +1601,27 @@ private:
     std::string _ws_state_key;
     std::vector<std::string> _ws_artifacts;
     double _ws_state_at = -1.0;
+    struct WorkspaceProbeResult {
+        uint64_t epoch = 0;
+        std::string key;
+        WorkspaceState state;
+        std::vector<std::string> artifacts;
+        DatasetRecord record;
+    };
+    std::future<WorkspaceProbeResult> _ws_probe_job;
+    uint64_t _ws_probe_epoch = 0;
+    bool _ws_was_busy = false;
+    struct SourceIdentityResult {
+        std::string key;
+        std::vector<std::string> values;
+        std::shared_ptr<std::atomic<bool>> cancel;
+    };
+    std::string _source_id_key, _source_id_pending_key;
+    std::vector<std::string> _source_id_values;
+    double _source_id_at = -1.0;
+    bool _source_id_exact = false;
+    std::shared_ptr<std::atomic<bool>> _source_id_cancel;
+    std::future<SourceIdentityResult> _source_id_job;
     // ... the record it holds, read on the same clock, and the plan.
     DatasetRecord _ws_record;
     DatasetPlan _plan;

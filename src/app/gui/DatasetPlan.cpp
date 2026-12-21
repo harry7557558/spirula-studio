@@ -549,6 +549,7 @@ StepRecord legacy_frames(const std::string& workspace, const PrepJob& now) {
     PrepJob j = now;
     if (!apply_legacy_frames(read_legacy_stamp(workspace, ".spirula-frames"), now, j))
         return r;
+    j.source_identity.assign(j.inputs.size(), {});
     r.present = r.complete = true;
     r.fields = frames_fields(j);
     r.fields.erase(std::remove_if(r.fields.begin(), r.fields.end(),

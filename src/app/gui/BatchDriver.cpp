@@ -456,7 +456,7 @@ bool GuiApp::launch_batch_dataset(BatchTask& task, const BatchRow& row) {
     // The row's settings are the run's; the folder's record must not replace them.
     _restored_ws = workspace;
     _ws_state_at = -1.0;
-    if (const StepPlan& frames = dataset_plan()[Step::Frames]; frames.ask && !frames.can_keep) {
+    if (const StepPlan& frames = dataset_plan(/*exact=*/true)[Step::Frames]; frames.ask && !frames.can_keep) {
         fail_batch_task(task, dmsg::rerun_section_help.get());
         return false;
     }

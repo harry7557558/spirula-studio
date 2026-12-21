@@ -13,6 +13,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <utility>
 
@@ -70,11 +71,61 @@ void GuiApp::cancel_dataset_job() {
     _colmap.cancel();
 }
 
+namespace {
+
+std::string source_identity_key(const PrepJob& prep) {
+    std::string key = prep.workspace + '\n' + std::to_string((int)prep.photo_import);
+    for (const PrepInput& in : prep.inputs) {
+        key += '\n' + in.path + '\x1f' + (in.is_video ? '1' : '0') +
+               (in.is_bag ? '1' : '0') + '\x1f' +
+               (in.is_video ? input_lut(prep, in) : std::string());
+    }
+    return key;
+}
+
+std::vector<std::string> provisional_source_identities(const DatasetRecord& rec,
+                                                     const PrepJob& prep) {
+    const StepFields& fields = rec.step(Step::Frames).fields;
+    std::vector<std::string> out;
+    out.reserve(prep.inputs.size());
+    for (const PrepInput& in : prep.inputs) {
+        const std::string scope = in.subdir.empty() ? std::string(".") : in.subdir;
+        std::string found;
+        for (const StepField& f : fields) {
+            if (f.key == "source_inventory" && f.scope == scope) {
+                found = f.value;
+                break;
+            }
+        }
+        out.push_back(std::move(found));
+    }
+    return out;
+}
+
+}  // namespace
+
 const WorkspaceState& GuiApp::workspace_state() {
     std::string key = _workspace;
     for (const PrepInput& s : _sources) key += '\n' + s.path + '\n' + s.mask_dir;
     const double now = ImGui::GetTime();
-    if (key != _ws_state_key || _ws_state_at < 0.0 || now - _ws_state_at > 1.0) {
+    if (_ws_probe_job.valid() &&
+        _ws_probe_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        WorkspaceProbeResult res = _ws_probe_job.get();
+        if (res.epoch == _ws_probe_epoch && res.key == key && _ws_state_at >= 0.0) {
+            _ws_state = std::move(res.state);
+            _ws_artifacts = std::move(res.artifacts);
+            _ws_record = std::move(res.record);
+            _ws_state_at = now;
+        }
+    }
+    const bool busy = dataset_busy();
+    if (_ws_was_busy && !busy) {
+        _ws_state_at = -1.0;
+        _source_id_at = -1.0;
+    }
+    _ws_was_busy = busy;
+    if (key != _ws_state_key || _ws_state_at < 0.0) {
+        ++_ws_probe_epoch;
         _ws_state_key = std::move(key);
         _ws_state_at = now;
         _ws_state = probe_workspace(_workspace, _sources);
@@ -85,6 +136,22 @@ const WorkspaceState& GuiApp::workspace_state() {
         job.inputs = _sources;
         job.workspace = _workspace;
         _ws_record = read_plan_record(_workspace, job);
+    } else if (!busy && !_ws_probe_job.valid() && now - _ws_state_at > 2.0) {
+        const uint64_t epoch = _ws_probe_epoch;
+        const std::string ws = _workspace;
+        const std::vector<PrepInput> sources = _sources;
+        PrepJob job = _sfm_job.prep;
+        job.inputs = sources;
+        job.workspace = ws;
+        _ws_probe_job = std::async(std::launch::async, [epoch, key, ws, sources, job]() {
+            WorkspaceProbeResult out;
+            out.epoch = epoch;
+            out.key = key;
+            out.state = probe_workspace(ws, sources);
+            out.artifacts = workspace_artifacts(ws, sources);
+            out.record = read_plan_record(ws, job);
+            return out;
+        });
     }
     return _ws_state;
 }
@@ -335,14 +402,96 @@ void GuiApp::advance_dataset_training() {
     launch_training(_cfg, _preset);
 }
 
-const DatasetPlan& GuiApp::dataset_plan() {
+std::vector<std::string> GuiApp::dataset_source_identities(const PrepJob& prep,
+                                                           const WorkspaceState& ws,
+                                                           bool exact) {
+    if (_source_id_job.valid() &&
+        _source_id_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        SourceIdentityResult res = _source_id_job.get();
+        if ((!res.cancel || !res.cancel->load()) && res.values.size() == prep.inputs.size()) {
+            _source_id_key = std::move(res.key);
+            _source_id_values = std::move(res.values);
+            _source_id_at = ImGui::GetTime();
+            _source_id_exact = false;
+        }
+        _source_id_cancel.reset();
+        _source_id_pending_key.clear();
+    }
+
+    const bool need = ws.frames && _ws_record.step(Step::Frames).present &&
+                      !frames_in_dataset(prep) && !_redo_frames;
+    if (!need) return {};
+
+    const std::string key = source_identity_key(prep);
+    const double now = ImGui::GetTime();
+    if (exact) {
+        if (_source_id_exact && _source_id_key == key && _source_id_values.size() == prep.inputs.size() &&
+            _source_id_at == now)
+            return _source_id_values;
+        if (_source_id_job.valid()) {
+            if (_source_id_cancel) *_source_id_cancel = true;
+            _source_id_job.wait();
+            _source_id_job = {};
+            _source_id_cancel.reset();
+            _source_id_pending_key.clear();
+        }
+        std::vector<std::string> values;
+        values.reserve(prep.inputs.size());
+        for (const PrepInput& in : prep.inputs)
+            values.push_back(frame_source_identity(prep, in));
+        _source_id_key = key;
+        _source_id_values = std::move(values);
+        _source_id_at = now;
+        _source_id_exact = true;
+        return _source_id_values;
+    }
+
+    auto start_probe = [&] {
+        auto cancel = std::make_shared<std::atomic<bool>>(false);
+        _source_id_cancel = cancel;
+        _source_id_pending_key = key;
+        _source_id_job = std::async(std::launch::async, [key, prep, cancel]() {
+            SourceIdentityResult out;
+            out.key = key;
+            out.cancel = cancel;
+            out.values.reserve(prep.inputs.size());
+            for (const PrepInput& in : prep.inputs) {
+                if (cancel->load()) break;
+                out.values.push_back(frame_source_identity(prep, in, cancel.get()));
+            }
+            return out;
+        });
+    };
+
+    const bool cached = _source_id_key == key && _source_id_values.size() == prep.inputs.size();
+    const bool busy = dataset_busy();
+    if (cached) {
+        if (!busy && !_source_id_job.valid() && (_source_id_at < 0.0 || now - _source_id_at > 5.0))
+            start_probe();
+        return _source_id_values;
+    }
+    if (!busy) {
+        if (_source_id_job.valid()) {
+            if (_source_id_pending_key != key && _source_id_cancel) *_source_id_cancel = true;
+        } else {
+            start_probe();
+        }
+    }
+    return provisional_source_identities(_ws_record, prep);
+}
+
+const DatasetPlan& GuiApp::dataset_plan(bool exact) {
     sync_dataset_jobs();
     const WorkspaceState& ws = workspace_state();
-    if (effective_engine() == Engine::BuiltIn)
-        _plan = plan_dataset(plan_job(_sfm_job), ws, _ws_record, _sfm_job.request);
-    else
-        _plan = plan_dataset(plan_job(_colmap_job, ColmapRunner::prep_job(_colmap_job)),
-                             ws, _ws_record, _colmap_job.request);
+    if (effective_engine() == Engine::BuiltIn) {
+        PlanJob job = plan_job(_sfm_job);
+        job.prep.source_identity = dataset_source_identities(job.prep, ws, exact);
+        _plan = plan_dataset(job, ws, _ws_record, _sfm_job.request);
+    } else {
+        PrepJob pj = ColmapRunner::prep_job(_colmap_job);
+        pj.source_identity = dataset_source_identities(pj, ws, exact);
+        _plan = plan_dataset(plan_job(_colmap_job, pj), ws, _ws_record, _colmap_job.request);
+    }
     return _plan;
 }
 
@@ -354,7 +503,7 @@ void GuiApp::start_dataset_job() {
         return;
     }
     _ws_state_at = -1.0;
-    const DatasetPlan& plan = dataset_plan();
+    const DatasetPlan& plan = dataset_plan(/*exact=*/true);
     if (plan.ask()) {
         _rebuild_plan = plan;
         _rebuild_open = true;
@@ -368,7 +517,7 @@ bool GuiApp::launch_dataset_job() {
     if (native_work_busy()) return false;
     poll_dataset_finish_command();
     _ws_state_at = -1.0;
-    if (const StepPlan& frames = dataset_plan()[Step::Frames];
+    if (const StepPlan& frames = dataset_plan(/*exact=*/true)[Step::Frames];
         !_redo_frames && frames.ask && !frames.can_keep) {
         log(dmsg::rerun_section_help.get());
         return false;

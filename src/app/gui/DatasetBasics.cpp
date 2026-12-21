@@ -212,13 +212,15 @@ void GuiApp::draw_dataset_basics() {
         ui::help_on_hover(dmsg::skip_blurry_help);
         // Kept frames are not sorted, whatever this says: without the note
         // "Keep them, run the rest" looks like a run that did nothing.
-        const StepPlan& frames = dataset_plan()[Step::Frames];
-        bool kept_unsorted = false;
-        for (const FieldChange& c : frames.changes)
-            kept_unsorted = kept_unsorted || c.key == "skip_blurry" || c.key == "blur_px" ||
-                            c.key == "blur_neighbour" || c.key == "similar_bits";
-        if (frames.act == Act::Keep && kept_unsorted)
-            ui::TextColoredWrapped(kWarn, dmsg::blur_kept_note);
+        if (_keep_built && _keep_built_for == _workspace) {
+            const StepPlan& frames = dataset_plan()[Step::Frames];
+            bool kept_unsorted = false;
+            for (const FieldChange& c : frames.changes)
+                kept_unsorted = kept_unsorted || c.key == "skip_blurry" || c.key == "blur_px" ||
+                                c.key == "blur_neighbour" || c.key == "similar_bits";
+            if (frames.act == Act::Keep && kept_unsorted)
+                ui::TextColoredWrapped(kWarn, dmsg::blur_kept_note);
+        }
         if (!prep.skip_blurry) return;
         ImGui::Indent();
         // "Every frame" means it: extraction leaves the rule out there.

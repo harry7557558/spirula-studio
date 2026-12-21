@@ -500,7 +500,8 @@ inline app::Pano360Options input_pano(const PrepJob& job, const PrepInput& in) {
 
 // Relative names, sizes and modification times of an input's files, its
 // file-backed LUT included. Empty when a source cannot be listed or read.
-std::string frame_source_identity(const PrepJob& job, const PrepInput& in);
+std::string frame_source_identity(const PrepJob& job, const PrepInput& in,
+                                  const std::atomic<bool>* cancel = nullptr);
 bool snapshot_frame_sources(PrepJob& job, std::string& error);
 
 // The rate a row is actually extracted at (0 = every frame). A row's 0 means
