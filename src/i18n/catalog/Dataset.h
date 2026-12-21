@@ -13089,6 +13089,36 @@ SS_MSG(matrix_zoom_out,
     RU("Уменьшить"),
     TR("Uzaklaştır"));
 
+SS_MSG(rig_video_sync_warn,
+    EN("Rig {0}: use synchronized videos with matching source fps. Set fixed extraction fps and sharpness window 1."),
+    JA("リグ {0}: 撮影 fps が同じ同期済み動画を使い、抽出 fps を固定してシャープネス窓を 1 にしてください。"),
+    ZH_HANS("相机组 {0}：使用原始帧率相同的同步视频，固定提取帧率并将清晰度窗口设为 1。"),
+    ZH_HANT("相機組 {0}：使用原始幀率相同的同步影片，固定擷取幀率並將清晰度視窗設為 1。"),
+    KO("리그 {0}: 원본 fps가 같은 동기화된 영상을 쓰세요. 추출 fps를 고정하고 선명도 창을 1로 설정하세요."),
+    DE("Rig {0}: synchrone Videos mit gleicher Quellrate nutzen. Feste Entnahmerate und Schärfefenster 1 wählen."),
+    FR("Rig {0} : vidéos synchronisées à la même cadence source. Cadence d’extraction fixe et fenêtre de netteté à 1."),
+    ES("Rig {0}: usa vídeos sincronizados con la misma tasa de origen. Fija la tasa de extracción y la ventana en 1."),
+    PT("Rig {0}: use vídeos sincronizados com a mesma taxa na origem. Fixe a taxa de extração e a janela em 1."),
+    IT("Rig {0}: usa video sincronizzati con gli stessi fps all’origine. Imposta fps di estrazione fissi e finestra a 1."),
+    NL("Rig {0}: gebruik synchrone video's met gelijke bron-fps. Stel vaste extractie-fps en scherptevenster 1 in."),
+    RU("Риг {0}: нужны синхронные видео с одной частотой. Задайте фиксированную частоту отбора и окно резкости 1."),
+    TR("Düzenek {0}: kaynak fps’si aynı, eşzamanlı videolar kullanın. Çıkarma fps’sini sabitleyin, netlik penceresini 1 yapın."));
+
+SS_MSG(rig_video_sync_fix,
+    EN("Set fixed fps (window 1)"),
+    JA("固定 fps にする (窓 1)"),
+    ZH_HANS("设为固定帧率（窗口 1）"),
+    ZH_HANT("設為固定幀率（視窗 1）"),
+    KO("고정 fps 설정 (창 1)"),
+    DE("Feste fps setzen (Fenster 1)"),
+    FR("Passer à fps fixe (fenêtre 1)"),
+    ES("Usar fps fijo (ventana 1)"),
+    PT("Usar fps fixo (janela 1)"),
+    IT("Imposta fps fisso (finestra 1)"),
+    NL("Zet vaste fps (venster 1)"),
+    RU("Задать фикс. fps (окно 1)"),
+    TR("Sabit fps ayarla (pencere 1)"));
+
 }  // namespace dataset
 }  // namespace msg
 }  // namespace i18n

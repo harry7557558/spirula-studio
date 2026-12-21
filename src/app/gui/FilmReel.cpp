@@ -16,14 +16,43 @@ FilmReel::~FilmReel() { stop_loader(); }
 // Producer
 // ---------------------------------------------------------------------------
 
-bool FilmReel::wants(double min_interval_s) const {
+bool FilmReel::wants(double min_interval_s, const std::string& stream) const {
     const auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lk(_mu);
+    if (!stream.empty()) _streams[stream].waited = 0;
     if (_ticked &&
         std::chrono::duration<double>(now - _last).count() < min_interval_s)
         return false;
+    // Rotate live previews across concurrent streams (cam0/cam1, views) so one
+    // track arriving microseconds first does not starve the others.
+    if (!stream.empty() && _streams.size() > 1) {
+        const std::uint64_t self = _streams[stream].shown;
+        std::uint64_t least = self;
+        for (const auto& [k, v] : _streams)
+            if (k != stream) least = std::min(least, v.shown);
+        if (least < self) {
+            if (_yield == std::chrono::steady_clock::time_point{} ||
+                std::chrono::duration<double>(now - _yield).count() >= min_interval_s) {
+                _yield = now;
+                for (auto it = _streams.begin(); it != _streams.end();) {
+                    if (it->first != stream && it->second.shown < self &&
+                        ++it->second.waited >= 2)
+                        it = _streams.erase(it);
+                    else
+                        ++it;
+                }
+            }
+            for (const auto& [k, v] : _streams)
+                if (k != stream && v.shown < self) return false;
+        }
+    }
     _ticked = true;
     _last = now;
+    _yield = {};
+    if (!stream.empty()) {
+        _streams[stream].shown = ++_show_seq;
+        _streams[stream].waited = 0;
+    }
     return true;
 }
 
@@ -151,7 +180,11 @@ void FilmReel::clear() {
     _tex_index = -1;
     _tex_w = _tex_h = 0;
     _tex_pts.clear();
+    _last = {};
+    _yield = {};
     _ticked = false;
+    _show_seq = 0;
+    _streams.clear();
 }
 
 bool FilmReel::has_frames() const {

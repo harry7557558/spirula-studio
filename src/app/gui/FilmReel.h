@@ -87,7 +87,7 @@ public:
     // Is a picture wanted for the next frame? False most of the time, which
     // keeps the copy off a decode running at hundreds of frames a second. The
     // frame is registered either way, so the slider still reaches it.
-    bool wants(double min_interval_s = 0.12) const;
+    bool wants(double min_interval_s = 0.12, const std::string& stream = {}) const;
     // Appends `f`. `rgb` (w*h*3) and `mask` (w*h, Picture.h's classes) are
     // the pixels the producer already holds; without them the picture is
     // read from `f.image_path` when it is asked for.
@@ -162,8 +162,15 @@ private:
 
     // wants() is called far more often than add(); the clock lives here so a
     // caller cannot forget to rate-limit itself.
+    struct StreamTurn {
+        std::uint64_t shown = 0;
+        int waited = 0;
+    };
     mutable std::chrono::steady_clock::time_point _last{};
+    mutable std::chrono::steady_clock::time_point _yield{};
     mutable bool _ticked = false;
+    mutable std::uint64_t _show_seq = 0;
+    mutable std::map<std::string, StreamTurn> _streams;
 };
 
 // The pictures a child process writes, onto a reel as they appear. The child

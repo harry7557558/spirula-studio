@@ -288,6 +288,9 @@ inline bool& group_rig_dual_fisheye(std::vector<PrepInput>& in, const CameraGrou
     return g.sub < 0 ? in[g.input].rig_dual_fisheye
                      : in[g.input].subcameras[(size_t)g.sub].rig_dual_fisheye;
 }
+void set_camera_group_rig(std::vector<PrepInput>& inputs,
+                          const std::vector<CameraGroup>& groups,
+                          const CameraGroup& group, int rig);
 
 // Where a row's settings are stored.
 inline std::string& group_model(std::vector<PrepInput>& in, const CameraGroup& g) {
@@ -756,6 +759,11 @@ inline bool has_fisheye_lens(const PrepInput& in) {
 inline bool cuts_border_by_default(const PrepInput& in) {
     return has_fisheye_lens(in) || (!in.pano360.valid() && in.pano360_fit.fisheye.valid());
 }
+// Two fisheye circles packed side-by-side or stacked in a single video track.
+inline bool has_packed_fisheye(const PrepInput& in) {
+    return in.video_tracks == 1 && in.pano360_fit.fisheye.valid() &&
+           in.pano360_fit.fisheye.packed;
+}
 // The lenses of the first .insp under `dir`, or 0 when it holds none.
 int probe_packed_lenses(const std::string& dir);
 // The first .insp under `dir` (or `dir` itself), whose trailer states the lenses; "" for none.
@@ -822,6 +830,21 @@ std::vector<std::string> lens_dirs(const app::Pano360Options& pano, const PrepIn
 inline std::vector<std::string> lens_dirs(const PrepJob& job, const PrepInput& in) {
     return lens_dirs(job.pano, in);
 }
+
+// Per-file frame picking across separate videos on one rig breaks stem pairing.
+struct SharedRigVideoSync {
+    bool per_file_selection = false;
+    bool mismatched_fps = false;
+    bool any() const { return per_file_selection || mismatched_fps; }
+};
+SharedRigVideoSync shared_rig_video_sync(const std::vector<PrepInput>& inputs,
+                                         const PrepJob& settings, int rig_id);
+std::vector<size_t> shared_rig_videos(const std::vector<PrepInput>& inputs,
+                                       const PrepJob& settings, int rig_id);
+// Default rig_dual_fisheye when assigning two single-track dual-fisheye videos to a shared rig.
+void maybe_default_dual_fisheye(std::vector<PrepInput>& sources,
+                                const std::vector<CameraGroup>& groups,
+                                const PrepJob& prep, int rig_id);
 
 // The cameras the fixed-areas table gives `in` a row each, as FrameStencil
 // keys them: its camera folders or lenses, plus any camera its stencil already

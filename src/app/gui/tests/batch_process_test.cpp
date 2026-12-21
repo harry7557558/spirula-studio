@@ -514,6 +514,54 @@ static void bag_rows_follow() {
     SS_CHECK(camera_group_models(sources, camera_groups(sources), sfm.camera_model).back() == "equirectangular");
 }
 
+static void packed_insv_detected() {
+    gui::PrepInput s = gui::make_source("/captures/VID_4k.insv", false);
+    s.video_tracks = 1;
+    s.pano360_fit.fisheye.packing = app::Pano360Packing::Fisheye;
+    s.pano360_fit.fisheye.face = 1920;
+    s.pano360_fit.fisheye.track_w = 3840;
+    s.pano360_fit.fisheye.track_h = 1920;
+    s.pano360_fit.fisheye.lenses = 3;
+    s.pano360_fit.fisheye.packed = true;
+    SS_CHECK(gui::has_packed_fisheye(s));
+    gui::set_packed_lenses(s, 3840, 1920, gui::has_packed_fisheye(s));
+    SS_CHECK(s.packed_lenses == 2 && s.rig == gui::kRigOwn &&
+             s.camera_model == "thin-prism-fisheye");
+
+    s.video_tracks = 2;
+    SS_CHECK(!gui::has_packed_fisheye(s));
+
+    gui::PrepInput mp4 = gui::make_source("unstitched.mp4", false);
+    gui::PrepInput custom = mp4;
+    custom.camera_model = "opencv-fisheye";
+    gui::set_packed_lenses(mp4, 1920, 3840, true);
+    gui::set_packed_lenses(custom, 1920, 3840, true);
+    SS_CHECK(mp4.packed_lenses == 2 && mp4.camera_model == "thin-prism-fisheye");
+    SS_CHECK(custom.packed_lenses == 2 && custom.camera_model == "opencv-fisheye");
+}
+
+static void fixed_rig_sampling() {
+    gui::PrepJob prep;
+    prep.track_camera = true;
+    prep.adaptive_fps = true;
+    prep.inputs.resize(4);
+    for (auto& in : prep.inputs) in.is_video = true;
+    prep.inputs[0].rig = prep.inputs[2].rig = gui::kRigFirstShared;
+    prep.inputs[1].fps = 4.0f;
+    gui::fix_rig_video_sync(prep.inputs, prep, gui::kRigFirstShared);
+    SS_CHECK(prep.video_fps == 2.0f && prep.sharp_window == 1);
+    SS_CHECK(!prep.track_camera && !prep.adaptive_fps);
+    SS_CHECK(gui::input_fps(prep, prep.inputs[0]) == 2.0f);
+    SS_CHECK(gui::input_fps(prep, prep.inputs[2]) == 2.0f);
+    SS_CHECK(gui::input_fps(prep, prep.inputs[1]) == 4.0f);
+    SS_CHECK(gui::input_fps(prep, prep.inputs[3]) == 4.0f);
+
+    prep.video_fps = 0.0f;
+    gui::fix_rig_video_sync(prep.inputs, prep, gui::kRigFirstShared);
+    SS_CHECK(prep.video_fps == 2.0f);
+    SS_CHECK(gui::input_fps(prep, prep.inputs[2]) == 2.0f);
+}
+
 int main() {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path root = fs::temp_directory_path() /
@@ -536,6 +584,8 @@ int main() {
     mixed_360_rows();
     output_outside_camera_folder(root);
     capture_sessions(root);
+    packed_insv_detected();
+    fixed_rig_sampling();
     fs::remove_all(root);
     std::printf("batch_process_test: %d failures\n", failures);
     return failures ? 1 : 0;
