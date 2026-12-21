@@ -222,10 +222,26 @@ function setRecordedUp(up) {
   if (up) setUpAxis('file');
   else if (opts.upAxis === 'file') setUpAxis('z');
 }
+// A hosted file's first 64 KiB, read off the stream (a server may ignore Range).
+async function urlHead(url) {
+  const reader = (await fetch(url, { headers: { Range: 'bytes=0-65535' } })).body.getReader();
+  const parts = [];
+  let n = 0;
+  while (n < 1 << 16) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); n += value.length;
+  }
+  reader.cancel().catch(() => {});
+  return new TextDecoder().decode(await new Blob(parts).arrayBuffer()).slice(0, 1 << 16);
+}
 // A Spirula .ply's recorded up, in the frame the splats are stored in; null
 // when it has none. The header is ASCII and ends well inside 64 KiB.
 async function plyRecordedUp(file, yUp) {
-  const head = await file.slice(0, 1 << 16).text();
+  let head;
+  try {
+    head = file.urlStream ? await urlHead(file.urlStream) : await file.slice(0, 1 << 16).text();
+  } catch { return null; }
   const end = head.indexOf('end_header');
   const m = /^comment spirula_up (\S+) (\S+) (\S+)\s*$/m.exec(end < 0 ? head : head.slice(0, end));
   if (!m) return null;
