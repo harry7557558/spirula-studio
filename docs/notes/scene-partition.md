@@ -363,8 +363,7 @@ matches the full model.
    refine step; it is off (1), because the pixels those
    splats explained still had to be explained, and the parts grew splats in
    front of their cameras to do it (-2 dB after the merge, table above).
-   What does work is not supervising those pixels at all: with
-   `--roi-mask-pixels` (on) the trainer projects the partition's whole seed
+   With `--roi-mask-pixels` (on), the trainer projects the partition's whole seed
    cloud into each training image, labels every quarter-resolution cell by
    the nearest point over a footprint that grows as points come closer (so a
    sparse near floor still hides what lies behind it), fills holes from
@@ -373,11 +372,11 @@ matches the full model.
    then it is the skybox's only supervision), widens what is inside by a margin
    so the seam stays supervised, intersects with any existing mask, and writes the
    result under `<run>/roi_masks/` (`write_region_masks`). In `segment_and_ignore`
-   mode, pixels inside the ROI retain their segment class, including with
-   `flip_mask`. On Dataset A a third of the pixels drop out.
-   A frame that shows none of the region keeps
-   no pixel: its steps train nothing and report a PSNR of 0, so the trainer
-   warns with how many there are.
+   mode, pixels inside the ROI retain their classes in the selected mask
+   polarity. Pixels outside become segment and still provide alpha
+   supervision. Binary modes mask outside pixels out. On Dataset A a third
+   of the pixels drop out with binary masks. The trainer warns about frames
+   with every pixel ignored, whose steps train nothing and report a PSNR of 0.
    The masks cost a projection per seed point in view per image, so the
    trainer keeps the last eight sets in the per-user cache
    (`<cache>/roi-masks/<key>/`, `cached_region_masks`) and copies a set into

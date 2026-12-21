@@ -1400,6 +1400,7 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
     // pixel_ray is a Newton solve under a lens, so rays are exact every
     // kRayStride cells and interpolated between.
     constexpr int kRayStride = 8;
+    const uint8_t outside_class = segment_and_ignore ? 128 : 0;
     const RegionHull hull = region ? RegionHull(*region, kHullCells) : RegionHull();
     const int64_t n_cam = ds.num_cameras;
     std::vector<std::string> out((size_t)n_cam);
@@ -1583,7 +1584,7 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
             if (y - margin - 1 >= 0)
                 for (int x = 0; x < gw; x++) col_run[(size_t)x] -= rows[(size_t)(y - margin - 1) * gw + x];
             if (y >= 0)
-                for (int x = 0; x < gw; x++) keep[(size_t)y * gw + x] = col_run[(size_t)x] > 0 ? 255 : 0;
+                for (int x = 0; x < gw; x++) keep[(size_t)y * gw + x] = col_run[(size_t)x] > 0 ? 255 : outside_class;
         }
         if (i < (int64_t)ds.mask_filenames.size() && !ds.mask_filenames[(size_t)i].empty()) {
             int w = 0, h = 0, ch = 0;
@@ -1591,7 +1592,7 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
                 for (int y = 0; y < gh; y++)
                     for (int x = 0; x < gw; x++) {
                         uint8_t& pixel = keep[(size_t)y * gw + x];
-                        if (pixel == 0) continue;
+                        if (pixel == outside_class) continue;
                         const int sx = std::min(w - 1, x * w / gw), sy = std::min(h - 1, y * h / gh);
                         const uint8_t user_class = decode_mask_byte(img[(size_t)sy * w + sx], segment_and_ignore);
                         if (user_class == 2) pixel = 128;
@@ -1624,7 +1625,7 @@ std::vector<std::string> write_region_masks(const ParsedDataset& ds, const doubl
 namespace {
 
 // Part of every key: raise it when write_region_masks would give other masks for the same inputs.
-constexpr int kRegionMaskRevision = 2;
+constexpr int kRegionMaskRevision = 3;
 constexpr size_t kRegionMaskSets = 8;
 constexpr const char* kRegionMaskManifest = "masks.json";
 
