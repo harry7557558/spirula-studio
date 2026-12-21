@@ -135,6 +135,13 @@ which used to be a special case there. A model with nothing to do with the
 first one gets "place in the first model's frame" turned off and is framed on
 its own; the position / rotation / size controls adjust it by hand either way.
 
+When two reconstructions of the same scene come from independent coordinate
+systems (different SfM runs, scales, or up axes), "Auto-align" registers each
+model's subsampled solid geometry (`SplatViewer::align_points`) onto the first
+model with `spirula::align::register_clouds` on a worker thread, storing the
+resulting file-to-file `Sim3` non-destructively so linked views, wipe mode, and
+manual sliders on top all compose cleanly.
+
 The axes-and-grid overlay is the first model's, in that model's coordinates:
 the models in one view are meant to be one scene, so one grid keeps the panes
 comparable.

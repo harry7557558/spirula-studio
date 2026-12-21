@@ -13,6 +13,7 @@
 #include "app/gui/edit/EditSession.h"
 #include "app/gui/edit/MeshDoc.h"
 #include "app/gui/render/RenderSession.h"
+#include "core/SceneAlign.h"
 #include "i18n/Message.h"
 
 #include <atomic>
@@ -123,7 +124,7 @@ public:
     Sidebar sidebar() const;
     // Playing back, exporting or refining a pane: the window keeps drawing.
     bool animating() const {
-        if (_render.animating()) return true;
+        if (_render.animating() || _align_busy.load()) return true;
         for (const auto& m : _models)
             if (m->panel.refining()) return true;
         return false;
@@ -175,6 +176,10 @@ private:
         // model's frame rather than in its own; the rest is the hand
         // adjustment on top of that.
         bool align = true;
+        spirula::Sim3 auto_align;
+        uint64_t auto_align_ref_uid = 0;
+        bool align_scale = true;
+        std::string align_status;
         float offset[3] = {0, 0, 0};
         float euler[3] = {0, 0, 0};   // degrees, applied X then Y then Z
         float scale = 1.0f;
@@ -234,6 +239,9 @@ private:
     // Reading a model a second time is what editing costs: the viewer keeps
     // nothing host-side, and a hundred-megabyte PLY must not block a frame.
     void finish_edit_load();
+    void start_auto_align(const std::vector<int>& indices);
+    void finish_auto_align();
+    void cancel_auto_align();
     // Apply one mesh edit's deletions to every OTHER mesh pane.
     void show_sibling_meshes(int except, const FaceCut& cut);
 
@@ -273,6 +281,22 @@ private:
     std::atomic<bool> _edit_loading{false};
     std::unique_ptr<EditDoc> _edit_pending;
     std::string _edit_error;
+
+    struct AlignJob {
+        uint64_t target_uid = 0;
+        uint64_t ref_uid = 0;
+        std::vector<double> src_pts;
+        bool estimate_scale = true;
+    };
+    struct AlignOutcome {
+        uint64_t target_uid = 0;
+        uint64_t ref_uid = 0;
+        spirula::align::RegisterResult result;
+    };
+    std::thread _align_worker;
+    std::atomic<bool> _align_busy{false};
+    std::atomic<bool> _align_cancel{false};
+    std::vector<AlignOutcome> _align_outcomes;
 
     std::vector<std::string> _recents;
     std::vector<std::string> _log;

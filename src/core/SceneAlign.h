@@ -11,6 +11,7 @@
 
 #include "core/Similarity.h"
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -74,6 +75,26 @@ double robust_extent(const double* pts, int64_t n);
 AutoAlignResult auto_align(const double* pts, int64_t n, const double* up,
                            const float* normals, const float* weights,
                            const AutoAlignOptions& opt);
+
+struct RegisterOptions {
+    bool estimate_scale = true;       // Sim(3) when true, rigid SE(3) when false
+    int max_sample_points = 80000;
+    std::atomic<bool>* cancel = nullptr;
+};
+
+struct RegisterResult {
+    Sim3 T;                           // maps src coordinates into dst coordinates
+    bool ok = false;
+    double median_error = 0.0;        // in dst units, over fine-voxel inliers
+    double inlier_ratio = 0.0;
+};
+
+// Align `src` onto `dst` without an initial pose guess: ground-plane levelling,
+// global 2D FFT bird's-eye-view search over yaw/scale/XY, then multi-scale
+// trimmed 3D Sim(3)/SE(3) ICP.
+RegisterResult register_clouds(const double* src, int64_t n_src,
+                               const double* dst, int64_t n_dst,
+                               const RegisterOptions& opt = {});
 
 }  // namespace align
 }  // namespace spirula

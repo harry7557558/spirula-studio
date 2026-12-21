@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 
@@ -50,27 +51,26 @@ std::string promotion_error(const SplatViewer& source, bool editing) {
     return {};
 }
 
-// The placement, as the row-major 3x4 similarity ViewportPanel takes.
-// `base_*` is the alignment onto the first model's frame; the hand
-// adjustment applies after it.
-void placement_matrix(const float euler_deg[3], float scale,
-                      const float offset[3], float base_scale,
-                      const float base_offset[3], float out[12]) {
-    const float k = 3.14159265358979f / 180.0f;
-    const float cx = std::cos(euler_deg[0]*k), sx = std::sin(euler_deg[0]*k);
-    const float cy = std::cos(euler_deg[1]*k), sy = std::sin(euler_deg[1]*k);
-    const float cz = std::cos(euler_deg[2]*k), sz = std::sin(euler_deg[2]*k);
-    const float R[9] = {
-        cz*cy,  cz*sy*sx - sz*cx,  cz*sy*cx + sz*sx,
-        sz*cy,  sz*sy*sx + cz*cx,  sz*sy*cx - cz*sx,
-          -sy,             cy*sx,             cy*cx};
-    for (int r = 0; r < 3; r++) {
-        for (int c = 0; c < 3; c++)
-            out[r*4 + c] = scale * base_scale * R[r*3 + c];
-        out[r*4 + 3] = offset[r] + scale * (R[r*3+0]*base_offset[0] +
-                                            R[r*3+1]*base_offset[1] +
-                                            R[r*3+2]*base_offset[2]);
-    }
+// Hand placement (X then Y then Z rotation, uniform scale, translation) as Sim3.
+spirula::Sim3 hand_placement(const float euler_deg[3], float scale,
+                             const float offset[3]) {
+    const double k = 3.14159265358979323846 / 180.0;
+    const double cx = std::cos(euler_deg[0] * k), sx = std::sin(euler_deg[0] * k);
+    const double cy = std::cos(euler_deg[1] * k), sy = std::sin(euler_deg[1] * k);
+    const double cz = std::cos(euler_deg[2] * k), sz = std::sin(euler_deg[2] * k);
+    spirula::Sim3 T;
+    T.s = (double)scale;
+    T.R[0] = cz*cy; T.R[1] = cz*sy*sx - sz*cx; T.R[2] = cz*sy*cx + sz*sx;
+    T.R[3] = sz*cy; T.R[4] = sz*sy*sx + cz*cx; T.R[5] = sz*sy*cx - cz*sx;
+    T.R[6] = -sy;   T.R[7] = cy*sx;            T.R[8] = cy*cx;
+    for (int r = 0; r < 3; r++) T.t[r] = (double)offset[r];
+    return T;
+}
+
+std::string fmt_num(double v, int digits) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.*f", digits, v);
+    return buf;
 }
 
 std::string display_name(const std::string& path) {
@@ -190,6 +190,7 @@ void CompareView::move(int index, int dir) {
 }
 
 void CompareView::close() {
+    cancel_auto_align();
     _render_when_ready = false;
     _render_project.clear();
     end_render();
@@ -328,20 +329,33 @@ void CompareView::update_placements() {
     if (_models.empty()) return;
     const SplatViewer& ref = _models[0]->src;
     const bool ref_ready = ref.ready();
+    const uint64_t ref_uid = _models[0]->uid;
     const float u0 = ref.frame_unit();
     const float* c0 = ref.frame_center();
     for (auto& m : _models) {
-        float base_scale = 1.0f, base_offset[3] = {0, 0, 0};
+        spirula::Sim3 base;
         // Alignment is the two frames' difference expressed in the first
         // model's units; both have to be fitted before it means anything.
         if (m->align && ref_ready && m->src.ready() && u0 > 1e-20f) {
-            base_scale = m->src.frame_unit() / u0;
-            for (int i = 0; i < 3; i++)
-                base_offset[i] = (m->src.frame_center()[i] - c0[i]) / u0;
+            const float ui = m->src.frame_unit();
+            const float* ci = m->src.frame_center();
+            if (m->auto_align_ref_uid == ref_uid) {
+                const spirula::Sim3& T = m->auto_align;
+                base.s = T.s * (double)ui / (double)u0;
+                for (int i = 0; i < 9; i++) base.R[i] = T.R[i];
+                const double ci_d[3] = {ci[0], ci[1], ci[2]};
+                double rc[3];
+                T.apply(ci_d, rc);
+                for (int i = 0; i < 3; i++) base.t[i] = (rc[i] - (double)c0[i]) / (double)u0;
+            } else {
+                base.s = (double)ui / (double)u0;
+                for (int i = 0; i < 3; i++)
+                    base.t[i] = ((double)ci[i] - (double)c0[i]) / (double)u0;
+            }
         }
+        const spirula::Sim3 total = hand_placement(m->euler, m->scale, m->offset) * base;
         float a[12];
-        placement_matrix(m->euler, m->scale, m->offset, base_scale,
-                         base_offset, a);
+        total.to_3x4(a);
         m->panel.set_model_transform(a);
     }
 }
@@ -407,6 +421,7 @@ void CompareView::poll() {
     }
     for (auto& m : _models)
         if (!m->attached && m->src.ready()) attach(*m);
+    finish_auto_align();
     ensure_viewer_overlay();
     update_placements();
     for (int i = 0; i < count(); ++i) {
@@ -900,6 +915,95 @@ void CompareView::finish_edit_load() {
     _edit_pending.reset();
 }
 
+void CompareView::cancel_auto_align() {
+    _align_cancel = true;
+    if (_align_worker.joinable()) _align_worker.join();
+    _align_busy = false;
+    _align_cancel = false;
+    _align_outcomes.clear();
+}
+
+void CompareView::start_auto_align(const std::vector<int>& indices) {
+    if (_align_busy.load() || count() < 2 || !_models[0]->src.ready()) return;
+    if (_align_worker.joinable()) _align_worker.join();
+    const auto& dst_f = _models[0]->src.align_points();
+    if (dst_f.size() < 96) return;
+    const uint64_t ref_uid = _models[0]->uid;
+
+    std::vector<AlignJob> jobs;
+    for (int idx : indices) {
+        if (idx <= 0 || idx >= count()) continue;
+        Model& m = *_models[(size_t)idx];
+        if (!m.src.ready() || m.src.align_points().size() < 96) continue;
+        AlignJob job;
+        job.target_uid = m.uid;
+        job.ref_uid = ref_uid;
+        job.estimate_scale = m.align_scale;
+        const auto& sf = m.src.align_points();
+        job.src_pts.assign(sf.begin(), sf.end());
+        m.align_status.clear();
+        jobs.push_back(std::move(job));
+    }
+    if (jobs.empty()) return;
+
+    std::vector<double> dst_pts(dst_f.begin(), dst_f.end());
+    _align_outcomes.clear();
+    _align_cancel = false;
+    _align_busy = true;
+    _align_worker = std::thread([this, dst = std::move(dst_pts), jobs = std::move(jobs)]() mutable {
+        std::vector<AlignOutcome> outcomes;
+        outcomes.reserve(jobs.size());
+        for (const AlignJob& job : jobs) {
+            if (_align_cancel.load()) break;
+            spirula::align::RegisterOptions opt;
+            opt.estimate_scale = job.estimate_scale;
+            opt.cancel = &_align_cancel;
+            AlignOutcome out;
+            out.target_uid = job.target_uid;
+            out.ref_uid = job.ref_uid;
+            out.result = spirula::align::register_clouds(
+                job.src_pts.data(), (int64_t)job.src_pts.size() / 3,
+                dst.data(), (int64_t)dst.size() / 3, opt);
+            outcomes.push_back(out);
+        }
+        _align_outcomes = std::move(outcomes);
+        _align_busy = false;
+    });
+}
+
+void CompareView::finish_auto_align() {
+    if (_align_busy.load() || !_align_worker.joinable()) return;
+    _align_worker.join();
+    if (_models.empty()) {
+        _align_outcomes.clear();
+        return;
+    }
+    const uint64_t cur_ref_uid = _models[0]->uid;
+    for (const AlignOutcome& out : _align_outcomes) {
+        if (out.ref_uid != cur_ref_uid) continue;
+        for (int i = 1; i < count(); i++) {
+            Model& m = *_models[(size_t)i];
+            if (m.uid != out.target_uid) continue;
+            if (out.result.ok) {
+                m.align = true;
+                m.auto_align = out.result.T;
+                m.auto_align_ref_uid = cur_ref_uid;
+                for (int k = 0; k < 3; k++) m.offset[k] = m.euler[k] = 0.0f;
+                m.scale = 1.0f;
+                m.align_status = spirula::i18n::format(
+                    msg::compare_align_result,
+                    {fmt_num(out.result.T.s, 4), fmt_num(out.result.median_error, 4)});
+                _log.push_back(m.align_status);
+            } else {
+                m.align_status = msg::compare_align_failed.get();
+                _log.push_back(m.align_status);
+            }
+            break;
+        }
+    }
+    _align_outcomes.clear();
+}
+
 
 // ---------------------------------------------------------------------------
 // Draw
@@ -1002,6 +1106,20 @@ void CompareView::draw_toolbar() {
         ImGui::SameLine();
         if (ui::Checkbox(msg::compare_wipe, &_wipe) && _wipe) _link = true;
         ui::help_on_hover(msg::compare_wipe_help);
+        ImGui::SameLine();
+        const bool busy = _align_busy.load();
+        bool ready_all = _models[0]->src.ready();
+        for (int i = 1; i < count() && ready_all; i++)
+            ready_all = _models[(size_t)i]->src.ready();
+        ImGui::BeginDisabled(busy || !ready_all);
+        if (ui::IconTextButton(busy ? msg::compare_aligning : msg::compare_auto_align,
+                               Icon::Target)) {
+            std::vector<int> targets;
+            for (int i = 1; i < count(); i++) targets.push_back(i);
+            start_auto_align(targets);
+        }
+        ImGui::EndDisabled();
+        ui::help_on_hover_disabled(msg::compare_auto_align_help);
     }
 }
 
@@ -1012,6 +1130,19 @@ void CompareView::draw_placement_popup(int index) {
     if (index > 0) {
         ui::Checkbox(msg::compare_align_first, &m.align);
         ui::help_on_hover(msg::compare_align_first_help);
+        const bool busy = _align_busy.load();
+        const bool can_align = !busy && _models[0]->src.ready() && m.src.ready();
+        ImGui::BeginDisabled(!can_align);
+        if (ui::IconTextButton(busy ? msg::compare_aligning : msg::compare_auto_align_pane,
+                               Icon::Target)) {
+            start_auto_align({index});
+        }
+        ImGui::EndDisabled();
+        ui::help_on_hover_disabled(msg::compare_auto_align_pane_help);
+        ImGui::SameLine();
+        ui::Checkbox(msg::compare_match_scale, &m.align_scale);
+        ui::help_on_hover(msg::compare_match_scale_help);
+        if (!m.align_status.empty()) ui::TextDisabledRaw(m.align_status);
     }
     ImGui::SetNextItemWidth(w);
     ui::SliderFloat3(msg::compare_position, m.offset, -3.0f, 3.0f, "%.3f");
@@ -1023,6 +1154,9 @@ void CompareView::draw_placement_popup(int index) {
         for (int i = 0; i < 3; i++) m.offset[i] = m.euler[i] = 0.0f;
         m.scale = 1.0f;
         m.align = true;
+        m.auto_align = spirula::Sim3();
+        m.auto_align_ref_uid = 0;
+        m.align_status.clear();
     }
     ImGui::Separator();
     // Deferred to the next poll(): this popup lives inside the pane it is

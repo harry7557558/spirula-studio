@@ -148,6 +148,73 @@ int main() {
               "opposite vectors: a proper half turn");
     }
 
+    // ---- cloud-to-cloud Sim(3) registration (arbitrary 3D pose + scale + floaters) ----
+    {
+        const double raxis[3] = {0.48, -0.60, 0.64};
+        Sim3 gt = Sim3::rotation_about(raxis, 2.15, origin);
+        gt.s = 1.35;
+        gt.t[0] = -4.2; gt.t[1] = 6.5; gt.t[2] = -2.3;
+        const Sim3 gt_inv = gt.inverse();
+
+        // Independently resampled src cloud transformed by gt^-1 so register_clouds must recover gt.
+        std::vector<double> src_cloud;
+        auto add_src = [&](double x, double y, double z) {
+            const double p[3] = {x + noise * g(rng), y + noise * g(rng), z + noise * g(rng)};
+            double q[3];
+            gt_inv.apply(p, q);
+            src_cloud.insert(src_cloud.end(), {q[0], q[1], q[2]});
+        };
+        for (int i = 0; i < 6000; i++) add_src(4 * u(rng), 3 * u(rng), 0);
+        for (int i = 0; i < 3500; i++) add_src(0, 3 * u(rng), 2.5 * u(rng));
+        for (int i = 0; i < 2800; i++) add_src(4 * u(rng), 0, 2.5 * u(rng));
+        for (int i = 0; i < 1200; i++) add_src(1.5 + 0.5 * u(rng), 1.2 + 0.5 * u(rng), 0.6);
+        for (int i = 0; i < 1200; i++) add_src(1.5, 1.2 + 0.5 * u(rng), 0.6 * u(rng));
+        for (int i = 0; i < 500; i++) {
+            const double p[3] = {8 * u(rng) - 2, 8 * u(rng) - 2, 6 * u(rng) - 1};
+            double q[3];
+            gt_inv.apply(p, q);
+            src_cloud.insert(src_cloud.end(), {q[0], q[1], q[2]});
+        }
+
+        al::RegisterOptions ropt;
+        ropt.estimate_scale = true;
+        const al::RegisterResult rr = al::register_clouds(
+            src_cloud.data(), (int64_t)src_cloud.size() / 3,
+            room.data(), n, ropt);
+        const Sim3 err = rr.T * gt_inv;
+        const double tr = std::clamp((err.R[0] + err.R[4] + err.R[8] - 1.0) * 0.5, -1.0, 1.0);
+        const double rot_deg = deg(std::acos(tr));
+        const double t_err = std::sqrt(err.t[0]*err.t[0] + err.t[1]*err.t[1] + err.t[2]*err.t[2]);
+        const double s_err = std::fabs(err.s - 1.0);
+        std::printf("     register Sim(3): rot=%.3f deg, scale_err=%.4f, t_err=%.4f, med=%.4f, inliers=%.1f%%\n",
+                    rot_deg, s_err, t_err, rr.median_error, rr.inlier_ratio * 100.0);
+        check(rr.ok && rot_deg < 0.5 && s_err < 0.01 && t_err < 0.03,
+              "register_clouds recovers Sim(3) across large rotation, scale and translation");
+    }
+
+    // ---- cloud-to-cloud rigid SE(3) registration (upside-down flip, scale locked) ----
+    {
+        const double flip_axis[3] = {1.0, 0.0, 0.0};
+        Sim3 gt = Sim3::rotation_about(flip_axis, 3.14159265358979, origin);
+        gt.t[0] = 2.5; gt.t[1] = -3.0; gt.t[2] = 4.0;
+        const Sim3 gt_inv = gt.inverse();
+        std::vector<double> flipped(room.size());
+        for (int64_t i = 0; i < n; i++) gt_inv.apply(&room[(size_t)i * 3], &flipped[(size_t)i * 3]);
+
+        al::RegisterOptions ropt;
+        ropt.estimate_scale = false;
+        const al::RegisterResult rr = al::register_clouds(
+            flipped.data(), n, room.data(), n, ropt);
+        const Sim3 err = rr.T * gt_inv;
+        const double tr = std::clamp((err.R[0] + err.R[4] + err.R[8] - 1.0) * 0.5, -1.0, 1.0);
+        const double rot_deg = deg(std::acos(tr));
+        const double t_err = std::sqrt(err.t[0]*err.t[0] + err.t[1]*err.t[1] + err.t[2]*err.t[2]);
+        std::printf("     register SE(3) flip: rot=%.3f deg, s=%.6f, t_err=%.4f\n",
+                    rot_deg, rr.T.s, t_err);
+        check(rr.ok && rot_deg < 0.5 && std::fabs(rr.T.s - 1.0) < 1e-12 && t_err < 0.03,
+              "register_clouds recovers rigid SE(3) even when upside-down");
+    }
+
     std::printf("%s\n", g_failures ? "FAILED" : "all passed");
     return g_failures ? 1 : 0;
 }
