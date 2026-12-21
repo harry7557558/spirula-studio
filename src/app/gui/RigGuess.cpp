@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <map>
 #include <tuple>
+
+namespace fs = std::filesystem;
 
 namespace gui {
 
@@ -165,6 +168,92 @@ std::vector<int> guess_rigs(const std::vector<RigCandidate>& folders) {
     std::vector<int> out(folders.size(), -1);
     for (size_t r = 0; r < rigs.size(); r++)
         for (int i : rigs[r]) out[(size_t)i] = (int)r;
+    return out;
+}
+
+namespace {
+
+std::string lower_str(std::string s) {
+    for (char& c : s) c = (char)std::tolower((unsigned char)c);
+    return s;
+}
+
+bool lens_slot_pair(const std::string& a, const std::string& b,
+                    const std::string* prev) {
+    if (a == b) return false;
+    auto has = [&](const char* x, const char* y) {
+        return (a == x && b == y) || (a == y && b == x);
+    };
+    if (has("00", "10") || has("front", "back") || has("left", "right")) return true;
+    return prev && camera_word(*prev) &&
+           (has("0", "1") || has("1", "2") || has("f", "b") || has("l", "r"));
+}
+
+}  // namespace
+
+std::vector<int> guess_video_rigs(const std::vector<std::string>& paths) {
+    struct Item {
+        size_t at = 0;
+        std::string dir;
+        std::string ext;
+        std::vector<std::string> tokens;
+    };
+    std::map<std::tuple<std::string, std::string, size_t>, std::vector<Item>> groups;
+    for (size_t i = 0; i < paths.size(); i++) {
+        if (paths[i].empty()) continue;
+        const fs::path p(paths[i]);
+        std::vector<std::string> tok = tokenize(p.stem().string());
+        if (tok.size() < 2) continue;
+        const std::string dir = p.parent_path().lexically_normal().generic_string();
+        const std::string ext = lower_str(p.extension().string());
+        groups[{dir, ext, tok.size()}].push_back({i, dir, ext, std::move(tok)});
+    }
+
+    std::vector<std::pair<size_t, size_t>> matched;
+    for (const auto& [key, items] : groups) {
+        if (items.size() < 2) continue;
+        const size_t ntok = std::get<2>(key);
+        std::tuple<size_t, size_t, size_t> best_score{0, 0, 0};
+        std::vector<std::pair<size_t, size_t>> best_pairs;
+        for (size_t p = 0; p < ntok; p++) {
+            std::map<std::string, std::vector<size_t>> buckets;
+            for (size_t m = 0; m < items.size(); m++) {
+                std::string k;
+                for (size_t j = 0; j < ntok; j++)
+                    if (j != p) k += items[m].tokens[j] + '\x1f';
+                buckets[k].push_back(m);
+            }
+            std::vector<std::pair<size_t, size_t>> pairs;
+            size_t hint = 0;
+            for (const auto& [bk, b] : buckets) {
+                if (b.size() != 2) continue;
+                const Item& ia = items[b[0]];
+                const Item& ib = items[b[1]];
+                const std::string* prev = p > 0 ? &ia.tokens[p - 1] : nullptr;
+                if (lens_slot_pair(ia.tokens[p], ib.tokens[p], prev)) {
+                    pairs.push_back({ia.at, ib.at});
+                    if (prev && camera_word(*prev)) ++hint;
+                }
+            }
+            if (pairs.empty()) continue;
+            const std::tuple<size_t, size_t, size_t> score{pairs.size(), hint, p};
+            if (score > best_score) {
+                best_score = score;
+                best_pairs = std::move(pairs);
+            }
+        }
+        matched.insert(matched.end(), best_pairs.begin(), best_pairs.end());
+    }
+
+    for (auto& pr : matched)
+        if (pr.first > pr.second) std::swap(pr.first, pr.second);
+    std::sort(matched.begin(), matched.end());
+    std::vector<int> out(paths.size(), -1);
+    int next_id = 0;
+    for (const auto& [a, b] : matched) {
+        if (out[a] >= 0 || out[b] >= 0) continue;
+        out[a] = out[b] = next_id++;
+    }
     return out;
 }
 

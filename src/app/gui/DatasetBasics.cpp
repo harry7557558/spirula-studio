@@ -315,6 +315,9 @@ void GuiApp::draw_frames_advanced() {
         any_video = any_video || s.is_video;
         any_multi = any_multi || (s.is_video && !s.pano360.valid() && s.video_tracks >= 2);
     }
+#ifdef SS_BUILD_SAM
+    any_multi = any_multi || !synced_video_rigs(_sources, _sfm_job.prep).empty();
+#endif
     if (!any_video) return;
     ui::BeginCard("##dscard_frames");
     ui::CardTitle(dmsg::step_frames);

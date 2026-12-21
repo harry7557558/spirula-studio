@@ -8,6 +8,7 @@
 #include "app/gui/RigGuess.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -276,49 +277,88 @@ void refresh_subcameras(std::vector<PrepInput>& sources) {
 void guess_source_rigs(std::vector<PrepInput>& sources, bool force) {
     const std::vector<CameraGroup> groups = camera_groups(sources);
     std::vector<size_t> rows;
+    std::vector<size_t> video_inputs;
+    auto is_split_video = [](const PrepInput& in) {
+        return in.subcameras.empty() && in.is_video && !in.is_bag &&
+               in.video_tracks == 1 && !in.pano360.valid() &&
+               in.packed_lenses < 2 && in.active_lens < 0 &&
+               is_dual_fisheye_path(in.path);
+    };
     for (size_t i = 0; i < groups.size(); i++) {
-        const PrepInput& in = sources[groups[i].input];
-        // Lenses the input's own frames hold are its rig already.
-        if (in.is_video || in.packed_lenses >= 2) continue;
-        const int rig = group_rig(sources, groups[i]);
-        if (!force && rig != kRigNone) return;
-        rows.push_back(i);
-    }
-    if (rows.size() < 2) return;
-
-    std::vector<RigCandidate> folders;
-    for (size_t i : rows) {
-        const CameraGroup& g = groups[i];
-        const PrepInput& in = sources[g.input];
-        RigCandidate c;
-        c.name = g.rel.empty() ? fs::path(in.path).filename().string() : g.rel;
-        fs::path dir(in.path);
-        if (g.sub >= 0) dir /= in.subcameras[(size_t)g.sub].rel;
-        std::error_code ec;
-        const auto opts = fs::directory_options::follow_directory_symlink |
-                          fs::directory_options::skip_permission_denied;
-        // A subcamera's images sit directly in its folder; an input's may be
-        // nested, and matching is by path relative to it, as the rig's is.
-        for (fs::recursive_directory_iterator it(dir, opts, ec), end;
-             !ec && it != end; it.increment(ec)) {
-            if (image_discovery::skip_ignored(it)) continue;
-            if (g.sub >= 0) it.disable_recursion_pending();
-            if (!it->is_regular_file(ec) || !is_image_file(it->path())) continue;
-            fs::path rel = it->path().lexically_relative(dir);
-            c.images.push_back(rel.replace_extension().generic_string());
+        const CameraGroup& group = groups[i];
+        if (!force && group_rig(sources, group) != kRigNone) continue;
+        const PrepInput& in = sources[group.input];
+        if (!in.is_video && in.packed_lenses < 2) {
+            rows.push_back(i);
+        } else if (group.sub < 0 && is_split_video(in)) {
+            video_inputs.push_back(i);
         }
-        std::sort(c.images.begin(), c.images.end());
-        c.images.erase(std::unique(c.images.begin(), c.images.end()), c.images.end());
-        folders.push_back(std::move(c));
     }
 
-    const std::vector<int> rig = guess_rigs(folders);
-    for (size_t k = 0; k < rows.size(); k++) {
-        const CameraGroup& group = groups[rows[k]];
-        if (rig[k] >= 0 && rig[k] < kRigShared)
-            set_camera_group_rig(sources, groups, group, kRigFirstShared + rig[k]);
-        else if (force && group_rig(sources, group) >= kRigFirstShared)
-            set_camera_group_rig(sources, groups, group, kRigNone);
+    std::vector<bool> reassigned(groups.size(), false);
+    for (const auto* candidates : {&rows, &video_inputs})
+        if (candidates->size() >= 2)
+            for (size_t i : *candidates) reassigned[i] = true;
+    std::array<bool, kRigShared> used{};
+    for (size_t i = 0; i < groups.size(); i++) {
+        const int slot = group_rig(sources, groups[i]) - kRigFirstShared;
+        if (!reassigned[i] && slot >= 0 && slot < kRigShared) used[(size_t)slot] = true;
+    }
+    int next_slot = 0;
+    auto assign = [&](const std::vector<size_t>& candidates, const std::vector<int>& guesses) {
+        std::vector<int> ids(guesses.size(), kRigNone);
+        for (int guess : guesses) {
+            if (guess < 0 || ids[(size_t)guess] != kRigNone) continue;
+            while (next_slot < kRigShared && used[(size_t)next_slot]) ++next_slot;
+            if (next_slot == kRigShared) break;
+            ids[(size_t)guess] = kRigFirstShared + next_slot++;
+        }
+        for (size_t k = 0; k < candidates.size(); k++) {
+            const CameraGroup& group = groups[candidates[k]];
+            const int rig = guesses[k] < 0 ? kRigNone : ids[(size_t)guesses[k]];
+            if (rig != kRigNone || (force && group_rig(sources, group) >= kRigFirstShared))
+                set_camera_group_rig(sources, groups, group, rig);
+        }
+    };
+
+    if (rows.size() >= 2) {
+        std::vector<RigCandidate> folders;
+        for (size_t i : rows) {
+            const CameraGroup& g = groups[i];
+            const PrepInput& in = sources[g.input];
+            RigCandidate c;
+            c.name = g.rel.empty() ? fs::path(in.path).filename().string() : g.rel;
+            fs::path dir(in.path);
+            if (g.sub >= 0) dir /= in.subcameras[(size_t)g.sub].rel;
+            std::error_code ec;
+            const auto opts = fs::directory_options::follow_directory_symlink |
+                              fs::directory_options::skip_permission_denied;
+            // A subcamera's images sit directly in its folder; an input's may be
+            // nested, and matching is by path relative to it, as the rig's is.
+            for (fs::recursive_directory_iterator it(dir, opts, ec), end;
+                 !ec && it != end; it.increment(ec)) {
+                if (image_discovery::skip_ignored(it)) continue;
+                if (g.sub >= 0) it.disable_recursion_pending();
+                if (!it->is_regular_file(ec) || !is_image_file(it->path())) continue;
+                fs::path rel = it->path().lexically_relative(dir);
+                c.images.push_back(rel.replace_extension().generic_string());
+            }
+            std::sort(c.images.begin(), c.images.end());
+            c.images.erase(std::unique(c.images.begin(), c.images.end()), c.images.end());
+            folders.push_back(std::move(c));
+        }
+
+        assign(rows, guess_rigs(folders));
+    }
+
+    if (video_inputs.size() >= 2) {
+        std::vector<std::string> paths;
+        paths.reserve(video_inputs.size());
+        for (size_t i : video_inputs) paths.push_back(sources[groups[i].input].path);
+        assign(video_inputs, guess_video_rigs(paths));
+        for (size_t i : video_inputs)
+            if (group_rig(sources, groups[i]) >= kRigFirstShared)
+                group_rig_dual_fisheye(sources, groups[i]) = true;
     }
 }
 

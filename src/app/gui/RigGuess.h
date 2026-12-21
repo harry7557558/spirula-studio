@@ -20,4 +20,9 @@ struct RigCandidate {
 // order of first appearance.
 std::vector<int> guess_rigs(const std::vector<RigCandidate>& folders);
 
+// Split dual-lens video files (e.g. Insta360 VID_*_00_*.insv and
+// VID_*_10_*.insv): one rig per matched pair differing only in lens slot
+// within the same directory, or -1. Empty paths stay -1.
+std::vector<int> guess_video_rigs(const std::vector<std::string>& paths);
+
 }  // namespace gui

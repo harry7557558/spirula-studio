@@ -846,6 +846,17 @@ void maybe_default_dual_fisheye(std::vector<PrepInput>& sources,
                                 const std::vector<CameraGroup>& groups,
                                 const PrepJob& prep, int rig_id);
 
+// Separate non-bag videos sharing a rig whose frames track one instant per step.
+struct SyncedVideoRig {
+    int rig_id = kRigNone;
+    std::vector<size_t> inputs;  // inputs[0] leads frame selection
+};
+std::vector<SyncedVideoRig> synced_video_rigs(const std::vector<PrepInput>& inputs,
+                                              const PrepJob& settings);
+inline std::vector<SyncedVideoRig> synced_video_rigs(const PrepJob& job) {
+    return synced_video_rigs(job.inputs, job);
+}
+
 // The cameras the fixed-areas table gives `in` a row each, as FrameStencil
 // keys them: its camera folders or lenses, plus any camera its stencil already
 // names. {""} for one camera. A 360 file's views share one row until split.
@@ -1127,6 +1138,8 @@ private:
     // extracted rather than per video.
     std::vector<std::vector<int64_t>> _plans;
     std::vector<bool> _planned;
+    std::vector<bool> _exact_plans;        // _plans[row] holds final kept indices (keep=0)
+    std::vector<bool> _synced_rig_member;  // video joined in a cross-file SyncedVideoRig
     StageTally _frames_tally, _masks_tally;
     int _frame_threads = 0;
     // (frames written, where the bar stands): the second is ahead of the

@@ -52,6 +52,19 @@ static std::vector<std::string> dropped_click_sources(
     return gone;
 }
 
+static std::string source_rig_key(const std::vector<PrepInput>& sources) {
+    std::string key;
+    for (const CameraGroup& g : camera_groups(sources)) {
+        const PrepInput& s = sources[g.input];
+        if (!s.is_video ||
+            (s.subcameras.empty() && !s.is_bag && s.video_tracks == 1 &&
+             !s.pano360.valid() && s.packed_lenses < 2 && s.active_lens < 0 &&
+             is_dual_fisheye_path(s.path)))
+            key += s.path + '\n' + g.rel + '\n';
+    }
+    return key;
+}
+
 void GuiApp::refresh_sources() {
     assign_source_subdirs(_sources);
     if (_mask_preview_input >= (int)_sources.size()) _mask_preview_input = 0;
@@ -72,9 +85,7 @@ void GuiApp::refresh_sources() {
     }
 
     refresh_subcameras(_sources);
-    std::string rig_key;
-    for (const CameraGroup& g : camera_groups(_sources))
-        if (!_sources[g.input].is_video) rig_key += _sources[g.input].path + '\n' + g.rel + '\n';
+    const std::string rig_key = source_rig_key(_sources);
     if (rig_key != _rig_guess_key) {
         _rig_guess_key = rig_key;
         guess_source_rigs(_sources, /*force=*/false);
@@ -211,6 +222,7 @@ void GuiApp::pump_source_probes() {
     }
     if (native_work_busy()) return;
     _source_probes_ready = !pending;
+    if (source_rig_key(_sources) != _rig_guess_key) refresh_sources();
     if (!pano_changed) return;
     apply_capture_defaults(_sources, _sfm_job, _colmap_job);
     normalize_source_lenses(_sources, _sfm_job.camera_model);

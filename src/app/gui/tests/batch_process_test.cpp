@@ -514,6 +514,38 @@ static void bag_rows_follow() {
     SS_CHECK(camera_group_models(sources, camera_groups(sources), sfm.camera_model).back() == "equirectangular");
 }
 
+static void split_insv_rigs_guessed() {
+    std::vector<gui::PrepInput> sources;
+    auto push = [&](const std::string& p, int tracks) {
+        gui::PrepInput in = gui::make_source(p, false);
+        in.video_tracks = tracks;
+        if (tracks >= 2) in.rig = gui::kRigOwn;
+        sources.push_back(std::move(in));
+    };
+    push("/sd/VID_20261201_120000_00_001.insv", 1);
+    push("/sd/VID_20261201_120000_10_001.insv", 1);
+    push("/sd/VID_20261201_120000_00_002.insv", 1);
+    push("/sd/VID_20261201_120500_combined.insv", 2);
+    gui::guess_source_rigs(sources, false);
+    SS_CHECK(sources[0].rig == gui::kRigFirstShared &&
+             sources[1].rig == gui::kRigFirstShared &&
+             sources[0].rig_dual_fisheye && sources[1].rig_dual_fisheye);
+    SS_CHECK(sources[2].rig == gui::kRigNone && !sources[2].rig_dual_fisheye);
+    SS_CHECK(sources[3].rig == gui::kRigOwn);
+
+    sources[3].rig = gui::kRigFirstShared + 1;
+    push("/sd/VID_20261201_120600_00_001.insv", 1);
+    push("/sd/VID_20261201_120600_10_001.insv", 1);
+    gui::guess_source_rigs(sources, false);
+    SS_CHECK(sources[0].rig == gui::kRigFirstShared &&
+             sources[1].rig == gui::kRigFirstShared &&
+             sources[0].rig_dual_fisheye && sources[1].rig_dual_fisheye);
+    SS_CHECK(sources[3].rig == gui::kRigFirstShared + 1 && !sources[3].rig_dual_fisheye);
+    SS_CHECK(sources[4].rig == gui::kRigFirstShared + 2 &&
+             sources[5].rig == gui::kRigFirstShared + 2 &&
+             sources[4].rig_dual_fisheye && sources[5].rig_dual_fisheye);
+}
+
 static void packed_insv_detected() {
     gui::PrepInput s = gui::make_source("/captures/VID_4k.insv", false);
     s.video_tracks = 1;
@@ -584,6 +616,7 @@ int main() {
     mixed_360_rows();
     output_outside_camera_folder(root);
     capture_sessions(root);
+    split_insv_rigs_guessed();
     packed_insv_detected();
     fixed_rig_sampling();
     fs::remove_all(root);
