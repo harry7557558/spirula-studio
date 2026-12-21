@@ -38,6 +38,8 @@ inline int sort_splat_depths(const float* positions, uint32_t count, const float
     int workers = 1;
 #ifdef _OPENMP
     if (count >= 32768) workers = std::clamp(requested_threads,1,std::min(kMaxWorkers,spirula::omp_threads()));
+#else
+    (void)requested_threads; (void)workers;
 #endif
     alignas(64) std::array<std::array<uint32_t,256>,kMaxWorkers> offsets{};
     int used_threads = 1;
