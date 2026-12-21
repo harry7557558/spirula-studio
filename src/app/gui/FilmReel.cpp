@@ -352,18 +352,20 @@ std::vector<PicturePanel> OutputWatch::row_for(const std::string& map) const {
         static constexpr const char* kExt[] = {".jpg", ".jpeg", ".png", ".webp", ".tif",
                                                ".tiff", ".bmp", ".exr", ".JPG", ".PNG"};
         constexpr size_t n_ext = std::size(kExt);
-        for (size_t k = 0; k < n_ext; k++) {
-            const size_t idx = (_ext_hint + k) % n_ext;
-            fs::path p = _images / rel;
-            p.replace_extension(kExt[idx]);
-            if (fs::is_regular_file(p, ec) ||
-                (p = (_images / rel.filename()).replace_extension(kExt[idx]),
-                 fs::is_regular_file(p, ec))) {
+        const auto find_image = [&](fs::path path) {
+            for (size_t k = 0; k < n_ext; k++) {
+                const size_t idx = (_ext_hint + k) % n_ext;
+                path.replace_extension(kExt[idx]);
+                if (!fs::is_regular_file(path, ec)) continue;
                 _ext_hint = idx;
-                out.push_back({p.string(), false});
-                break;
+                return path;
             }
-        }
+            return fs::path{};
+        };
+        fs::path photo = find_image(_images / rel);
+        if (photo.empty() && rel.has_parent_path())
+            photo = find_image(_images / rel.filename());
+        if (!photo.empty()) out.push_back({photo.string(), false});
     }
     const bool map_is_depth = _dir.filename() == "depths";
     out.push_back({map, map_is_depth});

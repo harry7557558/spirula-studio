@@ -412,6 +412,7 @@ std::vector<std::string> GuiApp::dataset_source_identities(const PrepJob& prep,
             _source_id_key = std::move(res.key);
             _source_id_values = std::move(res.values);
             _source_id_at = ImGui::GetTime();
+            _source_id_exact = false;
         }
         _source_id_cancel.reset();
         _source_id_pending_key.clear();
@@ -424,7 +425,7 @@ std::vector<std::string> GuiApp::dataset_source_identities(const PrepJob& prep,
     const std::string key = source_identity_key(prep);
     const double now = ImGui::GetTime();
     if (exact) {
-        if (_source_id_key == key && _source_id_values.size() == prep.inputs.size() &&
+        if (_source_id_exact && _source_id_key == key && _source_id_values.size() == prep.inputs.size() &&
             _source_id_at == now)
             return _source_id_values;
         if (_source_id_job.valid()) {
@@ -441,6 +442,7 @@ std::vector<std::string> GuiApp::dataset_source_identities(const PrepJob& prep,
         _source_id_key = key;
         _source_id_values = std::move(values);
         _source_id_at = now;
+        _source_id_exact = true;
         return _source_id_values;
     }
 

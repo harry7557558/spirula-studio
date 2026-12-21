@@ -1619,6 +1619,7 @@ private:
     std::string _source_id_key, _source_id_pending_key;
     std::vector<std::string> _source_id_values;
     double _source_id_at = -1.0;
+    bool _source_id_exact = false;
     std::shared_ptr<std::atomic<bool>> _source_id_cancel;
     std::future<SourceIdentityResult> _source_id_job;
     // ... the record it holds, read on the same clock, and the plan.
